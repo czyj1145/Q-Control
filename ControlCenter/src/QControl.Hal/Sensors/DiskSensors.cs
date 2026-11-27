@@ -121,6 +121,11 @@ public sealed class DiskSensors
     public List<JsonObject> Info(QControl.Hal.HwInfo.HwInfoReader? hw = null)
     {
         var list = Identity();
+
+        // 原生 SMART 优先（DiskInfoToolkit，2026-11-27 起）：一次读全五项，
+        // 不再需要 HWiNFO。它读不到（非管理员 / 不支持的盘）时下面的 HWiNFO 段补。
+        ApplyLocalSmart(list);
+
         if (hw is null) return list;
 
         List<QControl.Hal.HwInfo.HwInfoReader.SmartRecord> smart;
@@ -139,11 +144,13 @@ public sealed class DiskSensors
             var rec = MatchSmart(smart, model, serial, driveVols);
             if (rec is null) continue;
 
-            if (rec.Temp is { } t) d["temp"] = t;
-            if (rec.Life is { } lf) d["life"] = lf;
-            if (rec.Spare is { } sp) d["spare"] = sp;
-            if (rec.WritesGb is { } w) d["writes_gb"] = w;
-            if (rec.ReadsGb is { } r) d["reads_gb"] = r;
+            // ⚠️ **只补缺**：原生已经填过的项不许被 HWiNFO 覆盖 ——
+            //    两边的写入量口径/采样时刻不同，混着用会出现"数字来回跳"。
+            if (!d.ContainsKey("temp") && rec.Temp is { } t) d["temp"] = t;
+            if (!d.ContainsKey("life") && rec.Life is { } lf) d["life"] = lf;
+            if (!d.ContainsKey("spare") && rec.Spare is { } sp) d["spare"] = sp;
+            if (!d.ContainsKey("writes_gb") && rec.WritesGb is { } w) d["writes_gb"] = w;
+            if (!d.ContainsKey("reads_gb") && rec.ReadsGb is { } r) d["reads_gb"] = r;
 
             // 兜底：原生映射没给出卷列表时才用 HWiNFO 组名里带的
             if (!d.ContainsKey("volumes") && rec.Volumes is { Count: > 0 } vols)
@@ -154,6 +161,35 @@ public sealed class DiskSensors
             }
         }
         return list;
+    }
+
+    /// <summary>
+    /// 把 <see cref="DiskSmart"/> 的原生读数按**物理盘号**填进去（型号只作兜底）。
+    /// 取不到的项不写键 —— 界面按"没这个键就整行隐藏"处理，不显示 `--`。
+    /// </summary>
+    private static void ApplyLocalSmart(List<JsonObject> list)
+    {
+        var recs = DiskSmart.Records();
+        if (recs.Count == 0) return;
+
+        foreach (var d in list)
+        {
+            var idx = d["index"] is JsonValue iv && iv.TryGetValue<int>(out var i) ? i : (int?)null;
+            var model = d["model"]?.GetValue<string>() ?? "";
+
+            var rec = (idx is { } n ? recs.FirstOrDefault(r => r.Index == n) : null)
+                      ?? (model.Length > 0
+                          ? recs.Where(r => string.Equals(r.Model, model, StringComparison.OrdinalIgnoreCase))
+                                .Take(2).ToList() is { Count: 1 } one ? one[0] : null
+                          : null);
+            if (rec is null) continue;
+
+            if (rec.Temp is { } t) d["temp"] = t;
+            if (rec.Life is { } lf) d["life"] = lf;
+            if (rec.Spare is { } sp) d["spare"] = sp;
+            if (rec.WritesGb is { } w) d["writes_gb"] = w;
+            if (rec.ReadsGb is { } r) d["reads_gb"] = r;
+        }
     }
 
     /// <summary>

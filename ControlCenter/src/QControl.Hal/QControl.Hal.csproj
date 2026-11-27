@@ -15,6 +15,10 @@
 
   <ItemGroup>
     <PackageReference Include="System.Management" Version="10.0.0" />
+    <!-- SMART 读取（NVMe / ATA / USB 桥接）。自己写 IOCTL 走不通：本机
+         IOCTL_STORAGE_QUERY_PROPERTY 的协议查询恒回 err=1/87，而这个库内部有
+         完整的 NVMe/ATA/SCSI 分支。LHM 0.9.5+ 用的也是它（MPL-2.0）。 -->
+    <PackageReference Include="DiskInfoToolkit" Version="2.2.2" />
   </ItemGroup>
 
   <!-- PawnIO 官方模块（LGPL-2.1-or-later，见仓库 third_party/pawnio/COPYING）。
