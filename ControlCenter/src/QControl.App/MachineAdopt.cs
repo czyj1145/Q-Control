@@ -875,10 +875,14 @@ internal static class MachineAdopt
                 gpuT = Num(snap["gpu"]?["temp"]);
                 layoutUnverified = snap["ec"]?["layout_unverified"] is JsonValue lv
                                    && lv.TryGetValue<bool>(out var lu) && lu;
-                // CPU 温度参照：未标定机型上 `ec.cpu_temp` 是 HWiNFO 兜底（外部读数，可以用）；
-                // 已标定机型上它就是 EC 自己的偏移读数 —— 拿它当参照等于自己证自己，
-                // 逐帧完全相等 ⇒ 方差 0 ⇒ 相关算不出 ⇒ 永远"认不出温度"。换成 HWiNFO。
-                cpuT = layoutUnverified ? Num(snap["ec"]?["cpu_temp"]) : st.HwCpuTempC();
+                // CPU 温度参照**一律**直读 HWiNFO（`HwCpuTempC`），不用快照里的 `ec.cpu_temp`：
+                //   · 已标定机型：快照值现在就是 HWiNFO 的 DTS（见 FillEcFromHwInfo），但
+                //     待验证的那一路是 EC 偏移，拿同一份数据当参照是循环论证；
+                //   · 未标定机型：2026-11-22 起它们借 `quanta-gmwmi-generic` 的偏移表读 EC，
+                //     快照里的 cpu_temp 有可能是**EC 自己读的**（偏移还没验证！）—— 那就是
+                //     拿自己证自己，逐帧完全相等 ⇒ 方差 0 ⇒ 相关系数算不出。
+                // 只有直读 HWiNFO 才是干净的外部参照；它读不到就留 null，让报告说"判不了"。
+                cpuT = st.HwCpuTempC();
             }
             catch { /* 参照拿不到就留空，不猜 */ }
 

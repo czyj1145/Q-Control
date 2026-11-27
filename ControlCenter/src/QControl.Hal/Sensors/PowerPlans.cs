@@ -105,6 +105,13 @@ public static partial class PowerPlans
     private static readonly Guid ThrottleMax = new("bc5038f7-23e0-4960-96da-33abaf5935ec");
     private static readonly Guid SysCoolPol = new("94d3a615-a899-4ac5-ae2b-e4d8f634367f");
 
+    // CPU 功耗调节的两项（2026-11-26）。都在「处理器电源管理」子组下、都是隐藏项，
+    // `powercfg /q` 默认列不出来 —— 只能走 powrprof 的 ValueIndex 接口读写。
+    // ⚠️ PERFBOOSTMODE：0 = 禁用 Turbo（实测 80W → 20W），2 = Aggressive（本机默认）。
+    private static readonly Guid BoostMode = new("be337238-0d82-4146-a960-4f3749d470c7");
+    // ⚠️ PERFEPP：能效偏好 0~100（本机默认 33），越大越省电。软调，别当硬上限用。
+    private static readonly Guid PerfEpp = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6863");
+
     // 「显示」子组里的「显示器亮度」（powercfg 的 SUB_VIDEO / VIDEONORMALLEVEL）——
     // 切档会切电源计划，而亮度是计划里的一项，所以界面要能直接看到每条计划是多少。
     private static readonly Guid SubVideo = new("7516b95f-f776-4464-8c53-06167f40cc99");
@@ -117,6 +124,20 @@ public static partial class PowerPlans
     [DllImport("powrprof.dll")]
     private static extern uint PowerReadDCValueIndex(IntPtr root, ref Guid scheme,
                                                      ref Guid sub, ref Guid setting, out uint value);
+
+    // 写入端（「CPU 功耗调节」用，2026-11-26）：改的是电源方案里的索引，不是 MSR。
+    // ⚠️ 写 HKLM 下的 PowerSchemes 需要管理员 —— 控制中心本来就是 HighestAvailable 启动。
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerWriteACValueIndex(IntPtr root, ref Guid scheme,
+                                                      ref Guid sub, ref Guid setting, uint value);
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerWriteDCValueIndex(IntPtr root, ref Guid scheme,
+                                                      ref Guid sub, ref Guid setting, uint value);
+
+    /// <summary>改完索引必须重新 apply 活动方案，Windows 才会当场认（否则要等下次切计划）。</summary>
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerSetActiveScheme(IntPtr root, ref Guid scheme);
 
     /// <summary>读一条计划的处理器上下限、散热方式与屏幕亮度（交流 / 电池各一份）。</summary>
     public static PlanValues Values(string? guid)
@@ -201,5 +222,288 @@ public static partial class PowerPlans
             };
         }
         return new JsonObject { ["ok"] = true, ["guid"] = guid };
+    }
+
+    // ================================================================ CPU 功耗调节
+    //
+    // ⚠️ 这里**不碰** PL1/PL2（MSR 0x610，用户态写不了：NtSystemDebugControl 恒返回
+    //    STATUS_DEBUGGER_INACTIVE），也不用「最大处理器状态」（PROCTHROTTLEMAX）——
+    //    后者写进去能读回来、读着一切正常，但在 Intel HWP 机器上**实际不生效**
+    //    （2026-11-26 本机实测：设 30%，满负载仍跑 171~186% ≈ 3.9GHz / 80W）。
+    //    真正管用的是 PERFBOOSTMODE（禁 Turbo）与 PERFEPP（能效偏好），见 CpuTuning。
+
+    /// <summary>
+    /// 汇总「CPU 功耗」整块状态：真 PL1/PL2（走 ThrottleStop 驱动）+ 降级手段（Turbo / 能效偏好）。
+    /// `pl_available=false` 意味着 ThrottleStop 驱动不在 ⇒ 界面只摆降级那一套，绝不假装 PL 能调。
+    /// </summary>
+    public static JsonObject CpuLimitState()
+    {
+        // 优先 Intel XTU（BIOS 解锁后可用，写的是 BIOS OC 表 ⇒ 重启不丢）；
+        // 退路才是 ThrottleStop 的 MSR 通道（易失，但不需要 BIOS 支持）。
+        int? pl1 = null, pl2 = null;
+        var locked = false;
+        var available = false;
+        var source = "none";
+
+        if (QControl.Hal.Msr.XtuBridgeClient.Read() is { } x)
+        {
+            pl1 = x.Pl1; pl2 = x.Pl2; locked = x.Locked;
+            available = true; source = "xtu";
+        }
+        else if (QControl.Hal.Msr.ThrottleStopMsr.Read() is { } t)
+        {
+            pl1 = t.Pl1Watts; pl2 = t.Pl2Watts; locked = t.Locked;
+            available = true; source = "throttlestop";
+        }
+
+        // 电压与倍频只走 XTU（ThrottleStop 那条路只有 PL）
+        var volt = available && source == "xtu" ? QControl.Hal.Msr.XtuBridgeClient.ReadVoltage() : null;
+        var ratio = available && source == "xtu" ? QControl.Hal.Msr.XtuBridgeClient.ReadRatio() : null;
+
+        var tuning = CpuTuningState();
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["pl_available"] = available,
+            ["pl1_w"] = pl1,
+            ["pl2_w"] = pl2,
+            ["locked"] = locked,
+            ["source"] = source,
+            // 缓存电压偏移（mV，≤0）。⚠️ 不是核心电压 —— XTU 在 13 代 HX 上不暴露核心 offset。
+            ["cache_offset_mv"] = volt is { } vv ? vv.Cache : null,
+            ["sa_offset_mv"] = volt is { } vw ? vw.Sa : null,
+            // 大核倍频：8 档里的最大值。ratio_enabled=false ⇒ BIOS 没放开倍频，界面隐藏滑块。
+            ["ratio_max"] = ratio is { } rr ? rr.MaxRatio : null,
+            ["ratio_enabled"] = ratio is { } re && re.Enabled,
+            // ThrottleStop 主程序在跑时它会守护自己的设定值，界面据此禁用 PL 滑块
+            ["ts_running"] = QControl.Hal.Msr.ThrottleStopMsr.HostRunning(),
+            ["boost"] = tuning["boost"]?.DeepClone(),
+            ["epp"] = tuning["epp"]?.DeepClone(),
+        };
+    }
+
+    /// <summary>
+    /// 写 PL1 / PL2（瓦特）。范围钳制在 <see cref="QControl.Core.Power.CpuPowerLimit"/>，
+    /// 真写由 <see cref="QControl.Hal.Msr.ThrottleStopMsr.Write"/> 完成（含写后读回校验）。
+    /// </summary>
+    public static JsonObject SetCpuLimit(int? pl1Watts, int? pl2Watts, int? cacheOffsetMv = null, int? ratio = null)
+    {
+        // ---- 首选 Intel XTU：写 BIOS OC 表，立即生效且重启不丢 ----
+        if (QControl.Hal.Msr.XtuBridgeClient.Read() is { } x)
+        {
+            // ⚠️ 不要因为 Overclocking Lock=1 就拒绝写：2026-11-27 实测 lock=1 时
+            //    Tune() 依然返回成功、PL 也真的变了。这个位拦的是倍频/电压那些更敏感的项，
+            //    PL 走的是另一条通道。真写不进去 Tune 会返回 false，由下面的错误处理兜住。
+
+            // 电压要先写：它和 PL 是两套旋钮，失败的报错也更值得让用户看到
+            int? wroteMv = null;
+            if (cacheOffsetMv is { } mv)
+            {
+                var (okV, cv, ev, errV) = QControl.Hal.Msr.XtuBridgeClient.WriteVoltage(mv);
+                if (!okV)
+                {
+                    return new JsonObject
+                    {
+                        ["ok"] = false,
+                        ["pl_available"] = true,
+                        ["source"] = "xtu",
+                        ["cache_offset_mv"] = cv,
+                        ["error"] = errV ?? "设置电压失败",
+                    };
+                }
+                wroteMv = cv;
+            }
+
+            // 倍频（重启生效）。放在 PL 之前写：失败时不该把 PL 也一起动了
+            if (ratio is { } rt)
+            {
+                var (okR, maxR, enR, errR) = QControl.Hal.Msr.XtuBridgeClient.WriteRatio(rt);
+                if (!okR)
+                {
+                    return new JsonObject
+                    {
+                        ["ok"] = false,
+                        ["pl_available"] = true,
+                        ["source"] = "xtu",
+                        ["ratio_max"] = maxR,
+                        // 写不进去就是不可用：别把 XTU 在 Tune 之后临时翻起来的 Enabled 报给界面，
+                        // 否则滑块会冒出来、用户再拖一次还是失败
+                        ["ratio_enabled"] = false,
+                        ["error"] = errR ?? "设置倍频失败",
+                    };
+                }
+            }
+
+            var w1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(pl1Watts ?? x.Pl1);
+            var w2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(pl2Watts ?? x.Pl2);
+
+            var (okX, a, b, lockedX, errX) = QControl.Hal.Msr.XtuBridgeClient.Write(w1, w2);
+            var resX = new JsonObject
+            {
+                ["ok"] = okX,
+                ["pl_available"] = true,
+                ["pl1_w"] = a,
+                ["pl2_w"] = b,
+                ["locked"] = lockedX,
+                ["source"] = "xtu",
+            };
+            if (errX is not null) resX["error"] = errX;
+            // 回包必须带电压：界面靠它渲染，不带就永远停在上一次的旧值
+            if (QControl.Hal.Msr.XtuBridgeClient.ReadVoltage() is { } vNow)
+            {
+                resX["cache_offset_mv"] = vNow.Cache;
+                resX["sa_offset_mv"] = vNow.Sa;
+            }
+            else if (wroteMv is { } wm)
+            {
+                resX["cache_offset_mv"] = wm;
+            }
+
+            if (QControl.Hal.Msr.XtuBridgeClient.ReadRatio() is { } rNow)
+            {
+                resX["ratio_max"] = rNow.MaxRatio;
+                resX["ratio_enabled"] = rNow.Enabled;
+            }
+            return resX;
+        }
+
+        // ---- 退路：ThrottleStop 的 MSR 通道（易失） ----
+        var cur = QControl.Hal.Msr.ThrottleStopMsr.Read();
+        if (cur is not { } now) return new JsonObject { ["ok"] = false, ["error"] = "没有可用的功耗墙通道（XTU 与 ThrottleStop 都不在）" };
+        if (now.Locked) return new JsonObject { ["ok"] = false, ["error"] = "MSR 0x610 被固件锁定" };
+
+        var pl1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(pl1Watts ?? now.Pl1Watts);
+        var pl2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(pl2Watts ?? now.Pl2Watts);
+
+        var (ok, after, error) = QControl.Hal.Msr.ThrottleStopMsr.Write(pl1, pl2);
+
+        // 写成功才记下来：下次开机 Q-Control 会自己把驱动拉起来并重放这两个值
+        // （MSR 是易失的，不记就等于每次重启都回到固件默认）。
+        if (ok) QControl.Hal.Msr.CpuPowerBoot.Save(pl1, pl2);
+
+        var res = new JsonObject
+        {
+            ["ok"] = ok,
+            ["pl_available"] = true,
+            ["pl1_w"] = after is { } p ? p.Pl1Watts : pl1,
+            ["pl2_w"] = after is { } q ? q.Pl2Watts : pl2,
+            ["locked"] = after is { } c && c.Locked,
+            ["source"] = "throttlestop",
+        };
+        if (error is not null) res["error"] = error;
+        return res;
+    }
+
+    /// <summary>读活动计划的 `PERFBOOSTMODE`（0 = 禁用 Turbo）与 `PERFEPP`（0~100）。</summary>
+    public static JsonObject CpuTuningState()
+    {
+        var info = List();
+        if (info["active"] is not JsonValue av || !av.TryGetValue<string>(out var guid)
+            || !Guid.TryParse(guid, out var scheme))
+        {
+            return new JsonObject { ["ok"] = false, ["boost"] = null, ["epp"] = null };
+        }
+
+        var boost = ReadIndex(scheme, BoostMode);
+        var epp = ReadIndex(scheme, PerfEpp);
+
+        return new JsonObject
+        {
+            ["ok"] = boost is not null && epp is not null,
+            ["boost"] = boost is null ? null : JsonValue.Create(boost.Value > 0),
+            ["epp"] = epp is null ? null : JsonValue.Create(epp.Value),
+        };
+    }
+
+    private static int? ReadIndex(Guid scheme, Guid setting)
+    {
+        try
+        {
+            var sub = SubProcessor;
+            var set = setting;
+            var rc = PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref set, out var v);
+            return rc == 0 ? (int)v : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 写 CPU 功耗调节的两项，**所有电源计划一起写**（切性能模式会换计划，
+    /// 只写当前那条的话一切档就被换回默认值）。两个参数都可省，只写给了的那个。
+    ///
+    /// 回包：`{"ok", "boost", "epp", "applied", "failed"?}`，`boost`/`epp` 是**写完读回**的值
+    /// （界面拿它渲染，不拿用户拖出来的数字糊）；一条都没写成功就带 `error`。
+    /// </summary>
+    public static JsonObject SetCpuTuning(bool? boost, int? epp)
+    {
+        var info = List();
+        var plans = info["plans"] as JsonArray ?? new JsonArray();
+        var applied = 0;
+        var failed = new JsonArray();
+
+        foreach (var node in plans)
+        {
+            if (node is not JsonObject o) continue;
+            if (o["guid"] is not JsonValue jv || !jv.TryGetValue<string>(out var gs)) continue;
+            if (!Guid.TryParse(gs, out var scheme)) { failed.Add(gs); continue; }
+
+            var okRow = true;
+            if (boost is { } b)
+                okRow &= WriteIndex(scheme, BoostMode, (uint)QControl.Core.Power.CpuTuning.BoostValue(b));
+            if (epp is { } e)
+                okRow &= WriteIndex(scheme, PerfEpp, (uint)QControl.Core.Power.CpuTuning.ClampEpp(e));
+
+            if (okRow) applied++;
+            else failed.Add(gs);
+        }
+
+        // 索引写进注册表了，活动方案要再 apply 一次才当场生效。
+        if (info["active"] is JsonValue av && av.TryGetValue<string>(out var ag)
+            && Guid.TryParse(ag, out var active))
+        {
+            try { PowerSetActiveScheme(IntPtr.Zero, ref active); } catch { /* 不致命：下次切计划也会生效 */ }
+        }
+
+        var ok = applied > 0 && failed.Count == 0;
+        var res = new JsonObject { ["ok"] = ok };
+
+        // 回读真值：写完读什么就回什么；读不到给 null，界面据此退回上一次真值
+        if (info["active"] is JsonValue a2 && a2.TryGetValue<string>(out var ags)
+            && Guid.TryParse(ags, out var act))
+        {
+            var rb = ReadIndex(act, BoostMode);
+            var re = ReadIndex(act, PerfEpp);
+            res["boost"] = rb is null ? null : JsonValue.Create(rb.Value > 0);
+            res["epp"] = re is null ? null : JsonValue.Create(re.Value);
+        }
+        else
+        {
+            res["boost"] = null;
+            res["epp"] = null;
+        }
+
+        res["applied"] = applied;
+        if (failed.Count > 0) res["failed"] = failed;
+        if (applied == 0) res["error"] = "没有一条电源计划写入成功";
+        return res;
+    }
+
+    private static bool WriteIndex(Guid scheme, Guid setting, uint value)
+    {
+        try
+        {
+            var sub = SubProcessor;
+            var set = setting;
+            var ac = PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref set, value);
+            var dc = PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref sub, ref set, value);
+            return ac == 0 && dc == 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

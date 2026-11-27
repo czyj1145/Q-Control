@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:QControl.App.Ui"
+             xmlns:ctrl="clr-namespace:QControl.App.Ui.Controls"
              Background="Transparent">
 
   <!--
@@ -145,6 +146,77 @@
 
             <!-- ③ 电源计划（原来「电源与电池」卡并进来的，与切模式联动的那一份） -->
             <StackPanel Grid.Row="4">
+              <!-- CPU 功耗调节（2026-11-26）
+                   ⚠️ **不是 PL1/PL2**：那两个字段在 MSR 0x610，用户态写不进去
+                      （NtSystemDebugControl 恒返回 STATUS_DEBUGGER_INACTIVE）。
+                   也不是「最大处理器状态」—— 那个写进去能读回来，但在 Intel HWP 机器上
+                   不生效（实测设 30%，满负载仍跑 3.9GHz / 80W）。
+                   真正管用的是下面两项，实测数据见各自 tooltip。
+                   ⚠️ 两项都写穿所有电源计划：切性能模式会换计划，只写当前那条一切档就回默认。 -->
+              <StackPanel x:Name="CpuTuningBlock" Margin="0,0,0,14" Visibility="Collapsed">
+                <!-- 真功耗墙：MSR 0x610，经 ThrottleStop 的签名驱动写入。
+                     驱动不在时整块隐藏、改用下面那套降级手段 —— 绝不摆一个拖了没反应的滑块。 -->
+                <StackPanel x:Name="PlBlock" Visibility="Collapsed">
+                  <!-- ThrottleStop 主程序在跑时它会持续把 MSR 改回自己的设定值（实测 70→80）。
+                       这时**不摆禁用滑块**，只留一行说明：既省高度，也不留"拖了没反应"的死控件。 -->
+                  <TextBlock x:Name="PlHint" Visibility="Collapsed" TextWrapping="Wrap"
+                             FontSize="11" Foreground="{DynamicResource WarnBrush}"/>
+                  <StackPanel x:Name="PlSliders">
+                    <Grid>
+                    <TextBlock Text="PL1 长时功耗" Style="{StaticResource RowLabel}"/>
+                    <TextBlock x:Name="Pl1Value" Text="读取中…" HorizontalAlignment="Right"
+                               FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                               Typography.NumeralAlignment="Tabular"
+                               Foreground="{DynamicResource TxtBrush}"/>
+                  </Grid>
+                  <Slider x:Name="Pl1Slider" Style="{StaticResource RangeSlider}"
+                          Minimum="15" Maximum="125" SmallChange="5" LargeChange="10"
+                          TickFrequency="5" IsSnapToTickEnabled="True"
+                          Margin="0,4,0,0"
+                          ToolTip="CPU 长时功耗墙（MSR 0x610 的 PL1）。本机三档实测：办公 35W / 游戏 55W / 狂暴 110W。写得比机身散热能力高就会撞温度墙自己降频"/>
+                  <Grid Margin="0,10,0,0">
+                    <TextBlock Text="PL2 短时功耗" Style="{StaticResource RowLabel}"/>
+                    <TextBlock x:Name="Pl2Value" Text="读取中…" HorizontalAlignment="Right"
+                               FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                               Typography.NumeralAlignment="Tabular"
+                               Foreground="{DynamicResource TxtBrush}"/>
+                  </Grid>
+                  <Slider x:Name="Pl2Slider" Style="{StaticResource RangeSlider}"
+                          Minimum="15" Maximum="175" SmallChange="5" LargeChange="10"
+                          TickFrequency="5" IsSnapToTickEnabled="True"
+                          Margin="0,4,0,0"
+                          ToolTip="CPU 短时爆发功耗墙（MSR 0x610 的 PL2），本机固件默认 157W。低于 PL1 时 CPU 会按 PL1 跑，两个值里就有一个是摆设"/>
+                    <Grid Margin="0,10,0,0">
+                      <TextBlock Text="缓存电压偏移" Style="{StaticResource RowLabel}"/>
+                      <TextBlock x:Name="CacheMvValue" Text="读取中…" HorizontalAlignment="Right"
+                                 FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                                 Typography.NumeralAlignment="Tabular"
+                                 Foreground="{DynamicResource TxtBrush}"/>
+                    </Grid>
+                    <Slider x:Name="CacheMvSlider" Style="{StaticResource RangeSlider}"
+                            Minimum="-200" Maximum="0" SmallChange="5" LargeChange="10"
+                            TickFrequency="5" IsSnapToTickEnabled="True"
+                            Margin="0,4,0,0"
+                            ToolTip="缓存（Ring）与 E-Core 缓存的电压偏移，负值＝降压、降 5~10℃。⚠️ 这不是核心电压：13 代 HX 的 XTU 不暴露核心 offset，核心降压只能走 VF 曲线或 ThrottleStop。压太狠会不稳，建议 -60 ~ -125mV"/>
+                    <!-- BIOS 没放开倍频时整个块隐藏（Enabled=False，写了也不会生效） -->
+                    <StackPanel x:Name="RatioBlock" Visibility="Collapsed">
+                      <Grid Margin="0,10,0,0">
+                        <TextBlock Text="大核倍频上限" Style="{StaticResource RowLabel}"/>
+                        <TextBlock x:Name="RatioValue" Text="读取中…" HorizontalAlignment="Right"
+                                   FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Foreground="{DynamicResource TxtBrush}"/>
+                      </Grid>
+                      <Slider x:Name="RatioSlider" Style="{StaticResource RangeSlider}"
+                              Minimum="24" Maximum="60" SmallChange="1" LargeChange="2"
+                              TickFrequency="1" IsSnapToTickEnabled="True"
+                              Margin="0,4,0,0"
+                              ToolTip="8 个核心档位统一设成这个倍频（等于锁全核）。压到 50x 就能避开 5.4~5.8GHz 那个「功耗陡增、收益递减」的缩缸高发区。⚠️ 改了要重启才生效"/>
+                    </StackPanel>
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
+
               <TextBlock Text="电源计划" Style="{StaticResource RowLabel}" Margin="0,0,0,6"/>
               <StackPanel x:Name="PlansHost"/>
             </StackPanel>

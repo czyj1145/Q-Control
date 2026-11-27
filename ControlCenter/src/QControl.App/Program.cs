@@ -380,6 +380,13 @@ internal static class Program
                 // 采样循环必须在开始服务前起来：否则第一帧要等 1 秒，
                 // 而且 /api/history 会从空开始（关掉页面再打开也接不上）。
                 state.Start();
+
+                // 开机重放功耗墙：MSR 是易失的，不处理的话每次重启都回到固件默认。
+                // 顺便把 ThrottleStop 的驱动拉起来（只启动已存在的服务，不创建不改造）；
+                // 没装 TS / 驱动文件被清 / MSR 被锁 ⇒ 静默跳过，界面走降级分支。
+                _ = System.Threading.Tasks.Task.Run(
+                    () => QControl.Hal.Msr.CpuPowerBoot.ApplySaved());
+
                 var s = state;
                 Router.UseRealData(path => path switch
                 {
@@ -393,6 +400,11 @@ internal static class Program
                         .SerializeToUtf8Bytes(s.DeviceReport(), ApiResponse.JsonOptions),
                     "/api/power/plans" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(QControl.Hal.Sensors.PowerPlans.List(),
+                                              ApiResponse.JsonOptions),
+                    // CPU 功耗（2026-11-26）：真 PL1/PL2（走 ThrottleStop 驱动）+ 降级的两项电源计划设置。
+                    // PL 走 MSR 0x610，需要用户装了并运行着 ThrottleStop；驱动不在时 pl_available=false。
+                    "/api/power/cpu-limit" => System.Text.Json.JsonSerializer
+                        .SerializeToUtf8Bytes(QControl.Hal.Sensors.PowerPlans.CpuLimitState(),
                                               ApiResponse.JsonOptions),
                     "/api/app/settings" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.AppSettings(), ApiResponse.JsonOptions),

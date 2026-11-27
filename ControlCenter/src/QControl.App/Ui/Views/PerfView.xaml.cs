@@ -110,6 +110,28 @@ public partial class PerfView : UserControl
     /// <summary>亮度的外读节拍（每 10 秒一次）：FN 键 / Windows 设置也会改亮度，得跟上。</summary>
     private int _brightTick;
 
+    // ---- 真功耗墙 PL1 / PL2（MSR 0x610，经 ThrottleStop 驱动）----
+    private int? _pl1;
+    private int? _pl2;
+    private bool _plSyncing;
+    private bool _plBusy;
+    private bool _plDragging;
+    private DispatcherTimer? _plTimer;
+
+    // ---- 缓存电压偏移（XTU 旋钮 79 / 10003，mV，≤0）----
+    private int? _cacheMv;
+    private bool _cacheSyncing;
+    private bool _cacheBusy;
+    private bool _cacheDragging;
+    private DispatcherTimer? _cacheTimer;
+
+    // ---- 大核倍频上限（XTU 旋钮 29/30/31/32/42/43/96/97，重启生效）----
+    private int? _ratio;
+    private bool _ratioSyncing;
+    private bool _ratioBusy;
+    private bool _ratioDragging;
+    private DispatcherTimer? _ratioTimer;
+
     /// <summary>
     /// 上次看到的盖子状态（null = 这台机器不报这个事件 ⇒ 永远不置灰）。
     /// 每秒在 <see cref="Update"/> 里比对一次就够：盖子一合，内建屏本来就已经黑了。
@@ -149,6 +171,50 @@ public partial class PerfView : UserControl
                 _brightTimer?.Stop();
                 _ = OnBrightCommit();
             }));
+
+        // 缓存电压：同一套节奏
+        CacheMvSlider.ValueChanged += CacheMv_ValueChanged;
+        CacheMvSlider.IsMoveToPointEnabled = true;
+        CacheMvSlider.AddHandler(Thumb.DragStartedEvent,
+            new DragStartedEventHandler((_, _) => _cacheDragging = true));
+        CacheMvSlider.AddHandler(Thumb.DragCompletedEvent,
+            new DragCompletedEventHandler((_, _) =>
+            {
+                _cacheDragging = false;
+                _cacheTimer?.Stop();
+                _ = OnCacheCommit();
+            }));
+
+        // 大核倍频：同一套节奏（改了要重启才生效）
+        RatioSlider.ValueChanged += Ratio_ValueChanged;
+        RatioSlider.IsMoveToPointEnabled = true;
+        RatioSlider.AddHandler(Thumb.DragStartedEvent,
+            new DragStartedEventHandler((_, _) => _ratioDragging = true));
+        RatioSlider.AddHandler(Thumb.DragCompletedEvent,
+            new DragCompletedEventHandler((_, _) =>
+            {
+                _ratioDragging = false;
+                _ratioTimer?.Stop();
+                _ = OnRatioCommit();
+            }));
+
+        // 真功耗墙：同一套节奏（拖动只改数字、松手提交、键盘/点轨道走防抖）
+        Pl1Slider.ValueChanged += Pl_ValueChanged;
+        Pl2Slider.ValueChanged += Pl_ValueChanged;
+        Pl1Slider.IsMoveToPointEnabled = true;
+        Pl2Slider.IsMoveToPointEnabled = true;
+        foreach (var s in new[] { Pl1Slider, Pl2Slider })
+        {
+            s.AddHandler(Thumb.DragStartedEvent,
+                new DragStartedEventHandler((_, _) => _plDragging = true));
+            s.AddHandler(Thumb.DragCompletedEvent,
+                new DragCompletedEventHandler((_, _) =>
+                {
+                    _plDragging = false;
+                    _plTimer?.Stop();
+                    _ = OnPlCommit();
+                }));
+        }
 
         // ⚠️ Root 要撑满视口，卡片组才有"上下居中"可言 ——
         //    FillViewport **只钉 Root 的 MinHeight**，卡片高度仍由内容决定
@@ -526,7 +592,9 @@ public partial class PerfView : UserControl
     private void RefreshPlans() => Offload(ReadPlans, RenderPlans);
 
     /// <summary>上一次渲染电源计划用的数据（null = 还没读到）。换主题时拿它原地重画。</summary>
-    private (PowerPlansDto? Plans, Dictionary<string, PowerPlans.PlanValues> Values)? _plansData;
+    private (PowerPlansDto? Plans,
+             Dictionary<string, PowerPlans.PlanValues> Values,
+             LocalApi.CpuPowerInfo Power)? _plansData;
 
     /// <summary>
     /// 主题变了（由 <see cref="MainWindow"/> 统一转发，页面自己不订 <see cref="UiTheme.Changed"/>，
@@ -544,13 +612,19 @@ public partial class PerfView : UserControl
         else RefreshPlans();
     }
 
-    private (PowerPlansDto? Plans, Dictionary<string, PowerPlans.PlanValues> Values) ReadPlans()
+    private (PowerPlansDto? Plans,
+             Dictionary<string, PowerPlans.PlanValues> Values,
+             LocalApi.CpuPowerInfo Power) ReadPlans()
     {
         var plans = _api.Plans();
-        return (plans, _api.PlanValues(plans?.Plans?.Select(p => p.Guid)));
+        return (plans,
+                _api.PlanValues(plans?.Plans?.Select(p => p.Guid)),
+                _api.CpuPower());
     }
 
-    private void RenderPlans((PowerPlansDto? Plans, Dictionary<string, PowerPlans.PlanValues> Values) data)
+    private void RenderPlans((PowerPlansDto? Plans,
+                              Dictionary<string, PowerPlans.PlanValues> Values,
+                              LocalApi.CpuPowerInfo Power) data)
     {
         var plans = data.Plans;
         var values = data.Values;
@@ -558,6 +632,9 @@ public partial class PerfView : UserControl
         // 留一份给换主题用（见 ApplyTheme）：这几行的小字抓的是 PaletteBrush 的**实例**，
         // 换完主题不重画就一直是上一套色号。
         _plansData = data;
+
+        // CPU 功耗与计划列表同一批数据（都来自这次读），一起渲染
+        RenderCpuPower(data.Power);
 
         PlansHost.Children.Clear();
         if (plans?.Plans is not { Count: > 0 } list)
@@ -706,6 +783,281 @@ public partial class PerfView : UserControl
         Toast(result.Ok ? "已切换电源计划" : result.Why("切换失败"), result.Ok);
         RefreshPlans();
         RefreshBrightness();      // 计划自带「显示器亮度」索引 ⇒ 切完亮度会跟着变
+    }
+
+    // ================================================================ CPU 功耗调节
+    //
+    // 两个控件各表达一件事：Turbo 开关（硬、效果大）与能效偏好滑块（软）。
+    // ⚠️ 这块**不是** PL1/PL2，也不是「最大处理器状态」—— 前者用户态写不进去，
+    //    后者在 Intel HWP 机器上实测不生效，两者都不做。见 CpuTuning 的注释。
+
+    /// <summary>
+    /// 按真值渲染。两项都读不到就整块收起（不留拖了没反应的控件）；
+    /// 只有一项读到时，另一项自己藏起来。用户正握着滑块时不回写 —— 与亮度同一条规矩。
+    /// </summary>
+    /// <summary>
+    /// 按真值渲染整块。读不到（驱动不在 / MSR 读失败）就整块收起 —— 不留拖了没反应的控件。
+    /// 用户正握着滑块时不回写 —— 与亮度同一条规矩。
+    /// </summary>
+    private void RenderCpuPower(LocalApi.CpuPowerInfo p)
+    {
+        _pl1 = p.Pl1;
+        _pl2 = p.Pl2;
+
+        var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
+
+        CpuTuningBlock.Visibility = hasPl ? Visibility.Visible : Visibility.Collapsed;
+        if (!hasPl) return;
+
+        PlBlock.Visibility = Visibility.Visible;
+
+        // ThrottleStop 主程序在跑时它会持续守护 MSR，这里再怎么拖都会被它改回去 ⇒
+        // 不摆禁用滑块（那是个"拖了没反应"的死控件），只留一行说明当前值和原因。
+        if (p.TsRunning)
+        {
+            PlHint.Text = $"ThrottleStop 正在运行，PL 由它管理（当前 {p.Pl1} W / {p.Pl2} W）—— 关掉它之后才能在这里调";
+            PlHint.Visibility = Visibility.Visible;
+            PlSliders.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        PlHint.Visibility = Visibility.Collapsed;
+        PlSliders.Visibility = Visibility.Visible;
+        if (!_plDragging && !_plBusy && !Pl1Slider.IsMouseCaptureWithin)
+            RenderPlValue(true, p.Pl1!.Value);
+        if (!_plDragging && !_plBusy && !Pl2Slider.IsMouseCaptureWithin)
+            RenderPlValue(false, p.Pl2!.Value);
+
+        // 电压只有 XTU 通道有（ThrottleStop 那条路不提供）
+        if (p.CacheMv is { } mv && !_cacheDragging && !_cacheBusy && !CacheMvSlider.IsMouseCaptureWithin)
+            RenderCacheMv(mv);
+
+        // 倍频：BIOS 没放开（Enabled=false）时整块不显示 —— 写了也不会生效，不如不摆
+        var canRatio = p.RatioEnabled && p.RatioMax is not null;
+        RatioBlock.Visibility = canRatio ? Visibility.Visible : Visibility.Collapsed;
+        if (canRatio && !_ratioDragging && !_ratioBusy && !RatioSlider.IsMouseCaptureWithin)
+            RenderRatio(p.RatioMax!.Value);
+    }
+
+    // ---------------------------------------------------------------- 真 PL
+
+    private void RenderRatio(int ratio)
+    {
+        _ratioSyncing = true;
+        RatioSlider.Value = ratio;
+        _ratioSyncing = false;
+        RatioValue.Text = ratio.ToString(System.Globalization.CultureInfo.InvariantCulture) + "x";
+    }
+
+    private void Ratio_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        var v = (int)Math.Round(e.NewValue);
+        RatioValue.Text = v.ToString(System.Globalization.CultureInfo.InvariantCulture) + "x";
+
+        if (_ratioSyncing) return;
+        if (_ratioDragging) return;
+
+        _ratioTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _ratioTimer.Tick -= Ratio_TimerTick;
+        _ratioTimer.Tick += Ratio_TimerTick;
+        _ratioTimer.Stop();
+        _ratioTimer.Start();
+    }
+
+    private void Ratio_TimerTick(object? sender, EventArgs e)
+    {
+        _ratioTimer?.Stop();
+        _ = OnRatioCommit();
+    }
+
+    /// <summary>
+    /// 提交倍频。**重启才生效**（XTU 的 ActiveValue 要等下次开机才变），
+    /// 所以成功提示里必须写清楚 —— 否则用户会以为没生效而反复拖。
+    /// </summary>
+    private async Task OnRatioCommit()
+    {
+        if (_ratioBusy)
+        {
+            _ratioTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _ratioTimer.Stop();
+            _ratioTimer.Tick -= Ratio_TimerTick;
+            _ratioTimer.Tick += Ratio_TimerTick;
+            _ratioTimer.Start();
+            return;
+        }
+
+        var want = (int)Math.Round(RatioSlider.Value);
+        if (want == _ratio) return;
+
+        _ratioBusy = true;
+        try
+        {
+            var result = await Task.Run(() => _api.Post("/api/power/cpu-limit",
+                new JsonObject { ["ratio"] = want }));
+
+            ApplyPowerResult(result.Raw);
+            Toast(result.Ok ? $"倍频已设为 {want}x，重启后生效" : result.Why("设置倍频失败"), result.Ok);
+        }
+        finally
+        {
+            _ratioBusy = false;
+        }
+    }
+
+    private void RenderCacheMv(int mv)
+    {
+        _cacheSyncing = true;
+        CacheMvSlider.Value = mv;
+        _cacheSyncing = false;
+        CacheMvValue.Text = mv.ToString(System.Globalization.CultureInfo.InvariantCulture) + " mV";
+    }
+
+    private void CacheMv_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        var v = (int)Math.Round(e.NewValue);
+        CacheMvValue.Text = v.ToString(System.Globalization.CultureInfo.InvariantCulture) + " mV";
+
+        if (_cacheSyncing) return;
+        if (_cacheDragging) return;
+
+        _cacheTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _cacheTimer.Tick -= CacheMv_TimerTick;
+        _cacheTimer.Tick += CacheMv_TimerTick;
+        _cacheTimer.Stop();
+        _cacheTimer.Start();
+    }
+
+    private void CacheMv_TimerTick(object? sender, EventArgs e)
+    {
+        _cacheTimer?.Stop();
+        _ = OnCacheCommit();
+    }
+
+    /// <summary>
+    /// 提交缓存电压偏移。**只发 cache_mv**，不动 PL —— 两者是独立的旋钮，
+    /// 一起发会让"改电压失败"莫名其妙地把 PL 也牵连进去。
+    /// </summary>
+    private async Task OnCacheCommit()
+    {
+        if (_cacheBusy)
+        {
+            _cacheTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            _cacheTimer.Stop();
+            _cacheTimer.Tick -= CacheMv_TimerTick;
+            _cacheTimer.Tick += CacheMv_TimerTick;
+            _cacheTimer.Start();
+            return;
+        }
+
+        var want = (int)Math.Round(CacheMvSlider.Value);
+        if (want == _cacheMv) return;
+
+        _cacheBusy = true;
+        try
+        {
+            var result = await Task.Run(() => _api.Post("/api/power/cpu-limit",
+                new JsonObject { ["cache_mv"] = want }));
+
+            ApplyPowerResult(result.Raw);
+            if (!result.Ok) Toast(result.Why("设置电压失败"), false);
+        }
+        finally
+        {
+            _cacheBusy = false;
+        }
+    }
+
+    private void RenderPlValue(bool isPl1, int watts)
+    {
+        _plSyncing = true;
+        if (isPl1) Pl1Slider.Value = watts;
+        else Pl2Slider.Value = watts;
+        _plSyncing = false;
+
+        if (isPl1) Pl1Value.Text = CpuPowerLimit.Label(watts);
+        else Pl2Value.Text = CpuPowerLimit.Label(watts);
+    }
+
+    private void Pl_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        var isPl1 = ReferenceEquals(sender, Pl1Slider);
+        var w = isPl1
+            ? CpuPowerLimit.ClampPl1((int)Math.Round(e.NewValue))
+            : CpuPowerLimit.ClampPl2((int)Math.Round(e.NewValue));
+
+        if (isPl1) Pl1Value.Text = CpuPowerLimit.Label(w);
+        else Pl2Value.Text = CpuPowerLimit.Label(w);
+
+        if (_plSyncing) return;     // 回填，不是用户操作
+        if (_plDragging) return;    // 拖动中只更数字，松手由 DragCompleted 提交
+
+        _plTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        _plTimer.Tick -= Pl_TimerTick;
+        _plTimer.Tick += Pl_TimerTick;
+        _plTimer.Stop();
+        _plTimer.Start();
+    }
+
+    private void Pl_TimerTick(object? sender, EventArgs e)
+    {
+        _plTimer?.Stop();
+        _ = OnPlCommit();
+    }
+
+    /// <summary>
+    /// 提交功耗墙。两个值一起写（PL1/PL2 在同一个 MSR 里，分开写等于写两次）。
+    /// 成败以**回包里的读回值**渲染 —— Hal 那边写完会立刻读一次 0x610 并比对。
+    /// </summary>
+    private async Task OnPlCommit()
+    {
+        if (_plBusy)
+        {
+            _plTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+            _plTimer.Stop();
+            _plTimer.Tick -= Pl_TimerTick;
+            _plTimer.Tick += Pl_TimerTick;
+            _plTimer.Start();
+            return;
+        }
+
+        var want1 = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value));
+        var want2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value));
+        if (want1 == _pl1 && want2 == _pl2) return;
+
+        _plBusy = true;
+        try
+        {
+            var result = await Task.Run(() => _api.Post("/api/power/cpu-limit",
+                new JsonObject { ["pl1_w"] = want1, ["pl2_w"] = want2 }));
+
+            ApplyPowerResult(result.Raw);
+            if (!result.Ok) Toast(result.Why("设置功耗墙失败"), false);
+        }
+        finally
+        {
+            _plBusy = false;
+        }
+    }
+
+
+    /// <summary>
+    /// 用回包里的读回值渲染（Hal 的 `CpuLimitState` / `SetCpuLimit` 都是同一套字段）。
+    /// 缺字段就沿用上一次真值，而不是显示一个假状态。
+    /// </summary>
+    private void ApplyPowerResult(JsonObject? raw)
+    {
+        bool? B(string k) => raw?[k] is JsonValue v && v.TryGetValue<bool>(out var x) ? x : null;
+        int? I(string k) => raw?[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
+
+        RenderCpuPower(new LocalApi.CpuPowerInfo(
+            B("pl_available") ?? (_pl1 is not null),
+            I("pl1_w") ?? _pl1,
+            I("pl2_w") ?? _pl2,
+            B("locked") ?? false,
+            B("ts_running") ?? false,
+            I("cache_offset_mv") ?? _cacheMv,
+            I("ratio_max") ?? _ratio,
+            B("ratio_enabled") ?? false));
     }
 
     // ================================================================ 屏幕亮度

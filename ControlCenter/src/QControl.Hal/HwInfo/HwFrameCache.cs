@@ -28,21 +28,23 @@ public sealed class HwFrameCache
 
     /// <param name="source">真正的帧源（一般是 <c>() =&gt; SharedMemoryFrame.Read()</c>）。</param>
     /// <param name="ttlSec">
-    /// 缓存有效期（秒）。默认 **2 秒**（2026-11-02 从 1 秒调上来）。
+    /// 缓存有效期（秒）。默认 **1 秒**（2026-11-02 曾调到 2 秒去对齐 HWiNFO 的轮询周期，
+    /// 2026-11-27 调回 1 秒）。
     ///
-    /// 依据是测出来的，不是拍的：解析一整帧要**逐条**把几百条读数的 label/unit/兜底名
-    /// 解成字符串，实测 **175 KB／帧**（`/api/debug/mem` 的 `hwinfo_frame.parse_alloc_mb`
-    /// ÷ `parse_calls`），而采样是 1.4 秒一拍 ⇒ 1 秒的 TTL 等于每秒解析一次、220 KB/s。
-    /// 而 **HWiNFO 自己就是 2 秒才轮询一次**：2 秒以内的第二次解析，拿到的必然是同一帧
-    /// 内容，纯属白烧。TTL 对齐到它的轮询周期，解析立刻降到 0.5 次/秒。
-    /// ⚠️ 代价：HWiNFO 那几项（PCH / CPU 功耗电压 / 显存结温 / SMART）最多再旧 1 秒 ——
-    ///    它们本来就 2 秒才更新一次，界面上看不出来。EC 温度/风扇不走这条，完全不受影响。
+    /// 为什么调回来：TTL 是"最多旧多久"的**上限**，不是"每次都要重新解析"。HWiNFO 本机
+    /// 实测固定 2 秒轮询（试过 INI 的 `PollInterval`、注册表的 `PollInterval` 与
+    /// `Sensors\PollingPeriod` 三个键，重启后仍是 2 秒，见 `HwInfoProcess.IniPreset` 的
+    /// 注释），所以 1 秒 TTL 下多数拍拿到的还是同一帧 —— 代价只是每秒最多多解析一次
+    /// （175 KB 临时分配，见下），换来的是"哪天 HWiNFO 真调到 1 秒也不用改这里"。
+    ///
+    /// 解析一整帧要**逐条**把几百条读数的 label/unit/兜底名解成字符串，实测
+    /// **175 KB／帧**（`/api/debug/mem` 的 `hwinfo_frame.parse_alloc_mb` ÷ `parse_calls`）。
     /// ⚠️ 别为了省内存把它调到 5 秒以上：新鲜度上限是 45 秒，但"卡住不动"的观感会更早出现。
     /// </param>
-    public HwFrameCache(Func<HwFrame?> source, double ttlSec = 2.0)
+    public HwFrameCache(Func<HwFrame?> source, double ttlSec = 1.0)
     {
         _source = source;
-        _ttlSec = ttlSec > 0 ? ttlSec : 2.0;
+        _ttlSec = ttlSec > 0 ? ttlSec : 1.0;
     }
 
     /// <summary>

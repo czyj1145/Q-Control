@@ -27,6 +27,8 @@ internal static class PostHandlers
         {
             // ---- 电源 / 风扇 / 显示 ----
             "/api/power/plan" => PowerPlan(req),
+            // CPU 功耗调节（2026-11-26）：电源计划的 Turbo 开关 + 能效偏好，不是 MSR 的 PL1/PL2
+            "/api/power/cpu-limit" => CpuTuningSet(req),
             "/api/fan/mode" => FanMode(req, st),
             "/api/display/brightness" => DisplayBrightness(req),
 
@@ -118,6 +120,54 @@ internal static class PostHandlers
         if (!TryBody(req, out var body, out var bad)) return bad!;
         var guid = Str(body["guid"]);
         return Ok(QControl.Hal.Sensors.PowerPlans.SetActive(guid));
+    }
+
+    /// <summary>
+    /// CPU 功耗。`body` 里可以带任意组合：
+    ///   · `pl1_w` / `pl2_w` → 真功耗墙（MSR 0x610，经 ThrottleStop 驱动写入）
+    ///   · `boost` / `epp`   → 降级手段（电源计划：Turbo 开关 / 能效偏好）
+    ///
+    /// ⚠️ **PL 不是我们自己写的 MSR**：用户态没有任何合法通道（`NtSystemDebugControl`
+    ///    恒返回 STATUS_DEBUGGER_INACTIVE，Intel XTU 在广达 BIOS 上 0 控件，EC 里没有 PL 字段）。
+    ///    这里借的是 ThrottleStop 的签名驱动 `\\.\ThrottleStop`，所以**它必须装着并在跑**；
+    ///    设备打不开就回 `pl_available:false`，界面据此收起 PL 滑块。
+    /// </summary>
+    private static ApiResponse CpuTuningSet(ApiRequest req)
+    {
+        if (!TryBody(req, out var body, out var bad)) return bad!;
+
+        bool? boost = body["boost"] is JsonValue bv && bv.TryGetValue<bool>(out var b) ? b : null;
+        int? epp = Num(body["epp"]) is { } e ? (int)Math.Round(e) : null;
+        int? pl1 = Num(body["pl1_w"]) is { } p1 ? (int)Math.Round(p1) : null;
+        int? pl2 = Num(body["pl2_w"]) is { } p2 ? (int)Math.Round(p2) : null;
+        // 缓存电压偏移（mV，≤0）。⚠️ 不是核心电压：XTU 在 13 代 HX 上只暴露 Cache / E-Core / SA 三路。
+        int? cacheMv = Num(body["cache_mv"]) is { } cm ? (int)Math.Round(cm) : null;
+        // 大核倍频上限（8 档统一）。⚠️ 重启生效，且 BIOS 未放开时写不进去。
+        int? ratio = Num(body["ratio"]) is { } rt ? (int)Math.Round(rt) : null;
+
+        if (boost is null && epp is null && pl1 is null && pl2 is null && cacheMv is null && ratio is null)
+            return BadRequest("需要 pl1_w / pl2_w / cache_mv / ratio / boost / epp 之一");
+
+        JsonObject res;
+        if (pl1 is not null || pl2 is not null || cacheMv is not null || ratio is not null)
+        {
+            res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(pl1, pl2, cacheMv, ratio);
+            // 同一批里还带降级项就一起落（两边互不干扰）
+            if (res["ok"]?.GetValue<bool>() != true) return Ok(res);
+        }
+        else
+        {
+            res = new JsonObject { ["ok"] = true };
+        }
+
+        if (boost is not null || epp is not null)
+        {
+            var tuning = QControl.Hal.Sensors.PowerPlans.SetCpuTuning(boost, epp);
+            res = QControl.Hal.Sensors.PowerPlans.CpuLimitState();
+            res["tuning_ok"] = tuning["ok"]?.GetValue<bool>() ?? false;
+        }
+
+        return Ok(res);
     }
 
     /// <summary>

@@ -232,6 +232,36 @@ internal sealed class LocalApi
         return map;
     }
 
+    /// <summary>CPU 功耗整块状态（界面只认这个）。PL 不可用时 Pl1/Pl2 为 null。</summary>
+    public sealed record CpuPowerInfo(
+        bool PlAvailable, int? Pl1, int? Pl2, bool Locked, bool TsRunning, int? CacheMv,
+        int? RatioMax, bool RatioEnabled);
+
+    /// <summary>
+    /// CPU 功耗整块状态：真 PL1/PL2（走 ThrottleStop 驱动）+ 降级的两项（Turbo / 能效偏好）。
+    /// `PlAvailable=false` 表示驱动不在 —— 界面只摆降级那一套。
+    /// </summary>
+    public CpuPowerInfo CpuPower()
+    {
+        try
+        {
+            var n = QControl.Hal.Sensors.PowerPlans.CpuLimitState();
+            int? Int(string k) => n[k] is JsonValue v && v.TryGetValue<int>(out var i) ? i : null;
+            bool? Bool(string k) => n[k] is JsonValue v && v.TryGetValue<bool>(out var i) ? i : null;
+            return new CpuPowerInfo(
+                Bool("pl_available") == true, Int("pl1_w"), Int("pl2_w"),
+                Bool("locked") == true,
+                Bool("ts_running") == true,
+                Int("cache_offset_mv"),
+                Int("ratio_max"),
+                Bool("ratio_enabled") == true);
+        }
+        catch
+        {
+            return new CpuPowerInfo(false, null, null, false, false, null, null, false);
+        }
+    }
+
     /// <summary>`GET /api/gpu/oc`：超频能力（当前偏移 + 驱动允许范围）+ 实时状态 + 边界表。</summary>
     public GpuOcStateDto? GpuOc() => Read<GpuOcStateDto>(() => _state!.GpuOcState());
 

@@ -259,6 +259,16 @@ function Invoke-Worker {
         if ($LASTEXITCODE -ne 0) { throw "publish 失败（退出码 $LASTEXITCODE）" }
         $sw.Stop()
         if (-not (Test-Path (Join-Path $stage 'QControl.exe'))) { throw "publish 产物里没有 QControl.exe：$stage" }
+
+        # XTU 桥接（net48）：Intel 的 Overclocking SDK 依赖 WCF，.NET 10 加载不了，
+        # 只能单独编一个 .NET Framework 小进程，跟主程序同目录放。
+        $bridgeProj = Join-Path $root 'src\QControl.XtuBridge\QControl.XtuBridge.csproj'
+        & $dotnet build $bridgeProj -c Release -v q --nologo "-p:BaseOutputPath=$buildDir"
+        if ($LASTEXITCODE -ne 0) { throw "XTU 桥接编译失败（退出码 $LASTEXITCODE）" }
+        $bridgeOut = Join-Path $buildDir 'Release\net48'
+        Copy-Item (Join-Path $bridgeOut 'QControl.XtuBridge.exe') $stage -Force
+        Copy-Item (Join-Path $bridgeOut 'QControl.XtuBridge.exe.config') $stage -Force
+        Log ('XTU 桥接已就位 ' + [math]::Round((Get-Item (Join-Path $stage 'QControl.XtuBridge.exe')).Length / 1KB) + ' KB') 'DarkGray'
         Log ('发布完成 ' + [math]::Round($sw.Elapsed.TotalSeconds) + ' 秒，主程序 ' +
              [math]::Round((Get-Item (Join-Path $stage 'QControl.dll')).Length / 1KB) + ' KB') 'DarkGray'
 

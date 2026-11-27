@@ -779,6 +779,12 @@ public static class HwInfoProcess
         ["AutoUpdate"] = "0",
         ["SensorsSM"] = "1",                  // 共享内存导出 ← 没有它就读不到数
         ["SMMemSize"] = "262144",
+        // ⚠️ 别往这里加 `PollInterval`（2026-11-27 试过并撤回）：HWiNFO 的传感器轮询
+        //    周期不认这个 INI 键，也不认 `HKCU\SOFTWARE\HWiNFO64\PollInterval` 和
+        //    `...\Sensors\PollingPeriod` —— 三个都写过、都重启过 HWiNFO，节奏仍是
+        //    2 秒一轮（500 ms 连采 40 秒，每 4 个点才变一次）。看来只有它自己在
+        //    GUI「Configure Sensors → Polling Period」里改才生效。所以 Q-Control 这边
+        //    只能按 **2 秒一档** 用它的读数（仍旧比 EC 的十几秒一档好一个量级）。
     };
 
     /// <summary>

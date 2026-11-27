@@ -59,20 +59,18 @@ internal static class EcSampling
     /// <summary>
     /// 快照里的数字：CPU 功耗（W）/ CPU 温度 / 显卡温度。读不到一律 null，不补 0。
     ///
-    /// ⚠️ CPU 温度这一路**已标定的机型必须换外部读数**（<see cref="AppState.HwCpuTempC"/>）：
-    /// 快照里的 <c>ec.cpu_temp</c> 在那种机器上就是 EC 自己的偏移读数，拿它当参照属于
+    /// ⚠️ CPU 温度**一律直读 HWiNFO**（<see cref="AppState.HwCpuTempC"/>），别从快照里取：
+    /// 2026-11-27 之后快照的 `ec.cpu_temp` 本身就是 DTS 值，而未标定机型借通用偏移表读 EC
+    /// 时它又可能是 **EC 自己**的读数（那一路正是待验证的对象）。两种情况下拿它当参照都是
     /// 循环论证 —— 逐帧完全相等 ⇒ 方差 0 ⇒ 相关系数 NaN ⇒ 自动标定永远说"认不出温度"。
-    /// 未标定机型上那个字段是 HWiNFO 兜底值，本身就是外部的，照用。
+    /// 读不到就返回 null：宁可没有参照（说"判不了"），也不要一个自证的参照。
     /// </summary>
     public static (double? CpuPower, double? CpuTemp, double? GpuTemp) Refs(AppState st, JsonObject? snap)
     {
         if (snap is null) return (null, null, null);
         try
         {
-            var fromHw = snap["ec"]?["layout_unverified"] is JsonValue lv
-                         && lv.TryGetValue<bool>(out var lu) && lu;
-            var cpuT = fromHw ? Num(snap["ec"]?["cpu_temp"]) : st.HwCpuTempC();
-            return (Num(snap["cpu"]?["power"]), cpuT, Num(snap["gpu"]?["temp"]));
+            return (Num(snap["cpu"]?["power"]), st.HwCpuTempC(), Num(snap["gpu"]?["temp"]));
         }
         catch
         {

@@ -123,6 +123,16 @@ public sealed class StatusEcDto
 {
     [JsonPropertyName("backlight_level")] public long? BacklightLevel { get; init; }
     [JsonPropertyName("cpu_temp")] public long? CpuTemp { get; init; }
+    /// <summary>
+    /// CPU 温度的**原始 EC 值**（`RTMP`）—— 固件自己看到的那个数。
+    ///
+    /// 2026-11-27 起 `cpu_temp` 优先给 CPU 内部 DTS（HWiNFO 的 `CPU Package`），
+    /// 因为 EC 的 RTMP 是十几秒一刷、4 度一档的粗值，画不出烤机过程。想看
+    /// 「固件按几度在调风扇」就读这个键。
+    /// </summary>
+    [JsonPropertyName("cpu_temp_ec")] public long? CpuTempEc { get; init; }
+    /// <summary>这一拍 `cpu_temp` 的出处：`hwinfo`（DTS）/ `ec`（无 HWiNFO 时回落）。</summary>
+    [JsonPropertyName("cpu_temp_src")] public string? CpuTempSrc { get; init; }
     [JsonPropertyName("fan1_rpm")] public long? Fan1Rpm { get; init; }
     [JsonPropertyName("fan2_rpm")] public long? Fan2Rpm { get; init; }
     // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住
