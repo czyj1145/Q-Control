@@ -416,7 +416,7 @@ public sealed partial class AppState
         else if (HwinfoMode() == "off")
         {
             // 模式=off 时诊断口**也不许**拉起：它就是"不要这个进程"的意思
-            detail = "模式=off：从不拉起（那 6 项整行隐藏，省约 82 MB）";
+            detail = "模式=off：从不拉起（那 6 项整行隐藏、CPU 温度退回 EC 粗值，省约 82 MB）";
         }
         else
         {

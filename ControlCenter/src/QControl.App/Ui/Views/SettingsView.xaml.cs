@@ -634,14 +634,16 @@ public partial class SettingsView : UserControl
         _hwDesc.Text = mode switch
         {
             "always" => "常驻：一直在跑，多占约 82 MB",
-            "off" => "关闭：六项数据整行隐藏",
+            "off" => "关闭：六项隐藏，温度变粗",
             _ => "按需：开窗才拉起，关窗后收掉",
         };
         _hwDesc.ToolTip = mode switch
         {
             "always" => "常驻：后台一直跑着，随时有数 —— 代价是它单独占约 82 MB 内存",
             "off" => "关闭：从不拉起。PCH 温度、CPU 电压、PL1·PL2、显存结温、"
-                     + "显卡电压、硬盘 SMART 这六项整行隐藏",
+                     + "显卡电压、硬盘 SMART 这六项整行隐藏；"
+                     + "**CPU 温度也会退回 EC 固件值**（十几秒才刷一次、4 度一档），"
+                     + "烤机时看不出上冲过程",
             _ => $"按需（默认）：打开界面时才拉起，约 3 秒后出数；"
                  + $"关掉界面 {_api.HwinfoIdleSec} 秒后收掉，平时省约 82 MB",
         };
