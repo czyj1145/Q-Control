@@ -430,19 +430,25 @@ public sealed partial class AppState
             _onBattery = !plugged;
 
         // ---- CPU 功耗 / 电压的两个补充来源 ----
-        // 功耗：PDH RAPL 要连续采集 3 次才有值（见 RaplPower 的注释），
-        //       前两帧必然是 null —— 这几帧正好由 HWiNFO 顶上，界面不会空着。
-        // 电压：Windows 没有这个接口、EC 也没有这个字段，**只有 HWiNFO 有**。
+        // 功耗：PawnIO 直读 RAPL 能量计数（0x611）**优先** —— 与 PDH 那条同源，
+        //       但每拍现读、不受 PDH 采样窗口影响。它第一拍只建基线（返回 null），
+        //       那几帧正好由 PDH 的旧路 / HWiNFO 顶上。
+        // 电压：Windows 没有这个接口、EC 也没有这个字段 —— PawnIO 读 0x198 的 VID，
+        //       再不行才问 HWiNFO。
         if (snap["cpu"] is JsonObject cpu)
         {
-            if (cpu["power"] is null && full && _hw.FindCpuPower().Value is { } pw)
-                cpu["power"] = Math.Round(pw, 1);
-            if (cpu["voltage"] is null && full && _hw.FindCpuVoltage().Value is { } cv)
-                cpu["voltage"] = Math.Round(cv, 3);
+            var pawn = Pawn();
+            if (pawn?.PkgPowerW() is { } pw) cpu["power"] = pw;
+            else if (cpu["power"] is null && full && _hw.FindCpuPower().Value is { } hpw)
+                cpu["power"] = Math.Round(hpw, 1);
+
+            if (pawn?.CpuVoltageV() is { } cv) cpu["voltage"] = cv;
+            else if (cpu["voltage"] is null && full && _hw.FindCpuVoltage().Value is { } hcv)
+                cpu["voltage"] = Math.Round(hcv, 3);
         }
 
         // ---- hwmon：三项原生拿不到、只能靠 HWiNFO 的读数 ----
-        if (full) snap["hwmon"] = Hwmon();
+        if (full) snap["hwmon"] = Hwmon(snap);
 
 
         // ---- EC ----
@@ -573,10 +579,13 @@ public sealed partial class AppState
         }
         snap["gfx_mode"] = _gfxMode;
 
-        // ---- PCH：变化很慢，5 轮一次（HWiNFO 专属，精简档不问）----
+        // ---- PCH：变化很慢，但 PawnIO 能每拍现读（几微秒）----
+        // 路线：PawnIO 的 IntelPCHThermal（PWRM 窗口，实测与 HWiNFO 逐拍一致）→
+        //       HWiNFO（只有它支持的平台才有，且要 2 秒轮询 + 5 拍轮转，别为它加开销）。
         if (full)
         {
-            if (_pch is null || _tick % 5 == 1)
+            if (Pawn()?.PchTempC() is { } pt) _pch = pt;
+            else if (_pch is null || _tick % 5 == 1)
             {
                 try { _pch = _hw.FindPch().Value; }
                 catch { /* 保持上次值 */ }
@@ -634,30 +643,48 @@ public sealed partial class AppState
 
     /// <summary>
     /// `hwmon` 段：显存结温 / GPU 核心电压 / 电池充放电功率 / 虚拟内存。
-    /// 前三项**没有原生替代**（见 `HwInfoReader` 各处注释）；虚拟内存那项
-    /// 业务上其实有原生路（psapi），这里对齐早先实现的结构一并给。
+    ///
+    /// 2026-11-27 起**只有 GPU 那两项还依赖 HWiNFO**：
+    ///   · 电池功率 —— `battery` 段本来就有（`root\wmi BatteryStatus` 的 `Rate`）；
+    ///   · 虚拟内存 —— `psapi!GetPerformanceInfo` 的 commit charge，与 HWiNFO 同口径
+    ///     （同时刻对照 63.8%/20.9 GB 全等）；
+    ///   · GPU 显存结温 / 核心电压 —— **没有原生路**：`nvidia-smi` 的 `temperature.memory`
+    ///     在笔记本 50 系上返回 N/A，NVML 只有核心温度，NVAPI 私有口不在我们手里。
     /// 取不到的键**整个不出现**，界面按段隐藏。
     /// </summary>
-    private JsonObject Hwmon()
+    private JsonObject Hwmon(JsonObject snap)
     {
         var gpu = new JsonObject();
         if (_hw.FindGpuMemTemp().Value is { } mt) gpu["mem_temp"] = Math.Round(mt, 1);
         if (_hw.FindGpuVoltage().Value is { } gv) gpu["voltage"] = Math.Round(gv, 3);
 
-        var batt = new JsonObject();
-        if (_hw.FindBattRate().Value is { } rate) batt["rate_w"] = Math.Round(rate, 2);
-
         var outObj = new JsonObject();
         if (gpu.Count > 0) outObj["gpu"] = gpu;
-        if (batt.Count > 0) outObj["battery"] = batt;
 
-        var (vmem, _) = _hw.FindVmem();
-        if (vmem is not null)
+        // 电池功率：`battery` 段本来就有（root\wmi BatteryStatus 的 Rate，见 SystemSensors），
+        // 只有它没给的时候才问 HWiNFO。2026-11-27 起不再无条件依赖 HWiNFO。
+        if (snap["battery"]?["rate_w"] is JsonNode nativeRate)
+            outObj["battery"] = new JsonObject { ["rate_w"] = nativeRate.DeepClone() };
+        else if (_hw.FindBattRate().Value is { } rate)
+            outObj["battery"] = new JsonObject { ["rate_w"] = Math.Round(rate, 2) };
+
+        // 虚拟内存：psapi 的 commit charge，与 HWiNFO 那个 "Virtual Memory" 同口径
+        // （同时刻对照过 61%/20 GB 全等）。HWiNFO 只作兜底。
+        var vm = QControl.Hal.Sensors.SystemSensors.VirtualMemory();
+        if (vm.Count > 0)
         {
-            var v = new JsonObject();
-            if (vmem["percent"] is { } p) v["percent"] = p;
-            if (vmem["used_gb"] is { } u) v["used_gb"] = u;
-            if (v.Count > 0) outObj["vmem"] = v;
+            outObj["vmem"] = vm;
+        }
+        else
+        {
+            var (vmem, _) = _hw.FindVmem();
+            if (vmem is not null)
+            {
+                var v = new JsonObject();
+                if (vmem["percent"] is { } p) v["percent"] = p;
+                if (vmem["used_gb"] is { } u) v["used_gb"] = u;
+                if (v.Count > 0) outObj["vmem"] = v;
+            }
         }
         return outObj;
     }

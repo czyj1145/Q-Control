@@ -1,0 +1,233 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+namespace QControl.Hal.PawnIo;
+
+/// <summary>
+/// PawnIO（namazso）驱动的最小托管封装：`open → load(模块) → execute(ioctl)`。
+///
+/// **为什么是它**（2026-11-27 定）：读 CPU 的 DTS 温度 / RAPL 功耗 / PL 墙都必须在
+/// ring0 读 MSR，而 Windows 上能**随包分发**的 ring0 通道只剩 PawnIO：
+///   · WinRing0 已被微软列进易受攻击驱动黑名单（CVE-2020-14979），2025-03 起
+///     Defender 直接隔离 —— 老方案不能用；
+///   · 自己做驱动要 EV 证书 + Partner Center attestation，个人项目走不通；
+///   · PawnIO 的驱动由作者签名、兼容 HVCI，暴露的是"签名字节码模块 + 窄接口"
+///     （读这一条 MSR、读那个 MMIO），不是裸 ring0，所以能过审也能分发。
+/// 本项目**不自己写模块**，只用官方 <c>IntelMSR</c> / <c>IntelPCHThermal</c>
+/// （LGPL-2.1-or-later，见 <c>third_party/pawnio/COPYING</c>）。
+///
+/// **它必须已经装好**：本类只负责"打开设备"，不负责安装。设备打不开时所有读取
+/// 一律返回 null，上层据此退回 HWiNFO / EC —— 绝不假装有数。
+///
+/// ⚠️ 打开设备需要管理员（ACL 只给 Administrators / SYSTEM）。Q-Control 平时就是
+///    提权跑的（计划任务 Highest），所以正常路径没问题；用源码副本以普通权限调试时
+///    会拿到 `E_ACCESSDENIED(0x80070005)`，那种情况按"不可用"处理即可。
+/// </summary>
+public static class PawnIo
+{
+    private const string LibName = "PawnIOLib.dll";
+
+    /// <summary>官方安装器的默认位置。我们自己不复制这个 DLL —— 跟着它的安装走。</summary>
+    private static readonly string[] DefaultDirs =
+    [
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PawnIO"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "PawnIO"),
+    ];
+
+    private static readonly object Gate = new();
+
+    private static IntPtr _lib;
+    private static bool _libTried;
+    private static string? _libPath;
+
+    private static OpenFn? _open;
+    private static LoadFn? _load;
+    private static ExecFn? _exec;
+    private static CloseFn? _close;
+
+    // 可用性缓存：0 = 没试过，1 = 可用，-1 = 不可用（每次探测失败后 60 秒再试）
+    private static int _avail;
+    private static long _availAt;
+
+    internal delegate int OpenFn(out IntPtr handle);
+    internal delegate int LoadFn(IntPtr handle, byte[] blob, UIntPtr size);
+    internal delegate int ExecFn(IntPtr handle,
+        [MarshalAs(UnmanagedType.LPStr)] string name,
+        ulong[]? input, UIntPtr inSize,
+        ulong[]? output, UIntPtr outSize,
+        out UIntPtr returnSize);
+    internal delegate int CloseFn(IntPtr handle);
+
+    /// <summary>PawnIOLib.dll 的实际路径（找不到为 null，诊断口用）。</summary>
+    public static string? LibPath { get { lock (Gate) { EnsureLib(); return _libPath; } } }
+
+    /// <summary>
+    /// 设备能不能打开 —— 等价于"PawnIO 装了、而且我们是提权的"。
+    /// 失败结果缓存 60 秒：没装的机器上不该每拍都去撞一次 CreateFile。
+    /// </summary>
+    public static bool Available
+    {
+        get
+        {
+            lock (Gate)
+            {
+                var now = Environment.TickCount64;
+                if (_avail == 1) return true;
+                if (_avail == -1 && now - _availAt < 60_000) return false;
+                if (!EnsureLib()) { _avail = -1; _availAt = now; return false; }
+
+                var hr = _open!(out var h);
+                if (hr != 0) { _avail = -1; _availAt = now; return false; }
+                _close!(h);
+                _avail = 1;
+                return true;
+            }
+        }
+    }
+
+    /// <summary>上一次打开失败的原因（人话，诊断口/日志用）。</summary>
+    public static string? LastError { get; private set; }
+
+    private static bool EnsureLib()
+    {
+        if (_libTried) return _lib != IntPtr.Zero;
+        _libTried = true;
+
+        foreach (var dir in DefaultDirs)
+        {
+            var path = Path.Combine(dir, LibName);
+            if (!File.Exists(path)) continue;
+            try
+            {
+                _lib = NativeLibrary.Load(path);
+                _open = Export<OpenFn>("pawnio_open");
+                _load = Export<LoadFn>("pawnio_load");
+                _exec = Export<ExecFn>("pawnio_execute");
+                _close = Export<CloseFn>("pawnio_close");
+                _libPath = path;
+                return true;
+            }
+            catch (Exception e)
+            {
+                LastError = "加载 " + path + " 失败：" + e.Message;
+                _lib = IntPtr.Zero;
+                return false;
+            }
+        }
+
+        LastError = "没找到 PawnIO（装一下 PawnIO 才有温度/功耗/PL 的 ring0 通道）";
+        return false;
+
+        T Export<T>(string name) where T : Delegate
+            => Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(_lib, name));
+    }
+
+    /// <summary>
+    /// 开一个 executor 并把指定模块装进去。名字是**嵌入资源**里的文件名主干
+    /// （`IntelMSR` / `IntelPCHThermal`）。失败返回 null，原因在 <see cref="LastError"/>。
+    ///
+    /// ⚠️ 一个 handle 只能装一个模块（PawnIO 的语义），调用方要几个模块就开几个。
+    /// ⚠️ 这是**长驻**句柄：装模块是驱动侧分配，别每拍重来。
+    /// </summary>
+    public static PawnIoModule? LoadModule(string name)
+    {
+        var blob = ModuleBytes(name);
+        if (blob is null) { LastError = "找不到模块资源：" + name; return null; }
+
+        lock (Gate)
+        {
+            if (!EnsureLib()) return null;
+
+            var hr = _open!(out var h);
+            if (hr != 0)
+            {
+                LastError = $"打开 PawnIO 设备失败 HR=0x{hr:X8}"
+                            + (hr == unchecked((int)0x80070005) ? "（需要管理员）" : "");
+                _avail = -1;
+                _availAt = Environment.TickCount64;
+                return null;
+            }
+
+            hr = _load!(h, blob, (UIntPtr)(uint)blob.Length);
+            if (hr != 0)
+            {
+                _close!(h);
+                LastError = $"加载模块 {name} 失败 HR=0x{hr:X8}";
+                return null;
+            }
+
+            _avail = 1;
+            return new PawnIoModule(h, name, _exec!, _close!);
+        }
+    }
+
+    /// <summary>嵌入的模块字节（`QControl.Hal.PawnIo.Modules.&lt;name&gt;.bin`）。</summary>
+    private static byte[]? ModuleBytes(string name)
+    {
+        var asm = Assembly.GetExecutingAssembly();
+        var res = asm.GetManifestResourceNames()
+                     .FirstOrDefault(n => n.EndsWith("." + name + ".bin", StringComparison.Ordinal));
+        if (res is null) return null;
+        using var s = asm.GetManifestResourceStream(res);
+        if (s is null) return null;
+        using var ms = new MemoryStream();
+        s.CopyTo(ms);
+        return ms.ToArray();
+    }
+}
+
+/// <summary>
+/// 一个装好模块的 PawnIO executor。**不要跨线程共享**（采样线程独占即可），
+/// 用完 Dispose。
+/// </summary>
+public sealed class PawnIoModule : IDisposable
+{
+    private readonly IntPtr _h;
+    private readonly PawnIo.ExecFn _exec;
+    private readonly PawnIo.CloseFn _close;
+    private bool _closed;
+
+    internal PawnIoModule(IntPtr handle, string name, PawnIo.ExecFn exec, PawnIo.CloseFn close)
+    {
+        _h = handle;
+        _exec = exec;
+        _close = close;
+        Name = name;
+    }
+
+    public string Name { get; }
+
+    /// <summary>
+    /// 执行模块里的一个 ioctl。**in/out 的元素个数必须和模块里 `DEFINE_IOCTL_SIZED`
+    /// 声明的完全一致** —— 多给或少给都返回 `E_INVALIDARG(0x80070057)`，
+    /// 2026-11-27 就是这么被卡了一轮（把 out 传成 8 而模块要 2）。
+    /// </summary>
+    public bool TryExecute(string ioctl, ulong[]? input, int outCount, out ulong[] output, out int hr)
+    {
+        output = Array.Empty<ulong>();
+        if (_closed) { hr = unchecked((int)0x80004005); return false; }
+
+        var buf = new ulong[outCount];
+        hr = _exec(_h, ioctl, input, (UIntPtr)(uint)(input?.Length ?? 0),
+                   buf, (UIntPtr)(uint)outCount, out _);
+        if (hr != 0) return false;
+        output = buf;
+        return true;
+    }
+
+    /// <summary>读一条 MSR。模块的白名单不允许的就返回 false（不会硬失败）。</summary>
+    public bool TryReadMsr(uint msr, out ulong value)
+    {
+        value = 0;
+        if (!TryExecute("ioctl_read_msr", [msr], 1, out var o, out _)) return false;
+        value = o[0];
+        return true;
+    }
+
+    public void Dispose()
+    {
+        if (_closed) return;
+        _closed = true;
+        _close(_h);
+    }
+}

@@ -131,7 +131,11 @@ public sealed class StatusEcDto
     /// 「固件按几度在调风扇」就读这个键。
     /// </summary>
     [JsonPropertyName("cpu_temp_ec")] public long? CpuTempEc { get; init; }
-    /// <summary>这一拍 `cpu_temp` 的出处：`hwinfo`（DTS）/ `ec`（无 HWiNFO 时回落）。</summary>
+    /// <summary>
+    /// 这一拍 `cpu_temp` 的出处：
+    /// `dts`（PawnIO 直读 MSR 0x1B1，500 ms 级、首选）/ `hwinfo`（HWiNFO 的 CPU Package，
+    /// 2 秒轮询）/ `ec`（两条外部通道都没有时回落到 EC 固件值，十几秒一档）。
+    /// </summary>
     [JsonPropertyName("cpu_temp_src")] public string? CpuTempSrc { get; init; }
     [JsonPropertyName("fan1_rpm")] public long? Fan1Rpm { get; init; }
     [JsonPropertyName("fan2_rpm")] public long? Fan2Rpm { get; init; }

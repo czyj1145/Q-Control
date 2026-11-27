@@ -17,6 +17,13 @@
     <PackageReference Include="System.Management" Version="10.0.0" />
   </ItemGroup>
 
+  <!-- PawnIO 官方模块（LGPL-2.1-or-later，见仓库 third_party/pawnio/COPYING）。
+       嵌进程序集是为了零文件分发：pawnio_load 直接吃字节，不需要落地成文件。
+       ⚠️ 只放官方发布的 .bin，不许改（改了签名就对不上，驱动会拒绝加载）。 -->
+  <ItemGroup>
+    <EmbeddedResource Include="PawnIo\Modules\*.bin" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\QControl.Core\QControl.Core.csproj" />
   </ItemGroup>

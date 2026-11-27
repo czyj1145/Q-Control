@@ -1,0 +1,90 @@
+using QControl.Hal.PawnIo;
+
+namespace QControl.App;
+
+/// <summary>
+/// AppState 分片：**PawnIO 通道的持有与自愈**。
+///
+/// PawnIO 是 Q-Control 现在读 CPU 温度 / PCH 温度 / 封装功耗的 ring0 通道
+/// （见 `QControl.Hal.PawnIo` 的类注释：为什么是它、为什么不能自己签驱动）。
+/// 这一片的职责只有三件：
+/// <list type="number">
+/// <item>懒创建：第一次要读数时才开设备、装模块（开设备 + 装两个模块约几毫秒）；</item>
+/// <item>失败冷却：没装 PawnIO 的机器上不该每拍都去撞 CreateFile —— 失败后 60 秒再试；</item>
+/// <item>句柄失效重建：设备被停/驱动升级后旧句柄会一直报错，连续失败 N 次就丢掉重来。</item>
+/// </list>
+///
+/// ⚠️ 这里**只管读**。PL 那种写操作不许走这条（另有一套带闸的路径）。
+/// ⚠️ 拿不到就返回 null，调用方退回 HWiNFO / EC —— 绝不拿 0 顶替。
+/// </summary>
+public sealed partial class AppState
+{
+    private readonly object _pawnGate = new();
+    private PawnIoSensors? _pawn;
+    private long _pawnRetryAt;          // 这个时刻之前不再尝试创建
+    private int _pawnFailStreak;        // 已建好的实例连续读失败次数
+    private volatile bool _pawnProbed;  // 诊断口用：试过没有
+    private string? _pawnDetail;        // 上一次为什么不可用（人话）
+
+    /// <summary>连续多少次读失败就重建实例（设备被停 / 驱动升级后句柄会僵死）。</summary>
+    private const int PawnRebuildAfter = 10;
+
+    /// <summary>创建失败后的冷却时间（毫秒）。</summary>
+    private const int PawnRetryCooldownMs = 60_000;
+
+    /// <summary>
+    /// 取一个可用的 PawnIO 读数器；没有就 null。首次调用会真去开设备（要提权），
+    /// 失败后 60 秒内直接返回 null，不再打扰系统。
+    /// </summary>
+    private PawnIoSensors? Pawn()
+    {
+        var cur = _pawn;
+        if (cur is not null) return cur;
+        if (Environment.TickCount64 < Interlocked.Read(ref _pawnRetryAt)) return null;
+
+        lock (_pawnGate)
+        {
+            if (_pawn is not null) return _pawn;
+            if (Environment.TickCount64 < _pawnRetryAt) return null;
+
+            _pawnProbed = true;
+            var made = PawnIoSensors.TryCreate();
+            if (made is null)
+            {
+                _pawnDetail = PawnIo.LastError;
+                Interlocked.Exchange(ref _pawnRetryAt, Environment.TickCount64 + PawnRetryCooldownMs);
+                // 只在第一次失败时说一句：没装的机器上这行不该反复刷屏
+                if (_pawnFailStreak++ == 0)
+                    Console.WriteLine("[pawnio] 不可用：" + (PawnIo.LastError ?? "未知原因")
+                                      + "（CPU/PCH 温度与功耗退回 HWiNFO/EC）");
+                return null;
+            }
+
+            _pawn = made;
+            _pawnFailStreak = 0;
+            _pawnDetail = "已就绪";
+            Console.WriteLine($"[pawnio] 就绪：TjMax={made.TjMax}℃"
+                              + $"，PCH 路线={made.PchRoute}"
+                              + (made.TjMax > 0 ? "" : "（温度这条不可用）"));
+            return made;
+        }
+    }
+
+    /// <summary>读数失败时知会一声：连续失败到阈值就把实例丢掉，下次重新装模块。</summary>
+    private void NotePawnMiss()
+    {
+        if (Interlocked.Increment(ref _pawnFailStreak) < PawnRebuildAfter) return;
+        lock (_pawnGate)
+        {
+            _pawn?.Dispose();
+            _pawn = null;
+            _pawnFailStreak = 0;
+            Interlocked.Exchange(ref _pawnRetryAt, 0);   // 允许下一拍立刻重建
+        }
+        Console.WriteLine("[pawnio] 连续读失败，句柄已重建");
+    }
+
+    /// <summary>诊断口：`/api/debug/hwinfo` 之类的地方报一句 PawnIO 的状态。</summary>
+    private (bool Probed, bool Ready, string? Detail) PawnState()
+        => (_pawnProbed, _pawn is not null, _pawnDetail);
+}

@@ -442,4 +442,56 @@ public sealed class SystemSensors
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
+
+    // ================================================================ 虚拟内存（commit charge）
+    //
+    // 2026-11-27 加：`hwmon.vmem` 原来是 HWiNFO 的 "Virtual Memory"，而那一项本来就是
+    // Windows 的 commit charge —— `psapi!GetPerformanceInfo` 直接给，不用等 HWiNFO。
+    // 口径：percent = CommitTotal / CommitLimit，used_gb = CommitTotal × PageSize。
+    // ⚠️ 与 HWiNFO 同时刻对照过：61% / 20 GB 对 61% / 20 GB，逐项相等。
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PerformanceInformation
+    {
+        public uint cb;
+        public UIntPtr CommitTotal;
+        public UIntPtr CommitLimit;
+        public UIntPtr CommitPeak;
+        public UIntPtr PhysicalTotal;
+        public UIntPtr PhysicalAvailable;
+        public UIntPtr SystemCache;
+        public UIntPtr KernelTotal;
+        public UIntPtr KernelPaged;
+        public UIntPtr KernelNonpaged;
+        public UIntPtr PageSize;
+        public uint HandleCount;
+        public uint ProcessCount;
+        public uint ThreadCount;
+    }
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetPerformanceInfo(out PerformanceInformation info, uint size);
+
+    /// <summary>
+    /// 虚拟内存（提交量）`{percent, used_gb}`。取不到返回空对象，调用方整键不放。
+    /// 静态方法：这两个数没有状态、也不需要缓存，没必要为它 new 一个实例。
+    /// </summary>
+    public static JsonObject VirtualMemory()
+    {
+        var info = new PerformanceInformation { cb = (uint)Marshal.SizeOf<PerformanceInformation>() };
+        if (!GetPerformanceInfo(out info, info.cb)) return new JsonObject();
+
+        var page = info.PageSize.ToUInt64();
+        var commit = info.CommitTotal.ToUInt64();
+        var limit = info.CommitLimit.ToUInt64();
+        if (page == 0 || limit == 0) return new JsonObject();
+
+        var usedBytes = (decimal)commit * page;
+        return new JsonObject
+        {
+            ["percent"] = Math.Round(100.0 * commit / limit, 1),
+            ["used_gb"] = Math.Round(usedBytes / (1024m * 1024m * 1024m), 1),
+        };
+    }
 }

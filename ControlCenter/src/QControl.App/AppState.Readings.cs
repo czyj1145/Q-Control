@@ -76,20 +76,26 @@ public sealed partial class AppState
         if (snap["ec"] is not JsonObject ec) return;
 
         // ---- CPU 温度 ----
-        // EC 原值先留档：已标定机型上它是固件的 PECI 读数，和 DTS 差 3~4 度是正常的
-        // （EC 采在封装旁边，DTS 在核心里），别拿这个差去"校正"任何一方。
+        // EC 原值先留档：已标定机型上它是固件的 PECI 读数，和 DTS 差 3~6 度是正常的
+        // （EC 采在封装旁边、还做了平滑，DTS 在核心里、是瞬时值），别拿这个差去"校正"任何一方。
         var ecCpu = Num(ec["cpu_temp"]);
         var ecCpuOk = EcSanity.Temp(ecCpu);
         if (ecCpuOk) ec["cpu_temp_ec"] = (long)Math.Round(ecCpu!.Value);
 
-        if (_hw.FindCpuTemp().Value is { } ct && EcSanity.Temp(ct))
+        // 三级优先：PawnIO 直读 MSR（最快，500 ms 级）→ HWiNFO（2 秒轮询）→ EC（十几秒一档）。
+        if (Pawn()?.CpuTempC() is { } dt && EcSanity.Temp(dt))
+        {
+            ec["cpu_temp"] = dt;
+            ec["cpu_temp_src"] = "dts";
+        }
+        else if (_hw.FindCpuTemp().Value is { } ct && EcSanity.Temp(ct))
         {
             ec["cpu_temp"] = (long)Math.Round(ct);
             ec["cpu_temp_src"] = "hwinfo";
         }
         else if (ecCpuOk)
         {
-            // HWiNFO 不可用（没装 / 没跑 / 读不到）⇒ 保留 `ReadStatus` 填进来的 EC 值。
+            // 两条外部通道都不可用（PawnIO 没装 / HWiNFO 没跑）⇒ 保留 `ReadStatus` 的 EC 值。
             ec["cpu_temp_src"] = "ec";
         }
 
