@@ -242,12 +242,10 @@
                ⚠️ 它与下面的超频是同一条线：先选这张独显怎么接显示器（要重启才生效），
                   再谈超多少。放在同一张卡里，用户不用在页面上两头找。 -->
           <StackPanel x:Name="GfxBlock" DockPanel.Dock="Top" Margin="0,0,0,14">
-            <StackPanel Orientation="Horizontal">
-              <TextBlock Text="显卡模式" Style="{StaticResource RowLabel}"/>
-              <TextBlock x:Name="GfxNow" Text="当前：读取中…" Style="{StaticResource RowLabel}"
-                         FontWeight="SemiBold" Margin="6,0,0,0"/>
-            </StackPanel>
-            <Grid x:Name="GfxHost" Margin="0,8,0,0">
+            <!-- ⚠️ 没有标题行、也没有「当前：xxx」那行字（2026-11-28 用户：看三个按钮的颜色就够了）。
+                 当前是哪一档只靠 CardButton.IsOn 的高亮色表达；读不到值时三个按钮都不亮，这就是全部反馈，
+                 别再补一行文字回来说明。 -->
+            <Grid x:Name="GfxHost" Margin="0,2,0,0">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>

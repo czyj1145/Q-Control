@@ -352,7 +352,7 @@ public partial class PerfView : UserControl
         // 直接显示会变成「未知(0)」，看着像机器报了错。按"没读到"处理；
         // 其它不认识的码仍如实写出（那是真异常，值得看见）。
         var code = status?.GfxMode is { } raw && raw != 0 ? (long?)raw : null;
-        GfxNow.Text = code is { } c ? "当前：" + _api.GfxName(c) : "当前：--";
+        // 当前档只点按钮高亮（界面上没有「当前：xxx」那行字）；读不到时三个都不亮。
         foreach (var (key, button) in _gfxButtons) button.IsOn = code is { } v && v == key;
     }
 
@@ -1418,20 +1418,18 @@ public partial class PerfView : UserControl
         _ocRows["ps"] = UiKit.MakeKv(OcLive, "电源状态");
         _ocRows["temp"] = UiKit.MakeKv(OcLive, "温度");
         _ocRows["power"] = UiKit.MakeKv(OcLive, "功耗");
-        _ocRows["volt"] = UiKit.MakeKv(OcLive, "显卡电压");
 
         _ocRows["ps"].Root.ToolTip = "超频偏移只在 P0（最高性能档）生效；数字越大越省电";
-        _ocRows["volt"].Root.ToolTip = "GPU 核心供电电压，来自 HWiNFO（NVML 无此接口）";
 
-        // 六行在卡里均匀铺开（要 align-content:space-evenly 的效果；
+        // 五行在卡里均匀铺开（要 align-content:space-evenly 的效果；
         // StackPanel 只会挤在一起，卡片一高就差得很明显）
+        // ⚠️ 显卡电压那一行 2026-11-28 起不显示：唯一来源是 HWiNFO，已整体移除。
         UiKit.EnableSpaceEvenly(OcLive);
     }
 
     private void UpdateOcLive()
     {
         var gpu = _status?.Gpu;
-        var volt = _status?.Hwmon?.Gpu?.Voltage;
         var nv = _ocNvml;
 
         _ocRows["clock"].Set(gpu?.Clock is { } clock ? Fmt(clock) + " MHz" : null);
@@ -1441,8 +1439,6 @@ public partial class PerfView : UserControl
         _ocRows["ps"].Set(nv?.Pstate is { } ps ? "P" + ps.ToString(CultureInfo.InvariantCulture) : null);
         _ocRows["temp"].Set(gpu?.Temp is { } temp ? Fmt(temp) + " °C" : null);
         _ocRows["power"].Set(gpu?.Power is { } power ? Fmt(power, 1) + " W" : null);
-        // 后端已用 0.2 < v < 2.0 挡过 0 与 19V 输入轨，这里判 null 就够
-        _ocRows["volt"].Set(volt is { } v ? Fmt(v, 2) + " V" : null);
 
         // 全缺就整块收起（项目规矩：不留「--」、不补 0、不拿旧值凑数）
         OcLive.Visibility = _ocRows.Values.Any(r => r.Root.Visibility == Visibility.Visible)
