@@ -63,16 +63,23 @@ public sealed partial class AppState
         if (Environment.TickCount64 < _cpuProfileRetryAt) return;
 
         var profile = CpuProfileFor(modeKey);
+        var fromStock = false;
         if (profile is null)
         {
-            // 该档没配过 ⇒ **一个字节都不写**，跟随固件。
+            // 该档没配过 ⇒ 按它的**原厂值**写一次（墙 = 原厂 35/55/110 + 157，电压不偏移），
+            // 但**不**存进配置（配置里只留用户点过「应用」的那些档）。
             //
-            // ⚠️ 不要在这里"把当前值固化成该档配置"（2026-11-28 试过，撤了）：
-            //    切档那一刻固件还没来得及把墙改成新档的（办公 35 / 游戏 55 / 狂暴 110），
-            //    拍到的还是上一档的值 —— 固化下来就等于把 110 W 写进了办公档，
-            //    之后每次切回办公都会把我们这份错误的值重放上去，把固件本来正确的墙盖掉。
-            _cpuProfileApplied = modeKey;
-            return;
+            // ⚠️ 不能"什么都不写"（2026-11-28 用户：「切其他的还是狂暴模式的配置」）：
+            //    固件切档**不会**改 MSR 0x610 / 0x150 —— 实测切到办公档，MSR 里还是上一档的
+            //    110 W 与那套欠压。不写就等于"办公档继续用狂暴的配置"。
+            var stock = CpuPowerLimit.Stock(modeKey);
+            if (stock is null)
+            {
+                _cpuProfileApplied = modeKey;   // 连档位都认不出：不动手，别猜
+                return;
+            }
+            profile = new CpuProfile(stock.Value.Pl1, stock.Value.Pl2, 0, 0, 0, 0, 0, 0);
+            fromStock = true;
         }
 
         var r = PowerPlans.SetCpuLimit(profile.Pl1W, profile.Pl2W,
@@ -84,7 +91,9 @@ public sealed partial class AppState
         {
             _cpuProfileApplied = modeKey;
             _cpuProfileLastError = null;
-            Console.WriteLine($"[perf] 已按「{ModeLabelOf(modeKey)}」的配置重放 CPU 调校：{profile.Summary()}");
+            Console.WriteLine(fromStock
+                ? $"[perf] 切到「{ModeLabelOf(modeKey)}」：该档没有自定义配置，按原厂值写回 {profile.Summary()}"
+                : $"[perf] 已按「{ModeLabelOf(modeKey)}」的配置重放 CPU 调校：{profile.Summary()}");
             return;
         }
 
