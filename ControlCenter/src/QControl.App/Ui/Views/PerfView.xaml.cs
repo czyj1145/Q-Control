@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using QControl.App.Http.Contract;
 using QControl.App.Ui.Controls;
+using QControl.Core.Display;
 using QControl.Core.Power;
 using QControl.Hal.Sensors;
 
@@ -1259,12 +1260,13 @@ public partial class PerfView : UserControl
         var limits = dto.Limits;
 
         // 型号（nvmlDeviceGetName）。标签位置有限，而 NVML 给的全名是
-        // 「NVIDIA GeForce RTX 5070 Ti Laptop GPU」—— 厂商/系列前缀在这一页没有信息量，
-        // 去掉它们只留型号；全名挂在悬停提示里，需要时仍能看到。
+        // 「NVIDIA GeForce RTX 5070 Ti Laptop GPU」—— 厂商/系列/机型后缀在这一页没有信息量，
+        // 裁法在 Core（GpuNaming.Short，有单测覆盖各种卡名）；全名仍挂在悬停提示里。
         var name = cap?.Name ?? "";
-        OcName.Text = ShortGpuName(name);
+        var shortName = GpuNaming.Short(name);
+        OcName.Text = shortName;
         OcNameBox.ToolTip = name.Length > 0 ? name : null;
-        OcNameBox.Visibility = name.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        OcNameBox.Visibility = shortName.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         ApplySliderRange(OcCoreSlider, limits?.GpuOcCore?.Min, limits?.GpuOcCore?.Max,
             cap?.Core?.EffMin, cap?.Core?.EffMax, -1000, 1000);
@@ -1369,19 +1371,6 @@ public partial class PerfView : UserControl
         var hi = limitMax ?? (long)fallbackMax;
         slider.Minimum = Math.Max(lo, driverMin ?? lo);
         slider.Maximum = Math.Min(hi, driverMax ?? hi);
-    }
-
-    /// <summary>
-    /// 把 NVML 的显卡全名裁成型号：
-    /// 「NVIDIA GeForce RTX 5070 Ti Laptop GPU」→「RTX 5070 Ti Laptop GPU」。
-    /// 只削这两个固定前缀（大小写不敏感），别的名字原样返回 —— 不猜厂商、不截断型号。
-    /// </summary>
-    private static string ShortGpuName(string name)
-    {
-        var s = name;
-        if (s.StartsWith("NVIDIA ", StringComparison.OrdinalIgnoreCase)) s = s[7..].TrimStart();
-        if (s.StartsWith("GeForce ", StringComparison.OrdinalIgnoreCase)) s = s[8..].TrimStart();
-        return s;
     }
 
     private void SyncOcLabels()
