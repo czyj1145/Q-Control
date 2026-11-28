@@ -90,9 +90,6 @@
                       语义要求 IsOn 只由真值渲染，写死在 XAML 里就会被 WPF 的按钮状态带跑。
                    ⚠️ 没有电池的机型整行收起（这里没有"拔掉适配器"这回事，见 SyncAutoRow） -->
               <StackPanel x:Name="AutoHost" Margin="0,10,0,0" Visibility="Collapsed"/>
-              <!-- 进程联动（presets.perf.link）：检测到配置里的进程就切到目标档，退出后还回去。
-                   与拔电切档同一行式样；开关真源在 model.json，点击不改 IsOn。 -->
-              <StackPanel x:Name="LinkHost" Margin="0,8,0,0" Visibility="Collapsed"/>
 
               <!-- 笔记本屏幕亮度（2026-11-05）：切档会切电源计划，而每条计划各自存着「显示器亮度」
                    索引（本机 平衡 75 / 办公 55 / 游戏 50 / 高性能 40）⇒ 一切档屏幕就跳。
