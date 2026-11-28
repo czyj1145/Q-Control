@@ -30,6 +30,99 @@ public sealed partial class AppState
     /// <summary>上一次失败的原因 —— 同一条原因只打一行日志。</summary>
     private string? _cpuProfileLastError;
 
+    /// <summary>上一次看到的 ThrottleStop 状态（null = 还没查过）。</summary>
+    private bool? _tsSeen;
+
+    /// <summary>
+    /// ThrottleStop 退出后把 MSR 收回我们手里 —— 每条采样拍调一次（带缓存的前缀匹配，代价可忽略）。
+    ///
+    /// 为什么必须有（2026-11-28 用户报「我都退出 TS 了，PL1/PL2 还是 TS 的配置」）：
+    ///   MSR 是**寄存器**，不是配置文件。TS 退出只是停掉它自己的守护线程，它最后写进去的
+    ///   80/80 W 与那套欠压**原封不动留在寄存器里** —— 没有谁会自动写回去，它就一直是有效值，
+    ///   直到重启 / 睡眠唤醒 / 换 EC 档位（这三条我们自己会重放）。所以"TS 退出"这件事必须
+    ///   由我们察觉并接手，否则界面上就是一个没人负责的数。
+    ///
+    /// 收回什么（两档口径，都不猜）：
+    ///   ① 该档有用户存过的配置 ⇒ 整套按配置重放（墙 + 六路电压）。
+    ///   ② 该档没配过 ⇒ 整套按原厂：墙 = 该档原厂值，**六路电压归零**（用户 2026-11-28 定：
+    ///      "要，电压也归零"）。原厂偏移没有可信来源，0 mV 就是"不偏移"的唯一正确表达；
+    ///      留着 TS 留下的 -125 mV 等于替它继续生效，那才是没收回。
+    /// </summary>
+    internal void WatchTsHandover(string? modeKey)
+    {
+        var running = QControl.Hal.Msr.ThrottleStopGuard.IsRunning();
+        var was = _tsSeen;
+        _tsSeen = running;
+
+        if (was != true || running) return;      // 只在「在跑 → 退出」那一下动手
+
+        if (modeKey is null)
+        {
+            Console.WriteLine("[perf] ThrottleStop 已退出，但当前档位读不到：MSR 里仍是它留下的值"
+                              + "（切一次档位就能收回）");
+            return;
+        }
+
+        var profile = CpuProfileFor(modeKey);
+        var stock = CpuPowerLimit.Stock(modeKey);
+
+        System.Text.Json.Nodes.JsonObject? r = null;
+        var plOnly = false;                      // 只收回了墙、电压没写成（下面会解释）
+
+        if (profile is not null)
+        {
+            r = PowerPlans.SetCpuLimit(profile.Pl1W, profile.Pl2W,
+                profile.CoreMv, profile.CacheMv, profile.GtMv, profile.GtUnsliceMv,
+                profile.SaMv, profile.ECacheMv);
+        }
+        else if (stock is { } s)
+        {
+            r = PowerPlans.SetCpuLimit(s.Pl1, s.Pl2, 0, 0, 0, 0, 0, 0);
+
+            // ⚠️ 固件开着 Undervolt Protection 时电压写会被"接受但不生效"，
+            //    `SetCpuLimit` 一比读回就提前返回 ⇒ **墙也跟着没写**。而墙才是用户最主要的诉求，
+            //    所以退一步只写墙，并在日志里说清电压没归零。
+            if (!SetOk(r))
+            {
+                var wallOnly = PowerPlans.SetCpuLimit(s.Pl1, s.Pl2);
+                if (SetOk(wallOnly))
+                {
+                    r = wallOnly;
+                    plOnly = true;
+                }
+            }
+        }
+
+        if (r is null)
+        {
+            Console.WriteLine("[perf] ThrottleStop 已退出，但这一档既没有配置也认不出原厂墙：MSR 没动");
+            return;
+        }
+
+        if (!SetOk(r))
+        {
+            var why = r["error"] is System.Text.Json.Nodes.JsonValue ev && ev.TryGetValue<string>(out var e)
+                ? e
+                : r.ToJsonString();
+            Console.WriteLine($"[perf] ThrottleStop 已退出，收回 MSR 失败：{why}（切一次档位会重试）");
+            return;
+        }
+
+        // 记成"这一档已套用"，免得紧跟着的 WatchCpuProfile 又按"没配过的档"重写一遍
+        _cpuProfileApplied = modeKey;
+        _cpuProfileLastError = null;
+
+        Console.WriteLine(profile is not null
+            ? $"[perf] ThrottleStop 已退出：按「{ModeLabelOf(modeKey)}」的配置收回 MSR —— {profile.Summary()}"
+            : $"[perf] ThrottleStop 已退出：该档没有自定义配置，按原厂值收回 ——"
+              + $" 功耗墙 {stock!.Value.Pl1} / {stock.Value.Pl2} W、六路电压归零"
+              + (plOnly ? "（电压那一步被固件拦下，先收回了墙；想看原因就切一次档位再看日志）" : ""));
+    }
+
+    /// <summary>`SetCpuLimit` 的回包是不是 `ok:true`。</summary>
+    private static bool SetOk(System.Text.Json.Nodes.JsonObject? r)
+        => r?["ok"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<bool>(out var b) && b;
+
     /// <summary>该档的 CPU 配置（null = 没配过 ⇒ 跟随固件）。</summary>
     public CpuProfile? CpuProfileFor(string modeKey)
         => CpuProfile.Parse(_model.Get("perf", "modes", modeKey, "cpu"));
