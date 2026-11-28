@@ -1092,6 +1092,60 @@ public partial class PerfView : UserControl
 
 
     /// <summary>
+    /// 「恢复默认」：六路电压回 0 mV（出厂默认）+ 功耗墙回**当前档的原厂值**。
+    ///
+    /// 为什么功耗墙要跟档位走：0x610 里的墙本来就是 EC 切档时固件自己写的
+    /// （办公 35 / 游戏 55 / 狂暴 110，PL2 恒 157，见 <see cref="CpuPowerLimit.Stock"/>），
+    /// 手调只是让它偏离固件原本的设定 ⇒ "恢复默认"= 交回这一档的原厂值，不是一个抽象常数。
+    /// 档位读不到（EC 没报 / 报了个不认识的码）就**只复位电压**：绝不拿猜出来的瓦数往 MSR 里写。
+    ///
+    /// ⚠️ 一次请求发完：六路电压 + 两个墙走同一个 MSR 通道、同一把 TS 守卫，
+    ///    拆成八次点只会制造中间态。成败仍以回包里的读回值渲染（<see cref="ApplyPowerResult"/>）。
+    /// </summary>
+    private async void CpuReset_Click(object sender, RoutedEventArgs e)
+    {
+        if (_plBusy || _voltBusy) return;
+
+        var mode = _status?.Perf?.Mode;
+        var stock = CpuPowerLimit.Stock(mode);
+
+        var body = new JsonObject
+        {
+            ["core_mv"] = 0,
+            ["cache_mv"] = 0,
+            ["e_cache_mv"] = 0,
+            ["gt_mv"] = 0,
+            ["gt_unslice_mv"] = 0,
+            ["sa_mv"] = 0,
+        };
+        if (stock is { } s)
+        {
+            body["pl1_w"] = s.Pl1;
+            body["pl2_w"] = s.Pl2;
+        }
+
+        _plBusy = true;
+        CpuResetButton.IsEnabled = false;
+        try
+        {
+            var result = await Task.Run(() => _api.Post("/api/power/cpu-limit", body));
+            ApplyPowerResult(result.Raw);
+
+            Toast(result.Ok
+                    ? stock is { } done
+                        ? $"已恢复默认：六路电压回 0 mV，功耗墙回到「{ModeLabel(mode!)}」原厂 {done.Pl1} W / {done.Pl2} W"
+                        : "已恢复默认：六路电压回 0 mV（当前档位读不到，功耗墙没动）"
+                    : result.Why("恢复默认失败"),
+                result.Ok);
+        }
+        finally
+        {
+            _plBusy = false;
+            CpuResetButton.IsEnabled = true;
+        }
+    }
+
+    /// <summary>
     /// 用回包里的读回值渲染（Hal 的 `CpuLimitState` / `SetCpuLimit` 都是同一套字段）。
     /// 缺字段就沿用上一次真值，而不是显示一个假状态。
     /// </summary>

@@ -57,4 +57,37 @@ public class CpuPowerLimitTests
         Assert.False(CpuPowerLimit.Pl2BelowPl1(60, 80));
         Assert.False(CpuPowerLimit.Pl2BelowPl1(80, 80));
     }
+
+    // ---- 「恢复默认」要回到的原厂墙（EC 切档时固件自己写的值）----
+
+    [Theory]
+    [InlineData("office", 35)]
+    [InlineData("game", 55)]
+    [InlineData("beast", 110)]
+    public void 各档原厂PL1按实测三十五六十一百一十(string mode, int pl1)
+    {
+        var stock = CpuPowerLimit.Stock(mode);
+        Assert.NotNull(stock);
+        Assert.Equal(pl1, stock!.Value.Pl1);
+        Assert.Equal(157, stock.Value.Pl2);      // PL2 三档恒 157，不许跟着档位变
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("unknown")]
+    [InlineData("office1")]      // 差一个字也不能命中
+    public void 档位未知时不给猜的瓦数(string? mode)
+        => Assert.Null(CpuPowerLimit.Stock(mode));
+
+    [Fact]
+    public void 原厂墙必须落在滑块区间内_否则恢复默认会被钳成另一个数()
+    {
+        foreach (var mode in new[] { "office", "game", "beast" })
+        {
+            var (pl1, pl2) = CpuPowerLimit.Stock(mode)!.Value;
+            Assert.Equal(pl1, CpuPowerLimit.ClampPl1(pl1));
+            Assert.Equal(pl2, CpuPowerLimit.ClampPl2(pl2));
+        }
+    }
 }

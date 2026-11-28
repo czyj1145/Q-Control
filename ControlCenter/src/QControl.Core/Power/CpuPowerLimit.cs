@@ -39,6 +39,24 @@ public static class CpuPowerLimit
         return watts;
     }
 
+    /// <summary>
+    /// 该档的**原厂功耗墙**（EC 切档时固件自己会写的那一对值）。
+    ///
+    /// 本机实测：办公 35 / 游戏 55 / 狂暴 110 W，PL2 三档恒 157 W
+    /// （见 docs/PROTOCOL.md 与 DETAILS 里的 0x610 观察记录）。
+    /// 用途只有一个：「恢复默认」把用户手调过的墙交回固件原本会给的值。
+    ///
+    /// ⚠️ 档位未知（EC 没报 Mode / 报了个不认识的码）就回 null —— 宁可只复位电压，
+    ///    也不要拿一个猜出来的瓦数往 MSR 里写。
+    /// </summary>
+    public static (int Pl1, int Pl2)? Stock(string? modeKey) => modeKey switch
+    {
+        "office" => (35, 157),
+        "game" => (55, 157),
+        "beast" => (110, 157),
+        _ => null,
+    };
+
     /// <summary>界面上的值文案（`80 W`）。</summary>
     public static string Label(int watts)
         => watts.ToString(System.Globalization.CultureInfo.InvariantCulture) + " W";
