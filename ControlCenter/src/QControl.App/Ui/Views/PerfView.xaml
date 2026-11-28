@@ -219,7 +219,7 @@
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Oc}"/>
-              <TextBlock Text="显卡超频" Style="{StaticResource CardTitle}"/>
+              <TextBlock Text="显卡" Style="{StaticResource CardTitle}"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
               <!-- 型号（NVML 的 nvmlDeviceGetName）：读不到就整块不显示 -->

@@ -19,7 +19,7 @@ using LidSwitch = QControl.Hal.Sys.LidSwitch;
 namespace QControl.App.Ui.Views;
 
 /// <summary>
-/// 性能页：系统模式 / 显卡模式 / 电源计划 / 显卡超频。
+/// 性能页：系统模式（档位 / 亮度 / CPU 功耗 / 电源计划）/ 显卡（模式 + 超频）。
 ///
 /// 看起来"多余"的分支都是必要的，别因为更简洁删掉：
 ///   · 切模式的顺序：**点按钮即 arm → 写 EC → 最后切电源计划**。
@@ -269,7 +269,15 @@ public partial class PerfView : UserControl
         _status = status;
 
         // 超频卡里那两项只有 NVML 给，5 秒刷一次就够
-        if (++_tick % 5 == 0) RefreshOc();
+        if (++_tick % 5 == 0)
+        {
+            RefreshOc();
+
+            // CPU 功耗块（含「ThrottleStop 是否在跑」）也 5 秒对一次表。
+            // TS 是用户随时会开关的外部程序：只靠进页面读一次，界面就永远不知道它开了
+            // —— 2026-11-28 用户报「没看到 TS 的拦截」，这是其中一半原因（另一半是当时确实没开）。
+            RefreshCpuPower();
+        }
 
         // 亮度：FN 键 / Windows 设置都会改它，10 秒对一次表就够（WMI 一次 20~50ms，别每拍读）
         if (++_brightTick % 10 == 0) RefreshBrightness();
@@ -607,6 +615,15 @@ public partial class PerfView : UserControl
 
     // 一次后台读：计划清单 + 每条的具体数值（同一个 Task.Run 里做完，界面线程不碰系统调用）
     private void RefreshPlans() => Offload(ReadPlans, RenderPlans);
+
+    /// <summary>
+    /// 只重读「CPU 功耗」这一块（PL / 四路电压 / ThrottleStop 是否在跑）。
+    ///
+    /// 为什么单独开一条：电源计划那套（枚举计划 + 每条六个注册表值）太重，不该每 5 秒跑一次；
+    /// 而 TS 是外部程序，用户随时可能打开或关掉，界面必须自己能察觉。
+    /// 常读的东西只有 MSR 两个地址 + 一次进程表扫描，很轻。
+    /// </summary>
+    private void RefreshCpuPower() => Offload(() => _api.CpuPower(), RenderCpuPower);
 
     /// <summary>上一次渲染电源计划用的数据（null = 还没读到）。换主题时拿它原地重画。</summary>
     private (PowerPlansDto? Plans,

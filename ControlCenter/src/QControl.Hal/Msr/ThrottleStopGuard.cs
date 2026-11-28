@@ -12,20 +12,21 @@ namespace QControl.Hal.Msr;
 ///   · 这不是协议冲突，也不会伤硬件（单次 wrmsr 是原子的），纯粹是同一个旋钮两个主人。
 ///     所以**写入侧直接拒绝**，并说清"先退出 TS 再调"；读取侧照旧（读到的就是真值）。
 ///
-/// ⚠️ 只看进程名 `ThrottleStop`。TS 退出时会连驱动一起删掉，那种情况不需要拦 ——
-///    驱动没了，我们的写本来就会失败并给出自己的原因。
+/// ⚠️ 进程名按**前缀**匹配（`ThrottleStop*`），不是精确等于 `ThrottleStop`：
+///    汉化版的进程名带版本与后缀（本机见过 `ThrottleStop v9.6.0 Chs`），
+///    精确匹配会把"它明明开着、我们却不拦"这件事做出来。
 /// ⚠️ 2 秒缓存：进页面读一次状态、拖一次滑块各查一次，不必每次都枚举进程表。
 /// </summary>
 public static class ThrottleStopGuard
 {
     private const int CacheMs = 2000;
-    private const string ProcessName = "ThrottleStop";
+    private const string ProcessPrefix = "ThrottleStop";
 
     private static readonly object Gate = new();
     private static bool _last;
     private static long _at = long.MinValue / 2;   // 第一次一定真查
 
-    /// <summary>ThrottleStop 主程序是否在跑。</summary>
+    /// <summary>ThrottleStop 主程序是否在跑（含汉化版）。</summary>
     public static bool IsRunning()
     {
         lock (Gate)
@@ -43,11 +44,24 @@ public static class ThrottleStopGuard
     {
         try
         {
-            var procs = Process.GetProcessesByName(ProcessName);
-            if (procs.Length == 0) return false;
+            // 进程名（不含 .exe）以前缀比对；拿不到 ProcessName（进程刚退出 / 拒绝访问）就跳过
+            foreach (var p in Process.GetProcesses())
+            {
+                using (p)
+                {
+                    try
+                    {
+                        if (p.ProcessName.StartsWith(ProcessPrefix, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                    catch
+                    {
+                        // 单个进程读不到名字不该影响整体判断
+                    }
+                }
+            }
 
-            foreach (var p in procs) p.Dispose();
-            return true;
+            return false;
         }
         catch
         {
