@@ -23,7 +23,8 @@ namespace QControl.App.Ui.SelfTest;
 internal static class UiShot
 {
     public static int Run(AppState? state, string outPath, string? page, string? theme,
-                          int width, int height, int waitMs, string? dialog = null, bool flip = false)
+                          int width, int height, int waitMs, string? dialog = null, bool flip = false,
+                          string? toast = null)
     {
         var exit = 1;
 
@@ -55,6 +56,11 @@ internal static class UiShot
                 if (height > 0) window.Height = height;
 
                 window.Show();
+
+                // 提示条版式回归（--ui-toast）：提示条位置靠固定底边距摆，肉眼看不出它会不会
+                // 压到页面底部那排按钮上（2026-11-28 就压过一次）。给一条永不超时的提示，
+                // 让截图把它和页面一起拍下来。停留时间给足（60s），截图那一刻绝不会已经消失。
+                if (!string.IsNullOrWhiteSpace(toast)) window.Toast(toast, ok: true, ms: 60_000);
 
                 // 对话框的视觉回归：把模态框当成一页拍下来（见 --ui-dialog）。
                 // "guide" 特殊：引导弹窗是独立 Window，拍它自己而不是主窗口。

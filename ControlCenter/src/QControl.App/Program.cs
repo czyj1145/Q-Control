@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
@@ -88,6 +88,9 @@ internal static class Program
         // 截图时顺便把一个模态框拍进去（confirm / choose）：对话框也是界面，
         // 圆角、遮罩透明度、按钮顺序、换行全都只能靠看图发现。
         var shotDialog = ArgValue(argv, "--ui-dialog");
+        // 截图时顺便弹一条提示条（--ui-toast <文案>）：提示条的位置只能靠看图确认
+        // 会不会压到页面底部的按钮（2026-11-28 背光页就压过一次）。
+        var shotToast = ArgValue(argv, "--ui-toast");
         // 截图前在活窗口里切一次主题（暗↔亮）：验证"切主题后界面有没有跟着变"。
         var shotFlip = argv.Contains("--flip");
         // 托盘菜单元图（暗/亮各一张）：菜单是分层窗口，走不了 --ui-shot，只能直接渲位图。
@@ -125,6 +128,7 @@ internal static class Program
                   --osd-shot <png>     把 OSD 卡片渲成 <png>-dark / -light 两张后退出
                   --theme <mode>       截图用：dark / light / auto（不影响用户偏好）
                   --size <WxH>         截图尺寸（默认跟窗口一致：1320x880 上限）
+                  --ui-toast <text>    截图时弹一条提示条（核位置会不会压住页面底部按钮）
                   --ui-dialog <kind>   截图时弹框拍进去：confirm / choose / gfx-confirm / guide /
                                        vendor-notrunning / vendor-nowindow（采集前的原厂门槛两版）
                   --flip               截图前在活窗口里切一次主题（验「切主题后是否跟着变」）
@@ -478,7 +482,7 @@ internal static class Program
         // 退出前把风扇交回曲线转速（与正常退出同口径）—— 否则这次快照运行会留下一个钉住的 UFA。
         if (shotPath is not null)
         {
-            var code = UiEntry.Shot(state, shotPath, uiPage, shotTheme, shotWidth, shotHeight, shotWait, shotDialog, shotFlip);
+            var code = UiEntry.Shot(state, shotPath, uiPage, shotTheme, shotWidth, shotHeight, shotWait, shotDialog, shotFlip, shotToast);
             try { state?.Fan.Stop(release: true); } catch { /* 退出路径不抛 */ }
             state?.Dispose();
             return code;
