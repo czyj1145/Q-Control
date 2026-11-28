@@ -72,6 +72,9 @@ public partial class PerfView : UserControl
     private string? _perfWant;
     private long _perfWantAt;
 
+    /// <summary>界面当前按哪一档渲染（`null` = 还没读到档位）。用来判断"档位真的变了"。</summary>
+    private string? _shownMode;
+
     private StatusDto? _status;
     private GpuOcStateDto? _oc;
     private GpuOcStateStatusDto? _ocNvml;
@@ -118,8 +121,6 @@ public partial class PerfView : UserControl
     private int? _pl2;
     private bool _plSyncing;
     private bool _plBusy;
-    private bool _plDragging;
-    private DispatcherTimer? _plTimer;
 
     // ---- 电压偏移（MSR 0x150 的 FIVR 六个平面，mV，≤0）----
     // 本页高度只够**一份**滑块，所以是"选平面 + 一条滑块"，不是六条并排。
@@ -139,11 +140,12 @@ public partial class PerfView : UserControl
 
     private readonly Dictionary<string, int> _voltMv = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CardButton> _voltSeg = new(StringComparer.Ordinal);
+
+    /// <summary>拖了但还没点「应用」的电压偏移（plane → mV）。切胶囊不会丢，应用成功后清空。</summary>
+    private readonly Dictionary<string, int> _voltPending = new(StringComparer.Ordinal);
+
     private string _voltPlane = "core";
     private bool _voltSyncing;
-    private bool _voltBusy;
-    private bool _voltDragging;
-    private DispatcherTimer? _voltTimer;
 
     /// <summary>
     /// 上次看到的盖子状态（null = 这台机器不报这个事件 ⇒ 永远不置灰）。
@@ -204,41 +206,12 @@ public partial class PerfView : UserControl
         VoltSlider.Minimum = CpuVoltageLimit.Min;
         VoltSlider.Maximum = CpuVoltageLimit.Max;
         VoltSlider.IsMoveToPointEnabled = true;
-        VoltSlider.AddHandler(Thumb.DragStartedEvent,
-            new DragStartedEventHandler((_, _) => _voltDragging = true));
-        VoltSlider.AddHandler(Thumb.DragCompletedEvent,
-            new DragCompletedEventHandler((_, _) =>
-            {
-                _voltDragging = false;
-                _voltTimer?.Stop();
-                _ = OnVoltCommit();
-            }));
 
-        _voltTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-        _voltTimer.Tick += (_, _) =>
-        {
-            _voltTimer!.Stop();
-            _ = OnVoltCommit();
-        };
-
-
-        // 真功耗墙：同一套节奏（拖动只改数字、松手提交、键盘/点轨道走防抖）
+        // 真功耗墙：与电压同一套记账方式（拖动只改数字，点「应用」才写）
         Pl1Slider.ValueChanged += Pl_ValueChanged;
         Pl2Slider.ValueChanged += Pl_ValueChanged;
         Pl1Slider.IsMoveToPointEnabled = true;
         Pl2Slider.IsMoveToPointEnabled = true;
-        foreach (var s in new[] { Pl1Slider, Pl2Slider })
-        {
-            s.AddHandler(Thumb.DragStartedEvent,
-                new DragStartedEventHandler((_, _) => _plDragging = true));
-            s.AddHandler(Thumb.DragCompletedEvent,
-                new DragCompletedEventHandler((_, _) =>
-                {
-                    _plDragging = false;
-                    _plTimer?.Stop();
-                    _ = OnPlCommit();
-                }));
-        }
 
         // ⚠️ Root 要撑满视口，卡片组才有"上下居中"可言 ——
         //    FillViewport **只钉 Root 的 MinHeight**，卡片高度仍由内容决定
@@ -342,6 +315,21 @@ public partial class PerfView : UserControl
         {
             PerfState.Text = ModeLabel(mode);
             foreach (var (key, button) in _modeButtons) button.IsOn = key == mode;
+
+            // 档位真的变了（点卡 / FN / 拔电自动 / 原厂侧自己换都可能）：
+            // · 没应用的改动属于**旧档**，留着会把"游戏档 -100"带进办公档 ⇒ 作废并说明；
+            // · 滑块回到新档的真值（后端在采样那一拍会把该档配置重放进 MSR，最多晚一拍）。
+            if (mode != _shownMode)
+            {
+                if (_shownMode is not null && _voltPending.Count > 0)
+                {
+                    _voltPending.Clear();
+                    Toast("模式已切换：上一档没应用的改动已作废", false);
+                }
+                _shownMode = mode;
+                RenderVolt();
+                SyncApplyState();
+            }
         }
         else if (perf?.Apmd is not null && _perfWant is null)
         {
@@ -929,15 +917,19 @@ public partial class PerfView : UserControl
 
         if (!hasPl) return;
 
-        if (!_plDragging && !_plBusy && !Pl1Slider.IsMouseCaptureWithin)
+        // 用户拖过但没点「应用」的滑块别被真值盖回去（那就是"跟人抢手柄"）
+        var pl1Dirty = _pl1 is { } a0 && CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value)) != a0;
+        var pl2Dirty = _pl2 is { } b0 && CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value)) != b0;
+
+        if (!pl1Dirty && !_plBusy && !Pl1Slider.IsMouseCaptureWithin)
             RenderPlValue(true, p.Pl1!.Value);
-        if (!_plDragging && !_plBusy && !Pl2Slider.IsMouseCaptureWithin)
+        if (!pl2Dirty && !_plBusy && !Pl2Slider.IsMouseCaptureWithin)
             RenderPlValue(false, p.Pl2!.Value);
     }
 
-    // ---------------------------------------------------------------- 电压偏移（FIVR 四路）
+    // ---------------------------------------------------------------- 电压偏移（FIVR 六路）
 
-    /// <summary>切换"当前在调哪一路"。**只换显示，不写硬件** —— 写完一路再切一路，互不牵连。</summary>
+    /// <summary>切换"当前在调哪一路"。**只换显示，不写硬件**；未应用的改动按路记着，切回来还在。</summary>
     private void SelectVoltPlane(string plane)
     {
         _voltPlane = plane;
@@ -945,74 +937,47 @@ public partial class PerfView : UserControl
         RenderVolt();
     }
 
-    /// <summary>把当前平面的真值渲染到那条滑块上。用户正握着滑块 / 正在提交时不回写（与亮度同一条规矩）。</summary>
+    /// <summary>
+    /// 把当前平面该显示的值渲染到滑块上。显示优先级：**未应用的改动 &gt; MSR 真值**
+    /// （切胶囊时没点应用的那一路不能被真值悄悄抹掉，否则用户以为自己改了）。
+    /// 用户正握着滑块 / 正在提交时不回写（与亮度同一条规矩）。
+    /// </summary>
     private void RenderVolt()
     {
         var spec = VoltPlanes.FirstOrDefault(p => p.Plane == _voltPlane);
         VoltSlider.ToolTip = (spec.Label ?? _voltPlane) + "：" + (spec.Tooltip ?? "") + "。负值＝欠压；起点是 CPU 里读回的真值。"
                              + "再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放";
 
-        if (!_voltMv.TryGetValue(_voltPlane, out var mv))
+        int? shown = _voltPending.TryGetValue(_voltPlane, out var pending) ? pending
+                   : _voltMv.TryGetValue(_voltPlane, out var mv) ? mv
+                   : null;
+
+        if (shown is not { } value)
         {
             VoltValue.Text = "—";
             return;
         }
 
-        VoltValue.Text = CpuVoltageLimit.Label(mv);
-        if (_voltDragging || _voltBusy || _voltSyncing || VoltSlider.IsMouseCaptureWithin) return;
+        VoltValue.Text = CpuVoltageLimit.Label(value);
+        if (_voltSyncing || VoltSlider.IsMouseCaptureWithin) return;
 
         _voltSyncing = true;
-        VoltSlider.Value = mv;
+        VoltSlider.Value = value;
         _voltSyncing = false;
     }
 
     private void Volt_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        var v = (int)Math.Round(e.NewValue);
+        var v = CpuVoltageLimit.Clamp((int)Math.Round(e.NewValue));
         VoltValue.Text = CpuVoltageLimit.Label(v);
 
-        if (_voltSyncing) return;
-        if (_voltDragging) return;
+        if (_voltSyncing) return;      // 回填，不是用户操作
 
-        _voltTimer?.Stop();
-        _voltTimer?.Start();
-    }
+        // 只记账、不写硬件：等「应用」一次提交（与显卡超频同一套操作方式）
+        if (_voltMv.TryGetValue(_voltPlane, out var now) && v == now) _voltPending.Remove(_voltPlane);
+        else _voltPending[_voltPlane] = v;
 
-    /// <summary>
-    /// 提交当前平面的电压。**只发这一路**：四路是四个独立旋钮，一起发会让"某一路被固件拦"
-    /// 莫名其妙地把另外三路也牵连进去（且失败时不知道该怪谁）。
-    /// </summary>
-    private async Task OnVoltCommit()
-    {
-        if (_voltBusy)
-        {
-            // 上一笔还没回：重新排队，别丢用户最后一次拖动
-            _voltTimer?.Stop();
-            _voltTimer?.Start();
-            return;
-        }
-
-        var plane = _voltPlane;
-        var want = (int)Math.Round(VoltSlider.Value);
-        if (_voltMv.TryGetValue(plane, out var cur) && want == cur) return;   // 拖回原值 = 不用发
-
-        _voltBusy = true;
-        try
-        {
-            var result = await Task.Run(() => _api.Post("/api/power/cpu-limit",
-                new JsonObject { [plane + "_mv"] = want }));
-
-            ApplyPowerResult(result.Raw);
-            if (!result.Ok)
-            {
-                Toast(result.Why(CpuVoltageLimit.PlaneLabel(plane) + " 设置失败"), false);
-                RenderVolt();                  // 失败就把滑块拉回真值，别停在"看起来改了"的位置
-            }
-        }
-        finally
-        {
-            _voltBusy = false;
-        }
+        SyncApplyState();
     }
 
 
@@ -1038,55 +1003,100 @@ public partial class PerfView : UserControl
         else Pl2Value.Text = CpuPowerLimit.Label(w);
 
         if (_plSyncing) return;     // 回填，不是用户操作
-        if (_plDragging) return;    // 拖动中只更数字，松手由 DragCompleted 提交
 
-        _plTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
-        _plTimer.Tick -= Pl_TimerTick;
-        _plTimer.Tick += Pl_TimerTick;
-        _plTimer.Stop();
-        _plTimer.Start();
+        // 只改数字（与电压同一条规矩）：点「应用」才写进 MSR
+        SyncApplyState();
     }
 
-    private void Pl_TimerTick(object? sender, EventArgs e)
+    // ---------------------------------------------------------------- 应用 / 恢复默认
+
+    /// <summary>界面上有没有**没点应用**的改动（功耗墙两条 + 六路电压任一）。</summary>
+    private bool HasPendingChanges()
     {
-        _plTimer?.Stop();
-        _ = OnPlCommit();
+        if (_pl1 is { } a && CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value)) != a) return true;
+        if (_pl2 is { } b && CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value)) != b) return true;
+        return _voltPending.Count > 0;
     }
+
+    /// <summary>「应用」按钮只在真有改动时点亮 —— 灰着就是"没有要写的东西"，不用点。</summary>
+    private void SyncApplyState()
+        => CpuApplyButton.IsEnabled = !_plBusy && HasPendingChanges();
+
+    /// <summary>某一路该取的值：未应用的改动优先，其次 MSR 真值（读不到就 null）。</summary>
+    private int? VoltOf(string plane)
+        => _voltPending.TryGetValue(plane, out var p) ? p
+         : _voltMv.TryGetValue(plane, out var v) ? v
+         : null;
 
     /// <summary>
-    /// 提交功耗墙。两个值一起写（PL1/PL2 在同一个 MSR 里，分开写等于写两次）。
-    /// 成败以**回包里的读回值**渲染 —— Hal 那边写完会立刻读一次 0x610 并比对。
+    /// 「应用」：一次把**这一档**的功耗墙 + 六路欠压写进 MSR，并存进该档配置。
+    ///
+    /// 为什么要存（2026-11-28 用户要求「每个系统模式的配置也不同」）：
+    /// 写进 MSR 的值是易失的、而且是全局一套；只有存回 `presets.perf.modes[档].cpu`，
+    /// 切档回来时后端才能把这一档原样重放（见 AppState.WatchCpuProfile）。
+    ///
+    /// ⚠️ 先写硬件、成功了才存配置 —— 反过来会出现"配置说 55 W、硬件还是 100 W"；
+    ///    档位读不到（EC 没报）就只写硬件、不存：存到哪一档都是猜的。
     /// </summary>
-    private async Task OnPlCommit()
+    private async void CpuApply_Click(object sender, RoutedEventArgs e)
     {
-        if (_plBusy)
-        {
-            _plTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
-            _plTimer.Stop();
-            _plTimer.Tick -= Pl_TimerTick;
-            _plTimer.Tick += Pl_TimerTick;
-            _plTimer.Start();
-            return;
-        }
+        if (_plBusy) return;
 
-        var want1 = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value));
-        var want2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value));
-        if (want1 == _pl1 && want2 == _pl2) return;
+        var mode = _status?.Perf?.Mode;
+        var pl1 = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value));
+        var pl2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value));
+
+        var body = new JsonObject();
+        if (_pl1 is not { } cur1 || pl1 != cur1) body["pl1_w"] = pl1;
+        if (_pl2 is not { } cur2 || pl2 != cur2) body["pl2_w"] = pl2;
+        foreach (var (plane, mv) in _voltPending) body[plane + "_mv"] = mv;
+        if (body.Count == 0) return;
+
+        var profile = new CpuProfile(pl1, pl2,
+            VoltOf("core"), VoltOf("cache"), VoltOf("e_cache"),
+            VoltOf("gt"), VoltOf("gt_unslice"), VoltOf("sa"));
 
         _plBusy = true;
+        CpuApplyButton.IsEnabled = false;
         try
         {
-            var result = await Task.Run(() => _api.Post("/api/power/cpu-limit",
-                new JsonObject { ["pl1_w"] = want1, ["pl2_w"] = want2 }));
-
+            var result = await Task.Run(() => _api.Post("/api/power/cpu-limit", body));
             ApplyPowerResult(result.Raw);
-            if (!result.Ok) Toast(result.Why("设置功耗墙失败"), false);
+
+            if (!result.Ok)
+            {
+                Toast(result.Why("应用失败"), false);
+                RenderVolt();              // 失败的滑块回到真值，别停在"看起来改了"
+                return;
+            }
+
+            _voltPending.Clear();
+
+            if (mode is null)
+            {
+                Toast("已生效，但当前档位读不到：没记进配置（切档后不会自动重放）", false);
+                return;
+            }
+
+            // 配置存的是**写完读回**的值（profile 里的 PL 可能被固件改过）
+            var saved = await Task.Run(() => _api.Post("/api/model/preset", new JsonObject
+            {
+                ["path"] = new JsonArray("perf", "modes", mode, "cpu"),
+                ["value"] = profile.ToJson(),
+            }));
+
+            Toast(saved.Ok
+                    ? $"已应用并记入「{ModeLabel(mode)}」：{profile.Summary()}"
+                    : "已生效，但没能存进配置：" + saved.Why("保存失败") + "（切档后不会自动重放）",
+                saved.Ok);
         }
         finally
         {
             _plBusy = false;
+            SyncApplyState();
         }
     }
+
 
 
     /// <summary>
@@ -1102,7 +1112,7 @@ public partial class PerfView : UserControl
     /// </summary>
     private async void CpuReset_Click(object sender, RoutedEventArgs e)
     {
-        if (_plBusy || _voltBusy) return;
+        if (_plBusy) return;
 
         var mode = _status?.Perf?.Mode;
         var stock = CpuPowerLimit.Stock(mode);
@@ -1129,18 +1139,41 @@ public partial class PerfView : UserControl
             var result = await Task.Run(() => _api.Post("/api/power/cpu-limit", body));
             ApplyPowerResult(result.Raw);
 
-            Toast(result.Ok
-                    ? stock is { } done
-                        ? $"已恢复默认：六路电压回 0 mV，功耗墙回到「{ModeLabel(mode!)}」原厂 {done.Pl1} W / {done.Pl2} W"
-                        : "已恢复默认：六路电压回 0 mV（当前档位读不到，功耗墙没动）"
-                    : result.Why("恢复默认失败"),
-                result.Ok);
+            if (!result.Ok)
+            {
+                Toast(result.Why("恢复默认失败"), false);
+                return;
+            }
+
+            _voltPending.Clear();          // 没应用的改动作废（已经整体回默认了）
+
+            // 该档的配置一起清掉（空对象 ⇒ CpuProfile.Parse 视为"没配过"⇒ 切档跟随固件），
+            // 否则下次切回这一档又会把我们刚清掉的那套值重放回来。
+            var cleared = mode is null || await ClearCpuProfileAsync(mode);
+
+            Toast(stock is { } done
+                    ? $"已恢复默认：六路电压回 0 mV，功耗墙回到「{ModeLabel(mode!)}」原厂 {done.Pl1} W / {done.Pl2} W"
+                      + (cleared ? "（本档的自定义配置已清除）" : "，但配置没清掉：切档后还会重放旧值")
+                    : "已恢复默认：六路电压回 0 mV（当前档位读不到，功耗墙没动）",
+                cleared);
         }
         finally
         {
             _plBusy = false;
             CpuResetButton.IsEnabled = true;
+            SyncApplyState();
         }
+    }
+
+    /// <summary>清掉该档的 CPU 配置（写空对象，`CpuProfile.Parse` 会把它当"没配过"）。</summary>
+    private async Task<bool> ClearCpuProfileAsync(string mode)
+    {
+        var r = await Task.Run(() => _api.Post("/api/model/preset", new JsonObject
+        {
+            ["path"] = new JsonArray("perf", "modes", mode, "cpu"),
+            ["value"] = new JsonObject(),
+        }));
+        return r.Ok;
     }
 
     /// <summary>

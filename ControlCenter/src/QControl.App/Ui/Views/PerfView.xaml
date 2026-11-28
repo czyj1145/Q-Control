@@ -205,18 +205,27 @@
                               ToolTip="所选那一路的电压偏移（负值＝欠压），最深 -125 mV。起点是 CPU 里读回来的当前值，不是 0 —— 本机现在 core/cache/e_cache 是 -125 mV、gt/gt_unslice -24 mV、sa 0，那是之前用 ThrottleStop 调的，不是出厂默认。再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放"/>
                     </StackPanel>
 
-                    <!-- 免责声明 + 恢复默认（2026-11-28 用户要求）：功耗墙与欠压共用这一句，
-                         钉在两组滑块末尾，和右卡超频那条同一口径（**可见文字**，不是 tooltip）。
+                    <!-- 免责声明 + 应用 / 恢复默认（2026-11-28 用户要求）：
+                         功耗墙与欠压共用这一句，钉在两组滑块末尾，和右卡超频那条同一口径
+                         （**可见文字**，不是 tooltip）。
                          ⚠️ 只在滑块真的摆出来时显示（PlSliders 内）：TS 接管 / 没有 MSR 通道时
-                            这里没有任何可调控件，再挂风险提示与复位按钮只会误导。
+                            这里没有任何可调控件，再挂风险提示与按钮只会误导。
                          ⚠️ 按钮与声明**同一行**（声明在左、按钮钉右）：这一行的高度就是两者里高的那个，
-                            多摆一行按钮就会把左卡顶出视口。 -->
+                            多摆一行按钮就会把左卡顶出视口。
+                         ⚠️ 拖动只改数字，点「应用」才写 —— 与右卡「应用超频」同一套操作方式
+                            （2026-11-28 用户：显卡超频都有应用）。 -->
                     <DockPanel Margin="0,8,0,0" LastChildFill="True">
-                      <Button x:Name="CpuResetButton" DockPanel.Dock="Right" Content="恢复默认"
-                              Style="{StaticResource LinkButton}" Padding="10,3" FontSize="11.5"
-                              Margin="10,0,0,0" VerticalAlignment="Center"
-                              Click="CpuReset_Click"
-                              ToolTip="六路电压偏移写回 0 mV（出厂默认）；功耗墙回到当前档的原厂值（办公 35 / 游戏 55 / 狂暴 110 W，PL2 157 W）。当前档位读不到时只复位电压、不动功耗墙"/>
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
+                                  VerticalAlignment="Center" Margin="10,0,0,0">
+                        <Button x:Name="CpuApplyButton" Content="应用" IsEnabled="False"
+                                Style="{StaticResource LinkButton}" Padding="10,3" FontSize="11.5"
+                                Margin="0,0,6,0" Click="CpuApply_Click"
+                                ToolTip="把滑块上的改动一次写进 CPU（功耗墙 MSR 0x610、六路欠压 MSR 0x150），并记进**当前这一档**的配置 —— 切走再切回来会自动重放这套值。没有改动时是灰的"/>
+                        <Button x:Name="CpuResetButton" Content="恢复默认"
+                                Style="{StaticResource LinkButton}" Padding="10,3" FontSize="11.5"
+                                Click="CpuReset_Click"
+                                ToolTip="六路电压偏移写回 0 mV（出厂默认）；功耗墙回到当前档的原厂值（办公 35 / 游戏 55 / 狂暴 110 W，PL2 157 W），并清掉本档的自定义配置。当前档位读不到时只复位电压、不动功耗墙"/>
+                      </StackPanel>
                       <TextBlock Style="{StaticResource HintText}" VerticalAlignment="Center"
                                  Text="功耗墙超过机身散热能力＝长期高温、缩短寿命；欠压过头＝蓝屏、掉盘甚至开不了机。小步调整，异常就恢复默认，风险自担。"/>
                     </DockPanel>

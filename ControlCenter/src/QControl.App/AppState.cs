@@ -639,6 +639,11 @@ public sealed partial class AppState : IDisposable
                 // 与拔电切档同一个时钟：关着界面也照样跑，进程表每 2 拍（≈2~4 秒）扫一次。
                 var perfMode = Str((snap["perf"] as JsonObject)?["mode"]);
                 try { RestoreAutoStateOnStartup(perfMode); } catch { /* 恢复不许影响采样 */ }
+
+                // 按档重放 CPU 调校（功耗墙 + 六路欠压）：档位一变就把该档配置写进 MSR。
+                // 挂在这里而不是界面里 —— 档位有四条来路（点卡 / FN / 拔电 / 原厂侧），
+                // 只有"读到 APMD 变了"这一处能全覆盖，且关着界面也生效。
+                try { WatchCpuProfile(perfMode); } catch { /* 套用不许影响采样 */ }
                 if (++_linkTick % LinkTickEvery == 0)
                 {
                     try { WatchProcessLink(perfMode); } catch { /* 联动不许影响采样 */ }
