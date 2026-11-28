@@ -150,6 +150,27 @@ public sealed class CpuSensors : IDisposable
 
     // ---------------------------------------------------------------- 静态信息
 
+    /// <summary>
+    /// CPU 的 CPUID 厂商串（注册表 `VendorIdentifier`）：`GenuineIntel` / `AuthenticAMD`。
+    /// 读一次就留住 —— 它在一台机器上永远不变，而快照每 5 秒要问一次。
+    /// 读不到返回 null（**不要**拿型号名去硬猜，判定见 <see cref="QControl.Core.Power.CpuVendors.Classify"/>）。
+    /// </summary>
+    public static string? VendorId => _vendorId.Value;
+
+    private static readonly Lazy<string?> _vendorId = new(() =>
+    {
+        try
+        {
+            using var k = Registry.LocalMachine.OpenSubKey(
+                @"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
+            return (k?.GetValue("VendorIdentifier") as string)?.Trim();
+        }
+        catch
+        {
+            return null;
+        }
+    });
+
     private static string DetectName()
     {
         try

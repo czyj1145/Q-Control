@@ -233,12 +233,14 @@ internal sealed class LocalApi
 
     /// <summary>
     /// CPU 功耗整块状态（界面只认这个）。PL 不可用时 Pl1/Pl2 为 null；
-    /// 电压不可用（驱动不在 / 0x150 读不出来）时四个 mV 全为 null。
+    /// 电压不可用（驱动不在 / 0x150 读不出来）时六路 mV 全为 null。
+    /// `Vendor` = `intel` / `amd` / `other` / null（认不出来）：AMD 上 PL 与欠压**必然**都不可用，
+    /// 界面据此说「不支持 AMD」，而不是含混地说「通道不可用」（见 <see cref="QControl.Core.Power.CpuVendors"/>）。
     /// </summary>
     public sealed record CpuPowerInfo(
         bool PlAvailable, int? Pl1, int? Pl2, bool Locked,
         bool VoltAvailable, int? CoreMv, int? CacheMv, int? GtMv, int? GtUnsliceMv,
-        int? SaMv, int? ECacheMv, string? TuneReason, bool TsRunning);
+        int? SaMv, int? ECacheMv, string? TuneReason, bool TsRunning, string? Vendor = null);
 
     /// <summary>
     /// CPU 功耗整块状态：真 PL1/PL2 + 六路电压（都走 PawnIO 的 IntelMSR 模块）。
@@ -259,12 +261,13 @@ internal sealed class LocalApi
                 Int("core_offset_mv"), Int("cache_offset_mv"), Int("gt_offset_mv"),
                 Int("gt_unslice_offset_mv"), Int("sa_offset_mv"), Int("e_cache_offset_mv"),
                 n["tune_reason"] is JsonValue rv && rv.TryGetValue<string>(out var rs) ? rs : null,
-                Bool("ts_running") == true);
+                Bool("ts_running") == true,
+                n["cpu_vendor"] is JsonValue gv && gv.TryGetValue<string>(out var gs) ? gs : null);
         }
         catch
         {
             return new CpuPowerInfo(false, null, null, false, false,
-                null, null, null, null, null, null, null, false);
+                null, null, null, null, null, null, null, false, null);
         }
     }
 

@@ -260,6 +260,11 @@ public static partial class PowerPlans
         return new JsonObject
         {
             ["ok"] = true,
+            // CPU 厂商（2026-11-28）：功耗墙与欠压是 Intel 专有 MSR，AMD 上 pl/volt 必然都不可用。
+            // 界面靠这个字段把话说准（「不支持 AMD」而不是「通道不可用」—— 后者会让人去重装驱动）。
+            // 认不出来就是 null，**不默认 intel**。
+            ["cpu_vendor"] = QControl.Core.Power.CpuVendors.ToWire(
+                QControl.Core.Power.CpuVendors.Classify(CpuSensors.VendorId)),
             ["pl_available"] = available,
             ["pl1_w"] = pl1,
             ["pl2_w"] = pl2,
