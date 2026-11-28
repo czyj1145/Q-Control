@@ -351,7 +351,9 @@ public partial class PerfView : UserControl
             // · 滑块回到新档的真值（后端在采样那一拍会把该档配置重放进 MSR，最多晚一拍）。
             if (mode != _shownMode)
             {
-                if (_shownMode is not null && _voltPending.Count > 0)
+                // ⚠️ 判据用 HasPendingChanges()，别只看 _voltPending：只拖了功耗墙、没动电压
+                //    同样是"上一档的改动"，以前那种情况连一句说明都没有（2026-11-28 修）。
+                if (_shownMode is not null && HasPendingChanges())
                 {
                     _voltPending.Clear();
                     Toast("模式已切换：上一档没应用的改动已作废", false);
@@ -1003,17 +1005,28 @@ public partial class PerfView : UserControl
 
         if (!hasPl)
         {
+            // 只剩电压可调：按钮亮灭照样要跟着"现在还有没有要写的"重判一次
+            SyncApplyState();
             LogCpuUi();
             return;
         }
 
         // 用户拖过但没点「应用」的滑块别被真值盖回去（那就是"跟人抢手柄"）。
         // pl1Dirty / pl2Dirty 在函数开头就算好了（那时 _pl1/_pl2 还是上一次真值）。
-        if (!pl1Dirty && !_plBusy && !Pl1Slider.IsMouseCaptureWithin)
+        // ⚠️ **不要用 `_plBusy` 挡回填**（2026-11-28 修「没应用时点复位，滑块不回原值」）：
+        //    应用 / 复位这两条路自己是 `_plBusy = true` 里调进来的，一挡就等于"写完了却不刷新"
+        //    —— 偏偏那时 force 标记已经被消费掉，之后再也不会强制回填，滑块就永久停在拖出来的值上。
+        //    回填只是改控件 + `_plSyncing` 闸门，不写硬件，没理由受它限制。
+        if ((force || !pl1Dirty) && !Pl1Slider.IsMouseCaptureWithin)
             RenderPlValue(true, p.Pl1!.Value);
-        if (!pl2Dirty && !_plBusy && !Pl2Slider.IsMouseCaptureWithin)
+        if ((force || !pl2Dirty) && !Pl2Slider.IsMouseCaptureWithin)
             RenderPlValue(false, p.Pl2!.Value);
 
+        // ⚠️ 「应用」的亮灭要**跟着真值重判一次**（2026-11-28 修）：以前它只在拖动事件里算，
+        //    于是"切档把旧改动作废 → 滑块被强制回填到新档真值"之后，按钮还亮着，而
+        //    HasPendingChanges() 已经是 false ⇒ 点下去 body 为空、静默 return，看着像按钮坏了。
+        //    放在回填**之后**算，才对得上"现在还有没有要写的"。
+        SyncApplyState();
         LogCpuUi();
     }
 
@@ -1150,20 +1163,23 @@ public partial class PerfView : UserControl
         var pl2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value));
 
         var body = new JsonObject();
-        if (_pl1 is not { } cur1 || pl1 != cur1) body["pl1_w"] = pl1;
-        if (_pl2 is not { } cur2 || pl2 != cur2) body["pl2_w"] = pl2;
+        // ⚠️ `_pl1` 为 null = **这一拍没读到墙**（滑块此时是灰的，拖不动）。那种状态下绝不能
+        //    把滑块上的数当"用户改的值"发出去 —— 它停在 Minimum(15 W)，后端会把 15 W 当真写进 MSR。
+        if (_pl1 is { } cur1 && pl1 != cur1) body["pl1_w"] = pl1;
+        if (_pl2 is { } cur2 && pl2 != cur2) body["pl2_w"] = pl2;
         foreach (var (plane, mv) in _voltPending) body[plane + "_mv"] = mv;
         if (body.Count == 0) return;
-
-        var profile = new CpuProfile(pl1, pl2,
-            VoltOf("core"), VoltOf("cache"), VoltOf("e_cache"),
-            VoltOf("gt"), VoltOf("gt_unslice"), VoltOf("sa"));
 
         _plBusy = true;
         CpuApplyButton.IsEnabled = false;
         try
         {
             var result = await Task.Run(() => _api.Post("/api/power/cpu-limit", body));
+
+            // 与「恢复默认」同一条规矩：先作废未应用的改动，再按读回值渲染
+            // （固件可能把墙改小、电压按芯片体质夹过，界面要立刻显示真生效的那个数）。
+            if (result.Ok) _voltPending.Clear();
+
             _plForceSync = true;               // 写完了：滑块该回到读回值，别再"保护"它
             ApplyPowerResult(result.Raw);
 
@@ -1174,15 +1190,33 @@ public partial class PerfView : UserControl
                 return;
             }
 
-            _voltPending.Clear();
-
             if (mode is null)
             {
                 Toast("已生效，但当前档位读不到：没记进配置（切档后不会自动重放）", false);
                 return;
             }
 
-            // 配置存的是**写完读回**的值（profile 里的 PL 可能被固件改过）
+            // 配置存的是**写完读回**的值（2026-11-28 修）：固件改墙比改 APMD 慢，`PkgPowerLimitMsr.Write`
+            // 的读回值可能已经是它夹过的数；存"我要的"而不存"真生效的"，下次切档就会照着一个
+            // 根本没生效的值反复重写。⚠️ 通道读不到的那几项一律不写（`null` = 该项不动）——
+            // 尤其是 PL：读不到时滑块停在 Minimum(15 W)，把它记进配置等于给这一档存了 15 W 的墙。
+            bool F(string k) => result.Raw?[k] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+            var plOk = F("pl_available") && _pl1 is not null && _pl2 is not null;
+            var voltOk = F("volt_available");
+            // 未应用的改动已在上面清空 ⇒ VoltOf 此刻取的就是 `_voltMv`，即回包里读回的真值
+            var profile = new CpuProfile(
+                plOk ? _pl1 : null, plOk ? _pl2 : null,
+                voltOk ? VoltOf("core") : null, voltOk ? VoltOf("cache") : null,
+                voltOk ? VoltOf("e_cache") : null, voltOk ? VoltOf("gt") : null,
+                voltOk ? VoltOf("gt_unslice") : null, voltOk ? VoltOf("sa") : null);
+
+            // 一个真值都没读到（理论走不到：后端没有可用通道会直接拒）⇒ 别拿空对象去覆盖已有配置
+            if (profile.IsEmpty)
+            {
+                Toast("已生效，但读不回真值：这次没记进配置（切档后不会自动重放）", false);
+                return;
+            }
+
             var saved = await Task.Run(() => _api.Post("/api/model/preset", new JsonObject
             {
                 ["path"] = new JsonArray("perf", "modes", mode, "cpu"),
@@ -1244,6 +1278,14 @@ public partial class PerfView : UserControl
         try
         {
             var result = await Task.Run(() => _api.Post("/api/power/cpu-limit", body));
+
+            // ⚠️ **先作废"没应用的改动"，再按读回值渲染**（2026-11-28 修）：
+            //    RenderVolt 的显示优先级是「未应用的改动 > MSR 真值」，顺序反过来时那六个
+            //    未应用的值还压在 _voltPending 里 ⇒ 复位后滑块停在用户拖出来的旧位置，
+            //    跟紧接着那句「已恢复默认：六路电压回 0 mV」自相矛盾，要等下一拍（最多 5 秒）
+            //    才自己跳回 0。写失败时**不清** —— 那些改动没写进去，留着让用户重试。
+            if (result.Ok) _voltPending.Clear();
+
             _plForceSync = true;               // 复位了：滑块要跟着回原厂值
             ApplyPowerResult(result.Raw);
 
@@ -1257,8 +1299,6 @@ public partial class PerfView : UserControl
                 Toast(result.Why("恢复默认失败"), false);
                 return;
             }
-
-            _voltPending.Clear();          // 没应用的改动作废（已经整体回默认了）
 
             // 该档的配置一起清掉（空对象 ⇒ CpuProfile.Parse 视为"没配过"⇒ 切档跟随固件），
             // 否则下次切回这一档又会把我们刚清掉的那套值重放回来。
