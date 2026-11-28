@@ -1649,7 +1649,9 @@ public partial class PerfView : UserControl
 
         OcCoreSlider.IsEnabled = live && dto?.Cap?.Core?.Raw is not null;
         OcMemSlider.IsEnabled = live && dto?.Cap?.Mem?.Raw is not null;
-        OcApplyButton.IsEnabled = live && !_ocBusy;
+        // 与左卡 CPU 那颗「应用」同一口径（2026-11-28 用户问「怎么 CPU 不能点、显卡可以」）：
+        // **没有待应用的改动就灰着** —— 写同值只会白写一次 NVML set clocks，还让人误以为有东西要提交。
+        OcApplyButton.IsEnabled = live && !_ocBusy && HasOcPending();
         OcResetButton.IsEnabled = live && !_ocBusy;
 
         string text;
@@ -1723,7 +1725,12 @@ public partial class PerfView : UserControl
 
         if (ReferenceEquals(sender, OcCoreSlider)) _ocCorePending = (long)Math.Round(e.NewValue);
         else _ocMemPending = (long)Math.Round(e.NewValue);
+
+        SyncOcEnabled();                   // 「应用」的灰/亮跟着"有没有待提交的值"走
     }
+
+    /// <summary>有没有拖了还没点「应用」的超频偏移（决定那颗按钮亮不亮）。</summary>
+    private bool HasOcPending() => _ocCorePending is not null || _ocMemPending is not null;
 
     private void BuildOcLive()
     {
