@@ -527,8 +527,8 @@ public partial class SettingsView : UserControl
                     ? $"{who} · 已验证机型。风扇/性能模式/键盘背光/显卡模式都靠 EC 命令下发"
                     : $"{who} · 你已关闭 EC 写入：只显示状态，不再下发任何命令（读数照常）"
                 : on
-                    ? $"{who} · 未适配机型：已打开，按 NL5 语义读写（不对请反馈）"
-                    : $"{who} · 未适配机型，默认关闭；打开后按 NL5 语义下发";
+                    ? $"{who} · 已打开，按 NL5 语义读写（不对请反馈）"
+                    : $"{who} · 默认关闭；打开后按 NL5 语义下发";
     }
 
     private void RenderVendor(VendorStateDto? s)

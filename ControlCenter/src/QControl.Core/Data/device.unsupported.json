@@ -9,6 +9,8 @@
  "id": "unsupported",
  "mold": "",
  "name": "未识别的机型",
+ "name_from_ident": true,
+ "name_suffix": "（未识别）",
  "notes": [
   "没有识别出机型，也没有找到广达 RW_GMWMI 接口 —— 控制中心不会碰 EC。"
  ],

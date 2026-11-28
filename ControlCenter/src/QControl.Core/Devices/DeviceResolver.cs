@@ -232,9 +232,40 @@ public static class DeviceResolver
         foreach (var p in AllProfiles)
         {
             if (DeviceMatcher.Match(p, ident) is { } why)
-                return new Device(p.Raw, why, ecOverride);
+                return new Device(WithIdentName(p.Raw, ident), why, ecOverride);
         }
-        return new Device(Unsupported, null, ecOverride);
+        return new Device(WithIdentName(Unsupported, ident), null, ecOverride);
+    }
+
+    /// <summary>
+    /// 档案写了 `name_from_ident: true` 时，把本机实测身份拼进显示名：
+    /// 「未适配的广达机型（通用）」→「MECHREVO GM6PQ（未适配）」。
+    ///
+    /// <para>
+    /// 只给**没标定过**的档案用（`quanta-gmwmi-generic`、`device.unsupported.json`）：
+    /// 用户得知道程序看到的是哪台机器，否则报障时只能说"我这是广达的"。
+    /// 已标定的档案名字是结论（「广达 NL5」），不参与这一套。
+    /// </para>
+    /// <para>
+    /// ⚠️ 必须**克隆**：`AllProfiles` 是共享缓存，改 `Raw` 会把一个身份的名字带进
+    ///    后续每一次解析（同一进程里还会被 `--device` 预览拿到）。
+    /// </para>
+    /// </summary>
+    private static JsonObject WithIdentName(JsonObject raw, JsonObject ident)
+    {
+        if (raw["name_from_ident"] is not JsonValue flag
+            || !flag.TryGetValue<bool>(out var on) || !on)
+            return raw;
+
+        var baseName = raw["name"] is JsonValue nv && nv.TryGetValue<string>(out var s) ? s : "";
+        var suffix = raw["name_suffix"] is JsonValue sv && sv.TryGetValue<string>(out var suf) && suf.Length > 0
+            ? suf : "（未适配）";
+        var name = DeviceNaming.Compose(baseName, ident, suffix);
+        if (string.Equals(name, baseName, StringComparison.Ordinal)) return raw;
+
+        var clone = (JsonObject)raw.DeepClone();
+        clone["name"] = name;
+        return clone;
     }
 
     /// <summary>

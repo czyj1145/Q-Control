@@ -1,6 +1,7 @@
 {
   "id": "quanta-gmwmi-generic",
   "name": "未适配的广达机型（通用）",
+  "name_from_ident": true,
   "vendor": "Quanta（OEM 未登记）",
   "mold": "Quanta / RW_GMWMI 家族",
   "verified": false,
