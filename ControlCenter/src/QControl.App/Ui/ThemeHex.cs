@@ -23,9 +23,11 @@ internal static class ThemeHex
     public const string DarkAcc = "#4dd6ff";
 
     // 浅色
-    public const string LightPanel = "#ffffff";
-    public const string LightCardBottom = "#f4f7fc";
-    public const string LightLine = "#ccd5e4";
+    // ⚠️ 2026-11-28 整体降亮（用户报「白天模式太亮太白」）：卡片从纯白 #ffffff → #f4f7fc，
+    //    窗口底压到 #dce2ee。**别改回纯白** —— 大块纯白在 G16 Pro 这类高亮屏上会"发光"。
+    public const string LightPanel = "#f4f7fc";
+    public const string LightCardBottom = "#e7ecf6";
+    public const string LightLine = "#bfc8d9";
     public const string LightTxt = "#1b2230";
     public const string LightAcc = "#0f86cc";
 }

@@ -11,7 +11,7 @@ namespace QControl.App.Ui;
 ///
 /// ⚠️ 浅色主题那三档（Dim / Line / Panel2）是全局可读性的根，别自己调浅：
 ///    Dim 7.4:1、Line 1.34→加深、Panel2 要与卡片渐变末端拉开。
-/// ⚠️ 卡片底色不是纯色而是**渐变**（--panel → #11151d / #f4f7fc），所以 CardBrush
+/// ⚠️ 卡片底色不是纯色而是**渐变**（--panel → #11151d / #e9eef7），所以 CardBrush
 ///    必须是 LinearGradientBrush；WPF 的 Border 只在 BorderBrush 上用画刷，Background 同样吃渐变。
 /// </summary>
 internal sealed class UiPalette
@@ -86,7 +86,7 @@ internal sealed class UiPalette
     public required Color GlowSecondary { get; init; }
 
     // ---------------------------------------------------------------- 背光页键位图
-    // KbDeck / KbKey 是三层里的外层两层；浅色下键区底要压深一档（#d8e1f0），
+    // KbDeck / KbKey 是三层里的外层两层；浅色下键区底要压深一档（#cbd6e8），
     // 白键帽落在浅灰底上才读得出来（浅色直接用 Panel 当键区底，整块键盘会"浮在白纸上"）。
 
     /// <summary>机身底盘（比卡片底更暗/更灰一档，三层里最里面那层）。</summary>
@@ -142,16 +142,20 @@ internal sealed class UiPalette
 
     public static readonly UiPalette Light = new()
     {
-        Bg = C("#eef1f7"),
-        BgBottom = C("#e7ecf5"),
+        // ⚠️ 2026-11-28 浅色整体降亮（用户报「白天模式太亮太白」）：
+        //    窗口底 #eef1f7→#dce2ee、卡片 #ffffff→#f4f7fc、顶栏/侧栏一起压下来。
+        //    Line 同时从 #ccd5e4 加深到 #bfc8d9 —— 底色压深后原来的描边在 Panel2 上只剩 1.3:1，
+        //    不跟着加深就整块变"没边框"。
+        Bg = C("#dce2ee"),
+        BgBottom = C("#d1d9e7"),
         Panel = C(ThemeHex.LightPanel),
-        Panel2 = C("#eef2f9"),
+        Panel2 = C("#e3e9f3"),
         CardBottom = C(ThemeHex.LightCardBottom),
         Line = C(ThemeHex.LightLine),
         Txt = C(ThemeHex.LightTxt),
         // 浅色 Txt 取 #3b4553（比 #4b5566 再深一档）：
         // 7.4:1 虽然过了 AA 小字线，但 11px 常规字重的细笔画压在白/淡灰底上，
-        // 视觉重量仍然只有"灰雾" —— 加深到 9.7:1（白底）/ 8.7:1（#eef2f9）才"立得住"。
+        // 视觉重量仍然只有"灰雾" —— 加深到 8.7:1（#f4f7fc 卡片底）才"立得住"。
         // ⚠️ Dim 也是浅色下所有次要文字的色号，ChartCanvas 的轴标签同取这一个值。
         Dim = C("#3b4553"),
         Acc = C(ThemeHex.LightAcc),
@@ -160,12 +164,14 @@ internal sealed class UiPalette
         Ok2 = C("#0f8f86"),
         Warn = C("#b0700a"),
         Hot = C("#d63a4c"),
-        Rail = C("#fbfcfe"),
-        Topbar = C("#ffffff"),
+        Rail = C("#edf1f8"),
+        Topbar = C("#f0f4fa"),
         RingTrack = C("#cbd5e5"),
-        SliderTrack = C("#cbd5e5"),
-        RingCore = C("#eef2f9"),
-        LineHover = C("#b7c4da"),
+        // ⚠️ 2026-11-28 再压一档：底色从 #eef2f9 降到 Panel #f4f7fc / Panel2 #e3e9f3 之后，
+        //    原来的 #cbd5e5 空轨几乎和面板糊在一起（截图上只剩一颗孤立圆点），改 #b8c3d5。
+        SliderTrack = C("#b8c3d5"),
+        RingCore = C("#e3e9f3"),
+        LineHover = C("#a6b4c9"),
         NavOnFill = A(15, 134, 204, 0x1f),
         NavOnBorder = A(15, 134, 204, 0x4d),
         AccGradStart = C("#0c74b2"),
@@ -173,9 +179,9 @@ internal sealed class UiPalette
         OnAccText = C("#ffffff"),
         GlowPrimary = A(124, 92, 255, 0x21),
         GlowSecondary = A(77, 214, 255, 0x29),
-        KbDeck = C("#ccd7e8"),
+        KbDeck = C("#c2cde0"),
         KbKey = C("#ffffff"),
-        KbPad = C("#d8e1f0"),
+        KbPad = C("#cbd6e8"),
         KbKeyText = C("#2b3448"),
     };
 

@@ -23,7 +23,7 @@ internal sealed record TrayPalette(
         Acc: Rgb.Hex(ThemeHex.DarkAcc),
         ShadowAlpha: 5);         // 暗底上阴影要很轻，重了就是一圈脏
 
-    /// <summary>浅色：纯白卡片 → #f4f7fc，描边 #ccd5e4。</summary>
+    /// <summary>浅色：#f4f7fc 卡片 → #e7ecf6，描边 #bfc8d9。</summary>
     public static readonly TrayPalette Light = new(
         BgTop: Rgb.Hex(ThemeHex.LightPanel),
         BgBottom: Rgb.Hex(ThemeHex.LightCardBottom),

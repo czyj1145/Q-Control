@@ -33,7 +33,7 @@ internal sealed record OsdPalette(
         BadgeAlpha: 46);
 
     /// <summary>
-    /// 浅色：白卡片 → <see cref="ThemeHex.LightCardBottom"/>，文字用界面主字色，
+    /// 浅色：#f4f7fc 卡片 → <see cref="ThemeHex.LightCardBottom"/>，文字用界面主字色，
     /// 描边直接用界面那条分割线。强调色在 #60a5fa → #2f7fd6 压深一档，
     /// 否则白底上（尤其徽章底色只有 38/255）几乎看不见。
     /// </summary>
