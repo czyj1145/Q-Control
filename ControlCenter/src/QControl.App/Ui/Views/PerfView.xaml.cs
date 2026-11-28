@@ -671,10 +671,14 @@ public partial class PerfView : UserControl
     internal void ApplyModelReset()
     {
         _voltPending.Clear();
+        _ocCorePending = null;     // 超频那两条"待应用"的值同样作废
+        _ocMemPending = null;
         _plForceSync = true;
         SyncApplyState();
-        RenderVolt();              // 电压立刻回到真值（待应用的已清）
-        RefreshCpuPower();         // PL 两行立刻拉一次，别等 5 秒
+
+        // 一次把这页所有"从配置读出来"的东西重拉：电源计划列表、超频能力、自动切档开关、亮度。
+        Refresh();
+        RefreshCpuPower();         // PL 两行 + 六路电压（含强制回填），别等 5 秒那一拍
     }
 
     /// <summary>上一次渲染电源计划用的数据（null = 还没读到）。换主题时拿它原地重画。</summary>

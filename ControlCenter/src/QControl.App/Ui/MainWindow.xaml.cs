@@ -827,8 +827,19 @@ public partial class MainWindow : Window
     /// 系统页「恢复出厂」成功之后由那一页回调：让性能页把"没点应用的改动"作废、按真值重画。
     /// （配置和 MSR 都由后端复位了，页面上那些拖出来还没提交的值必须跟着失效，
     ///   否则保护逻辑会让滑块永远停在旧位置 —— 2026-11-28 用户报障。）
+    ///
+    /// ⚠️ 别只重画性能页：恢复出厂把**整棵 presets** 换掉了，其它页缓存着的开关/曲线/灯效
+    ///    也全是旧的。这里统一重拉一遍 —— 只改一页、别页留着旧值，就是"另一个同类问题"。
     /// </summary>
-    internal void OnModelReset() => _perf?.ApplyModelReset();
+    internal void OnModelReset()
+    {
+        _perf?.ApplyModelReset();   // 这一页除了重拉，还要清"未应用"的记账
+        _cool?.Refresh();
+        _light?.Refresh();
+        _sys?.Refresh();
+        _hw?.Refresh();
+        _set?.Refresh();
+    }
 
     private void UpdateThemeIcon()
     {
