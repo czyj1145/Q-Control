@@ -477,9 +477,12 @@ public partial class HardwareView : UserControl
     }
 
     /// <summary>
-    /// 分组徽标：34×34 圆角实心块 + 白色描边图标。**浅色主题必须换装** ——
-    /// 白图标在橙/绿/青那几个亮色块上只有 ~2:1，且浅色底下一堆高饱和色块压不住
-    /// （CSS 的做法是 color-mix 16% 白 / 68% 掺深，这里照抄结果）。
+    /// 分组徽标：34×34 圆角实心块 + 白色描边图标。
+    ///
+    /// ⚠️ 亮色不走「淡彩底 + 深图标」：掺 16% 白之后色块对亮色页面只有 1.5–2.4:1，
+    ///    整块融进背景（2026-11-28 用户报「白天对比度太低」）。改成向深色掺 35%
+    ///    再配白图标 —— 色块对页面 3.4–5.4:1、白图标对色块 4.4–7.1:1。
+    ///    掺得太少，橙/绿/青那几个亮色上的白图标会掉回 ~2:1，所以 35% 是底线。
     /// </summary>
     private Border MakeBadge(string id, Color color)
     {
@@ -498,14 +501,13 @@ public partial class HardwareView : UserControl
             bg = UiTheme.PaletteBrush("AccBrush")!;
             fg = Brushes.White;
         }
-        else if (UiTheme.Palette == UiPalette.Light)
-        {
-            bg = new SolidColorBrush(Mix(color, Colors.White, 0.16));
-            fg = new SolidColorBrush(Mix(color, C("#0b1020"), 0.68));
-        }
         else
         {
-            bg = new SolidColorBrush(color);
+            // 亮色也压深一档（掺 35% 深色），暗色直接用原色；两者都配白图标。
+            // 别再从「淡彩底 + 深图标」走回头路，原因见 MakeBadge 的注释。
+            bg = new SolidColorBrush(UiTheme.Palette == UiPalette.Light
+                ? Mix(color, C("#0b1020"), 0.35)
+                : color);
             fg = Brushes.White;
         }
         badge.Background = bg;
