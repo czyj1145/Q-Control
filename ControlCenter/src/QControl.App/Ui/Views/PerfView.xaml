@@ -186,7 +186,7 @@
                           Margin="0,4,0,0"
                           ToolTip="CPU 短时爆发功耗墙（MSR 0x610 的 PL2），本机固件默认 157W。低于 PL1 时 CPU 会按 PL1 跑，两个值里就有一个是摆设"/>
                     <!-- FIVR 六路电压偏移（MSR 0x150）：
-                         核心 / 缓存(P Cache) / E缓(E Cache) / 核显(GT) / 显媒(GT Unslice) / SA。
+                         Core / P Cache / E Cache / GT / GT Unslice / SA（一律用 ThrottleStop 的叫法）。
                          **六个平面共一条滑块**：六条滑块并排要 1200+，一屏放不下。
                          ⚠️ 2026-11-28 六路之后改成**两行**：胶囊+读数一行、滑块独占一行。
                             挤成一行时六段胶囊把滑块压到 85px（40 档 / 2px 一档，根本拖不准）；

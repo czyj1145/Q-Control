@@ -75,7 +75,8 @@ public sealed record CpuProfile(
         return o;
     }
 
-    /// <summary>界面那句「本档已套用 55 W / 157 W · 核心 -100 mV」用的一行摘要（缺项不写）。</summary>
+    /// <summary>界面那句「本档已套用 55 W / 157 W · Core -100 mV」用的一行摘要（缺项不写）。
+    /// 电压域名统一用 ThrottleStop 的叫法（Core / P Cache / E Cache / GT / GT Unslice / SA）。</summary>
     public string Summary()
     {
         var parts = new List<string>(3);
@@ -83,11 +84,11 @@ public sealed record CpuProfile(
         else if (Pl1W is { } p1) parts.Add($"PL1 {p1} W");
         else if (Pl2W is { } p2) parts.Add($"PL2 {p2} W");
 
-        if (CoreMv is { } core) parts.Add("核心 " + CpuVoltageLimit.Label(core));
-        if (CacheMv is { } cache) parts.Add("缓存 " + CpuVoltageLimit.Label(cache));
-        if (ECacheMv is { } e) parts.Add("E缓 " + CpuVoltageLimit.Label(e));
-        if (GtMv is { } gt) parts.Add("核显 " + CpuVoltageLimit.Label(gt));
-        if (GtUnsliceMv is { } gu) parts.Add("显媒 " + CpuVoltageLimit.Label(gu));
+        if (CoreMv is { } core) parts.Add("Core " + CpuVoltageLimit.Label(core));
+        if (CacheMv is { } cache) parts.Add("P Cache " + CpuVoltageLimit.Label(cache));
+        if (ECacheMv is { } e) parts.Add("E Cache " + CpuVoltageLimit.Label(e));
+        if (GtMv is { } gt) parts.Add("GT " + CpuVoltageLimit.Label(gt));
+        if (GtUnsliceMv is { } gu) parts.Add("GT Unslice " + CpuVoltageLimit.Label(gu));
         if (SaMv is { } sa) parts.Add("SA " + CpuVoltageLimit.Label(sa));
 
         return parts.Count == 0 ? "跟随固件" : string.Join(" · ", parts);

@@ -41,7 +41,7 @@ public class CpuProfileTests
         Assert.Equal(-100, p!.CoreMv);
         Assert.Null(p.Pl1W);
         Assert.Null(p.SaMv);
-        Assert.Equal("核心 -100 mV", p.Summary());
+        Assert.Equal("Core -100 mV", p.Summary());
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public class CpuProfileTests
     public void 摘要把墙与各路电压用中点连起来()
     {
         var p = new CpuProfile(110, 157, -125, -125, -125, -24, -24, 0);
-        Assert.Equal("功耗墙 110 / 157 W · 核心 -125 mV · 缓存 -125 mV · E缓 -125 mV · 核显 -24 mV · 显媒 -24 mV · SA 不偏移",
+        Assert.Equal("功耗墙 110 / 157 W · Core -125 mV · P Cache -125 mV · E Cache -125 mV · GT -24 mV · GT Unslice -24 mV · SA 不偏移",
             p.Summary());
     }
 

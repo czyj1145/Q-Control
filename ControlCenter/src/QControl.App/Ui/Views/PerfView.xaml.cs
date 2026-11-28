@@ -156,16 +156,17 @@ public partial class PerfView : UserControl
     // 本页高度只够**一份**滑块，所以是"选平面 + 一条滑块"，不是六条并排。
     // ⚠️ 顺序按 ThrottleStop 的 FIVR 窗口排（Core / P Cache / E Cache / GT / GT Unslice / SA），
     //    键名与 `/api/power/cpu-limit` 的字段前缀一一对应。
-    // ⚠️ 标签只能用两个字左右：六段胶囊 + 滑块 + 读数要在**一行**里放下，
-    //    字一长滑块行程就没了（拖 5 mV 要 3 个像素才够，再窄就没法调）。全名与用途在悬停里。
+    // ⚠️ 标签直接用 ThrottleStop FIVR 窗口的叫法（2026-11-28 用户："对齐 TS 的叫法"），
+    //    不再自造「缓存 / E缓 / 显媒」这类简称。六段胶囊 + 滑块 + 读数仍在一行；
+    //    宽度不够时**收紧按钮内边距**，别再改名字（用途解释在悬停里）。
     private static readonly (string Plane, string Label, string Tooltip)[] VoltPlanes =
     [
-        ("core", "核心", "CPU 核心（FIVR Core 平面）。主力欠压项，掉压先表现为算错/蓝屏"),
-        ("cache", "缓存", "P 核缓存 / Ring（FIVR Cache 平面，ThrottleStop 里的 P Cache），掉压往往先从这里崩"),
-        ("e_cache", "E缓", "E 核 L2 缓存（FIVR E Cache / Atom L2 平面，ThrottleStop 里的 E Cache）"),
-        ("gt", "核显", "核显 slice（FIVR GT 平面），独显直连下基本不影响"),
-        ("gt_unslice", "显媒", "核显未切片域 / 媒体引擎（GT Unslice，HWiNFO 叫 GT Media），编解码与显示用"),
-        ("sa", "SA", "System Agent（内存控制器 / PCIe），压太狠先表现为内存不稳"),
+        ("core", "Core", "ThrottleStop 的 Core 平面：CPU 核心。主力欠压项，掉压先表现为算错/蓝屏"),
+        ("cache", "P Cache", "ThrottleStop 的 P Cache 平面：P 核缓存 / Ring（对应 MSR 0x150 的 Cache 域）。掉压往往先从这里崩"),
+        ("e_cache", "E Cache", "ThrottleStop 的 E Cache 平面：E 核 L2 缓存（Atom L2 平面）"),
+        ("gt", "GT", "ThrottleStop 的 GT 平面：核显 slice，独显直连下基本不影响"),
+        ("gt_unslice", "GT Unslice", "ThrottleStop 的 GT Unslice 平面：核显未切片域 / 媒体引擎，编解码与显示用"),
+        ("sa", "SA", "ThrottleStop 的 SA 平面：System Agent（内存控制器 / PCIe），压太狠先表现为内存不稳"),
     ];
 
     private readonly Dictionary<string, int> _voltMv = new(StringComparer.Ordinal);
@@ -988,11 +989,11 @@ public partial class PerfView : UserControl
             }
 
             var volts = new List<string>(6);
-            if (p.CoreMv is { } core) volts.Add("核心 " + CpuVoltageLimit.Label(core));
-            if (p.CacheMv is { } cache) volts.Add("缓存 " + CpuVoltageLimit.Label(cache));
-            if (p.ECacheMv is { } ecache) volts.Add("E缓 " + CpuVoltageLimit.Label(ecache));
-            if (p.GtMv is { } gt) volts.Add("核显 " + CpuVoltageLimit.Label(gt));
-            if (p.GtUnsliceMv is { } gu) volts.Add("显媒 " + CpuVoltageLimit.Label(gu));
+            if (p.CoreMv is { } core) volts.Add("Core " + CpuVoltageLimit.Label(core));
+            if (p.CacheMv is { } cache) volts.Add("P Cache " + CpuVoltageLimit.Label(cache));
+            if (p.ECacheMv is { } ecache) volts.Add("E Cache " + CpuVoltageLimit.Label(ecache));
+            if (p.GtMv is { } gt) volts.Add("GT " + CpuVoltageLimit.Label(gt));
+            if (p.GtUnsliceMv is { } gu) volts.Add("GT Unslice " + CpuVoltageLimit.Label(gu));
             if (p.SaMv is { } sa) volts.Add("SA " + CpuVoltageLimit.Label(sa));
 
             TsVolt.Text = volts.Count > 0 ? string.Join(" · ", volts) : "";
