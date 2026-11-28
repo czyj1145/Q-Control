@@ -438,13 +438,17 @@ public partial class PerfView : UserControl
 
             Toast($"{ModeLabel(key)}：EC 已下发 · 电源计划{(planHit ? "已切换" : "未找到同名")}", true);
 
-            // 与按 FN 键同一条反馈（OSD 由后端弹，失败也不影响切换结果）
+            // 与按 FN 键同一条反馈（OSD 由后端弹，失败也不影响切换结果）。
+            // ⚠️ `quiet: true`：这个端点 `ok:false` 是**正常态** —— OSD 让位原厂
+            //    （presets.osd.mode = vendor_backlight，本机默认就是这个）、设置里关了、
+            //    或 1.5 秒内同一条提示被去重。不 quiet 的话日志里每次切档都会多一条
+            //    「POST /api/osd 失败」的假故障（2026-11-28 修）。
             await Task.Run(() => _api.Post("/api/osd", new JsonObject
             {
                 ["kind"] = "perf",
                 ["title"] = "性能模式",
                 ["subtitle"] = ModeLabel(key),
-            }));
+            }, quiet: true));
 
             RefreshPlans();       // 当前计划可能变了
             RefreshBrightness();  // 计划一变，屏幕亮度就被重放成那条计划的值（每档各自记住）
@@ -655,6 +659,23 @@ public partial class PerfView : UserControl
     /// 常读的东西只有 MSR 两个地址 + 一次进程表扫描，很轻。
     /// </summary>
     private void RefreshCpuPower() => Offload(() => _api.CpuPower(), RenderCpuPower);
+
+    /// <summary>
+    /// 配置被整棵重置（系统页那颗「恢复出厂」）之后调：滑块上的**待应用改动一律作废**，
+    /// 回到 MSR 真值。
+    ///
+    /// 为什么必须由外面通知（2026-11-28 用户报障："系统页恢复出厂，点了后未应用的功耗墙设置
+    /// 未复位"）：那一拍只是把 presets 清了、硬件写回原厂值，界面并不知道；
+    /// 而"有未应用改动就别被真值盖回去"的保护会一直生效 —— 滑块就永远停在用户拖出来的位置。
+    /// </summary>
+    internal void ApplyModelReset()
+    {
+        _voltPending.Clear();
+        _plForceSync = true;
+        SyncApplyState();
+        RenderVolt();              // 电压立刻回到真值（待应用的已清）
+        RefreshCpuPower();         // PL 两行立刻拉一次，别等 5 秒
+    }
 
     /// <summary>上一次渲染电源计划用的数据（null = 还没读到）。换主题时拿它原地重画。</summary>
     private (PowerPlansDto? Plans,

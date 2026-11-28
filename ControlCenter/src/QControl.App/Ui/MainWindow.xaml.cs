@@ -823,6 +823,13 @@ public partial class MainWindow : Window
         _set?.ApplyTheme();
     }
 
+    /// <summary>
+    /// 系统页「恢复出厂」成功之后由那一页回调：让性能页把"没点应用的改动"作废、按真值重画。
+    /// （配置和 MSR 都由后端复位了，页面上那些拖出来还没提交的值必须跟着失效，
+    ///   否则保护逻辑会让滑块永远停在旧位置 —— 2026-11-28 用户报障。）
+    /// </summary>
+    internal void OnModelReset() => _perf?.ApplyModelReset();
+
     private void UpdateThemeIcon()
     {
         if (_themeButton is null) return;

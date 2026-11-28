@@ -654,6 +654,10 @@ public partial class SysView : UserControl
                     ? $"已恢复出厂配置，风扇三档曲线按原厂导入 {n} 档"
                     : "已恢复出厂配置（风扇三档曲线未能从原厂读取）") + cpuNote,
                 cpuOk);
+
+            // 性能页那边可能还挂着"拖了没点应用"的功耗墙/欠压 —— 配置与硬件都回出厂了，
+            // 那些待应用值必须一起作废，否则滑块会停在旧位置（2026-11-28 用户报障）。
+            (Window.GetWindow(this) as MainWindow)?.OnModelReset();
         }
         finally
         {
