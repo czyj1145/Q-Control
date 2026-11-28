@@ -75,6 +75,19 @@ public partial class PerfView : UserControl
     /// <summary>界面当前按哪一档渲染（`null` = 还没读到档位）。用来判断"档位真的变了"。</summary>
     private string? _shownMode;
 
+    /// <summary>上一次渲染 CPU 块时的输入签名（诊断用，见 <see cref="RenderCpuPower"/>）。</summary>
+    private string? _cpuSig;
+
+    /// <summary>上一次渲染完之后的界面文字签名（诊断用，见 <see cref="LogCpuUi"/>）。</summary>
+    private string? _cpuUiSig;
+
+    /// <summary>
+    /// 上一次读到的 CPU 厂商（`intel` / `amd` / `other` / null）。
+    /// 写入回包不带你厂商字段（见 <see cref="ApplyPowerResult"/>），靠它兜住 ——
+    /// 否则点一次「应用」失败，标签就从「不支持 AMD」被打回「通道不可用」。
+    /// </summary>
+    private string? _cpuVendor;
+
     private StatusDto? _status;
     private GpuOcStateDto? _oc;
     private GpuOcStateStatusDto? _ocNvml;
@@ -121,6 +134,13 @@ public partial class PerfView : UserControl
     private int? _pl2;
     private bool _plSyncing;
     private bool _plBusy;
+
+    /// <summary>
+    /// 下一次渲染 PL 时**强制回填**（不看"有没有未应用的改动"）。
+    /// 应用 / 复位 / 切档之后置位：那些时刻滑块上的值已经写进硬件或已经属于别的档，
+    /// 再拿它当真值会把界面钉在旧位置。
+    /// </summary>
+    private bool _plForceSync;
 
     // ---- 电压偏移（MSR 0x150 的 FIVR 六个平面，mV，≤0）----
     // 本页高度只够**一份**滑块，所以是"选平面 + 一条滑块"，不是六条并排。
@@ -327,6 +347,7 @@ public partial class PerfView : UserControl
                     Toast("模式已切换：上一档没应用的改动已作废", false);
                 }
                 _shownMode = mode;
+                _plForceSync = true;          // 换了档：滑块该显示新档的值，旧改动一律作废
                 RenderVolt();
                 SyncApplyState();
             }
@@ -829,8 +850,29 @@ public partial class PerfView : UserControl
     /// </summary>
     private void RenderCpuPower(LocalApi.CpuPowerInfo p)
     {
+        // 诊断：这一块的内容只在**变化时**打一行（5 秒一趟，别刷日志）。
+        // 2026-11-28 排「PL1/PL2 一直显示读取中」用的：能一眼分开"没读到"与"读到了没渲染"。
+        var sig = $"{p.Vendor}/{p.PlAvailable}/{p.Pl1}/{p.Pl2}/{p.VoltAvailable}/{p.TsRunning}/{p.TuneReason}";
+        if (sig != _cpuSig)
+        {
+            _cpuSig = sig;
+            Console.WriteLine("[cpu] " + sig);
+        }
+
+        // ⚠️ 必须在**覆盖 _pl1/_pl2 之前**判"用户有没有拖过没应用的墙"：
+        //    这里比的是"滑块上的值 vs 上一次真值"。若先赋值再比，等于拿新真值和还没回填的
+        //    滑块比（首次渲染滑块还停在 Minimum=15）⇒ 永远判成"改过"⇒ 永远不回填，
+        //    界面就一直卡在"读取中…"（2026-11-28 就是这么来的，电压没事因为那条路没有这个判据）。
+        //    `_plForceSync` = 应用 / 复位 / 切档之后的一次强制回填（那时"未应用的改动"已经不成立）。
+        var force = _plForceSync;
+        _plForceSync = false;
+        var pl1Dirty = !force && _pl1 is { } a0 && CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value)) != a0;
+        var pl2Dirty = !force && _pl2 is { } b0 && CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value)) != b0;
+
         _pl1 = p.Pl1;
         _pl2 = p.Pl2;
+        // 写入回包不带厂商（那是静态事实，不是每拍读出来的）：null 时沿用上次，别把标签打回去
+        if (p.Vendor is { Length: > 0 }) _cpuVendor = p.Vendor;
 
         SyncCpuState(p);
 
@@ -847,34 +889,31 @@ public partial class PerfView : UserControl
 
         CpuTuningBlock.Visibility = hasPl || hasVolt ? Visibility.Visible : Visibility.Collapsed;
 
-        // 通道不可用：**留一行说明**（2026-11-28 用户报过"退出 TS 之后滑块就没了、也不知道为什么"）。
-        // 以前是整块静默收起 —— 对"这台机器本来就没有"是对的，对"驱动没装/被停"就成了谜。
+        // 通道不可用（没提权 / AMD / 驱动没装）：**不收起**，整块照常摆在页面上但全部置灰
+        // （2026-11-28 用户要求：不支持的不隐藏，改成滑块和按钮变灰、不可点击不可拖动）。
+        // 原因只写在卡头那个状态标签上（<see cref="SyncCpuState"/>）+ 它的悬停说明，
+        // 这里不再重复一行橙字 —— 同一件事说两遍反而让人以为出了两个问题。
         if (!hasPl && !hasVolt)
         {
             TsInfo.Visibility = Visibility.Collapsed;   // 通道都读不到 ⇒ 没有"接管中的值"可摆
-            if (p.TuneReason is { Length: > 0 } why)
-            {
-                // 最常见的原因就是没提权（PawnIO 的 MSR 设备要管理员令牌，HR=0x80070005）。
-                // 这一行要写成"症状 + 怎么办"，别只把 HRESULT 甩给用户 —— 他会以为是程序坏了。
-                var needAdmin = why.Contains("0x80070005", StringComparison.Ordinal)
-                                || why.Contains("需要管理员", StringComparison.Ordinal);
+            CpuTuningBlock.Visibility = Visibility.Visible;
+            PlBlock.Visibility = Visibility.Visible;
+            PlSliders.Visibility = Visibility.Visible;
+            VoltBlock.Visibility = Visibility.Visible;
+            PlHint.Visibility = Visibility.Collapsed;
 
-                PlHint.Text = needAdmin
-                    ? "功耗墙与欠压读不到：这个实例没有管理员权限（PawnIO 的 MSR 设备打不开）。"
-                      + "让它以管理员身份运行就会自动恢复。"
-                    : "功耗墙与欠压不可用：" + why;
-                PlHint.Visibility = Visibility.Visible;
-                PlBlock.Visibility = Visibility.Visible;
-                CpuTuningBlock.Visibility = Visibility.Visible;
+            Pl1Slider.IsEnabled = false;
+            Pl2Slider.IsEnabled = false;
+            VoltSlider.IsEnabled = false;
+            foreach (var (_, seg) in _voltSeg) seg.IsEnabled = false;   // 胶囊只切显示，但点了也没东西可显示
+            CpuApplyButton.IsEnabled = false;
+            CpuResetButton.IsEnabled = false;
 
-                // ⚠️ 滑块必须一起收起（2026-11-28 修）：以前这里只挂说明、滑块留在原地显示
-                //    "读取中…"，看着像"能拖但没数"——用户的第一反应就是"怎么读取不到 PL1/PL2"。
-                //    按项目铁律：没有可用的通道就不摆控件，只说清为什么没有。
-                PlSliders.Visibility = Visibility.Collapsed;
-                VoltBlock.Visibility = Visibility.Collapsed;
-                TsInfo.Visibility = Visibility.Collapsed;
-                SyncApplyState();          // 按钮跟着灰掉（没有可写的东西）
-            }
+            // 数值位置不摆一个"看起来能调"的瓦数 / mV（与亮度合盖时写"已合盖"同一口径）
+            Pl1Value.Text = "不可用";
+            Pl2Value.Text = "不可用";
+            VoltValue.Text = "不可用";
+            LogCpuUi();
             return;
         }
 
@@ -886,6 +925,13 @@ public partial class PerfView : UserControl
             PlSliders.Visibility = Visibility.Collapsed;
             PlHint.Text = "ThrottleStop 正在运行：功耗墙与电压由它接管，退出后才能在这里调整。";
             PlHint.Visibility = Visibility.Visible;
+
+            // 滑块虽然收起，两个按钮仍要一起灰掉：点下去后端也是拒绝（TS 守着 MSR）
+            Pl1Slider.IsEnabled = false;
+            Pl2Slider.IsEnabled = false;
+            VoltSlider.IsEnabled = false;
+            CpuApplyButton.IsEnabled = false;
+            CpuResetButton.IsEnabled = false;
 
             // 只读快照：它此刻把值定在哪里。纯文字、没有可点的东西 —— 既填住了
             // 滑块撤走后的空缺，也让"被接管"这件事有据可查。读不到的那行不摆。
@@ -911,10 +957,18 @@ public partial class PerfView : UserControl
 
             TsVolt.Text = volts.Count > 0 ? string.Join(" · ", volts) : "";
             TsVolt.Visibility = volts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            LogCpuUi();
             return;
         }
 
         TsInfo.Visibility = Visibility.Collapsed;
+
+        // 回到可用：把上面两条路（不可用 / TS 接管）留下的灰全部拆掉
+        Pl1Slider.IsEnabled = hasPl;
+        Pl2Slider.IsEnabled = hasPl;
+        VoltSlider.IsEnabled = hasVolt;
+        foreach (var (_, seg) in _voltSeg) seg.IsEnabled = true;
+        CpuResetButton.IsEnabled = !_plBusy;
 
         PlBlock.Visibility = hasPl ? Visibility.Visible : Visibility.Collapsed;
         VoltBlock.Visibility = hasVolt ? Visibility.Visible : Visibility.Collapsed;
@@ -933,16 +987,33 @@ public partial class PerfView : UserControl
             RenderVolt();
         }
 
-        if (!hasPl) return;
+        if (!hasPl)
+        {
+            LogCpuUi();
+            return;
+        }
 
-        // 用户拖过但没点「应用」的滑块别被真值盖回去（那就是"跟人抢手柄"）
-        var pl1Dirty = _pl1 is { } a0 && CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value)) != a0;
-        var pl2Dirty = _pl2 is { } b0 && CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value)) != b0;
-
+        // 用户拖过但没点「应用」的滑块别被真值盖回去（那就是"跟人抢手柄"）。
+        // pl1Dirty / pl2Dirty 在函数开头就算好了（那时 _pl1/_pl2 还是上一次真值）。
         if (!pl1Dirty && !_plBusy && !Pl1Slider.IsMouseCaptureWithin)
             RenderPlValue(true, p.Pl1!.Value);
         if (!pl2Dirty && !_plBusy && !Pl2Slider.IsMouseCaptureWithin)
             RenderPlValue(false, p.Pl2!.Value);
+
+        LogCpuUi();
+    }
+
+    /// <summary>
+    /// 诊断：把这一块**渲染完之后**的实际文字打进日志（变化才打）。
+    /// 2026-11-28 排「PL1/PL2 一直显示读取中」时用的 —— 有它就不用靠截图猜界面到底显示了什么。
+    /// </summary>
+    private void LogCpuUi()
+    {
+        var s = $"pl1='{Pl1Value.Text}' pl2='{Pl2Value.Text}' volt='{VoltValue.Text}'"
+                + $" state='{CpuState.Text}' sliders={PlSliders.Visibility} hint={PlHint.Visibility}";
+        if (s == _cpuUiSig) return;
+        _cpuUiSig = s;
+        Console.WriteLine("[cpu-ui] " + s);
     }
 
     // ---------------------------------------------------------------- 电压偏移（FIVR 六路）
@@ -1079,6 +1150,7 @@ public partial class PerfView : UserControl
         try
         {
             var result = await Task.Run(() => _api.Post("/api/power/cpu-limit", body));
+            _plForceSync = true;               // 写完了：滑块该回到读回值，别再"保护"它
             ApplyPowerResult(result.Raw);
 
             if (!result.Ok)
@@ -1155,6 +1227,7 @@ public partial class PerfView : UserControl
         try
         {
             var result = await Task.Run(() => _api.Post("/api/power/cpu-limit", body));
+            _plForceSync = true;               // 复位了：滑块要跟着回原厂值
             ApplyPowerResult(result.Raw);
 
             if (!result.Ok)
@@ -1216,7 +1289,8 @@ public partial class PerfView : UserControl
             I("sa_offset_mv") ?? LastVolt("sa"),
             I("e_cache_offset_mv") ?? LastVolt("e_cache"),
             null,        // 写入回包不带 tune_reason：不可用的说明只由读状态那条路给
-            B("ts_running") == true));
+            B("ts_running") == true,
+            _cpuVendor));   // 厂商是静态事实：回包没有就沿用上次读到的
     }
 
     /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>
@@ -1238,10 +1312,22 @@ public partial class PerfView : UserControl
         string text;
         string? tip = null;
         var reason = p.TuneReason ?? "";
+        var vendor = p.Vendor ?? _cpuVendor;
 
         if (p.PlAvailable && p.VoltAvailable)
         {
             text = "就绪";
+        }
+        else if (vendor is "amd" or "other")
+        {
+            // 2026-11-28 用户要求：不支持的原因**就写在这个标签上**，别让人去重装驱动。
+            // 非 Intel 平台上这两块永远是灰的（下面 RenderCpuPower 会置灰而不收起）。
+            var amd = vendor == "amd";
+            text = amd ? "不支持 AMD" : "不支持该 CPU";
+            tip = (amd ? "本机 CPU 是 AMD" : "本机 CPU 不是 Intel")
+                  + "：功耗墙（PL1/PL2，MSR 0x610）与六路欠压（MSR 0x150）都是 Intel 专有语义，"
+                  + "这套平台上没有这两条寄存器，PawnIO 的 IntelMSR 模块也不会放行。\n"
+                  + "所以下面两块只是摆在页面上（灰的）：滑块拖不动、按钮点不了 —— 不是驱动没装好。";
         }
         else if (!p.PlAvailable && !p.VoltAvailable)
         {

@@ -60,6 +60,17 @@
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Mode}"/>
               <TextBlock Text="系统模式" Style="{StaticResource CardTitle}"/>
+              <!-- CPU 调校的状态标签（2026-11-28）：
+                   ① 用户要求「两个就绪标签放左边」⇒ 紧跟标题，别再挂在右边那一串里；
+                   ② 与右卡 OcState 同一套口径 —— 能读写说「就绪」，非管理员说「需管理员权限」，
+                      通道不在说「通道不可用」，**非 Intel 平台（AMD）说「不支持 AMD」**
+                      （原因与"不是驱动没装好"那句解释都在 tooltip 里）。
+                   ③ TS 接管时收起（卡头已经有一个「TS 接管」在说同一件事）。 -->
+              <Border x:Name="CpuStateBox" Style="{StaticResource CardTag}" Margin="10,0,0,0"
+                      HorizontalAlignment="Left">
+                <TextBlock x:Name="CpuState" Text="读取中…" Style="{StaticResource CardTagText}"
+                           TextAlignment="Left"/>
+              </Border>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
               <!-- ThrottleStop 接管：只在它跑着时出现。卡片级的"为什么调不了"，
@@ -72,12 +83,6 @@
               </Border>
               <Border Style="{StaticResource CardTag}">
                 <TextBlock x:Name="PerfState" Text="读取中…" Style="{StaticResource CardTagText}"/>
-              </Border>
-              <!-- CPU 调校的状态标签（2026-11-28 用户：「显卡超频有就绪，CPU也加入」）：
-                   与右卡 OcState 同一套口径 —— 能读写就说「就绪」，非管理员说「需管理员权限」，
-                   通道不在说「通道不可用」。TS 接管时收起（已经有一个「TS 接管」标签在说同一件事）。 -->
-              <Border x:Name="CpuStateBox" Style="{StaticResource CardTag}" Margin="8,0,0,0">
-                <TextBlock x:Name="CpuState" Text="读取中…" Style="{StaticResource CardTagText}"/>
               </Border>
             </StackPanel>
           </Grid>
@@ -255,19 +260,22 @@
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Oc}"/>
               <TextBlock Text="显卡" Style="{StaticResource CardTitle}"/>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-              <!-- 型号（NVML 的 nvmlDeviceGetName）：读不到就整块不显示 -->
-              <Border x:Name="OcNameBox" Style="{StaticResource CardTag}" Margin="0,0,8,0"
-                      Visibility="Collapsed">
-                <TextBlock x:Name="OcName" Style="{StaticResource CardTagText}"/>
-              </Border>
               <!-- 状态标签：就绪 / 需管理员权限 / 核显模式 / 读不到 NVML / 不可用。
+                   2026-11-28 用户要求与左卡的 CPU 标签一样**放左边**（紧跟标题）。
                    不可用时这行文字是**唯一**能问出原因的地方（按钮与滑块都已置灰），
                    所以 tooltip 必须挂在这个 Border 上（挂在里面那个 TextBlock 上，
                    鼠标停在 padding 上就什么都没有）。 -->
-              <Border x:Name="OcStateBox" Style="{StaticResource CardTag}">
-                <TextBlock x:Name="OcState" Text="读取中…" Style="{StaticResource CardTagText}"/>
+              <Border x:Name="OcStateBox" Style="{StaticResource CardTag}" Margin="10,0,0,0"
+                      HorizontalAlignment="Left">
+                <TextBlock x:Name="OcState" Text="读取中…" Style="{StaticResource CardTagText}"
+                           TextAlignment="Left"/>
+              </Border>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+              <!-- 型号（NVML 的 nvmlDeviceGetName）：读不到就整块不显示 -->
+              <Border x:Name="OcNameBox" Style="{StaticResource CardTag}"
+                      Visibility="Collapsed">
+                <TextBlock x:Name="OcName" Style="{StaticResource CardTagText}"/>
               </Border>
             </StackPanel>
           </Grid>
@@ -331,10 +339,13 @@
                     TickFrequency="10" IsSnapToTickEnabled="True"/>
 
             <StackPanel Orientation="Horizontal" Margin="0,16,0,0" VerticalAlignment="Center">
-              <Button x:Name="OcApplyButton" Content="应用超频" Style="{StaticResource MiniButton}"
+              <!-- 文案与左卡 CPU 那两颗**一字不差**（应用 / 复位）：2026-11-28 用户要求
+                   两卡的样式和文字都统一。对象由卡片标题表达（显卡 / 系统模式），按钮只写动作。 -->
+              <Button x:Name="OcApplyButton" Content="应用" Style="{StaticResource MiniButton}"
                       Margin="0,0,8,0" Click="OcApply_Click"/>
-              <Button x:Name="OcResetButton" Content="复位 (0)" Style="{StaticResource MiniButtonDanger}"
-                      Margin="0,0,12,0" Click="OcReset_Click"/>
+              <Button x:Name="OcResetButton" Content="复位" Style="{StaticResource MiniButtonDanger}"
+                      Margin="0,0,12,0" Click="OcReset_Click"
+                      ToolTip="把核心/显存频率偏移归零（不清温度与功耗读数）"/>
               <TextBlock x:Name="OcNow" Text="读取中…" Style="{StaticResource RowLabel}"/>
             </StackPanel>
           </StackPanel>
