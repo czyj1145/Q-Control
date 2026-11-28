@@ -58,36 +58,25 @@ public class CpuPowerLimitTests
         Assert.False(CpuPowerLimit.Pl2BelowPl1(80, 80));
     }
 
-    // ---- 「恢复默认」要回到的原厂墙（EC 切档时固件自己写的值）----
+    // ---- 上限跟着"当前读到的值"走（换机型也能正常调，2026-11-29）----
 
     [Theory]
-    [InlineData("office", 35)]
-    [InlineData("game", 55)]
-    [InlineData("beast", 110)]
-    public void 各档原厂PL1按实测三十五六十一百一十(string mode, int pl1)
-    {
-        var stock = CpuPowerLimit.Stock(mode);
-        Assert.NotNull(stock);
-        Assert.Equal(pl1, stock!.Value.Pl1);
-        Assert.Equal(157, stock.Value.Pl2);      // PL2 三档恒 157，不许跟着档位变
-    }
+    [InlineData(110, 0, 110)]     // 在默认量程内：原样
+    [InlineData(200, 0, 125)]     // 超出默认量程、当前值也不高 ⇒ 钳到 125
+    [InlineData(200, 200, 200)]   // 这台机器的原厂就是 200 W ⇒ 200 能原样写回
+    [InlineData(300, 200, 200)]   // 上限跟着当前值放大到 200，再高就钳住
+    [InlineData(5, 0, 15)]        // 下限恒 15
+    public void Pl1上限跟着当前值走(int input, int current, int expected)
+        => Assert.Equal(expected, CpuPowerLimit.ClampPl1(input, current));
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("unknown")]
-    [InlineData("office1")]      // 差一个字也不能命中
-    public void 档位未知时不给猜的瓦数(string? mode)
-        => Assert.Null(CpuPowerLimit.Stock(mode));
+    [InlineData(157, 0, 157)]
+    [InlineData(176, 0, 175)]
+    [InlineData(200, 0, 175)]
+    [InlineData(200, 200, 200)]
+    public void Pl2上限跟着当前值走(int input, int current, int expected)
+        => Assert.Equal(expected, CpuPowerLimit.ClampPl2(input, current));
 
-    [Fact]
-    public void 原厂墙必须落在滑块区间内_否则恢复默认会被钳成另一个数()
-    {
-        foreach (var mode in new[] { "office", "game", "beast" })
-        {
-            var (pl1, pl2) = CpuPowerLimit.Stock(mode)!.Value;
-            Assert.Equal(pl1, CpuPowerLimit.ClampPl1(pl1));
-            Assert.Equal(pl2, CpuPowerLimit.ClampPl2(pl2));
-        }
-    }
+    // 原厂墙整条去掉了（2026-11-29 用户定：0x610 里没有三档表，那几个数没有可信出处）。
+    // 现在没有任何"该是多少"的默认值 —— 恢复默认只归零欠压，墙保持当前值。
 }

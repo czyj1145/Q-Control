@@ -33,6 +33,9 @@ public sealed record CpuProfile(
     /// <summary>
     /// 从 `presets.perf.modes[档].cpu` 那个节点解析。返回 null = 没配过 / 不是对象。
     /// 数值一律过一遍钳制：配置是人能手改的，越界值写进 MSR 没有意义。
+    ///
+    /// ⚠️ 功耗墙用 <see cref="CpuPowerLimit.ParsePl1"/>（只防硬顶），**不是** `ClampPl1`
+    ///    （那是界面默认范围 125/175）。用错的话，别的机型存过的 200 W 一开始就被改成 175。
     /// </summary>
     public static CpuProfile? Parse(JsonNode? node)
     {
@@ -47,8 +50,8 @@ public sealed record CpuProfile(
             : null;
 
         var p = new CpuProfile(
-            Pl1W: I("pl1_w") is { } a ? CpuPowerLimit.ClampPl1(a) : null,
-            Pl2W: I("pl2_w") is { } b ? CpuPowerLimit.ClampPl2(b) : null,
+            Pl1W: I("pl1_w") is { } a ? CpuPowerLimit.ParsePl1(a) : null,
+            Pl2W: I("pl2_w") is { } b ? CpuPowerLimit.ParsePl2(b) : null,
             CoreMv: I("core_mv") is { } c ? CpuVoltageLimit.Clamp(c) : null,
             CacheMv: I("cache_mv") is { } d ? CpuVoltageLimit.Clamp(d) : null,
             ECacheMv: I("e_cache_mv") is { } e ? CpuVoltageLimit.Clamp(e) : null,

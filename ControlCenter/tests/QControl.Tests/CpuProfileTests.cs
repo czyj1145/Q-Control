@@ -51,7 +51,9 @@ public class CpuProfileTests
             "{\"pl1_w\":900,\"pl2_w\":5,\"core_mv\":-500,\"sa_mv\":80}"));
 
         Assert.NotNull(p);
-        Assert.Equal(CpuPowerLimit.Pl1Max, p!.Pl1W);
+        // 功耗墙只钳到**硬顶**（HardMax），不套界面默认量程 —— 别的机型原厂 PL2 可能就是
+        // 200 W，套 175 会把它静默改小（2026-11-29 可移植性改造）。
+        Assert.Equal(CpuPowerLimit.HardMax, p!.Pl1W);
         Assert.Equal(CpuPowerLimit.Pl2Min, p.Pl2W);
         Assert.Equal(CpuVoltageLimit.Min, p.CoreMv);     // 最深 -125
         Assert.Equal(CpuVoltageLimit.Max, p.SaMv);       // 加压一律归 0

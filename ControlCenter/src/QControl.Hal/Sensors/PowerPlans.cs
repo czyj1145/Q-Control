@@ -417,8 +417,10 @@ public static partial class PowerPlans
         }
         else
         {
-            var pl1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(pl1Watts ?? now.Pl1Watts);
-            var pl2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(pl2Watts ?? now.Pl2Watts);
+            // 当前值参与上限：别的机型原厂墙可能比默认量程高（如 PL2 200 W），
+            // 用固定 175 当上限会把"原样写回"变成"偷偷改小"。
+            var pl1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(pl1Watts ?? now.Pl1Watts, now.Pl1Watts);
+            var pl2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(pl2Watts ?? now.Pl2Watts, now.Pl2Watts);
 
             var (ok, after, error) = QControl.Hal.Msr.PkgPowerLimitMsr.Write(pl1, pl2);
             if (ok) QControl.Hal.Msr.CpuPowerBoot.Save(pl1, pl2);

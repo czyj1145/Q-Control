@@ -949,11 +949,17 @@ public partial class PerfView : UserControl
         //    `_plForceSync` = 应用 / 复位 / 切档之后的一次强制回填（那时"未应用的改动"已经不成立）。
         var force = _plForceSync;
         _plForceSync = false;
-        var pl1Dirty = !force && _pl1 is { } a0 && CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value)) != a0;
-        var pl2Dirty = !force && _pl2 is { } b0 && CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value)) != b0;
+        var pl1Dirty = !force && _pl1 is { } a0 && CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), a0) != a0;
+        var pl2Dirty = !force && _pl2 is { } b0 && CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), b0) != b0;
 
         _pl1 = p.Pl1;
         _pl2 = p.Pl2;
+
+        // 滑块量程跟着真值放大（**只放大不缩小**）：有些机型的原厂 PL2 就比本机的 175 W 高
+        // （见 CpuPowerLimit 的注释）。不放大时那台机器一进页就显示一个拖不回原值的位置。
+        // 不缩小的理由：用户已经拖到的位置不该因为我们换了个读数就够不着。
+        if (p.Pl1 is { } raw1 && raw1 > Pl1Slider.Maximum) Pl1Slider.Maximum = raw1;
+        if (p.Pl2 is { } raw2 && raw2 > Pl2Slider.Maximum) Pl2Slider.Maximum = raw2;
         // 写入回包不带厂商（那是静态事实，不是每拍读出来的）：null 时沿用上次，别把标签打回去
         if (p.Vendor is { Length: > 0 }) _cpuVendor = p.Vendor;
 
@@ -1194,9 +1200,10 @@ public partial class PerfView : UserControl
     private void Pl_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         var isPl1 = ReferenceEquals(sender, Pl1Slider);
+        // 当前值参与钳制：读到的值超过默认量程时，滑块能拖到它（别的机型 PL2 可能就是 200 W）
         var w = isPl1
-            ? CpuPowerLimit.ClampPl1((int)Math.Round(e.NewValue))
-            : CpuPowerLimit.ClampPl2((int)Math.Round(e.NewValue));
+            ? CpuPowerLimit.ClampPl1((int)Math.Round(e.NewValue), _pl1 ?? 0)
+            : CpuPowerLimit.ClampPl2((int)Math.Round(e.NewValue), _pl2 ?? 0);
 
         if (isPl1) Pl1Value.Text = CpuPowerLimit.Label(w);
         else Pl2Value.Text = CpuPowerLimit.Label(w);
@@ -1212,8 +1219,8 @@ public partial class PerfView : UserControl
     /// <summary>界面上有没有**没点应用**的改动（功耗墙两条 + 六路电压任一）。</summary>
     private bool HasPendingChanges()
     {
-        if (_pl1 is { } a && CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value)) != a) return true;
-        if (_pl2 is { } b && CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value)) != b) return true;
+        if (_pl1 is { } a && CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), a) != a) return true;
+        if (_pl2 is { } b && CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), b) != b) return true;
         return _voltPending.Count > 0;
     }
 
@@ -1245,8 +1252,8 @@ public partial class PerfView : UserControl
         //    不是原始快照：切完档立刻点应用时，快照可能还指着上一档，配置就存到别人名下
         //    （2026-11-28 用户「每个系统模式各存一个 CPU 配置」—— 实际踩的就是这个）。
         var mode = _shownMode ?? _status?.Perf?.Mode ?? _api.PerfModeKey;
-        var pl1 = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value));
-        var pl2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value));
+        var pl1 = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), _pl1 ?? 0);
+        var pl2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), _pl2 ?? 0);
 
         var body = new JsonObject();
         // ⚠️ `_pl1` 为 null = **这一拍没读到墙**（滑块此时是灰的，拖不动）。那种状态下绝不能
@@ -1327,26 +1334,22 @@ public partial class PerfView : UserControl
 
 
     /// <summary>
-    /// 「恢复默认」：六路电压回 0 mV（出厂默认）+ 功耗墙回**当前档的原厂值**。
+    /// 「恢复默认」：六路欠压回 0 mV（不偏移）。
     ///
-    /// 为什么功耗墙要跟档位走：0x610 里的墙本来就是 EC 切档时固件自己写的
-    /// （办公 35 / 游戏 55 / 狂暴 110，PL2 恒 157，见 <see cref="CpuPowerLimit.Stock"/>），
-    /// 手调只是让它偏离固件原本的设定 ⇒ "恢复默认"= 交回这一档的原厂值，不是一个抽象常数。
-    /// 档位读不到（EC 没报 / 报了个不认识的码）就**只复位电压**：绝不拿猜出来的瓦数往 MSR 里写。
+    /// ⚠️ **功耗墙不在这里复位**（2026-11-29 用户定）：三档各自的"原厂墙"没有可信出处
+    ///    （0x610 里没有三档表，原厂软件也不写它），猜一个数写进去比不复位更糟。
+    ///    想拿回固件那一版墙，重启/睡眠唤醒即可 —— MSR 是易失的，固件开机自己写。
     ///
-    /// ⚠️ 一次请求发完：六路电压 + 两个墙走同一个 MSR 通道、同一把 TS 守卫，
-    ///    拆成八次点只会制造中间态。成败仍以回包里的读回值渲染（<see cref="ApplyPowerResult"/>）。
+    /// ⚠️ 一次请求发完：六路电压走同一个 MSR 通道，
+    ///    拆成六次点只会制造中间态。成败仍以回包里的读回值渲染（<see cref="ApplyPowerResult"/>）。
     /// </summary>
     private async void CpuReset_Click(object sender, RoutedEventArgs e)
     {
         if (_plBusy) return;
 
         // 档位优先取后端采样缓存（`CurrentPerfKey`）：界面快照 `_status` 可能还没出第一帧
-        // （刚开页 / 切页重进）—— 那时 stock 会是 null，"复位"就只动电压不动墙，
-        // 用户看到的就是"复位没复位功耗墙"（2026-11-28 报障）。
-        // `_shownMode` 在最前面：界面显示哪一档就按哪一档的原厂值复位。
+        // （刚开页 / 切页重进）。`_shownMode` 在最前面：界面显示哪一档就清哪一档的配置。
         var mode = _shownMode ?? _status?.Perf?.Mode ?? _api.PerfModeKey;
-        var stock = CpuPowerLimit.Stock(mode);
 
         var body = new JsonObject
         {
@@ -1357,11 +1360,6 @@ public partial class PerfView : UserControl
             ["gt_unslice_mv"] = 0,
             ["sa_mv"] = 0,
         };
-        if (stock is { } s)
-        {
-            body["pl1_w"] = s.Pl1;
-            body["pl2_w"] = s.Pl2;
-        }
 
         _plBusy = true;
         CpuResetButton.IsEnabled = false;
@@ -1379,10 +1377,10 @@ public partial class PerfView : UserControl
             _plForceSync = true;               // 复位了：滑块要跟着回原厂值
             ApplyPowerResult(result.Raw);
 
-            // 诊断：复位到底写没写墙、写的是什么（变化才打，正常一次就一行）
+            // 诊断：复位到底写了什么（变化才打，正常一次就一行）
             Console.WriteLine($"[cpu-reset] mode={mode ?? "<null>"} "
-                              + $"stock={(stock is { } st ? $"{st.Pl1}/{st.Pl2}" : "<null>")} "
-                              + $"ok={result.Ok} pl1={result.Raw?["pl1_w"]} pl2={result.Raw?["pl2_w"]}");
+                              + $"ok={result.Ok} core={result.Raw?["core_offset_mv"]} "
+                              + $"pl1={result.Raw?["pl1_w"]} pl2={result.Raw?["pl2_w"]}");
 
             if (!result.Ok)
             {
@@ -1394,10 +1392,11 @@ public partial class PerfView : UserControl
             // 否则下次切回这一档又会把我们刚清掉的那套值重放回来。
             var cleared = mode is null || await ClearCpuProfileAsync(mode);
 
-            Toast(stock is { } done
-                    ? $"已恢复默认：六路电压回 0 mV，功耗墙回到「{ModeLabel(mode!)}」原厂 {done.Pl1} W / {done.Pl2} W"
-                      + (cleared ? "（本档的自定义配置已清除）" : "，但配置没清掉：切档后还会重放旧值")
-                    : "已恢复默认：六路电压回 0 mV（当前档位读不到，功耗墙没动）",
+            // 功耗墙不在复位的范围内（没有可信的原厂值），这一点必须说出来，
+            // 否则用户会看到"点了恢复默认、墙还是 110 W"而以为是 bug。
+            Toast("已恢复默认：六路欠压回 0 mV（功耗墙没动：没有可信的原厂值，"
+                  + "想拿回固件那版就重启一次）"
+                  + (cleared ? "；本档的自定义配置已清除" : "；配置没清掉：切档后还会重放旧值"),
                 cleared);
         }
         finally

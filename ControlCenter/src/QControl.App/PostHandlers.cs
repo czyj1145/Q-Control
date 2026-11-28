@@ -44,7 +44,7 @@ internal static class PostHandlers
             "/api/backlight/auto-off" => BacklightAutoOff(req, st),
             "/api/ec/perf" => EcPerf(req, st),
             "/api/ec/gfx" => EcGfx(req, st),
-            "/api/ec/selftest" => Ok(st.Ec.SelfTestWrite(restore: true)),
+            "/api/ec/selftest" => EcSelfTest(st),
             "/api/ec/raw" => EcRaw(req, st),
 
             // ---- 应用设置 ----
@@ -360,6 +360,29 @@ internal static class PostHandlers
         }
 
         return Guarded(() => st.Ec.SetOemFanMax(), out _);
+    }
+
+    /// <summary>
+    /// `POST /api/ec/selftest`：写一次背光并读回，判断 EC 写入到底生不生效。
+    ///
+    /// ⚠️ 写前后都要 `MarkBacklightEcWrite()`（2026-11-28 修）：自检会连着写两次背光
+    ///    （测试档 + 还原），而背光跟随判"这是不是 FN 键改的"用的是**距最后一次自家写入的毫秒数**
+    ///    （`BacklightLevelWatch.QuietMs` = 1500）。不标的话这两次会被当成外部改动：
+    ///    ① 写进当前档的亮度档案（测试档的亮度成了这一档的偏好）；
+    ///    ② 日志里留下「键盘亮度被外部改成 N（FN 键 / 原厂软件）」这种误判行。
+    ///    只标开始也不够 —— 还原发生在 800 ms 之后，会正好落在静默期外。
+    /// </summary>
+    private static ApiResponse EcSelfTest(AppState st)
+    {
+        st.MarkBacklightEcWrite();
+        try
+        {
+            return Ok(st.Ec.SelfTestWrite(restore: true));
+        }
+        finally
+        {
+            st.MarkBacklightEcWrite();     // 还原那一次写刚发生：静默期从现在开始算
+        }
     }
 
     /// <summary>
@@ -1152,9 +1175,11 @@ internal static class PostHandlers
         {
             try
             {
-                var stock = QControl.Core.Power.CpuPowerLimit.Stock(st.CurrentPerfKey());
+                // 功耗墙**不在这里复位**（2026-11-29 用户定）：三档的"原厂墙"没有可信出处
+                // （0x610 里没有三档表、原厂软件也不写它），猜一个数写进去比不复位更糟。
+                // 所以恢复出厂只把六路欠压归 0；墙想回固件那版就重启 —— MSR 是易失的。
                 var cpu = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
-                    stock?.Pl1, stock?.Pl2, 0, 0, 0, 0, 0, 0);
+                    null, null, 0, 0, 0, 0, 0, 0);
                 r["cpu_tuning"] = cpu.DeepClone();
             }
             catch (Exception e)

@@ -368,7 +368,8 @@ internal sealed class LocalApi
     /// 写操作的唯一入口（转发给 <see cref="UiActions"/>：同一份守卫、同一份副作用）。
     /// 页面里**不要**自己去拿 AppState 直调 EC —— 那样会绕过 arm / 总闸 / verified。
     /// </summary>
-    public ActResult Post(string path, JsonObject? body = null) => UiActions.Post(_state, path, body);
+    public ActResult Post(string path, JsonObject? body = null, bool quiet = false)
+        => UiActions.Post(_state, path, body, quiet);
 
     /// <summary>
     /// 启动默认页（`presets.ui.start_page`）。没写过就走默认页。

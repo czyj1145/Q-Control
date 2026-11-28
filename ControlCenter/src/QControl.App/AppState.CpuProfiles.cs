@@ -44,9 +44,10 @@ public sealed partial class AppState
     ///
     /// 收回什么（两档口径，都不猜）：
     ///   ① 该档有用户存过的配置 ⇒ 整套按配置重放（墙 + 六路电压）。
-    ///   ② 该档没配过 ⇒ 整套按原厂：墙 = 该档原厂值，**六路电压归零**（用户 2026-11-28 定：
-    ///      "要，电压也归零"）。原厂偏移没有可信来源，0 mV 就是"不偏移"的唯一正确表达；
-    ///      留着 TS 留下的 -125 mV 等于替它继续生效，那才是没收回。
+    ///   ② 该档没配过 ⇒ **只把六路电压归零**（用户 2026-11-28 定："要，电压也归零"）。
+    ///      0 mV 就是"不偏移"的唯一正确表达；留着 TS 留下的 -125 mV 等于替它继续生效，
+    ///      那才是没收回。功耗墙**不动** —— 三档的"原厂墙"没有可信出处（2026-11-29 查证），
+    ///      猜一个数写进 MSR 比不复位更糟；想拿回固件那一版，重启即可。
     /// </summary>
     internal void WatchTsHandover(string? modeKey)
     {
@@ -64,46 +65,18 @@ public sealed partial class AppState
         }
 
         var profile = CpuProfileFor(modeKey);
-        var stock = CpuPowerLimit.Stock(modeKey);
 
-        System.Text.Json.Nodes.JsonObject? r = null;
-        var plOnly = false;                      // 只收回了墙、电压没写成（下面会解释）
-
-        if (profile is not null)
-        {
-            r = PowerPlans.SetCpuLimit(profile.Pl1W, profile.Pl2W,
+        var r = profile is not null
+            ? PowerPlans.SetCpuLimit(profile.Pl1W, profile.Pl2W,
                 profile.CoreMv, profile.CacheMv, profile.GtMv, profile.GtUnsliceMv,
-                profile.SaMv, profile.ECacheMv);
-        }
-        else if (stock is { } s)
-        {
-            r = PowerPlans.SetCpuLimit(s.Pl1, s.Pl2, 0, 0, 0, 0, 0, 0);
-
-            // ⚠️ 固件开着 Undervolt Protection 时电压写会被"接受但不生效"，
-            //    `SetCpuLimit` 一比读回就提前返回 ⇒ **墙也跟着没写**。而墙才是用户最主要的诉求，
-            //    所以退一步只写墙，并在日志里说清电压没归零。
-            if (!SetOk(r))
-            {
-                var wallOnly = PowerPlans.SetCpuLimit(s.Pl1, s.Pl2);
-                if (SetOk(wallOnly))
-                {
-                    r = wallOnly;
-                    plOnly = true;
-                }
-            }
-        }
-
-        if (r is null)
-        {
-            Console.WriteLine("[perf] ThrottleStop 已退出，但这一档既没有配置也认不出原厂墙：MSR 没动");
-            return;
-        }
+                profile.SaMv, profile.ECacheMv)
+            : PowerPlans.SetCpuLimit(null, null, 0, 0, 0, 0, 0, 0);
 
         if (!SetOk(r))
         {
-            var why = r["error"] is System.Text.Json.Nodes.JsonValue ev && ev.TryGetValue<string>(out var e)
+            var why = r?["error"] is System.Text.Json.Nodes.JsonValue ev && ev.TryGetValue<string>(out var e)
                 ? e
-                : r.ToJsonString();
+                : r?.ToJsonString() ?? "没有回包";
             Console.WriteLine($"[perf] ThrottleStop 已退出，收回 MSR 失败：{why}（切一次档位会重试）");
             return;
         }
@@ -114,9 +87,7 @@ public sealed partial class AppState
 
         Console.WriteLine(profile is not null
             ? $"[perf] ThrottleStop 已退出：按「{ModeLabelOf(modeKey)}」的配置收回 MSR —— {profile.Summary()}"
-            : $"[perf] ThrottleStop 已退出：该档没有自定义配置，按原厂值收回 ——"
-              + $" 功耗墙 {stock!.Value.Pl1} / {stock.Value.Pl2} W、六路电压归零"
-              + (plOnly ? "（电压那一步被固件拦下，先收回了墙；想看原因就切一次档位再看日志）" : ""));
+            : "[perf] ThrottleStop 已退出：该档没有自定义配置，只把六路欠压归零（功耗墙不动）");
     }
 
     /// <summary>`SetCpuLimit` 的回包是不是 `ok:true`。</summary>
@@ -156,23 +127,18 @@ public sealed partial class AppState
         if (Environment.TickCount64 < _cpuProfileRetryAt) return;
 
         var profile = CpuProfileFor(modeKey);
-        var fromStock = false;
         if (profile is null)
         {
-            // 该档没配过 ⇒ 按它的**原厂值**写一次（墙 = 原厂 35/55/110 + 157，电压不偏移），
-            // 但**不**存进配置（配置里只留用户点过「应用」的那些档）。
+            // 该档没配过 ⇒ **不动手**，只记一行。
             //
-            // ⚠️ 不能"什么都不写"（2026-11-28 用户：「切其他的还是狂暴模式的配置」）：
-            //    固件切档**不会**改 MSR 0x610 / 0x150 —— 实测切到办公档，MSR 里还是上一档的
-            //    110 W 与那套欠压。不写就等于"办公档继续用狂暴的配置"。
-            var stock = CpuPowerLimit.Stock(modeKey);
-            if (stock is null)
-            {
-                _cpuProfileApplied = modeKey;   // 连档位都认不出：不动手，别猜
-                return;
-            }
-            profile = new CpuProfile(stock.Value.Pl1, stock.Value.Pl2, 0, 0, 0, 0, 0, 0);
-            fromStock = true;
+            // ⚠️ 以前这里按"该档原厂墙"写回（先是代码里一张硬编码表，2026-11-29 又搬进机型档案）。
+            //    同一天查证：0x610 里没有三档表、原厂软件也不写它 ⇒ 那几个数没有可信出处，
+            //    整条"记档"的路子按用户要求去掉了。现在宁可让这一档沿用上一档的墙，
+            //    也不拿猜出来的瓦数往 MSR 里写（换了机型更是"读对、写错"）。
+            _cpuProfileApplied = modeKey;
+            Console.WriteLine($"[perf] 切到「{ModeLabelOf(modeKey)}」：该档没配过 ⇒ "
+                              + "功耗墙与六路欠压保持当前值（不猜原厂值）");
+            return;
         }
 
         var r = PowerPlans.SetCpuLimit(profile.Pl1W, profile.Pl2W,
@@ -184,9 +150,7 @@ public sealed partial class AppState
         {
             _cpuProfileApplied = modeKey;
             _cpuProfileLastError = null;
-            Console.WriteLine(fromStock
-                ? $"[perf] 切到「{ModeLabelOf(modeKey)}」：该档没有自定义配置，按原厂值写回 {profile.Summary()}"
-                : $"[perf] 已按「{ModeLabelOf(modeKey)}」的配置重放 CPU 调校：{profile.Summary()}");
+            Console.WriteLine($"[perf] 已按「{ModeLabelOf(modeKey)}」的配置重放 CPU 调校：{profile.Summary()}");
             return;
         }
 

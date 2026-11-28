@@ -6,10 +6,19 @@ namespace QControl.Core.Power;
 /// 与 <see cref="CpuTuning"/> 的分工：那个是"没有 ring0 通道时"的降级手段
 /// （Turbo 开关 + 能效偏好），本类是拿到 MSR 通道（PawnIO 的 IntelMSR 模块）后的正路。
 ///
-/// 范围怎么定的（本机 i9-13900HX 实测数据，不是拍脑袋）：
-///   · PL1 三档实测 办公 35W / 游戏 55W / 狂暴 110W ⇒ 上限给到 125W 留一点余量；
-///   · PL2 固件常年 157W ⇒ 上限 175W；
-///   · 下限 15W：再低 CPU 连基础频率都撑不住，滑到那儿只会让人以为机器坏了。
+/// 三层边界，**别混成一个数**（2026-11-29 重构，为的是"换机型也能正常调"）：
+///   · <see cref="Pl1Max"/> / <see cref="Pl2Max"/> = **界面默认范围**，按本机 i9-13900HX 定的
+///     （PL1 三档实测 35/55/110 ⇒ 上限 125 留余量；PL2 固件 157 ⇒ 上限 175）。
+///     别的机型原生墙可能更大，所以真正的上限是 `max(默认, 当前值)` —— 见
+///     <see cref="ClampPl1(int, int)"/>：**读到多少就能调到多少**，不会把 200 W 的机器压到 175。
+///   · <see cref="HardMax"/> = **硬顶**，只防"手改配置里写个天文数字"，不代表机器承受得了。
+///     配置解析（<see cref="ParsePl1"/>）用它，不用界面默认范围 —— 否则别的机型的 200 W
+///     存一次就被静默改成 175，用户看到的是"我设的值自己变了"。
+///   · <see cref="Pl1Min"/> / <see cref="Pl2Min"/> = 下限 15 W：再低 CPU 连基础频率都撑不住。
+///
+/// ⚠️ 三档的**原厂值**这里没有，也不该有（2026-11-29 用户定：0x610 里根本没有三档表，
+///    原厂软件也不写功耗墙 ⇒ 那几个数没有可信出处）。所以「恢复默认 / 恢复出厂 / 切到没配过的档」
+///    一律不动功耗墙，只把六路欠压归零，并在界面与日志里说清。
 /// ⚠️ 写高了不会烧（有 Tjmax 会自己降频），但会立刻撞温度墙然后频率乱跳，
 ///    所以界面文案里要如实写"超过机身散热能力就会降频"。
 /// </summary>
@@ -20,12 +29,24 @@ public static class CpuPowerLimit
     public const int Pl2Min = 15;
     public const int Pl2Max = 175;
 
+    /// <summary>硬顶（W）：配置解析的物理上限，防手改出天文数字。**不是**散热能力。</summary>
+    public const int HardMax = 400;
+
     /// <summary>滑块步进（与界面 TickFrequency 对齐）。</summary>
     public const int Step = 5;
 
-    public static int ClampPl1(int watts) => Clamp(watts, Pl1Min, Pl1Max);
+    /// <summary>
+    /// 钳到 `[15, max(默认上限, 当前值)]`。
+    ///
+    /// <paramref name="currentWatts"/> = **这一刻从 MSR 读到的值**（读不到给 0）。
+    /// 为什么必须传它：别的机型原厂 PL2 可能就是 200 W，只用固定的 175 当上限的话，
+    /// 用户"什么都不改、点一下应用"也会把 200 改成 175 —— 那是偷改固件设定。
+    /// </summary>
+    public static int ClampPl1(int watts, int currentWatts = 0)
+        => Clamp(watts, Pl1Min, Math.Max(Pl1Max, currentWatts));
 
-    public static int ClampPl2(int watts) => Clamp(watts, Pl2Min, Pl2Max);
+    public static int ClampPl2(int watts, int currentWatts = 0)
+        => Clamp(watts, Pl2Min, Math.Max(Pl2Max, currentWatts));
 
     /// <summary>
     /// 只钳边界，**不做步进对齐**。理由：固件默认的 PL2 是 157W，不是 5 的倍数 ——
@@ -39,23 +60,10 @@ public static class CpuPowerLimit
         return watts;
     }
 
-    /// <summary>
-    /// 该档的**原厂功耗墙**（EC 切档时固件自己会写的那一对值）。
-    ///
-    /// 本机实测：办公 35 / 游戏 55 / 狂暴 110 W，PL2 三档恒 157 W
-    /// （见 docs/PROTOCOL.md 与 DETAILS 里的 0x610 观察记录）。
-    /// 用途只有一个：「恢复默认」把用户手调过的墙交回固件原本会给的值。
-    ///
-    /// ⚠️ 档位未知（EC 没报 Mode / 报了个不认识的码）就回 null —— 宁可只复位电压，
-    ///    也不要拿一个猜出来的瓦数往 MSR 里写。
-    /// </summary>
-    public static (int Pl1, int Pl2)? Stock(string? modeKey) => modeKey switch
-    {
-        "office" => (35, 157),
-        "game" => (55, 157),
-        "beast" => (110, 157),
-        _ => null,
-    };
+    /// <summary>解析配置里存过的墙：只防硬顶（<see cref="HardMax"/>），不套界面默认范围。</summary>
+    public static int ParsePl1(int watts) => Clamp(watts, Pl1Min, HardMax);
+
+    public static int ParsePl2(int watts) => Clamp(watts, Pl2Min, HardMax);
 
     /// <summary>界面上的值文案（`80 W`）。</summary>
     public static string Label(int watts)
