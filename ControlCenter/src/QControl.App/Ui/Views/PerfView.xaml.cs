@@ -199,6 +199,10 @@ public partial class PerfView : UserControl
         _voltSeg["core"].IsOn = true;
 
         VoltSlider.ValueChanged += Volt_ValueChanged;
+        // 范围只有一处真源（Core 的 Min / Max）：写死在 XAML 里早晚会和钳制对不上，
+        // 滑块拖到 -200 却被写入侧收成 -125，读数就跟手指位置不一致了。
+        VoltSlider.Minimum = CpuVoltageLimit.Min;
+        VoltSlider.Maximum = CpuVoltageLimit.Max;
         VoltSlider.IsMoveToPointEnabled = true;
         VoltSlider.AddHandler(Thumb.DragStartedEvent,
             new DragStartedEventHandler((_, _) => _voltDragging = true));
@@ -1003,13 +1007,7 @@ public partial class PerfView : UserControl
             {
                 Toast(result.Why(CpuVoltageLimit.PlaneLabel(plane) + " 设置失败"), false);
                 RenderVolt();                  // 失败就把滑块拉回真值，别停在"看起来改了"的位置
-                return;
             }
-
-            // 到了"看体质"的区间就提醒一句（不拦、不弹窗，只放在既有的 toast 里）
-            if (CpuVoltageLimit.IsAggressive(want))
-                Toast(CpuVoltageLimit.PlaneLabel(plane) + " 已到 " + want
-                      + " mV：再深就要看芯片体质，出现掉盘/蓝屏就往回调", false);
         }
         finally
         {

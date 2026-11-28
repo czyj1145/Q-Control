@@ -197,11 +197,12 @@
                                    Typography.NumeralAlignment="Tabular"
                                    Foreground="{DynamicResource TxtBrush}"/>
                       </Grid>
+                      <!-- 范围由 code-behind 按 CpuVoltageLimit.Min / Max 设（不让滑块与钳制各写一份） -->
                       <Slider x:Name="VoltSlider" Margin="0,5,0,0"
                               Style="{StaticResource RangeSlider}"
-                              Minimum="-200" Maximum="0" SmallChange="5" LargeChange="10"
+                              SmallChange="5" LargeChange="10"
                               TickFrequency="5" IsSnapToTickEnabled="True"
-                              ToolTip="所选那一路的电压偏移（负值＝欠压）。起点是 CPU 里读回来的当前值，不是 0 —— 本机现在 core/cache/e_cache 是 -125 mV、gt/gt_unslice -24 mV、sa 0，那是之前用 ThrottleStop 调的，不是出厂默认。再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放"/>
+                              ToolTip="所选那一路的电压偏移（负值＝欠压），最深 -125 mV。起点是 CPU 里读回来的当前值，不是 0 —— 本机现在 core/cache/e_cache 是 -125 mV、gt/gt_unslice -24 mV、sa 0，那是之前用 ThrottleStop 调的，不是出厂默认。再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放"/>
                     </StackPanel>
 
                     <!-- 免责声明 + 恢复默认（2026-11-28 用户要求）：功耗墙与欠压共用这一句，
