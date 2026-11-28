@@ -237,7 +237,7 @@ internal sealed class LocalApi
     /// 电压不可用（驱动不在 / 0x150 读不出来）时四个 mV 全为 null。
     /// </summary>
     public sealed record CpuPowerInfo(
-        bool PlAvailable, int? Pl1, int? Pl2, bool Locked, bool TsRunning,
+        bool PlAvailable, int? Pl1, int? Pl2, bool Locked,
         bool VoltAvailable, int? CoreMv, int? CacheMv, int? GtMv, int? SaMv);
 
     /// <summary>
@@ -254,13 +254,12 @@ internal sealed class LocalApi
             return new CpuPowerInfo(
                 Bool("pl_available") == true, Int("pl1_w"), Int("pl2_w"),
                 Bool("locked") == true,
-                Bool("ts_running") == true,
                 Bool("volt_available") == true,
                 Int("core_offset_mv"), Int("cache_offset_mv"), Int("gt_offset_mv"), Int("sa_offset_mv"));
         }
         catch
         {
-            return new CpuPowerInfo(false, null, null, false, false, false, null, null, null, null);
+            return new CpuPowerInfo(false, null, null, false, false, null, null, null, null);
         }
     }
 

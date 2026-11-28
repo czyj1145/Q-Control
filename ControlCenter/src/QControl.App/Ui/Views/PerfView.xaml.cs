@@ -118,24 +118,24 @@ public partial class PerfView : UserControl
     private bool _plDragging;
     private DispatcherTimer? _plTimer;
 
-    // ---- 四路电压偏移（MSR 0x150 的 FIVR 四个平面，mV，≤0）----
-    // 一个平面一套状态：滑块文字、拖动中、提交中、防抖定时器。四路共用同一套 handler
-    // （见 Volt_ValueChanged），免得写四遍一模一样的代码。
-    private sealed class VoltRow
-    {
-        public required string Plane;          // "core" / "cache" / "gt" / "sa"
-        public required Slider Slider;
-        public required TextBlock Value;
-        public int? Last;                      // 上一次读回来的真值（提交前比对用）
-        public bool Syncing;
-        public bool Busy;
-        public bool Dragging;
-        public DispatcherTimer? Timer;
+    // ---- 电压偏移（MSR 0x150 的 FIVR 四个平面，mV，≤0）----
+    // 本页高度只够**一份**滑块，所以是"选平面 + 一条滑块"，不是四条并排
+    // （四条并排实测 846 > 800，会把「电源计划」顶到屏外）。
+    private static readonly (string Plane, string Label, string Tooltip)[] VoltPlanes =
+    [
+        ("core", "核心", "CPU 核心（FIVR Core 平面）"),
+        ("cache", "缓存", "缓存 / Ring（FIVR Cache 平面），掉压往往先从这里崩"),
+        ("gt", "核显", "核显（FIVR GT 平面），独显直连下基本不影响"),
+        ("sa", "SA", "System Agent（内存控制器 / PCIe），压太狠先表现为内存不稳"),
+    ];
 
-        public bool Free => !Syncing && !Busy && !Dragging && !Slider.IsMouseCaptureWithin;
-    }
-
-    private readonly Dictionary<string, VoltRow> _volt = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _voltMv = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CardButton> _voltSeg = new(StringComparer.Ordinal);
+    private string _voltPlane = "core";
+    private bool _voltSyncing;
+    private bool _voltBusy;
+    private bool _voltDragging;
+    private DispatcherTimer? _voltTimer;
 
     /// <summary>
     /// 上次看到的盖子状态（null = 这台机器不报这个事件 ⇒ 永远不置灰）。
@@ -177,36 +177,38 @@ public partial class PerfView : UserControl
                 _ = OnBrightCommit();
             }));
 
-        // 四路电压偏移：同一套节奏（拖动中只改数字、松手提交；键盘/点轨道走 200ms 防抖）
-        foreach (var (plane, slider, value) in new (string, Slider, TextBlock)[]
-                 {
-                     ("core", CoreMvSlider, CoreMvValue),
-                     ("cache", CacheMvSlider, CacheMvValue),
-                     ("gt", GtMvSlider, GtMvValue),
-                     ("sa", SaMvSlider, SaMvValue),
-                 })
+        // 电压偏移：四个平面做成 SegBox，下面**只有一条滑块**（同一套节奏：
+        // 拖动中只改数字、松手提交；键盘/点轨道走 200ms 防抖）
+        var segs = new List<CardButton>();
+        foreach (var (plane, label, _) in VoltPlanes)
         {
-            var row = new VoltRow { Plane = plane, Slider = slider, Value = value };
-            row.Timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-            row.Timer.Tick += (_, _) =>
-            {
-                row.Timer!.Stop();
-                _ = OnVoltCommit(row);
-            };
-            _volt[plane] = row;
-
-            slider.ValueChanged += (_, e) => Volt_ValueChanged(row, e);
-            slider.IsMoveToPointEnabled = true;
-            slider.AddHandler(Thumb.DragStartedEvent,
-                new DragStartedEventHandler((_, _) => row.Dragging = true));
-            slider.AddHandler(Thumb.DragCompletedEvent,
-                new DragCompletedEventHandler((_, _) =>
-                {
-                    row.Dragging = false;
-                    row.Timer?.Stop();
-                    _ = OnVoltCommit(row);
-                }));
+            var seg = UiKit.SegButton(this, label);
+            seg.Click += (_, _) => SelectVoltPlane(plane);
+            _voltSeg[plane] = seg;
+            segs.Add(seg);
         }
+        VoltTabs.Children.Add(UiKit.SegBox(this, segs.ToArray()));
+        _voltSeg["core"].IsOn = true;
+
+        VoltSlider.ValueChanged += Volt_ValueChanged;
+        VoltSlider.IsMoveToPointEnabled = true;
+        VoltSlider.AddHandler(Thumb.DragStartedEvent,
+            new DragStartedEventHandler((_, _) => _voltDragging = true));
+        VoltSlider.AddHandler(Thumb.DragCompletedEvent,
+            new DragCompletedEventHandler((_, _) =>
+            {
+                _voltDragging = false;
+                _voltTimer?.Stop();
+                _ = OnVoltCommit();
+            }));
+
+        _voltTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _voltTimer.Tick += (_, _) =>
+        {
+            _voltTimer!.Stop();
+            _ = OnVoltCommit();
+        };
+
 
         // 真功耗墙：同一套节奏（拖动只改数字、松手提交、键盘/点轨道走防抖）
         Pl1Slider.ValueChanged += Pl_ValueChanged;
@@ -802,12 +804,8 @@ public partial class PerfView : UserControl
     //    后者在 Intel HWP 机器上实测不生效，两者都不做。见 CpuTuning 的注释。
 
     /// <summary>
-    /// 按真值渲染。两项都读不到就整块收起（不留拖了没反应的控件）；
-    /// 只有一项读到时，另一项自己藏起来。用户正握着滑块时不回写 —— 与亮度同一条规矩。
-    /// </summary>
-    /// <summary>
-    /// 按真值渲染整块。读不到（驱动不在 / MSR 读失败）就整块收起 —— 不留拖了没反应的控件。
-    /// 用户正握着滑块时不回写 —— 与亮度同一条规矩。
+    /// 按真值渲染整块。读不到（PawnIO 不在 / 模块装不上 / 读 MSR 失败）就整块收起 ——
+    /// 不留拖了没反应的控件。用户正握着滑块时不回写 —— 与亮度同一条规矩。
     /// </summary>
     private void RenderCpuPower(LocalApi.CpuPowerInfo p)
     {
@@ -825,36 +823,16 @@ public partial class PerfView : UserControl
         PlBlock.Visibility = hasPl ? Visibility.Visible : Visibility.Collapsed;
         VoltBlock.Visibility = hasVolt ? Visibility.Visible : Visibility.Collapsed;
 
-        // ThrottleStop 主程序在跑时它会持续守护 MSR（PL 和四路电压都守），这里再怎么拖都会被它改回去 ⇒
-        // 不摆禁用滑块（那是个"拖了没反应"的死控件），只留一行说明当前值和原因。
-        if (p.TsRunning)
-        {
-            // 只留一行说明：既说清"为什么不给调"，也把当下的真值读出来
-            // （读 MSR 不冲突，写才会被它守护回去 —— 所以读数照给，滑块不给）。
-            var pl = hasPl ? $"PL {p.Pl1}/{p.Pl2} W" : null;
-            var mv = hasVolt
-                ? $"欠压（核/缓/显/SA）{p.CoreMv}/{p.CacheMv}/{p.GtMv}/{p.SaMv} mV"
-                : null;
-            var now = string.Join("，", new[] { pl, mv }.Where(s => s is not null));
-
-            PlHint.Text = now.Length > 0
-                ? $"ThrottleStop 正在运行：{now} —— 关掉它之后才能在这里调"
-                : "ThrottleStop 正在运行，功耗墙与电压由它管理 —— 关掉它之后才能在这里调";
-            PlHint.Visibility = Visibility.Visible;
-            PlSliders.Visibility = Visibility.Collapsed;
-            VoltBlock.Visibility = Visibility.Collapsed;
-            return;
-        }
-
         PlHint.Visibility = Visibility.Collapsed;
         PlSliders.Visibility = Visibility.Visible;
 
         if (hasVolt)
         {
-            RenderVolt("core", p.CoreMv!.Value);
-            RenderVolt("cache", p.CacheMv!.Value);
-            RenderVolt("gt", p.GtMv!.Value);
-            RenderVolt("sa", p.SaMv!.Value);
+            _voltMv["core"] = p.CoreMv!.Value;
+            _voltMv["cache"] = p.CacheMv!.Value;
+            _voltMv["gt"] = p.GtMv!.Value;
+            _voltMv["sa"] = p.SaMv!.Value;
+            RenderVolt();
         }
 
         if (!hasPl) return;
@@ -867,74 +845,91 @@ public partial class PerfView : UserControl
 
     // ---------------------------------------------------------------- 电压偏移（FIVR 四路）
 
-    /// <summary>
-    /// 按真值渲染一路。用户正握着滑块 / 正在提交时不回写 —— 与亮度、PL 同一条规矩
-    /// （那会儿滑块下面已经有用户的意图，被真值盖回去就成了"跟人抢手柄"）。
-    /// </summary>
-    private void RenderVolt(string plane, int mv)
+    /// <summary>切换"当前在调哪一路"。**只换显示，不写硬件** —— 写完一路再切一路，互不牵连。</summary>
+    private void SelectVoltPlane(string plane)
     {
-        if (!_volt.TryGetValue(plane, out var row)) return;
-        row.Last = mv;
-        if (!row.Free) return;
-
-        row.Syncing = true;
-        row.Slider.Value = mv;
-        row.Syncing = false;
-        row.Value.Text = CpuVoltageLimit.Label(mv);
+        _voltPlane = plane;
+        foreach (var (key, seg) in _voltSeg) seg.IsOn = key == plane;
+        RenderVolt();
     }
 
-    private void Volt_ValueChanged(VoltRow row, RoutedPropertyChangedEventArgs<double> e)
+    /// <summary>把当前平面的真值渲染到那条滑块上。用户正握着滑块 / 正在提交时不回写（与亮度同一条规矩）。</summary>
+    private void RenderVolt()
     {
-        var v = (int)Math.Round(e.NewValue);
-        row.Value.Text = CpuVoltageLimit.Label(v);
+        var spec = VoltPlanes.FirstOrDefault(p => p.Plane == _voltPlane);
+        VoltSlider.ToolTip = (spec.Label ?? _voltPlane) + "：" + (spec.Tooltip ?? "") + "。负值＝欠压；本机出厂已经是 -125mV。"
+                             + "再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放";
 
-        if (row.Syncing) return;
-        if (row.Dragging) return;
-
-        row.Timer?.Stop();
-        row.Timer?.Start();
-    }
-
-    /// <summary>
-    /// 提交一路电压。**只发这一路**：四路是四个独立旋钮，一起发会让"某一路被固件拦"
-    /// 莫名其妙地把另外三路也牵连进去（且失败时不知道该怪谁）。
-    /// </summary>
-    private async Task OnVoltCommit(VoltRow row)
-    {
-        if (row.Busy)
+        if (!_voltMv.TryGetValue(_voltPlane, out var mv))
         {
-            // 上一笔还没回：重新排队，别丢用户最后一次拖动
-            row.Timer?.Stop();
-            row.Timer?.Start();
+            VoltValue.Text = "—";
             return;
         }
 
-        var want = (int)Math.Round(row.Slider.Value);
-        if (want == row.Last) return;         // 拖回原值 = 不用发
+        VoltValue.Text = CpuVoltageLimit.Label(mv);
+        if (_voltDragging || _voltBusy || _voltSyncing || VoltSlider.IsMouseCaptureWithin) return;
 
-        row.Busy = true;
+        _voltSyncing = true;
+        VoltSlider.Value = mv;
+        _voltSyncing = false;
+    }
+
+    private void Volt_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        var v = (int)Math.Round(e.NewValue);
+        VoltValue.Text = CpuVoltageLimit.Label(v);
+
+        if (_voltSyncing) return;
+        if (_voltDragging) return;
+
+        _voltTimer?.Stop();
+        _voltTimer?.Start();
+    }
+
+    /// <summary>
+    /// 提交当前平面的电压。**只发这一路**：四路是四个独立旋钮，一起发会让"某一路被固件拦"
+    /// 莫名其妙地把另外三路也牵连进去（且失败时不知道该怪谁）。
+    /// </summary>
+    private async Task OnVoltCommit()
+    {
+        if (_voltBusy)
+        {
+            // 上一笔还没回：重新排队，别丢用户最后一次拖动
+            _voltTimer?.Stop();
+            _voltTimer?.Start();
+            return;
+        }
+
+        var plane = _voltPlane;
+        var want = (int)Math.Round(VoltSlider.Value);
+        if (_voltMv.TryGetValue(plane, out var cur) && want == cur) return;   // 拖回原值 = 不用发
+
+        _voltBusy = true;
         try
         {
             var result = await Task.Run(() => _api.Post("/api/power/cpu-limit",
-                new JsonObject { [row.Plane + "_mv"] = want }));
+                new JsonObject { [plane + "_mv"] = want }));
 
             ApplyPowerResult(result.Raw);
             if (!result.Ok)
             {
-                Toast(result.Why(CpuVoltageLimit.PlaneLabel(row.Plane) + " 设置失败"), false);
+                Toast(result.Why(CpuVoltageLimit.PlaneLabel(plane) + " 设置失败"), false);
+                RenderVolt();                  // 失败就把滑块拉回真值，别停在"看起来改了"的位置
                 return;
             }
 
             // 到了"看体质"的区间就提醒一句（不拦、不弹窗，只放在既有的 toast 里）
             if (CpuVoltageLimit.IsAggressive(want))
-                Toast(CpuVoltageLimit.PlaneLabel(row.Plane) + " 已到 " + want
+                Toast(CpuVoltageLimit.PlaneLabel(plane) + " 已到 " + want
                       + " mV：再深就要看芯片体质，出现掉盘/蓝屏就往回调", false);
         }
         finally
         {
-            row.Busy = false;
+            _voltBusy = false;
         }
     }
+
+
     private void RenderPlValue(bool isPl1, int watts)
     {
         _plSyncing = true;
@@ -1022,7 +1017,6 @@ public partial class PerfView : UserControl
             I("pl1_w") ?? _pl1,
             I("pl2_w") ?? _pl2,
             B("locked") ?? false,
-            B("ts_running") ?? false,
             B("volt_available") ?? false,
             I("core_offset_mv") ?? LastVolt("core"),
             I("cache_offset_mv") ?? LastVolt("cache"),
@@ -1032,7 +1026,7 @@ public partial class PerfView : UserControl
 
     /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>
     private int? LastVolt(string plane)
-        => _volt.TryGetValue(plane, out var row) ? row.Last : null;
+        => _voltMv.TryGetValue(plane, out var mv) ? mv : null;
 
     // ================================================================ 屏幕亮度
 

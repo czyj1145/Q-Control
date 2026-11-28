@@ -233,7 +233,7 @@ public static partial class PowerPlans
     //    真正管用的是 PERFBOOSTMODE（禁 Turbo）与 PERFEPP（能效偏好），见 CpuTuning。
 
     /// <summary>
-    /// 汇总「CPU 功耗」整块状态：真 PL1/PL2 + FIVR 四路电压偏移（都走 ThrottleStop 驱动）
+    /// 汇总「CPU 功耗」整块状态：真 PL1/PL2 + FIVR 四路电压偏移（都走 PawnIO 的 IntelMSR 模块）
     /// + 降级手段（Turbo / 能效偏好）。
     /// `pl_available=false` 意味着驱动不在 ⇒ 界面只摆降级那一套，绝不假装 PL 能调。
     ///
@@ -247,7 +247,7 @@ public static partial class PowerPlans
         var locked = false;
         var available = false;
 
-        if (QControl.Hal.Msr.ThrottleStopMsr.Read() is { } t)
+        if (QControl.Hal.Msr.PkgPowerLimitMsr.Read() is { } t)
         {
             pl1 = t.Pl1Watts; pl2 = t.Pl2Watts; locked = t.Locked;
             available = true;
@@ -264,15 +264,13 @@ public static partial class PowerPlans
             ["pl1_w"] = pl1,
             ["pl2_w"] = pl2,
             ["locked"] = locked,
-            ["source"] = available ? "throttlestop" : "none",
+            ["source"] = available ? "pawnio" : "none",
             // 四路电压偏移（mV，≤0）。本机出厂：core/cache -125、GT/SA -24（不是 0！）
             ["volt_available"] = volt?.Complete ?? false,
             ["core_offset_mv"] = volt?.Core,
             ["cache_offset_mv"] = volt?.Cache,
             ["gt_offset_mv"] = volt?.Gt,
             ["sa_offset_mv"] = volt?.Sa,
-            // ThrottleStop 主程序在跑时它会守护自己的设定值，界面据此禁用滑块
-            ["ts_running"] = QControl.Hal.Msr.ThrottleStopMsr.HostRunning(),
             ["boost"] = tuning["boost"]?.DeepClone(),
             ["epp"] = tuning["epp"]?.DeepClone(),
         };
@@ -284,17 +282,17 @@ public static partial class PowerPlans
     /// 顺序：**电压先在，PL 在后** —— 两者是独立旋钮，但电压写失败更值得让用户看到
     /// （那是"欠压被固件拦了"这种结构性问题），不该被 PL 的成功掩盖。
     /// 范围钳制在 <see cref="QControl.Core.Power.CpuPowerLimit"/> / <see cref="QControl.Core.Power.CpuVoltageLimit"/>，
-    /// 真写与读回校验都在 Hal 里（<see cref="QControl.Hal.Msr.ThrottleStopMsr.Write"/> /
+    /// 真写与读回校验都在 Hal 里（<see cref="QControl.Hal.Msr.PkgPowerLimitMsr.Write"/> /
     /// <see cref="QControl.Hal.Msr.FivrOffset.Write"/>）。
     /// </summary>
     public static JsonObject SetCpuLimit(
         int? pl1Watts, int? pl2Watts,
         int? coreMv = null, int? cacheMv = null, int? gtMv = null, int? saMv = null)
     {
-        var cur = QControl.Hal.Msr.ThrottleStopMsr.Read();
+        var cur = QControl.Hal.Msr.PkgPowerLimitMsr.Read();
         var voltNow = QControl.Hal.Msr.FivrOffset.ReadAll();
         if (cur is null && voltNow is null)
-            return new JsonObject { ["ok"] = false, ["error"] = "没有可用的 MSR 通道（ThrottleStop 驱动不在）" };
+            return new JsonObject { ["ok"] = false, ["error"] = "没有可用的 MSR 通道（PawnIO / IntelMSR 模块不可用）" };
 
         // ---- 1. 电压偏移 ----
         var wroteAnyVolt = false;
@@ -316,7 +314,7 @@ public static partial class PowerPlans
                 {
                     ["ok"] = false,
                     ["pl_available"] = cur is not null,
-                    ["source"] = "throttlestop",
+                    ["source"] = "pawnio",
                     ["volt_available"] = voltNow?.Complete ?? false,
                     ["error"] = errV ?? "设置电压失败",
                 };
@@ -336,7 +334,7 @@ public static partial class PowerPlans
             {
                 ["ok"] = wroteAnyVolt,
                 ["pl_available"] = false,
-                ["source"] = "throttlestop",
+                ["source"] = "pawnio",
             };
             if (!wroteAnyVolt) result["error"] = "读不到 MSR 0x610";
         }
@@ -349,7 +347,7 @@ public static partial class PowerPlans
                 ["pl1_w"] = now.Pl1Watts,
                 ["pl2_w"] = now.Pl2Watts,
                 ["locked"] = true,
-                ["source"] = "throttlestop",
+                ["source"] = "pawnio",
                 ["error"] = "MSR 0x610 被固件锁定",
             };
         }
@@ -358,7 +356,7 @@ public static partial class PowerPlans
             var pl1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(pl1Watts ?? now.Pl1Watts);
             var pl2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(pl2Watts ?? now.Pl2Watts);
 
-            var (ok, after, error) = QControl.Hal.Msr.ThrottleStopMsr.Write(pl1, pl2);
+            var (ok, after, error) = QControl.Hal.Msr.PkgPowerLimitMsr.Write(pl1, pl2);
             if (ok) QControl.Hal.Msr.CpuPowerBoot.Save(pl1, pl2);
 
             result = new JsonObject
@@ -368,7 +366,7 @@ public static partial class PowerPlans
                 ["pl1_w"] = after is { } p ? p.Pl1Watts : pl1,
                 ["pl2_w"] = after is { } q ? q.Pl2Watts : pl2,
                 ["locked"] = after is { } c && c.Locked,
-                ["source"] = "throttlestop",
+                ["source"] = "pawnio",
             };
             if (error is not null) result["error"] = error;
         }

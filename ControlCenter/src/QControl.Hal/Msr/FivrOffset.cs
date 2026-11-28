@@ -32,7 +32,7 @@ public readonly record struct FivrOffsetValues(int? Core, int? Gt, int? Cache, i
 }
 
 /// <summary>
-/// 读 / 写 MSR 0x150（FIVR 电压偏移），走 ThrottleStop 的签名驱动（同一个 <c>\\.\ThrottleStop</c> 设备）。
+/// 读 / 写 MSR 0x150（FIVR 电压偏移），走 <see cref="MsrAccess"/>（PawnIO 的 IntelMSR 模块）。
 ///
 /// 为什么是它而不是 Intel XTU（2026-11-28 用户定：只留一条通道、不要多余依赖）：
 ///   · XTU 那条要装一个 300+ MB 的套件、跑 `XTU3SERVICE`、还要一个 net48 子进程桥接；
@@ -86,14 +86,14 @@ public static class FivrOffset
     /// <summary>读一个平面。设备不在 / 命令被拒 / 回读失败 ⇒ null。</summary>
     public static int? Read(FivrPlane plane)
     {
-        if (!ThrottleStopMsr.WriteMsr(MsrOcMailbox, Command(plane, write: false, 0))) return null;
-        return ThrottleStopMsr.ReadMsr(MsrOcMailbox) is { } v ? Decode(v) : null;
+        if (!MsrAccess.Write(MsrOcMailbox, Command(plane, write: false, 0))) return null;
+        return MsrAccess.Read(MsrOcMailbox) is { } v ? Decode(v) : null;
     }
 
     /// <summary>读四路。任一失败就返回 null（整块不显示，而不是拿 0 顶替）。</summary>
     public static FivrOffsetValues? ReadAll()
     {
-        if (!ThrottleStopMsr.Available()) return null;
+        if (!MsrAccess.Available) return null;
 
         var values = new FivrOffsetValues(
             Read(FivrPlane.Core), Read(FivrPlane.Gt), Read(FivrPlane.Cache), Read(FivrPlane.Sa));
@@ -110,10 +110,10 @@ public static class FivrOffset
     /// </summary>
     public static (bool Ok, int? Now, string? Error) Write(FivrPlane plane, int milliVolts)
     {
-        if (!ThrottleStopMsr.Available())
-            return (false, null, "ThrottleStop 驱动不可用（\\\\.\\ThrottleStop 打不开）");
+        if (!MsrAccess.Available)
+            return (false, null, "PawnIO 通道不可用（MSR 模块装不上或设备打不开）");
 
-        if (!ThrottleStopMsr.WriteMsr(MsrOcMailbox, Command(plane, write: true, milliVolts)))
+        if (!MsrAccess.Write(MsrOcMailbox, Command(plane, write: true, milliVolts)))
             return (false, null, "写 MSR 0x150 被驱动拒绝");
 
         // ⚠️ 必须是"重新发读命令"，不能直接读 —— 见类注释

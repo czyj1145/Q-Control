@@ -224,6 +224,14 @@ public sealed class PawnIoModule : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// 写一条 MSR。**模块只放行它认识的寄存器**：不放行时返回 false（不是异常）。
+    /// 2026-11-28 本机实测放行：0x610（PL1/PL2）、0x150（FIVR 四路电压偏移）。
+    /// ⚠️ 调用方必须自己钳范围 + 写后读回校验：这里没有边界检查，写错值没人拦。
+    /// </summary>
+    public bool TryWriteMsr(uint msr, ulong value)
+        => TryExecute("ioctl_write_msr", [msr, value], 0, out _, out _);
+
     public void Dispose()
     {
         if (_closed) return;
