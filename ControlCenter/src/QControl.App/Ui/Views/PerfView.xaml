@@ -60,19 +60,18 @@
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Mode}"/>
               <TextBlock Text="系统模式" Style="{StaticResource CardTitle}"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
               <!-- CPU 调校的状态标签（2026-11-28）：
-                   ① 用户要求「两个就绪标签放左边」⇒ 紧跟标题，别再挂在右边那一串里；
+                   ① 用户要求「两个就绪标签放左边」⇒ 在右边这组标签里排**第一个**（最靠标题这边），
+                      别像以前那样吊在最右端；
                    ② 与右卡 OcState 同一套口径 —— 能读写说「就绪」，非管理员说「需管理员权限」，
                       通道不在说「通道不可用」，**非 Intel 平台（AMD）说「不支持 AMD」**
                       （原因与"不是驱动没装好"那句解释都在 tooltip 里）。
                    ③ TS 接管时收起（卡头已经有一个「TS 接管」在说同一件事）。 -->
-              <Border x:Name="CpuStateBox" Style="{StaticResource CardTag}" Margin="10,0,0,0"
-                      HorizontalAlignment="Left">
-                <TextBlock x:Name="CpuState" Text="读取中…" Style="{StaticResource CardTagText}"
-                           TextAlignment="Left"/>
+              <Border x:Name="CpuStateBox" Style="{StaticResource CardTag}" Margin="0,0,8,0">
+                <TextBlock x:Name="CpuState" Text="读取中…" Style="{StaticResource CardTagText}"/>
               </Border>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
               <!-- ThrottleStop 接管：只在它跑着时出现。卡片级的"为什么调不了"，
                    比只在 PL 块里藏一行字更容易被看见。点不了，只做说明。 -->
               <Border x:Name="TsTag" Style="{StaticResource CardTag}" Margin="0,0,8,0"
@@ -260,18 +259,17 @@
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Oc}"/>
               <TextBlock Text="显卡" Style="{StaticResource CardTitle}"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
               <!-- 状态标签：就绪 / 需管理员权限 / 核显模式 / 读不到 NVML / 不可用。
-                   2026-11-28 用户要求与左卡的 CPU 标签一样**放左边**（紧跟标题）。
+                   2026-11-28 用户要求与左卡的 CPU 标签一样**在这组里排第一个**（最靠左），
+                   型号跟在它右边。
                    不可用时这行文字是**唯一**能问出原因的地方（按钮与滑块都已置灰），
                    所以 tooltip 必须挂在这个 Border 上（挂在里面那个 TextBlock 上，
                    鼠标停在 padding 上就什么都没有）。 -->
-              <Border x:Name="OcStateBox" Style="{StaticResource CardTag}" Margin="10,0,0,0"
-                      HorizontalAlignment="Left">
-                <TextBlock x:Name="OcState" Text="读取中…" Style="{StaticResource CardTagText}"
-                           TextAlignment="Left"/>
+              <Border x:Name="OcStateBox" Style="{StaticResource CardTag}" Margin="0,0,8,0">
+                <TextBlock x:Name="OcState" Text="读取中…" Style="{StaticResource CardTagText}"/>
               </Border>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
               <!-- 型号（NVML 的 nvmlDeviceGetName）：读不到就整块不显示 -->
               <Border x:Name="OcNameBox" Style="{StaticResource CardTag}"
                       Visibility="Collapsed">
