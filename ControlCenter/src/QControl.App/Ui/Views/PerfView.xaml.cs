@@ -1183,7 +1183,10 @@ public partial class PerfView : UserControl
     {
         if (_plBusy) return;
 
-        var mode = _status?.Perf?.Mode ?? _api.PerfModeKey;
+        // ⚠️ 取**界面上正显示的那一档**（`_shownMode` 含"刚切档、快照还没跟上"的待确认窗口），
+        //    不是原始快照：切完档立刻点应用时，快照可能还指着上一档，配置就存到别人名下
+        //    （2026-11-28 用户「每个系统模式各存一个 CPU 配置」—— 实际踩的就是这个）。
+        var mode = _shownMode ?? _status?.Perf?.Mode ?? _api.PerfModeKey;
         var pl1 = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value));
         var pl2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value));
 
@@ -1252,6 +1255,9 @@ public partial class PerfView : UserControl
                     ? $"已应用并记入「{ModeLabel(mode)}」：{profile.Summary()}"
                     : "已生效，但没能存进配置：" + saved.Why("保存失败") + "（切档后不会自动重放）",
                 saved.Ok);
+
+            // 诊断：存到哪一档、存了什么（用户报"某档没记住"时一眼能看）
+            Console.WriteLine($"[cpu-apply] mode={mode} saved={saved.Ok} {profile.Summary()}");
         }
         finally
         {
@@ -1280,7 +1286,8 @@ public partial class PerfView : UserControl
         // 档位优先取后端采样缓存（`CurrentPerfKey`）：界面快照 `_status` 可能还没出第一帧
         // （刚开页 / 切页重进）—— 那时 stock 会是 null，"复位"就只动电压不动墙，
         // 用户看到的就是"复位没复位功耗墙"（2026-11-28 报障）。
-        var mode = _status?.Perf?.Mode ?? _api.PerfModeKey;
+        // `_shownMode` 在最前面：界面显示哪一档就按哪一档的原厂值复位。
+        var mode = _shownMode ?? _status?.Perf?.Mode ?? _api.PerfModeKey;
         var stock = CpuPowerLimit.Stock(mode);
 
         var body = new JsonObject

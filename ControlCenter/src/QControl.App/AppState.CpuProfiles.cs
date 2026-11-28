@@ -65,7 +65,13 @@ public sealed partial class AppState
         var profile = CpuProfileFor(modeKey);
         if (profile is null)
         {
-            _cpuProfileApplied = modeKey;      // 该档没配过：跟随固件，不必每拍再查一遍配置
+            // 该档没配过 ⇒ **一个字节都不写**，跟随固件。
+            //
+            // ⚠️ 不要在这里"把当前值固化成该档配置"（2026-11-28 试过，撤了）：
+            //    切档那一刻固件还没来得及把墙改成新档的（办公 35 / 游戏 55 / 狂暴 110），
+            //    拍到的还是上一档的值 —— 固化下来就等于把 110 W 写进了办公档，
+            //    之后每次切回办公都会把我们这份错误的值重放上去，把固件本来正确的墙盖掉。
+            _cpuProfileApplied = modeKey;
             return;
         }
 
