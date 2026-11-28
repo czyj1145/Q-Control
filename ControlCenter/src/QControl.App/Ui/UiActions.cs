@@ -32,7 +32,7 @@ internal readonly record struct ActResult(bool Ok, string? Error, JsonObject? Ra
 /// </summary>
 internal static class UiActions
 {
-    public static ActResult Post(AppState? state, string path, JsonObject? body = null)
+    public static ActResult Post(AppState? state, string path, JsonObject? body = null, bool quiet = false)
     {
         if (state is null) return ActResult.Fail("后端没有初始化（没找到 model.json 或启动失败），写操作不可用");
 
@@ -69,9 +69,12 @@ internal static class UiActions
             return new ActResult(false, error ?? $"HTTP {response.Status}", node);
 
         var ok = node?["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
-        if (!ok)
+        if (!ok && !quiet)
             // 报障要根因：界面上那条"保存失败"toast 关掉就没了，日志里必须留一份
             // 带原因的记录，否则事后只能靠猜。
+            // ⚠️ `quiet` 只给"本来就是锦上添花"的调用方（目前只有 OSD）：那种端点
+            //    `ok:false` 是**正常态**（OSD 让位原厂 / 设置里关了 / 1.5 秒内重复），
+            //    记成 ERR 会让日志里每次切档都多一条看着像故障的行（2026-11-28 修）。
             Console.Error.WriteLine($"[ui] POST {path} 失败：{error ?? "（后端没给原因）"}");
         return new ActResult(ok, ok ? null : error ?? "失败", node);
     }

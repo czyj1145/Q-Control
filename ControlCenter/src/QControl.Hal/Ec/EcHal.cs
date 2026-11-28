@@ -1564,11 +1564,18 @@ public sealed class EcHal : IDisposable
     /// <summary>
     /// 写一次背光档位并立刻读回，判断写命令是否真的落到 EC。
     /// 这是把「点了没反应」这种静默失败变成明确结论的唯一办法。
+    ///
+    /// ⚠️ 回包必须带 `ok`（2026-11-28 修）：`ok` = **自检这个动作本身做成了**
+    ///    （读到原档位 → 写命令下发 → 读回拿到），`effective` = **写入到底落没落进 EC**。
+    ///    这两件事分开说，界面才能分别给出"写入生效 ✓ / 写入未生效 ✗ / 自检没做成"三种结论。
+    ///    以前这里不写 `ok`，而界面（UiActions.Post）只认 `ok` ⇒ 一次都判成
+    ///    「自检失败（后端没给原因）」，连"写入生效"那条路都走不到（2026-11-28 用户报障）。
     /// </summary>
     public JsonObject SelfTestWrite(bool restore = true)
     {
         var res = new JsonObject
         {
+            ["ok"] = false,
             ["before"] = null, ["wrote"] = null, ["readback"] = null, ["effective"] = false,
         };
 
@@ -1596,6 +1603,8 @@ public sealed class EcHal : IDisposable
             var readback = (int)ReadStatusField("backlight_level");
             res["readback"] = readback;
             res["effective"] = readback == target;
+            // 三步都走完了：这个结论可信，剩下的分歧交给 `effective` 表达
+            res["ok"] = true;
         }
         catch (Exception e)
         {
@@ -1611,14 +1620,22 @@ public sealed class EcHal : IDisposable
                 try { SetBacklight(before); }
                 catch (Exception e)
                 {
+                    // ⚠️ 不翻 `effective`：写入确实生效了，没还回去是另一件事（下面用 note 明说），
+                    //    混成一个"未生效"会让用户以为写不进去，跑去重装驱动。
                     res["restore_error"] = e.Message;
-                    res["effective"] = false;
                 }
             }
             EnableWrites(was);
         }
 
-        if (!res["effective"]!.GetValue<bool>() && !res.ContainsKey("error"))
+        if (res["effective"]!.GetValue<bool>())
+        {
+            if (res.ContainsKey("restore_error"))
+                res["note"] = "写入已经生效，但**原档位没能还回去**（"
+                              + res["restore_error"]!.GetValue<string>() + "）：键盘背光停在测试档位 "
+                              + $"{res["wrote"]}，请手动切回原来的 {res["before"]}。";
+        }
+        else if (!res.ContainsKey("error"))
         {
             res["note"] = IsAdmin()
                 ? "命令已下发但 EC 未接受。0x0100 是含 APMD/PERM/LKB* 的大分支，"
