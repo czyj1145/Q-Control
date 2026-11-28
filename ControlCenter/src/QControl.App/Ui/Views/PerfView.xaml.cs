@@ -255,6 +255,10 @@ public partial class PerfView : UserControl
         //    （--page perf 的截图路径），那时没有同步上下文，await 会回到线程池线程上碰 UI。
         Loaded += (_, _) =>
         {
+            // 先只读 PL 那两行（几毫秒：MSR 两条 + 一次进程快照），再拉电源计划那一堆
+            // （解析 `powercfg /list` + 每条计划八个值，几百毫秒）。顺序反过来的话，
+            // 功耗墙的数字要陪着电源计划一起等，用户看到的就是"进页面半天还是读取中…"。
+            RefreshCpuPower();
             RefreshPlans();
             RefreshOc();
             SyncAutoRow();
@@ -283,15 +287,14 @@ public partial class PerfView : UserControl
         _status = status;
 
         // 超频卡里那两项只有 NVML 给，5 秒刷一次就够
-        if (++_tick % 5 == 0)
-        {
-            RefreshOc();
+        if (++_tick % 5 == 0) RefreshOc();
 
-            // CPU 功耗块（含「ThrottleStop 是否在跑」）也 5 秒对一次表。
-            // TS 是用户随时会开关的外部程序：只靠进页面读一次，界面就永远不知道它开了
-            // —— 2026-11-28 用户报「没看到 TS 的拦截」，这是其中一半原因（另一半是当时确实没开）。
-            RefreshCpuPower();
-        }
+        // CPU 功耗块（PL 两行 + 六路电压 + 「ThrottleStop 是否在跑」）**每拍都对一次表**。
+        // 2026-11-28 晚从 5 秒改成 1 秒：这条路上原来夹着一次 `powercfg /list`（起进程）
+        // 和一次全进程枚举，重得不敢频繁调；现在换成 `PowerGetActiveScheme` + Toolhelp 快照，
+        // 整块读一次是"十几条 MSR ioctl + 一次快照"（微秒级）。用户切档 / 关掉 TS 之后
+        // 界面要**当场**跟上，而不是等 5 秒那一拍（"切太快反应不过来"就是这么来的）。
+        RefreshCpuPower();
 
         // 亮度：FN 键 / Windows 设置都会改它，10 秒对一次表就够（WMI 一次 20~50ms，别每拍读）
         if (++_brightTick % 10 == 0) RefreshBrightness();
@@ -409,56 +412,92 @@ public partial class PerfView : UserControl
 
     // ================================================================ 系统模式（写）
 
+    /// <summary>上一次切换还在走的时候又点了别的档 —— 记最新的那个，这一趟走完立刻接着切。</summary>
+    private (string Key, int Number)? _modePending;
+
     private async void OnModeClick(string key, int number)
     {
-        if (_modeBusy) return;
-
-        // 2026-11-18：用户要求切系统模式不再弹确认框 —— 点卡片直接写。
-        // 高危写仍走 /api/ec/arm + PostHandlers/EcHal 的守卫；电源计划只在 EC 写成功后才切。
-        var want = _api.PerfPlan(key) ?? "";
+        // ⚠️ 2026-11-28 晚：以前 `_modeBusy` 期间直接 `return` ⇒ 连点两下**第二下被静默丢掉**，
+        //    界面上就是"切快了跟不上/点了没反应"。现在记下最新的意图（中间那几档不必逐个回放，
+        //    用户要的本来就是最后那一档），这一趟走完立刻接着切。
+        if (_modeBusy)
+        {
+            _modePending = (key, number);
+            return;
+        }
 
         _modeBusy = true;
         foreach (var button in _modeButtons.Values) button.IsEnabled = false;
         try
         {
-            // 三个请求串成一条（arm → 写 EC → 切计划），中间夹着 EC 通道 0.45s 节流，
-            // 所以整段丢后台，UI 上只留"按钮禁用"这一个反馈。
-            var (ecHit, error, planHit) = await Task.Run(() => SwitchMode(number, want));
-
-            if (!ecHit)
+            var target = (Key: key, Number: number);
+            // 上限 4 次：手再快也不会在 2 秒里点出五档，留个保护别变成死循环
+            for (var guard = 0; guard < 4; guard++)
             {
-                Toast(error ?? "写入失败", false);
-                return;
+                _modePending = null;
+                if (!await SwitchModeFromUiAsync(target.Key, target.Number)) break;
+                if (_modePending is not { } next || next == target) break;
+                target = next;
             }
-
-            // 写成功才点亮（并告诉 Update 别拿还没更新的快照盖回来）
-            _perfWant = key;
-            _perfWantAt = Environment.TickCount64;
-            PerfState.Text = ModeLabel(key);
-            foreach (var (name, button) in _modeButtons) button.IsOn = name == key;
-
-            Toast($"{ModeLabel(key)}：EC 已下发 · 电源计划{(planHit ? "已切换" : "未找到同名")}", true);
-
-            // 与按 FN 键同一条反馈（OSD 由后端弹，失败也不影响切换结果）。
-            // ⚠️ `quiet: true`：这个端点 `ok:false` 是**正常态** —— OSD 让位原厂
-            //    （presets.osd.mode = vendor_backlight，本机默认就是这个）、设置里关了、
-            //    或 1.5 秒内同一条提示被去重。不 quiet 的话日志里每次切档都会多一条
-            //    「POST /api/osd 失败」的假故障（2026-11-28 修）。
-            await Task.Run(() => _api.Post("/api/osd", new JsonObject
-            {
-                ["kind"] = "perf",
-                ["title"] = "性能模式",
-                ["subtitle"] = ModeLabel(key),
-            }, quiet: true));
-
-            RefreshPlans();       // 当前计划可能变了
-            RefreshBrightness();  // 计划一变，屏幕亮度就被重放成那条计划的值（每档各自记住）
         }
         finally
         {
             _modeBusy = false;
+            _modePending = null;
             foreach (var button in _modeButtons.Values) button.IsEnabled = true;
         }
+    }
+
+    /// <summary>
+    /// 切一次档：arm → 写 EC → 切同名电源计划 → 反馈（Toast / OSD）→ 刷新计划、亮度、功耗墙。
+    /// 返回 EC 是否写成功（失败时 Toast 已经把原因说过了）。
+    /// </summary>
+    private async Task<bool> SwitchModeFromUiAsync(string key, int number)
+    {
+        // 2026-11-18：用户要求切系统模式不再弹确认框 —— 点卡片直接写。
+        // 高危写仍走 /api/ec/arm + PostHandlers/EcHal 的守卫；电源计划只在 EC 写成功后才切。
+        var want = _api.PerfPlan(key) ?? "";
+
+        // 三个请求串成一条（arm → 写 EC → 切计划），中间夹着 EC 通道 0.45s 节流，
+        // 所以整段丢后台，UI 上只留"按钮禁用"这一个反馈。
+        var (ecHit, error, planHit) = await Task.Run(() => SwitchMode(number, want));
+
+        if (!ecHit)
+        {
+            Toast(error ?? "写入失败", false);
+            return false;
+        }
+
+        // 写成功才点亮（并告诉 Update 别拿还没更新的快照盖回来）
+        _perfWant = key;
+        _perfWantAt = Environment.TickCount64;
+        PerfState.Text = ModeLabel(key);
+        foreach (var (name, button) in _modeButtons) button.IsOn = name == key;
+
+        Toast($"{ModeLabel(key)}：EC 已下发 · 电源计划{(planHit ? "已切换" : "未找到同名")}", true);
+
+        // 与按 FN 键同一条反馈（OSD 由后端弹，失败也不影响切换结果）。
+        // ⚠️ `quiet: true`：这个端点 `ok:false` 是**正常态** —— OSD 让位原厂
+        //    （presets.osd.mode = vendor_backlight，本机默认就是这个）、设置里关了、
+        //    或 1.5 秒内同一条提示被去重。不 quiet 的话日志里每次切档都会多一条
+        //    「POST /api/osd 失败」的假故障（2026-11-28 修）。
+        await Task.Run(() => _api.Post("/api/osd", new JsonObject
+        {
+            ["kind"] = "perf",
+            ["title"] = "性能模式",
+            ["subtitle"] = ModeLabel(key),
+        }, quiet: true));
+
+        // 切完**当场**把 PL 两行对一次表：固件改墙比改 APMD 慢，而按档重放（WatchCpuProfile）
+        // 本身也要等采样下一拍 —— 以前这里什么都不做，界面就要干等到 5 秒那一拍，
+        // 用户看到的就是"切了档、功耗墙还是上一档的数"（2026-11-28 晚）。
+        // 强制回填 + 立刻重读；剩下的差由每秒那一拍自然收敛。
+        _plForceSync = true;
+        RefreshCpuPower();
+
+        RefreshPlans();       // 当前计划可能变了
+        RefreshBrightness();  // 计划一变，屏幕亮度就被重放成那条计划的值（每档各自记住）
+        return true;
     }
 
     /// <summary>
@@ -653,13 +692,19 @@ public partial class PerfView : UserControl
     private void RefreshPlans() => Offload(ReadPlans, RenderPlans);
 
     /// <summary>
-    /// 只重读「CPU 功耗」这一块（PL / 四路电压 / ThrottleStop 是否在跑）。
+    /// 只重读「CPU 功耗」这一块（PL / 六路电压 / ThrottleStop 是否在跑）。
     ///
-    /// 为什么单独开一条：电源计划那套（枚举计划 + 每条六个注册表值）太重，不该每 5 秒跑一次；
-    /// 而 TS 是外部程序，用户随时可能打开或关掉，界面必须自己能察觉。
-    /// 常读的东西只有 MSR 两个地址 + 一次进程表扫描，很轻。
+    /// 为什么单独开一条：电源计划那套（解析 `powercfg /list` + 每条八个注册表值）太重，
+    /// 不该每秒跑一次；而 TS 是外部程序，用户随时可能打开或关掉，界面必须自己能察觉。
+    /// 常读的东西只有 MSR 两个地址 + 一次进程快照，很轻（2026-11-28 晚起 **每秒** 一次）。
     /// </summary>
-    private void RefreshCpuPower() => Offload(() => _api.CpuPower(), RenderCpuPower);
+    private void RefreshCpuPower() => Offload(() => _api.CpuPower(), p =>
+    {
+        // 正在写（应用 / 复位 / 切档）时丢掉这一拍：它是写之前发出去的，
+        // 落地时会把刚写完的结果盖回旧值，看着就像"点了应用没生效"。
+        if (_plBusy) return;
+        RenderCpuPower(p);
+    });
 
     /// <summary>
     /// 配置被整棵重置（系统页那颗「恢复出厂」）之后调：滑块上的**待应用改动一律作废**，
@@ -987,6 +1032,18 @@ public partial class PerfView : UserControl
             {
                 TsPl.Visibility = Visibility.Collapsed;
             }
+
+            // 两个读数不能停在"读取中…"：滑块虽然收起，TS 一退出这两个值就要原样露出来
+            // （2026-11-28 用户看到的是开页十几秒后还写着「读取中…」—— 那是滑块收起的分支
+            //   从来没给 Pl1Value/Pl2Value 赋过值）。
+            if (p.Pl1 is { } a) Pl1Value.Text = CpuPowerLimit.Label(a);
+            if (p.Pl2 is { } b) Pl2Value.Text = CpuPowerLimit.Label(b);
+
+            // TS 退出那一拍强制回填滑块：滑块一直停在 Minimum(15)，不 force 就会被
+            // "用户改过没应用"那条判据挡住（15 ≠ 真值 ⇒ 判成 dirty ⇒ 永远不回填），
+            // 界面上就成了"退了 TS 还是旧值 / 一直读取中"。同一拍之后这里会被消费掉，
+            // TS 还在跑的每一拍都会重新置上，所以"退出"那一拍一定拿得到 force。
+            _plForceSync = true;
 
             var volts = new List<string>(6);
             if (p.CoreMv is { } core) volts.Add("Core " + CpuVoltageLimit.Label(core));

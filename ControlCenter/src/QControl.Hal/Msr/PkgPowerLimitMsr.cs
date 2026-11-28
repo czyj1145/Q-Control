@@ -24,12 +24,25 @@ public static class PkgPowerLimitMsr
     public static PkgPowerLimit? Read()
         => MsrAccess.Read(MsrPkgPowerLimit) is { } v ? Decode(v) : null;
 
-    /// <summary>功率单位分母（1 W = 多少计数）。读不到 0x606 就按 8 算（本机实测值）。</summary>
+    /// <summary>
+    /// 功率单位分母（1 W = 多少计数）。读不到 0x606 就按 8 算（本机实测值）。
+    ///
+    /// ⚠️ **读成功后缓存**：单位是"这颗 CPU 的固定属性"，一秒钟读十几次没有意义
+    ///    （`Read()` 每次解码都要用它，缓存省下的是一条 ioctl）。读失败**不缓存** ——
+    ///    通道可能晚一点才可用，别把"当时没通道"当成"这颗 CPU 就是 1/8 W"钉死。
+    /// </summary>
+    private static int _divisor;
+
     private static int UnitDivisor()
     {
+        if (_divisor != 0) return _divisor;
+
         if (MsrAccess.Read(MsrPkgPowerInfo) is not { } info) return 8;
         var exp = (int)(info & 0xF);
-        return exp is >= 0 and <= 20 ? 1 << exp : 8;
+        if (exp is < 0 or > 20) return 8;
+
+        _divisor = 1 << exp;
+        return _divisor;
     }
 
     public static PkgPowerLimit Decode(ulong v)

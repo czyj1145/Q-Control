@@ -139,6 +139,35 @@ public static partial class PowerPlans
     [DllImport("powrprof.dll")]
     private static extern uint PowerSetActiveScheme(IntPtr root, ref Guid scheme);
 
+    /// <summary>当前活动的方案 GUID（`LocalAlloc` 出来的一块，调用方负责 LocalFree）。</summary>
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr activePolicyGuid);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr mem);
+
+    /// <summary>
+    /// 当前活动方案的 GUID —— **进程内一次调用**，不起 `powercfg`。
+    ///
+    /// 为什么必须换成它（2026-11-28 晚）：`/api/power/cpu-limit` 是**每秒**读一次的状态口，
+    /// 而它原来为了拿这个 GUID 去跑 `powercfg /list`（起进程 + 等输出，实测 15~60 ms）。
+    /// 界面上"读 PL1/PL2 好慢"的另一半就是这个 —— 用户什么都不点，它在后台每秒起一个进程。
+    /// 拿不到就回 null，调用方退回解析 `powercfg /list` 的老路（宁可慢，也不能读不到）。
+    /// </summary>
+    public static Guid? ActiveScheme()
+    {
+        try
+        {
+            if (PowerGetActiveScheme(IntPtr.Zero, out var p) != 0 || p == IntPtr.Zero) return null;
+            try { return Marshal.PtrToStructure<Guid>(p); }
+            finally { LocalFree(p); }
+        }
+        catch
+        {
+            return null;    // 老系统 / 接口不可用：交给老路
+        }
+    }
+
     /// <summary>读一条计划的处理器上下限、散热方式与屏幕亮度（交流 / 电池各一份）。</summary>
     public static PlanValues Values(string? guid)
     {
@@ -422,15 +451,23 @@ public static partial class PowerPlans
     /// <summary>读活动计划的 `PERFBOOSTMODE`（0 = 禁用 Turbo）与 `PERFEPP`（0~100）。</summary>
     public static JsonObject CpuTuningState()
     {
-        var info = List();
-        if (info["active"] is not JsonValue av || !av.TryGetValue<string>(out var guid)
-            || !Guid.TryParse(guid, out var scheme))
+        // ⚠️ 先问系统"现在哪条计划是活动的"（进程内一次调用），**不要**为了这一条信息去跑
+        //    `powercfg /list` 并解析它的输出 —— 这个函数在状态口上每秒被调一次（2026-11-28）。
+        //    只有 PowerGetActiveScheme 不可用时才退回老路。
+        var scheme = ActiveScheme();
+        if (scheme is null)
         {
-            return new JsonObject { ["ok"] = false, ["boost"] = null, ["epp"] = null };
+            var info = List();
+            if (info["active"] is not JsonValue av || !av.TryGetValue<string>(out var guid)
+                || !Guid.TryParse(guid, out var parsed))
+            {
+                return new JsonObject { ["ok"] = false, ["boost"] = null, ["epp"] = null };
+            }
+            scheme = parsed;
         }
 
-        var boost = ReadIndex(scheme, BoostMode);
-        var epp = ReadIndex(scheme, PerfEpp);
+        var boost = ReadIndex(scheme.Value, BoostMode);
+        var epp = ReadIndex(scheme.Value, PerfEpp);
 
         return new JsonObject
         {
