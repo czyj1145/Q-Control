@@ -905,7 +905,10 @@ public partial class PerfView : UserControl
             Pl1Slider.IsEnabled = false;
             Pl2Slider.IsEnabled = false;
             VoltSlider.IsEnabled = false;
-            foreach (var (_, seg) in _voltSeg) seg.IsEnabled = false;   // 胶囊只切显示，但点了也没东西可显示
+            // 胶囊只切显示，但点了也没东西可显示；CardButton 的模板没有禁用态视觉
+            // （滑块那 0.45 的透明度是模板里写的），所以在这里手动压暗，免得紫底看着还能点。
+            foreach (var (_, seg) in _voltSeg) seg.IsEnabled = false;
+            VoltTabs.Opacity = 0.45;
             CpuApplyButton.IsEnabled = false;
             CpuResetButton.IsEnabled = false;
 
@@ -968,6 +971,7 @@ public partial class PerfView : UserControl
         Pl2Slider.IsEnabled = hasPl;
         VoltSlider.IsEnabled = hasVolt;
         foreach (var (_, seg) in _voltSeg) seg.IsEnabled = true;
+        VoltTabs.Opacity = 1;
         CpuResetButton.IsEnabled = !_plBusy;
 
         PlBlock.Visibility = hasPl ? Visibility.Visible : Visibility.Collapsed;
