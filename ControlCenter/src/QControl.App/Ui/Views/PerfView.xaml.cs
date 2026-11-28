@@ -832,6 +832,8 @@ public partial class PerfView : UserControl
         _pl1 = p.Pl1;
         _pl2 = p.Pl2;
 
+        SyncCpuState(p);
+
         // 卡片右上角那个橙色「TS 接管」标签：只要它在跑就点亮（哪怕 MSR 也读不到，
         // 那更该让人知道页面上少的那两块是被谁拿走的）
         var tsTag = p.TsRunning ? Visibility.Visible : Visibility.Collapsed;
@@ -852,10 +854,26 @@ public partial class PerfView : UserControl
             TsInfo.Visibility = Visibility.Collapsed;   // 通道都读不到 ⇒ 没有"接管中的值"可摆
             if (p.TuneReason is { Length: > 0 } why)
             {
-                PlHint.Text = "功耗墙与欠压不可用：" + why;
+                // 最常见的原因就是没提权（PawnIO 的 MSR 设备要管理员令牌，HR=0x80070005）。
+                // 这一行要写成"症状 + 怎么办"，别只把 HRESULT 甩给用户 —— 他会以为是程序坏了。
+                var needAdmin = why.Contains("0x80070005", StringComparison.Ordinal)
+                                || why.Contains("需要管理员", StringComparison.Ordinal);
+
+                PlHint.Text = needAdmin
+                    ? "功耗墙与欠压读不到：这个实例没有管理员权限（PawnIO 的 MSR 设备打不开）。"
+                      + "让它以管理员身份运行就会自动恢复。"
+                    : "功耗墙与欠压不可用：" + why;
                 PlHint.Visibility = Visibility.Visible;
                 PlBlock.Visibility = Visibility.Visible;
                 CpuTuningBlock.Visibility = Visibility.Visible;
+
+                // ⚠️ 滑块必须一起收起（2026-11-28 修）：以前这里只挂说明、滑块留在原地显示
+                //    "读取中…"，看着像"能拖但没数"——用户的第一反应就是"怎么读取不到 PL1/PL2"。
+                //    按项目铁律：没有可用的通道就不摆控件，只说清为什么没有。
+                PlSliders.Visibility = Visibility.Collapsed;
+                VoltBlock.Visibility = Visibility.Collapsed;
+                TsInfo.Visibility = Visibility.Collapsed;
+                SyncApplyState();          // 按钮跟着灰掉（没有可写的东西）
             }
             return;
         }
@@ -1204,6 +1222,51 @@ public partial class PerfView : UserControl
     /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>
     private int? LastVolt(string plane)
         => _voltMv.TryGetValue(plane, out var mv) ? mv : null;
+
+    /// <summary>
+    /// 卡头那个 CPU 状态标签（2026-11-28 用户：「显卡超频有就绪，CPU也加入」）。
+    /// 口径与右卡的 <see cref="SyncOcEnabled"/> 一致：能读写 = 就绪；打不开设备 = 说清是哪道门。
+    ///
+    /// ⚠️ 每秒都会走一趟：内容没变就别赋（赋 Text 会连带重排这一行）。
+    /// ⚠️ TS 接管时整个标签收起 —— 卡头已经有一个橙色的「TS 接管」在说同一件事。
+    /// </summary>
+    private void SyncCpuState(LocalApi.CpuPowerInfo p)
+    {
+        CpuStateBox.Visibility = p.TsRunning ? Visibility.Collapsed : Visibility.Visible;
+        if (p.TsRunning) return;
+
+        string text;
+        string? tip = null;
+        var reason = p.TuneReason ?? "";
+
+        if (p.PlAvailable && p.VoltAvailable)
+        {
+            text = "就绪";
+        }
+        else if (!p.PlAvailable && !p.VoltAvailable)
+        {
+            // 设备打不开最常见的原因就是没提权：PawnIO 的 ioctl 要管理员令牌
+            var needAdmin = reason.Contains("0x80070005", StringComparison.Ordinal)
+                            || reason.Contains("需要管理员", StringComparison.Ordinal);
+
+            text = needAdmin ? "需管理员权限" : "通道不可用";
+            tip = needAdmin
+                ? "PawnIO 的 MSR 设备要管理员权限才能打开：现在这个实例是普通权限，功耗墙与六路欠压都读不到、也写不了。\n"
+                  + "让它以管理员身份运行（退出后从开始菜单 / 托盘重新打开，Windows 会弹一次 UAC；"
+                  + "开机自启的计划任务本来就是提权启动的）。"
+                : "功耗墙与欠压不可用：" + (reason.Length > 0 ? reason : "MSR 通道不在（PawnIO 驱动没装 / 服务没起来）");
+        }
+        else
+        {
+            // 一半可用：读得出这个窗，另一个读不出来（典型是模块不放行 0x150）
+            text = p.PlAvailable ? "无电压通道" : "无功耗墙通道";
+            tip = "功耗墙与欠压走同一台 MSR 设备，但这一路读不出来："
+                  + (reason.Length > 0 ? reason : "模块没放行对应的 MSR");
+        }
+
+        if (CpuState.Text != text) CpuState.Text = text;
+        if ((string?)CpuStateBox.ToolTip != tip) CpuStateBox.ToolTip = tip;
+    }
 
     // ================================================================ 屏幕亮度
 

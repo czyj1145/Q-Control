@@ -73,6 +73,12 @@
               <Border Style="{StaticResource CardTag}">
                 <TextBlock x:Name="PerfState" Text="读取中…" Style="{StaticResource CardTagText}"/>
               </Border>
+              <!-- CPU 调校的状态标签（2026-11-28 用户：「显卡超频有就绪，CPU也加入」）：
+                   与右卡 OcState 同一套口径 —— 能读写就说「就绪」，非管理员说「需管理员权限」，
+                   通道不在说「通道不可用」。TS 接管时收起（已经有一个「TS 接管」标签在说同一件事）。 -->
+              <Border x:Name="CpuStateBox" Style="{StaticResource CardTag}" Margin="8,0,0,0">
+                <TextBlock x:Name="CpuState" Text="读取中…" Style="{StaticResource CardTagText}"/>
+              </Border>
             </StackPanel>
           </Grid>
 
@@ -217,17 +223,19 @@
                     <DockPanel Margin="0,8,0,0" LastChildFill="True">
                       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
                                   VerticalAlignment="Center" Margin="10,0,0,0">
+                        <!-- 样式与右卡超频那两颗**完全一致**（MiniButton / MiniButtonDanger），
+                             2026-11-28 用户：「应用和复位的按钮，两个卡片统一样式」。 -->
                         <Button x:Name="CpuApplyButton" Content="应用" IsEnabled="False"
-                                Style="{StaticResource LinkButton}" Padding="10,3" FontSize="11.5"
-                                Margin="0,0,6,0" Click="CpuApply_Click"
+                                Style="{StaticResource MiniButton}" Margin="0,0,8,0"
+                                Click="CpuApply_Click"
                                 ToolTip="把滑块上的改动一次写进 CPU（功耗墙 MSR 0x610、六路欠压 MSR 0x150），并记进**当前这一档**的配置 —— 切走再切回来会自动重放这套值。没有改动时是灰的"/>
-                        <Button x:Name="CpuResetButton" Content="恢复默认"
-                                Style="{StaticResource LinkButton}" Padding="10,3" FontSize="11.5"
+                        <Button x:Name="CpuResetButton" Content="复位"
+                                Style="{StaticResource MiniButtonDanger}"
                                 Click="CpuReset_Click"
                                 ToolTip="六路电压偏移写回 0 mV（出厂默认）；功耗墙回到当前档的原厂值（办公 35 / 游戏 55 / 狂暴 110 W，PL2 157 W），并清掉本档的自定义配置。当前档位读不到时只复位电压、不动功耗墙"/>
                       </StackPanel>
                       <TextBlock Style="{StaticResource HintText}" VerticalAlignment="Center"
-                                 Text="功耗墙超过机身散热能力＝长期高温、缩短寿命；欠压过头＝蓝屏、掉盘甚至开不了机。小步调整，异常就恢复默认，风险自担。"/>
+                                 Text="功耗墙过高＝长期高温缩短寿命；欠压过深＝蓝屏、掉盘。异常就复位，风险自担。"/>
                     </DockPanel>
                   </StackPanel>
                 </StackPanel>
