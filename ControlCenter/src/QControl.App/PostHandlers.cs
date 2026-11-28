@@ -124,16 +124,18 @@ internal static class PostHandlers
 
     /// <summary>
     /// CPU 功耗。`body` 里可以带任意组合：
-    ///   · `pl1_w` / `pl2_w` → 真功耗墙（MSR 0x610，经 ThrottleStop 驱动写入）
+    ///   · `pl1_w` / `pl2_w` → 真功耗墙（MSR 0x610，经 PawnIO 的 IntelMSR 模块写入）
     ///   · `core_mv` / `cache_mv` / `gt_mv` / `sa_mv` → FIVR 四路电压偏移（MSR 0x150，同一台设备）
     ///   · `boost` / `epp`   → 降级手段（电源计划：Turbo 开关 / 能效偏好）
     ///
     /// ⚠️ **这些都不是我们自己造的 ring0 通道**：用户态没有任何合法办法直接写 MSR
     ///    （`NtSystemDebugControl` 恒返回 STATUS_DEBUGGER_INACTIVE，EC 里没有 PL 字段）。
-    ///    借的是 ThrottleStop 的签名驱动 `\\.\ThrottleStop`，所以**它必须装着**；
-    ///    设备打不开就回 `pl_available:false` / `volt_available:false`，界面据此整块收起。
+    ///    唯一通道是 PawnIO 的 `IntelMSR` 模块；设备打不开就回
+    ///    `pl_available:false` / `volt_available:false`，界面据此整块收起。
     /// ⚠️ 2026-11-28 起**只有这一条通道**：Intel XTU 的桥接已删（双通道 == 双主人，
     ///    出现过"写 70/70、六秒后读回 80/80"）。代价是 MSR 易失，靠开机/唤醒重放。
+    /// ⚠️ ThrottleStop 在跑时**直接拒绝写入**（<see cref="QControl.Hal.Msr.ThrottleStopGuard"/>）：
+    ///    它与 PawnIO 的驱动互不干扰，但写的是同一批 MSR，TS 会按自己的 profile 持续回写。
     /// </summary>
     private static ApiResponse CpuTuningSet(ApiRequest req)
     {

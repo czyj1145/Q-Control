@@ -4,7 +4,7 @@ namespace QControl.Core.Power;
 /// 「CPU 功耗墙」的取值规则 —— 这次是真的 PL1/PL2（MSR 0x610）。
 ///
 /// 与 <see cref="CpuTuning"/> 的分工：那个是"没有 ring0 通道时"的降级手段
-/// （Turbo 开关 + 能效偏好），本类是拿到 ThrottleStop 驱动后的正路。
+/// （Turbo 开关 + 能效偏好），本类是拿到 MSR 通道（PawnIO 的 IntelMSR 模块）后的正路。
 ///
 /// 范围怎么定的（本机 i9-13900HX 实测数据，不是拍脑袋）：
 ///   · PL1 三档实测 办公 35W / 游戏 55W / 狂暴 110W ⇒ 上限给到 125W 留一点余量；

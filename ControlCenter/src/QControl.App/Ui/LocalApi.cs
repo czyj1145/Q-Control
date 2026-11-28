@@ -239,11 +239,12 @@ internal sealed class LocalApi
     public sealed record CpuPowerInfo(
         bool PlAvailable, int? Pl1, int? Pl2, bool Locked,
         bool VoltAvailable, int? CoreMv, int? CacheMv, int? GtMv, int? SaMv,
-        string? TuneReason);
+        string? TuneReason, bool TsRunning);
 
     /// <summary>
-    /// CPU 功耗整块状态：真 PL1/PL2（走 ThrottleStop 驱动）+ 降级的两项（Turbo / 能效偏好）。
-    /// `PlAvailable=false` 表示驱动不在 —— 界面只摆降级那一套。
+    /// CPU 功耗整块状态：真 PL1/PL2 + 四路电压（都走 PawnIO 的 IntelMSR 模块）。
+    /// `PlAvailable=false` 表示 MSR 通道不在 —— 界面只摆降级那一套。
+    /// `TsRunning=true` 表示 ThrottleStop 正在跑：读值仍然是真的，但写入会被它覆盖。
     /// </summary>
     public CpuPowerInfo CpuPower()
     {
@@ -257,11 +258,12 @@ internal sealed class LocalApi
                 Bool("locked") == true,
                 Bool("volt_available") == true,
                 Int("core_offset_mv"), Int("cache_offset_mv"), Int("gt_offset_mv"), Int("sa_offset_mv"),
-                n["tune_reason"] is JsonValue rv && rv.TryGetValue<string>(out var rs) ? rs : null);
+                n["tune_reason"] is JsonValue rv && rv.TryGetValue<string>(out var rs) ? rs : null,
+                Bool("ts_running") == true);
         }
         catch
         {
-            return new CpuPowerInfo(false, null, null, false, false, null, null, null, null, null);
+            return new CpuPowerInfo(false, null, null, false, false, null, null, null, null, null, false);
         }
     }
 

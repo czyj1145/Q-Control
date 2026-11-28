@@ -111,7 +111,7 @@ public partial class PerfView : UserControl
     /// <summary>亮度的外读节拍（每 10 秒一次）：FN 键 / Windows 设置也会改亮度，得跟上。</summary>
     private int _brightTick;
 
-    // ---- 真功耗墙 PL1 / PL2（MSR 0x610，经 ThrottleStop 驱动）----
+    // ---- 真功耗墙 PL1 / PL2（MSR 0x610，经 PawnIO 的 IntelMSR 模块）----
     private int? _pl1;
     private int? _pl2;
     private bool _plSyncing;
@@ -834,6 +834,18 @@ public partial class PerfView : UserControl
             return;
         }
 
+        // ThrottleStop 在跑：它守着 MSR，我们写进去几秒后就被它改回（实测写 70/70 W、读回 80/80 W）。
+        // 按"不留拖了没反应的控件"：滑块整块收起，只留一行说明 —— 说清为什么没有、以及怎么才能有。
+        if (p.TsRunning)
+        {
+            PlBlock.Visibility = Visibility.Visible;
+            PlSliders.Visibility = Visibility.Collapsed;
+            PlHint.Text = "ThrottleStop 正在运行：它会按自己的设定持续改写功耗墙与电压，"
+                          + "在这里调了几秒后就会被改回去。要在这里调，请先退出 ThrottleStop。";
+            PlHint.Visibility = Visibility.Visible;
+            return;
+        }
+
         PlBlock.Visibility = hasPl ? Visibility.Visible : Visibility.Collapsed;
         VoltBlock.Visibility = hasVolt ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1036,7 +1048,8 @@ public partial class PerfView : UserControl
             I("cache_offset_mv") ?? LastVolt("cache"),
             I("gt_offset_mv") ?? LastVolt("gt"),
             I("sa_offset_mv") ?? LastVolt("sa"),
-            null));      // 写入回包不带 tune_reason：不可用的说明只由读状态那条路给
+            null,        // 写入回包不带 tune_reason：不可用的说明只由读状态那条路给
+            B("ts_running") == true));
     }
 
     /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>

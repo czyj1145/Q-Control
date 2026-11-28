@@ -1074,7 +1074,7 @@ public sealed partial class AppState : IDisposable
                     ? applied
                         ? "[power] 唤醒重放完成：功耗墙与电压已写回"
                         : "[power] 唤醒重放：没有可重放的设定（或写入未生效）"
-                    : "[power] 唤醒重放跳过：ThrottleStop 驱动不可用");
+                    : "[power] 唤醒重放跳过：MSR 通道不可用（PawnIO / IntelMSR 模块没准备好）");
             }
             catch (Exception e)
             {
