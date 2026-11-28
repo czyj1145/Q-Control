@@ -20,9 +20,17 @@ public static class PkgPowerLimitMsr
     /// <summary>`MSR_PKG_POWER_LIMIT` 解出来的可读形态。</summary>
     public readonly record struct PkgPowerLimit(int Pl1Watts, int Pl2Watts, bool Locked, ulong Raw);
 
-    /// <summary>读当前功耗墙。通道不在 / 读失败 ⇒ null（界面整块隐藏）。</summary>
+    /// <summary>
+    /// 读当前功耗墙。通道不在 / 读失败 / **读到一整条 0** ⇒ null（界面整块隐藏）。
+    ///
+    /// ⚠️ 为什么要专门挡「全 0」这一种（2026-11-29，换机型时才会撞上）：
+    ///    有些固件把 0x610 藏进 SMM 或干脆不初始化，`rdmsr` 能读到、但返回 0 ——
+    ///    按位域解出来就是 PL1 0 W / PL2 0 W。那个数**不可能**是真的（PL1=0 等于不让 CPU 跑），
+    ///    却会让界面摆出「PL1 0 W」和一支停在 15 W 下限的滑块，看着像这台机器真能调到 0 W。
+    ///    宁可当作"读不到"，也不要显示一个假值。
+    /// </summary>
     public static PkgPowerLimit? Read()
-        => MsrAccess.Read(MsrPkgPowerLimit) is { } v ? Decode(v) : null;
+        => MsrAccess.Read(MsrPkgPowerLimit) is { } v && v != 0 ? Decode(v) : null;
 
     /// <summary>
     /// 功率单位分母（1 W = 多少计数）。读不到 0x606 就按 8 算（本机实测值）。
