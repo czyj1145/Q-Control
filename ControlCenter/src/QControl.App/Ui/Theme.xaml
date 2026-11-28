@@ -1134,7 +1134,9 @@
     <Setter Property="Focusable" Value="False"/>
     <Setter Property="FontSize" Value="12"/>
     <Setter Property="Padding" Value="14,6"/>
-    <Setter Property="Margin" Value="0,0,8,0"/>
+    <!-- 间距 8 → 14（2026-11-28 用户："三个分区的按钮再分开一点点"）。
+         键盘块底板撤掉后 tab 直接落在卡片上，8px 挨得太近，三个像连成一条。 -->
+    <Setter Property="Margin" Value="0,0,14,0"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="ctrl:CardButton">

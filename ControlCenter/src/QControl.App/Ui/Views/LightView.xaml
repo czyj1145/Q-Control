@@ -78,11 +78,13 @@
                    状态标记（● 当前 / ◆ 接管中）放在名字下面一行，不塞进名字里。 -->
               <UniformGrid x:Name="ModeHost" DockPanel.Dock="Bottom" Columns="4"
                            Margin="0,10,0,0"/>
-              <!-- 键盘面板**拉满** tab 与模式条之间的空间（不是"图居中、四周留空"）：
-                   原厂那块就是一块从 tab 下沿连到模式条上沿的深色面板，键盘图在面板里居中。
-                   ⚠️ 别改回 VerticalAlignment=Center —— 那样面板只有图那么高，上下各留一条
-                   同色空白，看着像"页面没排满"（2026-11-28 用户："空白太多了"）。 -->
-              <Border Style="{StaticResource KbBoard}" VerticalAlignment="Stretch">
+              <!-- 键盘这一块**不要底板**（2026-11-28 用户：去掉背景蒙版）：
+                   键盘图自己画了机身底盘 + 触控板，外面再套一层 Panel2 圆角面板等于两层深色叠着。
+                   这个 Border 只剩"占住 tab 与模式条之间整段、图在中间居中"的作用，所以底透明、无描边、无内边距。
+                   ⚠️ 别改回 VerticalAlignment=Center —— 那样它只占图那么高，上下各留一条空白，
+                   看着像"页面没排满"。 -->
+              <Border Background="Transparent" BorderThickness="0" Padding="0"
+                      VerticalAlignment="Stretch">
                 <!-- 点图上任一分区 = 点上方对应的 tab（切"色盘改哪一区"，不写 EC） -->
                 <ctrl:KeyboardView x:Name="Keyboard" VerticalAlignment="Center"
                                    ToolTip="点键盘图上的任一分区，切到该分区调色（与上方分区按钮同一件事）"/>
