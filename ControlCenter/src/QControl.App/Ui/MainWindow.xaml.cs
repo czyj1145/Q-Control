@@ -859,7 +859,10 @@ public partial class MainWindow : Window
                 Child = _toastText,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 26),
+                // ⚠️ 底边距不能再是 26：那正好压在页面最底部那排按钮上（背光页的四颗模式按钮
+                //    从卡底往上 28~120px，2026-11-28 用户："底下的按钮会被切换档案的提示遮挡"）。
+                //    130 = 让提示条整条浮在那排按钮**上方**；再小 12px 就会压到按钮上沿。
+                Margin = new Thickness(0, 0, 0, 130),
                 IsHitTestVisible = false,
                 Opacity = 0,
             };
