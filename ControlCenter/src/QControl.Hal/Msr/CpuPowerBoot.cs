@@ -110,7 +110,7 @@ public static class CpuPowerBoot
     ///
     /// 调用点有两个：① 开机；② 采样线程发现墙钟出现长空档（睡眠/休眠唤醒，见
     /// <c>AppState.WatchWakeGap</c>）。只补 PL 不补电压的话，用户会看到"睡醒之后温度上去了
-    /// 但界面还显示 -125"。
+    /// 但界面还显示着上次设的 -150"。
     /// </summary>
     public static (bool DriverReady, bool Applied) ApplySaved()
     {

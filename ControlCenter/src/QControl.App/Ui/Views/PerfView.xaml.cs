@@ -334,7 +334,10 @@ public partial class PerfView : UserControl
 
     private void UpdateGfx(StatusDto? status)
     {
-        var code = status?.GfxMode;
+        // 0 不是合法模式（1=混合 / 2=独显直连 / 3=集显）：快照还没读到 EC 时它就是 0，
+        // 直接显示会变成「未知(0)」，看着像机器报了错。按"没读到"处理；
+        // 其它不认识的码仍如实写出（那是真异常，值得看见）。
+        var code = status?.GfxMode is { } raw && raw != 0 ? (long?)raw : null;
         GfxNow.Text = code is { } c ? "当前：" + _api.GfxName(c) : "当前：--";
         foreach (var (key, button) in _gfxButtons) button.IsOn = code is { } v && v == key;
     }
@@ -813,6 +816,11 @@ public partial class PerfView : UserControl
         _pl1 = p.Pl1;
         _pl2 = p.Pl2;
 
+        // 卡片右上角那个橙色「TS 接管」标签：只要它在跑就点亮（哪怕 MSR 也读不到，
+        // 那更该让人知道页面上少的那两块是被谁拿走的）
+        var tsTag = p.TsRunning ? Visibility.Visible : Visibility.Collapsed;
+        if (TsTag.Visibility != tsTag) TsTag.Visibility = tsTag;
+
         var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
         // 四路电压：四路全读到才摆 —— 缺一路就不知道自己写的是哪一路的值
         var hasVolt = p.VoltAvailable && p.CoreMv is not null && p.CacheMv is not null
@@ -824,6 +832,7 @@ public partial class PerfView : UserControl
         // 以前是整块静默收起 —— 对"这台机器本来就没有"是对的，对"驱动没装/被停"就成了谜。
         if (!hasPl && !hasVolt)
         {
+            TsInfo.Visibility = Visibility.Collapsed;   // 通道都读不到 ⇒ 没有"接管中的值"可摆
             if (p.TuneReason is { Length: > 0 } why)
             {
                 PlHint.Text = "功耗墙与欠压不可用：" + why;
@@ -840,11 +849,35 @@ public partial class PerfView : UserControl
         {
             PlBlock.Visibility = Visibility.Visible;
             PlSliders.Visibility = Visibility.Collapsed;
-            PlHint.Text = "ThrottleStop 正在运行：它会按自己的设定持续改写功耗墙与电压，"
-                          + "在这里调了几秒后就会被改回去。要在这里调，请先退出 ThrottleStop。";
+            PlHint.Text = "ThrottleStop 正在运行：功耗墙与电压由它接管，退出后才能在这里调整。";
             PlHint.Visibility = Visibility.Visible;
+
+            // 只读快照：它此刻把值定在哪里。纯文字、没有可点的东西 —— 既填住了
+            // 滑块撤走后的空缺，也让"被接管"这件事有据可查。读不到的那行不摆。
+            TsInfo.Visibility = Visibility.Visible;
+
+            if (p.Pl1 is { } pl1 && p.Pl2 is { } pl2)
+            {
+                TsPl.Text = $"PL1 {pl1} W · PL2 {pl2} W（ThrottleStop 的设定）";
+                TsPl.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                TsPl.Visibility = Visibility.Collapsed;
+            }
+
+            var volts = new List<string>(4);
+            if (p.CoreMv is { } core) volts.Add("核心 " + CpuVoltageLimit.Label(core));
+            if (p.CacheMv is { } cache) volts.Add("缓存 " + CpuVoltageLimit.Label(cache));
+            if (p.GtMv is { } gt) volts.Add("核显 " + CpuVoltageLimit.Label(gt));
+            if (p.SaMv is { } sa) volts.Add("SA " + CpuVoltageLimit.Label(sa));
+
+            TsVolt.Text = volts.Count > 0 ? string.Join(" · ", volts) : "";
+            TsVolt.Visibility = volts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             return;
         }
+
+        TsInfo.Visibility = Visibility.Collapsed;
 
         PlBlock.Visibility = hasPl ? Visibility.Visible : Visibility.Collapsed;
         VoltBlock.Visibility = hasVolt ? Visibility.Visible : Visibility.Collapsed;
@@ -883,7 +916,7 @@ public partial class PerfView : UserControl
     private void RenderVolt()
     {
         var spec = VoltPlanes.FirstOrDefault(p => p.Plane == _voltPlane);
-        VoltSlider.ToolTip = (spec.Label ?? _voltPlane) + "：" + (spec.Tooltip ?? "") + "。负值＝欠压；本机出厂已经是 -125mV。"
+        VoltSlider.ToolTip = (spec.Label ?? _voltPlane) + "：" + (spec.Tooltip ?? "") + "。负值＝欠压；起点是 CPU 里读回的真值。"
                              + "再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放";
 
         if (!_voltMv.TryGetValue(_voltPlane, out var mv))
@@ -1225,9 +1258,12 @@ public partial class PerfView : UserControl
         var cap = dto.Cap;
         var limits = dto.Limits;
 
-        // 型号（nvmlDeviceGetName）
+        // 型号（nvmlDeviceGetName）。标签位置有限，而 NVML 给的全名是
+        // 「NVIDIA GeForce RTX 5070 Ti Laptop GPU」—— 厂商/系列前缀在这一页没有信息量，
+        // 去掉它们只留型号；全名挂在悬停提示里，需要时仍能看到。
         var name = cap?.Name ?? "";
-        OcName.Text = name;
+        OcName.Text = ShortGpuName(name);
+        OcNameBox.ToolTip = name.Length > 0 ? name : null;
         OcNameBox.Visibility = name.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         ApplySliderRange(OcCoreSlider, limits?.GpuOcCore?.Min, limits?.GpuOcCore?.Max,
@@ -1247,8 +1283,10 @@ public partial class PerfView : UserControl
         SyncOcLabels();
         _ocDraggingGuard = false;
 
+        // 「已生效」= 驱动里此刻真正在用的偏移，和上面两个滑块的**待应用值**不是一回事：
+        // 拖了滑块没点应用时，这两个数字不会变（这行就是用来区分"拖了"和"生效了"）。
         OcNow.Text = cap?.Ok == true
-            ? $"核心 {Signed(cap.Core?.Eff)} / 显存 {Signed(cap.Mem?.Eff)} MHz"
+            ? $"已生效 核心 {Signed(cap.Core?.Eff)} / 显存 {Signed(cap.Mem?.Eff)} MHz"
             : "--";
 
         _ocNvml = dto.Status;
@@ -1331,6 +1369,19 @@ public partial class PerfView : UserControl
         var hi = limitMax ?? (long)fallbackMax;
         slider.Minimum = Math.Max(lo, driverMin ?? lo);
         slider.Maximum = Math.Min(hi, driverMax ?? hi);
+    }
+
+    /// <summary>
+    /// 把 NVML 的显卡全名裁成型号：
+    /// 「NVIDIA GeForce RTX 5070 Ti Laptop GPU」→「RTX 5070 Ti Laptop GPU」。
+    /// 只削这两个固定前缀（大小写不敏感），别的名字原样返回 —— 不猜厂商、不截断型号。
+    /// </summary>
+    private static string ShortGpuName(string name)
+    {
+        var s = name;
+        if (s.StartsWith("NVIDIA ", StringComparison.OrdinalIgnoreCase)) s = s[7..].TrimStart();
+        if (s.StartsWith("GeForce ", StringComparison.OrdinalIgnoreCase)) s = s[8..].TrimStart();
+        return s;
     }
 
     private void SyncOcLabels()
@@ -1499,7 +1550,7 @@ public partial class PerfView : UserControl
 
         var label = new TextBlock
         {
-            Text = "拔掉电源时自动切办公模式",
+            Text = "拔电时自动切办公模式",
             Style = (Style)FindResource("RowLabel"),
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "原厂控制中心就是这样：用电池时自动切到办公模式（省电、更安静），"

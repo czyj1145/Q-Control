@@ -145,7 +145,8 @@ internal static class PostHandlers
         int? epp = Num(body["epp"]) is { } e ? (int)Math.Round(e) : null;
         int? pl1 = Num(body["pl1_w"]) is { } p1 ? (int)Math.Round(p1) : null;
         int? pl2 = Num(body["pl2_w"]) is { } p2 ? (int)Math.Round(p2) : null;
-        // 四路电压偏移（mV，≤0）。本机出厂 core/cache -125、GT/SA -24 —— 起点不是 0。
+        // 四路电压偏移（mV，≤0）。本机当前 core/cache -125、GT/SA -24（用户先前用 ThrottleStop 调的，
+        // 不是出厂默认）—— 起点不假设 0，按读回来的值走。
         int? coreMv = Num(body["core_mv"]) is { } com ? (int)Math.Round(com) : null;
         int? cacheMv = Num(body["cache_mv"]) is { } cm ? (int)Math.Round(cm) : null;
         int? gtMv = Num(body["gt_mv"]) is { } gm ? (int)Math.Round(gm) : null;

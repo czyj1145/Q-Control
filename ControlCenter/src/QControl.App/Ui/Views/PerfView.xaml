@@ -61,9 +61,19 @@
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Mode}"/>
               <TextBlock Text="系统模式" Style="{StaticResource CardTitle}"/>
             </StackPanel>
-            <Border Style="{StaticResource CardTag}">
-              <TextBlock x:Name="PerfState" Text="读取中…" Style="{StaticResource CardTagText}"/>
-            </Border>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+              <!-- ThrottleStop 接管：只在它跑着时出现。卡片级的"为什么调不了"，
+                   比只在 PL 块里藏一行字更容易被看见。点不了，只做说明。 -->
+              <Border x:Name="TsTag" Style="{StaticResource CardTag}" Margin="0,0,8,0"
+                      Visibility="Collapsed"
+                      ToolTip="ThrottleStop 正在运行：它按自己的设定持续守着功耗墙与电压，本页这两项暂时改不了。退出 ThrottleStop 后自动恢复。">
+                <TextBlock Text="TS 接管" Style="{StaticResource CardTagText}"
+                           Foreground="{DynamicResource WarnBrush}"/>
+              </Border>
+              <Border Style="{StaticResource CardTag}">
+                <TextBlock x:Name="PerfState" Text="读取中…" Style="{StaticResource CardTagText}"/>
+              </Border>
+            </StackPanel>
           </Grid>
 
           <!-- 两行 + 一个星号间隔行 = justify-content:space-between 的等价物
@@ -100,7 +110,7 @@
                       合盖时置灰并在数值位置写"已合盖"（见 SyncBrightEnabled）。 -->
               <StackPanel x:Name="BrightBlock" Margin="0,12,0,0" Visibility="Collapsed">
                 <Grid>
-                  <TextBlock Text="笔记本屏幕亮度" Style="{StaticResource RowLabel}"/>
+                  <TextBlock Text="内建屏亮度" Style="{StaticResource RowLabel}"/>
                   <TextBlock x:Name="BrightValue" Text="读取中…" HorizontalAlignment="Right"
                              FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
                              Typography.NumeralAlignment="Tabular"
@@ -130,9 +140,16 @@
                 <StackPanel x:Name="PlBlock" Visibility="Collapsed">
                   <!-- ThrottleStop 主程序在跑时它会持续把 MSR 改回自己的设定值（实测写 70 读回 80）。
                        后端直接拒绝写入（见 Hal/Msr/ThrottleStopGuard），这里**不摆滑块**、
-                       只留这一行说明：既省高度，也不留"拖了没反应"的死控件。 -->
+                       只留一行说明 + 一份只读快照（它现在到底把值定在哪里）。 -->
                   <TextBlock x:Name="PlHint" Visibility="Collapsed" TextWrapping="Wrap"
                              FontSize="11" Foreground="{DynamicResource WarnBrush}"/>
+                  <!-- 只读快照：纯文字，没有任何可点的东西 —— 不违背"不留死控件"，
+                       但能把 TS 接管时的空白填住，也让用户看得到它此刻的设定。 -->
+                  <StackPanel x:Name="TsInfo" Visibility="Collapsed" Margin="0,8,0,0">
+                    <TextBlock x:Name="TsPl" Style="{StaticResource RowLabel}"/>
+                    <TextBlock x:Name="TsVolt" Style="{StaticResource RowLabel}"
+                               Margin="0,4,0,0" TextWrapping="Wrap"/>
+                  </StackPanel>
                   <StackPanel x:Name="PlSliders">
                     <Grid>
                     <TextBlock Text="PL1 长时功耗" Style="{StaticResource RowLabel}"/>
@@ -162,7 +179,8 @@
                          **四个平面共一条滑块**：本页高度寸土寸金 —— 四条滑块并排实测 846 > 800，
                          连"标签一行 + 滑块一行"的两行式都是 814，所以挤成一行：胶囊切平面 · 滑块 · 读数。
                          切换只换显示，不写硬件。
-                         ⚠️ 本机出厂就不是 0（core/cache -125、GT/SA -24），起点按读回来的值走。 -->
+                         ⚠️ 本机当前值不是 0（core/cache -125、GT/SA -24），但那 -125 是用户先前用
+                            ThrottleStop 调的、**不是出厂默认**（2026-11-28 用户纠正）；起点按读回来的值走。 -->
                     <StackPanel x:Name="VoltBlock" Visibility="Collapsed" Margin="0,2,0,0">
                       <Grid>
                         <Grid.ColumnDefinitions>
@@ -176,7 +194,7 @@
                                 Minimum="-200" Maximum="0" SmallChange="5" LargeChange="10"
                                 TickFrequency="5" IsSnapToTickEnabled="True"
                                 VerticalAlignment="Center"
-                                ToolTip="所选那一路的电压偏移（负值＝欠压）。本机出厂已经是 -125mV（固件默认值）。再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放"/>
+                                ToolTip="所选那一路的电压偏移（负值＝欠压）。起点是 CPU 里读回来的当前值，不是 0 —— 本机现在 core/cache 是 -125 mV，那是之前用 ThrottleStop 调的，不是出厂默认。再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放"/>
                         <TextBlock x:Name="VoltValue" Grid.Column="2" Text="…" TextAlignment="Right"
                                    VerticalAlignment="Center"
                                    FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
@@ -257,7 +275,7 @@
                   都已按用户要求删光，别再往这张卡里加别的 hint。 -->
           <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource HintText}" Margin="0,12,0,0"
                      LineHeight="18"
-                     Text="超频有风险：偏移超出硬件稳定范围可能造成花屏、驱动重置或系统死机，长期高温也会缩短硬件寿命。滑块上限是驱动允许值，不代表本机能长期稳定运行 —— 请小步试探，异常立即复位（0）。由此产生的风险由使用者自行承担。"/>
+                     Text="超频有风险：偏移过大可能花屏、驱动重置或死机，长期高温缩短硬件寿命。滑块上限是驱动允许值，不等于本机能长期稳定 —— 小步试探，异常立刻复位，风险自担。"/>
 
           <!-- 滑块与按钮也钉在底部，剩下的高度留给实时值 -->
           <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,12">
