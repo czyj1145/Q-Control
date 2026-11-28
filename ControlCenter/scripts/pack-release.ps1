@@ -187,33 +187,38 @@ New-Item -ItemType Directory -Force -Path $fixturesDst | Out-Null
 Copy-Item (Join-Path $fixturesSrc '*') $fixturesDst -Recurse -Force
 Info "契约样本：$((Get-ChildItem $fixturesDst -Recurse -File).Count) 个文件"
 
-# ---------------------------------------------------------------- 2b-2. HWiNFO 落脚目录
-Step '建 HWiNFO 落脚目录（放说明，不放程序）'
-# 为什么要有这个目录：PCH 温度 / 电压 / 显存结温 / PL1·PL2 / 硬盘 SMART 这五项只有
-# HWiNFO 拿得到，而 HWiNFO 是第三方软件、**不能随包分发**（EULA）。所以包里只有位置 + 一张字条：
-# 用户把 HWiNFO64.exe 丢进 `HWiNFO\` 就补齐那几行。
-# ⚠️ 2026-10-29 之前这里什么都没有：安装版和绿色版装/解压出来都**没有 HWiNFO 文件夹**，
-#    而说明里写着"放到本目录下的 HWiNFO\ 里"—— 等于让用户自己建目录，等于没引导。
-$hwinfoDir = Join-Path $stage 'HWiNFO'
-New-Item -ItemType Directory -Force -Path $hwinfoDir | Out-Null
-$hwinfoNote = Join-Path $hwinfoDir '把 HWiNFO64.exe 放在这里.txt'
-$hwinfoText = @"
-Q-Control 不随包分发 HWiNFO（第三方软件，许可不允许）。
+# ---------------------------------------------------------------- 2b-2. PawnIO 用户态库
+Step '放 PawnIO 用户态库（绿色版用）'
+# 2026-11-28 起控制中心不再依赖 HWiNFO，PCH 温度 / CPU 电压 / PL1·PL2 全走 PawnIO。
+# 安装版由安装器把驱动装好（PawnIoInstall）；**绿色版没有安装器**，只能把用户态库
+# 放在程序目录，驱动本身要求用户用官方的 PawnIO 安装程序装一次 —— 这条写进说明里，
+# 不写就等于让那几行"莫名其妙是空的"。
+$pawnDir = Join-Path $stage 'PawnIO'
+New-Item -ItemType Directory -Force -Path $pawnDir | Out-Null
+$pawnLib = Join-Path $repoRoot 'src\QControl.Setup\Deps\pawnio\PawnIOLib.dll'
+if (Test-Path $pawnLib) {
+    Copy-Item $pawnLib $pawnDir -Force
+    Info "PawnIO\PawnIOLib.dll 已就位，$(Format-Mb ((Get-Item (Join-Path $pawnDir 'PawnIOLib.dll')).Length))"
+} else {
+    Warn '没找到 PawnIOLib.dll（src\QControl.Setup\Deps\pawnio），绿色版将无法读取 PCH / CPU 电压 / PL'
+}
 
-下面这几项只有 HWiNFO 拿得到，想看到它们，把你自己的 HWiNFO 放进来：
-  · PCH 温度      · CPU / GPU 核心电压   · 显存结温
-  · CPU PL1 / PL2 · 硬盘 SMART
+$pawnNote = Join-Path $pawnDir '说明.txt'
+$pawnText = @"
+这个文件夹放的是 PawnIO 的用户态库（PawnIOLib.dll），程序启动时从这里加载。
 
-做法：把这个文件夹里放上 HWiNFO64.exe（便携版即可），然后重启 Q-Control。
-这个文件夹空的、或者放的不是 HWiNFO，都不影响其它功能，只是上面那几行整行隐藏
-（不会显示假数据）。
+但**驱动本身**需要系统里装一份 —— 绿色版没有安装器，所以这一步得你自己做：
+  · 安装版用户不需要看这份说明（安装时已经装好）；
+  · 绿色版用户：去 https://pawnio.eu 下载 PawnIO 安装程序，跑一遍即可（管理员）。
+    装完重启 Q-Control，PCH 温度 / CPU 电压 / PL1·PL2 就有了。
 
-不想放这里也行，另外两处程序照样会找到（都在这个文件夹之上）：
-  1. 解压出来的 Q-Control\ 根下建 HWiNFO\，或再往外一层放 tools\HWiNFO\
-  2. 兜底：用户级环境变量 CC_HWI_DIR = 你那份 HWiNFO 的目录（前面都找不到才用它）
+没装驱动也能用：EC 写入、风扇、性能模式、显卡、硬盘 SMART 全都不受影响，
+只是上面那几项读数整行隐藏（不会显示假数据，也不会报错）。
+
+想确认驱动通没通：GET /api/debug/pawnio（会如实报「不可用」的原因）。
 "@
-[System.IO.File]::WriteAllText($hwinfoNote, $hwinfoText, (New-Object System.Text.UTF8Encoding($true)))
-Info "HWiNFO\（含说明）已就位，$(Format-Mb ((Get-Item $hwinfoNote).Length))"
+[System.IO.File]::WriteAllText($pawnNote, $pawnText, (New-Object System.Text.UTF8Encoding($true)))
+Info 'PawnIO\说明.txt 已就位'
 
 # ---------------------------------------------------------------- 2c. 布局
 Step '检查布局（框架依赖：不搬 bin\）'
@@ -392,14 +397,12 @@ Q-Control 控制中心  v$version  ·  免安装版（绿色版）
   也可以把下载到的 windowsdesktop-runtime-10.x.x-win-x64.exe 直接放进这个
   文件夹，再双击 Q-Control.exe 点「自动下载并安装」—— 它会优先用本地那一份。
 
-【少了 PCH 温度 / 电压 / 显存结温 / PL1·PL2 / 硬盘 SMART？】
-  这几项只有 HWiNFO 拿得到，包里没有带它（第三方软件，不能随包分发）。
-  想补上就按程序查找的顺序来（找到即停）：最省事的是把 HWiNFO64.exe 放进
-  app\HWiNFO\（这个文件夹包里已经建好了，里面有说明）；放别处也行 ——
-  程序会从 app\ 往上找 10 层里的 HWiNFO\ 或 tools\HWiNFO\。
-  真要指到这套文件夹外面，才用环境变量（它是兜底，不是优先）：
-    用户级环境变量 CC_HWI_DIR = 你自己那份 HWiNFO 的目录
-  不配也能正常用，只是上面那几项会整行隐藏 —— 不会显示假数据。
+【少了 PCH 温度 / CPU 电压 / PL1·PL2？】
+  这三项走 PawnIO（系统中的 ring0 驱动部件），绿色版没有安装器、装不了驱动。
+  做法：去 https://pawnio.eu 下载 PawnIO 安装程序，跑一遍（管理员），再重启 Q-Control。
+  具体说明见 PawnIO\说明.txt。
+  没装也能正常用：EC 写入、风扇、性能模式、显卡、硬盘 SMART 都不受影响，
+  只是上面那几项整行隐藏 —— 不会显示假数据。
 
 许可证：MIT
 "@

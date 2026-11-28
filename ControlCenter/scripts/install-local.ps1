@@ -4,7 +4,7 @@
 
   用途：改完代码不用重新出安装包，直接 publish + 覆盖 + 重启，闭环验真机。
   默认安装目录 D:\Program Files\Q-Control（原来是安装器装的，这里只换程序文件，
-  HWiNFO\ 与 tests\ 一个字都不动）。
+  PawnIO\ 与 tests\ 一个字都不动）。
 
   ⚠️ 为什么不是"自己弹 UAC 然后 -Wait 等它"：
     那条路会卡死 —— 调用方（编辑器 / 自动化 / 终端）等的是提权进程退出，
@@ -319,7 +319,7 @@ function Invoke-Worker {
             Copy-Item $_.FullName $dst -Force
             $copied = $copied + 1
         }
-        Log "已覆盖 $copied 个文件（HWiNFO\ 与 tests\ 未动）" 'DarkGray'
+        Log "已覆盖 $copied 个文件（PawnIO\ 与 tests\ 未动）" 'DarkGray'
 
         # ---------------- 3a. 同步契约样本 tests\fixtures
         # 为什么必须同步（2026-11-25）：`--selftest` 的 DTO 往返比对读的就是这份样本。

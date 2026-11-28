@@ -109,7 +109,7 @@
 
 ## 六、不依赖 EC 的数据源
 
-优先级：**能以 EC 或系统接口读的一律走原生，仅在确无原生路径时用 HWiNFO**。
+优先级：**能以 EC / 系统接口 / ring0（PawnIO）读的一律走原生；确无原生路径的项不显示**。
 
 | 功能 | 接口 |
 |---|---|
@@ -121,7 +121,9 @@
 | CPU 封装功耗 | 性能计数器 `\Energy Meter(RAPL_Package0_PKG)\Power`（mW，需连续采样 3 次） |
 | 提交量 / 电池功率 | `psapi.GetPerformanceInfo`；`BatteryStatus.ChargeRate / DischargeRate`（mW） |
 | 电源计划 | `powercfg /list` `/setactive` |
-| ❌ 无原生接口 | PCH 温度、CPU 电压、显存结温、PL1-PL2、SMART ⇒ 仅 HWiNFO；GPU 功耗上限本机硬件不支持写入 |
+| CPU 温度 / 电压 / PL1-PL2、PCH 温度 | PawnIO（官方 IntelMSR / IntelPCHThermal 模块）：MSR `0x1B1` 封装 DTS、`0x198` VID、`0x610` PL 墙、PCH 的 PWRM 窗口 |
+| 硬盘 SMART | `DiskInfoToolkit`（NVMe / ATA / SCSI 协议层）；非管理员时为空 |
+| ❌ 无原生接口 | 显存结温、GPU 核心电压（`nvidia-smi` 的 `temperature.memory` 在本机返回 N/A，NVML 无电压接口）⇒ 不显示；GPU 功耗上限本机硬件不支持写入 |
 
 ## 七、显卡模式 `0x0203`
 

@@ -3,7 +3,7 @@
 本文说明使控制中心运行于其他广达 / 隐星笔记本所需的步骤与限制。
 
 > 现状（截至 2026-11-14）：
-> - **仅 `quanta-nl5`（七彩虹 隐星 G16 Pro）经真机标定**；其余机型走「仅连接」兜底：可识别、可连接，**写入默认关闭**，命令表与温转速偏移按 NL5 逆向结果预置（同一固件家族），开启开关后可读写，读数越界或读不到时退回 HWiNFO。EC 写错会导致风扇停转、屏参改变或功耗墙错乱，故不做推断。
+> - **仅 `quanta-nl5`（七彩虹 隐星 G16 Pro）经真机标定**；其余机型走「仅连接」兜底：可识别、可连接，**写入默认关闭**，命令表与温转速偏移按 NL5 逆向结果预置（同一固件家族），开启开关后可读写，读数越界或读不到时退回 CPU 内部 DTS 与显卡驱动。EC 写错会导致风扇停转、屏参改变或功耗墙错乱，故不做推断。
 > - 2026-10-18 起提供**用户总闸**（设置页「EC 控制」）：未适配机型默认关闭，用户确认风险后可自行开启。
 > - 2026-11-08 起**写验证并入采集**；2026-11-13 起「观察原厂」升级为**五步引导适配**，仅将原厂写命令能证实的项补入 `caps`，未证实项显式 `false`。采集后重启并开启 EC 控制即可用，无需等作者导入。
 > - 引导证明的是「原厂如何写入」，`verified` 仍为 `false`；首版边界：**仅对 NL5 负责，其他机型可试用、不承诺可用**。
@@ -15,12 +15,12 @@
 | 档位 | 判定 | 行为 |
 |---|---|---|
 | **已验证** | 命中 profile 且 `verified: true` | 全功能；EC 控制开关**默认开启** |
-| **仅连接** | 命中 profile 但未验证 | 可连 EC、读身份；命令表与偏移借用 NL5，越界或读不到由 HWiNFO 兜底；开关**默认关闭**（确认后可开，按 NL5 语义读写）；顶栏显示「⚠ 写入未验证 · 只读」 |
+| **仅连接** | 命中 profile 但未验证 | 可连 EC、读身份；命令表与偏移借用 NL5，越界或读不到由 DTS / 显卡驱动兜底；开关**默认关闭**（确认后可开，按 NL5 语义读写）；顶栏显示「⚠ 写入未验证 · 只读」 |
 | **不支持** | 找不到 `RW_GMWMI` | 不访问 EC，仅原生数据源（NVML / PDH / WMI），**不提供开关** |
 
 **读数单独判定**：`ec.layout_verified`。未标定时 EC 层只返回原始字节，不返回 `cpu_temp` / `fan1_rpm`——偏移错等于把某寄存器当温度显示，宁可缺失。
 
-**EC 读不到不等于无数据（2026-11-02）**：`AppState.Readings.cs` 在 EC 缺 `cpu_temp` / `gpu_temp` / `fan*_rpm` 时从 HWiNFO 补齐，显卡温度优先 `nvidia-smi`。三条规则：原生优先（档案带 `layout` 即回 EC 原生读）、只补缺（半标定可用）、**不参与控制**（风扇曲线取 `EcHal.CachedStatus()`，兜底值只进 `/api/status` 与历史）。判据 `/api/status` 的 `device.caps.ec_read`，`false` 即兜底值，散热页标注来源。兜底依赖 HWiNFO（按需模式：刷新时拉起，关窗 60 秒退出）⇒ 托盘常驻时历史曲线会中断，需连续记录则设 `presets.hwinfo.mode = always`；诊断口 `/api/debug/hwinfo` 的 `data.cpu_temp` / `data.gpu_temp` / `data.fans_rpm` 可单独验证。
+**EC 读不到不等于无数据（2026-11-02 起，2026-11-28 改源）**：`AppState.Readings.cs` 在 EC 缺 `cpu_temp` / `gpu_temp` 时用原生通道补齐 —— CPU 温度取 MSR `0x1B1` 的封装 DTS（PawnIO 直读，500 ms 级），显卡温度取 NVML。三条规则：原生优先（档案带 `layout` 即回 EC 原生读）、只补缺（半标定可用）、**不参与控制**（风扇曲线取 `EcHal.CachedStatus()`，兜底值只进 `/api/status` 与历史）。判据 `/api/status` 的 `device.caps.ec_read`，`false` 即兜底值，散热页标注来源。`ec.cpu_temp_src` 说明这一拍用的是 `dts` 还是 `ec`。PawnIO 通道诊断口：`/api/debug/pawnio`（驱动是否就绪、PCH 路线、各项读数命中情况）。注意风扇转速**不再有兜底**：EC 读不到就整行隐藏。
 
 ## 一·五、EC 控制开关（2026-10-18）
 
@@ -91,7 +91,7 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 * **layout 只认 `status` 帧**（11-16，`LayoutFrames`）：`layout` 只有「字段 → (偏移, 长度)」，**不含来源命令**，运行时 `ReadStatus` 恒读 `status`；从 `0x0202` / `0x0207` 识别的偏移会被当 status 同偏移读出。真机现场：`gpu_info@4` 被写成 `gpu_temp: [4,4]`，与 `cpu_temp: [4,4]` 撞槽，界面显卡温度显示 CPU 温度且不报错。现偏移推断、转速形态、风扇归属三处只采用 `status`（无 status 的离线夹具才退回全部命令）；
 * **偏移先查标准槽，认不出才查尾部**（11-16）：先扫 DAT2..DAT6（@4~@20），一路温度都未识别才补扫 DAT7/DAT8（@24/@28）；同名字段以标准槽为准；写验证的档位定位同理（`EcWriteProbe.TailSlots`）；
 * **观察到的地址不等于分区数**（11-16）：原厂改色会把 logo 灯 / 灯条一并写 `0x0100`（本机 7/8）。规则：配置中**确认过的**地址（`zone_addrs_confirmed`）本次全部出现时，多出的不计分区、只入 notes；反之（用户只点一个区）不裁剪，否则「四区键盘只点两区」会被永久锁定。未确认配置（含默认值）不得作白名单；
-* **温度对齐容差「多数帧差 ≤4 °C、中位差 ≤3 °C」**（11-17 由 2 °C 放宽）：EC 报平滑值、HWiNFO 报瞬时值，常有 2~4 °C 固定偏差（实测 EC 恒 68、HWiNFO 64~67 偶跳 78/80）。逐帧相等会误判真实温度、写不出 `cpu_temp`；「与另一路参照至少差 4 °C」的互斥判据保留；
+* **温度对齐容差「多数帧差 ≤4 °C、中位差 ≤3 °C」**（11-17 由 2 °C 放宽）：EC 报平滑值、DTS 报瞬时值，常有 2~4 °C 固定偏差（实测 EC 恒 68、DTS 64~67 偶跳 78/80）。逐帧相等会误判真实温度、写不出 `cpu_temp`；「与另一路参照至少差 4 °C」的互斥判据保留；
 * **未开启原厂时的完整采集不清空能力表**（11-17，`GuidedCaps`）：`guide == null` 时草案照抄 generic 的 `kb_zones=0` / `perf_modes=[]` / 风扇全关，会清掉上次确认的整套能力（曾发生 `kb_zones` 3→0）。现规则：旧草案 `adopt.guide.findings` 至少一项 `value != null` 时沿用其 `caps` / `presets_overrides` / `ec.fan_slots`，layout 与写验证仍用本次实测，回执写 `profile_inherited_caps`；
 * 各步**原始报文**去重写入 `observation.guide_evidence`（同时进 `profile_draft.adopt.guide.frames`）：`0x0300` 是否有其他字节随档位变化、背光位与档位的拼接方式、风扇一帧写哪几路。`AddPerfByteNotes` 发现 d0 之外字节随档位变化时点名（这类机器表现为「档位切换但功耗墙不变」）；
 * 原厂实际写入的槽位记入 `profile.ec.fan_slots`（不限于 caps）：不一致时 `fan_manual` / `fan_curve` 仍关，但保留真实槽位，免得作者只知「不一致」不知具体字节；
@@ -155,7 +155,7 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 | 可获取 | 来源 | 结果 |
 |---|---|---|
 | 机型识别 | `identity` + `vendor_candidates`（注册表项目号） | 生成按项目号匹配的正式档案，同模具共用 |
-| 温度偏移 | 20~40 秒采样 + 相关性（对 CPU 功耗 / 显卡温度） | `layout_verified=true` ⇒ 重启后为 EC 原生读数，不再依赖 HWiNFO |
+| 温度偏移 | 20~40 秒采样 + 相关性（对 CPU 功耗 / 显卡温度） | `layout_verified=true` ⇒ 重启后为 EC 原生读数，不再依赖 DTS 参照 |
 | 风扇转速偏移 | **只读采集取不到**：来自「风扇」步骤抽样，需拉起风扇而只读采集不执行引导 | 需一次**带引导的采集**（`probe:false, observe:150`），不写任何字节 |
 | 哪一路是 CPU | 负载段转速响应（只读采集**也执行**：仅普通线程，不访问 EC） | 判定后 CPU 排 `fan1_rpm`；同步上升则如实不判 |
 | 背光档位偏移 | 采样期间键盘灯有变化即可识别（0~2） | 只说明读数对齐，不代表可写 |
@@ -315,7 +315,7 @@ set CC_DEVICE=quanta-gmwmi-generic && QControl.exe       :: 常驻实例同样�
 
 - 仅接受 `devices/*.json` 中存在的 `id`，写错视为未设置；
 - **强制档案一律按未验证处理**：`verified` / `writes_allowed` 压 false，机型名附「（强制预览）」；
-- 用于验证「其他机型所见」：EC 原生温转速缺失（HWiNFO 兜底）、风扇曲线整块消失、写入口关闭，仅留「EC 已连接」。
+- 用于验证「其他机型所见」：EC 原生温转速缺失（DTS / 显卡驱动兜底）、风扇曲线整块消失、写入口关闭，仅留「EC 已连接」。
 
 ## 四、红线
 

@@ -12,9 +12,18 @@
   （`0x611`）、VID（`0x198`）、PL 墙（`0x610`）；`IntelPCHThermal` 读 PCH 温度。
 - 说明：模块是 Pawn 字节码，由 PawnIO 驱动加载执行。**不要改这两个文件** ——
   官方版驱动会校验签名，改一个字节就加载不了。升级时整体替换并同步本文件版本号。
-- 驱动本体不随本项目分发：用户需自行安装 PawnIO（<https://pawnio.eu>），
-  装好后 `C:\Program Files\PawnIO\PawnIOLib.dll` 存在，本程序才能读到这些数据；
-  没装时自动退回 HWiNFO / EC，不会报错也不会显示假值。
+- **驱动本体随安装包分发**（2026-11-28 起）：官方 2.2.0 的 `pawnio.inf` /
+  `PawnIO.sys` / `PawnIO.cat` 与用户态 `PawnIOLib.dll` 放在
+  `ControlCenter/src/QControl.Setup/Deps/pawnio/`，安装器用 Windows 自己的驱动安装接口
+  注册（`SetupCopyOEMInf` + `UpdateDriverForPlugAndPlayDevices`，目标是 `Root\PawnIO`）。
+  三个驱动文件是官方原件、**未改一个字节**，数字签名由 `PawnIO.cat` 保证。
+  - 许可：PawnIO 本体 **GPL-2.0**（带"独立模块经 IOCTL 通信可组合"的特殊例外），
+    模块 **LGPL-2.1-or-later**；全文见 `pawnio/COPYING`。我们只分发未修改的原件，
+    源码可从 <https://github.com/namazso/PawnIO> 与
+    <https://github.com/namazso/PawnIO.Modules> 取得。
+  - 绿色版没有安装器，只有 `PawnIOLib.dll`；驱动需要用户自己跑一次官方安装程序
+    （<https://pawnio.eu>），说明写在 `PawnIO/说明.txt` 里。
+  - 没装驱动时读数自动退回 EC / NVML，不会报错也不会显示假值。
 
 ## DiskInfoToolkit（NuGet 依赖）
 
