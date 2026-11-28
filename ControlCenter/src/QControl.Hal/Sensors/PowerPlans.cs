@@ -273,13 +273,16 @@ public static partial class PowerPlans
                 ? null
                 : (QControl.Hal.Msr.MsrAccess.LastError
                    ?? (available ? "四路电压读不出来（模块不放行 0x150）" : "MSR 通道不可用")),
-            // 四路电压偏移（mV，≤0）。本机当前：core/cache -125、GT/SA -24 —— 起点不是 0，
+            // 六路电压偏移（mV，≤0）。本机当前：core -125 / gt -24 / cache -125 /
+            // gt_unslice -24 / sa 0 / e_cache -125 —— 起点不是 0，
             // ⚠️ 但那是用户先前用 ThrottleStop 调的，不是出厂默认（2026-11-28 用户纠正）。
             ["volt_available"] = volt?.Complete ?? false,
             ["core_offset_mv"] = volt?.Core,
             ["cache_offset_mv"] = volt?.Cache,
             ["gt_offset_mv"] = volt?.Gt,
+            ["gt_unslice_offset_mv"] = volt?.GtUnslice,
             ["sa_offset_mv"] = volt?.Sa,
+            ["e_cache_offset_mv"] = volt?.ECache,
             ["boost"] = tuning["boost"]?.DeepClone(),
             ["epp"] = tuning["epp"]?.DeepClone(),
         };
@@ -296,7 +299,8 @@ public static partial class PowerPlans
     /// </summary>
     public static JsonObject SetCpuLimit(
         int? pl1Watts, int? pl2Watts,
-        int? coreMv = null, int? cacheMv = null, int? gtMv = null, int? saMv = null)
+        int? coreMv = null, int? cacheMv = null, int? gtMv = null,
+        int? gtUnsliceMv = null, int? saMv = null, int? eCacheMv = null)
     {
         // ---- 0. ThrottleStop 在跑就拒绝 ----
         // 它与 PawnIO 的驱动互不干扰，但写的是同一批 MSR（0x610 / 0x150）：TS 按自己的 profile
@@ -323,7 +327,9 @@ public static partial class PowerPlans
                      (QControl.Hal.Msr.FivrPlane.Core, coreMv),
                      (QControl.Hal.Msr.FivrPlane.Cache, cacheMv),
                      (QControl.Hal.Msr.FivrPlane.Gt, gtMv),
+                     (QControl.Hal.Msr.FivrPlane.GtUnslice, gtUnsliceMv),
                      (QControl.Hal.Msr.FivrPlane.Sa, saMv),
+                     (QControl.Hal.Msr.FivrPlane.ECache, eCacheMv),
                  })
         {
             if (want is not { } mv) continue;
@@ -346,7 +352,9 @@ public static partial class PowerPlans
         }
 
         // 写成功才记下来（MSR 易失，不记就等于每次重启/唤醒都回到固件默认）
-        if (wroteAnyVolt) QControl.Hal.Msr.CpuPowerBoot.SaveVoltages(coreMv, cacheMv, gtMv, saMv);
+        if (wroteAnyVolt)
+            QControl.Hal.Msr.CpuPowerBoot.SaveVoltages(
+                coreMv, cacheMv, gtMv, gtUnsliceMv, saMv, eCacheMv);
 
         // ---- 2. PL1 / PL2 ----
         JsonObject result;
@@ -399,7 +407,9 @@ public static partial class PowerPlans
         result["core_offset_mv"] = voltAfter?.Core;
         result["cache_offset_mv"] = voltAfter?.Cache;
         result["gt_offset_mv"] = voltAfter?.Gt;
+        result["gt_unslice_offset_mv"] = voltAfter?.GtUnslice;
         result["sa_offset_mv"] = voltAfter?.Sa;
+        result["e_cache_offset_mv"] = voltAfter?.ECache;
         return result;
     }
 

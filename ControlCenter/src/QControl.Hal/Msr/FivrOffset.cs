@@ -1,34 +1,45 @@
 namespace QControl.Hal.Msr;
 
 /// <summary>
-/// FIVR 的四个电压平面。**整数值 = 写进 MSR 0x150 命令字的平面号**，别改名。
+/// FIVR 的六个电压平面。**整数值 = 写进 MSR 0x150 命令字的平面号**，别改名。
 ///
-/// 名字与 ThrottleStop 的 FIVR 窗口一致：Core（核心）/ GT（核显）/ Cache（Ring + E-Core 缓存）/
-/// SA（System Agent）。13 代 HX 上四路都能调 —— 这正是它比 Intel XTU 强的地方
-/// （XTU 在 13 代 HX 根本不暴露核心 offset，只有 Cache / E-Core Cache / SA 三路）。
+/// 名字与 ThrottleStop 的 FIVR 窗口一致：Core（核心）/ P Cache（P 核缓存 / Ring）/
+/// E Cache（E 核 L2）/ GT（核显 slice）/ GT Unslice（核显媒体）/ SA（System Agent）。
+///
+/// ⚠️ **2026-11-28 修正过编号**：原来只有四路，把 `Sa = 3` 当成 System Agent —— 错。
+///    用只读扫描（<see cref="FivrOffset.Scan"/>）对上用户 TS 里的设定才看明白：
+///    domain 3 是 **GT Unslice**、domain 4 才是 **SA**（那台机上 SA 是 0，而 3 号读回 -24，
+///    与 GT 的 -24 一致）。所以「SA」滑块以前写的其实是核显未切片那一路。
+///    编号一旦再动就是改错电压，改之前必须重新用扫描 + 用户 TS 的值交叉核对。
 /// </summary>
 public enum FivrPlane
 {
     Core = 0,
     Gt = 1,
     Cache = 2,
-    Sa = 3,
+    GtUnslice = 3,
+    Sa = 4,
+    ECache = 5,
 }
 
-/// <summary>一次读回来的四个平面（mV；null = 这一路没读出来）。</summary>
-public readonly record struct FivrOffsetValues(int? Core, int? Gt, int? Cache, int? Sa)
+/// <summary>一次读回来的六个平面（mV；null = 这一路没读出来）。</summary>
+public readonly record struct FivrOffsetValues(
+    int? Core, int? Gt, int? Cache, int? GtUnslice, int? Sa, int? ECache)
 {
     public int? Of(FivrPlane plane) => plane switch
     {
         FivrPlane.Core => Core,
         FivrPlane.Gt => Gt,
         FivrPlane.Cache => Cache,
+        FivrPlane.GtUnslice => GtUnslice,
         FivrPlane.Sa => Sa,
+        FivrPlane.ECache => ECache,
         _ => null,
     };
 
-    /// <summary>四路全读到才算完整 —— 界面只在完整时才摆滑块（缺一路就不知道自己写的是什么）。</summary>
-    public bool Complete => Core is not null && Gt is not null && Cache is not null && Sa is not null;
+    /// <summary>六路全读到才算完整 —— 界面只在完整时才摆滑块（缺一路就不知道自己写的是什么）。</summary>
+    public bool Complete => Core is not null && Gt is not null && Cache is not null
+                            && GtUnslice is not null && Sa is not null && ECache is not null;
 }
 
 /// <summary>
@@ -91,20 +102,55 @@ public static class FivrOffset
         return MsrAccess.Read(MsrOcMailbox) is { } v ? Decode(v) : null;
     }
 
-    /// <summary>读四路。任一失败就返回 null（整块不显示，而不是拿 0 顶替）。</summary>
+    /// <summary>读六路。Core 与 Cache 都读不到就返回 null（整块不显示，而不是拿 0 顶替）。</summary>
     public static FivrOffsetValues? ReadAll()
     {
         if (!MsrAccess.Available) return null;
 
         var values = new FivrOffsetValues(
-            Read(FivrPlane.Core), Read(FivrPlane.Gt), Read(FivrPlane.Cache), Read(FivrPlane.Sa));
+            Read(FivrPlane.Core), Read(FivrPlane.Gt), Read(FivrPlane.Cache),
+            Read(FivrPlane.GtUnslice), Read(FivrPlane.Sa), Read(FivrPlane.ECache));
 
-        // Core 与 Cache 读不到就没什么可调的（这两路是主力）；GT/SA 缺了只影响自己那一行
+        // Core 与 Cache 读不到就没什么可调的（这两路是主力）；其余缺了只影响自己那一行
         return values.Core is null && values.Cache is null ? null : values;
     }
 
     /// <summary>
-    /// 写一路电压偏移（mV，≤0）。回包是 `(ok, 读回值, 错误说明)`，ok **只代表写后读回一致**。
+    /// **只读**扫描 0x150 的电压域：domain 0..<paramref name="maxDomain"/> 各发一条"读命令"，
+    /// 打回原始回读值与解码结果。用来回答"这台机器到底有几路电压能调"。
+    ///
+    /// 背景：已实现的 0..3 是 Core / GT / Cache / SA。同一代桌面平台的 BIOS 里还有**独立的
+    /// Atom L2（E-Core L2）电压偏移**，走的是同一条 mailbox ⇒ 笔记本上有没有、固件放不放行，
+    /// 只能实测，不能照抄桌面。
+    ///
+    /// ⚠️ 只发读命令（bit32=0），不写任何设定；未知 domain 被拒也只是拿不到值。
+    /// ⚠️ 回读结果在**低 32 位**（实测 0xF0002700 这种，高位是 0），所以不能拿 bit63 当判据。
+    ///    低 32 位为 0 ⇒ 记为"无值"：**无法区分「这一路就是 0 mV」与「这一域根本不存在」**，
+    ///    两者在 mailbox 上给出的回读一模一样（这点必须如实报，不许替固件下结论）。
+    /// </summary>
+    public static List<(int Domain, ulong Raw, int? Mv)> Scan(int maxDomain = 7)
+    {
+        var rows = new List<(int Domain, ulong Raw, int? Mv)>(maxDomain + 1);
+        if (!MsrAccess.Available) return rows;
+
+        for (var domain = 0; domain <= maxDomain; domain++)
+        {
+            var cmd = (1UL << 63) | ((ulong)domain << PlaneShift) | (1UL << 36);
+            if (!MsrAccess.Write(MsrOcMailbox, cmd))
+            {
+                rows.Add((domain, 0, null));
+                continue;
+            }
+
+            var raw = MsrAccess.Read(MsrOcMailbox) ?? 0;
+            var hasValue = (raw & 0xFFFF_FFFF) != 0;
+            rows.Add((domain, raw, hasValue ? Decode(raw) : null));
+        }
+
+        return rows;
+    }
+
+    /// <summary>写一路电压偏移（mV，≤0）。回包是 `(ok, 读回值, 错误说明)`，ok **只代表写后读回一致**。
     ///
     /// 为什么不猜：固件开了 Undervolt Protection 时，写命令会被"接受"（设备返回成功）
     /// 但值不变 —— 只有读回来比对才能发现，否则界面就成了"拖了没反应"的死控件。

@@ -175,32 +175,33 @@
                           TickFrequency="5" IsSnapToTickEnabled="True"
                           Margin="0,4,0,0"
                           ToolTip="CPU 短时爆发功耗墙（MSR 0x610 的 PL2），本机固件默认 157W。低于 PL1 时 CPU 会按 PL1 跑，两个值里就有一个是摆设"/>
-                    <!-- FIVR 四路电压偏移（MSR 0x150）。
-                         **四个平面共一条滑块**：本页高度寸土寸金 —— 四条滑块并排实测 846 > 800，
-                         连"标签一行 + 滑块一行"的两行式都是 814，所以挤成一行：胶囊切平面 · 滑块 · 读数。
+                    <!-- FIVR 六路电压偏移（MSR 0x150）：
+                         核心 / 缓存(P Cache) / E缓(E Cache) / 核显(GT) / 显媒(GT Unslice) / SA。
+                         **六个平面共一条滑块**：六条滑块并排要 1200+，一屏放不下。
+                         ⚠️ 2026-11-28 六路之后改成**两行**：胶囊+读数一行、滑块独占一行。
+                            挤成一行时六段胶囊把滑块压到 85px（40 档 / 2px 一档，根本拖不准）；
+                            腾出来的高度从电源计划行压缩，总高不变（见 Theme.xaml 的 PlanRow）。
                          切换只换显示，不写硬件。
-                         ⚠️ 本机当前值不是 0（core/cache -125、GT/SA -24），但那 -125 是用户先前用
-                            ThrottleStop 调的、**不是出厂默认**（2026-11-28 用户纠正）；起点按读回来的值走。 -->
+                         ⚠️ 本机当前值不是 0（core/cache/e_cache -125、gt/gt_unslice -24、sa 0），
+                            但那是用户先前用 ThrottleStop 调的、**不是出厂默认**（2026-11-28 用户纠正）。 -->
                     <StackPanel x:Name="VoltBlock" Visibility="Collapsed" Margin="0,2,0,0">
                       <Grid>
                         <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="Auto"/>
                           <ColumnDefinition Width="*"/>
                           <ColumnDefinition Width="58"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel x:Name="VoltTabs" Orientation="Horizontal" VerticalAlignment="Center"/>
-                        <Slider x:Name="VoltSlider" Grid.Column="1" Margin="8,0,6,0"
-                                Style="{StaticResource RangeSlider}"
-                                Minimum="-200" Maximum="0" SmallChange="5" LargeChange="10"
-                                TickFrequency="5" IsSnapToTickEnabled="True"
-                                VerticalAlignment="Center"
-                                ToolTip="所选那一路的电压偏移（负值＝欠压）。起点是 CPU 里读回来的当前值，不是 0 —— 本机现在 core/cache 是 -125 mV，那是之前用 ThrottleStop 调的，不是出厂默认。再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放"/>
-                        <TextBlock x:Name="VoltValue" Grid.Column="2" Text="…" TextAlignment="Right"
+                        <TextBlock x:Name="VoltValue" Grid.Column="1" Text="…" TextAlignment="Right"
                                    VerticalAlignment="Center"
                                    FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
                                    Typography.NumeralAlignment="Tabular"
                                    Foreground="{DynamicResource TxtBrush}"/>
                       </Grid>
+                      <Slider x:Name="VoltSlider" Margin="0,5,0,0"
+                              Style="{StaticResource RangeSlider}"
+                              Minimum="-200" Maximum="0" SmallChange="5" LargeChange="10"
+                              TickFrequency="5" IsSnapToTickEnabled="True"
+                              ToolTip="所选那一路的电压偏移（负值＝欠压）。起点是 CPU 里读回来的当前值，不是 0 —— 本机现在 core/cache/e_cache 是 -125 mV、gt/gt_unslice -24 mV、sa 0，那是之前用 ThrottleStop 调的，不是出厂默认。再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放"/>
                     </StackPanel>
                   </StackPanel>
                 </StackPanel>

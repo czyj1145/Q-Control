@@ -145,22 +145,27 @@ internal static class PostHandlers
         int? epp = Num(body["epp"]) is { } e ? (int)Math.Round(e) : null;
         int? pl1 = Num(body["pl1_w"]) is { } p1 ? (int)Math.Round(p1) : null;
         int? pl2 = Num(body["pl2_w"]) is { } p2 ? (int)Math.Round(p2) : null;
-        // 四路电压偏移（mV，≤0）。本机当前 core/cache -125、GT/SA -24（用户先前用 ThrottleStop 调的，
+        // 六路电压偏移（mV，≤0）：core / cache / gt / gt_unslice / sa / e_cache。
+        // 本机当前 core/cache/e_cache -125、gt/gt_unslice -24、sa 0（用户先前用 ThrottleStop 调的，
         // 不是出厂默认）—— 起点不假设 0，按读回来的值走。
         int? coreMv = Num(body["core_mv"]) is { } com ? (int)Math.Round(com) : null;
         int? cacheMv = Num(body["cache_mv"]) is { } cm ? (int)Math.Round(cm) : null;
         int? gtMv = Num(body["gt_mv"]) is { } gm ? (int)Math.Round(gm) : null;
+        int? gtUnsliceMv = Num(body["gt_unslice_mv"]) is { } gum ? (int)Math.Round(gum) : null;
         int? saMv = Num(body["sa_mv"]) is { } sm ? (int)Math.Round(sm) : null;
+        int? eCacheMv = Num(body["e_cache_mv"]) is { } ecm ? (int)Math.Round(ecm) : null;
 
-        if (boost is null && epp is null && pl1 is null && pl2 is null
-            && coreMv is null && cacheMv is null && gtMv is null && saMv is null)
-            return BadRequest("需要 pl1_w / pl2_w / core_mv / cache_mv / gt_mv / sa_mv / boost / epp 之一");
+        var anyVolt = coreMv is not null || cacheMv is not null || gtMv is not null
+                      || gtUnsliceMv is not null || saMv is not null || eCacheMv is not null;
+
+        if (boost is null && epp is null && pl1 is null && pl2 is null && !anyVolt)
+            return BadRequest("需要 pl1_w / pl2_w / core_mv / cache_mv / gt_mv / gt_unslice_mv / sa_mv / e_cache_mv / boost / epp 之一");
 
         JsonObject res;
-        if (pl1 is not null || pl2 is not null
-            || coreMv is not null || cacheMv is not null || gtMv is not null || saMv is not null)
+        if (pl1 is not null || pl2 is not null || anyVolt)
         {
-            res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(pl1, pl2, coreMv, cacheMv, gtMv, saMv);
+            res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
+                pl1, pl2, coreMv, cacheMv, gtMv, gtUnsliceMv, saMv, eCacheMv);
             // 同一批里还带降级项就一起落（两边互不干扰）
             if (res["ok"]?.GetValue<bool>() != true) return Ok(res);
         }

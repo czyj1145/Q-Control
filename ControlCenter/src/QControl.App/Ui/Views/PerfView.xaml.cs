@@ -120,14 +120,19 @@ public partial class PerfView : UserControl
     private bool _plDragging;
     private DispatcherTimer? _plTimer;
 
-    // ---- 电压偏移（MSR 0x150 的 FIVR 四个平面，mV，≤0）----
-    // 本页高度只够**一份**滑块，所以是"选平面 + 一条滑块"，不是四条并排
-    // （四条并排实测 846 > 800，会把「电源计划」顶到屏外）。
+    // ---- 电压偏移（MSR 0x150 的 FIVR 六个平面，mV，≤0）----
+    // 本页高度只够**一份**滑块，所以是"选平面 + 一条滑块"，不是六条并排。
+    // ⚠️ 顺序按 ThrottleStop 的 FIVR 窗口排（Core / P Cache / E Cache / GT / GT Unslice / SA），
+    //    键名与 `/api/power/cpu-limit` 的字段前缀一一对应。
+    // ⚠️ 标签只能用两个字左右：六段胶囊 + 滑块 + 读数要在**一行**里放下，
+    //    字一长滑块行程就没了（拖 5 mV 要 3 个像素才够，再窄就没法调）。全名与用途在悬停里。
     private static readonly (string Plane, string Label, string Tooltip)[] VoltPlanes =
     [
-        ("core", "核心", "CPU 核心（FIVR Core 平面）"),
-        ("cache", "缓存", "缓存 / Ring（FIVR Cache 平面），掉压往往先从这里崩"),
-        ("gt", "核显", "核显（FIVR GT 平面），独显直连下基本不影响"),
+        ("core", "核心", "CPU 核心（FIVR Core 平面）。主力欠压项，掉压先表现为算错/蓝屏"),
+        ("cache", "缓存", "P 核缓存 / Ring（FIVR Cache 平面，ThrottleStop 里的 P Cache），掉压往往先从这里崩"),
+        ("e_cache", "E缓", "E 核 L2 缓存（FIVR E Cache / Atom L2 平面，ThrottleStop 里的 E Cache）"),
+        ("gt", "核显", "核显 slice（FIVR GT 平面），独显直连下基本不影响"),
+        ("gt_unslice", "显媒", "核显未切片域 / 媒体引擎（GT Unslice，HWiNFO 叫 GT Media），编解码与显示用"),
         ("sa", "SA", "System Agent（内存控制器 / PCIe），压太狠先表现为内存不稳"),
     ];
 
@@ -840,9 +845,10 @@ public partial class PerfView : UserControl
         if (TsTag.Visibility != tsTag) TsTag.Visibility = tsTag;
 
         var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
-        // 四路电压：四路全读到才摆 —— 缺一路就不知道自己写的是哪一路的值
+        // 六路电压：六路全读到才摆 —— 缺一路就不知道自己写的是哪一路的值
         var hasVolt = p.VoltAvailable && p.CoreMv is not null && p.CacheMv is not null
-                      && p.GtMv is not null && p.SaMv is not null;
+                      && p.GtMv is not null && p.GtUnsliceMv is not null
+                      && p.SaMv is not null && p.ECacheMv is not null;
 
         CpuTuningBlock.Visibility = hasPl || hasVolt ? Visibility.Visible : Visibility.Collapsed;
 
@@ -884,10 +890,12 @@ public partial class PerfView : UserControl
                 TsPl.Visibility = Visibility.Collapsed;
             }
 
-            var volts = new List<string>(4);
+            var volts = new List<string>(6);
             if (p.CoreMv is { } core) volts.Add("核心 " + CpuVoltageLimit.Label(core));
             if (p.CacheMv is { } cache) volts.Add("缓存 " + CpuVoltageLimit.Label(cache));
+            if (p.ECacheMv is { } ecache) volts.Add("E缓 " + CpuVoltageLimit.Label(ecache));
             if (p.GtMv is { } gt) volts.Add("核显 " + CpuVoltageLimit.Label(gt));
+            if (p.GtUnsliceMv is { } gu) volts.Add("显媒 " + CpuVoltageLimit.Label(gu));
             if (p.SaMv is { } sa) volts.Add("SA " + CpuVoltageLimit.Label(sa));
 
             TsVolt.Text = volts.Count > 0 ? string.Join(" · ", volts) : "";
@@ -907,7 +915,9 @@ public partial class PerfView : UserControl
         {
             _voltMv["core"] = p.CoreMv!.Value;
             _voltMv["cache"] = p.CacheMv!.Value;
+            _voltMv["e_cache"] = p.ECacheMv!.Value;
             _voltMv["gt"] = p.GtMv!.Value;
+            _voltMv["gt_unslice"] = p.GtUnsliceMv!.Value;
             _voltMv["sa"] = p.SaMv!.Value;
             RenderVolt();
         }
@@ -1098,7 +1108,9 @@ public partial class PerfView : UserControl
             I("core_offset_mv") ?? LastVolt("core"),
             I("cache_offset_mv") ?? LastVolt("cache"),
             I("gt_offset_mv") ?? LastVolt("gt"),
+            I("gt_unslice_offset_mv") ?? LastVolt("gt_unslice"),
             I("sa_offset_mv") ?? LastVolt("sa"),
+            I("e_cache_offset_mv") ?? LastVolt("e_cache"),
             null,        // 写入回包不带 tune_reason：不可用的说明只由读状态那条路给
             B("ts_running") == true));
     }

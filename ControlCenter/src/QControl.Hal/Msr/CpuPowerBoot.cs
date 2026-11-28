@@ -34,11 +34,12 @@ public static class CpuPowerBoot
         return a is { } x && b is { } y ? (x, y) : null;
     }
 
-    /// <summary>上次由 Q-Control 写入的四路电压偏移（某一路没写过就是 null）。</summary>
-    public static (int? Core, int? Cache, int? Gt, int? Sa) LoadVoltages()
+    /// <summary>上次由 Q-Control 写入的六路电压偏移（某一路没写过就是 null）。</summary>
+    public static (int? Core, int? Cache, int? Gt, int? GtUnslice, int? Sa, int? ECache) LoadVoltages()
     {
         var n = ReadStore();
-        return (Num(n, "core_mv"), Num(n, "cache_mv"), Num(n, "gt_mv"), Num(n, "sa_mv"));
+        return (Num(n, "core_mv"), Num(n, "cache_mv"), Num(n, "gt_mv"),
+                Num(n, "gt_unslice_mv"), Num(n, "sa_mv"), Num(n, "e_cache_mv"));
     }
 
     private static int? Num(JsonNode? n, string key)
@@ -79,13 +80,15 @@ public static class CpuPowerBoot
     }
 
     /// <summary>记住这次写入的电压偏移（只覆盖传了值的那几路）。</summary>
-    public static void SaveVoltages(int? core, int? cache, int? gt, int? sa)
+    public static void SaveVoltages(int? core, int? cache, int? gt, int? gtUnslice, int? sa, int? eCache)
     {
         var n = ReadStore() ?? new JsonObject();
         if (core is { } c) n["core_mv"] = c;
         if (cache is { } a) n["cache_mv"] = a;
         if (gt is { } g) n["gt_mv"] = g;
+        if (gtUnslice is { } u) n["gt_unslice_mv"] = u;
         if (sa is { } s) n["sa_mv"] = s;
+        if (eCache is { } e) n["e_cache_mv"] = e;
         WriteStore(n);
     }
 
@@ -116,7 +119,7 @@ public static class CpuPowerBoot
     {
         var pl = Load();
         var volt = LoadVoltages();
-        if (pl is null && volt is (null, null, null, null)) return (false, false);
+        if (pl is null && volt is (null, null, null, null, null, null)) return (false, false);
 
         if (!EnsureDriver()) return (false, false);
 
@@ -129,7 +132,9 @@ public static class CpuPowerBoot
                      (FivrPlane.Core, volt.Core),
                      (FivrPlane.Cache, volt.Cache),
                      (FivrPlane.Gt, volt.Gt),
+                     (FivrPlane.GtUnslice, volt.GtUnslice),
                      (FivrPlane.Sa, volt.Sa),
+                     (FivrPlane.ECache, volt.ECache),
                  })
         {
             if (mv is not { } m) continue;

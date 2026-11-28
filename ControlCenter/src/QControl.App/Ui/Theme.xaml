@@ -445,9 +445,12 @@
     <Setter Property="Cursor" Value="Hand"/>
     <Setter Property="Focusable" Value="False"/>
     <Setter Property="FontSize" Value="12"/>
-    <!-- 电源计划行实测：41 高、padding 10.4px 11px、行距 6 -->
-    <Setter Property="Padding" Value="11,10"/>
-    <Setter Property="Margin" Value="0,0,0,6"/>
+    <!-- 电源计划行实测：41 高、padding 10.4px 11px、行距 6
+         ⚠️ 2026-11-28：padding 10→8、行距 6→4（每行 41，5 行省 30px）——
+            这 30px 是性能页电压块从"一行挤六段胶囊"改成"两行（胶囊 + 全宽滑块）"的预算，
+            换来的是一条 430px 的滑块而不是 85px（后者 40 档只有 2px 一档，拖不准）。 -->
+    <Setter Property="Padding" Value="11,8"/>
+    <Setter Property="Margin" Value="0,0,0,4"/>
     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     <Setter Property="Template">
       <Setter.Value>

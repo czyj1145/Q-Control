@@ -46,15 +46,14 @@ internal sealed class LocalApi
     public LocalApi(AppState? state) => _state = state;
 
     /// <summary>
-    /// 「界面还开着、还在看」的心跳 —— 按需模式下靠它决定 HWiNFO 要不要继续在跑；
-    /// **同时**把全量快照的需求窗口续上（关窗后没人看，采样线程就走精简档）。
+    /// 「界面还开着、还在看」的心跳 —— 把全量快照的需求窗口续上
+    /// （关窗后没人看，采样线程就走精简档）。
     ///
     /// 这不是业务写操作（不碰 EC、不改 presets），只是延长一个"需求窗口"，
-    /// 所以放在这里而不是 PostHandlers；窗口关掉后心跳停，60 秒后进程被收掉。
+    /// 所以放在这里而不是 PostHandlers。
     /// </summary>
-    public void KeepHwinfoAlive()
+    public void KeepUiAlive()
     {
-        _state?.RequestHwinfo();
         _state?.DemandFullSnapshot();
     }
 
@@ -238,11 +237,11 @@ internal sealed class LocalApi
     /// </summary>
     public sealed record CpuPowerInfo(
         bool PlAvailable, int? Pl1, int? Pl2, bool Locked,
-        bool VoltAvailable, int? CoreMv, int? CacheMv, int? GtMv, int? SaMv,
-        string? TuneReason, bool TsRunning);
+        bool VoltAvailable, int? CoreMv, int? CacheMv, int? GtMv, int? GtUnsliceMv,
+        int? SaMv, int? ECacheMv, string? TuneReason, bool TsRunning);
 
     /// <summary>
-    /// CPU 功耗整块状态：真 PL1/PL2 + 四路电压（都走 PawnIO 的 IntelMSR 模块）。
+    /// CPU 功耗整块状态：真 PL1/PL2 + 六路电压（都走 PawnIO 的 IntelMSR 模块）。
     /// `PlAvailable=false` 表示 MSR 通道不在 —— 界面只摆降级那一套。
     /// `TsRunning=true` 表示 ThrottleStop 正在跑：读值仍然是真的，但写入会被它覆盖。
     /// </summary>
@@ -257,13 +256,15 @@ internal sealed class LocalApi
                 Bool("pl_available") == true, Int("pl1_w"), Int("pl2_w"),
                 Bool("locked") == true,
                 Bool("volt_available") == true,
-                Int("core_offset_mv"), Int("cache_offset_mv"), Int("gt_offset_mv"), Int("sa_offset_mv"),
+                Int("core_offset_mv"), Int("cache_offset_mv"), Int("gt_offset_mv"),
+                Int("gt_unslice_offset_mv"), Int("sa_offset_mv"), Int("e_cache_offset_mv"),
                 n["tune_reason"] is JsonValue rv && rv.TryGetValue<string>(out var rs) ? rs : null,
                 Bool("ts_running") == true);
         }
         catch
         {
-            return new CpuPowerInfo(false, null, null, false, false, null, null, null, null, null, false);
+            return new CpuPowerInfo(false, null, null, false, false,
+                null, null, null, null, null, null, null, false);
         }
     }
 
@@ -587,16 +588,6 @@ internal sealed class LocalApi
     }
 
     /// <summary>
-    /// HWiNFO 数据源模式：`always` / `ondemand` / `off`。
-    /// 直接问后端（后端那侧才是唯一判定口，非法值/缺失都按 `ondemand` 兜底），
-    /// 界面这边不自己解释 model.json。
-    /// </summary>
-    public string HwinfoMode => _state?.HwinfoMode() ?? "ondemand";
-
-    /// <summary>按需模式的空闲超时秒数（设置页的说明文案要用真实值）。</summary>
-    public int HwinfoIdleSec => _state?.HwinfoIdleSec() ?? 60;
-
-    /// <summary>
     /// 现在是否**真的**在拦 Win 键（钩子装着，不是"用户点过开"）。
     ///
     /// 为什么不自己记一个布尔：钩子可能安装失败（被安全软件挡住等），那时用户点过、
@@ -605,53 +596,6 @@ internal sealed class LocalApi
     /// 没有对应的 HTTP GET（同 `CaptureState` / `SavedStartPage`）：同进程读一个布尔值。
     /// </summary>
     public bool WinKeyLocked => _state?.WinKeyLocked ?? false;
-
-    // ---------------------------------------------------------------- HWiNFO 是否装好
-
-    /// <summary>
-    /// 有没有找到 HWiNFO 目录（含 `HWiNFO64.exe`）。
-    ///
-    /// 给设置页那条「HWiNFO 未找到」引导用：分发包**不带**它（第三方软件，EULA 禁止 bundling），
-    /// 所以安装版用户大概率是"没有"，而那六项数据会整行隐藏 —— 界面上必须能回答"为什么少了几行"。
-    ///
-    /// ⚠️ 结果是**缓存**的：探测要从 exe 目录往上翻 10 层、每层试两个路径，界面每秒刷一次
-    ///    不能每次都扫盘。用户在界面上点「重新检测」走 <see cref="RefreshHwinfoProbe"/>。
-    /// </summary>
-    public bool HwinfoFound
-    {
-        get { ProbeHwinfo(); return _hwinfoFound == true; }
-    }
-
-    /// <summary>HWiNFO 所在目录；找不到为 null。</summary>
-    public string? HwinfoDir
-    {
-        get { ProbeHwinfo(); return _hwinfoDir; }
-    }
-
-    /// <summary>强制重扫一遍（用户刚把 HWiNFO 放好、不想重启控制中心）。</summary>
-    public void RefreshHwinfoProbe()
-    {
-        ProbeHwinfo(force: true);
-        // 后端那份目录缓存（5 秒）也一起作废，否则界面这一行会晚几秒才翻篇
-        _state?.InvalidateHwinfoDirCache();
-    }
-
-    private bool? _hwinfoFound;
-    private string? _hwinfoDir;
-
-    private void ProbeHwinfo(bool force = false)
-    {
-        if (!force && _hwinfoFound.HasValue) return;
-        try
-        {
-            _hwinfoDir = QControl.Hal.Sys.HwInfoProcess.Dir();
-        }
-        catch
-        {
-            _hwinfoDir = null;   // 探测抛异常就当成"没有"：少一个外部程序不该把设置页带崩
-        }
-        _hwinfoFound = _hwinfoDir is not null;
-    }
 
     /// <summary>
     /// 机型配置来源（`factory_specs.source`）：`registry` = 从原厂注册表探到的基准值，
