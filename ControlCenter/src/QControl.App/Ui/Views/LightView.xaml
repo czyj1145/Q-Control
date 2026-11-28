@@ -56,12 +56,14 @@
           </Grid>
 
           <!-- ==================== 两栏 ==================== -->
-          <!-- 实测 1050 宽下：左栏 ~600 / 右栏 ~380 / 间距 18 -->
+          <!-- 右栏**限宽**（320~440）：色盘、三格、灯效都是固定尺度的控件，跟着窗口一起长宽
+               只会让全屏时右栏撑出大片空边（2026-11-28 用户："空白太多了，尤其是全屏时"）。
+               多出来的宽度全给左栏 —— 键盘图按宽度定高，正好把左栏填满。 -->
           <Grid x:Name="Body" Margin="0,6,0,0">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="1.55*"/>
               <ColumnDefinition Width="18"/>
-              <ColumnDefinition Width="1*" MinWidth="320"/>
+              <ColumnDefinition Width="1*" MinWidth="320" MaxWidth="440"/>
             </Grid.ColumnDefinitions>
 
             <!-- 左：分区 tab 贴顶、模式按钮贴底，键盘图在中间垂直居中。
@@ -76,9 +78,13 @@
                    状态标记（● 当前 / ◆ 接管中）放在名字下面一行，不塞进名字里。 -->
               <UniformGrid x:Name="ModeHost" DockPanel.Dock="Bottom" Columns="4"
                            Margin="0,10,0,0"/>
-              <Border Style="{StaticResource KbBoard}" VerticalAlignment="Center">
+              <!-- 键盘面板**拉满** tab 与模式条之间的空间（不是"图居中、四周留空"）：
+                   原厂那块就是一块从 tab 下沿连到模式条上沿的深色面板，键盘图在面板里居中。
+                   ⚠️ 别改回 VerticalAlignment=Center —— 那样面板只有图那么高，上下各留一条
+                   同色空白，看着像"页面没排满"（2026-11-28 用户："空白太多了"）。 -->
+              <Border Style="{StaticResource KbBoard}" VerticalAlignment="Stretch">
                 <!-- 点图上任一分区 = 点上方对应的 tab（切"色盘改哪一区"，不写 EC） -->
-                <ctrl:KeyboardView x:Name="Keyboard"
+                <ctrl:KeyboardView x:Name="Keyboard" VerticalAlignment="Center"
                                    ToolTip="点键盘图上的任一分区，切到该分区调色（与上方分区按钮同一件事）"/>
               </Border>
             </DockPanel>
@@ -87,13 +93,12 @@
                  从上到下是对的，均分会把"开关 / 灯效 / 色盘 / 亮度"拆得看不出分组。
                  最底一行（色值 + 自动熄灭）挂在面板底边（Grid 第二行 Auto），
                  中间多出来的高度落在亮度滑块下面 —— 别让底部那行跟着内容一起往上缩。 -->
-            <Border Grid.Column="2" Style="{StaticResource KbBoard}" Padding="12,12,12,10">
-              <Grid>
-                <Grid.RowDefinitions>
-                  <RowDefinition Height="*"/>
-                  <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-                <StackPanel x:Name="Ctl" Grid.Row="0">
+            <Border x:Name="Panel" Grid.Column="2" Style="{StaticResource KbBoard}" Padding="12,12,12,10">
+              <!-- 内容在面板里垂直居中：面板高度由左栏（键盘图）决定，顶对齐会把多出来的
+                   高度全堆在最底下。居中后上下空白均分，看着不空。
+                   ⚠️ 这里不再套 Grid 两行（底行贴底）—— 那会把内容锁在 `*` 行里，
+                      内容一超高就被裁剪（滑块、色值直接看不见）；现在超高就撑高卡片、出滚动条。 -->
+              <StackPanel x:Name="Ctl" VerticalAlignment="Center">
 
                 <!-- ① 三格：控件在上、文字在下。分区联动在单分区机型整格收掉
                      （code-behind 同时把列数改成 2，不留空位）。 -->
@@ -163,12 +168,11 @@
                             ToolTip="点这里再用色盘改尾灯颜色（EC 独立槽位）"/>
                   </Grid>
                   </StackPanel>
-                </StackPanel>
 
                 <!-- ⑤ 底行：色值 + 自动熄灭。
                      自动熄灭真源是 presets.light（不是 EC 档位，也不是亮度本身），一个下拉装下
                      互斥选项（闲置 X 分钟 / 锁屏熄 / 不熄），见 code-behind 的 AutoOffChoices。 -->
-                <Grid Grid.Row="1" Margin="0,10,0,0">
+                <Grid Margin="0,10,0,0">
                   <TextBlock x:Name="HexText" Text="#FFFFFF" VerticalAlignment="Center"
                              FontFamily="Consolas" FontSize="12"
                              Foreground="{DynamicResource DimBrush}"/>
@@ -176,7 +180,7 @@
                             HorizontalAlignment="Right" MinWidth="148"
                             ToolTip="不动键鼠就关掉背光，一有输入立刻恢复（不改亮度档位与配色）"/>
                 </Grid>
-              </Grid>
+              </StackPanel>
             </Border>
           </Grid>
         </DockPanel>

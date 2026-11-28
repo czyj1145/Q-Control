@@ -161,6 +161,10 @@ public partial class LightView : UserControl
         // 右栏是"从上到下固定分组"的面板（照原厂排法），不做 space-evenly：
         // 均分会把「开关 / 灯效 / 色盘 / 亮度」拆得看不出分组。
 
+        // 色盘跟着右栏宽度长：窗口拉宽/全屏时，色盘固定 264 会在一列里留出两大条空边。
+        Body.SizeChanged += (_, _) => FitWheel();
+        Panel.SizeChanged += (_, _) => FitWheel();
+
         // 主题变化由 MainWindow 统一转发（ApplyTheme）—— 页面自己不订全局事件，
         // 原因见 DashView.ApplyTheme 的注释（关窗 Unloaded 不触发 ⇒ 订阅泄漏 ⇒
         // 下一个窗口切主题时调到死线程上的控件 ⇒ 闪退）。
@@ -182,6 +186,35 @@ public partial class LightView : UserControl
     }
 
     // ================================================================ 构建
+
+    /// <summary>
+    /// 色盘边长跟着右栏可用宽度走（8px 一档的离散步进）。
+    ///
+    /// 为什么不是连续值：<see cref="ColorWheel"/> 的位图按像素尺寸重建，拖窗口时每变一像素
+    /// 都要重算一次整张 HSV 位图；8px 一档既能把右栏填满，又只在跨档时重建。
+    /// 为什么还要看高度：窄窗口（980×640）只按宽度算会得到一个 296 的色盘，
+    /// 整页立刻多滚 132px；<see cref="RestHeight"/> 是色盘以外那几段的近似总高，
+    /// 让色盘只吃"剩下的高度"。
+    /// </summary>
+    private void FitWheel()
+    {
+        var availW = Panel.ActualWidth - Panel.Padding.Left - Panel.Padding.Right - 10;
+        if (availW <= 0) return;
+
+        var availH = Panel.ActualHeight - Panel.Padding.Top - Panel.Padding.Bottom - RestHeight;
+        var side = Math.Floor(Math.Clamp(Math.Min(availW, Math.Max(availH, 0)), 180, 400) / 8) * 8;
+        if (Math.Abs(Wheel.Width - side) < 0.5) return;
+
+        Wheel.Width = side;
+        Wheel.Height = side;
+    }
+
+    /// <summary>
+    /// 右栏里"除了色盘以外"那几段的近似总高：三格 56 + 灯效 80 + 纯色 38 + 亮度 76 + 底行 36 +
+    /// 段间距 ~50。只用于给色盘留出空间，**估大一点**没关系（顶多色盘小一档），
+    /// 估小了色盘会顶破面板、整页多出一条滚动条。
+    /// </summary>
+    private const double RestHeight = 340;
 
     private void BuildTabs()
     {
