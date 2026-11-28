@@ -7,15 +7,17 @@
 
   <!--
     性能页 —— **两列并排**：
-      左：系统与显卡模式（三档情景卡 + 每档功耗墙 + 显卡模式三档 + 电源计划列表）
-      右：显卡超频（6 行实时值 + 两条滑块 + 应用 / 复位 + 免责声明）
+      左：系统模式（三档情景卡 + 自动切档 + 亮度 + CPU 功耗调节 + 电源计划列表）
+      右：显卡（显卡模式三档 + 超频实时值 + 两条滑块 + 应用 / 复位 + 免责声明）
 
-    ⚠️ 是**左右两列**不是上下两张全宽卡：模式卡与超频卡各占一列，等高并排。
+    ⚠️ 是**左右两列**不是上下两张全宽卡：模式卡与显卡卡各占一列，等高并排。
        本项目窗口宽度 = 工作区 62%，落在 2 列那一档；上下堆叠会立刻超出一屏、多出滚动条。
-    ⚠️ 两张卡等高（同一 Grid 行，默认 Stretch）。左卡内容少一截，靠**两条星号间隔行**
-       把余量摊到"模式 / 显卡 / 电源计划"三块之间 —— 等价 space-between。
+    ⚠️ 两张卡等高（同一 Grid 行，默认 Stretch）。左卡内容少一截，靠**星号间隔行**
+       把余量摊到"三档 / 电源计划"两块之间 —— 等价 space-between。
     ⚠️ 三档模式卡的按钮与功耗墙小字都由 code-behind 造（见 BuildModes）：
        功耗墙"每档最多两行、没有就整块隐藏"，写死在 XAML 里没法整块收起。
+    ⚠️ 显卡模式（GfxBlock）2026-11-28 从左卡搬到右卡：它与超频同属显卡、都是"这张独显怎么用"，
+       合在一起才是一件事；搬走后左卡只剩"系统侧"（档位 / 亮度 / 电源计划 / CPU 功耗）。
   -->
   <UserControl.Resources>
     <ResourceDictionary>
@@ -50,26 +52,24 @@
         <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
 
-      <!-- ==================== 系统与显卡模式 ==================== -->
+      <!-- ==================== 系统模式 ==================== -->
       <!-- 间隔由 UiKit.ApplyCardGap(CardGrid) 统一发放，卡上不写 Margin -->
       <Border Grid.Column="0" Style="{StaticResource CardBox}">
         <DockPanel>
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Mode}"/>
-              <TextBlock Text="系统与显卡模式" Style="{StaticResource CardTitle}"/>
+              <TextBlock Text="系统模式" Style="{StaticResource CardTitle}"/>
             </StackPanel>
             <Border Style="{StaticResource CardTag}">
               <TextBlock x:Name="PerfState" Text="读取中…" Style="{StaticResource CardTagText}"/>
             </Border>
           </Grid>
 
-          <!-- 三行 + 两个星号间隔行 = justify-content:space-between 的等价物
+          <!-- 两行 + 一个星号间隔行 = justify-content:space-between 的等价物
                （内容比卡片高时星号行自然收成 0，不会把内容挤扁） -->
           <Grid>
             <Grid.RowDefinitions>
-              <RowDefinition Height="Auto"/>
-              <RowDefinition Height="*"/>
               <RowDefinition Height="Auto"/>
               <RowDefinition Height="*"/>
               <RowDefinition Height="Auto"/>
@@ -113,39 +113,10 @@
               </StackPanel>
             </StackPanel>
 
-            <!-- ② 显卡模式（没有 gfx_switch 能力的机型整块拿掉，见 ApplyCaps） -->
-            <StackPanel x:Name="GfxBlock" Grid.Row="2">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="显卡模式" Style="{StaticResource RowLabel}"/>
-                <TextBlock x:Name="GfxNow" Text="当前：读取中…" Style="{StaticResource RowLabel}"
-                           FontWeight="SemiBold" Margin="6,0,0,0"/>
-              </StackPanel>
-              <Grid x:Name="GfxHost" Margin="0,8,0,0">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-              </Grid>
-
-              <!-- 计划中的重启：只有快照里存在**延迟重启**（外部客户端排的）时才露出来 ——
-                   本界面自己只发 `/t 0`，走不到这里。默认 Collapsed。 -->
-              <Border x:Name="RebootRow" Style="{StaticResource KvRow}"
-                      Margin="0,8,0,0" Visibility="Collapsed">
-                <DockPanel>
-                  <Button x:Name="RebootCancel" DockPanel.Dock="Right" Content="取消重启"
-                          Style="{StaticResource LinkButton}" Padding="10,3" FontSize="11.5"
-                          Margin="10,0,0,0" VerticalAlignment="Center"
-                          ToolTip="取消已计划的重启（shutdown /a）。取消后显卡模式的值仍留在 EC 里，等你自己重启时才会生效"/>
-                  <TextBlock x:Name="RebootText" Style="{StaticResource KvLabel}"
-                             Foreground="{DynamicResource TxtBrush}"
-                             TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                </DockPanel>
-              </Border>
-            </StackPanel>
+            <!-- ② 显卡模式已搬到右卡（与超频同属显卡），这里不再有这一块 -->
 
             <!-- ③ 电源计划（原来「电源与电池」卡并进来的，与切模式联动的那一份） -->
-            <StackPanel Grid.Row="4">
+            <StackPanel Grid.Row="2">
               <!-- CPU 功耗调节（2026-11-26）
                    ⚠️ **不是 PL1/PL2**：那两个字段在 MSR 0x610，用户态写不进去
                       （NtSystemDebugControl 恒返回 STATUS_DEBUGGER_INACTIVE）。
@@ -154,11 +125,12 @@
                    真正管用的是下面两项，实测数据见各自 tooltip。
                    ⚠️ 两项都写穿所有电源计划：切性能模式会换计划，只写当前那条一切档就回默认。 -->
               <StackPanel x:Name="CpuTuningBlock" Margin="0,0,0,14" Visibility="Collapsed">
-                <!-- 真功耗墙：MSR 0x610，经 ThrottleStop 的签名驱动写入。
-                     驱动不在时整块隐藏、改用下面那套降级手段 —— 绝不摆一个拖了没反应的滑块。 -->
+                <!-- 真功耗墙：MSR 0x610，经 PawnIO 的 IntelMSR 模块写入。
+                     通道不在时整块隐藏、改用下面那套降级手段 —— 绝不摆一个拖了没反应的滑块。 -->
                 <StackPanel x:Name="PlBlock" Visibility="Collapsed">
-                  <!-- ThrottleStop 主程序在跑时它会持续把 MSR 改回自己的设定值（实测 70→80）。
-                       这时**不摆禁用滑块**，只留一行说明：既省高度，也不留"拖了没反应"的死控件。 -->
+                  <!-- ThrottleStop 主程序在跑时它会持续把 MSR 改回自己的设定值（实测写 70 读回 80）。
+                       后端直接拒绝写入（见 Hal/Msr/ThrottleStopGuard），这里**不摆滑块**、
+                       只留这一行说明：既省高度，也不留"拖了没反应"的死控件。 -->
                   <TextBlock x:Name="PlHint" Visibility="Collapsed" TextWrapping="Wrap"
                              FontSize="11" Foreground="{DynamicResource WarnBrush}"/>
                   <StackPanel x:Name="PlSliders">
@@ -204,7 +176,7 @@
                                 Minimum="-200" Maximum="0" SmallChange="5" LargeChange="10"
                                 TickFrequency="5" IsSnapToTickEnabled="True"
                                 VerticalAlignment="Center"
-                                ToolTip="所选那一路的电压偏移（负值＝欠压）。本机出厂已经是 -125mV（固件/ThrottleStop 给的）。再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放"/>
+                                ToolTip="所选那一路的电压偏移（负值＝欠压）。本机出厂已经是 -125mV（固件默认值）。再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放"/>
                         <TextBlock x:Name="VoltValue" Grid.Column="2" Text="…" TextAlignment="Right"
                                    VerticalAlignment="Center"
                                    FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
@@ -223,7 +195,7 @@
         </DockPanel>
       </Border>
 
-      <!-- ==================== 显卡超频 ==================== -->
+      <!-- ==================== 显卡（模式 + 超频） ==================== -->
       <Border Grid.Column="1" Style="{StaticResource CardBox}">
         <DockPanel>
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
@@ -246,6 +218,39 @@
               </Border>
             </StackPanel>
           </Grid>
+
+          <!-- 显卡模式（2026-11-28 从左卡搬来；没有 gfx_switch 能力的机型整块拿掉，见 ApplyCaps）
+               ⚠️ 它与下面的超频是同一条线：先选这张独显怎么接显示器（要重启才生效），
+                  再谈超多少。放在同一张卡里，用户不用在页面上两头找。 -->
+          <StackPanel x:Name="GfxBlock" DockPanel.Dock="Top" Margin="0,0,0,14">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="显卡模式" Style="{StaticResource RowLabel}"/>
+              <TextBlock x:Name="GfxNow" Text="当前：读取中…" Style="{StaticResource RowLabel}"
+                         FontWeight="SemiBold" Margin="6,0,0,0"/>
+            </StackPanel>
+            <Grid x:Name="GfxHost" Margin="0,8,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+            </Grid>
+
+            <!-- 计划中的重启：只有快照里存在**延迟重启**（外部客户端排的）时才露出来 ——
+                 本界面自己只发 `/t 0`，走不到这里。默认 Collapsed。 -->
+            <Border x:Name="RebootRow" Style="{StaticResource KvRow}"
+                    Margin="0,8,0,0" Visibility="Collapsed">
+              <DockPanel>
+                <Button x:Name="RebootCancel" DockPanel.Dock="Right" Content="取消重启"
+                        Style="{StaticResource LinkButton}" Padding="10,3" FontSize="11.5"
+                        Margin="10,0,0,0" VerticalAlignment="Center"
+                        ToolTip="取消已计划的重启（shutdown /a）。取消后显卡模式的值仍留在 EC 里，等你自己重启时才会生效"/>
+                <TextBlock x:Name="RebootText" Style="{StaticResource KvLabel}"
+                           Foreground="{DynamicResource TxtBrush}"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+              </DockPanel>
+            </Border>
+          </StackPanel>
 
           <!-- 免责声明钉在卡底（等价 flex:0 0 auto）。
                ⚠️ 卡里**只保留这一句**：驱动允许范围 / 重启后归零 / 上限含义等说明
