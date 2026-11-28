@@ -98,21 +98,33 @@ function Clear-Dir([string]$p) {
     }
 }
 
-# ------------------------------------------------------------------ 启动（WMI）
+# ------------------------------------------------------------------ 启动
 #
-# ⚠️ 用 WMI 起，不用 Start-Process：调用方往往带着 job object，
-#    Start-Process 出来的子进程属于同一个 job，调用方一收工就会被一起收掉
-#    （实测：装完 30 秒后进程凭空消失，日志里连一行 [quit] 都没有）。
-#    Win32_Process.Create 出来的进程挂在 WmiPrvSE 下，不继承这个 job。
+# ⚠️ **优先进开机自启任务**（Interactive + Highest ⇒ 提权令牌）：
+#    Win32_Process.Create 起出来的进程是 **UAC 过滤令牌（未提权）**，表现是界面上
+#    PL1/PL2 与六路电压永远"读取中…"、顶栏挂「需管理员」——实际上 PawnIO 设备
+#    直接拒绝访问（2026-11-28 实测 HR=0x80070005），EC 之外的读写全废。
+#    只用 WMI 起是为了绕开调用方 job object（见下），不能拿它当常态入口。
+#
+# 回退到 WMI 的两个场景：还没注册开机任务（全新机器 / 绿色版首次跑）、
+#    任务指向的不是当前安装目录。回退时**明说**这次没有管理员权限，别让人以为读不到 MSR 是 bug。
 function Start-QControl([string]$dir, [string]$port = '8765') {
     $exe = Join-Path $dir 'QControl.exe'
-    # 参数与开机自启任务保持一致（任务里就是 --tray --port 8765）
-    $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-        CommandLine      = '"' + $exe + '" --tray --port ' + $port
-        CurrentDirectory = $dir
+
+    # ---- ① 开机任务（提权）----
+    $boot = Get-ScheduledTask -TaskName 'QControl' -ErrorAction SilentlyContinue
+    $bootExe = if ($boot) { @($boot.Actions)[0].Execute } else { $null }
+    if ($boot -and $bootExe -and (Test-Path $bootExe) `
+            -and ((Split-Path -Parent $bootExe).TrimEnd('\') -ieq $dir.TrimEnd('\'))) {
+        try {
+            Start-ScheduledTask -TaskName 'QControl' -ErrorAction Stop
+            Log ('已通过开机任务 QControl 拉起（提权）：' + $bootExe) 'DarkGray'
+        } catch {
+            Log ('开机任务启动失败，回退 WMI：' + $_.Exception.Message) 'Yellow'
+        }
+    } else {
+        Log '没找到指向本目录的开机任务（QControl），回退 WMI 启动 —— 这次实例**没有管理员权限**，功耗墙/欠压/MSR 写不了' 'Yellow'
     }
-    if ($r.ReturnValue -ne 0) { throw "启动失败（Win32_Process.Create 返回 $($r.ReturnValue)）" }
-    Log "已拉起 pid=$($r.ProcessId)" 'DarkGray'
 
     $ok = $false
     $deadline = (Get-Date).AddSeconds(40)
