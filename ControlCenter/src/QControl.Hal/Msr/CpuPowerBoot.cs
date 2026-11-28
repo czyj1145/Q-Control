@@ -102,13 +102,37 @@ public static class CpuPowerBoot
     /// <summary>上次由 Q-Control 写入的功耗墙（null = 从没设过）。</summary>
     public static (int Pl1, int Pl2)? Load()
     {
+        var n = ReadStore();
+        var a = n?["pl1_w"]?.GetValue<int>();
+        var b = n?["pl2_w"]?.GetValue<int>();
+        return a is { } x && b is { } y ? (x, y) : null;
+    }
+
+    /// <summary>上次由 Q-Control 写入的四路电压偏移（某一路没写过就是 null）。</summary>
+    public static (int? Core, int? Cache, int? Gt, int? Sa) LoadVoltages()
+    {
+        var n = ReadStore();
+        return (Num(n, "core_mv"), Num(n, "cache_mv"), Num(n, "gt_mv"), Num(n, "sa_mv"));
+    }
+
+    private static int? Num(JsonNode? n, string key)
+    {
+        try
+        {
+            return n?[key] is { } v ? v.GetValue<int>() : null;
+        }
+        catch
+        {
+            return null;        // 手改过 / 类型不对：当作没设过，不要因此让开机重放整个失败
+        }
+    }
+
+    private static JsonObject? ReadStore()
+    {
         try
         {
             if (!File.Exists(StorePath)) return null;
-            var n = JsonNode.Parse(File.ReadAllText(StorePath));
-            var a = n?["pl1_w"]?.GetValue<int>();
-            var b = n?["pl2_w"]?.GetValue<int>();
-            return a is { } x && b is { } y ? (x, y) : null;
+            return JsonNode.Parse(File.ReadAllText(StorePath)) as JsonObject;
         }
         catch
         {
@@ -116,19 +140,36 @@ public static class CpuPowerBoot
         }
     }
 
-    /// <summary>记住这次写入的值（同名文件只留一份，值小、写得少）。</summary>
+    /// <summary>
+    /// 记住这次写入的功耗墙。**与电压共用同一个文件**，所以按"读-改-写"合并，
+    /// 不能整个覆盖 —— 覆盖会把上次记的电压抹掉，开机就只剩 PL 被重放。
+    /// </summary>
     public static void Save(int pl1Watts, int pl2Watts)
+    {
+        var n = ReadStore() ?? new JsonObject();
+        n["pl1_w"] = pl1Watts;
+        n["pl2_w"] = pl2Watts;
+        WriteStore(n);
+    }
+
+    /// <summary>记住这次写入的电压偏移（只覆盖传了值的那几路）。</summary>
+    public static void SaveVoltages(int? core, int? cache, int? gt, int? sa)
+    {
+        var n = ReadStore() ?? new JsonObject();
+        if (core is { } c) n["core_mv"] = c;
+        if (cache is { } a) n["cache_mv"] = a;
+        if (gt is { } g) n["gt_mv"] = g;
+        if (sa is { } s) n["sa_mv"] = s;
+        WriteStore(n);
+    }
+
+    private static void WriteStore(JsonObject n)
     {
         try
         {
             var dir = Path.GetDirectoryName(StorePath)!;
             Directory.CreateDirectory(dir);
-            var n = new JsonObject
-            {
-                ["pl1_w"] = pl1Watts,
-                ["pl2_w"] = pl2Watts,
-                ["saved_at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-            };
+            n["saved_at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
             File.WriteAllText(StorePath, n.ToJsonString());
         }
         catch
@@ -138,17 +179,42 @@ public static class CpuPowerBoot
     }
 
     /// <summary>
-    /// 开机应用：拉驱动 → 写回上次的值。**失败静默**（没装 TS / 驱动被清 / MSR 被锁都属正常）。
-    /// 返回 (驱动可用, 是否真的写进去了)。
+    /// 重放：拉驱动 → 写回上次的功耗墙与电压偏移。**失败静默**
+    /// （没装 TS / 驱动被清 / MSR 被锁都属正常，界面自己会隐藏）。
+    ///
+    /// 调用点有两个：① 开机；② 采样线程发现墙钟出现长空档（睡眠/休眠唤醒）。
+    /// MSR 都是易失的，睡一觉 PL 和 FIVR 都会回到固件默认 —— 只补 PL 不补电压，
+    /// 用户就会看到"睡醒之后温度上去了但界面还显示 -125"。
     /// </summary>
     public static (bool DriverReady, bool Applied) ApplySaved()
     {
-        var saved = Load();
-        if (saved is not { } v) return (false, false);
+        var pl = Load();
+        var volt = LoadVoltages();
+        if (pl is null && volt is (null, null, null, null)) return (false, false);
 
         if (!EnsureDriver()) return (false, false);
 
-        var (ok, _, _) = ThrottleStopMsr.Write(v.Pl1, v.Pl2);
-        return (true, ok);
+        var applied = false;
+
+        if (pl is { } v)
+        {
+            var (ok, _, _) = ThrottleStopMsr.Write(v.Pl1, v.Pl2);
+            if (ok) applied = true;
+        }
+
+        foreach (var (plane, mv) in new[]
+                 {
+                     (FivrPlane.Core, volt.Core),
+                     (FivrPlane.Cache, volt.Cache),
+                     (FivrPlane.Gt, volt.Gt),
+                     (FivrPlane.Sa, volt.Sa),
+                 })
+        {
+            if (mv is not { } m) continue;
+            if (FivrOffset.Write(plane, m).Ok) applied = true;
+        }
+
+        return (true, applied);
     }
 }
+

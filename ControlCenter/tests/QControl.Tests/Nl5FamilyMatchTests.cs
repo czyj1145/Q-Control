@@ -193,6 +193,49 @@ public class Nl5FamilyMatchTests
     }
 
     [Fact]
+    public void 老广达落通用档案后不许按SKU冒充NL5()
+    {
+        // 2026-11-28 用户报障：有老广达用户反馈界面显示「广达 NL5」。
+        // 根因：generic 的 match 只有一条「本机存在 RW_GMWMI 类」，老广达（GM6PQ / GM7）同样满足；
+        // 0x0201 在那些机器上读回 0x33~0x35 时，未验证分支原先**无条件**认领 ⇒ 换成 nl5（0x34）
+        // 甚至猎刃16（0x33/0x35），而这两份都是 verified ⇒ 顺带把 EC 写入口打开。
+        var generic = DeviceOf("quanta-gmwmi-generic");
+        Assert.False(generic.Verified);
+        Assert.Equal("Quanta / RW_GMWMI 家族", generic.Mold);
+
+        foreach (var sku in new uint[] { 0x33, 0x34, 0x35 })
+            Assert.Null(DeviceResolver.BetterBySku(generic, sku));
+    }
+
+    [Fact]
+    public void 未验证的采集草案靠模具家族仍能升级()
+    {
+        // 收紧后要保证「同模具」这条路没被误伤：草案的 mold 是 "Quanta NL5"，
+        // 与内置档案归一后一致 ⇒ 照样能升到更专用的猎刃16（0x33）。
+        var raw = DeviceResolver.AllProfiles.First(p => p.Id == "quanta-nl5").Raw;
+        var draft = (JsonObject)raw.DeepClone();
+        draft["id"] = "draft-nl5-unverified";
+        draft["mold"] = "Quanta NL5";
+        draft["verified"] = false;
+        draft["priority"] = 50;
+
+        var best = DeviceResolver.BetterBySku(new Device(draft), 0x33);
+
+        Assert.NotNull(best);
+        Assert.Equal("thunderobot-leiren16", best!.Id);
+    }
+
+    [Fact]
+    public void 通用档案不再按SKU猜风扇路数()
+    {
+        // 同一件事的另一半：SKU 判三路也是 NL5 产线的实证，不能拿来做"未知机型"的默认。
+        // 三风扇的贴牌机改由 `ec.sys_probe` 实测（0x0207 a3 连续两次 300~8000 RPM）升级。
+        var generic = DeviceOf("quanta-gmwmi-generic");
+        Assert.Empty(generic.Ec.FansBySku);
+        Assert.Equal(2, generic.Ec.Fans);
+    }
+
+    [Fact]
     public void 一键采集草案的模具名与内置档案算同一家族()
     {
         // 草案的 `mold` 是 DeviceProfileDraft 拼的 "Quanta " + 项目号 = "Quanta NL5"；

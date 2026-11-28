@@ -82,6 +82,43 @@ public static class ThrottleStopMsr
     }
 
     /// <summary>
+    /// 读任意 MSR（**不做任何边界检查** —— 调用方自己钳）。设备打不开 / 被驱动拒 ⇒ null。
+    ///
+    /// 给 0x150（FIVR）那种"命令 + 回读"两步时序的 MSR 用：每步各开一次设备，
+    /// 代价是两次 CreateFile（微秒级），换来的是不需要持有跨线程的句柄。
+    /// ⚠️ 别拿它当万能口：驱动只黑名单了 `0xC0000081/82/83` 与 `0x174/175/176`，
+    ///    其余 MSR 一律放行，写错一个数字没有任何东西会拦你。
+    /// </summary>
+    public static ulong? ReadMsr(uint msr)
+    {
+        var h = Open();
+        if (h == new IntPtr(-1)) return null;
+        try
+        {
+            return ReadRaw(h, msr);
+        }
+        finally
+        {
+            CloseHandle(h);
+        }
+    }
+
+    /// <summary>写任意 MSR（同上，不做边界检查）。返回驱动是否接受这一次 IOCTL。</summary>
+    public static bool WriteMsr(uint msr, ulong value)
+    {
+        var h = Open();
+        if (h == new IntPtr(-1)) return false;
+        try
+        {
+            return WriteRaw(h, msr, value);
+        }
+        finally
+        {
+            CloseHandle(h);
+        }
+    }
+
+    /// <summary>
     /// ThrottleStop **主程序**在不在跑（驱动在跑不代表主程序在跑，两者要分开看）。
     ///
     /// 为什么必须区分（2026-11-26 实测）：主程序开着时它是"守护"模式 ——

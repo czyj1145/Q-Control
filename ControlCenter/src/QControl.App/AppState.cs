@@ -933,6 +933,10 @@ public sealed partial class AppState : IDisposable
         while (_running)
         {
             var started = Environment.TickCount64;
+
+            // 墙钟长空档 = 睡眠/休眠唤醒 ⇒ 把易失的 MSR 设定重放一遍（见 WatchWakeGap）
+            try { WatchWakeGap(); } catch { /* 重放判定不许影响采样 */ }
+
             var full = FullSnapshotDue();
             try
             {
@@ -1013,7 +1017,65 @@ public sealed partial class AppState : IDisposable
                 try { _wake.WaitOne(wait); }
                 catch (ThreadInterruptedException) { break; }
             }
+
+            // 记下这一拍真正结束的时刻，下一拍用它判断"墙钟有没有出现长空档"（见 WakeGapMs）。
+            // 放在 wait 之后：睡眠发生在 WaitOne 里面，睡着的那段时间就会体现在下一个 gap 上。
+            _lastLoopEnd = Environment.TickCount64;
         }
+    }
+
+    // ================================================================ 睡眠唤醒重放
+    //
+    // MSR 全是易失的：PL1/PL2（0x610）和 FIVR 四路电压（0x150）睡一觉就回到固件默认。
+    // 不补的话，用户合盖一夜再打开会看到"功耗墙回到 80W、欠压回到出厂值"，而界面上
+    // 还显示着他设的 -150 —— 那正是本项目最忌讳的"界面在骗人"。
+    //
+    // 判据故意用**墙钟空档**而不是 `SystemEvents.PowerModeChanged`：
+    //   · 那个事件挂在 WPF 的消息泵上，还要额外引 Microsoft.Win32.SystemEvents；
+    //   · 而且它只报"电源状态变了"，休眠唤醒、驱动卡死、系统挂起全都长得不一样。
+    // 采样线程本来就是每秒一拍，墙钟突然跳掉十几秒只可能是睡过去了 —— 零依赖、还更稳。
+
+    /// <summary>正常采样 1~2 秒一拍；空档超过这个值就当作睡眠/休眠唤醒。</summary>
+    private const int WakeGapMs = 12_000;
+
+    /// <summary>上一拍结束的时刻（`Environment.TickCount64`）。</summary>
+    private long _lastLoopEnd = Environment.TickCount64;
+
+    /// <summary>重放是否正在进行（睡眠中反复醒来时别叠着跑）。</summary>
+    private int _wakeReplayBusy;
+
+    /// <summary>
+    /// 发现墙钟长空档就重放一次（PL + 四路电压）。丢后台线程：重放要开设备、写 MSR，
+    /// 加起来几十毫秒，不该占采样那一拍。
+    /// </summary>
+    private void WatchWakeGap()
+    {
+        var gap = Environment.TickCount64 - _lastLoopEnd;
+        if (gap < WakeGapMs) return;
+
+        if (Interlocked.Exchange(ref _wakeReplayBusy, 1) == 1) return;
+
+        Console.WriteLine($"[power] 墙钟跳了 {gap / 1000} 秒（睡眠/休眠唤醒？）：重放功耗墙与电压偏移");
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var (driver, applied) = QControl.Hal.Msr.CpuPowerBoot.ApplySaved();
+                Console.WriteLine(driver
+                    ? applied
+                        ? "[power] 唤醒重放完成：功耗墙与电压已写回"
+                        : "[power] 唤醒重放：没有可重放的设定（或写入未生效）"
+                    : "[power] 唤醒重放跳过：ThrottleStop 驱动不可用");
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("[power] 唤醒重放异常：" + e.Message);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _wakeReplayBusy, 0);
+            }
+        });
     }
 
     /// <summary>

@@ -123,7 +123,8 @@ public static class DeviceResolver
     /// 三重收口：目标档案必须①自己认领这个 SKU（<see cref="ProfileBySku"/>）、②写明
     /// <c>sku_claim_fans</c> 且比当前路数多、③和当前档案同一模具且优先级更高。
     /// 没写这个键的档案一个字节都不动；别的模具、更低的优先级也一律不抢。
-    /// 未验证档案沿用旧的 SKU 兜底行为（直接认领，不要求 claim 键）。
+    /// 未验证档案（generic 兜底 / 采集草案）不要求 claim 键，但**必须同模具家族**才放行 ——
+    /// 见下方 2026-11-28 那条（老广达也有 RW_GMWMI，会被 SKU 认成 NL5）。
     /// </para>
     /// </summary>
     public static DeviceProfile? BetterBySku(Device current, uint sku)
@@ -132,8 +133,19 @@ public static class DeviceResolver
         if (best is null || best.Id == current.Id) return null;
         if (current.Ec.Sub("sku") < 0) return null;
 
-        // 旧行为：一台都没认出来时，按 SKU 认到任何声明它的档案（不要求 claim 键）。
-        if (!current.Verified) return best;
+        // 未验证档案（generic 兜底 / 采集草案）：SKU 只说明「几路风扇」，说不出「这是哪台机器」。
+        //
+        // ⚠️ 2026-11-28 收紧成「必须同模具家族」。`quanta-gmwmi-generic` 的匹配条件**只有一条**
+        //    「本机存在 RW_GMWMI 这个 WMI 类」—— 老广达（GM6PQ / GM7 那批）同样满足，而
+        //    `0x0201` 在那些机器上读回的 0x33~0x35 未必是 NL5 的三风扇判据。原先这里无条件
+        //    认领 ⇒ 一台老广达被显示成「广达 NL5」（SKU 0x34）甚至「雷神 猎刃16（带 Logo 灯）」
+        //    （0x33/0x35），还带着 `verified: true` 把 EC 写入口一起打开（用户 2026-11-28 报障）。
+        //    generic 的模具键归一成 "quanta"，与 "quanta nl5" 不等 ⇒ 不再升级；
+        //    一键采集草案写的 "Quanta NL5" 与正式档案一致 ⇒ 照旧升级。
+        if (!current.Verified)
+            return string.Equals(MoldKey(current.Mold), MoldKey(MoldOf(best)), StringComparison.Ordinal)
+                   ? best
+                   : null;
 
         // 已验证机型：只有目标档案显式认领「更多路风扇」才升级。
         var claim = ClaimFans(best.Raw["sku_claim_fans"]);
@@ -149,8 +161,7 @@ public static class DeviceResolver
             && new EcSpec(bestEc).FansBySku.TryGetValue(sku, out var skuFans)
             && skuFans < claim) return null;
 
-        var bestMold = best.Raw["mold"] is System.Text.Json.Nodes.JsonValue mv
-                       && mv.TryGetValue<string>(out var s) ? s : "";
+        var bestMold = MoldOf(best);
         // ⚠️ 比"模具家族键"，不是整串相等：档案里的 `mold` 是给人看的自由文本 ——
         //    内置 NL5 写 "Quanta NL5（NLXB / NLZD / NLZE / NLY）"，一键采集的草案写
         //    "Quanta NL5"，generic 写 "Quanta / RW_GMWMI 家族"。整串比的话，
@@ -161,6 +172,10 @@ public static class DeviceResolver
         if (best.Priority <= currentPriority) return null;
         return best;
     }
+
+    /// <summary>档案里那句**给人看的** `mold`；缺失或不是字符串时给空串（手改 json 可能写成数字/对象）。</summary>
+    private static string MoldOf(DeviceProfile p)
+        => p.Raw["mold"] is System.Text.Json.Nodes.JsonValue mv && mv.TryGetValue<string>(out var s) ? s : "";
 
     /// <summary>
     /// 模具家族键：把档案里那句**给人看的** `mold` 归一成可比的键。

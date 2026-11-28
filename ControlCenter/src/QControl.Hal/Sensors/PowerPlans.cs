@@ -233,32 +233,28 @@ public static partial class PowerPlans
     //    真正管用的是 PERFBOOSTMODE（禁 Turbo）与 PERFEPP（能效偏好），见 CpuTuning。
 
     /// <summary>
-    /// 汇总「CPU 功耗」整块状态：真 PL1/PL2（走 ThrottleStop 驱动）+ 降级手段（Turbo / 能效偏好）。
-    /// `pl_available=false` 意味着 ThrottleStop 驱动不在 ⇒ 界面只摆降级那一套，绝不假装 PL 能调。
+    /// 汇总「CPU 功耗」整块状态：真 PL1/PL2 + FIVR 四路电压偏移（都走 ThrottleStop 驱动）
+    /// + 降级手段（Turbo / 能效偏好）。
+    /// `pl_available=false` 意味着驱动不在 ⇒ 界面只摆降级那一套，绝不假装 PL 能调。
+    ///
+    /// ⚠️ 2026-11-28：**只留这一条通道**，Intel XTU 的桥接已整个删掉（用户定：不要多余依赖）。
+    ///    原来的双路是"XTU 优先、TS 退路"，两套各写各的（BIOS OC 表 vs MSR）⇒ 同一个旋钮两个主人，
+    ///    出现过"写 70/70、六秒后读回 80/80"。现在只有 MSR，易失，开机由 CpuPowerBoot 重放。
     /// </summary>
     public static JsonObject CpuLimitState()
     {
-        // 优先 Intel XTU（BIOS 解锁后可用，写的是 BIOS OC 表 ⇒ 重启不丢）；
-        // 退路才是 ThrottleStop 的 MSR 通道（易失，但不需要 BIOS 支持）。
         int? pl1 = null, pl2 = null;
         var locked = false;
         var available = false;
-        var source = "none";
 
-        if (QControl.Hal.Msr.XtuBridgeClient.Read() is { } x)
-        {
-            pl1 = x.Pl1; pl2 = x.Pl2; locked = x.Locked;
-            available = true; source = "xtu";
-        }
-        else if (QControl.Hal.Msr.ThrottleStopMsr.Read() is { } t)
+        if (QControl.Hal.Msr.ThrottleStopMsr.Read() is { } t)
         {
             pl1 = t.Pl1Watts; pl2 = t.Pl2Watts; locked = t.Locked;
-            available = true; source = "throttlestop";
+            available = true;
         }
 
-        // 电压与倍频只走 XTU（ThrottleStop 那条路只有 PL）
-        var volt = available && source == "xtu" ? QControl.Hal.Msr.XtuBridgeClient.ReadVoltage() : null;
-        var ratio = available && source == "xtu" ? QControl.Hal.Msr.XtuBridgeClient.ReadRatio() : null;
+        // 电压走 MSR 0x150（与 PL 同一台设备）。读不到就整块电压不显示。
+        var volt = QControl.Hal.Msr.FivrOffset.ReadAll();
 
         var tuning = CpuTuningState();
         return new JsonObject
@@ -268,14 +264,14 @@ public static partial class PowerPlans
             ["pl1_w"] = pl1,
             ["pl2_w"] = pl2,
             ["locked"] = locked,
-            ["source"] = source,
-            // 缓存电压偏移（mV，≤0）。⚠️ 不是核心电压 —— XTU 在 13 代 HX 上不暴露核心 offset。
-            ["cache_offset_mv"] = volt is { } vv ? vv.Cache : null,
-            ["sa_offset_mv"] = volt is { } vw ? vw.Sa : null,
-            // 大核倍频：8 档里的最大值。ratio_enabled=false ⇒ BIOS 没放开倍频，界面隐藏滑块。
-            ["ratio_max"] = ratio is { } rr ? rr.MaxRatio : null,
-            ["ratio_enabled"] = ratio is { } re && re.Enabled,
-            // ThrottleStop 主程序在跑时它会守护自己的设定值，界面据此禁用 PL 滑块
+            ["source"] = available ? "throttlestop" : "none",
+            // 四路电压偏移（mV，≤0）。本机出厂：core/cache -125、GT/SA -24（不是 0！）
+            ["volt_available"] = volt?.Complete ?? false,
+            ["core_offset_mv"] = volt?.Core,
+            ["cache_offset_mv"] = volt?.Cache,
+            ["gt_offset_mv"] = volt?.Gt,
+            ["sa_offset_mv"] = volt?.Sa,
+            // ThrottleStop 主程序在跑时它会守护自己的设定值，界面据此禁用滑块
             ["ts_running"] = QControl.Hal.Msr.ThrottleStopMsr.HostRunning(),
             ["boost"] = tuning["boost"]?.DeepClone(),
             ["epp"] = tuning["epp"]?.DeepClone(),
@@ -283,116 +279,110 @@ public static partial class PowerPlans
     }
 
     /// <summary>
-    /// 写 PL1 / PL2（瓦特）。范围钳制在 <see cref="QControl.Core.Power.CpuPowerLimit"/>，
-    /// 真写由 <see cref="QControl.Hal.Msr.ThrottleStopMsr.Write"/> 完成（含写后读回校验）。
+    /// 写 PL1 / PL2（瓦特）与四路电压偏移（mV）。
+    ///
+    /// 顺序：**电压先在，PL 在后** —— 两者是独立旋钮，但电压写失败更值得让用户看到
+    /// （那是"欠压被固件拦了"这种结构性问题），不该被 PL 的成功掩盖。
+    /// 范围钳制在 <see cref="QControl.Core.Power.CpuPowerLimit"/> / <see cref="QControl.Core.Power.CpuVoltageLimit"/>，
+    /// 真写与读回校验都在 Hal 里（<see cref="QControl.Hal.Msr.ThrottleStopMsr.Write"/> /
+    /// <see cref="QControl.Hal.Msr.FivrOffset.Write"/>）。
     /// </summary>
-    public static JsonObject SetCpuLimit(int? pl1Watts, int? pl2Watts, int? cacheOffsetMv = null, int? ratio = null)
+    public static JsonObject SetCpuLimit(
+        int? pl1Watts, int? pl2Watts,
+        int? coreMv = null, int? cacheMv = null, int? gtMv = null, int? saMv = null)
     {
-        // ---- 首选 Intel XTU：写 BIOS OC 表，立即生效且重启不丢 ----
-        if (QControl.Hal.Msr.XtuBridgeClient.Read() is { } x)
+        var cur = QControl.Hal.Msr.ThrottleStopMsr.Read();
+        var voltNow = QControl.Hal.Msr.FivrOffset.ReadAll();
+        if (cur is null && voltNow is null)
+            return new JsonObject { ["ok"] = false, ["error"] = "没有可用的 MSR 通道（ThrottleStop 驱动不在）" };
+
+        // ---- 1. 电压偏移 ----
+        var wroteAnyVolt = false;
+        foreach (var (plane, want) in new[]
+                 {
+                     (QControl.Hal.Msr.FivrPlane.Core, coreMv),
+                     (QControl.Hal.Msr.FivrPlane.Cache, cacheMv),
+                     (QControl.Hal.Msr.FivrPlane.Gt, gtMv),
+                     (QControl.Hal.Msr.FivrPlane.Sa, saMv),
+                 })
         {
-            // ⚠️ 不要因为 Overclocking Lock=1 就拒绝写：2026-11-27 实测 lock=1 时
-            //    Tune() 依然返回成功、PL 也真的变了。这个位拦的是倍频/电压那些更敏感的项，
-            //    PL 走的是另一条通道。真写不进去 Tune 会返回 false，由下面的错误处理兜住。
+            if (want is not { } mv) continue;
 
-            // 电压要先写：它和 PL 是两套旋钮，失败的报错也更值得让用户看到
-            int? wroteMv = null;
-            if (cacheOffsetMv is { } mv)
+            var v = QControl.Core.Power.CpuVoltageLimit.Clamp(mv);
+            var (okV, got, errV) = QControl.Hal.Msr.FivrOffset.Write(plane, v);
+            if (!okV)
             {
-                var (okV, cv, ev, errV) = QControl.Hal.Msr.XtuBridgeClient.WriteVoltage(mv);
-                if (!okV)
+                return new JsonObject
                 {
-                    return new JsonObject
-                    {
-                        ["ok"] = false,
-                        ["pl_available"] = true,
-                        ["source"] = "xtu",
-                        ["cache_offset_mv"] = cv,
-                        ["error"] = errV ?? "设置电压失败",
-                    };
-                }
-                wroteMv = cv;
+                    ["ok"] = false,
+                    ["pl_available"] = cur is not null,
+                    ["source"] = "throttlestop",
+                    ["volt_available"] = voltNow?.Complete ?? false,
+                    ["error"] = errV ?? "设置电压失败",
+                };
             }
-
-            // 倍频（重启生效）。放在 PL 之前写：失败时不该把 PL 也一起动了
-            if (ratio is { } rt)
-            {
-                var (okR, maxR, enR, errR) = QControl.Hal.Msr.XtuBridgeClient.WriteRatio(rt);
-                if (!okR)
-                {
-                    return new JsonObject
-                    {
-                        ["ok"] = false,
-                        ["pl_available"] = true,
-                        ["source"] = "xtu",
-                        ["ratio_max"] = maxR,
-                        // 写不进去就是不可用：别把 XTU 在 Tune 之后临时翻起来的 Enabled 报给界面，
-                        // 否则滑块会冒出来、用户再拖一次还是失败
-                        ["ratio_enabled"] = false,
-                        ["error"] = errR ?? "设置倍频失败",
-                    };
-                }
-            }
-
-            var w1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(pl1Watts ?? x.Pl1);
-            var w2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(pl2Watts ?? x.Pl2);
-
-            var (okX, a, b, lockedX, errX) = QControl.Hal.Msr.XtuBridgeClient.Write(w1, w2);
-            var resX = new JsonObject
-            {
-                ["ok"] = okX,
-                ["pl_available"] = true,
-                ["pl1_w"] = a,
-                ["pl2_w"] = b,
-                ["locked"] = lockedX,
-                ["source"] = "xtu",
-            };
-            if (errX is not null) resX["error"] = errX;
-            // 回包必须带电压：界面靠它渲染，不带就永远停在上一次的旧值
-            if (QControl.Hal.Msr.XtuBridgeClient.ReadVoltage() is { } vNow)
-            {
-                resX["cache_offset_mv"] = vNow.Cache;
-                resX["sa_offset_mv"] = vNow.Sa;
-            }
-            else if (wroteMv is { } wm)
-            {
-                resX["cache_offset_mv"] = wm;
-            }
-
-            if (QControl.Hal.Msr.XtuBridgeClient.ReadRatio() is { } rNow)
-            {
-                resX["ratio_max"] = rNow.MaxRatio;
-                resX["ratio_enabled"] = rNow.Enabled;
-            }
-            return resX;
+            _ = got;
+            wroteAnyVolt = true;
         }
 
-        // ---- 退路：ThrottleStop 的 MSR 通道（易失） ----
-        var cur = QControl.Hal.Msr.ThrottleStopMsr.Read();
-        if (cur is not { } now) return new JsonObject { ["ok"] = false, ["error"] = "没有可用的功耗墙通道（XTU 与 ThrottleStop 都不在）" };
-        if (now.Locked) return new JsonObject { ["ok"] = false, ["error"] = "MSR 0x610 被固件锁定" };
+        // 写成功才记下来（MSR 易失，不记就等于每次重启/唤醒都回到固件默认）
+        if (wroteAnyVolt) QControl.Hal.Msr.CpuPowerBoot.SaveVoltages(coreMv, cacheMv, gtMv, saMv);
 
-        var pl1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(pl1Watts ?? now.Pl1Watts);
-        var pl2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(pl2Watts ?? now.Pl2Watts);
-
-        var (ok, after, error) = QControl.Hal.Msr.ThrottleStopMsr.Write(pl1, pl2);
-
-        // 写成功才记下来：下次开机 Q-Control 会自己把驱动拉起来并重放这两个值
-        // （MSR 是易失的，不记就等于每次重启都回到固件默认）。
-        if (ok) QControl.Hal.Msr.CpuPowerBoot.Save(pl1, pl2);
-
-        var res = new JsonObject
+        // ---- 2. PL1 / PL2 ----
+        JsonObject result;
+        if (cur is not { } now)
         {
-            ["ok"] = ok,
-            ["pl_available"] = true,
-            ["pl1_w"] = after is { } p ? p.Pl1Watts : pl1,
-            ["pl2_w"] = after is { } q ? q.Pl2Watts : pl2,
-            ["locked"] = after is { } c && c.Locked,
-            ["source"] = "throttlestop",
-        };
-        if (error is not null) res["error"] = error;
-        return res;
+            result = new JsonObject
+            {
+                ["ok"] = wroteAnyVolt,
+                ["pl_available"] = false,
+                ["source"] = "throttlestop",
+            };
+            if (!wroteAnyVolt) result["error"] = "读不到 MSR 0x610";
+        }
+        else if (now.Locked)
+        {
+            result = new JsonObject
+            {
+                ["ok"] = false,
+                ["pl_available"] = true,
+                ["pl1_w"] = now.Pl1Watts,
+                ["pl2_w"] = now.Pl2Watts,
+                ["locked"] = true,
+                ["source"] = "throttlestop",
+                ["error"] = "MSR 0x610 被固件锁定",
+            };
+        }
+        else
+        {
+            var pl1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(pl1Watts ?? now.Pl1Watts);
+            var pl2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(pl2Watts ?? now.Pl2Watts);
+
+            var (ok, after, error) = QControl.Hal.Msr.ThrottleStopMsr.Write(pl1, pl2);
+            if (ok) QControl.Hal.Msr.CpuPowerBoot.Save(pl1, pl2);
+
+            result = new JsonObject
+            {
+                ["ok"] = ok,
+                ["pl_available"] = true,
+                ["pl1_w"] = after is { } p ? p.Pl1Watts : pl1,
+                ["pl2_w"] = after is { } q ? q.Pl2Watts : pl2,
+                ["locked"] = after is { } c && c.Locked,
+                ["source"] = "throttlestop",
+            };
+            if (error is not null) result["error"] = error;
+        }
+
+        // ---- 3. 回包必须带电压现值：界面靠它渲染，不带就永远停在上一次的旧值 ----
+        var voltAfter = QControl.Hal.Msr.FivrOffset.ReadAll();
+        result["volt_available"] = voltAfter?.Complete ?? false;
+        result["core_offset_mv"] = voltAfter?.Core;
+        result["cache_offset_mv"] = voltAfter?.Cache;
+        result["gt_offset_mv"] = voltAfter?.Gt;
+        result["sa_offset_mv"] = voltAfter?.Sa;
+        return result;
     }
+
 
     /// <summary>读活动计划的 `PERFBOOSTMODE`（0 = 禁用 Turbo）与 `PERFEPP`（0~100）。</summary>
     public static JsonObject CpuTuningState()

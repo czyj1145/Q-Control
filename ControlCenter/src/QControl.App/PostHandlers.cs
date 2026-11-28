@@ -125,12 +125,15 @@ internal static class PostHandlers
     /// <summary>
     /// CPU 功耗。`body` 里可以带任意组合：
     ///   · `pl1_w` / `pl2_w` → 真功耗墙（MSR 0x610，经 ThrottleStop 驱动写入）
+    ///   · `core_mv` / `cache_mv` / `gt_mv` / `sa_mv` → FIVR 四路电压偏移（MSR 0x150，同一台设备）
     ///   · `boost` / `epp`   → 降级手段（电源计划：Turbo 开关 / 能效偏好）
     ///
-    /// ⚠️ **PL 不是我们自己写的 MSR**：用户态没有任何合法通道（`NtSystemDebugControl`
-    ///    恒返回 STATUS_DEBUGGER_INACTIVE，Intel XTU 在广达 BIOS 上 0 控件，EC 里没有 PL 字段）。
-    ///    这里借的是 ThrottleStop 的签名驱动 `\\.\ThrottleStop`，所以**它必须装着并在跑**；
-    ///    设备打不开就回 `pl_available:false`，界面据此收起 PL 滑块。
+    /// ⚠️ **这些都不是我们自己造的 ring0 通道**：用户态没有任何合法办法直接写 MSR
+    ///    （`NtSystemDebugControl` 恒返回 STATUS_DEBUGGER_INACTIVE，EC 里没有 PL 字段）。
+    ///    借的是 ThrottleStop 的签名驱动 `\\.\ThrottleStop`，所以**它必须装着**；
+    ///    设备打不开就回 `pl_available:false` / `volt_available:false`，界面据此整块收起。
+    /// ⚠️ 2026-11-28 起**只有这一条通道**：Intel XTU 的桥接已删（双通道 == 双主人，
+    ///    出现过"写 70/70、六秒后读回 80/80"）。代价是 MSR 易失，靠开机/唤醒重放。
     /// </summary>
     private static ApiResponse CpuTuningSet(ApiRequest req)
     {
@@ -140,18 +143,21 @@ internal static class PostHandlers
         int? epp = Num(body["epp"]) is { } e ? (int)Math.Round(e) : null;
         int? pl1 = Num(body["pl1_w"]) is { } p1 ? (int)Math.Round(p1) : null;
         int? pl2 = Num(body["pl2_w"]) is { } p2 ? (int)Math.Round(p2) : null;
-        // 缓存电压偏移（mV，≤0）。⚠️ 不是核心电压：XTU 在 13 代 HX 上只暴露 Cache / E-Core / SA 三路。
+        // 四路电压偏移（mV，≤0）。本机出厂 core/cache -125、GT/SA -24 —— 起点不是 0。
+        int? coreMv = Num(body["core_mv"]) is { } com ? (int)Math.Round(com) : null;
         int? cacheMv = Num(body["cache_mv"]) is { } cm ? (int)Math.Round(cm) : null;
-        // 大核倍频上限（8 档统一）。⚠️ 重启生效，且 BIOS 未放开时写不进去。
-        int? ratio = Num(body["ratio"]) is { } rt ? (int)Math.Round(rt) : null;
+        int? gtMv = Num(body["gt_mv"]) is { } gm ? (int)Math.Round(gm) : null;
+        int? saMv = Num(body["sa_mv"]) is { } sm ? (int)Math.Round(sm) : null;
 
-        if (boost is null && epp is null && pl1 is null && pl2 is null && cacheMv is null && ratio is null)
-            return BadRequest("需要 pl1_w / pl2_w / cache_mv / ratio / boost / epp 之一");
+        if (boost is null && epp is null && pl1 is null && pl2 is null
+            && coreMv is null && cacheMv is null && gtMv is null && saMv is null)
+            return BadRequest("需要 pl1_w / pl2_w / core_mv / cache_mv / gt_mv / sa_mv / boost / epp 之一");
 
         JsonObject res;
-        if (pl1 is not null || pl2 is not null || cacheMv is not null || ratio is not null)
+        if (pl1 is not null || pl2 is not null
+            || coreMv is not null || cacheMv is not null || gtMv is not null || saMv is not null)
         {
-            res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(pl1, pl2, cacheMv, ratio);
+            res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(pl1, pl2, coreMv, cacheMv, gtMv, saMv);
             // 同一批里还带降级项就一起落（两边互不干扰）
             if (res["ok"]?.GetValue<bool>() != true) return Ok(res);
         }

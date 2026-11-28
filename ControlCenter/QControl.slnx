@@ -6,7 +6,6 @@
     <Project Path="src/QControl.EcProbe/QControl.EcProbe.csproj" />
     <Project Path="src/QControl.Hal/QControl.Hal.csproj" />
     <Project Path="src/QControl.Setup/QControl.Setup.csproj" />
-    <Project Path="src/QControl.XtuBridge/QControl.XtuBridge.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/QControl.Tests/QControl.Tests.csproj" />

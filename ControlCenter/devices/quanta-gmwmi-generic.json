@@ -19,7 +19,6 @@
     "min_gap": 0.2,
     "kb_trunk_addr": 6,
     "fans": 2,
-    "fans_by_sku": { "0x33": 3, "0x34": 2, "0x35": 3 },
     "sys_probe": true,
     "layout_verified": true,
     "layout": {
@@ -66,7 +65,9 @@
     "2026-11-22 起：**温度/转速偏移、背光分区、灯带地址直接借用 NL5 的表**（同一广达固件家族；用户定：先给能力让用户试，不对再反馈）。",
     "读数走 EC 原生；只有读不到或明显越界（温度 ≤0 或 >115 ℃、转速 >8000 或 <0）才按缺失处理，改由 HWiNFO 兜底 —— 判据在 AppState.Readings。",
     "键盘分区同样借 NL5 的 3 区 + `kb_trunk_addr: 6`：不是本机实测得到的，灯效分区不对请把采集包发回来。",
-    "风扇路数：`0x0201` 读回 SKU，0x33/0x35 判三风扇（fans_by_sku），0x34（SKU 52）判两风扇 —— 外部样本实测 a3=0、无第三风扇；其余按 2 路。",
+    "风扇路数只按 `ec.fans: 2` 画，**不再按 `0x0201` 的 SKU 判**（2026-11-28 删掉 `fans_by_sku`）：那张 0x33/0x34/0x35 的表是 NL5 产线的实证，而本档案的匹配条件只有「存在 RW_GMWMI」——老广达（GM6PQ / GM7 那批）同样满足，照用就会多画一路恒 0 的 SYS。",
+    "三风扇机（贴牌同模具）靠运行时实测 `ec.sys_probe` 升级：`0x0207` 的 a3 连续两次落在 300~8000 RPM 才变三路；判定来源看 `/api/device` 的 `ec.fans_source`（profile / sys_probe）。",
+    "2026-11-28：本档案（`verified: false`）**不会被 EC SKU「升级」**到 `quanta-nl5` / 雷神猎刃16 —— 跨模具家族不放行。所以老广达不会被显示成 NL5，也不会顺带把 EC 写入口打开；同模具的采集草案（`mold` 写 `Quanta NL5`）照旧能升。",
     "三风扇机型的 SYS 读数在 `0x0207` 的 a2(温度 1B)/a3(转速 2B) 里 —— 这条已由 FanControlPortable v3 反编译确认，",
     "所以本档案直接声明 sys_layout + cmd.sys_info；SYS 读取**不依赖主 layout 是否标定**（见 EcHal.ReadStatus）。",
     "要升级成可用机型：跑「关于 › 机型适配 › 一键采集」，把采到的偏移换成真实值、`verified` 置 true —— 借来的表只是起点。",

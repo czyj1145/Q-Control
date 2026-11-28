@@ -232,10 +232,13 @@ internal sealed class LocalApi
         return map;
     }
 
-    /// <summary>CPU 功耗整块状态（界面只认这个）。PL 不可用时 Pl1/Pl2 为 null。</summary>
+    /// <summary>
+    /// CPU 功耗整块状态（界面只认这个）。PL 不可用时 Pl1/Pl2 为 null；
+    /// 电压不可用（驱动不在 / 0x150 读不出来）时四个 mV 全为 null。
+    /// </summary>
     public sealed record CpuPowerInfo(
-        bool PlAvailable, int? Pl1, int? Pl2, bool Locked, bool TsRunning, int? CacheMv,
-        int? RatioMax, bool RatioEnabled);
+        bool PlAvailable, int? Pl1, int? Pl2, bool Locked, bool TsRunning,
+        bool VoltAvailable, int? CoreMv, int? CacheMv, int? GtMv, int? SaMv);
 
     /// <summary>
     /// CPU 功耗整块状态：真 PL1/PL2（走 ThrottleStop 驱动）+ 降级的两项（Turbo / 能效偏好）。
@@ -252,13 +255,12 @@ internal sealed class LocalApi
                 Bool("pl_available") == true, Int("pl1_w"), Int("pl2_w"),
                 Bool("locked") == true,
                 Bool("ts_running") == true,
-                Int("cache_offset_mv"),
-                Int("ratio_max"),
-                Bool("ratio_enabled") == true);
+                Bool("volt_available") == true,
+                Int("core_offset_mv"), Int("cache_offset_mv"), Int("gt_offset_mv"), Int("sa_offset_mv"));
         }
         catch
         {
-            return new CpuPowerInfo(false, null, null, false, false, null, null, false);
+            return new CpuPowerInfo(false, null, null, false, false, false, null, null, null, null);
         }
     }
 

@@ -118,19 +118,24 @@ public partial class PerfView : UserControl
     private bool _plDragging;
     private DispatcherTimer? _plTimer;
 
-    // ---- 缓存电压偏移（XTU 旋钮 79 / 10003，mV，≤0）----
-    private int? _cacheMv;
-    private bool _cacheSyncing;
-    private bool _cacheBusy;
-    private bool _cacheDragging;
-    private DispatcherTimer? _cacheTimer;
+    // ---- 四路电压偏移（MSR 0x150 的 FIVR 四个平面，mV，≤0）----
+    // 一个平面一套状态：滑块文字、拖动中、提交中、防抖定时器。四路共用同一套 handler
+    // （见 Volt_ValueChanged），免得写四遍一模一样的代码。
+    private sealed class VoltRow
+    {
+        public required string Plane;          // "core" / "cache" / "gt" / "sa"
+        public required Slider Slider;
+        public required TextBlock Value;
+        public int? Last;                      // 上一次读回来的真值（提交前比对用）
+        public bool Syncing;
+        public bool Busy;
+        public bool Dragging;
+        public DispatcherTimer? Timer;
 
-    // ---- 大核倍频上限（XTU 旋钮 29/30/31/32/42/43/96/97，重启生效）----
-    private int? _ratio;
-    private bool _ratioSyncing;
-    private bool _ratioBusy;
-    private bool _ratioDragging;
-    private DispatcherTimer? _ratioTimer;
+        public bool Free => !Syncing && !Busy && !Dragging && !Slider.IsMouseCaptureWithin;
+    }
+
+    private readonly Dictionary<string, VoltRow> _volt = new(StringComparer.Ordinal);
 
     /// <summary>
     /// 上次看到的盖子状态（null = 这台机器不报这个事件 ⇒ 永远不置灰）。
@@ -172,31 +177,36 @@ public partial class PerfView : UserControl
                 _ = OnBrightCommit();
             }));
 
-        // 缓存电压：同一套节奏
-        CacheMvSlider.ValueChanged += CacheMv_ValueChanged;
-        CacheMvSlider.IsMoveToPointEnabled = true;
-        CacheMvSlider.AddHandler(Thumb.DragStartedEvent,
-            new DragStartedEventHandler((_, _) => _cacheDragging = true));
-        CacheMvSlider.AddHandler(Thumb.DragCompletedEvent,
-            new DragCompletedEventHandler((_, _) =>
+        // 四路电压偏移：同一套节奏（拖动中只改数字、松手提交；键盘/点轨道走 200ms 防抖）
+        foreach (var (plane, slider, value) in new (string, Slider, TextBlock)[]
+                 {
+                     ("core", CoreMvSlider, CoreMvValue),
+                     ("cache", CacheMvSlider, CacheMvValue),
+                     ("gt", GtMvSlider, GtMvValue),
+                     ("sa", SaMvSlider, SaMvValue),
+                 })
+        {
+            var row = new VoltRow { Plane = plane, Slider = slider, Value = value };
+            row.Timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            row.Timer.Tick += (_, _) =>
             {
-                _cacheDragging = false;
-                _cacheTimer?.Stop();
-                _ = OnCacheCommit();
-            }));
+                row.Timer!.Stop();
+                _ = OnVoltCommit(row);
+            };
+            _volt[plane] = row;
 
-        // 大核倍频：同一套节奏（改了要重启才生效）
-        RatioSlider.ValueChanged += Ratio_ValueChanged;
-        RatioSlider.IsMoveToPointEnabled = true;
-        RatioSlider.AddHandler(Thumb.DragStartedEvent,
-            new DragStartedEventHandler((_, _) => _ratioDragging = true));
-        RatioSlider.AddHandler(Thumb.DragCompletedEvent,
-            new DragCompletedEventHandler((_, _) =>
-            {
-                _ratioDragging = false;
-                _ratioTimer?.Stop();
-                _ = OnRatioCommit();
-            }));
+            slider.ValueChanged += (_, e) => Volt_ValueChanged(row, e);
+            slider.IsMoveToPointEnabled = true;
+            slider.AddHandler(Thumb.DragStartedEvent,
+                new DragStartedEventHandler((_, _) => row.Dragging = true));
+            slider.AddHandler(Thumb.DragCompletedEvent,
+                new DragCompletedEventHandler((_, _) =>
+                {
+                    row.Dragging = false;
+                    row.Timer?.Stop();
+                    _ = OnVoltCommit(row);
+                }));
+        }
 
         // 真功耗墙：同一套节奏（拖动只改数字、松手提交、键盘/点轨道走防抖）
         Pl1Slider.ValueChanged += Pl_ValueChanged;
@@ -805,168 +815,126 @@ public partial class PerfView : UserControl
         _pl2 = p.Pl2;
 
         var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
+        // 四路电压：四路全读到才摆 —— 缺一路就不知道自己写的是哪一路的值
+        var hasVolt = p.VoltAvailable && p.CoreMv is not null && p.CacheMv is not null
+                      && p.GtMv is not null && p.SaMv is not null;
 
-        CpuTuningBlock.Visibility = hasPl ? Visibility.Visible : Visibility.Collapsed;
-        if (!hasPl) return;
+        CpuTuningBlock.Visibility = hasPl || hasVolt ? Visibility.Visible : Visibility.Collapsed;
+        if (!hasPl && !hasVolt) return;
 
-        PlBlock.Visibility = Visibility.Visible;
+        PlBlock.Visibility = hasPl ? Visibility.Visible : Visibility.Collapsed;
+        VoltBlock.Visibility = hasVolt ? Visibility.Visible : Visibility.Collapsed;
 
-        // ThrottleStop 主程序在跑时它会持续守护 MSR，这里再怎么拖都会被它改回去 ⇒
+        // ThrottleStop 主程序在跑时它会持续守护 MSR（PL 和四路电压都守），这里再怎么拖都会被它改回去 ⇒
         // 不摆禁用滑块（那是个"拖了没反应"的死控件），只留一行说明当前值和原因。
         if (p.TsRunning)
         {
-            PlHint.Text = $"ThrottleStop 正在运行，PL 由它管理（当前 {p.Pl1} W / {p.Pl2} W）—— 关掉它之后才能在这里调";
+            // 只留一行说明：既说清"为什么不给调"，也把当下的真值读出来
+            // （读 MSR 不冲突，写才会被它守护回去 —— 所以读数照给，滑块不给）。
+            var pl = hasPl ? $"PL {p.Pl1}/{p.Pl2} W" : null;
+            var mv = hasVolt
+                ? $"欠压（核/缓/显/SA）{p.CoreMv}/{p.CacheMv}/{p.GtMv}/{p.SaMv} mV"
+                : null;
+            var now = string.Join("，", new[] { pl, mv }.Where(s => s is not null));
+
+            PlHint.Text = now.Length > 0
+                ? $"ThrottleStop 正在运行：{now} —— 关掉它之后才能在这里调"
+                : "ThrottleStop 正在运行，功耗墙与电压由它管理 —— 关掉它之后才能在这里调";
             PlHint.Visibility = Visibility.Visible;
             PlSliders.Visibility = Visibility.Collapsed;
+            VoltBlock.Visibility = Visibility.Collapsed;
             return;
         }
 
         PlHint.Visibility = Visibility.Collapsed;
         PlSliders.Visibility = Visibility.Visible;
+
+        if (hasVolt)
+        {
+            RenderVolt("core", p.CoreMv!.Value);
+            RenderVolt("cache", p.CacheMv!.Value);
+            RenderVolt("gt", p.GtMv!.Value);
+            RenderVolt("sa", p.SaMv!.Value);
+        }
+
+        if (!hasPl) return;
+
         if (!_plDragging && !_plBusy && !Pl1Slider.IsMouseCaptureWithin)
             RenderPlValue(true, p.Pl1!.Value);
         if (!_plDragging && !_plBusy && !Pl2Slider.IsMouseCaptureWithin)
             RenderPlValue(false, p.Pl2!.Value);
-
-        // 电压只有 XTU 通道有（ThrottleStop 那条路不提供）
-        if (p.CacheMv is { } mv && !_cacheDragging && !_cacheBusy && !CacheMvSlider.IsMouseCaptureWithin)
-            RenderCacheMv(mv);
-
-        // 倍频：BIOS 没放开（Enabled=false）时整块不显示 —— 写了也不会生效，不如不摆
-        var canRatio = p.RatioEnabled && p.RatioMax is not null;
-        RatioBlock.Visibility = canRatio ? Visibility.Visible : Visibility.Collapsed;
-        if (canRatio && !_ratioDragging && !_ratioBusy && !RatioSlider.IsMouseCaptureWithin)
-            RenderRatio(p.RatioMax!.Value);
     }
 
-    // ---------------------------------------------------------------- 真 PL
+    // ---------------------------------------------------------------- 电压偏移（FIVR 四路）
 
-    private void RenderRatio(int ratio)
+    /// <summary>
+    /// 按真值渲染一路。用户正握着滑块 / 正在提交时不回写 —— 与亮度、PL 同一条规矩
+    /// （那会儿滑块下面已经有用户的意图，被真值盖回去就成了"跟人抢手柄"）。
+    /// </summary>
+    private void RenderVolt(string plane, int mv)
     {
-        _ratioSyncing = true;
-        RatioSlider.Value = ratio;
-        _ratioSyncing = false;
-        RatioValue.Text = ratio.ToString(System.Globalization.CultureInfo.InvariantCulture) + "x";
+        if (!_volt.TryGetValue(plane, out var row)) return;
+        row.Last = mv;
+        if (!row.Free) return;
+
+        row.Syncing = true;
+        row.Slider.Value = mv;
+        row.Syncing = false;
+        row.Value.Text = CpuVoltageLimit.Label(mv);
     }
 
-    private void Ratio_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void Volt_ValueChanged(VoltRow row, RoutedPropertyChangedEventArgs<double> e)
     {
         var v = (int)Math.Round(e.NewValue);
-        RatioValue.Text = v.ToString(System.Globalization.CultureInfo.InvariantCulture) + "x";
+        row.Value.Text = CpuVoltageLimit.Label(v);
 
-        if (_ratioSyncing) return;
-        if (_ratioDragging) return;
+        if (row.Syncing) return;
+        if (row.Dragging) return;
 
-        _ratioTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        _ratioTimer.Tick -= Ratio_TimerTick;
-        _ratioTimer.Tick += Ratio_TimerTick;
-        _ratioTimer.Stop();
-        _ratioTimer.Start();
-    }
-
-    private void Ratio_TimerTick(object? sender, EventArgs e)
-    {
-        _ratioTimer?.Stop();
-        _ = OnRatioCommit();
+        row.Timer?.Stop();
+        row.Timer?.Start();
     }
 
     /// <summary>
-    /// 提交倍频。**重启才生效**（XTU 的 ActiveValue 要等下次开机才变），
-    /// 所以成功提示里必须写清楚 —— 否则用户会以为没生效而反复拖。
+    /// 提交一路电压。**只发这一路**：四路是四个独立旋钮，一起发会让"某一路被固件拦"
+    /// 莫名其妙地把另外三路也牵连进去（且失败时不知道该怪谁）。
     /// </summary>
-    private async Task OnRatioCommit()
+    private async Task OnVoltCommit(VoltRow row)
     {
-        if (_ratioBusy)
+        if (row.Busy)
         {
-            _ratioTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-            _ratioTimer.Stop();
-            _ratioTimer.Tick -= Ratio_TimerTick;
-            _ratioTimer.Tick += Ratio_TimerTick;
-            _ratioTimer.Start();
+            // 上一笔还没回：重新排队，别丢用户最后一次拖动
+            row.Timer?.Stop();
+            row.Timer?.Start();
             return;
         }
 
-        var want = (int)Math.Round(RatioSlider.Value);
-        if (want == _ratio) return;
+        var want = (int)Math.Round(row.Slider.Value);
+        if (want == row.Last) return;         // 拖回原值 = 不用发
 
-        _ratioBusy = true;
+        row.Busy = true;
         try
         {
             var result = await Task.Run(() => _api.Post("/api/power/cpu-limit",
-                new JsonObject { ["ratio"] = want }));
+                new JsonObject { [row.Plane + "_mv"] = want }));
 
             ApplyPowerResult(result.Raw);
-            Toast(result.Ok ? $"倍频已设为 {want}x，重启后生效" : result.Why("设置倍频失败"), result.Ok);
+            if (!result.Ok)
+            {
+                Toast(result.Why(CpuVoltageLimit.PlaneLabel(row.Plane) + " 设置失败"), false);
+                return;
+            }
+
+            // 到了"看体质"的区间就提醒一句（不拦、不弹窗，只放在既有的 toast 里）
+            if (CpuVoltageLimit.IsAggressive(want))
+                Toast(CpuVoltageLimit.PlaneLabel(row.Plane) + " 已到 " + want
+                      + " mV：再深就要看芯片体质，出现掉盘/蓝屏就往回调", false);
         }
         finally
         {
-            _ratioBusy = false;
+            row.Busy = false;
         }
     }
-
-    private void RenderCacheMv(int mv)
-    {
-        _cacheSyncing = true;
-        CacheMvSlider.Value = mv;
-        _cacheSyncing = false;
-        CacheMvValue.Text = mv.ToString(System.Globalization.CultureInfo.InvariantCulture) + " mV";
-    }
-
-    private void CacheMv_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        var v = (int)Math.Round(e.NewValue);
-        CacheMvValue.Text = v.ToString(System.Globalization.CultureInfo.InvariantCulture) + " mV";
-
-        if (_cacheSyncing) return;
-        if (_cacheDragging) return;
-
-        _cacheTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-        _cacheTimer.Tick -= CacheMv_TimerTick;
-        _cacheTimer.Tick += CacheMv_TimerTick;
-        _cacheTimer.Stop();
-        _cacheTimer.Start();
-    }
-
-    private void CacheMv_TimerTick(object? sender, EventArgs e)
-    {
-        _cacheTimer?.Stop();
-        _ = OnCacheCommit();
-    }
-
-    /// <summary>
-    /// 提交缓存电压偏移。**只发 cache_mv**，不动 PL —— 两者是独立的旋钮，
-    /// 一起发会让"改电压失败"莫名其妙地把 PL 也牵连进去。
-    /// </summary>
-    private async Task OnCacheCommit()
-    {
-        if (_cacheBusy)
-        {
-            _cacheTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-            _cacheTimer.Stop();
-            _cacheTimer.Tick -= CacheMv_TimerTick;
-            _cacheTimer.Tick += CacheMv_TimerTick;
-            _cacheTimer.Start();
-            return;
-        }
-
-        var want = (int)Math.Round(CacheMvSlider.Value);
-        if (want == _cacheMv) return;
-
-        _cacheBusy = true;
-        try
-        {
-            var result = await Task.Run(() => _api.Post("/api/power/cpu-limit",
-                new JsonObject { ["cache_mv"] = want }));
-
-            ApplyPowerResult(result.Raw);
-            if (!result.Ok) Toast(result.Why("设置电压失败"), false);
-        }
-        finally
-        {
-            _cacheBusy = false;
-        }
-    }
-
     private void RenderPlValue(bool isPl1, int watts)
     {
         _plSyncing = true;
@@ -1055,10 +1023,16 @@ public partial class PerfView : UserControl
             I("pl2_w") ?? _pl2,
             B("locked") ?? false,
             B("ts_running") ?? false,
-            I("cache_offset_mv") ?? _cacheMv,
-            I("ratio_max") ?? _ratio,
-            B("ratio_enabled") ?? false));
+            B("volt_available") ?? false,
+            I("core_offset_mv") ?? LastVolt("core"),
+            I("cache_offset_mv") ?? LastVolt("cache"),
+            I("gt_offset_mv") ?? LastVolt("gt"),
+            I("sa_offset_mv") ?? LastVolt("sa")));
     }
+
+    /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>
+    private int? LastVolt(string plane)
+        => _volt.TryGetValue(plane, out var row) ? row.Last : null;
 
     // ================================================================ 屏幕亮度
 

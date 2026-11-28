@@ -186,32 +186,88 @@
                           TickFrequency="5" IsSnapToTickEnabled="True"
                           Margin="0,4,0,0"
                           ToolTip="CPU 短时爆发功耗墙（MSR 0x610 的 PL2），本机固件默认 157W。低于 PL1 时 CPU 会按 PL1 跑，两个值里就有一个是摆设"/>
-                    <Grid Margin="0,10,0,0">
-                      <TextBlock Text="缓存电压偏移" Style="{StaticResource RowLabel}"/>
-                      <TextBlock x:Name="CacheMvValue" Text="读取中…" HorizontalAlignment="Right"
-                                 FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
-                                 Typography.NumeralAlignment="Tabular"
-                                 Foreground="{DynamicResource TxtBrush}"/>
-                    </Grid>
-                    <Slider x:Name="CacheMvSlider" Style="{StaticResource RangeSlider}"
-                            Minimum="-200" Maximum="0" SmallChange="5" LargeChange="10"
-                            TickFrequency="5" IsSnapToTickEnabled="True"
-                            Margin="0,4,0,0"
-                            ToolTip="缓存（Ring）与 E-Core 缓存的电压偏移，负值＝降压、降 5~10℃。⚠️ 这不是核心电压：13 代 HX 的 XTU 不暴露核心 offset，核心降压只能走 VF 曲线或 ThrottleStop。压太狠会不稳，建议 -60 ~ -125mV"/>
-                    <!-- BIOS 没放开倍频时整个块隐藏（Enabled=False，写了也不会生效） -->
-                    <StackPanel x:Name="RatioBlock" Visibility="Collapsed">
-                      <Grid Margin="0,10,0,0">
-                        <TextBlock Text="大核倍频上限" Style="{StaticResource RowLabel}"/>
-                        <TextBlock x:Name="RatioValue" Text="读取中…" HorizontalAlignment="Right"
+                    <!-- FIVR 四路电压偏移（MSR 0x150，与 PL 同一台 ThrottleStop 设备）。
+                         四路都读到才整块显示：缺一路就不知道自己写的是什么。
+                         ⚠️ 一行一路（标签 · 滑块 · 读数）：本页高度本来就吃紧，四路平均占到
+                            两行会把「电源计划」挤到屏外，那种"改个电压还得滚屏"就白做了。
+                         ⚠️ 本机出厂就不是 0（core/cache -125、GT/SA -24），起点按读回来的值走。 -->
+                    <StackPanel x:Name="VoltBlock" Visibility="Collapsed" Margin="0,2,0,0">
+                      <Grid Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="72"/>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="58"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="核心" Style="{StaticResource RowLabel}"/>
+                        <Slider x:Name="CoreMvSlider" Grid.Column="1"
+                                Style="{StaticResource RangeSlider}"
+                                Minimum="-200" Maximum="0" SmallChange="5" LargeChange="10"
+                                TickFrequency="5" IsSnapToTickEnabled="True"
+                                VerticalAlignment="Center"
+                                ToolTip="CPU 核心电压偏移（FIVR Core 平面），负值＝欠压。本机出厂已经是 -125mV（固件自己欠的）。再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放"/>
+                        <TextBlock x:Name="CoreMvValue" Grid.Column="2" Text="…" TextAlignment="Right"
+                                   VerticalAlignment="Center"
                                    FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
                                    Typography.NumeralAlignment="Tabular"
                                    Foreground="{DynamicResource TxtBrush}"/>
                       </Grid>
-                      <Slider x:Name="RatioSlider" Style="{StaticResource RangeSlider}"
-                              Minimum="24" Maximum="60" SmallChange="1" LargeChange="2"
-                              TickFrequency="1" IsSnapToTickEnabled="True"
-                              Margin="0,4,0,0"
-                              ToolTip="8 个核心档位统一设成这个倍频（等于锁全核）。压到 50x 就能避开 5.4~5.8GHz 那个「功耗陡增、收益递减」的缩缸高发区。⚠️ 改了要重启才生效"/>
+                      <Grid Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="72"/>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="58"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="缓存" Style="{StaticResource RowLabel}"/>
+                        <Slider x:Name="CacheMvSlider" Grid.Column="1"
+                                Style="{StaticResource RangeSlider}"
+                                Minimum="-200" Maximum="0" SmallChange="5" LargeChange="10"
+                                TickFrequency="5" IsSnapToTickEnabled="True"
+                                VerticalAlignment="Center"
+                                ToolTip="缓存（Ring）与 E-Core 缓存的电压偏移（FIVR Cache 平面）。一般跟核心同步调，掉压往往先从这里崩"/>
+                        <TextBlock x:Name="CacheMvValue" Grid.Column="2" Text="…" TextAlignment="Right"
+                                   VerticalAlignment="Center"
+                                   FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Foreground="{DynamicResource TxtBrush}"/>
+                      </Grid>
+                      <Grid Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="72"/>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="58"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="核显" Style="{StaticResource RowLabel}"/>
+                        <Slider x:Name="GtMvSlider" Grid.Column="1"
+                                Style="{StaticResource RangeSlider}"
+                                Minimum="-200" Maximum="0" SmallChange="5" LargeChange="10"
+                                TickFrequency="5" IsSnapToTickEnabled="True"
+                                VerticalAlignment="Center"
+                                ToolTip="核显（GT 平面）电压偏移。核显输出时影响发热；独显直连下基本不影响"/>
+                        <TextBlock x:Name="GtMvValue" Grid.Column="2" Text="…" TextAlignment="Right"
+                                   VerticalAlignment="Center"
+                                   FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Foreground="{DynamicResource TxtBrush}"/>
+                      </Grid>
+                      <Grid Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="72"/>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="58"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="SA" Style="{StaticResource RowLabel}"/>
+                        <Slider x:Name="SaMvSlider" Grid.Column="1"
+                                Style="{StaticResource RangeSlider}"
+                                Minimum="-200" Maximum="0" SmallChange="5" LargeChange="10"
+                                TickFrequency="5" IsSnapToTickEnabled="True"
+                                VerticalAlignment="Center"
+                                ToolTip="System Agent（内存控制器 / PCIe 那一片）的电压偏移。压太狠会先表现为内存不稳"/>
+                        <TextBlock x:Name="SaMvValue" Grid.Column="2" Text="…" TextAlignment="Right"
+                                   VerticalAlignment="Center"
+                                   FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                                   Typography.NumeralAlignment="Tabular"
+                                   Foreground="{DynamicResource TxtBrush}"/>
+                      </Grid>
                     </StackPanel>
                   </StackPanel>
                 </StackPanel>
