@@ -1274,6 +1274,66 @@
     </Setter>
   </Style>
 
+  <!-- 背光页顶部三格里的图标按钮（「恢复默认」）：无底框、只有图标，
+       与旁边两颗开关同一套"控件在上、文字在下"的排法（文字由 KbCellText 出）。
+       别给它加边框：三格里只有它有框的话，一眼看过去像"三格里有一格坏了"。 -->
+  <Style x:Key="KbGhost" TargetType="ctrl:CardButton">
+    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="Width" Value="34"/>
+    <Setter Property="Height" Value="24"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ctrl:CardButton">
+          <Border x:Name="Bg" CornerRadius="7" Background="{TemplateBinding Background}">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Bg" Property="Background" Value="{DynamicResource Panel2Brush}"/>
+              <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Bg" Property="Background" Value="{DynamicResource Panel2Brush}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.45"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- 三格下方的说明文字（灯光 / 分区联动 / 恢复默认） -->
+  <Style x:Key="KbCellText" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="11"/>
+    <Setter Property="HorizontalAlignment" Value="Center"/>
+    <Setter Property="Margin" Value="0,7,0,0"/>
+    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
+  </Style>
+
+  <!-- 模式按钮（左栏底部那排）里的名字与状态行：颜色都跟着按钮 Foreground 走，
+       选中时自动转成 OnAcc 字（与 KbEffText 同一条规矩）。 -->
+  <Style x:Key="KbModeText" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="12"/>
+    <Setter Property="TextAlignment" Value="Center"/>
+    <Setter Property="Margin" Value="0,6,0,0"/>
+    <Setter Property="Foreground"
+            Value="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType=Button}}"/>
+  </Style>
+
+  <Style x:Key="KbModeState" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="10.5"/>
+    <Setter Property="TextAlignment" Value="Center"/>
+    <Setter Property="Margin" Value="0,2,0,0"/>
+    <Setter Property="Opacity" Value="0.8"/>
+    <Setter Property="Foreground"
+            Value="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType=Button}}"/>
+  </Style>
+
   <!-- 色盘外壳（.kb-view 那种"描边 + 淡底"的容器，色盘与纯色板都装在里面） -->
   <Style x:Key="KbBoard" TargetType="Border">
     <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>

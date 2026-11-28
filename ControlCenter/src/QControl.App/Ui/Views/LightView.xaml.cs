@@ -128,7 +128,10 @@ public partial class LightView : UserControl
     /// <summary>正在编辑的这一档是不是键盘上正在显示的那一套（null = 还不知道，按当前档算）。</summary>
     private bool EditingLive => _editMode is null || _editMode == LiveKey;
 
-    private readonly Dictionary<string, CardButton> _modeChips = [];
+    /// <summary>左栏底部四颗模式按钮：芯片本体 + 名字 + 状态行（● 当前 / ◆ 接管中）。</summary>
+    private sealed record ModeChip(CardButton Chip, TextBlock Name, TextBlock State);
+
+    private readonly Dictionary<string, ModeChip> _modeChips = [];
 
     private DispatcherTimer? _brightTimer;
     private long? _levelWant;
@@ -155,7 +158,8 @@ public partial class LightView : UserControl
         Keyboard.ZoneClicked += (_, index) => SelectZone(index);
 
         UiKit.FillViewport(Scroll, Root);
-        UiKit.EnableSpaceEvenly(Ctl, minGap: 10, maxGap: 40);
+        // 右栏是"从上到下固定分组"的面板（照原厂排法），不做 space-evenly：
+        // 均分会把「开关 / 灯效 / 色盘 / 亮度」拆得看不出分组。
 
         // 主题变化由 MainWindow 统一转发（ApplyTheme）—— 页面自己不订全局事件，
         // 原因见 DashView.ApplyTheme 的注释（关窗 Unloaded 不触发 ⇒ 订阅泄漏 ⇒
@@ -296,7 +300,11 @@ public partial class LightView : UserControl
     /// </summary>
     private void BuildSync()
     {
-        if (_api.KbZoneAddrs.Length <= 1) SecSync.Visibility = Visibility.Collapsed;
+        if (_api.KbZoneAddrs.Length > 1) return;
+        // 单分区机型没有"联动"这回事（自己跟自己联动），整格收掉，
+        // 列数跟着改 —— 否则 UniformGrid 会留一个空位，看着像少了个开关。
+        SecSync.Visibility = Visibility.Collapsed;
+        TopGrid.Columns = 2;
     }
 
     /// <summary>
@@ -342,9 +350,10 @@ public partial class LightView : UserControl
     }
 
     /// <summary>
-    /// 键盘上方那四颗档案按钮（办公 / 游戏 / 狂暴 / 自定义）：
-    /// 前三颗点谁编辑谁；第四颗是接管开关（三档同一套）。
+    /// 左栏底部那四颗模式按钮（办公 / 游戏 / 狂暴 / 自定义）：图标在上、名字在下，
+    /// 名字下面一行标状态（● 当前 / ◆ 接管中）—— 原厂背光页就是这一排，2026-11-28 用户指定照排。
     ///
+    /// 前三颗点谁编辑谁；第四颗是接管开关（三档同一套）。
     /// 为什么不写成"切模式时自动把本页切过去"：那样用户没法给"现在没用到的档"调色
     /// （比如想在插电时先配好办公档的配色）。chip 把"编辑目标"和"系统当前档"分开了，
     /// 前者是用户的选择，后者用 ● 标出来，两个都不会骗人。
@@ -353,18 +362,45 @@ public partial class LightView : UserControl
     {
         foreach (var key in BacklightModes.Keys)
         {
+            var name = new TextBlock
+            {
+                Text = key == "custom" ? "自定义" : BacklightModes.Label(key) + "模式",
+                Style = (Style)FindResource("KbModeText"),
+            };
+            var state = new TextBlock
+            {
+                Text = " ",
+                Style = (Style)FindResource("KbModeState"),
+            };
+
+            var stack = new StackPanel { Orientation = Orientation.Vertical };
+            stack.Children.Add(new ShapePath
+            {
+                Data = key switch
+                {
+                    "office" => Icons.ModeOffice,
+                    "game" => Icons.ModeGame,
+                    "beast" => Icons.ModeBeast,
+                    _ => Icons.Gear,
+                },
+                Style = (Style)FindResource("KbEffIcon"),
+                Width = 26,
+                Height = 26,
+            });
+            stack.Children.Add(name);
+            stack.Children.Add(state);
+
             var chip = new CardButton
             {
-                Content = BacklightModes.Label(key),
-                // 用温度来源那种小胶囊，不用 KbTab 的宽 tab：UniformGrid 拉满时又扁又长。
-                Style = (Style)FindResource("MiniCard"),
-                Width = 88,
-                Height = 30,
+                Content = stack,
+                // 与灯效按钮同一套外观（选中 = 渐变底 + OnAcc 字），只是被 UniformGrid 拉成等分格。
+                Style = (Style)FindResource("KbEff"),
+                Padding = new Thickness(6, 10, 6, 8),
                 Margin = new Thickness(0, 0, 8, 0),
                 Tag = key,
             };
             chip.Click += ModeChip_Click;
-            _modeChips[key] = chip;
+            _modeChips[key] = new ModeChip(chip, name, state);
             ModeHost.Children.Add(chip);
         }
 
@@ -575,8 +611,8 @@ public partial class LightView : UserControl
     }
 
     /// <summary>
-    /// 左侧键盘上方那四颗档案按钮的显示（常驻，没有开关）：
-    /// <b>●</b> 只标系统现在所在的三档之一；<b>◆ 自定义</b> 表示"三个系统档都用这一套"。
+    /// 底部那四颗模式按钮的显示（常驻，没有开关）：
+    /// <b>● 当前</b> 只标系统现在所在的三档之一；<b>◆ 接管中</b> 表示"三个系统档都用这一套"。
     /// 选中态标出正在编辑的档案 —— 和系统当前档可以不同（给没在用的那档调色就是这种场景）。
     /// </summary>
     private void RenderModes()
@@ -584,10 +620,11 @@ public partial class LightView : UserControl
         foreach (var (key, chip) in _modeChips)
         {
             var isCurrent = key != "custom" && key == _lastCurMode;
-            var marker = key == "custom" ? (_customOverride ? "◆ " : "") : (isCurrent ? "● " : "");
-            chip.Content = marker + BacklightModes.Label(key);
-            chip.IsOn = key == _editMode;
-            chip.ToolTip = key == "custom"
+            chip.State.Text = key == "custom"
+                ? (_customOverride ? "◆ 接管中" : " ")
+                : (isCurrent ? "● 当前" : " ");
+            chip.Chip.IsOn = key == _editMode;
+            chip.Chip.ToolTip = key == "custom"
                 ? (_customOverride
                     ? "正在接管：办公 / 游戏 / 狂暴三个系统档都用这一套（点任一系统档退出）"
                     : "点它 = 三个系统档都用这一套灯效（等同原厂 CustomOverride）")

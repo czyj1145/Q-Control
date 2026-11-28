@@ -6,10 +6,15 @@
              Background="Transparent">
 
   <!--
-    背光页 —— 整页一张卡。
-    卡内左右两段（1.6fr / 1fr）：
-      左：分区 tab + 键盘示意图（键帽按 A/B/C… 发光，分区数来自机型档案的 caps.kb_zones）；
-      右：灯光开关 / 灯效 / 色盘 + 预设纯色 / 亮度 / 色值与两个动作。
+    背光页 —— 整页一张卡。版式按原厂 ControlCenter 的背光页排（2026-11-28 用户指定）：
+      左：分区 tab 在最上；键盘示意图居中（占满剩下的高度）；**四颗模式按钮压在底部**
+          （办公 / 游戏 / 狂暴 / 自定义，图标在上、名字在下，与原厂那一排一致）；
+      右：一整块独立面板（Panel2 底），从上到下 =
+          ① 三格：灯光开关 / 分区联动 / 恢复默认（控件在上、文字在下）
+          ② 灯效四个图标横排（常亮 / 呼吸 / 多彩循环 / 流光溢彩）
+          ③ 大色盘 + 一排预设纯色
+          ④ 亮度（左标签、右大号数字）+ 满宽滑块
+          ⑤ 底行：色值小字 + 自动熄灭下拉
 
     EC 的三条硬约束（不是界面偷懒，改之前先看这里）：
       1) 亮度**只有 0/1/2 三档**（DT3D 低半字节）=> 滑块就是三格，绝不做成 0~100 连续值；
@@ -36,8 +41,7 @@
         <DockPanel>
 
           <!-- ==================== 卡头 ==================== -->
-          <!-- 卡头三块：标题在左、灯效在中间、档位在右（等价 space-between）。
-               这里用同一格内三种对齐做出同样的分配，别硬挤到右边。 -->
+          <!-- 卡头三块：标题在左、灯效在中间、档位在右（等价 space-between）。 -->
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Keyboard}"/>
@@ -52,26 +56,26 @@
           </Grid>
 
           <!-- ==================== 两栏 ==================== -->
-          <!-- 实测 1050 宽下：左栏 620 / 右栏 390 / 间距 20 -->
-          <Grid x:Name="Body" Margin="0,10,0,0">
+          <!-- 实测 1050 宽下：左栏 ~600 / 右栏 ~380 / 间距 18 -->
+          <Grid x:Name="Body" Margin="0,6,0,0">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="1.6*"/>
-              <ColumnDefinition Width="20"/>
-              <ColumnDefinition Width="1*" MinWidth="250"/>
+              <ColumnDefinition Width="1.55*"/>
+              <ColumnDefinition Width="18"/>
+              <ColumnDefinition Width="1*" MinWidth="320"/>
             </Grid.ColumnDefinitions>
 
-            <!-- 左：三区 tab 贴顶 + 键盘图在剩余空间里垂直居中（列布局 + 居中）。键盘图高度是按宽度算的（SVG 固定比例），
-                 卡片撑高后它不会跟着长，多出来的高度只能由这层居中吸收。 -->
+            <!-- 左：分区 tab 贴顶、模式按钮贴底，键盘图在中间垂直居中。
+                 键盘图高度是按宽度算的（SVG 固定比例），卡片撑高后它不会跟着长，
+                 多出来的高度由底部这排按钮和中间的居中一起吸收。 -->
             <DockPanel Grid.Column="0">
-              <!-- 分区按钮在最上（用户 2026-11-18 要求），下面才是灯效档案按钮，再下面是键盘图。 -->
               <StackPanel x:Name="TabsHost" DockPanel.Dock="Top" Orientation="Horizontal"
-                          Margin="0,0,0,10"/>
-              <!-- 灯效档案：三颗系统档各记一套；点「自定义」= 三个系统档都用这一套（原厂 CustomOverride）。
-                   常驻显示（没有「按模式记忆」开关，别再设 Collapsed —— 以前靠 RenderModes 打开它，
-                   撤掉开关后那行没了，忘了这里就会四颗按钮全不见）。
-                   用小胶囊按钮宽度固定，不再用 UniformGrid 拉成四条扁长条。 -->
-              <StackPanel x:Name="ModeHost" DockPanel.Dock="Top" Orientation="Horizontal"
-                          Margin="0,0,0,10" Visibility="Visible"/>
+                          Margin="0,2,0,8"/>
+              <!-- 四颗模式按钮（原厂排法：图标在上、名字在下，横跨整条底边）。
+                   前三颗 = 编辑哪一档（点它只换编辑目标，不写 EC）；
+                   第四颗「自定义」= 接管开关（三个系统档都用这一套，原厂 CustomOverride）。
+                   状态标记（● 当前 / ◆ 接管中）放在名字下面一行，不塞进名字里。 -->
+              <UniformGrid x:Name="ModeHost" DockPanel.Dock="Bottom" Columns="4"
+                           Margin="0,10,0,0"/>
               <Border Style="{StaticResource KbBoard}" VerticalAlignment="Center">
                 <!-- 点图上任一分区 = 点上方对应的 tab（切"色盘改哪一区"，不写 EC） -->
                 <ctrl:KeyboardView x:Name="Keyboard"
@@ -79,102 +83,101 @@
               </Border>
             </DockPanel>
 
-            <!-- 右：控制栏。五组在列里均匀分布（space-evenly） -->
-            <StackPanel x:Name="Ctl" Grid.Column="2">
+            <!-- 右：一整块控制面板。固定间距、不做 space-evenly —— 这一块的排法照原厂
+                 从上到下是对的，均分会把"开关 / 灯效 / 色盘 / 亮度"拆得看不出分组。
+                 最底一行（色值 + 自动熄灭）挂在面板底边（Grid 第二行 Auto），
+                 中间多出来的高度落在亮度滑块下面 —— 别让底部那行跟着内容一起往上缩。 -->
+            <Border Grid.Column="2" Style="{StaticResource KbBoard}" Padding="12,12,12,10">
+              <Grid>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="*"/>
+                  <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <StackPanel x:Name="Ctl" Grid.Row="0">
 
-              <!-- 灯光开关：关 = 亮度档位 0（关灯前记住的档位在 code-behind 里）
-                   ⚠️ 这里原本硬写 FontSize=13 + TxtBrush，全站就这一处 13 号。
-                      改成 SetTitle（12.5 SemiBold / Txt）—— 跟设置页每行标题同一档，
-                      层级仍靠"亮色 + 半粗"拉开，下面的「灯效」「亮度」还是 RowLabel(12/Dim)。 -->
-              <Grid x:Name="SecOn">
-                <TextBlock Text="灯光" Style="{StaticResource SetTitle}" VerticalAlignment="Center"/>
-                <ctrl:SwitchButton x:Name="LightSwitch" Style="{StaticResource SwitchButton}"
-                                   HorizontalAlignment="Right" Click="Light_Click"/>
-              </Grid>
+                <!-- ① 三格：控件在上、文字在下。分区联动在单分区机型整格收掉
+                     （code-behind 同时把列数改成 2，不留空位）。 -->
+                <UniformGrid x:Name="TopGrid" Columns="3" Height="56">
+                  <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <ctrl:SwitchButton x:Name="LightSwitch" Style="{StaticResource SwitchButton}"
+                                       HorizontalAlignment="Center" Click="Light_Click"
+                                       ToolTip="关 = 亮度档位 0，重新打开时回到关灯前的档位"/>
+                    <TextBlock Text="灯光" Style="{StaticResource KbCellText}"/>
+                  </StackPanel>
+                  <StackPanel x:Name="SecSync" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <ctrl:SwitchButton x:Name="SyncSwitch" Style="{StaticResource SwitchButton}"
+                                       HorizontalAlignment="Center" Click="Sync_Click"
+                                       ToolTip="开启后调任意一个分区的颜色，其余分区一起变（原厂叫「神光同步」）"/>
+                    <TextBlock Text="分区联动" Style="{StaticResource KbCellText}"/>
+                  </StackPanel>
+                  <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <ctrl:CardButton x:Name="ResetButton" Style="{StaticResource KbGhost}"
+                                     HorizontalAlignment="Center" Click="Reset_Click"
+                                     ToolTip="只复位背光参数：所有分区白色 · 常亮 · 100%（不是恢复出厂设置）">
+                      <Path Style="{StaticResource KbEffIcon}" Width="22" Height="22"
+                            Data="{x:Static ui:Icons.Refresh}"/>
+                    </ctrl:CardButton>
+                    <TextBlock Text="恢复默认" Style="{StaticResource KbCellText}"/>
+                  </StackPanel>
+                </UniformGrid>
 
-              <!-- 分区联动（原厂叫「神光同步」）：跟着「灯光」放，同为一颗开关的排法。
-                   它原来摆在分区 tab 行右侧，看着像 tab 的附属物，实际是"改颜色的作用范围"，
-                   与上面那颗灯开关同一类，所以并到右栏这一列。单分区机型在 code-behind 里整行收掉。 -->
-              <Grid x:Name="SecSync" Margin="0,12,0,0">
-                <TextBlock Text="分区联动" Style="{StaticResource RowLabel}" VerticalAlignment="Center"/>
-                <ctrl:SwitchButton x:Name="SyncSwitch" Style="{StaticResource SwitchButton}"
-                                   HorizontalAlignment="Right" Click="Sync_Click"
-                                   ToolTip="开启后调任意一个分区的颜色，其余分区一起变（原厂叫「神光同步」）"/>
-              </Grid>
+                <!-- ② 灯效：四种，EC 只认这四个码。图标自带名字，不再加"灯效"小标题 -->
+                <UniformGrid x:Name="EffHost" Columns="4" Margin="0,18,0,0"/>
 
-              <!-- Logo 灯等独立灯珠：机型档案声明了 ec.kb_extra_lights **且**这台机器是按名字
-                   认出来的，才出现（按三风扇 SKU 升级过来的同模具机不给，见 ExtraLightsGateTests）。
-                   当前只有猎刃16 声明了 Logo；尾灯槽位保留给将来真有的机型，未声明就不摆。
-                   点色块后下面的色盘就改这一路，写入立即生效；不混进键盘 A/B/C 分区表。 -->
-              <StackPanel x:Name="SecExtraLights" Margin="0,12,0,0" Visibility="Collapsed">
-                <Grid x:Name="LogoRow">
-                  <TextBlock Text="Logo 灯" Style="{StaticResource RowLabel}" VerticalAlignment="Center"/>
-                  <Button x:Name="LogoSwatch" Style="{StaticResource MiniButton}"
-                          Width="52" Height="26" HorizontalAlignment="Right"
-                          Click="Extra_Click" Tag="logo"
-                          ToolTip="点这里再用下方色盘改 Logo 灯颜色（EC 独立槽位）"/>
-                </Grid>
-                <Grid x:Name="TailRow" Margin="0,10,0,0">
-                  <TextBlock Text="尾灯" Style="{StaticResource RowLabel}" VerticalAlignment="Center"/>
-                  <Button x:Name="TailSwatch" Style="{StaticResource MiniButton}"
-                          Width="52" Height="26" HorizontalAlignment="Right"
-                          Click="Extra_Click" Tag="tail"
-                          ToolTip="点这里再用下方色盘改尾灯颜色（EC 独立槽位）"/>
-                </Grid>
-              </StackPanel>
-
-              <!-- 灯效：四种，EC 只认这四个码 -->
-              <StackPanel x:Name="SecEffect" Margin="0,12,0,0">                <TextBlock Text="灯效" Style="{StaticResource RowLabel}" Margin="0,0,0,8"/>
-                <UniformGrid Columns="4" x:Name="EffHost"/>
-              </StackPanel>
-
-              <!-- 色盘（逐像素 HSV）+ 预设纯色。两组之间要拉开距离：
-                   贴太近会让人以为它们是一组控件（用户反馈过） -->
-              <StackPanel x:Name="SecWheel" Margin="0,12,0,0">
-                <ctrl:ColorWheel x:Name="Wheel" Width="176" Height="176"
-                                 HorizontalAlignment="Center"/>
+                <!-- ③ 色盘（逐像素 HSV）+ 预设纯色。两组之间要拉开距离：
+                     贴太近会让人以为它们是一组控件（用户反馈过） -->
+                <ctrl:ColorWheel x:Name="Wheel" Width="264" Height="264"
+                                 Margin="0,20,0,0" HorizontalAlignment="Center"/>
                 <WrapPanel x:Name="PuresHost" Orientation="Horizontal"
-                           HorizontalAlignment="Center" Margin="0,10,0,0"/>
-              </StackPanel>
+                           HorizontalAlignment="Center" Margin="0,14,0,0"/>
 
-              <!-- 亮度：三档（0 关 / 1 半亮 / 2 全亮） -->
-              <StackPanel x:Name="SecBright" Margin="0,12,0,0">
-                <Grid>
-                  <TextBlock Text="亮度" Style="{StaticResource RowLabel}"/>
+                <!-- ④ 亮度：三档（0 关 / 1 半亮 / 2 全亮）。数字跟原厂一样放大摆右侧 -->
+                <Grid Margin="0,20,0,0">
+                  <TextBlock Text="亮度" Style="{StaticResource RowLabel}" VerticalAlignment="Bottom"/>
                   <TextBlock x:Name="BrightValue" Text="读取中…" HorizontalAlignment="Right"
-                             FontSize="20" FontWeight="SemiBold"
+                             VerticalAlignment="Bottom"
+                             FontSize="26" FontWeight="SemiBold"
                              Typography.NumeralAlignment="Tabular"
                              Foreground="{DynamicResource TxtBrush}"/>
                 </Grid>
                 <Slider x:Name="BrightSlider" Style="{StaticResource RangeSlider}"
                         Minimum="0" Maximum="2" SmallChange="1" LargeChange="1"
-                        TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,6,0,0"/>
-              </StackPanel>
+                        TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,8,0,2"/>
 
-              <!-- 自动熄灭：紧贴「亮度」——同一件事的两面（现在多亮 / 多久之后不用亮）。
-                   真源是 presets.light（不是 EC 档位，也不是亮度本身），所以单独一段；
-                   一个下拉装下互斥选项（闲置 X 分钟 / 锁屏熄 / 不熄），见 code-behind 的 AutoOffChoices。 -->
-              <Grid x:Name="SecAutoOff" Margin="0,12,0,0">
-                <TextBlock Text="自动熄灭" Style="{StaticResource RowLabel}"/>
-                <ComboBox x:Name="AutoOffCombo" Style="{StaticResource Select}"
-                          HorizontalAlignment="Right" MinWidth="150"
-                          ToolTip="不动键鼠就关掉背光，一有输入立刻恢复（不改亮度档位与配色）"/>
-              </Grid>
+                <!-- Logo 灯等独立灯珠：机型档案声明了 ec.kb_extra_lights **且**这台机器是按名字
+                     认出来的，才出现（按三风扇 SKU 升级过来的同模具机不给，见 ExtraLightsGateTests）。
+                     点色块后色盘就改这一路，写入立即生效；不混进键盘 A/B/C 分区表。 -->
+                <StackPanel x:Name="SecExtraLights" Margin="0,10,0,0" Visibility="Collapsed">
+                  <Grid x:Name="LogoRow">
+                    <TextBlock Text="Logo 灯" Style="{StaticResource RowLabel}" VerticalAlignment="Center"/>
+                    <Button x:Name="LogoSwatch" Style="{StaticResource MiniButton}"
+                            Width="52" Height="26" HorizontalAlignment="Right"
+                            Click="Extra_Click" Tag="logo"
+                            ToolTip="点这里再用色盘改 Logo 灯颜色（EC 独立槽位）"/>
+                  </Grid>
+                  <Grid x:Name="TailRow" Margin="0,8,0,0">
+                    <TextBlock Text="尾灯" Style="{StaticResource RowLabel}" VerticalAlignment="Center"/>
+                    <Button x:Name="TailSwatch" Style="{StaticResource MiniButton}"
+                            Width="52" Height="26" HorizontalAlignment="Right"
+                            Click="Extra_Click" Tag="tail"
+                            ToolTip="点这里再用色盘改尾灯颜色（EC 独立槽位）"/>
+                  </Grid>
+                  </StackPanel>
+                </StackPanel>
 
-              <!-- 色值 + 恢复默认。原来这里还有一颗「全部同色」——
-                   分区联动上线后它是多余的（联动开着时调任何一区都自动同色），
-                   2026-11-15 用户要求撤掉，别再摆一颗说同一件事的按钮。 -->
-              <StackPanel x:Name="SecActions" Margin="0,12,0,0">
-                <Grid>
+                <!-- ⑤ 底行：色值 + 自动熄灭。
+                     自动熄灭真源是 presets.light（不是 EC 档位，也不是亮度本身），一个下拉装下
+                     互斥选项（闲置 X 分钟 / 锁屏熄 / 不熄），见 code-behind 的 AutoOffChoices。 -->
+                <Grid Grid.Row="1" Margin="0,10,0,0">
                   <TextBlock x:Name="HexText" Text="#FFFFFF" VerticalAlignment="Center"
                              FontFamily="Consolas" FontSize="12"
                              Foreground="{DynamicResource DimBrush}"/>
-                  <Button x:Name="ResetButton" Style="{StaticResource MiniButton}"
-                          HorizontalAlignment="Right"
-                          Content="恢复默认" Click="Reset_Click"/>
+                  <ComboBox x:Name="AutoOffCombo" Style="{StaticResource Select}"
+                            HorizontalAlignment="Right" MinWidth="148"
+                            ToolTip="不动键鼠就关掉背光，一有输入立刻恢复（不改亮度档位与配色）"/>
                 </Grid>
-              </StackPanel>
-            </StackPanel>
+              </Grid>
+            </Border>
           </Grid>
         </DockPanel>
       </Border>
