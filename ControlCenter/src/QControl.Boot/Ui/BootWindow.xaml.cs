@@ -178,6 +178,9 @@ internal partial class BootWindow : Window
 
         // 运行时齐了：把控制权交给主程序。这一步失败也要说清楚 ——
         // 否则又是"装了半天，双击还是没反应"。
+        // 顺手补传感器驱动（绿色版没有安装器；装不上不影响启动，见 PawnIoSetup）。
+        Program.TryEnsurePawnIo();
+
         if (!Launcher.TryLaunch(_layout, _args, out var error))
         {
             ShowFail(error);

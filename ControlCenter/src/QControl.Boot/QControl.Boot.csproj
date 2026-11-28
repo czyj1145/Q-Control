@@ -59,6 +59,8 @@
   <ItemGroup>
     <!-- net48 的 BCL 不自动带这两个：下载运行时用 HttpClient -->
     <Reference Include="System.Net.Http" />
+    <!-- 查/启动 PawnIO 驱动服务（PawnIoSetup）：ServiceController -->
+    <Reference Include="System.ServiceProcess" />
     <!-- 编译期 net48 参考程序集（机器上没有 VS 的 targeting pack 时用），不进产物 -->
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>

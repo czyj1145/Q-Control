@@ -187,35 +187,39 @@ New-Item -ItemType Directory -Force -Path $fixturesDst | Out-Null
 Copy-Item (Join-Path $fixturesSrc '*') $fixturesDst -Recurse -Force
 Info "契约样本：$((Get-ChildItem $fixturesDst -Recurse -File).Count) 个文件"
 
-# ---------------------------------------------------------------- 2b-2. PawnIO 用户态库
-Step '放 PawnIO 用户态库（绿色版用）'
+# ---------------------------------------------------------------- 2b-2. PawnIO 驱动与用户态库
+Step '放 PawnIO 驱动与用户态库（绿色版自解自装）'
 # 2026-11-28 起控制中心不再依赖 HWiNFO，PCH 温度 / CPU 电压 / PL1·PL2 全走 PawnIO。
-# 安装版由安装器把驱动装好（PawnIoInstall）；**绿色版没有安装器**，只能把用户态库
-# 放在程序目录，驱动本身要求用户用官方的 PawnIO 安装程序装一次 —— 这条写进说明里，
-# 不写就等于让那几行"莫名其妙是空的"。
+# 绿色版没有安装器 ⇒ 包里直接带官方的 inf/sys/cat（约 150 KB）+ 用户态库，
+# 首次双击时由引导器（QControl.Boot 的 PawnIoSetup）自动注册驱动（UAC 一次，之后不再问）。
+# 带上这些还有一个好处：**离线可装**，不必让用户去官网找。
 $pawnDir = Join-Path $stage 'PawnIO'
 New-Item -ItemType Directory -Force -Path $pawnDir | Out-Null
-$pawnLib = Join-Path $repoRoot 'src\QControl.Setup\Deps\pawnio\PawnIOLib.dll'
-if (Test-Path $pawnLib) {
-    Copy-Item $pawnLib $pawnDir -Force
-    Info "PawnIO\PawnIOLib.dll 已就位，$(Format-Mb ((Get-Item (Join-Path $pawnDir 'PawnIOLib.dll')).Length))"
+$pawnSrc = Join-Path $repoRoot 'src\QControl.Setup\Deps\pawnio'
+if (Test-Path $pawnSrc) {
+    Copy-Item (Join-Path $pawnSrc '*') $pawnDir -Force
+    $pawnBytes = (Get-ChildItem $pawnDir -File | Measure-Object Length -Sum).Sum
+    Info "PawnIO\ 已就位（$(Get-ChildItem $pawnDir -File).Count 个文件，$(Format-Mb $pawnBytes)）"
 } else {
-    Warn '没找到 PawnIOLib.dll（src\QControl.Setup\Deps\pawnio），绿色版将无法读取 PCH / CPU 电压 / PL'
+    Warn '没找到 src\QControl.Setup\Deps\pawnio，绿色版将无法自动装驱动（读数会少 PCH / 电压 / PL）'
 }
 
 $pawnNote = Join-Path $pawnDir '说明.txt'
 $pawnText = @"
-这个文件夹放的是 PawnIO 的用户态库（PawnIOLib.dll），程序启动时从这里加载。
+这个文件夹里是 PawnIO 的驱动（pawnio.inf / PawnIO.sys / PawnIO.cat，官方原件）和
+用户态库（PawnIOLib.dll）。PCH 温度 / CPU 电压 / PL1·PL2 只能从这里来。
 
-但**驱动本身**需要系统里装一份 —— 绿色版没有安装器，所以这一步得你自己做：
-  · 安装版用户不需要看这份说明（安装时已经装好）；
-  · 绿色版用户：去 https://pawnio.eu 下载 PawnIO 安装程序，跑一遍即可（管理员）。
-    装完重启 Q-Control，PCH 温度 / CPU 电压 / PL1·PL2 就有了。
+**第一次双击 Q-Control.exe 时会自动装好**（会弹一次 UAC，点「是」即可），
+不需要你做任何事；之后每次启动只花几毫秒检查一下。
 
-没装驱动也能用：EC 写入、风扇、性能模式、显卡、硬盘 SMART 全都不受影响，
-只是上面那几项读数整行隐藏（不会显示假数据，也不会报错）。
+如果驱动装不上（UAC 被拒、系统策略拦截、或这个目录被删了），程序照常能用：
+EC 写入、风扇、性能模式、显卡、硬盘 SMART 都不受影响，只是上面那三项读数整行隐藏。
 
-想确认驱动通没通：GET /api/debug/pawnio（会如实报「不可用」的原因）。
+想手动确认：浏览器打开 http://127.0.0.1:8765/api/debug/pawnio
+（会如实报「就绪」还是「不可用 + 原因」）。
+
+许可：PawnIO 本体 GPL-2.0、官方模块 LGPL-2.1-or-later，全文见 third_party\pawnio\COPYING
+（安装包/仓库里）。这里分发的都是未修改的原件。
 "@
 [System.IO.File]::WriteAllText($pawnNote, $pawnText, (New-Object System.Text.UTF8Encoding($true)))
 Info 'PawnIO\说明.txt 已就位'
@@ -398,9 +402,10 @@ Q-Control 控制中心  v$version  ·  免安装版（绿色版）
   文件夹，再双击 Q-Control.exe 点「自动下载并安装」—— 它会优先用本地那一份。
 
 【少了 PCH 温度 / CPU 电压 / PL1·PL2？】
-  这三项走 PawnIO（系统中的 ring0 驱动部件），绿色版没有安装器、装不了驱动。
-  做法：去 https://pawnio.eu 下载 PawnIO 安装程序，跑一遍（管理员），再重启 Q-Control。
-  具体说明见 PawnIO\说明.txt。
+  这三项走 PawnIO（系统中的 ring0 驱动部件）。第一次双击 Q-Control.exe 时
+  会自动装好（会弹一次 UAC，点「是」即可），驱动文件就在 PawnIO\ 里，不需要联网。
+  如果当时没装成（UAC 被拒 / 被安全软件拦），重启一次 Q-Control 会再试；
+  也可以手动跑 PawnIO\ 里的官方安装程序 —— 详见 PawnIO\说明.txt。
   没装也能正常用：EC 写入、风扇、性能模式、显卡、硬盘 SMART 都不受影响，
   只是上面那几项整行隐藏 —— 不会显示假数据。
 

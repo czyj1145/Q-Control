@@ -21,8 +21,9 @@
     模块 **LGPL-2.1-or-later**；全文见 `pawnio/COPYING`。我们只分发未修改的原件，
     源码可从 <https://github.com/namazso/PawnIO> 与
     <https://github.com/namazso/PawnIO.Modules> 取得。
-  - 绿色版没有安装器，只有 `PawnIOLib.dll`；驱动需要用户自己跑一次官方安装程序
-    （<https://pawnio.eu>），说明写在 `PawnIO/说明.txt` 里。
+  - 绿色版包里带**同一套文件**（`PawnIO\`），首次运行 `Q-Control.exe` 时由引导器
+    （`QControl.Boot` 的 `PawnIoSetup`）自动注册驱动，只需点一次 UAC。
+    包里的驱动文件缺失时才退到下载官方安装程序（<https://pawnio.eu>）。
   - 没装驱动时读数自动退回 EC / NVML，不会报错也不会显示假值。
 
 ## DiskInfoToolkit（NuGet 依赖）

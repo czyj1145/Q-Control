@@ -38,6 +38,10 @@ internal static class Program
         Log.Info("QControl.Boot 启动 · 参数：" + string.Join(" ", argv));
         Log.Info("日志：" + logPath);
 
+        // 提权子进程：只装传感器驱动（见 PawnIoSetup），装完就退，不启动主程序。
+        // 必须放在最前面 —— 它带着同一个 exe 的参数跑起来，任何别的分支都不该碰它。
+        if (argv.Contains(PawnIoSetup.InstallFlag)) return PawnIoSetup.ElevatedMain();
+
         var args = new List<string>(argv);
         var selftest = TakeFlag(args, "--boot-selftest");
         var simulateMissing = TakeFlag(args, "--boot-simulate-missing");
@@ -58,6 +62,11 @@ internal static class Program
 
         if (installed is not null && !simulateMissing)
         {
+            // 传感器驱动（PawnIO）：绿色版没有安装器，缺了就趁这次启动补上
+            // （一次性；之后每次只花一次服务查询）。装不上**不影响启动** ——
+            // 只是 PCH 温度 / CPU 电压 / PL1·PL2 的整行会隐藏，其余照常。
+            TryEnsurePawnIo();
+
             if (Launcher.TryLaunch(layout, args, out var error)) return ExitOk;
 
             // 运行时没问题、主程序却在别的路上失败了（半拷贝、被杀软删掉……）：
@@ -112,6 +121,24 @@ internal static class Program
         else Log.Info("自检结果写入 " + written);
 
         return layout.Found ? ExitOk : ExitFailed;
+    }
+
+    /// <summary>
+    /// 启动主程序前补装传感器驱动（PawnIO）。**任何异常都不许冒出来** ——
+    /// 驱动只是几项读数的前提，装不上顶多是那几行隐藏，绝不能把用户挡在门外。
+    /// 日志里留一行，事后能对上时间线。
+    /// </summary>
+    internal static void TryEnsurePawnIo()
+    {
+        try
+        {
+            if (PawnIoSetup.EnsureInstalled()) Log.Info("PawnIO：驱动就绪");
+            else Log.Info("PawnIO：未就绪（PCH 温度 / CPU 电压 / PL1·PL2 会整行隐藏）");
+        }
+        catch (Exception e)
+        {
+            Log.Error("PawnIO：补装流程异常（忽略，继续启动）：" + e.Message);
+        }
     }
 
     private static string SafeCurrentDirectory()
