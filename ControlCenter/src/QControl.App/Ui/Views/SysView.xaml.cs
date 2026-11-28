@@ -623,7 +623,8 @@ public partial class SysView : UserControl
         var go = await UiDialog.ConfirmAsync(this, "恢复出厂默认配置？",
             "会清空你在 presets 里改过的所有数值，并重新探测出厂基准。\n\n"
             + "风扇会恢复成真正的出厂状态：参数回默认，三档曲线从原厂 UserFan1/2/3 读回"
-            + "（只读原厂配置，不让原厂接管）；EC 里已经写过的转速不受影响。",
+            + "（只读原厂配置，不让原厂接管）；EC 里已经写过的转速不受影响。\n\n"
+            + "CPU 的功耗墙与欠压也会按当前档的原厂值写回（六路电压回到不偏移）。",
             "恢复出厂", "取消", danger: true);
         if (!go) return;
 
@@ -638,9 +639,21 @@ public partial class SysView : UserControl
             }
             var oem = result.Raw?["oem_curves"]?.AsObject();
             var n = oem?["written"]?.AsArray().Count ?? 0;
-            Toast(oem?["ok"]?.GetValue<bool>() == true
-                ? $"已恢复出厂配置，风扇三档曲线按原厂导入 {n} 档"
-                : "已恢复出厂配置（风扇三档曲线未能从原厂读取）", true);
+
+            // CPU 调校那一步可能单独失败（非管理员 / ThrottleStop 在跑 / 没有 MSR 通道）——
+            // 配置确实回出厂了，但硬件没动，必须说清是哪一头，别让用户以为全好了。
+            var cpu = result.Raw?["cpu_tuning"]?.AsObject();
+            var cpuOk = cpu?["ok"]?.GetValue<bool>() == true;
+            var cpuNote = cpu is null
+                ? ""
+                : cpuOk
+                    ? "；CPU 功耗墙与欠压已按原厂值写回"
+                    : "；但 CPU 调校没复位（" + (cpu["error"]?.GetValue<string>() ?? "MSR 通道不可用") + "）";
+
+            Toast((oem?["ok"]?.GetValue<bool>() == true
+                    ? $"已恢复出厂配置，风扇三档曲线按原厂导入 {n} 档"
+                    : "已恢复出厂配置（风扇三档曲线未能从原厂读取）") + cpuNote,
+                cpuOk);
         }
         finally
         {
@@ -674,14 +687,18 @@ public partial class SysView : UserControl
                 var before = raw["before"]?.ToString();
                 var wrote = raw["wrote"]?.ToString();
                 var readback = raw["readback"]?.ToString();
+                // 第二条提示：需要管理员权限 / 原档位没还回去 —— 两种都要单独再说一次
+                var note = raw["note"] is JsonValue nv && nv.TryGetValue(out string? nt)
+                           && !string.IsNullOrEmpty(nt) ? nt : null;
+
                 if (effective)
-                    Toast($"写入生效 ✓ 档位 {before}→{wrote}，读回 {readback}，已还原", true);
+                    // 有 note 就说明"没还回去"，正句里别再说「已还原」（两句会自相矛盾）
+                    Toast($"写入生效 ✓ 档位 {before}→{wrote}，读回 {readback}"
+                          + (note is null ? "，已还原" : ""), true);
                 else
-                {
                     Toast($"写入未生效 ✗ 写到 {wrote}，读回仍是 {readback}", false);
-                    if (raw["note"] is JsonValue nv && nv.TryGetValue(out string? note) && !string.IsNullOrEmpty(note))
-                        _ = DelayedToast(note);
-                }
+
+                if (note is not null) _ = DelayedToast(note);
             }
             else
             {

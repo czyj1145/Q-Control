@@ -1144,6 +1144,27 @@ internal static class PostHandlers
             try { st.Fan.Stop(release: true); } catch { /* 停不下来也不该让恢复出厂失败 */ }
         }
 
+        // ⚠️ 恢复出厂也要把 **CPU 调校**交回去（2026-11-28 用户：点了恢复出厂，功耗墙与欠压
+        //    还是我手调的值）。presets 重置只是把配置树清了 —— MSR 0x610 / 0x150 里那一套还在跑，
+        //    而且 MSR 是易失的、没人会因为"配置回默认"去重写它。
+        //    ⇒ 按当前档的原厂墙写回、六路电压归 0。只做整棵 reset（只重置 fan 节不该碰 CPU）。
+        if (string.IsNullOrEmpty(section))
+        {
+            try
+            {
+                var stock = QControl.Core.Power.CpuPowerLimit.Stock(st.CurrentPerfKey());
+                var cpu = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
+                    stock?.Pl1, stock?.Pl2, 0, 0, 0, 0, 0, 0);
+                r["cpu_tuning"] = cpu.DeepClone();
+            }
+            catch (Exception e)
+            {
+                // 失败不阻断整个恢复出厂（非管理员 / TS 在跑 / 没有 MSR 通道都会走到这里），
+                // 但要如实回给界面，别让用户以为已经复位了。
+                r["cpu_tuning"] = new JsonObject { ["ok"] = false, ["error"] = e.Message };
+            }
+        }
+
         // 配置树换了，但 OSD 归属 / 日志句柄 / 自动记录 / 自动熄灯状态机都不读配置树
         // （各自只有设置页那一个入口）⇒ 必须按新值重放一遍，否则"恢复了出厂"只是
         // 磁盘上恢复了，进程还按旧设置跑，直到重启（2026-11-26 审查）。

@@ -136,7 +136,7 @@
               <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,12,0,0">
                 <Button x:Name="ResetButton" Content="恢复出厂" Style="{StaticResource MiniButtonDanger}"
                         Margin="0,0,8,0" Click="Reset_Click"
-                        ToolTip="清空 presets 里改过的所有数值，并重新探测出厂基准"/>
+                        ToolTip="清空 presets 里改过的所有数值，重新探测出厂基准；CPU 的功耗墙与欠压也按当前档的原厂值写回（六路电压回到不偏移）"/>
                 <Button x:Name="SelfTestButton" Content="EC 写入自检" Style="{StaticResource MiniButton}"
                         Click="SelfTest_Click"
                         ToolTip="写一次键盘背光档位再读回，判断 EC 写入到底生不生效"/>
