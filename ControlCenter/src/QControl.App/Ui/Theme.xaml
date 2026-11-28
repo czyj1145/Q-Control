@@ -354,6 +354,10 @@
     <Setter Property="Focusable" Value="False"/>
     <!-- 三档按钮实测：138×102、padding 20px 6px -->
     <Setter Property="Padding" Value="6,18"/>
+    <!-- 高度钉死，两排按钮一样高（2026-11-28 用户：「系统模式和显卡模式的按钮统一大小」）。
+         系统模式那排是「图标 + 名称 + 一句说明」自然高 90；显卡那排只有「大图标 + 名称」，
+         自然高 70 ⇒ 不给下限就会短一截。90 是量出来的自然高，别再单独给 GfxCard 写 Height。 -->
+    <Setter Property="MinHeight" Value="90"/>
     <Setter Property="Margin" Value="0,0,8,0"/>
     <Setter Property="Template">
       <Setter.Value>
