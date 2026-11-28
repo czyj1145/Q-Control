@@ -33,9 +33,9 @@ internal static class Router
         ["/api/osd"] = "osd",
         ["/api/device"] = "device",
         ["/api/model"] = "model",
-        // 诊断口：真实实现总会回数据（它会当场 ensure 一次 HWiNFO）；
+        // 诊断口：ring0 读数通道（驱动 / 模块 / PCH 路线 / 各项读数是否命中）；
         // 桩只用于纯桩模式下别落成 404。
-        ["/api/debug/hwinfo"] = "debug_hwinfo",
+        ["/api/debug/pawnio"] = "debug_pawnio",
         // 诊断口：进程内存拆账（工作集 / 提交 / 托管堆各代 / 最近一次归还工作集）。
         // 2026-10-27 加，回答「还能不能再压」时用它，别再靠猜。
         ["/api/debug/mem"] = "debug_mem",
@@ -90,10 +90,6 @@ internal static class Router
         ["/api/hardware/refresh"] = "后台重采硬件档案（只读）",
         ["/api/osd"] = "弹一条 OSD 提示",
         ["/api/vendor/stop"] = "退出原厂控制中心进程",
-        // ---- HWiNFO 诊断 / 修复 ----
-        ["/api/hwinfo/restart"] = "杀掉所有实例再拉起",
-        ["/api/hwinfo/foreign-sm"] = "给用户自己的实例打开共享内存导出",
-        ["/api/debug/hwinfo/restart"] = "诊断：重启 HWiNFO 看共享内存是否恢复",
         // 诊断：当场 GC + 归还工作集，回前后数字（平时由关窗 / 空闲自动触发）
         ["/api/debug/mem/trim"] = "诊断：当场回收并归还工作集（回前后 MB）",
         // ---- 风扇曲线 ----

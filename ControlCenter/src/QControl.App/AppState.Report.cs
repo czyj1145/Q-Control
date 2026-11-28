@@ -11,7 +11,6 @@ using QControl.App.Mem;
 using QControl.App.Osd;
 using QControl.Core.Model;
 using QControl.Hal.Ec;
-using QControl.Hal.HwInfo;
 using QControl.Hal.Nvml;
 using QControl.Hal.Sensors;
 using QControl.Hal.Sys;
@@ -675,164 +674,6 @@ public sealed partial class AppState
         return arr;
     }
 
-    /// <summary>
-    /// 「那六项 HWiNFO 专属读数**这一拍有没有**」—— 没有就给界面一句话；有就 null。
-    ///
-    /// 判据是**读数本身**，不是"进程在不在 / 段能不能打开"（2026-11-22 改）：
-    /// 早先那两条都会漏报，而漏报的表现就是用户说的「检测到 HWiNFO，但没读数，又不提示」：
-    ///   · 只判"进程在跑" ⇒ 进程压根没起来（拉起被退避挡住、按需模式还没拉、用户自己那份
-    ///     被杀掉）时永远不吭声，界面上只是那六行**静悄悄空着**；
-    ///   · 只判"段能读到新鲜帧" ⇒ 帧在、标签却一个都对不上（布局变了 / 另一份实例没开
-    ///     导出）时也是静悄悄。
-    /// 所以改成：六项里**任意一项**读到值就算它干活了；一项都没有才准备报。
-    ///
-    /// `kind` 是给界面分文案用的：
-    ///   · `Notfound`   —— 连 `HWiNFO64.exe` 都没有（下载 / 重新检测那条）；
-    ///   · `Nodata`     —— 进程在跑，但一项都没读到（多半是没开「共享内存导出」/ 12 小时到期）；
-    ///   · `NotRunning` —— 进程没在跑，而 exe 是在的（所以界面仍要说，不能说"未找到"）。
-    /// </summary>
-    private JsonObject? HwinfoBlock(bool hwAny)
-    {
-        // 整帧断档（窗口关着 / 没人看）⇒「这一轮多久没读到数」重新计时。
-        // 不重置的话：关窗五分钟再打开，会立刻弹一行"没有数据"（其实它刚被拉起来，还没到）。
-        var now = Environment.TickCount64;
-        if (now - _hwFullAt > 5000) _hwNoDataSince = 0;
-        _hwFullAt = now;
-
-        if (hwAny)                                    // 有读数 ⇒ 它在干活，什么都不用说
-        {
-            _hwNoDataSince = 0;
-            return NotBlocked();
-        }
-        // 用户关掉了这个数据源 ⇒ 别贴告示，但也别声称"恢复"
-        if (HwinfoMode() == "off")
-        {
-            _hwNoDataSince = 0;
-            return NotBlocked(quiet: true);
-        }
-
-        // 连 exe 都没有 ⇒ 只有「未找到」那条说得清（下载 / 重新检测）。这里必须照实回一个
-        // kind，**不能返回 null**（2026-11-22 19:38 修）：界面那头是拿"没有读数"当门去看
-        // 有没有 exe 的，这里一沉默，那行「HWiNFO 未找到」就永远不出现 ——
-        // 表现是"程序连有没有 HWiNFO 都测不出来了"。这一态不用等（exe 不在，等多久都不出数）。
-        if (!HwDirFound())
-        {
-            _hwNoDataSince = 0;
-            return Blocked("notfound", false,
-                "没找到 HWiNFO64.exe（程序目录下的 HWiNFO 文件夹里没有它）", null, null);
-        }
-
-        // ⚠️ 静默期只用**一条单调的时钟**：「这一轮连续多久没读到数」（2026-11-22 22:52 重做）。
-        //    以前是 `InLaunchWarmup()` 的 25 秒静默 —— 而**每次退避重试都会重新武装它**，
-        //    于是"拉起失败 → 25 秒静默 → 6 秒计时 → 界面 3 拍确认"这条链永远攒不满：
-        //    探针每 40~54 秒重试一次，界面刚数到第 2 拍又被静默清零。实测（22:45）就是
-        //    后端 22:45:22 已经判出"没找到"，用户 22:45:25 打开设置页却什么都看不到，
-        //    一直等到 22:46:39 它自己拉起来为止。
-        //    重试**不该**把"没数"这段时间洗掉 —— 它恰恰是问题本身。
-        //    12 秒盖得住一次正常拉起（实测 3.6~7.4 秒），也短到用户会注意到。
-        if (_hwNoDataSince == 0) _hwNoDataSince = now;
-        if (now - _hwNoDataSince < 12000) return NotBlocked(quiet: true);
-
-        if (HwInfoProcess.IsRunning())
-        {
-            var reason = "HWiNFO 在运行，但六项读数一项都没读到"
-                         + "（多半是另一份实例没开「共享内存导出」，或免费版 12 小时到期）";
-            return Blocked("nodata", true, reason, null, null);
-        }
-
-        // 拉起被退避挡住时，光说"没在跑"没用 —— 用户需要知道"为什么"和"什么时候会自己再试"
-        var (left, why) = HwInfoProcess.LaunchBlock;
-        var wait = left > 0
-            ? $"上次没起来（{why}），约 {(left < 60 ? $"{left:0} 秒" : $"{left / 60:0} 分钟")}后才会自己再试"
-            : null;
-        var why2 = why is null
-            ? "HWiNFO 没在运行（exe 找到了，进程没起来）"
-            : $"HWiNFO 没在运行：{wait}";
-        return Blocked("notrunning", false, why2, left, why);
-    }
-
-    private JsonObject Blocked(string kind, bool running, string reason, double? left, string? why)
-    {
-        // 进出这一态各留一行日志（设置页那行提示只在"真的没数"时才出现，
-        // 事后凭日志能对上时间线：什么时候开始的、为什么、有没有自己恢复）。
-        NoteBlockLogged(kind, reason);
-        return new JsonObject
-        {
-            ["kind"] = kind,
-            ["running"] = running,
-            ["reason"] = reason,
-            ["blocked_for"] = left is > 0 ? Math.Round(left.Value) : null,
-            ["block_reason"] = why,
-            // 「这一轮已经多久没读到数了」—— 用户对时间线时最常问的就是这个（秒）
-            ["no_data_for"] = _hwNoDataSince == 0
-                ? null
-                : Math.Round((Environment.TickCount64 - _hwNoDataSince) / 1000.0),
-        };
-    }
-
-    /// <summary>
-    /// 不报这条提示。<paramref name="quiet"/> = 只是"这一拍先别说话"（还没满 12 秒静默期 /
-    /// 数据源关了），**不算恢复** —— 不能打"读数已恢复"，那是在撒谎（2026-11-22 22:40 改：
-    /// 20:33 那条"恢复"其实是静默期挡掉的，下一拍又报了"没找到"）。
-    /// ⚠️ 这里**绝不碰 `_hwNoDataSince`**：静默期不能因为"又重试了一次"就重新计时，
-    ///    那正是 22:45 那版看不到提示的原因（见 HwinfoBlock 里那段说明）。
-    /// </summary>
-    private JsonObject? NotBlocked(bool quiet = false)
-    {
-        if (_hwBlockLogged is not null)
-        {
-            if (!quiet) Console.WriteLine("[hwinfo] 读数已恢复（之前那条提示消失）");
-            _hwBlockLogged = null;
-        }
-        return null;
-    }
-
-    private string? _hwBlockLogged;
-    /// <summary>「这一轮连续多久没读到那六项」的起点（TickCount64，0 = 还没开始计）。</summary>
-    private long _hwNoDataSince;
-    /// <summary>上一次整帧的时刻 —— 断档超过 5 秒就说明刚才没人在看，计时重来。</summary>
-    private long _hwFullAt;
-
-    private void NoteBlockLogged(string kind, string reason)
-    {
-        if (_hwBlockLogged == kind) return;
-        _hwBlockLogged = kind;
-        Console.WriteLine(kind == "notrunning"
-            ? "[hwinfo] 提示：没在运行 —— " + reason
-            : "[hwinfo] 提示：" + reason);
-    }
-
-    /// <summary>
-    /// 本机有没有 `HWiNFO64.exe`（`HwInfoProcess.Dir()`，**带 5 秒缓存**）。
-    ///
-    /// 为什么要缓存：探测要从 exe 目录往上翻最多 10 层、每层试两个路径，快照每秒一次，
-    /// 而这件事一分钟内不会变 —— 每次都扫盘纯属浪费。只在"没在跑"的时候才会问。
-    /// </summary>
-    private bool HwDirFound()
-    {
-        var now = Environment.TickCount64;
-        if (_hwDirFound is null || now - _hwDirAt > 5000)
-        {
-            try { _hwDirFound = HwInfoProcess.Dir() is not null; }
-            catch { _hwDirFound = false; }
-            _hwDirAt = now;
-        }
-        return _hwDirFound == true;
-    }
-
-    private bool? _hwDirFound;
-    private long _hwDirAt;
-
-    /// <summary>
-    /// 「重新检测」时把上面那份目录缓存作废 —— 否则用户刚把 exe 放好、点了按钮，
-    /// 界面还得再等最多 5 秒才认（toast 说"已找到"而这一行还写着"未找到"）。
-    /// </summary>
-    internal void InvalidateHwinfoDirCache()
-    {
-        _hwDirFound = null;
-        _hwDirAt = 0;
-    }
-
     public void Dispose()
     {
         _running = false;
@@ -858,10 +699,6 @@ public sealed partial class AppState
         _fan.Dispose();
         _sensors.Dispose();
         _ec.Dispose();
-        // 收掉**我们自己拉起的**那个 HWiNFO（用户手动开的那份不碰）。
-        // 口径是只停我们自己拉起的那个：
-        // 否则点完「修复」再退控制中心，那个实例会一直留在后台占着共享内存。
-        try { HwInfoProcess.StopOurs(); } catch { /* 退出路径不抛 */ }
         // 历史档收句柄：最后一行已经 flush 过，这里只是把文件关干净（下次启动追加）
         try { HistoryStore.Close(); } catch { /* 退出路径不抛 */ }
     }

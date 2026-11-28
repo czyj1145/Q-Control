@@ -110,56 +110,16 @@ public sealed class DiskSensors
         => src.Select(x => (JsonObject)x.DeepClone()).ToList();
 
     /// <summary>
-    /// 界面用的完整档案 = 静态身份 + **每次现读的 SMART**。
+    /// 界面用的完整档案 = 静态身份 + **现读的 SMART**。
     ///
-    /// SMART 五项（temp/life/spare/writes_gb/reads_gb）只有 HWiNFO 有 ——
-    /// 唯一能取 NVMe 温度/磨损的系统接口 `MSFT_StorageReliabilityCounter` 在本机是空的，
-    /// NVMe 协议查询/温度属性/透传命令在本机存储栈上也全部被拒（2026-11-02 实测，见类注释）。
-    /// 传 null（HWiNFO 没跑）时只回身份字段，那几项**整键不出现**，
-    /// 界面按既有约定整行隐藏（不显示 `--`，也不填 0）。
+    /// SMART 五项（temp/life/spare/writes_gb/reads_gb）走 <see cref="DiskSmart"/>
+    /// （DiskInfoToolkit）。取不到的项**整键不出现**，界面按既有约定整行隐藏
+    /// （不显示 `--`，也不填 0）。
     /// </summary>
-    public List<JsonObject> Info(QControl.Hal.HwInfo.HwInfoReader? hw = null)
+    public List<JsonObject> Info()
     {
         var list = Identity();
-
-        // 原生 SMART 优先（DiskInfoToolkit，2026-11-27 起）：一次读全五项，
-        // 不再需要 HWiNFO。它读不到（非管理员 / 不支持的盘）时下面的 HWiNFO 段补。
         ApplyLocalSmart(list);
-
-        if (hw is null) return list;
-
-        List<QControl.Hal.HwInfo.HwInfoReader.SmartRecord> smart;
-        try { smart = hw.FindDriveSmart(); }
-        catch { return list; }
-        if (smart.Count == 0) return list;
-
-        foreach (var d in list)
-        {
-            var model = d["model"]?.GetValue<string>() ?? "";
-            var serial = d["serial"]?.GetValue<string>() ?? "";
-            var driveVols = (d["volumes"] as JsonArray)?
-                            .Select(x => x?.GetValue<string>() ?? "")
-                            .Where(s => s.Length > 0)
-                            .ToList() ?? [];
-            var rec = MatchSmart(smart, model, serial, driveVols);
-            if (rec is null) continue;
-
-            // ⚠️ **只补缺**：原生已经填过的项不许被 HWiNFO 覆盖 ——
-            //    两边的写入量口径/采样时刻不同，混着用会出现"数字来回跳"。
-            if (!d.ContainsKey("temp") && rec.Temp is { } t) d["temp"] = t;
-            if (!d.ContainsKey("life") && rec.Life is { } lf) d["life"] = lf;
-            if (!d.ContainsKey("spare") && rec.Spare is { } sp) d["spare"] = sp;
-            if (!d.ContainsKey("writes_gb") && rec.WritesGb is { } w) d["writes_gb"] = w;
-            if (!d.ContainsKey("reads_gb") && rec.ReadsGb is { } r) d["reads_gb"] = r;
-
-            // 兜底：原生映射没给出卷列表时才用 HWiNFO 组名里带的
-            if (!d.ContainsKey("volumes") && rec.Volumes is { Count: > 0 } vols)
-            {
-                var arr = new JsonArray();
-                foreach (var v in vols) arr.Add(v);
-                d["volumes"] = arr;
-            }
-        }
         return list;
     }
 
@@ -190,57 +150,6 @@ public sealed class DiskSensors
             if (rec.WritesGb is { } w) d["writes_gb"] = w;
             if (rec.ReadsGb is { } r) d["reads_gb"] = r;
         }
-    }
-
-    /// <summary>
-    /// 把 HWiNFO 的 SMART 记录对到盘上。**序列号 → 卷 → 型号**，逐级降级（2026-11-12 修）。
-    ///
-    /// 只按型号对，两块同型号盘必然张冠李戴（HWiNFO 的组名里其实带着 SID，就是序列号）；
-    /// 而"前缀匹配 + 取第一条"还会在型号 A 是型号 B 前缀时（`…HAJQ` vs `…HAJQ-000L2`）
-    /// 把两块盘对到同一条，结果取决于字典枚举顺序。
-    /// 所以：序列号全等 → 卷列表有交集（NVMe 的 WMI 序列号是命名空间 ID，和 HWiNFO 的
-    /// 真序列号对不上，卷是更靠谱的判据）→ 型号全等 → 唯一的型号前缀；
-    /// **一旦有歧义就返回 null**（宁可这一行不显示 SMART，也不要显示另一块盘的温度/写入量）。
-    /// </summary>
-    private static QControl.Hal.HwInfo.HwInfoReader.SmartRecord? MatchSmart(
-        List<QControl.Hal.HwInfo.HwInfoReader.SmartRecord> smart,
-        string model,
-        string serial,
-        List<string> volumes)
-    {
-        static string Norm(string s) => new(s.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
-
-        var ns = Norm(serial);
-        if (ns.Length >= 6)
-        {
-            var bySn = smart.Where(x => Norm(x.Sid ?? "") == ns).ToList();
-            if (bySn.Count == 1) return bySn[0];
-            if (bySn.Count > 1) return null;
-        }
-
-        if (volumes.Count > 0)
-        {
-            var byVol = smart.Where(x => x.Volumes is { Count: > 0 } v
-                                         && v.Any(vv => volumes.Contains(vv, StringComparer.OrdinalIgnoreCase)))
-                             .ToList();
-            if (byVol.Count == 1) return byVol[0];
-            if (byVol.Count > 1) return null;
-        }
-
-        var n = Norm(model);
-        if (n.Length == 0) return null;
-
-        var exact = smart.Where(x => Norm(x.Model) == n).ToList();
-        if (exact.Count == 1) return exact[0];
-        if (exact.Count > 1) return null;          // 同型号又没序列号/卷可对：别猜
-
-        var prefix = smart.Where(x =>
-        {
-            var nk = Norm(x.Model);
-            return nk.Length > 0
-                   && (nk.StartsWith(n, StringComparison.Ordinal) || n.StartsWith(nk, StringComparison.Ordinal));
-        }).ToList();
-        return prefix.Count == 1 ? prefix[0] : null;
     }
 
     private static double Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;

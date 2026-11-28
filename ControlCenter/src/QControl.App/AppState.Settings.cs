@@ -11,7 +11,6 @@ using QControl.App.Mem;
 using QControl.App.Osd;
 using QControl.Core.Model;
 using QControl.Hal.Ec;
-using QControl.Hal.HwInfo;
 using QControl.Hal.Nvml;
 using QControl.Hal.Sensors;
 using QControl.Hal.Sys;
@@ -414,7 +413,7 @@ public sealed partial class AppState
             Logging.LogCapture.SetAuto(logAuto, temp);
             _model.Set(["log", "auto"], JsonValue.Create(logAuto));
             outObj["log_auto"] = logAuto;
-            // "出现**新的**错误"是准话：同一条错误反复报（典型是 HWiNFO 没装，重试一次报一次）
+            // "出现**新的**错误"是准话：同一条错误反复报（典型是 PawnIO 没装，重试一次报一次）
             // 只录第一段，60 分钟内不再重复开段 —— 见 LogCapture.ErrRepeatHold。
             outObj["note"] = logAuto
                 ? $"已开启自动记录：CPU/GPU 达到 {temp}°C，或出现新的错误时自动开始，回落后自动导出"
@@ -1036,7 +1035,7 @@ public sealed partial class AppState
     //
     // 这一组都是「杀进程」—— 不可逆、只由用户动作触发。唯一的自动路径是
     // 「启动时自动退出原厂软件」那颗开关（<see cref="StopVendorOnStart"/>），
-    // 那也是用户自己打开的；HWiNFO 的自救走 HwInfoHealth。所以这里的入口只有 POST。
+    // 那也是用户自己打开的。所以这里的入口只有 POST。
 
     /// <summary>
     /// `POST /api/vendor/stop`：先停服务再收进程（顺序见 <see cref="VendorControl"/>）。

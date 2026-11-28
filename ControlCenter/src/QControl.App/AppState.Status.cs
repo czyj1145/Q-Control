@@ -14,7 +14,6 @@ using QControl.App.Mem;
 using QControl.App.Osd;
 using QControl.Core.Model;
 using QControl.Hal.Ec;
-using QControl.Hal.HwInfo;
 using QControl.Hal.Nvml;
 using QControl.Hal.Sensors;
 using QControl.Hal.Sys;
@@ -379,8 +378,8 @@ public sealed partial class AppState
     /// 拼一帧。<paramref name="full"/> = false 时只拼"没人看也必须准"的部分（见 <see cref="FullSnapshotDue"/>）。
     ///
     /// ⚠️ 精简档**不做**的事，以及为什么：
-    ///   · `_hw` 的六处 Find（HWiNFO）—— 托盘态 HWiNFO 本来就不跑，问了也是白问；
-    ///   · `device` / `env` / `reboot` / `vendor` / `pch` / `hwinfo_block`
+    ///   · `hwmon`（电池功率 / 虚拟内存）—— 只有界面会看；
+    ///   · `device` / `env` / `reboot` / `vendor` / `pch`
     ///     —— 全是界面与诊断用的展示字段（`vendor` 还要枚举进程）；
     ///   · 磁盘档案（每帧 IOCTL 探盘 + SMART）—— 插拔检测失败最多"晚一秒到界面"。
     /// ⚠️ 精简档**必须**保留：`ec`（历史/熄灯/档位）、`perf`（拔电切档）、
@@ -429,25 +428,20 @@ public sealed partial class AppState
             && PowerReadingSettled(plugged))
             _onBattery = !plugged;
 
-        // ---- CPU 功耗 / 电压的两个补充来源 ----
+        // ---- CPU 功耗 / 电压 ----
         // 功耗：PawnIO 直读 RAPL 能量计数（0x611）**优先** —— 与 PDH 那条同源，
         //       但每拍现读、不受 PDH 采样窗口影响。它第一拍只建基线（返回 null），
-        //       那几帧正好由 PDH 的旧路 / HWiNFO 顶上。
-        // 电压：Windows 没有这个接口、EC 也没有这个字段 —— PawnIO 读 0x198 的 VID，
-        //       再不行才问 HWiNFO。
+        //       那几帧正好由 PDH 的旧路顶上。
+        // 电压：Windows 没有这个接口、EC 也没有这个字段 —— PawnIO 读 0x198 的 VID。
+        //       两条通道都没有时，这个键**整个不出现**（界面隐藏），绝不给 0。
         if (snap["cpu"] is JsonObject cpu)
         {
             var pawn = Pawn();
             if (pawn?.PkgPowerW() is { } pw) cpu["power"] = pw;
-            else if (cpu["power"] is null && full && _hw.FindCpuPower().Value is { } hpw)
-                cpu["power"] = Math.Round(hpw, 1);
-
             if (pawn?.CpuVoltageV() is { } cv) cpu["voltage"] = cv;
-            else if (cpu["voltage"] is null && full && _hw.FindCpuVoltage().Value is { } hcv)
-                cpu["voltage"] = Math.Round(hcv, 3);
         }
 
-        // ---- hwmon：三项原生拿不到、只能靠 HWiNFO 的读数 ----
+        // ---- hwmon：电池功率 / 虚拟内存（都是原生读数）----
         if (full) snap["hwmon"] = Hwmon(snap);
 
 
@@ -490,13 +484,13 @@ public sealed partial class AppState
         }
         snap["ec_available"] = _ecAvailable ?? false;
 
-        // ---- EC 读不到的温度/转速：HWiNFO 兜底（2026-11-02）----
-        // 未标定 layout 的机型（其他广达模具）EC 只回原始字节 ⇒ 这里把 CPU 温度、
-        // 显卡温度、两路转速补上，界面与历史曲线才有东西画。
+        // ---- EC 读不到的温度：原生通道兜底（2026-11-02 起，2026-11-28 去掉 HWiNFO）----
+        // 未标定 layout 的机型（其他广达模具）EC 只回原始字节 ⇒ 这里把 CPU 温度（DTS）
+        // 与显卡温度（NVML）补上，界面与历史曲线才有东西画。
         // ⚠️ 必须在**历史采样之前**（AppendHistory 读的就是这一帧的 ec），
         //    也必须在 EC 之后（原生有值时这个函数一个字节都不动）。
         // ⚠️ 只补快照，不补 `EcHal.CachedStatus()` —— 风扇曲线的温度来源保持"只认 EC"。
-        FillEcFromHwInfo(snap);
+        FillEcFromNative(snap);
 
         var tEc = Stopwatch.GetTimestamp();
 
@@ -580,16 +574,11 @@ public sealed partial class AppState
         snap["gfx_mode"] = _gfxMode;
 
         // ---- PCH：变化很慢，但 PawnIO 能每拍现读（几微秒）----
-        // 路线：PawnIO 的 IntelPCHThermal（PWRM 窗口，实测与 HWiNFO 逐拍一致）→
-        //       HWiNFO（只有它支持的平台才有，且要 2 秒轮询 + 5 拍轮转，别为它加开销）。
+        // 唯一来源是 PawnIO 的 IntelPCHThermal（PWRM 窗口，实测与 HWiNFO 逐拍一致）。
+        // 不可用（没装驱动 / 非 Intel）时 `pch` 为 null，冷却页整行隐藏。
         if (full)
         {
             if (Pawn()?.PchTempC() is { } pt) _pch = pt;
-            else if (_pch is null || _tick % 5 == 1)
-            {
-                try { _pch = _hw.FindPch().Value; }
-                catch { /* 保持上次值 */ }
-            }
             snap["pch"] = _pch;
         }
 
@@ -603,17 +592,6 @@ public sealed partial class AppState
             if (_vendor is null || _tick % 10 == 5)
                 _vendor = VendorRunning();
             snap["vendor"] = _vendor?.DeepClone();
-
-            // 六项 HWiNFO 专属读数有没有一项（CPU 电压 / 显存结温 / 电池功率 / 虚拟内存）。
-            // 判据必须是**这一拍真读到**的读数，不能算 `pch` —— 那一项是 `_pch` 缓存、
-            // 读不到会一直沿用上次值（见上面"变化很慢，5 轮一次"那段），拿它当证据
-            // 会让提示永远不出现（2026-11-22 踩到）。
-            var hwAny = snap["cpu"]?["voltage"] is not null
-                        || (snap["hwmon"] is JsonObject hwmon
-                            && (hwmon["gpu"] is not null || hwmon["battery"] is not null || hwmon["vmem"] is not null));
-
-            // HWiNFO 没给数（没在跑 / 在跑但读不到）：只说一句，不自动修
-            snap["hwinfo_block"] = HwinfoBlock(hwAny);
 
             snap["device"] = dev.Summary();
             snap["env"] = _ec.EnvInfo();
@@ -642,50 +620,27 @@ public sealed partial class AppState
         => (long)((to - from) * 1_000_000.0 / Stopwatch.Frequency);
 
     /// <summary>
-    /// `hwmon` 段：显存结温 / GPU 核心电压 / 电池充放电功率 / 虚拟内存。
+    /// `hwmon` 段：电池充放电功率 / 虚拟内存 —— **两项都是原生读数**。
     ///
-    /// 2026-11-27 起**只有 GPU 那两项还依赖 HWiNFO**：
+    /// 2026-11-28 去掉 HWiNFO 后这里不再有 GPU 那两项：
+    ///   · 显存结温 / GPU 核心电压**没有任何原生来源**（`nvidia-smi` 的
+    ///     `temperature.memory` 在笔记本 50 系上返回 N/A，NVML 只有核心温度，
+    ///     NVAPI 私有口不在我们手里）⇒ 按项目规矩整键不出现、界面隐藏；
     ///   · 电池功率 —— `battery` 段本来就有（`root\wmi BatteryStatus` 的 `Rate`）；
-    ///   · 虚拟内存 —— `psapi!GetPerformanceInfo` 的 commit charge，与 HWiNFO 同口径
-    ///     （同时刻对照 63.8%/20.9 GB 全等）；
-    ///   · GPU 显存结温 / 核心电压 —— **没有原生路**：`nvidia-smi` 的 `temperature.memory`
-    ///     在笔记本 50 系上返回 N/A，NVML 只有核心温度，NVAPI 私有口不在我们手里。
-    /// 取不到的键**整个不出现**，界面按段隐藏。
+    ///   · 虚拟内存 —— `psapi!GetPerformanceInfo` 的 commit charge。
     /// </summary>
     private JsonObject Hwmon(JsonObject snap)
     {
-        var gpu = new JsonObject();
-        if (_hw.FindGpuMemTemp().Value is { } mt) gpu["mem_temp"] = Math.Round(mt, 1);
-        if (_hw.FindGpuVoltage().Value is { } gv) gpu["voltage"] = Math.Round(gv, 3);
-
         var outObj = new JsonObject();
-        if (gpu.Count > 0) outObj["gpu"] = gpu;
 
-        // 电池功率：`battery` 段本来就有（root\wmi BatteryStatus 的 Rate，见 SystemSensors），
-        // 只有它没给的时候才问 HWiNFO。2026-11-27 起不再无条件依赖 HWiNFO。
+        // 电池功率：`battery` 段本来就有（root\wmi BatteryStatus 的 Rate，见 SystemSensors）。
         if (snap["battery"]?["rate_w"] is JsonNode nativeRate)
             outObj["battery"] = new JsonObject { ["rate_w"] = nativeRate.DeepClone() };
-        else if (_hw.FindBattRate().Value is { } rate)
-            outObj["battery"] = new JsonObject { ["rate_w"] = Math.Round(rate, 2) };
 
-        // 虚拟内存：psapi 的 commit charge，与 HWiNFO 那个 "Virtual Memory" 同口径
-        // （同时刻对照过 61%/20 GB 全等）。HWiNFO 只作兜底。
+        // 虚拟内存：psapi 的 commit charge。
         var vm = QControl.Hal.Sensors.SystemSensors.VirtualMemory();
-        if (vm.Count > 0)
-        {
-            outObj["vmem"] = vm;
-        }
-        else
-        {
-            var (vmem, _) = _hw.FindVmem();
-            if (vmem is not null)
-            {
-                var v = new JsonObject();
-                if (vmem["percent"] is { } p) v["percent"] = p;
-                if (vmem["used_gb"] is { } u) v["used_gb"] = u;
-                if (v.Count > 0) outObj["vmem"] = v;
-            }
-        }
+        if (vm.Count > 0) outObj["vmem"] = vm;
+
         return outObj;
     }
 }

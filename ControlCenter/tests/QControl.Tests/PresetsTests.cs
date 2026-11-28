@@ -18,10 +18,10 @@ public class PresetsTests
         // 这些节名是 /api/model/preset 的合法第一级 path 白名单，少一个就写不进配置。
         // 清单来自导出的 presets.default.json（不是我凭印象列的 —— 第一版就列错了
         // osd/app/hwmon/gpu/power，实际这五项都不在 DEFAULT_PRESETS 里）。
-        // hwinfo 是传感器数据源三档（presets.hwinfo.mode）的节，与 DEFAULT_PRESETS 同步带入。
+        // 2026-11-28 去掉 HWiNFO 之后不再有 `hwinfo` 节（数据源三档已删除）。
         var expected = new[]
         {
-            "version", "fan", "perf", "backlight", "gfx", "ec", "ui", "vendor", "log", "hwinfo", "light",
+            "version", "fan", "perf", "backlight", "gfx", "ec", "ui", "vendor", "log", "light",
         };
         foreach (var s in expected)
             Assert.True(PresetDefaults.HasSection(s), $"默认配置缺配置节 {s}");

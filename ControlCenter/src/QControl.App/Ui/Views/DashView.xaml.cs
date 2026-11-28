@@ -160,8 +160,9 @@ public partial class DashView : UserControl
     }
 
     /// <summary>
-    /// 显存：`已用 / 容量 (百分比)`，结温只有 HWiNFO 给，有就并进同一行省高度。
+    /// 显存：`已用 / 容量 (百分比)`。
     /// 取不到总容量 ⇒ **null**（整行隐藏），不是 "--"（与本类头的约定一致）。
+    /// ⚠️ 显存结温 2026-11-28 起不显示：那项只有 HWiNFO 能读，已整体移除。
     /// </summary>
     private static string? VramText(StatusDto status)
     {
@@ -170,14 +171,9 @@ public partial class DashView : UserControl
 
         var used = gpu.MemUsed ?? 0;
         var percent = used / total * 100;
-        var text = (used / 1024).ToString("F1", CultureInfo.InvariantCulture)
-                   + " / " + (total / 1024).ToString("F0", CultureInfo.InvariantCulture)
-                   + " GB (" + percent.ToString("F0", CultureInfo.InvariantCulture) + "%)";
-
-        if (status.Hwmon?.Gpu?.MemTemp is double mem && mem > 0)
-            text += " · " + mem.ToString("F0", CultureInfo.InvariantCulture) + "°C";
-
-        return text;
+        return (used / 1024).ToString("F1", CultureInfo.InvariantCulture)
+               + " / " + (total / 1024).ToString("F0", CultureInfo.InvariantCulture)
+               + " GB (" + percent.ToString("F0", CultureInfo.InvariantCulture) + "%)";
     }
 
     private void NoData()

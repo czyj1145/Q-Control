@@ -88,12 +88,27 @@
     <Reference Include="System.IO.Compression" />            <!-- ZipArchive（解载荷） -->
     <Reference Include="System.IO.Compression.FileSystem" /> <!-- ExtractToFile -->
     <Reference Include="System.Net.Http" />                  <!-- 下载 .NET 桌面运行时 -->
+    <Reference Include="System.ServiceProcess" />            <!-- 启动 PawnIO 驱动服务 -->
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- 左上角图标：与主程序、托盘同一个 .ico，视觉资产单一来源 -->
     <Resource Include="..\QControl.App\Assets\qcontrol.ico" Link="Assets\qcontrol.ico" />
+  </ItemGroup>
+
+  <!--
+    PawnIO 驱动与用户态库（2026-11-28）：官方的未修改原件，随安装包分发，
+    装的时候由 PawnIoInstall 用 SetupCopyOEMInf + UpdateDriverForPlugAndPlayDevices
+    注册（官方 setup.exe 没有静默开关）。
+    ⚠️ 许可：PawnIO 本体 GPL-2.0 / 模块 LGPL-2.1-or-later，见仓库
+       third_party/pawnio/COPYING。升级驱动时整体替换这四个文件并同步版本号。
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="Deps\pawnio\pawnio.inf" LogicalName="QControl.Setup.pawnio.pawnio.inf" />
+    <EmbeddedResource Include="Deps\pawnio\PawnIO.sys" LogicalName="QControl.Setup.pawnio.PawnIO.sys" />
+    <EmbeddedResource Include="Deps\pawnio\PawnIO.cat" LogicalName="QControl.Setup.pawnio.PawnIO.cat" />
+    <EmbeddedResource Include="Deps\pawnio\PawnIOLib.dll" LogicalName="QControl.Setup.pawnio.PawnIOLib.dll" />
   </ItemGroup>
 
   <!--

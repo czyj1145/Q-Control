@@ -16,8 +16,9 @@ namespace QControl.Hal.PawnIo;
 /// 本项目**不自己写模块**，只用官方 <c>IntelMSR</c> / <c>IntelPCHThermal</c>
 /// （LGPL-2.1-or-later，见 <c>third_party/pawnio/COPYING</c>）。
 ///
-/// **它必须已经装好**：本类只负责"打开设备"，不负责安装。设备打不开时所有读取
-/// 一律返回 null，上层据此退回 HWiNFO / EC —— 绝不假装有数。
+/// **它必须已经装好**：本类只负责"打开设备"，不负责安装（安装由安装器的
+/// <c>PawnIoInstall</c> 负责：随包分发官方 inf/sys/cat，装的时候注册）。
+/// 设备打不开时所有读取一律返回 null，上层据此退回 EC / 原生读数 —— 绝不假装有数。
 ///
 /// ⚠️ 打开设备需要管理员（ACL 只给 Administrators / SYSTEM）。Q-Control 平时就是
 ///    提权跑的（计划任务 Highest），所以正常路径没问题；用源码副本以普通权限调试时
@@ -27,12 +28,25 @@ public static class PawnIo
 {
     private const string LibName = "PawnIOLib.dll";
 
-    /// <summary>官方安装器的默认位置。我们自己不复制这个 DLL —— 跟着它的安装走。</summary>
-    private static readonly string[] DefaultDirs =
-    [
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PawnIO"),
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "PawnIO"),
-    ];
+    /// <summary>
+    /// 库的搜索顺序：**先程序目录**（安装器会把 `PawnIOLib.dll` 释放到
+    /// `&lt;安装目录&gt;\PawnIO\`，随包分发、版本可控），再退回官方安装器留下的目录。
+    /// </summary>
+    private static readonly string[] DefaultDirs = BuildDirs();
+
+    private static string[] BuildDirs()
+    {
+        var list = new List<string>();
+        var exeDir = AppContext.BaseDirectory;
+        if (!string.IsNullOrEmpty(exeDir))
+        {
+            list.Add(Path.Combine(exeDir, "PawnIO"));
+            list.Add(exeDir);
+        }
+        list.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PawnIO"));
+        list.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "PawnIO"));
+        return list.ToArray();
+    }
 
     private static readonly object Gate = new();
 

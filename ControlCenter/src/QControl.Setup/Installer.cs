@@ -95,12 +95,23 @@ internal static class Installer
         progress?.Report(new SetupProgress(88, "正在初始化配置目录…"));
         SeedConfig(o);
 
-        // ---- 3b. HWiNFO 落脚点 -----------------------------------------------
-        // 装完必须**看得见**这个文件夹：PCH 温度 / 电压 / 显存结温 / PL1·PL2 / 硬盘 SMART
-        // 这五项只有 HWiNFO 拿得到，而它不能随包分发（第三方软件，EULA 禁止 bundling）。
-        // 于是唯一的引导就是"把你自己那份 HWiNFO64.exe 放到 install\HWiNFO\ 里"——
-        // 目录不存在的话，这句话等于让用户自己建目录，等于没有引导。
-        EnsureHwinfoDir(installDir);
+        // ---- 3b. PawnIO 驱动（PCH 温度 / CPU 电压 / PL1·PL2 的唯一来源）---------
+        // 2026-11-28 起控制中心不再依赖 HWiNFO，这几项全靠这台机器上的 PawnIO。
+        // 让用户自己去官网下载安装等于把核心功能挂在一次额外操作上 —— 安装器本来
+        // 就是管理员、本来就在装东西，顺手装上（见 PawnIoInstall 的类注释）。
+        // 沙箱自检跳过：自检不该往系统里装驱动。
+        if (o.RootOverride is null)
+        {
+            ct.ThrowIfCancellationRequested();
+            progress?.Report(new SetupProgress(89, "正在准备传感器驱动…"));
+            var (pawnOk, pawnNote) = PawnIoInstall.Ensure(installDir);
+            if (pawnOk) Log.Info("PawnIO：" + pawnNote);
+            else Log.Warn("PawnIO 未就绪（PCH 温度 / CPU 电压 / PL1·PL2 会整行隐藏）：" + pawnNote);
+        }
+        else
+        {
+            Log.Info("沙箱自检：跳过 PawnIO 驱动安装");
+        }
 
         // ---- 4. 卸载程序副本（卸载入口指向它，原下载文件删了也能卸） -------------
         progress?.Report(new SetupProgress(92, "正在写入卸载程序…"));
@@ -146,55 +157,6 @@ internal static class Installer
         Log.Info("已写入默认配置：" + modelPath);
     }
 
-    /// <summary>
-    /// 建好 `&lt;安装目录&gt;\HWiNFO\` 并放一张说明。
-    ///
-    /// 为什么**只建目录、不放程序**：HWiNFO 是第三方软件，EULA 不允许随包分发（README 里
-    /// 也是这么写的）。但"没带程序"不等于"不给位置" —— 用户装完打开安装目录，看到
-    /// `HWiNFO\` 和里面那张字条，才知道那五项缺的数据该往哪儿补。
-    ///
-    /// 为什么只写说明、不覆盖：这个目录是**用户的**。升级安装时里面可能已经躺着他自己的
-    /// HWiNFO64.exe 和 HWiNFO64.INI，一个字都不能动（<see cref="IsUserData"/> 也放过它）。
-    /// </summary>
-    private static void EnsureHwinfoDir(string installDir)
-    {
-        try
-        {
-            var dir = Path.Combine(installDir, "HWiNFO");
-            Directory.CreateDirectory(dir);
-
-            var note = Path.Combine(dir, "把 HWiNFO64.exe 放在这里.txt");
-            if (File.Exists(note)) return;
-
-            // 带 BOM：记事本、PowerShell 5.1、cmd type 都认，不依赖系统代码页
-            //
-            // ⚠️ 引导的落点就是**这个文件夹本身**（2026-10-30 用户定）：安装器已经把目录建好、
-            //    把说明放好，用户只需要把 exe 拖进来。不要再指向 `%ProgramData%` 之类的
-            //    "共享位置" —— 那要用户自己建文件夹、还得知道路径怎么写，多一个会失配的地方。
-            File.WriteAllText(note,
-                "Q-Control 不随包分发 HWiNFO（第三方软件，许可不允许）。\r\n" +
-                "\r\n" +
-                "下面这几项只有 HWiNFO 拿得到，想看到它们，把你自己的 HWiNFO 放进来：\r\n" +
-                "  · PCH 温度      · CPU / GPU 核心电压   · 显存结温\r\n" +
-                "  · CPU PL1 / PL2 · 硬盘 SMART\r\n" +
-                "\r\n" +
-                "做法：把 HWiNFO64.exe（便携版即可）放到当前这个文件夹里，然后重启 Q-Control。\r\n" +
-                "不用改任何设置 —— 程序启动时会先在这个文件夹里找。\r\n" +
-                "\r\n" +
-                "这个文件夹空的、或者放的不是 HWiNFO，都不影响其它功能，只是上面那几行整行隐藏\r\n" +
-                "（不会显示假数据）。\r\n" +
-                "\r\n" +
-                "只有想放到别处时才需要设：环境变量 CC_HWI_DIR = 你那份 HWiNFO 的目录\r\n" +
-                "（它是最后一级，程序目录里这份存在时不会被用到）。\r\n",
-                new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
-            Log.Info("已建 HWiNFO 目录与说明：" + dir);
-        }
-        catch (Exception ex)
-        {
-            // 装不上这个目录不该让整个安装失败：程序本身照跑，只是少一份引导
-            Log.Warn("建 HWiNFO 目录失败：" + ex.Message);
-        }
-    }
 
     /// <summary>
     /// 给配置目录授 `Users:(OI)(CI)M`。

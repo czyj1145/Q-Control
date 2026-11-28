@@ -59,19 +59,11 @@ public sealed class GpuSensors : IDisposable
     private string? _igpuName;
     private DateTime _igpuRetryAt = DateTime.MinValue;
 
-    /// <summary>
-    /// HWiNFO 帧源 —— 只给核显那条路补温度/频率用（Windows 没有核显的原生接口）。
-    /// 为 null（没装 HWiNFO / 独立构造）时这两项就是 null，界面整行隐藏。
-    /// </summary>
-    private readonly Func<HwInfo.HwFrame?>? _hwFrame;
-
     /// <summary>型号（构造时取一次，两条路都没数时给 Unknown）。</summary>
     public string Name { get; }
 
-    public GpuSensors(Func<HwInfo.HwFrame?>? hwFrame = null)
+    public GpuSensors()
     {
-        _hwFrame = hwFrame;
-
         // 型号优先问 NVML：它已经初始化过了，再为一行字符串起一个 nvidia-smi 不值
         var nv = NvmlSensors.Read();
         if (nv is not null)
@@ -129,15 +121,14 @@ public sealed class GpuSensors : IDisposable
     }
 
     /// <summary>
-    /// 核显那一帧：名称 + 占用率，有 HWiNFO 时再补核心频率。
+    /// 核显那一帧：名称 + 占用率。
     ///
-    /// ⚠️ **温度不给**（2026-11-07 核实后去掉）：HWiNFO 的 `iGPU … GPU Core Temperature`
-    ///    与 `CPU … CPU GT Cores (Graphics)` 是同一个 DTS 点（实测同值），
-    ///    和 CPU 同 die 同散热，摆在显卡卡上会被误读成独显那种独立传感器。
+    /// ⚠️ **温度不给**（2026-11-07 核实后去掉）：与 CPU 是同一个 DTS 点、同 die 同散热，
+    ///    摆在显卡卡上会被误读成独显那种独立传感器。
     /// ⚠️ 功耗 / 显存也不给：
-    ///    · HWiNFO 的 `IGPU Power` 本机读到 67.8W（比整包还高，是包装值，别信）；
-    ///    · 显存只有 `GPU D3D Memory Dynamic`（动态占用），没有"总容量"，
-    ///      WMI 的 `AdapterRAM` 对核显是 32 位老字段、4GB 封顶，不可信。
+    ///    · 「IGPU Power」这类包装值比整包还高，不可信；
+    ///    · 显存只有动态占用，没有总容量（WMI 的 `AdapterRAM` 对核显是 32 位老字段）。
+    /// ⚠️ 频率也不给（2026-11-28）：唯一来源是 HWiNFO，按项目规矩拿不到就不放键。
     /// 按项目规矩：拿不到就不放键，界面整行隐藏，绝不用 CPU 温度之类的东西顶上去冒充。
     /// </summary>
     private JsonObject ReadIntegrated()
@@ -147,18 +138,12 @@ public sealed class GpuSensors : IDisposable
 
         var usage = _igpuUsage.Value();
 
-        double? clock = null;
-        if (_hwFrame is not null)
-            clock = new HwInfo.HwInfoReader(_hwFrame).FindIntegratedGpuClock().Clock;
-
-        var o = new JsonObject
+        return new JsonObject
         {
             ["available"] = true,
             ["name"] = name,
             ["usage"] = usage is null ? null : Math.Round(usage.Value, 1),
         };
-        if (clock is { } c) o["clock"] = Math.Round(c, 0);
-        return o;
     }
 
     /// <summary>核显型号。探到一次就记住；没探到时 10 秒后再问（WMI 打嗝时别每拍都去查）。</summary>

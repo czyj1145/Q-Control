@@ -6,8 +6,13 @@
 
   <!--
     设置页 —— **四张卡**（2026-10-22 由五张合并而来）：
-      EC 与数据源（整行）· 启动与窗口 ┃ 界面与按键 · 原厂软件（整行）。
-    EC 与数据源、原厂软件各占整行，中间两列并排。
+      EC 写入（整行）· 启动与窗口 ┃ 界面与按键 · 原厂软件（整行）。
+    EC 写入、原厂软件各占整行，中间两列并排。
+
+    ⚠️ 2026-11-28 去掉 HWiNFO 后卡片改名「EC 写入」：原来那张卡里还有「传感器数据源」
+       三档和它的病行提示，两条一起删了（读数改成全原生，没有可选项），
+       只剩「允许向 EC 写入」一行。别再把别的行往这张卡里塞成"两行"——
+       一行的高度就是它现在该有的高度。
 
     ⚠️ 2026-10-22 用户要求「卡片减少，类似的合在一起」：原「界面」（跟随系统外观一行）与
        「提示与反馈」（FN 提示条一行）是两张单行卡，同属观感/提示类偏好 ⇒ 并成一张
@@ -67,13 +72,13 @@
         <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
 
-      <!-- ==================== EC 与数据源（整行） ==================== -->
+      <!-- ==================== EC 写入（整行） ==================== -->
       <Border Grid.Row="0" Grid.ColumnSpan="2" Style="{StaticResource CardBox}">
         <DockPanel>
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Ec}"/>
-              <TextBlock Text="EC 与数据源" Style="{StaticResource CardTitle}"/>
+              <TextBlock Text="EC 写入" Style="{StaticResource CardTitle}"/>
             </StackPanel>
             <Border x:Name="EcTagBox" Style="{StaticResource CardTag}" HorizontalAlignment="Right">
               <TextBlock x:Name="EcTag" Text="读取中…" Style="{StaticResource CardTagText}"/>

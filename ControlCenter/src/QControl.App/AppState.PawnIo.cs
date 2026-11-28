@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using QControl.Hal.PawnIo;
 
 namespace QControl.App;
@@ -15,7 +16,7 @@ namespace QControl.App;
 /// </list>
 ///
 /// ⚠️ 这里**只管读**。PL 那种写操作不许走这条（另有一套带闸的路径）。
-/// ⚠️ 拿不到就返回 null，调用方退回 HWiNFO / EC —— 绝不拿 0 顶替。
+/// ⚠️ 拿不到就返回 null，调用方退回 EC / 原生的 NVML —— 绝不拿 0 顶替。
 /// </summary>
 public sealed partial class AppState
 {
@@ -56,7 +57,7 @@ public sealed partial class AppState
                 // 只在第一次失败时说一句：没装的机器上这行不该反复刷屏
                 if (_pawnFailStreak++ == 0)
                     Console.WriteLine("[pawnio] 不可用：" + (PawnIo.LastError ?? "未知原因")
-                                      + "（CPU/PCH 温度与功耗退回 HWiNFO/EC）");
+                                      + "（CPU/PCH 温度与功耗退回 EC/原生）");
                 return null;
             }
 
@@ -84,7 +85,46 @@ public sealed partial class AppState
         Console.WriteLine("[pawnio] 连续读失败，句柄已重建");
     }
 
-    /// <summary>诊断口：`/api/debug/hwinfo` 之类的地方报一句 PawnIO 的状态。</summary>
+    /// <summary>诊断口：`/api/debug/pawnio` 与采集包用的状态。</summary>
     private (bool Probed, bool Ready, string? Detail) PawnState()
         => (_pawnProbed, _pawn is not null, _pawnDetail);
+
+    /// <summary>
+    /// `GET /api/debug/pawnio` 与采集包里 `pawnio` 段的内容。
+    ///
+    /// 为什么必须有（2026-11-28 去掉 HWiNFO 之后）：PCH 温度、CPU 电压、PL1·PL2
+    /// 现在**只有这一条来源**。采集包里若只写"这几项是空的"，读的人没法区分
+    /// 「驱动没装」「没提权」「不是 Intel」「模块加载失败」—— 这里一次说清，
+    /// 并且顺手报出各项读数到底读到了没有。
+    /// </summary>
+    public JsonObject PawnioDiag()
+    {
+        var (probed, ready, detail) = PawnState();
+        var pawn = Pawn();
+
+        var reads = new JsonObject();
+        if (pawn is not null)
+        {
+            if (pawn.CpuTempC() is { } ct) reads["cpu_temp"] = ct;
+            if (pawn.PchTempC() is { } pt) reads["pch"] = pt;
+            if (pawn.PkgPowerW() is { } pw) reads["cpu_power"] = Math.Round(pw, 1);
+            if (pawn.CpuVoltageV() is { } cv) reads["cpu_voltage"] = Math.Round(cv, 3);
+            if (pawn.ReadPowerLimits() is { } pl)
+            {
+                reads["pl1"] = pl.Pl1;
+                reads["pl2"] = pl.Pl2;
+            }
+        }
+
+        return new JsonObject
+        {
+            ["ok"] = ready,
+            ["probed"] = probed,
+            ["detail"] = detail ?? PawnIo.LastError,
+            ["lib"] = PawnIo.LibPath,
+            ["tjmax"] = pawn?.TjMax is { } tj && tj > 0 ? tj : null,
+            ["pch_route"] = pawn?.PchRoute is { } r && r > 0 ? r : null,
+            ["reads"] = reads,
+        };
+    }
 }

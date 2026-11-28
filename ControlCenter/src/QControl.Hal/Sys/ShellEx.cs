@@ -3,9 +3,7 @@ using System.Runtime.InteropServices;
 namespace QControl.Hal.Sys;
 
 /// <summary>
-/// `ShellExecuteEx` 的最小封装。全项目只有两个用途：
-///   · 以 `runas` 拉起 **UI Access** 程序（HWiNFO64 的清单只认 ShellExecute，
-///     `CreateProcess` 必返 `ERROR_ELEVATION_REQUIRED(740)`，见 <see cref="HwInfoProcess"/>）；
+/// `ShellExecuteEx` 的最小封装。全项目只有一个用途：
 ///   · 自己提权重启（见 <see cref="Elevation"/>）。
 ///
 /// 为什么合并成一份：`SHELLEXECUTEINFO` 的字段顺序/宽度是 ABI 契约，而且这个结构体

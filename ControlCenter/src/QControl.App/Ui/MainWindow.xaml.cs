@@ -574,8 +574,8 @@ public partial class MainWindow : Window
 
     private void OnTick(object? sender, EventArgs e)
     {
-        // 窗口开着还在看 = 那几项 HWiNFO 独占的读数还要用（按需模式的心跳）
-        _api.KeepHwinfoAlive();
+        // 窗口开着还在看 = 采样线程要继续出全量快照（关窗后走精简档）
+        _api.KeepUiAlive();
 
         var status = _api.HasState ? _api.Status() : null;
         UpdateChips(status);

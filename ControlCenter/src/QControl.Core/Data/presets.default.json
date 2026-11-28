@@ -78,10 +78,6 @@
   "source": "cpu",
   "temp_wall": 95
  },
- "hwinfo": {
-  "mode": "ondemand",
-  "idle_sec": 60
- },
  "light": {
   "auto_off_min": 0,
   "auto_off_on_lock": false

@@ -63,7 +63,7 @@ internal static partial class MachineReport
             ["device"] = dev.View(),
             ["ec"] = EcBlock(st, dev, notes),
             ["hardware"] = HardwareBlock(st, notes),
-            ["hwinfo"] = HwinfoBlock(st, notes),
+            ["pawnio"] = PawnioBlock(st, notes),
             ["self_check"] = notes,
         };
 
@@ -77,26 +77,25 @@ internal static partial class MachineReport
     }
 
     /// <summary>
-    /// HWiNFO 现状（共享内存到底出不出数）。
+    /// PawnIO 现状（ring0 读数通道到底通不通）。
     ///
-    /// 为什么要单开一节：**没有 EC 的机器（台式机）上，温度/转速/电压只有它一条路**，
-    /// 而 HWiNFO 从 7.0 起默认**不导出共享内存**（免费版连续跑满 12 小时还会自动关）。
-    /// 少了这一节，收到采集包的人只能从"功耗有数、温度没数"去反推 —— 2026-11-08 那台
-    /// 台式机就是这么查的，绕了一大圈。
+    /// 为什么要单开一节（2026-11-28 去掉 HWiNFO 后）：**PCH 温度、CPU 电压、PL1·PL2
+    /// 只有这一条来源**。少了这一节，收到采集包的人只能从"功耗有数、PCH 没数"去反推
+    /// 是驱动没装、没提权、不是 Intel，还是模块加载失败。
     /// 采不到也不许影响别的段：失败只留一条说明。
     /// </summary>
-    private static JsonObject HwinfoBlock(AppState st, JsonArray notes)
+    private static JsonObject PawnioBlock(AppState st, JsonArray notes)
     {
         try
         {
-            var diag = st.HwinfoDiag();
-            if (diag["ok"] is not JsonValue ok || !ok.TryGetValue<bool>(out var good) || !good)
-                notes.Add("HWiNFO：" + Str(diag["note"]));
-            return diag;
+            var d = st.PawnioDiag();
+            if (d["ok"]?.ToJsonString() != "true")
+                notes.Add("PawnIO：" + (Str(d["detail"]) is { Length: > 0 } t ? t : "通道不可用"));
+            return d;
         }
         catch (Exception e)
         {
-            notes.Add("HWiNFO 状态采集失败：" + e.Message);
+            notes.Add("PawnIO 状态采集失败：" + e.Message);
             return new JsonObject();
         }
     }
@@ -504,62 +503,31 @@ internal static partial class MachineReport
             }
         }
 
-        // ---------------- HWiNFO ----------------
-        // 放在 EC 后面：没有 EC 的机器（台式机）上，温度/转速/电压全在这一节里交代清楚，
-        // 否则收到的报告只剩"连不上 EC"，没人知道现场为什么一个传感器都没有。
-        if (r["hwinfo"] is JsonObject hw)
+        // ---------------- PawnIO ----------------
+        // 放在 EC 后面：PCH 温度 / CPU 电压 / PL1·PL2 只有这一条来源，
+        // 空着的时候必须能在这里看出是哪一环断了（没装驱动 / 没提权 / 不是 Intel）。
+        if (r["pawnio"] is JsonObject pw)
         {
-            Head("传感器读数来源（HWiNFO）");
-            var found = hw["exe_found"]?.ToJsonString() == "true";
-            Kv("程序目录里有它", found ? "是" : "否（见「采集说明」怎么放）");
-            Kv("进程", hw["running"]?.ToJsonString() == "true"
-                ? "在跑" + (hw["ours_running"]?.ToJsonString() == "true" ? "（控制中心拉起的）" : "（用户自己开的）")
-                : "没在跑");
-            Kv("共享内存", (hw["segment"]?.ToJsonString() == "true" ? "段在" : "段不在")
-                + " / " + (hw["fresh"]?.ToJsonString() == "true"
-                    ? "新鲜"
-                    : "不新鲜（" + (hw["age_sec"] is { } ag ? ag.ToJsonString() + " 秒前" : "无时间戳") + "）"));
-            if (Str(hw["layout"]) is { Length: > 0 } layout)
-                Kv("布局", layout + "  v" + (hw["version"]?.ToJsonString() ?? "?")
-                    + " r" + (hw["revision"]?.ToJsonString() ?? "?")
-                    + " · " + (hw["sensor_elem"]?.ToJsonString() ?? "?")
-                    + "/" + (hw["reading_elem"]?.ToJsonString() ?? "?")
-                    + " · " + (hw["n_sensors"]?.ToJsonString() ?? "?") + " 组 / "
-                    + (hw["n_readings"]?.ToJsonString() ?? "?") + " 条");
-            Kv("结论", Str(hw["note"]));
+            Head("ring0 读数通道（PawnIO）");
+            Kv("状态", pw["ok"]?.ToJsonString() == "true" ? "就绪" : "不可用");
+            if (Str(pw["detail"]) is { Length: > 0 } pdet) Kv("说明", pdet);
+            if (Str(pw["lib"]) is { Length: > 0 } plib) Kv("库", plib);
+            if (pw["tjmax"] is { } tjv) Kv("TjMax", tjv.ToJsonString() + " ℃");
+            if (pw["pch_route"] is { } prt)
+                Kv("PCH 路线", prt.ToJsonString() == "1" ? "PCI thermal BAR0" : "固定 PWRM 窗口");
 
-            if (hw["reads"] is JsonObject reads)
+            if (pw["reads"] is JsonObject preads)
             {
                 Line();
                 foreach (var (label, key) in new[]
                          {
-                             ("CPU 温度", "cpu_temp"), ("显卡温度", "gpu_temp"), ("风扇转速", "fans_rpm"),
+                             ("CPU 温度", "cpu_temp"), ("PCH 温度", "pch"),
                              ("CPU 功耗", "cpu_power"), ("CPU 电压", "cpu_voltage"),
-                             ("显存结温", "gpu_mem_temp"), ("PCH 温度", "pch"),
+                             ("PL1", "pl1"), ("PL2", "pl2"),
                          })
                 {
-                    var pair = reads[key] as JsonArray;
-                    if (pair is null) continue;
-                    var v = pair.Count > 0 ? pair[0] : null;
-                    var src = pair.Count > 1 ? Str(pair[1]) : "";
-                    // 转速那项是 `{cpu, gpu}`：两路都没有时别印 `{"cpu":null,"gpu":null}`
-                    var cell = v is null ? "（无）" : v.ToJsonString();
-                    if (v is JsonObject vo && vo.All(kv => kv.Value is null)) cell = "（无）";
-                    Line("  " + Pad(label, 16) + ": " + cell + (src.Length > 0 ? "  ← " + src : ""));
-                }
-            }
-
-            var temps = hw["temps"] as JsonArray;
-            if (temps is { Count: > 0 })
-            {
-                Line();
-                Sub($"段里认出来的温度读数（前 {Math.Min(temps.Count, 15)} 条，共 {temps.Count} 条）");
-                foreach (var t in temps.Take(15))
-                {
-                    if (t is not JsonObject to) continue;
-                    Line("    " + Pad(Str(to["group"]), 28) + " " + Str(to["label"]) + " = "
-                         + to["value"]?.ToJsonString() + " " + Str(to["unit"])
-                         + "  [type=" + to["type"]?.ToJsonString() + "]");
+                    var pv2 = preads[key];
+                    Line("  " + Pad(label, 16) + ": " + (pv2 is null ? "（无）" : pv2.ToJsonString()));
                 }
             }
         }

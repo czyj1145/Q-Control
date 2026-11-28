@@ -90,7 +90,7 @@
             <StackPanel x:Name="LeftBlock" Grid.Column="0" VerticalAlignment="Center"
                         HorizontalAlignment="Center">
               <StackPanel x:Name="FansHost" Orientation="Horizontal" HorizontalAlignment="Center"/>
-              <!-- PCH 温度：只有 HWiNFO 给，取不到整行隐藏（不留占位横线） -->
+              <!-- PCH 温度：由 PawnIO 读 PCH 热敏（PWRM 窗口），取不到整行隐藏（不留占位横线） -->
               <StackPanel x:Name="CoolKv" Orientation="Horizontal" HorizontalAlignment="Center"
                           Margin="0,10,0,0" Visibility="Collapsed">
                 <TextBlock Text="PCH 温度" Style="{StaticResource RowLabel}"/>

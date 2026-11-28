@@ -13,7 +13,7 @@ namespace QControl.App.Logging;
 ///
 /// 为什么需要：`--tray`（开机自启走这条）由静默启动器 `CreateNoWindow` 拉起，
 /// 主程序是控制台子系统但**没有控制台** —— `Console.WriteLine` 全部丢进黑洞。
-/// 2026-10-20 排查「开机有没有接管 / HWiNFO 有没有被拉起来」时，只能靠
+/// 2026-10-20 排查「开机有没有接管」时，只能靠
 /// `model.json` 的 mtime 反推，一眼日志都看不到，才有了这个文件。
 ///
 /// 设计取舍：
@@ -286,7 +286,7 @@ internal static partial class FileLog
             //    在半夜 12 点补一行"进程启动"会把人骗到。启动横幅由 Program 在
             //    Attach 成功后自己 <see cref="Note"/>。
 
-            // ⚠️ 这里**不挂** ProcessExit：Main 里已经挂了退出清理（交回转速 / 收 HWiNFO），
+            // ⚠️ 这里**不挂** ProcessExit：Main 里已经挂了退出清理（交回转速），
             //    而 ProcessExit 的处理器执行顺序不保证 —— 日志若先关，后面那几行退出日志就丢了。
             //    每行都 Flush + AutoFlush，进程退不退出都不影响已写内容，句柄交给 OS 回收。
             return sink.CurrentPath;

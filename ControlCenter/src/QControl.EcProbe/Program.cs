@@ -397,12 +397,12 @@ internal static class Program
                 Say("  EC 写入验证必须由你本人执行 —— 见 src/README.md 的确认清单。");
             }
 
-            // ------------------------------------------------------ HWiNFO 共享内存
-            var hwinfoOk = true;
-            if (argv.Contains("--hwinfo"))
+            // ------------------------------------------------------ PawnIO ring0 通道
+            var pawnioOk = true;
+            if (argv.Contains("--pawnio"))
             {
-                Section("[9] HWiNFO 共享内存（只有它能给的那几项）");
-                hwinfoOk = CheckHwInfo();
+                Section("[9] PawnIO（CPU 温度 / PCH / 功耗 / PL 墙的唯一来源）");
+                pawnioOk = CheckPawnIo();
             }
 
             // ------------------------------------------------------ 传感器对账
@@ -414,7 +414,7 @@ internal static class Program
             }
 
             // ------------------------------------------------------ 结论
-            var pass = okCount > 0 && denials >= 3 && (live is null || matched) && sensorsOk && hwinfoOk;
+            var pass = okCount > 0 && denials >= 3 && (live is null || matched) && sensorsOk && pawnioOk;
             return Summary(pass, okCount, samples, denials);
         }
     }
@@ -463,75 +463,41 @@ internal static class Program
     private static string Trim(string s) => s.Length <= 90 ? s : s[..90] + "…";
 
     /// <summary>
-    /// 读 HWiNFO 共享内存。这一段是 P5 的验收：段能不能打开、布局挑对没有、
-    /// 数据新不新鲜、三项只有 HWiNFO 能给的读数取到没有。
+    /// 读 PawnIO 的 ring0 通道。这是 CPU 温度 / PCH 温度 / 封装功耗 / PL1·PL2 的
+    /// **唯一来源**（2026-11-28 去掉 HWiNFO 之后），所以这一段要能一次看清
+    /// "驱动没装 / 没提权 / 模块加载失败 / MSR 不在白名单" 是哪一种。
     /// </summary>
-    private static bool CheckHwInfo()
+    private static bool CheckPawnIo()
     {
-        var exists = QControl.Hal.HwInfo.SharedMemoryFrame.SegmentExists();
-        Say($"  段存在     : {(exists ? "是" : "否（HWiNFO 没起，或没开共享内存导出）")}");
-        if (!exists) return false;
-
-        var frame = QControl.Hal.HwInfo.SharedMemoryFrame.Read(requireFresh: false);
-        if (frame is null)
+        var pawn = QControl.Hal.PawnIo.PawnIoSensors.TryCreate();
+        if (pawn is null)
         {
-            Fail("段打得开但解析失败 —— 布局对不上");
+            Fail("PawnIO 不可用：" + (QControl.Hal.PawnIo.PawnIo.LastError ?? "未知原因"));
             return false;
         }
 
-        var age = QControl.Hal.HwInfo.SharedMemoryFrame.AgeSeconds(frame);
-        var fresh = QControl.Hal.HwInfo.SharedMemoryFrame.IsFresh(frame);
+        using var _ = pawn;
+        Ok($"库         : {QControl.Hal.PawnIo.PawnIo.LibPath}");
+        Say($"  TjMax      : {pawn.TjMax} ℃");
+        Say($"  PCH 路线   : {pawn.PchRoute}（1 = PCI thermal BAR0，2 = 固定 PWRM 窗口，0 = 未通）");
 
-        Say($"  布局       : {frame.Layout}（声明 sensor {frame.SensorElemSize}B / reading {frame.ReadingElemSize}B）");
-        Say($"  版本       : v{frame.Version} rev {frame.Revision}");
-        Say($"  元素       : {frame.Sensors.Count} 个传感器组 / {frame.Readings.Count} 条读数");
-        Say($"  poll 年龄  : {age:F1} s   {(fresh ? "新鲜" : "⚠️ 冻结的残留段")}");
-
-        if (!fresh)
+        void Show(string label, double? v, string unit)
         {
-            Warn("数据不新鲜 —— 下面是冻结快照，不能当真数据用");
+            if (v is null) Warn($"{label,-12} 取不到");
+            else Ok($"{label,-12} {v.Value,8:F2} {unit}");
         }
 
-        var reader = new QControl.Hal.HwInfo.HwInfoReader(
-            () => QControl.Hal.HwInfo.SharedMemoryFrame.Read(requireFresh: false));
+        Show("CPU 温度", pawn.CpuTempC(), "°C");
+        Show("PCH 温度", pawn.PchTempC(), "°C");
+        Show("CPU 功耗", pawn.PkgPowerW(), "W");
+        Show("CPU 电压", pawn.CpuVoltageV(), "V");
 
-        Say("");
-        void Show(string label, (double? Value, string? Source) r, string unit)
-        {
-            if (r.Value is null) Warn($"{label,-14} 取不到");
-            else Ok($"{label,-14} {r.Value.Value,8:F2} {unit,-3}  ← {r.Source}");
-        }
+        if (pawn.ReadPowerLimits() is { } pl)
+            Ok($"PL1/PL2     pl1={pl.Pl1}W pl2={pl.Pl2}W");
+        else
+            Warn("PL1/PL2     取不到");
 
-        Show("PCH 温度", reader.FindPch(), "°C");
-        Show("CPU 电压", reader.FindCpuVoltage(), "V");
-        Show("CPU 功耗", reader.FindCpuPower(), "W");
-
-        var (limits, lsrc) = reader.FindCpuPowerLimits();
-        if (limits is null) Warn("PL1/PL2        取不到");
-        else Ok($"PL1/PL2        pl1={limits.GetValueOrDefault("pl1"):F0}W pl2={limits.GetValueOrDefault("pl2"):F0}W  ← {lsrc}");
-
-        Show("显存结温", reader.FindGpuMemTemp(), "°C");
-        Show("GPU 电压", reader.FindGpuVoltage(), "V");
-        Show("电池功率", reader.FindBattRate(), "W");
-
-        var (vmem, vsrc) = reader.FindVmem();
-        if (vmem is null) Warn("虚拟内存        取不到");
-        else Ok($"虚拟内存        {vmem["percent"]}% / {vmem["used_gb"]} GB  ← {vsrc}");
-
-        var smart = reader.FindDriveSmart();
-        if (smart.Count == 0) Warn("硬盘 SMART      取不到");
-        else foreach (var rec in smart)
-            Ok($"SMART {rec.Model}{(rec.Sid is { } sid ? " (" + sid + ")" : "")}: "
-               + $"temp={rec.Temp} life={rec.Life} spare={rec.Spare} "
-               + $"writes={rec.WritesGb}GB reads={rec.ReadsGb}GB "
-               + $"vols=[{string.Join(",", rec.Volumes ?? [])}]");
-
-        Say("");
-        Say("  前 8 条温度：");
-        foreach (var (g, l, v) in reader.ListTemps(8))
-            Say($"    {v,7:F1}°C  {g} / {l}");
-
-        return fresh;
+        return pawn.TjMax > 0 && pawn.PchRoute > 0;
     }
 
     /// <summary>

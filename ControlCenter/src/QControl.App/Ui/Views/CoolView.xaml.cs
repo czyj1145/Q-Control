@@ -258,7 +258,7 @@ public partial class CoolView : UserControl
         _fan2.SetRpm(ec?.Fan2Rpm);
         _fan3.SetRpm(LongOf(ec?.Fan3Rpm));
 
-        // PCH 只有 HWiNFO 给；取不到整行隐藏（项目铁律：不留占位横线、不补 0）
+        // PCH 走 PawnIO 的 IntelPCHThermal；取不到整行隐藏（项目铁律：不留占位横线、不补 0）
         if (status?.Pch is { } pch)
         {
             PchText.Text = Fmt(pch) + " °C";

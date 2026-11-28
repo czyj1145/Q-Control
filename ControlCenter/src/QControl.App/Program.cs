@@ -136,6 +136,7 @@ internal static class Program
                   --ui-reopen-selftest 连开连关 3 次界面（验「关窗口再打开」不崩，只读）
                   --ui-refresh-selftest 八页各点两下（验「重复点侧栏 = 原地刷新、不重建页」，只读）
                   --ui-fit-selftest    逐页复核"常态一屏装得下、不用滚动条"（不含关于页，只读）
+                  --fivr-scan          只读扫描 MSR 0x150 的电压域（回答"这台机器有几路能调"）
                   --update-source <url> 调试：把检查更新的两个源都指到 <url>（演练四种状态用）
                   --wait <ms>          截图前等多久（默认 6000：EC 有 0.45s 节流 +
                                        HWiNFO/PDH 要几秒才出功耗/电压，等短了那两行是空的）
@@ -291,6 +292,27 @@ internal static class Program
         if (argv.Contains("--gpu-oc-selftest"))
             return GpuOcCheck.Run();
 
+        // FIVR 电压域只读扫描：回答"这台机器到底有几路电压能调"。
+        // 只发读命令（0x150 的 bit32=0），一个设定都不动 —— 不是自检写，纯探测。
+        if (argv.Contains("--fivr-scan"))
+        {
+            var rows = QControl.Hal.Msr.FivrOffset.Scan();
+            if (rows.Count == 0)
+            {
+                Console.Error.WriteLine("[fivr] MSR 通道不可用：PawnIO 没装 / 不是管理员 / IntelMSR 模块没放行。");
+                return 3;
+            }
+
+            Console.WriteLine("[fivr] MSR 0x150 电压域扫描（只读，不改任何设定）：");
+            foreach (var (domain, raw, mv) in rows)
+            {
+                Console.WriteLine($"  domain {domain}: raw=0x{raw:X16}  "
+                                  + (mv is { } m ? $"{m} mV"
+                                                 : "无值（0 mV，或这一域不存在 —— 回读分不出）"));
+            }
+            return 0;
+        }
+
         // ------------------------------------------------------------ --show
         // 给 run-silent.wsf 的"已经在跑"分支用：它的活**只有**一件事 —— 把旧实例的窗口叫到前台。
         // 不走 AppState / 不起服务 / **不提权**（这一步只是发个具名事件，用户不该为此再点一次 UAC）。
@@ -394,7 +416,7 @@ internal static class Program
                 Router.UseRealData(path => path switch
                 {
                     "/api/status" => System.Text.Json.JsonSerializer
-                        .SerializeToUtf8Bytes(s.RequestHwinfoAndStatus(), ApiResponse.JsonOptions),
+                        .SerializeToUtf8Bytes(s.Status(), ApiResponse.JsonOptions),
                     "/api/history" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.History(), ApiResponse.JsonOptions),
                     "/api/model" => System.Text.Json.JsonSerializer
@@ -436,9 +458,9 @@ internal static class Program
                     "/api/gpu/info" => QControl.Hal.Sensors.GpuSensors.StaticInfo() is { } gi
                         ? System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(gi, ApiResponse.JsonOptions)
                         : null,
-                    // 诊断口：HWiNFO 进程/共享内存/窗口/托盘的全部现状（会当场 ensure 一次）
-                    "/api/debug/hwinfo" => System.Text.Json.JsonSerializer
-                        .SerializeToUtf8Bytes(s.DebugHwinfo(), ApiResponse.JsonOptions),
+                    // 诊断口：ring0 读数通道（PawnIO）的现状与各项读数命中情况
+                    "/api/debug/pawnio" => System.Text.Json.JsonSerializer
+                        .SerializeToUtf8Bytes(s.PawnioDiag(), ApiResponse.JsonOptions),
                     // 诊断口：进程内存拆账（工作集 / 提交 / 托管堆各代 / 上次归还工作集）
                     "/api/debug/mem" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.DebugMem(), ApiResponse.JsonOptions),
@@ -743,8 +765,6 @@ internal static class Program
         {
             try { tray?.Shutdown(1000); } catch { /* 退出路径不抛 */ }
             try { state?.Fan.Stop(release: true); } catch { /* 退出路径不抛 */ }
-            // 关控制台窗口（X）不走 Dispose：这里也要把「自己拉起的那个 HWiNFO」收掉
-            try { HwInfoProcess.StopOurs(); } catch { /* 退出路径不抛 */ }
             quit.Set();
         };
         quit.Wait();
@@ -999,8 +1019,8 @@ internal static class Program
             : " 数据源   : 真数据 — /api/status 与 /api/model 现算");
         // 条数**现算**，别再写死数字（加一条 POST 就会变成假话）
         Console.WriteLine($" 写操作   : {posts}/{posts} 条 POST 已接真"
-                          + "（GPU 超频/重启 HWiNFO 需要管理员，没权限会如实报原因）");
-        Console.WriteLine(" 诊断     : /api/debug/hwinfo 已接真（进程 / 共享内存 / 窗口 / 托盘 / 失败计数）");
+                          + "（GPU 超频/重启 需要管理员，没权限会如实报原因）");
+        Console.WriteLine(" 诊断     : /api/debug/pawnio 已接真（ring0 通道 / PCH 路线 / 各项读数命中）");
         Console.WriteLine(" 内存     : 关窗与空闲时归还工作集（/api/debug/mem 看拆账，/mem/trim 手动收一次）");
         Console.WriteLine(" 风扇曲线 : 默认交回 EC 固件；在散热页打开「自定义风扇」后才由软件曲线接管"
                           + "（失败每 30 秒自动重试）");

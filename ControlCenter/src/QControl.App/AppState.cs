@@ -12,7 +12,6 @@ using QControl.App.Mem;
 using QControl.App.Osd;
 using QControl.Core.Model;
 using QControl.Hal.Ec;
-using QControl.Hal.HwInfo;
 using QControl.Hal.Nvml;
 using QControl.Hal.Sensors;
 using QControl.Hal.Sys;
@@ -21,7 +20,7 @@ using QControl.Hal.Wmi;
 namespace QControl.App;
 
 /// <summary>
-/// 进程级状态：把 ModelStore / Device / EcHal / 传感器 / HWiNFO 串成一份快照。
+/// 进程级状态：把 ModelStore / Device / EcHal / 传感器串成一份快照。
 ///
 /// 采样循环（后台线程按固定间隔把各段拼成一帧缓存）：
 /// `Start()` 起一个每秒跑一次的线程，`/api/status` 直接读它刷出来的那一帧。
@@ -40,7 +39,6 @@ public sealed partial class AppState : IDisposable
 
     private readonly ModelStore _model;
     private readonly StatusSnapshot _sensors;
-    private readonly HwInfoReader _hw;
     /// <summary>
     /// NVML（显卡超频 + **GPU 读数**）。懒加载：nvml.dll 是 NVIDIA 驱动库，
     /// 加载 + 初始化要占一份工作集，所以字段初始化就写 <c>Instance</c> 等于在构造期
@@ -77,13 +75,6 @@ public sealed partial class AppState : IDisposable
     /// <summary>锁定 Win 键（低级键盘钩子，进程内，退出即自动恢复）。见 <see cref="Input.WinKeyLock"/>。</summary>
     private readonly Input.WinKeyLock _winLock = new();
     private readonly object _lock = new();
-
-    /// <summary>
-    /// HWiNFO 共享内存帧的进程级 TTL 缓存（1 秒）。**采样一帧里的 6 处
-    /// Find* 调用 + 硬盘 SMART + 看门狗都走它** —— 否则每秒要整段解析 6 次。
-    /// 刚重启完 HWiNFO 时 <see cref="HwFrameCache.Invalidate"/> 一下即可。
-    /// </summary>
-    private readonly HwFrameCache _hwCache;
 
     /// <summary>
     /// 历史曲线的**时间窗（秒）**。缓冲区保留"最近这么久"的采样，**不是固定 150 个点**。
@@ -163,26 +154,6 @@ public sealed partial class AppState : IDisposable
     /// </summary>
     private bool? _ecAvailable;
 
-    /// <summary>
-    /// 共享内存此刻能出数。**跨线程读写的**（看门狗线程 / 拉起线程 / HTTP 诊断口），
-    /// 所以要 volatile —— 不是修饰习惯，是 2026-10-31 日志里那条重复的
-    /// 「共享内存已就绪」的成因：拉起线程写它、看门狗线程读不到，于是又打了一条。
-    /// </summary>
-    private volatile bool _hwinfoReady;
-
-    /// <summary>本轮「就绪」是否已经打过日志（0/1，Interlocked）。翻回未就绪时清零。</summary>
-    private int _hwReadyLogged;
-    private int _hwinfoEnsuring;          // 单飞标志（Interlocked）
-
-    // ---- HWiNFO 按需模式（2026-10-21）----
-    /// <summary>"需要 HWiNFO" 到期的时刻（`Environment.TickCount64`，毫秒）。按需模式专用。</summary>
-    private long _hwNeedUntil;
-
-    /// <summary>上一拍是不是"需要"状态 —— 只在这个状态**翻转**的那一拍主动拉起。</summary>
-    private bool _hwNeededPrev;
-
-    /// <summary>「非管理员：不收进程」这句话只说一次，别每 2 秒刷一行。</summary>
-    private bool _hwKeptLogged;
     private int _curveHealTick;           // 曲线自愈计数（每 30 拍试一次，与 _tick 分开）
     private JsonObject? _ident;
 
@@ -290,12 +261,7 @@ public sealed partial class AppState : IDisposable
         _ec = new EcHal(io, () => Current, _model);
         _fanHw = new EcFanHardware(_ec);
         _fan = new FanCurveEngine(_fanHw, _model);
-        // 一份共享帧缓存：_hw（快照里的 hwmon 段）与 _sensors（硬盘 SMART）
-        // 的 Find* 全部复用它，采样每帧只解析一次段。
-        _hwCache = new HwFrameCache(() => SharedMemoryFrame.Read());
-        _hw = new HwInfoReader(_hwCache.Get);
-        _sensors = new StatusSnapshot(_hwCache);
-        _hwinfoReady = SharedMemoryFrame.SegmentExists();
+        _sensors = new StatusSnapshot();
 
         // OSD 是"锦上添花"：窗口建不起来也照跑后端（Available=false 会如实反映到 /api/osd）
         _osd = new OsdWindow
@@ -424,14 +390,6 @@ public sealed partial class AppState : IDisposable
         // ⚠️ 位置：排在采样/热键之后、托盘之前的后台线程里，失败只记日志不抛 ——
         //    非管理员（调试）时这里必然失败，那是权限的物理边界，不是缺陷。
         new Thread(TakeOverFans) { IsBackground = true, Name = "fancurve-takeover" }.Start();
-
-        // 确保 HWiNFO 在跑 —— PCH / CPU 电压 / 显存结温 / 电池功率 / SMART 只有它有。
-        // 不这么做的话这六项会**整段缺失**（P7 A/B 实测：不预热时一条都取不到，
-        // 因为这几项要等 HWiNFO 真正跑起来、轮询过一轮之后才有值）。
-        // 后台跑：首次枚举硬件要几秒~几十秒，不能挡在启动路径上。
-        // 同时它还是个**持续**看门狗：HWiNFO 会在跑满 12 小时后静默停止轮询
-        // （进程还在、数据冻住），只藏一次/只启一次都不够（见 HwInfoHealth）。
-        new Thread(HwinfoSupervisor) { IsBackground = true, Name = "hwinfo-ensure" }.Start();
     }
 
     /// <summary>
@@ -649,284 +607,6 @@ public sealed partial class AppState : IDisposable
         try { _fan.Start(); } catch { /* 自愈失败静默等下一轮 */ }
     }
 
-    /// <summary>
-    /// 起完先 ensure 一次，然后每 2 秒看一次「共享内存还在出数吗」——
-    /// 失败按阶梯计数、逐级加重处理，成功一次就清零。
-    ///
-    /// ⚠️ 判据是**能解析出新鲜读数**，不是「段打得开」：HWiNFO 退出后段会残留，
-    ///    结构完整、数据是它退出前最后一帧（见 SharedMemoryFrame）。
-    /// ⚠️ 阶梯阈值只在**持续失败**时命中（成功即清零），所以正常的关掉-再打开
-    ///    不会触发任何抢着重启的动作。
-    /// </summary>
-    private void HwinfoSupervisor()
-    {
-        // 第一轮**不睡**
-        // ⚠️ 2026-11-03：以前是循环体开头无条件 `Thread.Sleep(2000)`，于是开机后
-        //    头 2 秒这个看门狗什么都不做 —— HWiNFO 本来就还没起，等于白等；
-        //    而 HWiNFO 从拉起到共享内存出数是它自己决定的 **5.9 秒**（实测），
-        //    这 2 秒直接叠在"开机后 PCH / CPU 功耗电压 / 显存结温 / SMART 全空"的窗口上。
-        //    改成"先干一次再睡"以后，拉起动作和主程序的初始化并行起来，空窗少了 2 秒。
-        // ⚠️ 不能简单把 Sleep 挪到循环末尾：循环体里有多个 `continue`，那些分支会绕过
-        //    Sleep 变成忙等。用这个标志位才两全 —— 之后每一轮（含 continue 之后）照样睡。
-        var first = true;
-        while (_running)
-        {
-            if (!first) Thread.Sleep(2000);
-            first = false;
-            try
-            {
-                // ---- 按需 / 关闭：不需要就收掉自己那只，且**不计失败** ----
-                // （主动停掉不是故障；计了就会被阶梯阈值当成"数据没了"再拉起来，来回打架）
-                if (!HwinfoNeeded())
-                {
-                    // ⚠️ 非管理员时**不收**自己拉起的那只（2026-10-22）：
-                    //    收掉容易，可下次再要数据就得重新拉起，而拉起 HWiNFO 是一发
-                    //    UAC（它的清单是 requireAdministrator，绕不过去）。
-                    //    省那 82 MB 换来「每小时弹一发 UAC」，不值。
-                    if (Elevation.IsElevated())
-                    {
-                        StopHwinfo(HwinfoMode() == "off" ? "模式=关闭" : "没人再看，空闲超时");
-                    }
-                    else if (!_hwKeptLogged && HwInfoProcess.OursRunning())
-                    {
-                        _hwKeptLogged = true;
-                        Console.WriteLine(
-                            "[hwinfo] 非管理员：自己拉起的那只不再收掉"
-                            + "（收掉容易，重新拉起要再弹一次 UAC；想要按需省内存请以管理员身份运行）");
-                    }
-                    _hwNeededPrev = false;
-                    continue;
-                }
-
-                // 刚从"不需要"翻成"需要"：立刻拉起，别等失败阶梯（那一套要 6 秒才动）
-                if (!_hwNeededPrev)
-                {
-                    _hwNeededPrev = true;
-                    KickEnsure();
-                    continue;
-                }
-
-                // ⚠️ 这里只**读段头**判新鲜度，不整帧解析（2026-11-03）：本行每 2 秒走一次，
-                //    而整帧解析是 194 KB/次、0.5 次/秒 —— 实测占托盘态全部分配量的一半以上，
-                //    换来的只是"段还在吗"这一个布尔。判据不变（签名 / 条数 / poll_time 新鲜），
-                //    见 SharedMemoryFrame.ProbeFresh。
-                // ⚠️ **但第一次必须真解析**：段能读 ≠ 认得这个布局（未标定的机型 / 别的
-                //    HWiNFO 大版本）。没验证过就先整帧读一次，验过之后才走段头快路 ——
-                //    否则布局对不上时这里会一直报"就绪"，而那六项永远是空的、连自救都不触发。
-                var fresh = _hwinfoReady
-                    ? SharedMemoryFrame.ProbeFresh()
-                    : SharedMemoryFrame.Read(requireFresh: true) is not null;
-                if (fresh)
-                {
-                    MarkHwinfoReady();
-                    HwInfoHealth.NoteOk();
-                    continue;
-                }
-
-                MarkHwinfoNotReady();
-                var streak = HwInfoHealth.NoteFail();
-
-                // ① 进程还活着、却连续十来分钟一个数都没有 ⇒ 疑似 12 小时到期
-                //    （免费版停止轮询），只有重启进程能恢复。
-                if (HwInfoHealth.ShouldHeal(streak) && HwInfoProcess.IsRunning())
-                {
-                    Console.Error.WriteLine(
-                        $"[hwinfo] 连续 {streak} 次读不到但进程仍在 ⇒ 疑似停止轮询，重启它");
-                    KickEnsure();
-                    continue;
-                }
-
-                // ② 阶梯点：交给 ensure（它会按归属规则决定「拉起」还是「自救」）
-                if (HwInfoHealth.ShouldSpawn(streak)) KickEnsure();
-            }
-            catch (Exception e)
-            {
-                Console.Error.WriteLine("[hwinfo] 看门狗异常：" + e.Message);
-            }
-        }
-    }
-
-    /// <summary>后台跑一次 ensure（单飞：同一时刻只允许一条，避免线程叠加）。</summary>
-    private void KickEnsure()
-    {
-        if (Interlocked.CompareExchange(ref _hwinfoEnsuring, 1, 0) != 0) return;
-        new Thread(() =>
-        {
-            try { EnsureHwinfo(); }
-            finally { Volatile.Write(ref _hwinfoEnsuring, 0); }
-        })
-        { IsBackground = true, Name = "hwinfo-recover" }.Start();
-    }
-
-    /// <summary>
-    /// 「共享内存能出数了」—— 置位 + 打**一条**日志（每次就绪只打一次）。
-    ///
-    /// 为什么要有这个函数而不是各处各写一遍：这件事**两条线程同时在看**
-    /// （看门狗每 2 秒看一次、拉起线程在等首帧），各自 `if (!_hwinfoReady)` 会各打一条 ——
-    /// 2026-10-31 13:37 的日志里就是两条一模一样、连耗时都相同的「已就绪」。
-    /// 置位前后的判断必须是**原子的**（Interlocked.Exchange），否则窗口一开就是两条。
-    /// </summary>
-    private void MarkHwinfoReady()
-    {
-        _hwinfoReady = true;
-        if (Interlocked.Exchange(ref _hwReadyLogged, 1) != 0) return;
-
-        HwInfoProcess.NoteReady();      // 拉起耗时测量（诊断口 mem.launch_ms）
-        Console.WriteLine($"[hwinfo] 共享内存已就绪（拉起耗时 {HwInfoProcess.LastReadyMs?.ToString("F0") ?? "?"} ms）");
-    }
-
-    /// <summary>共享内存又不出数了（或主动收掉了进程）：清标志，让下次就绪重新打一条。</summary>
-    private void MarkHwinfoNotReady()
-    {
-        _hwinfoReady = false;
-        Volatile.Write(ref _hwReadyLogged, 0);
-    }
-
-    /// <summary>
-    /// <c>/api/status</c> 取快照：顺手续上按需模式的需求窗口 ——
-    /// 有客户端在轮询就等于"有人在看着那个界面"。
-    ///
-    /// ⚠️ 同时要续**全量快照**的窗口：外部脚本按全量对账（`--selftest` 逐个字段数），
-    ///    发一份精简档过去，那边的第一反应是"字段丢了"。
-    /// </summary>
-    public JsonObject RequestHwinfoAndStatus()
-    {
-        RequestHwinfo();
-        return CachedFullStatus();
-    }
-
-    // ---------------------------------------------------------------- HWiNFO 按需模式
-
-    /// <summary>
-    /// `presets.hwinfo.mode`：`always`（常驻，旧行为）/ `ondemand`（按需，**默认**）/ `off`（不用）。
-    /// 读不到或值不合法一律按 `ondemand`。
-    ///
-    /// 为什么默认改成按需（2026-10-21 实测）：HWiNFO 单只进程吃 **82 MB 专用内存**，
-    /// 占整机 230 MB 的 36%，而拉起到出数只要 **2.68 秒** —— 常驻不值。
-    /// 那 6 项（PCH / CPU 电压 / PL1·PL2 / 显存结温 / 显卡电压 / 硬盘 SMART）
-    /// 只在**有人在看的那一会儿**才需要。
-    /// </summary>
-    public string HwinfoMode()
-    {
-        if (_model.Presets["hwinfo"] is JsonObject h
-            && h["mode"] is JsonValue v && v.TryGetValue<string>(out var s)
-            && s is "always" or "ondemand" or "off")
-            return s;
-        return "ondemand";
-    }
-
-    /// <summary>按需模式的空闲超时秒数（没人再要数据多久后收掉进程），默认 60。</summary>
-    public int HwinfoIdleSec()
-    {
-        if (_model.Presets["hwinfo"] is JsonObject h
-            && h["idle_sec"] is JsonValue v && v.TryGetValue<double>(out var n) && n >= 5)
-            return (int)n;
-        return 60;
-    }
-
-    /// <summary>
-    /// 「我要看那些数据」的信号 —— WPF 界面每秒刷新时、`/api/status` 每次取快照时调一下。
-    /// 按需模式下把需求窗口往后延 <c>idle_sec</c> 秒；`always` / `off` 下什么都不做。
-    /// </summary>
-    public void RequestHwinfo()
-    {
-        if (HwinfoMode() != "ondemand") return;
-        Interlocked.Exchange(ref _hwNeedUntil, Environment.TickCount64 + HwinfoIdleSec() * 1000L);
-    }
-
-    /// <summary>这一拍到底需不需要 HWiNFO 在跑（看门狗每 2 秒判一次）。</summary>
-    private bool HwinfoNeeded() => HwinfoMode() switch
-    {
-        "always" => true,
-        "off" => false,
-        _ => Environment.TickCount64 < Interlocked.Read(ref _hwNeedUntil),
-    };
-
-    /// <summary>
-    /// 收掉自己拉起的那只（用户自己开的那份永远不碰）。
-    ///
-    /// ⚠️ 收完必须 `HwInfoHealth.Reset()`：之后共享内存当然是读不到的，
-    ///    不清零就会在下次切回"需要"时带着旧 streak 直接触发阶梯 / 自愈（见那里的注释）。
-    /// </summary>
-    private void StopHwinfo(string why)
-    {
-        if (!HwInfoProcess.OursRunning()) return;
-        HwInfoProcess.StopOurs();
-        HwInfoHealth.Reset();
-        MarkHwinfoNotReady();
-        _hwCache.Invalidate();
-        Console.WriteLine("[hwinfo] 按需：已停掉自己的实例（" + why + "）");
-    }
-
-    /// <summary>
-    /// 确保 HWiNFO 在跑。规则：
-    ///   ① 共享内存**真能出数**（段在且解析得出来）→ 谁的实例都行，直接用，不碰它；
-    ///   ② 有进程但没数据：**我们自己的**才自救（只杀自己的 PID），
-    ///      别人开的那份绝不杀、不藏、也不并排再起一个（会抢同一个段名）；
-    ///   ③ 没进程 → 起一个，然后等共享内存就绪（最多 45 秒）。
-    ///
-    /// ⚠️ 判据必须是"能解析出读数"，不能用"段打得开" —— 段会残留（见 SharedMemoryFrame）。
-    /// </summary>
-    private void EnsureHwinfo()
-    {
-        try
-        {
-            // 走帧缓存：能拿到（非 null）就说明段里有新鲜数据，不用再解析一遍。
-            // 拿不到时 Get() 不会缓存 null，下一拍照样重新探 —— 判据不变，只是省了重复解析。
-            if (_hwCache.Get() is not null)
-            {
-                MarkHwinfoReady();
-                return;
-            }
-
-            if (HwInfoProcess.IsRunning())
-            {
-                // 自己的那只没数据 → 自救；别人的 → 不动（数据来自它的共享内存）
-                if (HwInfoProcess.OursRunning())
-                {
-                    HwInfoProcess.RestartIfStalled(waitSec: 45);
-                    // 重启后它又会弹窗口 + 挂托盘图标 ⇒ 再收一轮（只收我们自己的）
-                    HwInfoUi.HideWatchdog();
-                    _hwCache.Invalidate();   // 新实例的段，旧帧作废
-                }
-                return;
-            }
-
-            // ⚠️ 这一行是「UAC 到底是谁弹的」的判据：HWiNFO64 的清单是
-            //    requireAdministrator，父进程**没提权**时拉它就会弹一发 UAC；
-            //    已提权则直接起来（凌晨日志里 2.6 秒就绪就是这种情况）。
-            var admin = Elevation.IsElevated();
-            Console.WriteLine($"[hwinfo] 拉起 HWiNFO（本进程已提权={(admin ? "是" : "否 → 会弹一次 UAC")}）");
-
-            var (ok, detail, _) = HwInfoProcess.Launch();
-            if (!ok)
-            {
-                Console.Error.WriteLine("[hwinfo] 拉起失败：" + detail);
-                return;
-            }
-            _hwCache.Invalidate();   // 拉起前可能缓存过"段不存在"的 null
-
-            // 它一启动就有窗口和托盘图标。归属规则：只收我们拉起的这只，
-            // 用户自己开的那份从头到尾都不碰（HwInfoUi.Hide 里再兜一层）。
-            HwInfoUi.HideWatchdog();
-
-            var until = DateTime.UtcNow.AddSeconds(45);
-            while (DateTime.UtcNow < until)
-            {
-                if (SharedMemoryFrame.Read(requireFresh: true) is not null)
-                {
-                    MarkHwinfoReady();
-                    return;
-                }
-                Thread.Sleep(1000);
-            }
-            Console.Error.WriteLine("[hwinfo] 45 秒内没等到共享内存（HWiNFO 可能停在开始界面）");
-        }
-        catch (Exception e)
-        {
-            Console.Error.WriteLine("[hwinfo] ensure 异常：" + e.Message);
-        }
-    }
 
     private void Loop()
     {
@@ -996,7 +676,7 @@ public sealed partial class AppState : IDisposable
             // 空闲归还工作集：每分钟问一次「界面关着 + 距上次满 15 分钟」。
             // 只托盘常驻时每秒采样还在分配对象，工作集会慢慢爬回来，隔一段收一次
             // 才能长期停在低位（关窗那一次由 UiHost 自己触发，这里管的是长期漂移）。
-            // ⚠️ 启动前 3 分钟不动手：那会儿正在预热（硬件档案 / EC / HWiNFO），
+            // ⚠️ 启动前 3 分钟不动手：那会儿正在预热（硬件档案 / EC / 传感器），
             //    换出去马上又被拉回来，白付缺页。
             // ⚠️ TrimAsync 内部丢线程池，这一拍不会被 GC 卡住。
             if (_tick % 60 == 0 && (DateTime.Now - _startedAt).TotalMinutes >= 3)

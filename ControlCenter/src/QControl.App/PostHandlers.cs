@@ -89,17 +89,12 @@ internal static class PostHandlers
             }),
 
             // ---- 进程类（都是"杀进程"，不可逆，只由用户点按钮触发）----
-            // 三条 HWiNFO 的入口共用 `HwInfoProcess`：归属规则是「只碰我们自己拉起
-            // 的那只」，只有 `restart` 例外 —— 它明确会杀掉全部实例（含用户手动开的）。
             "/api/vendor/stop" => Ok(st.StopVendor()),
             "/api/osd" => Osd(req, st),
 
             // ---- GPU 超频（NVML 时钟偏移；写需要管理员，没权限时如实报 4）----
             "/api/gpu/oc" => GpuOc(req, st),
             "/api/gpu/oc/reset" => Ok(st.ResetGpuOc()),
-            "/api/hwinfo/restart" => Ok(st.RestartHwinfo()),
-            "/api/hwinfo/foreign-sm" => Ok(st.EnableForeignSm()),
-            "/api/debug/hwinfo/restart" => Ok(st.DebugHwinfoRestart()),
             // 诊断：当场 GC + 归还工作集（关窗 / 空闲会自动做，这条只用于实测与排障）
             "/api/debug/mem/trim" => Ok(st.TrimWorkingSetNow()),
 

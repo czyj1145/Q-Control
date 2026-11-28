@@ -875,13 +875,15 @@ internal static class MachineAdopt
                 gpuT = Num(snap["gpu"]?["temp"]);
                 layoutUnverified = snap["ec"]?["layout_unverified"] is JsonValue lv
                                    && lv.TryGetValue<bool>(out var lu) && lu;
-                // CPU 温度参照**一律**直读 HWiNFO（`HwCpuTempC`），不用快照里的 `ec.cpu_temp`：
-                //   · 已标定机型：快照值现在就是 HWiNFO 的 DTS（见 FillEcFromHwInfo），但
+                // CPU 温度参照**一律**直读 CPU 内部的 DTS（`HwCpuTempC` → MSR 0x1B1），
+                // 不用快照里的 `ec.cpu_temp`：
+                //   · 已标定机型：快照值现在就是同一个 DTS（见 FillEcFromNative），但
                 //     待验证的那一路是 EC 偏移，拿同一份数据当参照是循环论证；
                 //   · 未标定机型：2026-11-22 起它们借 `quanta-gmwmi-generic` 的偏移表读 EC，
                 //     快照里的 cpu_temp 有可能是**EC 自己读的**（偏移还没验证！）—— 那就是
                 //     拿自己证自己，逐帧完全相等 ⇒ 方差 0 ⇒ 相关系数算不出。
-                // 只有直读 HWiNFO 才是干净的外部参照；它读不到就留 null，让报告说"判不了"。
+                // DTS 是硅片内部读数、不经过 EC，才是干净的外部参照；读不到就留 null，
+                // 让报告说"判不了"。
                 cpuT = st.HwCpuTempC();
             }
             catch { /* 参照拿不到就留空，不猜 */ }
@@ -892,15 +894,15 @@ internal static class MachineAdopt
             {
                 refsDone = true;
                 notes.Add(layoutUnverified
-                    ? "CPU 温度参照来自 HWiNFO（本机 EC 偏移未标定，读数由它兜底）："
+                    ? "CPU 温度参照来自 CPU 内部的 DTS（MSR 0x1B1，本机 EC 偏移未标定）："
                       + "相关性照样算得出，但请按「外部参照」看待，不要当成 EC 自己的读数。"
-                    : "CPU 温度参照取自 HWiNFO 的 CPU Package（**不是** EC 自己那个偏移）—— "
+                    : "CPU 温度参照取自 CPU 内部的 DTS（MSR 0x1B1，**不是** EC 自己那个偏移）—— "
                       + "已标定的机器上拿 EC 读数当参照是循环论证，算出来的相关会是假的 1.00。");
             }
             if (cpuT is null && cpuW is null && !refsWarned)
             {
                 refsWarned = true;
-                notes.Add("CPU 温度与功耗两个参照都没读到（HWiNFO 共享内存没在更新？）："
+                notes.Add("CPU 温度与功耗两个参照都没读到（PawnIO 通道没通？）："
                           + "温度偏移只剩「值域像不像℃」这一条弱证据，这次不据此下结论。");
             }
 

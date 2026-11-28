@@ -106,8 +106,6 @@ public sealed class StatusDto
     [JsonPropertyName("fan_oem_max")] public bool? FanOemMax { get; init; }
     [JsonPropertyName("gfx_mode")] public long? GfxMode { get; init; }
     [JsonPropertyName("gpu")] public StatusGpuDto? Gpu { get; init; }
-    // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住
-    [JsonPropertyName("hwinfo_block")] public JsonElement? HwinfoBlock { get; init; }
     [JsonPropertyName("hwmon")] public StatusHwmonDto? Hwmon { get; init; }
     [JsonPropertyName("memory")] public StatusMemoryDto? Memory { get; init; }
     [JsonPropertyName("network")] public StatusNetworkDto? Network { get; init; }
@@ -126,15 +124,15 @@ public sealed class StatusEcDto
     /// <summary>
     /// CPU 温度的**原始 EC 值**（`RTMP`）—— 固件自己看到的那个数。
     ///
-    /// 2026-11-27 起 `cpu_temp` 优先给 CPU 内部 DTS（HWiNFO 的 `CPU Package`），
+    /// 2026-11-27 起 `cpu_temp` 优先给 CPU 内部 DTS（PawnIO 读 MSR 0x1B1），
     /// 因为 EC 的 RTMP 是十几秒一刷、4 度一档的粗值，画不出烤机过程。想看
     /// 「固件按几度在调风扇」就读这个键。
     /// </summary>
     [JsonPropertyName("cpu_temp_ec")] public long? CpuTempEc { get; init; }
     /// <summary>
     /// 这一拍 `cpu_temp` 的出处：
-    /// `dts`（PawnIO 直读 MSR 0x1B1，500 ms 级、首选）/ `hwinfo`（HWiNFO 的 CPU Package，
-    /// 2 秒轮询）/ `ec`（两条外部通道都没有时回落到 EC 固件值，十几秒一档）。
+    /// `dts`（PawnIO 直读 MSR 0x1B1，500 ms 级、首选）/ `ec`（DTS 读不到时回落到
+    /// EC 固件值，十几秒一档）。
     /// </summary>
     [JsonPropertyName("cpu_temp_src")] public string? CpuTempSrc { get; init; }
     [JsonPropertyName("fan1_rpm")] public long? Fan1Rpm { get; init; }
@@ -174,14 +172,7 @@ public sealed class StatusHwmonBatteryDto
 public sealed class StatusHwmonDto
 {
     [JsonPropertyName("battery")] public StatusHwmonBatteryDto? Battery { get; init; }
-    [JsonPropertyName("gpu")] public StatusHwmonGpuDto? Gpu { get; init; }
     [JsonPropertyName("vmem")] public StatusHwmonVmemDto? Vmem { get; init; }
-}
-
-public sealed class StatusHwmonGpuDto
-{
-    [JsonPropertyName("mem_temp")] public double? MemTemp { get; init; }
-    [JsonPropertyName("voltage")] public double? Voltage { get; init; }
 }
 
 public sealed class StatusHwmonVmemDto

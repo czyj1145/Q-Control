@@ -12,43 +12,11 @@ namespace QControl.Hal.Sensors;
 public sealed class StatusSnapshot : IDisposable
 {
     private readonly CpuSensors _cpu = new();
-    private readonly GpuSensors _gpu;
+    private readonly GpuSensors _gpu = new();
     private readonly SystemSensors _sys = new();
     private readonly DiskSensors _disk = new();
-    /// <summary>
-    /// HWiNFO 帧源。默认每次现读；上层（<see cref="QControl.App.AppState"/>）
-    /// 会传共享的 <see cref="HwFrameCache"/>，让采样一帧里的 6 处读取只解析一次段。
-    /// </summary>
-    private readonly Func<HwInfo.HwFrame?> _hwFrame;
-    /// <summary>已拿到的 HWiNFO 读取器（**只有段真的存在时才会缓存**，见 <see cref="Hwinfo"/>）。</summary>
-    private HwInfo.HwInfoReader? _hwinfo;
 
-    public StatusSnapshot() : this(null) { }
-
-    public StatusSnapshot(HwInfo.HwFrameCache? sharedFrameCache)
-    {
-        // 帧源也交给 GpuSensors：核显回退那条路只有 HWiNFO 能给温度/频率
-        _gpu = sharedFrameCache is null ? new GpuSensors() : new GpuSensors(sharedFrameCache.Get);
-        _hwFrame = sharedFrameCache is null
-            ? () => HwInfo.SharedMemoryFrame.Read()
-            : sharedFrameCache.Get;
-    }
-
-    /// <summary>
-    /// 拿 HWiNFO 读取器；段不存在就返回 null（SMART 五项整键不出现，界面整行隐藏）。
-    ///
-    /// ⚠️ **只有拿到时才缓存**。这里原来用 `Lazy<>`，第一次求值发生在启动后的
-    /// 第一帧 —— 那时 HWiNFO 往往还没起来（控制中心刚启动，`EnsureHwinfo`
-    /// 还在等共享内存），Lazy 会把 null **永久缓存**：之后 HWiNFO 起来了，
-    /// SMART 也一辈子不出现。P7 A/B 实测到的「C# 少了 temp/life/spare/writes/reads
-    /// 五项」就是它。
-    /// </summary>
-    private HwInfo.HwInfoReader? Hwinfo()
-    {
-        if (_hwinfo is not null) return _hwinfo;
-        if (!HwInfo.SharedMemoryFrame.SegmentExists()) return null;
-        return _hwinfo = new HwInfo.HwInfoReader(_hwFrame);
-    }
+    public StatusSnapshot() { }
 
     /// <summary>一次性读全。字段名与早先实现 `/api/status` 逐字一致。</summary>
     public JsonObject Read() => Read(true);
@@ -134,12 +102,12 @@ public sealed class StatusSnapshot : IDisposable
 
     /// <summary>
     /// 硬盘档案。静态部分走 TTL 缓存（`Win32_DiskDrive` 一次 90~165 ms）；
-    /// SMART 五项每次现读（HWiNFO 2 秒一轮，够新）。
+    /// SMART 走 `DiskSmart`（DiskInfoToolkit，5 分钟一刷）。
     /// </summary>
     public JsonArray DiskInfo()
     {
         var arr = new JsonArray();
-        foreach (var d in _disk.Info(Hwinfo())) arr.Add(d);
+        foreach (var d in _disk.Info()) arr.Add(d);
         return arr;
     }
 

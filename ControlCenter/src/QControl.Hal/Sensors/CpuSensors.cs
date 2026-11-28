@@ -36,7 +36,7 @@ public sealed class CpuSensors : IDisposable
     public string? PowerSource => _rapl.CounterPath;
     public string? PowerWhy => _rapl.Why;
 
-    public JsonObject Read(double? voltageFromHwInfo = null)
+    public JsonObject Read(double? voltageFromMsr = null)
     {
         var d = new JsonObject
         {
@@ -52,11 +52,11 @@ public sealed class CpuSensors : IDisposable
         };
 
         // 功耗：系统原生优先（PDH 读平台 RAPL 能量计量器）。
-        // PDH 前两轮采不出数，这几轮正好由上层用 HWiNFO 顶上，界面不会空着。
+        // PDH 前两轮采不出数，这几轮由上层用 PawnIO 直接读 RAPL 计数顶上，界面不会空着。
         if (_rapl.Value() is { } p) d["power"] = Math.Round(p, 1);
 
-        // 电压只有 HWiNFO 有（P5 接进来时传进来）
-        if (voltageFromHwInfo is { } v) d["voltage"] = Math.Round(v, 3);
+        // 电压：Windows 没有接口，由上层从 MSR 0x198 的 VID 读出来再传进来
+        if (voltageFromMsr is { } v) d["voltage"] = Math.Round(v, 3);
 
         return d;
     }

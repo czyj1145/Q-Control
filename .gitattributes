@@ -27,3 +27,6 @@
 *.dll  binary
 *.aml  binary
 *.dsl  binary
+# 驱动与目录签名（PawnIO 随包分发，2026-11-28）：被当文本转换会直接毁掉签名
+*.sys  binary
+*.cat  binary
