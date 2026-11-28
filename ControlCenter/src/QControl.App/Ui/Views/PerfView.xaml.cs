@@ -95,6 +95,16 @@ public partial class PerfView : UserControl
     private bool _modeBusy;
     private bool _ocBusy;
 
+    /// <summary>
+    /// 拖了但还没点「应用」的超频偏移（null = 没改）。5 秒一次的刷新**不许**把它们盖回去 ——
+    /// 2026-11-28 用户报「还没应用就自己弹回原位」就是这个原因（只挡住了拖动中那一瞬）。
+    /// </summary>
+    private long? _ocCorePending;
+    private long? _ocMemPending;
+
+    /// <summary>正在用真值回填滑块（别把这次赋值当成用户拖动）。</summary>
+    private bool _ocSyncing;
+
     /// <summary>取消重启正在发请求（防连点）。</summary>
     private bool _rebootBusy;
     private string _capsSig = "";
@@ -189,8 +199,8 @@ public partial class PerfView : UserControl
         // 盖子状态：合盖时内建屏断电，WMI 却照样"写成功" —— 界面要能说清这件事
         LidSwitch.EnsureSubscribed();
 
-        OcCoreSlider.ValueChanged += (_, _) => SyncOcLabels();
-        OcMemSlider.ValueChanged += (_, _) => SyncOcLabels();
+        OcCoreSlider.ValueChanged += OcSlider_ValueChanged;
+        OcMemSlider.ValueChanged += OcSlider_ValueChanged;
         OcCoreSlider.IsMoveToPointEnabled = true;    // 点轨道直接跳
         OcMemSlider.IsMoveToPointEnabled = true;
 
@@ -1135,7 +1145,7 @@ public partial class PerfView : UserControl
     {
         if (_plBusy) return;
 
-        var mode = _status?.Perf?.Mode;
+        var mode = _status?.Perf?.Mode ?? _api.PerfModeKey;
         var pl1 = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value));
         var pl2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value));
 
@@ -1208,7 +1218,10 @@ public partial class PerfView : UserControl
     {
         if (_plBusy) return;
 
-        var mode = _status?.Perf?.Mode;
+        // 档位优先取后端采样缓存（`CurrentPerfKey`）：界面快照 `_status` 可能还没出第一帧
+        // （刚开页 / 切页重进）—— 那时 stock 会是 null，"复位"就只动电压不动墙，
+        // 用户看到的就是"复位没复位功耗墙"（2026-11-28 报障）。
+        var mode = _status?.Perf?.Mode ?? _api.PerfModeKey;
         var stock = CpuPowerLimit.Stock(mode);
 
         var body = new JsonObject
@@ -1233,6 +1246,11 @@ public partial class PerfView : UserControl
             var result = await Task.Run(() => _api.Post("/api/power/cpu-limit", body));
             _plForceSync = true;               // 复位了：滑块要跟着回原厂值
             ApplyPowerResult(result.Raw);
+
+            // 诊断：复位到底写没写墙、写的是什么（变化才打，正常一次就一行）
+            Console.WriteLine($"[cpu-reset] mode={mode ?? "<null>"} "
+                              + $"stock={(stock is { } st ? $"{st.Pl1}/{st.Pl2}" : "<null>")} "
+                              + $"ok={result.Ok} pl1={result.Raw?["pl1_w"]} pl2={result.Raw?["pl2_w"]}");
 
             if (!result.Ok)
             {
@@ -1536,6 +1554,8 @@ public partial class PerfView : UserControl
         OcNameBox.ToolTip = name.Length > 0 ? name : null;
         OcNameBox.Visibility = shortName.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
+        // ⚠️ 改范围也可能连带改 Value（换 Maximum 会把值夹进来）—— 那同样是"回填"，不是用户拖动。
+        _ocSyncing = true;
         ApplySliderRange(OcCoreSlider, limits?.GpuOcCore?.Min, limits?.GpuOcCore?.Max,
             cap?.Core?.EffMin, cap?.Core?.EffMax, -1000, 1000);
         ApplySliderRange(OcMemSlider, limits?.GpuOcMem?.Min, limits?.GpuOcMem?.Max,
@@ -1543,11 +1563,14 @@ public partial class PerfView : UserControl
 
         // 滑块与按钮的可用性**只由 SyncOcEnabled 判定**（别在这里再设一遍 IsEnabled，
         // 否则"能不能写"会有两个真源，按钮漏判就是 2026-11-07 那个 bug 的形状）。
-        // 只显示驱动里当前真正生效的值。⚠️ 正拖着滑块时别盖回去（会跟用户抢手柄）
-        if (!OcCoreSlider.IsMouseCaptureWithin)
+        // 只显示驱动里当前真正生效的值。⚠️ **有待应用的改动时别盖回去**（那正是"弹回原位"），
+        //    正拖着滑块时同样不盖（会跟用户抢手柄）。
+        _ocSyncing = true;
+        if (_ocCorePending is null && !OcCoreSlider.IsMouseCaptureWithin)
             OcCoreSlider.Value = cap?.Core?.Eff ?? 0;
-        if (!OcMemSlider.IsMouseCaptureWithin)
+        if (_ocMemPending is null && !OcMemSlider.IsMouseCaptureWithin)
             OcMemSlider.Value = cap?.Mem?.Eff ?? 0;
+        _ocSyncing = false;
 
         _ocDraggingGuard = true;
         SyncOcLabels();
@@ -1648,6 +1671,20 @@ public partial class PerfView : UserControl
         OcMemValue.Text = Signed((long)OcMemSlider.Value);
     }
 
+    /// <summary>
+    /// 超频滑块动了：只更新数字、记下"待应用"的值，**不写硬件**（点「应用」才写）。
+    /// ⚠️ 记这个待应用值是为了挡住 5 秒一次的刷新：没有它，拖完松手还没点应用，
+    ///    下一拍就把滑块按驱动真值盖回去 —— 用户看到的就是"自己弹回原位"。
+    /// </summary>
+    private void OcSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        SyncOcLabels();
+        if (_ocSyncing) return;            // 回填，不是用户操作
+
+        if (ReferenceEquals(sender, OcCoreSlider)) _ocCorePending = (long)Math.Round(e.NewValue);
+        else _ocMemPending = (long)Math.Round(e.NewValue);
+    }
+
     private void BuildOcLive()
     {
         // 行序：核心频率 → 显存频率 → 电源状态 → 温度 → 功耗 → 显卡电压
@@ -1712,6 +1749,9 @@ public partial class PerfView : UserControl
         finally
         {
             _ocBusy = false;
+            // 写完（或写失败）都清掉"待应用"：滑块该回到驱动真值，别再钉在拖出来的位置
+            _ocCorePending = null;
+            _ocMemPending = null;
             // ⚠️ 别写死成 IsEnabled = true：显卡读不到时这两颗按钮本来就该是灰的
             SyncOcEnabled();
             RefreshOc();
@@ -1731,6 +1771,9 @@ public partial class PerfView : UserControl
         finally
         {
             _ocBusy = false;
+            // 复位 = 两条偏移归零：待应用的值一并作废，滑块回到驱动真值
+            _ocCorePending = null;
+            _ocMemPending = null;
             // ⚠️ 别写死成 IsEnabled = true：显卡读不到时这两颗按钮本来就该是灰的
             SyncOcEnabled();
             RefreshOc();
