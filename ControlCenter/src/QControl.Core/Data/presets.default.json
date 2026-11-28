@@ -110,6 +110,11 @@
  },
  "perf": {
   "auto_office_on_battery": true,
+  "link": {
+   "enabled": false,
+   "target": "game",
+   "processes": []
+  },
   "last_mode": null,
   "modes": {
    "beast": {

@@ -238,7 +238,8 @@ internal sealed class LocalApi
     /// </summary>
     public sealed record CpuPowerInfo(
         bool PlAvailable, int? Pl1, int? Pl2, bool Locked,
-        bool VoltAvailable, int? CoreMv, int? CacheMv, int? GtMv, int? SaMv);
+        bool VoltAvailable, int? CoreMv, int? CacheMv, int? GtMv, int? SaMv,
+        string? TuneReason);
 
     /// <summary>
     /// CPU 功耗整块状态：真 PL1/PL2（走 ThrottleStop 驱动）+ 降级的两项（Turbo / 能效偏好）。
@@ -255,11 +256,12 @@ internal sealed class LocalApi
                 Bool("pl_available") == true, Int("pl1_w"), Int("pl2_w"),
                 Bool("locked") == true,
                 Bool("volt_available") == true,
-                Int("core_offset_mv"), Int("cache_offset_mv"), Int("gt_offset_mv"), Int("sa_offset_mv"));
+                Int("core_offset_mv"), Int("cache_offset_mv"), Int("gt_offset_mv"), Int("sa_offset_mv"),
+                n["tune_reason"] is JsonValue rv && rv.TryGetValue<string>(out var rs) ? rs : null);
         }
         catch
         {
-            return new CpuPowerInfo(false, null, null, false, false, null, null, null, null);
+            return new CpuPowerInfo(false, null, null, false, false, null, null, null, null, null);
         }
     }
 
@@ -380,6 +382,25 @@ internal sealed class LocalApi
         => _state?.Model.Get("perf", "auto_office_on_battery") is JsonNode n
             ? QControl.Core.Devices.Device.Truthy(n)
             : true;
+
+    /// <summary>
+    /// 进程联动开关（`presets.perf.link.enabled`）。**缺省为关** ——
+    /// 它依赖用户自己填的进程名单，默认空名单等于"打开了也不会触发"，不如默认关。
+    /// </summary>
+    public bool ProcessLinkEnabled
+        => _state?.Model.Get("perf", "link", "enabled") is JsonNode n
+           && QControl.Core.Devices.Device.Truthy(n);
+
+    /// <summary>联动的目标档位键（office / game / beast，缺省 game）。</summary>
+    public string ProcessLinkTarget
+        => _state?.Model.Get("perf", "link", "target") is JsonValue v
+           && v.TryGetValue<string>(out var s) && s.Length > 0
+            ? s
+            : "game";
+
+    /// <summary>联动名单里有几个进程（界面上用来判断"打开了但没配名单"）。</summary>
+    public int ProcessLinkCount
+        => _state?.Model.Get("perf", "link", "processes") is JsonArray a ? a.Count : 0;
 
     /// <summary>
     /// 读一个数字节点。⚠️ 不能靠 `TryGetValue&lt;double&gt;`：配置里的值可能是

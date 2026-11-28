@@ -87,6 +87,11 @@ public partial class PerfView : UserControl
     private SwitchButton? _autoSwitch;
     private bool _autoBusy;
 
+    // ---- 进程联动（presets.perf.link）----
+    private SwitchButton? _linkSwitch;
+    private TextBlock? _linkLabel;
+    private bool _linkBusy;
+
     /// <summary>本机有没有电池（null = 还没有快照）：没有就不摆这一行。</summary>
     private bool? _battPresent;
 
@@ -151,6 +156,7 @@ public partial class PerfView : UserControl
 
         BuildModes();
         BuildAutoRow();
+        BuildLinkRow();
         BuildGfx();
         BuildOcLive();
 
@@ -818,7 +824,20 @@ public partial class PerfView : UserControl
                       && p.GtMv is not null && p.SaMv is not null;
 
         CpuTuningBlock.Visibility = hasPl || hasVolt ? Visibility.Visible : Visibility.Collapsed;
-        if (!hasPl && !hasVolt) return;
+
+        // 通道不可用：**留一行说明**（2026-11-28 用户报过"退出 TS 之后滑块就没了、也不知道为什么"）。
+        // 以前是整块静默收起 —— 对"这台机器本来就没有"是对的，对"驱动没装/被停"就成了谜。
+        if (!hasPl && !hasVolt)
+        {
+            if (p.TuneReason is { Length: > 0 } why)
+            {
+                PlHint.Text = "功耗墙与欠压不可用：" + why;
+                PlHint.Visibility = Visibility.Visible;
+                PlBlock.Visibility = Visibility.Visible;
+                CpuTuningBlock.Visibility = Visibility.Visible;
+            }
+            return;
+        }
 
         PlBlock.Visibility = hasPl ? Visibility.Visible : Visibility.Collapsed;
         VoltBlock.Visibility = hasVolt ? Visibility.Visible : Visibility.Collapsed;
@@ -1021,7 +1040,8 @@ public partial class PerfView : UserControl
             I("core_offset_mv") ?? LastVolt("core"),
             I("cache_offset_mv") ?? LastVolt("cache"),
             I("gt_offset_mv") ?? LastVolt("gt"),
-            I("sa_offset_mv") ?? LastVolt("sa")));
+            I("sa_offset_mv") ?? LastVolt("sa"),
+            null));      // 写入回包不带 tune_reason：不可用的说明只由读状态那条路给
     }
 
     /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>
@@ -1498,6 +1518,7 @@ public partial class PerfView : UserControl
         if (_autoSwitch is null) return;
         _autoSwitch.IsOn = _api.AutoOfficeOnBattery;
         AutoHost.Visibility = _hasPerf && _battPresent == true ? Visibility.Visible : Visibility.Collapsed;
+        SyncLinkRow();      // 两条自动行为挂在同一处同步：调用点已经覆盖了进页/换机/改配置
     }
 
     private async void OnAutoOfficeClick(object sender, RoutedEventArgs e)
@@ -1528,6 +1549,96 @@ public partial class PerfView : UserControl
             _autoBusy = false;
             _autoSwitch.IsEnabled = true;
             SyncAutoRow();      // 成败都回到真值
+        }
+    }
+
+    // ================================================================ 进程联动（presets.perf.link）
+    //
+    // 判定与执行都在后端采样线程上（见 AppState.AutoLink.cs）—— 关着界面也生效，
+    // 这里只负责开关、显示目标档、以及"打开了但名单是空的"这句提醒。
+    // ⚠️ 名单与目标档的真源是 model.json（`presets.perf.link`）：界面上塞不下一个列表编辑器，
+    //    也不想为此多开一页 —— 这一行只表达"开没开"。
+
+    private void BuildLinkRow()
+    {
+        _linkSwitch = new SwitchButton
+        {
+            Style = (Style)FindResource("SwitchButton"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _linkSwitch.Click += OnLinkClick;
+
+        _linkLabel = new TextBlock
+        {
+            Text = "检测到游戏进程时自动切档",
+            Style = (Style)FindResource("RowLabel"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+
+        var line = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(_linkSwitch, Dock.Right);
+        line.Children.Add(_linkSwitch);
+        line.Children.Add(_linkLabel);
+        LinkHost.Children.Add(line);
+    }
+
+    private void SyncLinkRow()
+    {
+        if (_linkSwitch is null || _linkLabel is null) return;
+
+        var target = _api.ProcessLinkTarget;
+        var name = Modes.FirstOrDefault(m => m.Key == target)?.Name ?? target;
+        _linkLabel.Text = $"检测到游戏进程时自动切到「{name}」";
+        _linkLabel.ToolTip =
+            "进程名单在 model.json 的 presets.perf.link.processes 里（写文件名即可，例如 \"Game.exe\"），\n"
+            + $"目标档位是 presets.perf.link.target（当前 {target}，可填 office / game / beast）。\n"
+            + "命中约 10 秒后切档；进程退出约 30 秒后还回原来那一档。\n"
+            + "程序崩溃或重启后，开机会把档位还回去 —— 不会把你一个人留在游戏档上。\n"
+            + "需要管理员权限且「EC 控制」开着，否则只记一行日志。";
+
+        _linkSwitch.IsOn = _api.ProcessLinkEnabled;
+        LinkHost.Visibility = _hasPerf ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void OnLinkClick(object sender, RoutedEventArgs e)
+    {
+        if (_linkSwitch is null || _linkBusy) return;
+        var want = !_linkSwitch.IsOn;         // 点击本身不改 IsOn，这里以当前真值取反
+
+        _linkBusy = true;
+        _linkSwitch.IsEnabled = false;
+        try
+        {
+            var result = await Task.Run(() => _api.Post("/api/model/preset", new JsonObject
+            {
+                ["path"] = new JsonArray("perf", "link", "enabled"),
+                ["value"] = want,
+            }));
+
+            if (!result.Ok)
+            {
+                Toast(result.Why("保存失败"), false);
+                return;
+            }
+
+            // 打开了但名单是空的：现在不说，用户会以为"开了却没反应"
+            if (want && _api.ProcessLinkCount == 0)
+            {
+                Toast("已开启，但进程名单还是空的：在 model.json 的 presets.perf.link.processes 里填游戏文件名后才会触发", false);
+            }
+            else
+            {
+                Toast(want ? "已开启：检测到名单里的进程就自动切档，退出后还回原档" : "已关闭：不再按进程自动切档",
+                    result.Ok);
+            }
+        }
+        finally
+        {
+            _linkBusy = false;
+            _linkSwitch.IsEnabled = true;
+            SyncLinkRow();      // 成败都回到真值
         }
     }
 

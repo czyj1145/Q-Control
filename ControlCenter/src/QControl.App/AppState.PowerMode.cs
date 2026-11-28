@@ -157,6 +157,7 @@ public sealed partial class AppState
             {
                 Console.WriteLine($"[perf] 电池上已手动切到 {mode}：插回适配器时不再恢复旧档");
                 _autoPerfBefore = null;
+                ClearAutoState();
             }
             return;
         }
@@ -265,6 +266,12 @@ public sealed partial class AppState
             var got = (int)_ec.ReadPerfApmd();
             if (want is { } w && got != w)
                 return Fail($"写入后回读不一致（期望 APMD {w}，实际 {got}）");
+
+            // 记账（2026-11-28）：自动切档的"原来那一档"以前只在内存里，程序崩一次就再也
+            // 还不回去（见 AppState.AutoLink.cs 的 RestoreAutoStateOnStartup）。
+            // 插回电恢复成功 = 这笔账结清。
+            if (toBattery) SaveAutoState("ac", target, from);
+            else ClearAutoState();
 
             Console.WriteLine(toBattery
                 ? $"[perf] {why}：{from ?? "?"} → {label}（APMD={got}）"

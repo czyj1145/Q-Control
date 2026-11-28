@@ -955,6 +955,15 @@ public sealed partial class AppState : IDisposable
                 // 挂在采样这一拍上 —— 它就是"每秒走一次的时钟"，且关着界面也照样走。
                 try { WatchPowerSource(snap); } catch { /* 自动切档不许影响采样 */ }
 
+                // 进程联动 + 自动切档的崩溃恢复（presets.perf.link / auto-switch.json）。
+                // 与拔电切档同一个时钟：关着界面也照样跑，进程表每 2 拍（≈2~4 秒）扫一次。
+                var perfMode = Str((snap["perf"] as JsonObject)?["mode"]);
+                try { RestoreAutoStateOnStartup(perfMode); } catch { /* 恢复不许影响采样 */ }
+                if (++_linkTick % LinkTickEvery == 0)
+                {
+                    try { WatchProcessLink(perfMode); } catch { /* 联动不许影响采样 */ }
+                }
+
                 // 键盘背光自动熄灭（presets.light）：闲置 / 锁屏判定挂在这一拍，
                 // 真正的 EC 写入丢后台线程（三区背光要 1.4 秒，不能占采样）。
                 try { TryAutoOffBacklight(snap); } catch { /* 自动熄灯不许影响采样 */ }

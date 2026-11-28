@@ -265,6 +265,11 @@ public static partial class PowerPlans
             ["pl2_w"] = pl2,
             ["locked"] = locked,
             ["source"] = available ? "pawnio" : "none",
+            // 不可用时的原因（界面拿它显示一行说明：宁可说清"为什么没有"，也别让控件凭空消失）
+            ["tune_reason"] = available && volt is not null
+                ? null
+                : (QControl.Hal.Msr.MsrAccess.LastError
+                   ?? (available ? "四路电压读不出来（模块不放行 0x150）" : "MSR 通道不可用")),
             // 四路电压偏移（mV，≤0）。本机出厂：core/cache -125、GT/SA -24（不是 0！）
             ["volt_available"] = volt?.Complete ?? false,
             ["core_offset_mv"] = volt?.Core,

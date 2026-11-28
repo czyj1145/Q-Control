@@ -1,0 +1,297 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using QControl.Core.Power;
+
+namespace QControl.App;
+
+/// <summary>
+/// AppState 分片：**进程联动** + **自动切档的崩溃恢复**（2026-11-28 加）。
+///
+/// 两件事共用一套状态文件，因为它们吵的是同一个旋钮：
+/// <list type="number">
+/// <item>进程联动（`presets.perf.link`）：配置里的进程一在跑就切到目标档，退出后还回原来那档。</item>
+/// <item>崩溃恢复：自动切档的"原来那一档"以前只记在内存里（`_autoPerfBefore`）。
+///   程序崩一次 / 被任务管理器结束，插回电时就再也不知道该恢复成什么，
+///   用户会看到"笔记本一直卡在办公模式"。现在落盘，开机补一次。</item>
+/// </list>
+///
+/// 三条纪律（与拔电切办公同源）：
+///   · 走四道门：机型/总闸 → 管理员 → arm → 写；写完**读回 APMD** 才算成功；
+///   · 不改 `presets.perf.last_mode`（自动切档不是用户的选择）；
+///   · 用户中途自己换过档就不恢复（<see cref="ProcessLinkPolicy.RestoreTarget"/>）。
+///
+/// ⚠️ 进程判定放在采样拍上（每 2 拍扫一次，≈2~4 秒），不另起线程 ——
+///    和拔电切档同一个时钟，关着界面也照样生效。
+/// </summary>
+public sealed partial class AppState
+{
+    /// <summary>每几拍扫一次进程表（插电 1 秒/拍、电池 2 秒/拍 ⇒ 2~4 秒一次）。</summary>
+    private const int LinkTickEvery = 2;
+
+    /// <summary>命中多少拍才切（≈10 秒）：加载器/更新器反复开关子进程不该让档位跳。</summary>
+    private const int LinkHoldOnTicks = 5;
+
+    /// <summary>未命中多少拍才恢复（≈30 秒）：退到主菜单又进游戏很常见，别急着还档。</summary>
+    private const int LinkHoldOffTicks = 15;
+
+    private int _linkOnStreak;
+    private int _linkOffStreak;
+    private bool _autoStateRestored;
+    private int _linkTick;
+
+    // ================================================================ 配置
+
+    /// <summary>`presets.perf.link` 整块（缺省 = null ⇒ 功能不存在）。</summary>
+    private JsonObject? LinkCfg => _model.Get("perf", "link") as JsonObject;
+
+    public bool LinkEnabled => Truthy(LinkCfg?["enabled"]);
+
+    /// <summary>目标档位键（office / game / beast），默认游戏模式。</summary>
+    private string LinkTarget
+    {
+        get
+        {
+            var t = Str(LinkCfg?["target"]);
+            return t is "office" or "game" or "beast" ? t : "game";
+        }
+    }
+
+    /// <summary>触发进程名单（认文件名，忽略大小写与 `.exe`）。</summary>
+    private List<string> LinkProcesses
+        => (LinkCfg?["processes"] as JsonArray)?.Select(n => Str(n) ?? "")
+                                                 .Where(s => s.Length > 0)
+                                                 .ToList()
+           ?? [];
+
+    // ================================================================ 状态文件
+
+    private readonly record struct AutoState(string Reason, string Target, string? Prev, string At);
+
+    private static string AutoStatePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        "Q-Control", "auto-switch.json");
+
+    private static AutoState? LoadAutoState()
+    {
+        try
+        {
+            if (!File.Exists(AutoStatePath)) return null;
+            if (JsonNode.Parse(File.ReadAllText(AutoStatePath)) is not JsonObject n) return null;
+            var target = Str(n["target"]);
+            if (target is null) return null;
+            return new AutoState(Str(n["reason"]) ?? "auto", target, Str(n["prev"]), Str(n["at"]) ?? "");
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void SaveAutoState(string reason, string target, string? prev)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(AutoStatePath)!;
+            Directory.CreateDirectory(dir);
+            var n = new JsonObject
+            {
+                ["reason"] = reason,
+                ["target"] = target,
+                ["prev"] = prev,
+                ["at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+            };
+            File.WriteAllText(AutoStatePath, n.ToJsonString());
+        }
+        catch
+        {
+            // 存不上不影响这次切换本身，只是丢了"崩溃后能还回去"这条保险
+        }
+    }
+
+    private static void ClearAutoState()
+    {
+        try
+        {
+            if (File.Exists(AutoStatePath)) File.Delete(AutoStatePath);
+        }
+        catch
+        {
+            // 删不掉就留着：下次开机恢复时会因为"当前档不是目标档"而自己作废
+        }
+    }
+
+    // ================================================================ 开机补一次
+
+    /// <summary>
+    /// 开机后补一次"把上次自动切过去的档位还回来"。
+    /// 只补一次（`_autoStateRestored`）；EC 还没就绪时直接跳过，下一拍不再试 ——
+    /// 因为这段最多等 30 秒，等不到就说明这次开机不该动硬件。
+    /// </summary>
+    private void RestoreAutoStateOnStartup(string? currentMode)
+    {
+        if (_autoStateRestored) return;
+        if (currentMode is null) return;        // EC 这一拍没读到档位：再等
+        _autoStateRestored = true;
+
+        if (LoadAutoState() is not { } st)
+        {
+            return;
+        }
+
+        var want = ProcessLinkPolicy.RestoreTarget(currentMode, st.Target, st.Prev);
+        if (want is null)
+        {
+            Console.WriteLine($"[auto] 上次记录（{st.Reason}：{st.Target}←{st.Prev ?? "?"}）已不成立："
+                              + $"当前档位是 {currentMode}，不动它");
+            ClearAutoState();
+            return;
+        }
+
+        var why = $"上次（{st.At}）自动切到「{ModeLabelOf(st.Target)}」后程序没来得及还回去";
+        Console.WriteLine($"[auto] {why}：{currentMode} → {ModeLabelOf(want)}");
+        if (SwitchModeForAuto(want, $"开机恢复：{why}", "restore") != AutoWrite.Done)
+        {
+            // 失败也清掉：反复重试只会在日志里刷屏，用户自己切一下更直接
+            ClearAutoState();
+            return;
+        }
+        ClearAutoState();
+    }
+
+    // ================================================================ 进程联动
+
+    /// <summary>采样拍里调（每 <see cref="LinkTickEvery"/> 拍一次真扫进程表）。</summary>
+    private void WatchProcessLink(string? currentMode)
+    {
+        var cfg = LinkCfg;
+        if (cfg is null) return;
+
+        // 功能关掉时：如果我们正按它切过档，就还回去（不然档位会永远停在目标档）
+        if (!Truthy(cfg["enabled"]))
+        {
+            _linkOnStreak = _linkOffStreak = 0;
+            if (LoadAutoState() is { Reason: "link" } off2)
+            {
+                var back = ProcessLinkPolicy.RestoreTarget(currentMode, off2.Target, off2.Prev);
+                if (back is not null)
+                {
+                    Console.WriteLine($"[link] 联动已关闭：把档位还回 {ModeLabelOf(back)}");
+                    SwitchModeForAuto(back, "联动关闭后还档", "restore");
+                }
+                ClearAutoState();
+            }
+            return;
+        }
+
+        var wanted = LinkProcesses;
+        if (wanted.Count == 0) return;          // 名单是空的：什么都不会触发（界面上有提示）
+
+        var matched = ProcessLinkPolicy.Matches(RunningProcessNames(), wanted);
+        if (matched)
+        {
+            _linkOnStreak++;
+            _linkOffStreak = 0;
+        }
+        else
+        {
+            _linkOffStreak++;
+            _linkOnStreak = 0;
+        }
+
+        if (matched && ProcessLinkPolicy.ShouldActivate(_linkOnStreak, LinkHoldOnTicks))
+        {
+            _linkOnStreak = 0;
+            if (LoadAutoState() is { Reason: "link" } active && active.Target == LinkTarget) return;  // 已经在目标档
+
+            if (currentMode == LinkTarget)
+            {
+                // 已经是目标档：记一笔（prev 留空 ⇒ 退出时不会去"还"一个我们没改过的档）
+                SaveAutoState("link", LinkTarget, null);
+                return;
+            }
+
+            SwitchModeForAuto(LinkTarget, $"检测到联动进程（{string.Join(" / ", wanted.Take(3))}）",
+                "link", prev: currentMode);
+            return;
+        }
+
+        if (!matched && ProcessLinkPolicy.ShouldRestore(_linkOffStreak, LinkHoldOffTicks))
+        {
+            _linkOffStreak = 0;
+            if (LoadAutoState() is not { Reason: "link" } st) return;
+
+            var back = ProcessLinkPolicy.RestoreTarget(currentMode, st.Target, st.Prev);
+            ClearAutoState();
+            if (back is null)
+            {
+                Console.WriteLine($"[link] 联动进程已退出，但当前档位是 {currentMode ?? "?"}（不是我们切的），不还档");
+                return;
+            }
+            Console.WriteLine($"[link] 联动进程已退出：{ModeLabelOf(st.Target)} → {ModeLabelOf(back)}");
+            SwitchModeForAuto(back, "联动进程已退出，还回原档", "restore");
+        }
+    }
+
+    /// <summary>只认文件名：拿进程名就够，避免为了取路径去做昂贵的 MainModule 访问。</summary>
+    private static List<string> RunningProcessNames()
+    {
+        var list = new List<string>(256);
+        try
+        {
+            foreach (var p in Process.GetProcesses())
+            {
+                try { list.Add(p.ProcessName); }
+                catch { /* 个别进程读不到名字，跳过 */ }
+                finally { p.Dispose(); }
+            }
+        }
+        catch
+        {
+            // 枚举失败 = 这一拍没命中，不该让采样挂掉
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// 自动切档的统一执行体（拔电联动 / 进程联动 / 开机恢复 / 还档都走这里）：
+    /// 四道门 → arm → 写 → 读回 APMD → 记账。
+    ///
+    /// `prev` 只有"进程联动第一次切过去"时才传（拔电那条自己记在 <see cref="_autoPerfBefore"/>）。
+    /// </summary>
+    private AutoWrite SwitchModeForAuto(string target, string why, string reason, string? prev = null)
+    {
+        var dev = Current;
+        if (!dev.WritesAllowed) return AutoFail(why, "EC 写入未开启（机型未适配，或「EC 控制」被关掉）");
+        if (!_ec.WritesEnabled) return AutoFail(why, "进程内部 EC 总闸是关的");
+        if (!Truthy(dev.Caps()["perf_modes"])) return AutoFail(why, "本机型没有性能模式可切");
+        if (ModeNumber(target) is not { } number) return AutoFail(why, $"不认识的目标档位「{target}」");
+
+        try
+        {
+            _ec.Arm(PerfCmd, ttl: 10);
+            var written = _ec.SetPerfMode(number, mirrorOem: false);
+            if (!Truthy(written["ok"])) return AutoFail(why, "EC 拒绝写入：" + (Str(written["error"]) ?? "原因未知"));
+
+            var want = ApmdOf(target);
+            var got = (int)_ec.ReadPerfApmd();
+            if (want is { } w && got != w) return AutoFail(why, $"写入后回读不一致（期望 APMD {w}，实际 {got}）");
+
+            // "还档"本身不该再记一笔（记了会留下一条 reason=restore 的残账，开机时白清一次）
+            if (reason != "restore") SaveAutoState(reason, target, prev);
+            SyncPlanFor(target);
+            _hotkey.ShowOsd("perf", "性能模式", ModeLabelOf(target));
+            Console.WriteLine($"[auto] {why}：已切到 {ModeLabelOf(target)}（APMD={got}）");
+            return AutoWrite.Done;
+        }
+        catch (Exception e)
+        {
+            return AutoFail(why, e.Message);
+        }
+
+        AutoWrite AutoFail(string w, string reasonText)
+        {
+            Console.Error.WriteLine($"[auto] {w}，切到「{ModeLabelOf(target)}」失败：{reasonText}");
+            return AutoWrite.GaveUp;
+        }
+    }
+}
