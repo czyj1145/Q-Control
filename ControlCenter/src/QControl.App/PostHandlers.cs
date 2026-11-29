@@ -1163,11 +1163,16 @@ internal static class PostHandlers
         {
             try
             {
-                // 功耗墙**不在这里复位**（2026-11-29 用户定）：三档的"原厂墙"没有可信出处
-                // （0x610 里没有三档表、原厂软件也不写它），猜一个数写进去比不复位更糟。
-                // 所以恢复出厂只把六路欠压归 0；墙想回固件那版就重启 —— MSR 是易失的。
+                // 功耗墙只在**知道固件墙**时才写回（2026-11-29 定）：
+                //   固件墙是机器级的一对值（档案 `power.firmware_pl` 或本机开机观测），
+                //   不是"每档一对"。不知道就只把六路欠压归 0，并如实说明 ——
+                //   猜一个数写进去比不复位更糟，而且用户看不出来。
+                var fw = st.FirmwarePl();
                 var cpu = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
-                    null, null, 0, 0, 0, 0, 0, 0);
+                    fw?.Pl1, fw?.Pl2, 0, 0, 0, 0, 0, 0);
+                if (fw is null)
+                    cpu["wall_reason"] = "本机还没有固件墙的记录（档案没记、也没观测到）："
+                                         + "功耗墙保持当前值，重启一次会自动采集";
                 r["cpu_tuning"] = cpu.DeepClone();
             }
             catch (Exception e)

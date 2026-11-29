@@ -64,6 +64,7 @@ internal static partial class MachineReport
             ["ec"] = EcBlock(st, dev, notes),
             ["hardware"] = HardwareBlock(st, notes),
             ["pawnio"] = PawnioBlock(st, notes),
+            ["firmware_pl"] = FirmwarePlBlock(st),
             ["self_check"] = notes,
         };
 
@@ -84,6 +85,43 @@ internal static partial class MachineReport
     /// 是驱动没装、没提权、不是 Intel，还是模块加载失败。
     /// 采不到也不许影响别的段：失败只留一条说明。
     /// </summary>
+    /// <summary>
+    /// 固件功耗墙的**来源对照**（2026-11-29，给未验证机型交采集包用）：
+    /// `profile` = 机型档案里的作者实测值；`observed` = 本机开机时观测到的固件值。
+    ///
+    /// 注意这是**机器级的一对**，不是三档表 —— 实测（让原厂软件自己切三档读 0x610）证明
+    /// 固件不按档写这个寄存器，每档限功率是 EC/VRM 压的。
+    /// </summary>
+    private static JsonObject FirmwarePlBlock(AppState st)
+    {
+        var o = new JsonObject
+        {
+            ["note"] = "机器级一对（PL1/PL2）。observed 只来自「本次开机第一次启动」读到的 MSR 0x610；"
+                       + "profile 是机型档案里的作者实测值，优先。都没有就不要猜。",
+        };
+
+        if (st.FirmwarePl() is { } pl)
+        {
+            o["value"] = new JsonArray(pl.Pl1, pl.Pl2);
+            o["source"] = st.FirmwarePlIsObserved() ? "observed" : "profile";
+        }
+        else
+        {
+            o["value"] = null;
+            o["source"] = null;
+        }
+
+        if (st.ObservedFirmwarePlInfo() is { } obs)
+            o["observed"] = new JsonObject
+            {
+                ["pl1"] = obs.Pl1,
+                ["pl2"] = obs.Pl2,
+                ["samples"] = obs.Samples,
+                ["first_at"] = obs.At,
+            };
+        return o;
+    }
+
     private static JsonObject PawnioBlock(AppState st, JsonArray notes)
     {
         try

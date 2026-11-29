@@ -1398,6 +1398,10 @@ public partial class PerfView : UserControl
         // （刚开页 / 切页重进）。`_shownMode` 在最前面：界面显示哪一档就清哪一档的配置。
         var mode = _shownMode ?? _status?.Perf?.Mode ?? _api.PerfModeKey;
 
+        // 固件墙是**机器级的一对值**（2026-11-29 真机标定：固件不按档写 0x610），
+        // 来源是机型档案或本机开机观测；两个都没有就只归零电压，别猜。
+        var fw = _api.FirmwarePl();
+
         var body = new JsonObject
         {
             ["core_mv"] = 0,
@@ -1407,6 +1411,11 @@ public partial class PerfView : UserControl
             ["gt_unslice_mv"] = 0,
             ["sa_mv"] = 0,
         };
+        if (fw is { } w)
+        {
+            body["pl1_w"] = w.Pl1;
+            body["pl2_w"] = w.Pl2;
+        }
 
         _plBusy = true;
         CpuResetButton.IsEnabled = false;
@@ -1439,11 +1448,15 @@ public partial class PerfView : UserControl
             // 否则下次切回这一档又会把我们刚清掉的那套值重放回来。
             var cleared = mode is null || await ClearCpuProfileAsync(mode);
 
-            // 功耗墙不在复位的范围内（没有可信的原厂值），这一点必须说出来，
-            // 否则用户会看到"点了恢复默认、墙还是 110 W"而以为是 bug。
-            Toast("已恢复默认：六路欠压回 0 mV（功耗墙没动：没有可信的原厂值，"
-                  + "想拿回固件那版就重启一次）"
-                  + (cleared ? "；本档的自定义配置已清除" : "；配置没清掉：切档后还会重放旧值"),
+            // 功耗墙的结局要分开说：写回了固件值 / 本机还没有固件墙的记录（只归零了电压）。
+            // 不说明的话用户会看到"点了恢复默认、墙还是 110 W"而以为是 bug。
+            Toast(fw is { } done
+                    ? $"已恢复默认：六路欠压回 0 mV，功耗墙回到固件值"
+                      + (_api.FirmwarePlObserved() ? "（本机开机观测）" : "") + $" {done.Pl1} / {done.Pl2} W"
+                      + (cleared ? "；本档的自定义配置已清除" : "；配置没清掉：切档后还会重放旧值")
+                    : "已恢复默认：六路欠压回 0 mV（功耗墙没动：本机还没有固件墙的记录，"
+                      + "重启一次会自动采集）"
+                      + (cleared ? "；本档的自定义配置已清除" : "；配置没清掉：切档后还会重放旧值"),
                 cleared);
         }
         finally

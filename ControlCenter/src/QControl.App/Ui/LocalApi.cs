@@ -246,6 +246,17 @@ internal sealed class LocalApi
         bool? Pl1Enabled = null, bool? Pl2Enabled = null);
 
     /// <summary>
+    /// 这台机器的**固件功耗墙**（机器级一对）。null = 档案没记、也还没观测到。
+    ///
+    /// ⚠️ 界面拿到 null 时不许自己填一组数（35/55/110 是各档实测功耗，不是墙）。
+    ///    正确做法是"不动墙 + 把话说清"。
+    /// </summary>
+    public (int Pl1, int Pl2)? FirmwarePl() => _state?.FirmwarePl();
+
+    /// <summary>这个固件墙是不是"本机开机观测"来的（不是档案里的作者实测值）。</summary>
+    public bool FirmwarePlObserved() => _state?.FirmwarePlIsObserved() ?? false;
+
+    /// <summary>
     /// CPU 功耗整块状态：真 PL1/PL2 + 六路电压（都走 PawnIO 的 IntelMSR 模块）。
     /// `PlAvailable=false` 表示 MSR 通道不在 —— 界面把整块置灰并说清原因。
     /// `TsRunning=true` 表示 ThrottleStop 正在跑：读值仍然是真的，但写入会被它覆盖

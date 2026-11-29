@@ -32,6 +32,18 @@ public sealed class Device
     public IReadOnlyList<string> MatchedBy { get; }
 
     /// <summary>
+    /// 这台机器的**固件功耗墙**（`power.firmware_pl`，一对 W）。null = 档案没记录。
+    ///
+    /// ⚠️ 是**机器级**的一个值，不是"每档一对"（2026-11-29 真机标定：让原厂 ControlCenter 自己
+    ///    切办公 / 游戏 / 狂暴，`0x610` 全程不变 ⇒ 固件不按档写这个寄存器；每档限功率是 EC/VRM 压的）。
+    ///    "三档原厂墙"那个建模是错的，别再改回去。
+    /// ⚠️ 拿到 null 时**不许退回任何内置数字**（35/55/110 是各档实测功耗，不是墙）。
+    ///    正确行为是"不动功耗墙 + 把话说清"，见 <see cref="CpuFirmwarePl"/> 的注释。
+    /// </summary>
+    public (int Pl1, int Pl2)? FirmwarePl()
+        => QControl.Core.Power.CpuFirmwarePl.Of(Raw["power"]);
+
+    /// <summary>
     /// 键盘之外的独立灯珠（`ec.kb_extra_lights`，名字 → EC 0x0100 槽位地址）。
     /// 目前只认 `logo` / `tail`；**当前只有猎刃16 声明了 Logo**，没有机型声明尾灯。
     /// 它们**不属于键盘 A/B/C 分区**，不进 `caps.kb_zones`；没声明的机型返回空表。

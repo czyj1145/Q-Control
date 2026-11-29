@@ -62,18 +62,26 @@ public sealed partial class AppState
         if (Environment.TickCount64 < _cpuProfileRetryAt) return;
 
         var profile = CpuProfileFor(modeKey);
+        var fromFirmware = false;
         if (profile is null)
         {
-            // 该档没配过 ⇒ **不动手**，只记一行。
+            // 该档没配过 ⇒ 交回**固件墙**（机器级一对，与档位无关；见 CpuFirmwarePl 的注释）。
             //
-            // ⚠️ 以前这里按"该档原厂墙"写回（先是代码里一张硬编码表，2026-11-29 又搬进机型档案）。
-            //    同一天查证：0x610 里没有三档表、原厂软件也不写它 ⇒ 那几个数没有可信出处，
-            //    整条"记档"的路子按用户要求去掉了。现在宁可让这一档沿用上一档的墙，
-            //    也不拿猜出来的瓦数往 MSR 里写（换了机型更是"读对、写错"）。
-            _cpuProfileApplied = modeKey;
-            Console.WriteLine($"[perf] 切到「{ModeLabelOf(modeKey)}」：该档没配过 ⇒ "
-                              + "功耗墙与六路欠压保持当前值（不猜原厂值）");
-            return;
+            // ⚠️ 以前这里按"该档原厂墙"写回（先是硬编码表，后搬进机型档案）。2026-11-29 真机标定：
+            //    让原厂软件自己切三档，0x610 全程不变 ⇒ 固件根本没有"每档一对墙"，那三对数是
+            //    各档实测功耗。所以现在只用**机器级**的那一对。
+            // ⚠️ 不知道固件墙（档案没记 + 还没观测到）⇒ **一个字节都不写**，只记一行：
+            //    宁可让这一档沿用上一档的墙，也不拿猜出来的瓦数往 MSR 里写。
+            if (FirmwarePl() is not { } fw)
+            {
+                _cpuProfileApplied = modeKey;
+                Console.WriteLine($"[perf] 切到「{ModeLabelOf(modeKey)}」：该档没配过，"
+                                  + "本机也还没有固件墙的观测 ⇒ 功耗墙与六路欠压保持当前值（不猜）");
+                return;
+            }
+
+            profile = new CpuProfile(fw.Pl1, fw.Pl2, 0, 0, 0, 0, 0, 0);
+            fromFirmware = true;
         }
 
         var r = PowerPlans.SetCpuLimit(profile.Pl1W, profile.Pl2W,
@@ -85,7 +93,9 @@ public sealed partial class AppState
         {
             _cpuProfileApplied = modeKey;
             _cpuProfileLastError = null;
-            Console.WriteLine($"[perf] 已按「{ModeLabelOf(modeKey)}」的配置重放 CPU 调校：{profile.Summary()}");
+            Console.WriteLine(fromFirmware
+                ? $"[perf] 切到「{ModeLabelOf(modeKey)}」：该档没配过，按固件墙交回 {profile.Summary()}"
+                : $"[perf] 已按「{ModeLabelOf(modeKey)}」的配置重放 CPU 调校：{profile.Summary()}");
             return;
         }
 

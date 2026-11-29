@@ -1,0 +1,160 @@
+using System.Text.Json.Nodes;
+using QControl.Core.Power;
+
+namespace QControl.App;
+
+/// <summary>
+/// AppState 分片：**本机观测到的固件功耗墙**（`stock-pl.json`，与 model.json 同级）。
+///
+/// 为什么要有（2026-11-29）：读 PL 从来不需要档案，但"**默认是多少**"以前只有机型档案里有。
+/// 档案没记的机器，「恢复默认」「切到没配过的档」就只能什么都不做。
+/// 而 MSR 是易失的：开机 CPU 复位后由 BIOS/EC 重新写一版 ⇒ **本次开机第一次读到的就是固件值**，
+/// 这不是猜，是观测。
+///
+/// ⚠️ 只有**一对**值、与档位无关（2026-11-29 真机标定：原厂软件切三档，0x610 全程不变）。
+/// ⚠️ 采集条件（缺一不可，别放宽）：
+///   ① 本次开机的第一次启动（判据见 <see cref="BootSession.IsFresh"/>：uptime 回退 = 机器重启过，
+///      这样才能覆盖"开机后过一会儿才登录"的人）；
+///   ② 这一拍没有别的程序在写它（以前是 ThrottleStop 守卫；现在没有第二个主人，只留 uptime 判据）；
+///   ③ 机型档案里**没有** `power.firmware_pl` —— 作者实测值永远优先。
+/// ⚠️ 观测只是记录，不会自动写硬件；只有用户点「恢复默认 / 恢复出厂」或切到没配过的档才用得上。
+/// </summary>
+public sealed partial class AppState
+{
+    private JsonObject? _firmwareBook;
+    private string? _firmwareBookPath;
+
+    private string FirmwareBookPath
+        => _firmwareBookPath ??= Path.GetDirectoryName(_model.Path) is { Length: > 0 } dir
+            ? Path.Combine(dir, FirmwarePlBook.FileName)
+            : FirmwarePlBook.FileName;
+
+    /// <summary>观测书（懒加载；文件坏了就当空的，绝不挡住启动）。</summary>
+    private JsonObject Book
+    {
+        get
+        {
+            if (_firmwareBook is not null) return _firmwareBook;
+            try
+            {
+                if (File.Exists(FirmwareBookPath)
+                    && JsonNode.Parse(File.ReadAllText(FirmwareBookPath)) is JsonObject o)
+                {
+                    _firmwareBook = o;
+                    return _firmwareBook;
+                }
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine($"[perf] 读不了 stock-pl.json（{e.Message}）：开机观测先只放内存里");
+            }
+            return _firmwareBook ??= FirmwarePlBook.NewBook();
+        }
+    }
+
+    /// <summary>落盘（失败只记一行：这不影响运行，下次开机还会再观测一次）。</summary>
+    private void SaveBook()
+    {
+        try
+        {
+            if (Path.GetDirectoryName(FirmwareBookPath) is { Length: > 0 } dir && !Directory.Exists(dir))
+                Directory.CreateDirectory(dir);
+            File.WriteAllText(FirmwareBookPath, Book.ToJsonString(new System.Text.Json.JsonSerializerOptions
+            {
+                WriteIndented = true,
+            }));
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"[perf] 写不了 stock-pl.json（{e.Message}）：本次观测没留下");
+        }
+    }
+
+    /// <summary>
+    /// 这台机器的固件功耗墙。
+    ///
+    /// 取值优先级：机型档案（`power.firmware_pl`，作者实测）→ 本机开机观测（`stock-pl.json`）。
+    /// 两边都没有 ⇒ null，调用方一律"不动功耗墙"，不许拿别的机型的数顶替。
+    /// </summary>
+    public (int Pl1, int Pl2)? FirmwarePl()
+        => _device.FirmwarePl() ?? ObservedFirmwarePl();
+
+    /// <summary>本机观测到的那一对（null = 没观测过）。</summary>
+    private (int Pl1, int Pl2)? ObservedFirmwarePl()
+        => FirmwarePlBook.Get(Book, _device.Id) is { } e ? (e.Pl1, e.Pl2) : null;
+
+    /// <summary>这个值是不是"本机观测"来的（界面对用户要把来源说清）。</summary>
+    public bool FirmwarePlIsObserved() => _device.FirmwarePl() is null && ObservedFirmwarePl() is not null;
+
+    /// <summary>给采集包用：观测值 + 次数 + 首次观测时间。</summary>
+    public (int Pl1, int Pl2, int Samples, string At)? ObservedFirmwarePlInfo()
+        => FirmwarePlBook.Get(Book, _device.Id) is { } e ? (e.Pl1, e.Pl2, e.Samples, e.At) : null;
+
+    /// <summary>
+    /// 启动时先抓一次开机快照。**必须在 `CpuPowerBoot.ApplySaved` 之前**调用
+    /// （之后读到的就是我们自己重放进去的值了）。
+    /// </summary>
+    public void CaptureBootStockPl()
+    {
+        try
+        {
+            // ① 先判断"这次开机我们是不是还没跑过"（判据与理由见 BootSession 的注释）
+            var upSec = Environment.TickCount64 / 1000;
+            var last = FirmwarePlBook.LastUptime(Book);
+            var fresh = BootSession.IsFresh(upSec, last);
+
+            // 不管采不采都要记下这次的 uptime —— 下次启动靠它判断"机器是不是重启过"
+            FirmwarePlBook.SetLastUptime(Book, upSec);
+            SaveBook();
+
+            if (!fresh)
+            {
+                Console.WriteLine($"[perf] 开机快照跳过：本次开机已经跑过一次（系统已运行 {upSec / 60} 分钟），"
+                                  + "现在读到的可能是我们自己上次写进去的值");
+                return;
+            }
+
+            if (_device.FirmwarePl() is { } known)
+            {
+                Console.WriteLine($"[perf] 开机快照跳过：机型档案已记录固件墙 {known.Pl1} / {known.Pl2} W"
+                                  + "（作者实测值优先于本机观测）");
+                return;
+            }
+
+            if (QControl.Hal.Msr.PkgPowerLimitMsr.Read() is not { } pl)
+            {
+                Console.WriteLine("[perf] 开机快照跳过：读不到 MSR 0x610（没提权 / 模块不可用）");
+                return;
+            }
+
+            if (!CpuFirmwarePl.IsPlausible(pl.Pl1Watts, pl.Pl2Watts))
+            {
+                Console.WriteLine($"[perf] 开机快照跳过：读到的 {pl.Pl1Watts} / {pl.Pl2Watts} W 不合理");
+                return;
+            }
+
+            ObserveFirmwarePl(pl.Pl1Watts, pl.Pl2Watts, "boot");
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine($"[perf] 开机快照失败（不影响运行）：{e.Message}");
+        }
+    }
+
+    /// <summary>记一条观测并落盘。</summary>
+    private void ObserveFirmwarePl(int pl1, int pl2, string source)
+    {
+        var before = FirmwarePlBook.Get(Book, _device.Id);
+        var at = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+        if (!FirmwarePlBook.Put(Book, _device.Id, pl1, pl2, source, at)) return;
+
+        SaveBook();
+        var after = FirmwarePlBook.Get(Book, _device.Id);
+        Console.WriteLine($"[perf] 记下本机固件墙观测：{pl1} / {pl2} W"
+                          + $"（来源 {source}，累计 {after?.Samples ?? 1} 次"
+                          + (before is { } b && (b.Pl1 != pl1 || b.Pl2 != pl2)
+                                ? $"，旧值 {b.Pl1} / {b.Pl2} W 已留在 prev 里"
+                                : "")
+                          + "）");
+    }
+}

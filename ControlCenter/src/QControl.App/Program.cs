@@ -407,6 +407,12 @@ internal static class Program
                 // 而且 /api/history 会从空开始（关掉页面再打开也接不上）。
                 state.Start();
 
+                // 开机快照**必须在重放之前**（2026-11-29）：下一行 ApplySaved 会把上次写的值
+                // 重新塞进 MSR 0x610，之后读到的就是我们自己的数，不再是固件初值。
+                // 只做一件事：把"刚开机那一刻固件写的墙"记下来（机器级一对，与档位无关），
+                // 给没有记 `power.firmware_pl` 的机型当默认值。
+                state.CaptureBootStockPl();
+
                 // 开机重放功耗墙：MSR 是易失的，不处理的话每次重启都回到固件默认。
                 // 通道是 PawnIO 的 IntelMSR 模块；模块不在 / MSR 被锁 ⇒ 静默跳过，界面走降级分支。
                 _ = System.Threading.Tasks.Task.Run(
