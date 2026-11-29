@@ -14,6 +14,7 @@
 参数：
    -SkipPublish   复用 dist\portable\Q-Control（已经发布过就省一次发布）
    -SkipSign      跳过签名（没证书 / 只想快速验证打包链路时）
+   -Force         覆盖 dist\<ver>\ 里已有的同版本产物（默认拒绝，防止忘了升 VERSION）
 
 ★ 2026-10-28 起：**框架依赖**发布，两个产物都不再自带 .NET 运行时。
    之前是自包含（138 MB 安装 / 132 MB 安装包 / 62 MB 绿色版），体积是原厂
@@ -37,7 +38,8 @@
 [CmdletBinding()]
 param(
     [switch]$SkipPublish,
-    [switch]$SkipSign
+    [switch]$SkipSign,
+    [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
@@ -82,6 +84,22 @@ function Invoke-Dotnet([string[]]$arguments, [string]$what) {
 }
 
 function Format-Mb([long]$bytes) { return ('{0:N0} MB' -f ($bytes / 1MB)) }
+
+# ---------------------------------------------------------- 保护：不覆盖已有的同版本产物
+# ⚠️ 2026-11-29 21:45 踩过：VERSION 还停在 0.1.0 就跑打包，脚本把 dist\0.1.0 里 11-24 发布用的
+#    原始包整个清掉、换成了当时 main 的新构建 —— 本地历史版本产物就这么没了（远端 release 附件
+#    没受影响，事后从 release 下回来的）。所以本版本文件夹里已经有产物就直接停：
+#    先升 VERSION；确实要重打同一个版本号，才显式加 -Force。
+$existingOutputs = @($portableZip, $setupExe, $hashFile) | Where-Object { Test-Path -LiteralPath $_ }
+if ($existingOutputs.Count -gt 0) {
+    if (-not $Force) {
+        $names = @($existingOutputs | ForEach-Object { Split-Path -Leaf $_ }) -join '、'
+        throw ("dist\$version 里已经有产物（$names），不覆盖。`n" +
+               "        版本号还没升？改 ControlCenter\VERSION 再打。`n" +
+               "        确实要重打 $version，加 -Force：src\pack-release.cmd -Force")
+    }
+    Write-Host "  [Force] 覆盖 dist\$version 里已有的产物" -ForegroundColor Yellow
+}
 
 Write-Host ""
 Write-Host "  Q-Control $version —— 打包安装版 + 免安装版" -ForegroundColor White
