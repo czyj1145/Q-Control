@@ -40,32 +40,59 @@ namespace QControl.App;
 internal static class FamilyFallback
 {
     /// <summary>
+    /// 读 SKU 最多试几次。**只在读失败时才多试** —— 一次成功就是原来的零延迟。
+    /// </summary>
+    private const int SkuAttempts = 4;
+
+    /// <summary>两次尝试之间等多久（毫秒）。EC 单槽缓冲被别的进程顶掉时，隔一拍就能读到。</summary>
+    private const int SkuRetryDelayMs = 400;
+
+    /// <summary>
     /// 探一次 SKU；命中就把机型换成档案里 Claim 了它的那份。
     /// 返回 null = 没换成（读不到 SKU / 没有档案认领 / 传输失败），调用方保持原机型。
+    ///
+    /// <para>
+    /// ⚠️ 会重试（2026-11-29）：这条路只在启动时走一次，而启动时恰恰最容易撞上
+    /// `0x0201` 读空（跨进程单槽缓冲被原厂服务/别的读取者顶掉）。以前一次失败就退回家族档案，
+    /// 那台机器的 Logo 灯与背光分区整轮都按家族档案走 —— 用户看到的是「重启后灯效页少了东西」。
+    /// 多试几次的代价只在失败时发生（最坏 ~1.2 s），成功的机器一个字节都不多等。
+    /// </para>
     /// </summary>
     public static Device? TryResolveBySku(Device current, ModelStore model)
     {
         // 档案没声明 0x0201 就没得探（未适配的模具连命令表都可能没有）
         if (current.Ec.Sub("sku") < 0) return null;
 
-        uint? sku;
-        try
+        uint? sku = null;
+        for (var attempt = 0; attempt < SkuAttempts && sku is null; attempt++)
         {
-            // 临时一套 GmWmi/EcHal：只用它的读路径拿 SKU，拿到就丢。
-            // 为什么不在正式实例上探：正式的 EcHal 是用**当前档案**造的，
-            // 换档案必须连带换 EcSpec，只能重建。
-            // ⚠️ 只 `using` EcHal —— 它的 Dispose 会关掉 GmWmi（见 EcHal.Dispose），
-            //    两边都 using 就是同一个对象关两次。
-            var io = new GmWmi(current.Ec);
-            using var ec = new EcHal(io, () => current, model);
-            sku = ec.ProbeSkuOnce();
-        }
-        catch
-        {
-            return null;                                  // 连不上/读不到：保持原样，不进这条兜底
+            if (attempt > 0) Thread.Sleep(SkuRetryDelayMs);
+            try
+            {
+                // 临时一套 GmWmi/EcHal：只用它的读路径拿 SKU，拿到就丢。
+                // 为什么不在正式实例上探：正式的 EcHal 是用**当前档案**造的，
+                // 换档案必须连带换 EcSpec，只能重建。
+                // ⚠️ 只 `using` EcHal —— 它的 Dispose 会关掉 GmWmi（见 EcHal.Dispose），
+                //    两边都 using 就是同一个对象关两次。
+                var io = new GmWmi(current.Ec);
+                using var ec = new EcHal(io, () => current, model);
+                var got = ec.ProbeSkuOnce();
+                if (got is > 0) sku = got;                 // 0 = 读空，当下一次尝试
+            }
+            catch
+            {
+                // 连不上/读不到：还有次数就再来一次，用完了保持原样（不进这条兜底）
+            }
         }
 
-        if (sku is not { } value) return null;
+        if (sku is not { } value)
+        {
+            // 用户报「重启后识别不到 XX」时，这行是唯一能区分"SKU 没读到"和"档案没认领"的证据
+            Console.WriteLine($"[device] 0x0201 连试 {SkuAttempts} 次没读到 SKU："
+                              + "机型只按名字/家族认（同模具三风扇机的风扇路数仍有 sys_probe 兜底，"
+                              + "但 Logo 灯与背光分区会缺）");
+            return null;
+        }
 
         var profile = DeviceResolver.BetterBySku(current, value);
         if (profile is null) return null;

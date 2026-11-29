@@ -275,7 +275,11 @@ public sealed partial class AppState : IDisposable
         // ⚠️ 必须在下面造 GmWmi/EcHal **之前**换：档案一进 EcHal 就跟着风扇引擎一路下去，
         //    之后再换只能重建整个实例。认到了会在 matched_by 里追加 `ec_sku`。
         if (FamilyFallback.TryResolveBySku(_device, _model) is { } family)
+        {
             _device = family;
+            Console.WriteLine($"[device] EC SKU 认领到专用档案：{family.Id}"
+                              + $"（依据 {string.Join(" / ", family.MatchedBy)}）");
+        }
 
         var io = new GmWmi(_device.Ec);
         _ec = new EcHal(io, () => Current, _model, _fanMemo, _fanMemoKey);
