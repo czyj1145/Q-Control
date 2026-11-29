@@ -2,27 +2,28 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using QControl.Core.Power;
 
 namespace QControl.App.Ui;
 
 /// <summary>
-/// CPU 调校面板：三套配置（c1/c2/c3）各自独立，点卡片即切换（2026-11-29）。
+/// CPU 调校面板：三套配置（c1/c2/c3）各自独立，点行即切换（2026-11-29）。
 ///
 /// 嵌在性能页左卡里 —— 进入时整张卡替换掉"系统模式"视图，点「‹ 返回」换回去。
-/// 与系统模式**无关**：这里选的是"用哪套 CPU 配置"，切办公/游戏/狂暴不会改动它。
-/// 配置名可改（双击卡片就地编辑，存 `presets.cpu.names[key]`），只影响显示。
-/// 数值一律以**读回来的真值**为准（切套后、应用后都重新读），不拿滑块上的值冒充。
+/// 配置行**和电源计划同款**（PlanRow / PlanRowOn 长条，上下排列），选中态一眼可见；
+/// 行尾 ✎ 是显式的改名入口（双击太隐蔽，用户看不出来能改）。
+/// 与系统模式**无关**：切办公/游戏/狂暴不会改动这里选的配置。
+/// 数值一律以**读回来的真值**为准，不拿滑块上的值冒充。
 /// </summary>
 internal partial class CpuTuningPanel : UserControl
 {
     private LocalApi? _api;
 
-    private readonly Dictionary<string, Border> _cards = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> _rows = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBlock> _nameLabels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBox> _nameEdits = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBlock> _vals = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TextBlock> _subs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Slider> _voltSliders = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBlock> _voltValues = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _voltMv = new(StringComparer.Ordinal);
@@ -44,29 +45,7 @@ internal partial class CpuTuningPanel : UserControl
     public CpuTuningPanel()
     {
         InitializeComponent();
-
-        for (var i = 1; i <= 3; i++)
-        {
-            var key = "c" + i;
-            _cards[key] = (Border)FindName("Card" + i)!;
-            _nameLabels[key] = (TextBlock)FindName("Name" + i)!;
-            _nameEdits[key] = (TextBox)FindName("NameEdit" + i)!;
-            _vals[key] = (TextBlock)FindName("Val" + i)!;
-            _subs[key] = (TextBlock)FindName("Sub" + i)!;
-
-            // 双击只改名，不切套（单击切换由 MouseLeftButtonUp 处理）
-            _cards[key].MouseLeftButtonDown += (_, e) =>
-            {
-                if (e.ClickCount == 2) BeginRename(key);
-            };
-            _nameEdits[key].LostFocus += (_, _) => CommitRename(key);
-            _nameEdits[key].KeyDown += (_, e) =>
-            {
-                if (e.Key == Key.Enter) CommitRename(key);
-                if (e.Key == Key.Escape) CancelRename(key);
-            };
-        }
-
+        BuildConfigRows();
         BuildVoltRows();
 
         Pl1Slider.ValueChanged += (_, e) =>
@@ -93,10 +72,87 @@ internal partial class CpuTuningPanel : UserControl
     public void Refresh() => Reload();
 
     /// <summary>
-    /// 六路欠压各占一行、各自一条滑块（2026-11-29 改）。
-    /// 原来"六段胶囊 + 一条滑块"是为了在拥挤的性能页里省高度；现在 CPU 调校独占整张卡，
-    /// 有纵向空间，六行一眼看完，不用切平面。
+    /// 三套配置各一行：与电源计划完全同款的 Button 样式（PlanRow / PlanRowOn），
+    /// 行内 [名字] [墙值] [✎改名]。✎ 用 TextBlock + Handled，避免冒泡trigger外层切换。
     /// </summary>
+    private void BuildConfigRows()
+    {
+        foreach (var key in AppState.CpuConfigKeys)
+        {
+            var row = new DockPanel();
+
+            var pencil = new TextBlock
+            {
+                Text = "✎",
+                FontSize = 13,
+                Cursor = Cursors.Hand,
+                Margin = new Thickness(12, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "改这套的名字",
+            };
+            pencil.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
+            pencil.MouseLeftButtonUp += (_, e) => { e.Handled = true; BeginRename(key); };
+            pencil.MouseLeftButtonDown += (_, e) => e.Handled = true;
+            DockPanel.SetDock(pencil, Dock.Right);
+            row.Children.Add(pencil);
+
+            var val = new TextBlock
+            {
+                Text = "—",
+                FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            val.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
+            DockPanel.SetDock(val, Dock.Right);
+            row.Children.Add(val);
+
+            var nameHost = new Grid();
+            var label = new TextBlock
+            {
+                Text = AppState.CpuConfigLabel(key),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var edit = new TextBox
+            {
+                Visibility = Visibility.Collapsed,
+                FontSize = 12,
+                Padding = new Thickness(2, 0, 2, 0),
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            edit.SetResourceReference(TextBox.BackgroundProperty, "Panel2Brush");
+            edit.SetResourceReference(TextBox.ForegroundProperty, "TxtBrush");
+            edit.MouseLeftButtonDown += (_, e) => e.Handled = true;
+            edit.MouseLeftButtonUp += (_, e) => e.Handled = true;
+            edit.LostFocus += (_, _) => CommitRename(key);
+            edit.KeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Enter) CommitRename(key);
+                if (e.Key == Key.Escape) CancelRename(key);
+            };
+            nameHost.Children.Add(label);
+            nameHost.Children.Add(edit);
+            row.Children.Add(nameHost);
+
+            var button = new Button
+            {
+                Content = row,
+                Tag = key,
+                Style = (Style)FindResource("PlanRow"),
+                ToolTip = "点这一行切到这套配置（立即写进 CPU）",
+            };
+            button.Click += (_, _) => SwitchTo(key);
+
+            ConfigRows.Children.Add(button);
+            _rows[key] = button;
+            _nameLabels[key] = label;
+            _nameEdits[key] = edit;
+            _vals[key] = val;
+        }
+    }
+
+    /// <summary>六路欠压各占一行、各自一条滑块（CPU 视图现在有纵向空间）。</summary>
     private void BuildVoltRows()
     {
         foreach (var (plane, label) in VoltPlanes)
@@ -106,12 +162,7 @@ internal partial class CpuTuningPanel : UserControl
             var head = new Grid();
             var name = new TextBlock { Text = label, FontSize = 11 };
             name.SetResourceReference(TextBlock.ForegroundProperty, "TxtBrush");
-            var val = new TextBlock
-            {
-                Text = "…",
-                FontSize = 11,
-                HorizontalAlignment = HorizontalAlignment.Right,
-            };
+            var val = new TextBlock { Text = "…", FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right };
             val.SetResourceReference(TextBlock.ForegroundProperty, "TxtBrush");
             head.Children.Add(name);
             head.Children.Add(val);
@@ -142,7 +193,7 @@ internal partial class CpuTuningPanel : UserControl
         }
     }
 
-    /// <summary>从后端拉一次真值，刷新三张卡 + 编辑区。</summary>
+    /// <summary>从后端拉一次真值，刷新三行 + 编辑区。</summary>
     private void Reload()
     {
         if (_api is null) return;
@@ -153,30 +204,21 @@ internal partial class CpuTuningPanel : UserControl
 
         foreach (var key in AppState.CpuConfigKeys)
         {
-            if (!_cards.TryGetValue(key, out var card)) continue;
-
+            if (!_rows.TryGetValue(key, out var btn)) continue;
             if (p.Configs?[key] is JsonObject cfg)
             {
                 var v1 = Int(cfg, "pl1_w");
                 var v2 = Int(cfg, "pl2_w");
                 var name = Str(cfg, "name") ?? AppState.CpuConfigLabel(key);
-                var saved = cfg["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var b) && b;
-
                 _nameLabels[key].Text = name;
                 if (_nameEdits[key].Visibility != Visibility.Visible) _nameEdits[key].Text = name;
                 _vals[key].Text = v1 is { } a
                     ? $"{a}" + (v2 is { } c ? $" / {c}" : "") + " W"
                     : "—";
-                _subs[key].Text = saved ? "已保存" : "初始值";
-            }
-            else
-            {
-                _vals[key].Text = "—";
-                _subs[key].Text = "";
             }
 
-            card.Opacity = key == _active ? 1.0 : 0.55;
-            card.Cursor = key == _active ? Cursors.Arrow : Cursors.Hand;
+            // 和电源计划同一套选中态（描边 + 淡底），不用额外的"当前"字样
+            btn.Style = (Style)FindResource(key == _active ? "PlanRowOn" : "PlanRow");
         }
 
         _syncing = true;
@@ -201,7 +243,7 @@ internal partial class CpuTuningPanel : UserControl
 
         var key2 = AppState.CpuConfigKeys.Contains(_active) ? _active : "c1";
         var name2 = (p.Configs?[key2] is JsonObject co ? Str(co, "name") : null)
-                        ?? AppState.CpuConfigLabel(key2);
+                    ?? AppState.CpuConfigLabel(key2);
         StateLine.Text = p.DptfPl1 is { } cap
             ? $"当前在用「{name2}」。固件按系统模式给出的上限是 {cap} W —— "
               + (p.Pl1 is { } mine && mine > cap
@@ -221,7 +263,7 @@ internal partial class CpuTuningPanel : UserControl
     private static string? Str(JsonObject? o, string key)
         => o?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
-    // ---------------- 配置命名：双击卡片就地改，只影响显示 ----------------
+    // ---------------- 配置命名：行尾 ✎ 显式入口，就地编辑 ----------------
 
     private void BeginRename(string key)
     {
@@ -257,24 +299,15 @@ internal partial class CpuTuningPanel : UserControl
         }
         if (name == label.Text || _api is null) return;
 
-        // /api/model/preset 的 path 有节白名单（不含 cpu）⇒ 走专用口
-        var r = _api.Post("/api/power/cpu-config/name", new JsonObject
-        {
-            ["key"] = key,
-            ["name"] = name,
-        });
-        StateLine.Text = r.Ok
-            ? $"已把「{label.Text}」改名为「{name}」"
-            : r.Why("改名失败");
+        var r = _api.Post("/api/power/cpu-config/name", new JsonObject { ["key"] = key, ["name"] = name });
+        StateLine.Text = r.Ok ? $"已把「{label.Text}」改名为「{name}」" : r.Why("改名失败");
         if (r.Ok) label.Text = name;
     }
 
-    /// <summary>点卡片 = 切到那一套（立即写 MSR）。</summary>
-    private void Config_Click(object sender, MouseButtonEventArgs e)
+    /// <summary>点行 = 切到那一套（立即写 MSR）。</summary>
+    private void SwitchTo(string key)
     {
-        if (_busy || _api is null) return;
-        if ((sender as FrameworkElement)?.Tag is not string key || key == _active) return;
-
+        if (_busy || _api is null || key == _active) return;
         _busy = true;
         try
         {
@@ -314,7 +347,7 @@ internal partial class CpuTuningPanel : UserControl
         }
     }
 
-    /// <summary>这一套回到初始值（配置 1/2/3 = 档案里的 35/55/110 W），欠压归零。</summary>
+    /// <summary>这一套回到初始值（档案里的 35/55/110 W），欠压归零。</summary>
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;

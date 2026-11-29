@@ -157,6 +157,12 @@ public partial class PerfView : UserControl
     /// </summary>
     private string _activeConfig = "c1";
 
+    /// <summary>系统模式卡里那三行"CPU 配置"（与电源计划同款长条）。</summary>
+    private readonly Dictionary<string, Button> _cfgRows = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TextBlock> _cfgNames = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TextBox> _cfgEdits = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TextBlock> _cfgVals = new(StringComparer.Ordinal);
+
     /// <summary>
     /// 本档的默认值（本档固件上限；读不到 MMIO 的机器是机器级固件墙）。
     /// 「恢复默认」写它 —— 别再用机器级那一对 110/157 把每档的差异盖掉。
@@ -222,8 +228,7 @@ public partial class PerfView : UserControl
         // ⚠️ 必须在 InitializeComponent 之后：CpuPanel 是 XAML 里造出来的，
         //    之前调用拿到的是 null（2026-11-29 踩过，PerfView 构造直接 NRE）。
         CpuPanel.Attach(api);
-        for (var i = 1; i <= 3; i++)
-            ((Border)FindName("CfgChip" + i)!).MouseLeftButtonUp += CfgChip_Click;
+        BuildCfgRows();
 
         BuildModes();
         BuildAutoRow();
@@ -1028,20 +1033,17 @@ public partial class PerfView : UserControl
         // 外面这张卡能"看 + 切"三套配置（但不能调数值，调数值要进详细视图）。
         if (p.Configs is { } cfgAll)
         {
-            for (var i = 1; i <= 3; i++)
+            foreach (var key in AppState.CpuConfigKeys)
             {
-                var key = "c" + i;
-                var chip = (Border)FindName("CfgChip" + i)!;
-                var name = (TextBlock)FindName("CfgName" + i)!;
-                var val = (TextBlock)FindName("CfgVal" + i)!;
-                if (cfgAll[key] is not JsonObject c) continue;
+                if (!_cfgRows.TryGetValue(key, out var btn) || cfgAll[key] is not JsonObject c) continue;
 
-                name.Text = c["name"] is JsonValue nv && nv.TryGetValue<string>(out var ns)
-                    ? ns : AppState.CpuConfigLabel(key);
-                var p1 = c["pl1_w"] is JsonValue pv && pv.TryGetValue<int>(out var pw) ? pw : (int?)null;
-                var p2 = c["pl2_w"] is JsonValue qv && qv.TryGetValue<int>(out var qw) ? qw : (int?)null;
-                val.Text = p1 is { } w1 ? w1 + (p2 is { } w2 ? " / " + w2 : "") + " W" : "—";
-                chip.Opacity = key == _activeConfig ? 1.0 : 0.55;
+                var name = Str(c, "name") ?? AppState.CpuConfigLabel(key);
+                _cfgNames[key].Text = name;
+                if (_cfgEdits[key].Visibility != Visibility.Visible) _cfgEdits[key].Text = name;
+                var p1 = Int(c, "pl1_w");
+                var p2 = Int(c, "pl2_w");
+                _cfgVals[key].Text = p1 is { } w1 ? w1 + (p2 is { } w2 ? " / " + w2 : "") + " W" : "—";
+                btn.Style = (Style)FindResource(key == _activeConfig ? "PlanRowOn" : "PlanRow");
             }
         }
 
@@ -1437,11 +1439,126 @@ public partial class PerfView : UserControl
 
 
     /// <summary>
-    /// 外面那张卡点配置小卡 = 直接切到这一套（不用进详细视图）。
+    /// 三行 CPU 配置：和电源计划完全同款（PlanRow / PlanRowOn 长条，上下排列），
+    /// 行尾 ✎ 是显式改名入口 —— 双击太隐蔽，用户看不出来能改。
     /// </summary>
-    private async void CfgChip_Click(object sender, MouseButtonEventArgs e)
+    private void BuildCfgRows()
     {
-        if ((sender as FrameworkElement)?.Tag is not string key || key == _activeConfig) return;
+        foreach (var key in AppState.CpuConfigKeys)
+        {
+            var row = new DockPanel();
+
+            var pencil = new TextBlock
+            {
+                Text = "✎",
+                FontSize = 13,
+                Cursor = Cursors.Hand,
+                Margin = new Thickness(12, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "改这套的名字",
+            };
+            pencil.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
+            pencil.MouseLeftButtonDown += (_, e) => e.Handled = true;
+            pencil.MouseLeftButtonUp += (_, e) => { e.Handled = true; BeginCfgRename(key); };
+            DockPanel.SetDock(pencil, Dock.Right);
+            row.Children.Add(pencil);
+
+            var val = new TextBlock { Text = "—", FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+            val.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
+            DockPanel.SetDock(val, Dock.Right);
+            row.Children.Add(val);
+
+            var host = new Grid();
+            var name = new TextBlock
+            {
+                Text = AppState.CpuConfigLabel(key),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var edit = new TextBox
+            {
+                Visibility = Visibility.Collapsed,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            edit.SetResourceReference(TextBox.BackgroundProperty, "Panel2Brush");
+            edit.SetResourceReference(TextBox.ForegroundProperty, "TxtBrush");
+            edit.MouseLeftButtonDown += (_, e) => e.Handled = true;
+            edit.MouseLeftButtonUp += (_, e) => e.Handled = true;
+            edit.LostFocus += (_, _) => CommitCfgRename(key);
+            edit.KeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Enter) CommitCfgRename(key);
+                if (e.Key == Key.Escape) CancelCfgRename(key);
+            };
+            host.Children.Add(name);
+            host.Children.Add(edit);
+            row.Children.Add(host);
+
+            var btn = new Button
+            {
+                Content = row,
+                Tag = key,
+                Style = (Style)FindResource("PlanRow"),
+                ToolTip = "点这一行切到这套 CPU 配置（立即写进 CPU）",
+            };
+            btn.Click += (_, _) => _ = SwitchCfg(key);
+
+            CfgRows.Children.Add(btn);
+            _cfgRows[key] = btn;
+            _cfgNames[key] = name;
+            _cfgEdits[key] = edit;
+            _cfgVals[key] = val;
+        }
+    }
+
+    private static int? Int(JsonObject o, string key)
+        => o[key] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
+
+    private static string? Str(JsonObject o, string key)
+        => o[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    private void BeginCfgRename(string key)
+    {
+        var edit = _cfgEdits[key];
+        edit.Text = _cfgNames[key].Text;
+        _cfgNames[key].Visibility = Visibility.Collapsed;
+        edit.Visibility = Visibility.Visible;
+        edit.Focus();
+        edit.SelectAll();
+    }
+
+    private void CancelCfgRename(string key)
+    {
+        _cfgEdits[key].Visibility = Visibility.Collapsed;
+        _cfgNames[key].Visibility = Visibility.Visible;
+    }
+
+    private void CommitCfgRename(string key)
+    {
+        var edit = _cfgEdits[key];
+        var label = _cfgNames[key];
+        if (edit.Visibility != Visibility.Visible) return;
+
+        var name = edit.Text.Trim();
+        edit.Visibility = Visibility.Collapsed;
+        label.Visibility = Visibility.Visible;
+        if (name.Length is 0 or > 16)
+        {
+            Toast("名字要 1~16 个字", false);
+            return;
+        }
+        if (name == label.Text) return;
+
+        var r = _api.Post("/api/power/cpu-config/name", new JsonObject { ["key"] = key, ["name"] = name });
+        if (r.Ok) label.Text = name;
+        Toast(r.Ok ? $"已改名为「{name}」" : r.Why("改名失败"), r.Ok);
+    }
+
+    /// <summary>点外面那行 = 切到这一套（不用进详细视图）。</summary>
+    private async Task SwitchCfg(string key)
+    {
+        if (key == _activeConfig) return;
 
         var r = await Task.Run(() => _api.Post("/api/power/cpu-config", new JsonObject { ["active"] = key }));
         if (!r.Ok) Toast(r.Why("切换失败"), false);
