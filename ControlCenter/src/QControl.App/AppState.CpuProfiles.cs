@@ -375,6 +375,16 @@ public sealed partial class AppState
                 ["name"] = CpuConfigName(key),
                 ["pl1_w"] = shown?.Pl1W,
                 ["pl2_w"] = shown?.Pl2W,
+                // 六路欠压也按**这套配置自己存的值**报（2026-11-29 用户报「TS 的配置怎么显示在
+                // 我们的 CPU 配置里」）：顶层那六个 `*_offset_mv` 是 MSR 的实时值 ——
+                // ThrottleStop 在跑时那是它的设定，面板拿它当"这套配置"摆出来就是别人的值。
+                // 这里另给一份"我们自己存的"，面板在 TS 接管时显示这一份。
+                ["core_mv"] = shown?.CoreMv,
+                ["cache_mv"] = shown?.CacheMv,
+                ["e_cache_mv"] = shown?.ECacheMv,
+                ["gt_mv"] = shown?.GtMv,
+                ["gt_unslice_mv"] = shown?.GtUnsliceMv,
+                ["sa_mv"] = shown?.SaMv,
                 ["saved"] = saved is not null,
                 ["summary"] = shown?.Summary(),
             };

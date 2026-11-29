@@ -15,7 +15,8 @@ namespace QControl.App;
 /// ⚠️ 采集条件（缺一不可，别放宽）：
 ///   ① 本次开机的第一次启动（判据见 <see cref="BootSession.IsFresh"/>：uptime 回退 = 机器重启过，
 ///      这样才能覆盖"开机后过一会儿才登录"的人）；
-///   ② 这一拍没有别的程序在写它（以前是 ThrottleStop 守卫；现在没有第二个主人，只留 uptime 判据）；
+///   ② 这一拍没有别的程序在写它 —— ThrottleStop 在跑就跳过（它守着同一批 MSR，
+///      开机那一刻寄存器里是它的 profile，抄下来就成了"我们的固件墙"）；
 ///   ③ 机型档案里**没有** `power.firmware_pl` —— 作者实测值永远优先。
 /// ⚠️ 观测只是记录，不会自动写硬件；只有用户点「恢复默认 / 恢复出厂」或切到没配过的档才用得上。
 /// </summary>
@@ -118,6 +119,17 @@ public sealed partial class AppState
             {
                 Console.WriteLine($"[perf] 开机快照跳过：机型档案已记录固件墙 {known.Pl1} / {known.Pl2} W"
                                   + "（作者实测值优先于本机观测）");
+                return;
+            }
+
+            // ② 这一拍有没有别的程序在写它（2026-11-29 补回来）：
+            //    ThrottleStop 自启时，开机那一刻 0x610 里已经是它的 profile 值 ——
+            //    照抄下来会被当成"固件墙"存进 stock-pl.json，随后 EnsureCpuConfigs
+            //    用 `FirmwarePl()` 填三套配置的 PL2 ⇒ 我们的配置里凭空出现 TS 的数值
+            //    （用户报「TS 的配置怎么显示在我们的 CPU 配置里」就是这么来的）。
+            if (QControl.Hal.Msr.ThrottleStopGuard.IsRunning())
+            {
+                Console.WriteLine("[perf] 开机快照跳过：ThrottleStop 正在运行，此刻 MSR 里是它的设定、不是固件墙");
                 return;
             }
 

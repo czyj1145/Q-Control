@@ -83,6 +83,13 @@ public partial class PerfView : UserControl
     private string? _cpuUiSig;
 
     /// <summary>
+    /// CPU 调校面板开着时，上一拍看到的 TS 状态（null = 面板没开）。
+    /// TS 起来 / 退出要**当场**反映到面板上：它自己只在"变成可见"时拉一次，
+    /// 不跟着刷的话，"开着面板去开 TS"会一直停在能拖的样子（2026-11-29）。
+    /// </summary>
+    private bool? _panelTsOn;
+
+    /// <summary>
     /// 上一次读到的 CPU 厂商（`intel` / `amd` / `other` / null）。
     /// 写入回包不带你厂商字段（见 <see cref="ApplyPowerResult"/>），靠它兜住 ——
     /// 否则点一次「应用」失败，标签就从「不支持 AMD」被打回「通道不可用」。
@@ -1035,6 +1042,20 @@ public partial class PerfView : UserControl
         var tsTag = p.TsRunning ? Visibility.Visible : Visibility.Collapsed;
         if (TsTag.Visibility != tsTag) TsTag.Visibility = tsTag;
 
+        // 面板开着时同步 TS 状态（面板只在"变成可见"时自己拉一次真值）
+        if (CpuPanel.Visibility == Visibility.Visible)
+        {
+            if (_panelTsOn != p.TsRunning)
+            {
+                _panelTsOn = p.TsRunning;
+                CpuPanel.Refresh();
+            }
+        }
+        else
+        {
+            _panelTsOn = null;
+        }
+
         var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
         // 六路电压：六路全读到才摆 —— 缺一路就不知道自己写的是哪一路的值
         var hasVolt = p.VoltAvailable && p.CoreMv is not null && p.CacheMv is not null
@@ -1046,20 +1067,29 @@ public partial class PerfView : UserControl
         CpuTuningBlock.Visibility = Visibility.Collapsed;
         CpuEntry.Visibility = hasPl || hasVolt ? Visibility.Visible : Visibility.Collapsed;
         CpuCfgSwitch.IsOn = p.CpuEnabled;
-        // 只有**总开关关掉**才算"这块现在不能用" ⇒ 变灰（2026-11-29 用户第一次要求）。
-        // ⚠️ ThrottleStop 在跑**不算**（2026-11-29 晚用户纠正：「TS 在跑时，不管总开关开还是关，
-        //    都变灰，连同总开关一起变灰」）：它只是"写了会被它改回"，不是"这里没有这条通道"。
-        //    整块压暗会让人以为这块废了、连把这块点回来的开关都像坏的 —— 现在换成卡头那颗橙色
-        //    「TS 接管」标签说清原因，控件照常可点（写入时后端会照实回"先退出 TS"）。
+        // 「这块现在不能用」= 总开关关掉 **或 ThrottleStop 在跑** ⇒ 整块变灰（含总开关）。
+        // ⚠️ 2026-11-29 用户两次要求过这一条（「TS 接管时 CPU 配置怎么没变灰」）：
+        //    TS 守着同一批 MSR，开着的时候这里能点、能切、改完几秒被它打回去 ——
+        //    "看着能操作、其实一定失败"比一片灰更误导。卡头那颗橙色「TS 接管」标签照旧
+        //    说明原因，灰只表示"现在改不了"，不表示这块废了。
+        var tsOn = p.TsRunning;
+        // ⚠️ 「详细 ›」只按**总开关**拦门（TS 在跑时仍让进 —— 2026-11-29 用户要过"别拦门，
+        //    进去看得到三套与六路"）。TS 在跑只是**视觉变灰**：这块此刻改了也白改。
         var cpuLocked = !p.CpuEnabled;
         CpuDetailLink.IsHitTestVisible = !cpuLocked;
-        CpuDetailLink.Opacity = cpuLocked ? 0.4 : 1.0;
+        CpuDetailLink.Opacity = cpuLocked || tsOn ? 0.4 : 1.0;
         // 三行的灰来自 PlanRow 模板的禁用触发器（IsEnabled=false 时整行 0.45），
         // 这里**只管标题**那一行 —— 别再给 CfgRows 叠一层 opacity，叠加会暗到看不见字。
-        CpuEntryLabel.Opacity = cpuLocked ? 0.45 : 1.0;
-        CpuDetailLink.ToolTip = !p.CpuEnabled
-            ? "CPU 配置总开关已关闭：先打开开关"
-            : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）";
+        CpuEntryLabel.Opacity = cpuLocked || tsOn ? 0.45 : 1.0;
+        CpuCfgSwitch.IsEnabled = !tsOn;
+        CpuCfgSwitch.ToolTip = tsOn
+            ? "ThrottleStop 正在运行：它守着功耗墙与电压，这里改了也会被它改回 —— 先退出它"
+            : "CPU 配置总开关：关掉就交回固件墙，不再按配置写 CPU";
+        CpuDetailLink.ToolTip = tsOn
+            ? "ThrottleStop 正在运行：CPU 配置暂时只读，先退出它"
+            : !p.CpuEnabled
+                ? "CPU 配置总开关已关闭：先打开开关"
+                : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）";
         // 外面这张卡能"看 + 切"三套配置（但不能调数值，调数值要进详细视图）。
         if (p.Configs is { } cfgAll)
         {
@@ -1074,7 +1104,7 @@ public partial class PerfView : UserControl
                 var p2 = Int(c, "pl2_w");
                 _cfgVals[key].Text = p1 is { } w1 ? w1 + (p2 is { } w2 ? " / " + w2 : "") + " W" : "—";
                 btn.Style = (Style)FindResource(key == _activeConfig ? "PlanRowOn" : "PlanRow");
-                btn.IsEnabled = p.CpuEnabled;   // 只有总开关关掉时才不能点
+                btn.IsEnabled = p.CpuEnabled && !tsOn;   // 总开关关掉 / TS 在跑 ⇒ 都不能切
             }
         }
 
