@@ -142,6 +142,11 @@ public partial class PerfView : UserControl
     // ---- 真功耗墙 PL1 / PL2（MSR 0x610，经 PawnIO 的 IntelMSR 模块）----
     private int? _pl1;
     private int? _pl2;
+
+    // 使能位（bit15 / bit47）为 false = 这条墙固件没启用，读数后面加个「未启用」。
+    // 只在明确的 false 时置真：null（没读到）不能当成"未启用"，那是把读不到说成故障。
+    private bool _pl1Off;
+    private bool _pl2Off;
     private bool _plSyncing;
     private bool _plBusy;
 
@@ -1080,32 +1085,21 @@ public partial class PerfView : UserControl
 
         // 使能位（2026-11-29）：固件把某条墙关着（bit15 / bit47 = 0）时，瓦数字段里仍留着旧值 ——
         // 不标注的话界面就成了"写着 110 W、CPU 根本不按它限"。只对**明确的 false** 提示，
-        // null（这一拍没读到 / 旧后端）什么都不说。滑块照常能拖：那是"用户想设成多少"，
-        // 我们不去替固件决定要不要启用（写值时不强置使能位，见 PkgPowerLimitBits）。
-        var pl1Off = hasPl && p.Pl1Enabled == false;
-        var pl2Off = hasPl && p.Pl2Enabled == false;
-        Pl1Value.ToolTip = pl1Off ? "固件没有启用这条墙（使能位 bit15=0）：数值可以调，但不会生效" : null;
-        Pl2Value.ToolTip = pl2Off ? "固件没有启用这条墙（使能位 bit47=0）：数值可以调，但不会生效" : null;
+        // null（这一拍没读到 / 旧后端）什么都不说。
+        // ⚠️ 提示挂在**读数文字后面**（"110 W · 未启用"），不额外占一行：
+        //    性能页常态 794/800，只余 6 px，多一行橙字就可能溢出（2026-11-29 改）。
+        _pl1Off = hasPl && p.Pl1Enabled == false;
+        _pl2Off = hasPl && p.Pl2Enabled == false;
+        Pl1Value.ToolTip = _pl1Off
+            ? "固件没有启用这条墙（使能位 bit15=0）：数值可以调，但 CPU 不会按它限功率"
+            : null;
+        Pl2Value.ToolTip = _pl2Off
+            ? "固件没有启用这条墙（使能位 bit47=0）：数值可以调，但 CPU 不会按它限功率"
+            : Pl2BelowPl1Now()
+                ? "PL2 低于 PL1 时 Intel 会按 PL1 跑，这条形同摆设"
+                : null;
 
-        if (pl1Off || pl2Off)
-        {
-            var which = pl1Off && pl2Off ? "PL1 和 PL2 两条墙" : pl1Off ? "PL1" : "PL2";
-            PlHint.Text = which + " 固件没有启用（使能位 = 0）：数值可以调，但 CPU 不会按它限功率。";
-            PlHint.Visibility = Visibility.Visible;
-        }
-        else if (hasPl && Pl2BelowPl1Now())
-        {
-            // 这条判据 (CpuPowerLimit.Pl2BelowPl1) 以前只写在 Core 里、界面从没接过 ——
-            // 注释写着"界面上要提示"，实际是个空函数（2026-11-29 补上）。
-            PlHint.Text = $"PL2（{Pl2Slider.Value:0} W）低于 PL1（{Pl1Slider.Value:0} W）："
-                          + "Intel 会按 PL1 跑，PL2 这条形同摆设。";
-            PlHint.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            PlHint.Visibility = Visibility.Collapsed;
-        }
-
+        PlHint.Visibility = Visibility.Collapsed;   // 常态不留提示行（只给 TS 接管 / 通道不可用用）
         PlSliders.Visibility = Visibility.Visible;
 
         if (hasVolt)
@@ -1231,8 +1225,21 @@ public partial class PerfView : UserControl
         else Pl2Slider.Value = watts;
         _plSyncing = false;
 
-        if (isPl1) Pl1Value.Text = CpuPowerLimit.Label(watts);
-        else Pl2Value.Text = CpuPowerLimit.Label(watts);
+        if (isPl1) Pl1Value.Text = PlText(true, watts);
+        else Pl2Value.Text = PlText(false, watts);
+    }
+
+    /// <summary>
+    /// 读数文字 = "110 W" + 必要时一句后缀。**不额外占行**（性能页只剩 6 px 余量）：
+    ///   · 固件没启用这条墙（使能位 = 0）⇒ "110 W · 未启用"（详细原因在悬停里）；
+    ///   · PL2 低于 PL1 ⇒ "60 W · 低于 PL1"。
+    /// </summary>
+    private string PlText(bool isPl1, int watts)
+    {
+        var text = CpuPowerLimit.Label(watts);
+        if (isPl1 ? _pl1Off : _pl2Off) return text + " · 未启用";
+        if (!isPl1 && Pl2BelowPl1Now()) return text + " · 低于 PL1";
+        return text;
     }
 
     private void Pl_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1243,8 +1250,11 @@ public partial class PerfView : UserControl
             ? CpuPowerLimit.ClampPl1((int)Math.Round(e.NewValue), _pl1 ?? 0)
             : CpuPowerLimit.ClampPl2((int)Math.Round(e.NewValue), _pl2 ?? 0);
 
-        if (isPl1) Pl1Value.Text = CpuPowerLimit.Label(w);
-        else Pl2Value.Text = CpuPowerLimit.Label(w);
+        if (isPl1) Pl1Value.Text = PlText(true, w);
+        else Pl2Value.Text = PlText(false, w);
+
+        // 拖 PL1 会把"PL2 是否低于 PL1"改掉 ⇒ PL2 那行后缀要跟着重算
+        if (isPl1 && _pl2 is { } shown2) Pl2Value.Text = PlText(false, shown2);
 
         if (_plSyncing) return;     // 回填，不是用户操作
 
