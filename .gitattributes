@@ -30,3 +30,6 @@
 # 驱动与目录签名（PawnIO 随包分发，2026-11-28）：被当文本转换会直接毁掉签名
 *.sys  binary
 *.cat  binary
+# PawnIO 模块（2026-11-29 补 IntelMCHBAR 时顺手加）：同样是签名过的字节码，
+# 一旦被 eol 规范化就加载不了 —— 明确声明 binary，别指望 auto 猜
+*.bin  binary

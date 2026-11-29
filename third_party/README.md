@@ -6,11 +6,15 @@
 ## PawnIO 模块（`ControlCenter/src/QControl.Hal/PawnIo/Modules/*.bin`）
 
 - 来源：<https://github.com/namazso/PawnIO.Modules>，版本 **0.2.12**
-  （`release_0_2_12.zip` 里的 `IntelMSR.bin` / `IntelPCHThermal.bin`，逐字节未改）
+  （`release_0_2_12.zip` 里的 `IntelMSR.bin` / `IntelPCHThermal.bin` / `IntelMCHBAR.bin`，逐字节未改）
 - 许可证：**LGPL-2.1-or-later**，见 `pawnio/COPYING`
 - 用途：`IntelMSR` 读 CPU 的 DTS 温度（MSR `0x1B1`/`0x1A2`）、封装功耗
-  （`0x611`）、VID（`0x198`）、PL 墙（`0x610`）；`IntelPCHThermal` 读 PCH 温度。
-- 说明：模块是 Pawn 字节码，由 PawnIO 驱动加载执行。**不要改这两个文件** ——
+  （`0x611`）、VID（`0x198`）、PL 墙（`0x610`）；`IntelPCHThermal` 读 PCH 温度；
+  `IntelMCHBAR` **只读**内存控制器窗口里的 `PKG_POWER_LIMIT`（MCHBAR + `0x59A0`）——
+  那是 BIOS/DPTF 按系统模式维护的另一份 PL（HWiNFO 的「PL1 功耗限制（动态）」），
+  原厂切档只改它、不写 MSR。该模块只有 `ioctl_read_dword` / `ioctl_read_qword` /
+  `ioctl_get_mchbar_addr`，**没有写入口**，所以本软件不会改这份值。
+- 说明：模块是 Pawn 字节码，由 PawnIO 驱动加载执行。**不要改这三个文件** ——
   官方版驱动会校验签名，改一个字节就加载不了。升级时整体替换并同步本文件版本号。
 - **驱动本体随安装包分发**（2026-11-28 起）：官方 2.2.0 的 `pawnio.inf` /
   `PawnIO.sys` / `PawnIO.cat` 与用户态 `PawnIOLib.dll` 放在

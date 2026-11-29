@@ -43,14 +43,30 @@ public sealed partial class AppState
     /// CPU 取两者中更严的一份。所以办公档把 MSR 拖到 110 时界面显示 110、实际仍被压到 35 ——
     /// 不把这一份带出来，就成了"写着能跑 110"的假状态。
     ///
-    /// ⚠️ 只有机型档案里有 `power.dptf_pl1_by_mode[本档]` 才带值；没有就是 null，
-    ///    界面据此**什么都不标**（别的机型的数不许借过来）。
+    /// ⚠️ `dptf_pl1_w` 只给**实时读 MCHBAR 拿到的**（IntelMCHBAR 模块，offset 0x59A0）；
+    ///    读不到就是 null，界面**什么都不标**。档案里的 `power.dptf_pl1_by_mode[本档]`
+    ///    只作为 `dptf_pl1_ref_w` 参考值带出去 —— 那一份是作者某时某刻的读数，DPTF 会随温度再压。
     /// </summary>
     public JsonObject CpuLimitState()
     {
         var o = PowerPlans.CpuLimitState();
         var mode = Str((_cache?["perf"] as JsonObject)?["mode"]);
-        o["dptf_pl1_w"] = mode is null ? null : Current.DptfPl1For(mode);
+
+        // 只认**实时读 MCHBAR 那份**（BIOS/DPTF 维护的 PL，原厂切档改的就是它）。
+        // 档案里的实测值单独作为 `dptf_pl1_ref_w` 带出去，**界面不拿它当"实际上限"**：
+        // 那份是作者某时某刻的读数，DPTF 会随温度再压（实测 office 档读到过 30 W，档案记的是 35 W）——
+        // 拿档案值标"实际 XX W"就是显示错的（本项目最忌讳）。
+        // 使能位为 0 的那份同样不能当上限（与 MSR 那条"未启用"同一口径）。
+        var live = QControl.Hal.Msr.MchBarPowerLimit.Read();
+        PkgPowerLimitState? liveOn = live is { Pl1Enabled: true } l ? l : null;
+
+        o["dptf_pl1_w"] = liveOn?.Pl1Watts;
+        // "mmio" = 实时读到；null = 这一拍没读到（界面不标）。
+        o["dptf_source"] = liveOn is not null ? "mmio" : null;
+        // 档案里的作者实测值，仅作参考/诊断（不参与界面判定）。
+        o["dptf_pl1_ref_w"] = mode is null ? null : Current.DptfPl1For(mode);
+        // MMIO 的 PL2 只作诊断（原厂切档不动它，恒 157）。
+        o["mmio_pl2_w"] = live?.Pl2Watts;
         return o;
     }
 

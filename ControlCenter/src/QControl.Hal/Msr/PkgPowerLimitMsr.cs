@@ -37,6 +37,12 @@ public static class PkgPowerLimitMsr
     /// </summary>
     private static int _divisor;
 
+    /// <summary>
+    /// 功率单位分母（公开版）：MCHBAR 那份 PL 与 MSR 同一位域、同一单位，
+    /// <see cref="MchBarPowerLimit"/> 解码时直接复用，别各读一遍 0x606。
+    /// </summary>
+    public static int Unit => UnitDivisor();
+
     private static int UnitDivisor()
     {
         if (_divisor != 0) return _divisor;
