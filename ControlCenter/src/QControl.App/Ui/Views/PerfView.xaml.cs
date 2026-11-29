@@ -172,12 +172,19 @@ public partial class PerfView : UserControl
     private readonly Dictionary<string, TextBlock> _cfgNames = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBox> _cfgEdits = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBlock> _cfgVals = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TextBlock> _cfgPencils = new(StringComparer.Ordinal);
 
     /// <summary>正在改名的那一套（null = 不在改名）。与详情面板同一个规矩，别拿 TextBox.Visibility 判。</summary>
     private string? _cfgRenaming;
 
     /// <summary>这一拍鼠标按在 ✎ 上（隧道事件先置位，LostFocus 据此拒绝提交）。</summary>
     private bool _cfgPencilDown;
+
+    /// <summary>这一拍点击只用来关改名框，不当"切配置"（切配置要写 MSR）。</summary>
+    private bool _swallowCfgRowClick;
+
+    /// <summary>已挂上窗口级"点别处就保存"的窗口（Loaded 里挂一次）。</summary>
+    private Window? _cfgClickHost;
 
     /// <summary>
     /// 本档的默认值（本档固件上限；读不到 MMIO 的机器是机器级固件墙）。
@@ -316,6 +323,8 @@ public partial class PerfView : UserControl
         //    （--page perf 的截图路径），那时没有同步上下文，await 会回到线程池线程上碰 UI。
         Loaded += (_, _) =>
         {
+            HookCfgClickHost();   // 改名时"点输入框外 = 保存"，见下面的窗口级监听
+
             // 先只读 PL 那两行（几毫秒：MSR 两条 + 一次进程快照），再拉电源计划那一堆
             // （解析 `powercfg /list` + 每条计划八个值，几百毫秒）。顺序反过来的话，
             // 功耗墙的数字要陪着电源计划一起等，用户看到的就是"进页面半天还是读取中…"。
@@ -1501,7 +1510,55 @@ public partial class PerfView : UserControl
         }
     }
 
+    // ---------------- 系统模式卡那三行的改名：点输入框外 = 保存 ----------------
 
+    /// <summary>窗口级点击监听（Loaded 挂一次）。不能只靠 LostFocus：点在空白 / TextBlock 上焦点不走。</summary>
+    private void HookCfgClickHost()
+    {
+        var w = Window.GetWindow(this);
+        if (w is null || ReferenceEquals(w, _cfgClickHost)) return;
+        if (_cfgClickHost is not null)
+        {
+            _cfgClickHost.PreviewMouseDown -= OnAnywhereCfgMouseDown;
+            _cfgClickHost.Deactivated -= OnCfgHostDeactivated;
+        }
+        _cfgClickHost = w;
+        w.PreviewMouseDown += OnAnywhereCfgMouseDown;
+        w.Deactivated += OnCfgHostDeactivated;   // 切到别的程序时窗口收不到鼠标事件
+    }
+
+    private void OnCfgHostDeactivated(object? sender, EventArgs e)
+    {
+        if (_cfgRenaming is { } key) CommitCfgRename(key);
+    }
+
+    private void OnAnywhereCfgMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _swallowCfgRowClick = false;             // 每次按下重算，不漏上一拍
+        if (_cfgRenaming is not { } key) return;
+        if (!_cfgEdits.TryGetValue(key, out var edit)) return;
+
+        var src = e.OriginalSource as DependencyObject;
+        if (IsCfgInside(src, edit)) return;                                  // 点输入框自己
+        if (_cfgPencils.TryGetValue(key, out var pencil) && IsCfgInside(src, pencil)) return;  // 本行 ✎ = 放弃退出
+
+        // 点到配置行：这一拍只关输入框，不切配置
+        if (_cfgRows.Values.Any(b => IsCfgInside(src, b))) _swallowCfgRowClick = true;
+
+        CommitCfgRename(key);
+    }
+
+    private static bool IsCfgInside(DependencyObject? node, DependencyObject host)
+    {
+        for (var n = node; n is not null; n = ParentOf(n))
+            if (ReferenceEquals(n, host)) return true;
+        return false;
+
+        static DependencyObject? ParentOf(DependencyObject d)
+            => d is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(d)
+                : LogicalTreeHelper.GetParent(d);
+    }
 
     /// <summary>
     /// 三行 CPU 配置：和电源计划完全同款（PlanRow / PlanRowOn 长条，上下排列），
@@ -1525,6 +1582,7 @@ public partial class PerfView : UserControl
             pencil.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
             // 再点一次 ✎ = **只退出、不保存**：Preview（隧道）先记下"这次按在 ✎ 上"，
             // 那一拍里输入框的 LostFocus 就不许提交（与 CpuTuningPanel 同一条规矩）。
+            // "点别处 = 保存"由窗口级 OnAnywhereCfgMouseDown 保证，**别只靠 LostFocus**。
             pencil.PreviewMouseLeftButtonDown += (_, _) => _cfgPencilDown = true;
             pencil.MouseLeftButtonDown += (_, e) =>
             {
@@ -1577,12 +1635,18 @@ public partial class PerfView : UserControl
                 Height = 41,   // 与电源计划行同高；定死后 TextBox 进出不会撑高这一行
                 ToolTip = "点这一行切到这套 CPU 配置（立即写进 CPU）",
             };
-            btn.Click += (_, _) => _ = SwitchCfg(key);
+            btn.Click += (_, _) =>
+            {
+                // 这一拍是"点空白处关掉改名框" → 只保存名字，不切配置
+                if (_swallowCfgRowClick) { _swallowCfgRowClick = false; return; }
+                _ = SwitchCfg(key);
+            };
 
             CfgRows.Children.Add(btn);
             _cfgRows[key] = btn;
             _cfgNames[key] = name;
             _cfgEdits[key] = edit;
+            _cfgPencils[key] = pencil;
             _cfgVals[key] = val;
         }
     }
