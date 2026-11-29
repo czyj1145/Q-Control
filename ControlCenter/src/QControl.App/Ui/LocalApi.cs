@@ -248,7 +248,9 @@ internal sealed class LocalApi
         // 与 Pl1（MSR 0x610 的值）是两份：CPU 取更严的一份，所以 Pl1 高于它时调高不生效。
         int? DptfPl1 = null,
         // 本档的默认值（「恢复默认」写它：本档固件上限，读不到才退回机器级固件墙）。
-        int? DefaultPl1 = null, int? DefaultPl2 = null);
+        int? DefaultPl1 = null, int? DefaultPl2 = null,
+        // 三档一览（每档 pl1_w / pl2_w / saved）。界面只在悬停里展示，不占布局。
+        JsonObject? Modes = null);
 
     /// <summary>
     /// 这台机器的**固件功耗墙**（机器级一对）。null = 档案没记、也还没观测到。
@@ -284,7 +286,8 @@ internal sealed class LocalApi
                 Bool("ts_running") == true,
                 n["cpu_vendor"] is JsonValue gv && gv.TryGetValue<string>(out var gs) ? gs : null,
                 Bool("pl1_enabled"), Bool("pl2_enabled"),
-                Int("dptf_pl1_w"), Int("default_pl1_w"), Int("default_pl2_w"));
+                Int("dptf_pl1_w"), Int("default_pl1_w"), Int("default_pl2_w"),
+                n["modes"] as JsonObject);
         }
         catch
         {

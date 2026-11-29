@@ -75,6 +75,31 @@ public sealed partial class AppState
         var def = PickDefault(live, mode);
         o["default_pl1_w"] = def?.Pl1W;
         o["default_pl2_w"] = def?.Pl2W;
+
+        // 三档一览：不切档也能说清"另外两档是多少"（界面放在悬停里，不占布局）。
+        o["modes"] = ModeOverview(live);
+        return o;
+    }
+
+    /// <summary>
+    /// 三档各自的 PL1/PL2：**存过配置的用配置**（`presets.perf.modes[档].cpu`），
+    /// 没存过的按本档默认算（档案实测 → 实时 MCHBAR → 固件墙），并用 `saved:false` 标出来
+    /// —— 那一档还没落盘，切过去时会按默认写一次并落盘。
+    /// </summary>
+    private JsonObject ModeOverview(PkgPowerLimitState? live)
+    {
+        var o = new JsonObject();
+        foreach (var key in new[] { "office", "game", "beast" })
+        {
+            var saved = CpuProfileFor(key);
+            var p = saved ?? PickDefault(live, key);
+            o[key] = new JsonObject
+            {
+                ["pl1_w"] = p?.Pl1W,
+                ["pl2_w"] = p?.Pl2W,
+                ["saved"] = saved is not null,
+            };
+        }
         return o;
     }
 

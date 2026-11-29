@@ -157,6 +157,9 @@ public partial class PerfView : UserControl
     private int? _defPl1;
     private int? _defPl2;
 
+    /// <summary>三档一览（每档 pl1_w / pl2_w / saved），只在 PL1 的悬停里展示。</summary>
+    private JsonObject? _modeOverview;
+
     // 使能位（bit15 / bit47）为 false = 这条墙固件没启用，读数后面加个「未启用」。
     // 只在明确的 false 时置真：null（没读到）不能当成"未启用"，那是把读不到说成故障。
     private bool _pl1Off;
@@ -977,6 +980,7 @@ public partial class PerfView : UserControl
         _dptfPl1 = p.DptfPl1;
         _defPl1 = p.DefaultPl1;
         _defPl2 = p.DefaultPl2;
+        if (p.Modes is { } modes) _modeOverview = modes;
 
         // 滑块量程跟着真值放大（**只放大不缩小**）：有些机型的原厂 PL2 就比本机的 175 W 高
         // （见 CpuPowerLimit 的注释）。不放大时那台机器一进页就显示一个拖不回原值的位置。
@@ -1106,12 +1110,16 @@ public partial class PerfView : UserControl
         //    性能页常态 794/800，只余 6 px，多一行橙字就可能溢出（2026-11-29 改）。
         _pl1Off = hasPl && p.Pl1Enabled == false;
         _pl2Off = hasPl && p.Pl2Enabled == false;
-        Pl1Value.ToolTip = _pl1Off
+        var tip = _pl1Off
             ? "固件没有启用这条墙（使能位 bit15=0）：数值可以调，但 CPU 不会按它限功率"
             : _dptfPl1 is { } cap1 && (_pl1 ?? 0) > cap1
                 ? $"BIOS/DPTF 按当前系统模式维护的 PL1 是 {cap1} W（HWiNFO 里的「PL1 功耗限制（动态）」，原厂切档只改它、不写 MSR）。"
                   + $"CPU 取它与 MSR 中更严的一份：这里设得再高，长时功耗也只有 {cap1} W。"
                 : null;
+        var overview = ModeOverviewText(_modeOverview);
+        Pl1Value.ToolTip = tip is null ? overview
+                         : overview is null ? tip
+                         : tip + "\n" + overview;
         Pl2Value.ToolTip = _pl2Off
             ? "固件没有启用这条墙（使能位 bit47=0）：数值可以调，但 CPU 不会按它限功率"
             : Pl2BelowPl1Now()
@@ -1246,6 +1254,28 @@ public partial class PerfView : UserControl
 
         if (isPl1) Pl1Value.Text = PlText(true, watts);
         else Pl2Value.Text = PlText(false, watts);
+    }
+
+    /// <summary>
+    /// 三档一览（"办公 35 / 157 · 游戏 55 / 157 · 狂暴 110 / 157 W"）—— 别的档不用切过去看。
+    /// `saved:false` 的档后面标"（默认）"：还没落盘，切过去时会按本档默认写一次。
+    /// </summary>
+    private static string? ModeOverviewText(JsonObject? modes)
+    {
+        if (modes is null) return null;
+
+        var parts = new List<string>(3);
+        foreach (var (key, label) in new[] { ("office", "办公"), ("game", "游戏"), ("beast", "狂暴") })
+        {
+            if (modes[key] is not JsonObject m) continue;
+            int? W(string k) => m[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
+            if (W("pl1_w") is not { } p1) continue;
+            var p2 = W("pl2_w");
+            var saved = m["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var b) && b;
+            parts.Add($"{label} {p1}" + (p2 is { } q ? $" / {q}" : "") + " W" + (saved ? "" : "（默认）"));
+        }
+
+        return parts.Count == 0 ? null : "三档配置：" + string.Join(" · ", parts);
     }
 
     /// <summary>
@@ -1548,7 +1578,8 @@ public partial class PerfView : UserControl
             _cpuVendor,  // 厂商是静态事实：回包没有就沿用上次读到的
             B("pl1_enabled"), B("pl2_enabled"),
             I("dptf_pl1_w") ?? _dptfPl1,
-            I("default_pl1_w") ?? _defPl1, I("default_pl2_w") ?? _defPl2));
+            I("default_pl1_w") ?? _defPl1, I("default_pl2_w") ?? _defPl2,
+            _modeOverview));
     }
 
     /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>
