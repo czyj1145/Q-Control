@@ -162,8 +162,14 @@ internal partial class CpuTuningPanel : UserControl
     /// <summary>六路欠压各占一行、各自一条滑块（CPU 视图现在有纵向空间）。</summary>
     private void BuildVoltRows()
     {
-        foreach (var (plane, label) in VoltPlanes)
+        // 六路各占一个星号行：剩余高度均匀分给六条滑块，中间不会再空出一大块。
+        var grid = new Grid { VerticalAlignment = VerticalAlignment.Stretch };
+        for (var i = 0; i < VoltPlanes.Length; i++)
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        for (var index = 0; index < VoltPlanes.Length; index++)
         {
+            var (plane, label) = VoltPlanes[index];
             var row = new StackPanel { Margin = new Thickness(0, 0, 0, 7) };
 
             var head = new Grid();
@@ -194,10 +200,13 @@ internal partial class CpuTuningPanel : UserControl
 
             row.Children.Add(head);
             row.Children.Add(slider);
-            VoltRows.Children.Add(row);
+            row.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetRow(row, index);
+            grid.Children.Add(row);
             _voltSliders[plane] = slider;
             _voltValues[plane] = val;
         }
+        VoltRows.Children.Add(grid);
     }
 
     /// <summary>从后端拉一次真值，刷新三行 + 编辑区。</summary>

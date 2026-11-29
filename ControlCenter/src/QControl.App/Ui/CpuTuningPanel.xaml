@@ -54,12 +54,11 @@
 
       <Grid x:Name="EditBlock" Grid.Row="2" Margin="0,8,0,0">
         <Grid.RowDefinitions>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="*"/>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="*"/>
-          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>   <!-- PL1 -->
+          <RowDefinition Height="Auto"/>   <!-- PL2 -->
+          <RowDefinition Height="Auto"/>   <!-- 配置行与滑块之间不留空 -->
+          <RowDefinition Height="*"/>      <!-- 六路区吃掉剩余高度，六条在内部均分 -->
+          <RowDefinition Height="Auto"/>   <!-- 按钮 -->
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
@@ -93,7 +92,7 @@
         <!-- 六路欠压：六行各自一条（一眼看全六路，不用切平面） -->
         <StackPanel x:Name="VoltRows" Grid.Row="3" Margin="0,10,0,0"/>
 
-        <DockPanel Grid.Row="5" LastChildFill="True" Margin="0,6,0,0">
+        <DockPanel Grid.Row="4" LastChildFill="True" Margin="0,6,0,0">
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
                       Margin="10,0,0,0">
             <Button x:Name="ApplyButton" Content="应用" Style="{StaticResource MiniButton}"
