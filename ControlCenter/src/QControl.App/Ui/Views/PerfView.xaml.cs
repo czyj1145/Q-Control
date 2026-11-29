@@ -1073,11 +1073,12 @@ public partial class PerfView : UserControl
         //    "看着能操作、其实一定失败"比一片灰更误导。卡头那颗橙色「TS 接管」标签照旧
         //    说明原因，灰只表示"现在改不了"，不表示这块废了。
         var tsOn = p.TsRunning;
-        // ⚠️ 「详细 ›」只按**总开关**拦门（TS 在跑时仍让进 —— 2026-11-29 用户要过"别拦门，
-        //    进去看得到三套与六路"）。TS 在跑只是**视觉变灰**：这块此刻改了也白改。
-        var cpuLocked = !p.CpuEnabled;
+        // ⚠️ TS 在跑 ⇒ 连「详细 ›」也不让点（2026-11-29 21:34 用户：「改成详细也不能点」，
+        //    推翻当天早些时候"别拦门、进去看看"的那条）：进去看到的每个控件都是灰的，
+        //    放人进去只是白跑一趟。总开关关掉同款处理。
+        var cpuLocked = !p.CpuEnabled || tsOn;
         CpuDetailLink.IsHitTestVisible = !cpuLocked;
-        CpuDetailLink.Opacity = cpuLocked || tsOn ? 0.4 : 1.0;
+        CpuDetailLink.Opacity = cpuLocked ? 0.4 : 1.0;
         // 三行的灰来自 PlanRow 模板的禁用触发器（IsEnabled=false 时整行 0.45），
         // 这里**只管标题**那一行 —— 别再给 CfgRows 叠一层 opacity，叠加会暗到看不见字。
         CpuEntryLabel.Opacity = cpuLocked || tsOn ? 0.45 : 1.0;
@@ -1086,7 +1087,7 @@ public partial class PerfView : UserControl
             ? "ThrottleStop 正在运行：它守着功耗墙与电压，这里改了也会被它改回 —— 先退出它"
             : "CPU 配置总开关：关掉就交回固件墙，不再按配置写 CPU";
         CpuDetailLink.ToolTip = tsOn
-            ? "ThrottleStop 正在运行：CPU 配置暂时只读，先退出它"
+            ? "ThrottleStop 正在运行：CPU 配置整块只读（连这里也进不去），先退出它"
             : !p.CpuEnabled
                 ? "CPU 配置总开关已关闭：先打开开关"
                 : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）";
@@ -1709,8 +1710,13 @@ public partial class PerfView : UserControl
             Toast("CPU 配置总开关已关闭：先打开开关", false);
             return;
         }
-        // ⚠️ TS 在跑时**照进**（2026-11-29 晚用户纠正：别再整块压暗、也别拦门）：
-        //    进去看得到当前三套与六路值，调完点「应用」时后端会照实回"先退出 ThrottleStop"。
+        // ⚠️ TS 在跑 ⇒ 也不让进（2026-11-29 21:34 用户：「改成详细也不能点」）：里面每个控件
+        //    都是灰的，进去只能白跑。IsHitTestVisible 已挡住鼠标，这里再兜一次键盘 / 代码路径。
+        if (st.TsRunning)
+        {
+            Toast("ThrottleStop 正在运行：先退出它，再进 CPU 调校", false);
+            return;
+        }
         SysModeView.Visibility = Visibility.Collapsed;
         CpuPanel.Visibility = Visibility.Visible;   // IsVisibleChanged 里会拉一次真值
     }
