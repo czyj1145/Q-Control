@@ -941,7 +941,7 @@ public partial class PerfView : UserControl
     {
         // 诊断：这一块的内容只在**变化时**打一行（5 秒一趟，别刷日志）。
         // 2026-11-28 排「PL1/PL2 一直显示读取中」用的：能一眼分开"没读到"与"读到了没渲染"。
-        var sig = $"{p.Vendor}/{p.PlAvailable}/{p.Pl1}/{p.Pl2}/{p.VoltAvailable}/{p.TuneReason}";
+        var sig = $"{p.Vendor}/{p.PlAvailable}/{p.Pl1}/{p.Pl2}/{p.VoltAvailable}/{p.TsRunning}/{p.TuneReason}";
         if (sig != _cpuSig)
         {
             _cpuSig = sig;
@@ -971,6 +971,11 @@ public partial class PerfView : UserControl
 
         SyncCpuState(p);
 
+        // 卡片右上角那个橙色「TS 接管」标签：只要它在跑就点亮（哪怕 MSR 也读不到，
+        // 那更该让人知道页面上少的那两块是被谁拿走的）。同时运行的兼容，不是依赖。
+        var tsTag = p.TsRunning ? Visibility.Visible : Visibility.Collapsed;
+        if (TsTag.Visibility != tsTag) TsTag.Visibility = tsTag;
+
         var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
         // 六路电压：六路全读到才摆 —— 缺一路就不知道自己写的是哪一路的值
         var hasVolt = p.VoltAvailable && p.CoreMv is not null && p.CacheMv is not null
@@ -985,6 +990,7 @@ public partial class PerfView : UserControl
         // 这里不再重复一行橙字 —— 同一件事说两遍反而让人以为出了两个问题。
         if (!hasPl && !hasVolt)
         {
+            TsInfo.Visibility = Visibility.Collapsed;   // 通道都读不到 ⇒ 没有"接管中的值"可摆
             CpuTuningBlock.Visibility = Visibility.Visible;
             PlBlock.Visibility = Visibility.Visible;
             PlSliders.Visibility = Visibility.Visible;
@@ -1009,7 +1015,63 @@ public partial class PerfView : UserControl
             return;
         }
 
-        // 回到可用：把上面「不可用」那条路留下的灰全部拆掉
+        // ThrottleStop 在跑：它守着 MSR，我们写进去几秒后就被它改回（实测写 70/70 W、读回 80/80 W）。
+        // 按"不留拖了没反应的控件"：滑块整块收起，只留一行说明 + 一份只读快照。
+        // ⚠️ 这是**同时运行的兼容**（它跑着就让路），不是依赖：退出后不做任何"替它收尾"的动作。
+        if (p.TsRunning)
+        {
+            PlBlock.Visibility = Visibility.Visible;
+            PlSliders.Visibility = Visibility.Collapsed;
+            PlHint.Text = "ThrottleStop 正在运行：功耗墙与电压由它接管，退出后才能在这里调整。";
+            PlHint.Visibility = Visibility.Visible;
+
+            // 滑块虽然收起，两个按钮仍要一起灰掉：点下去后端也是拒绝（TS 守着 MSR）
+            Pl1Slider.IsEnabled = false;
+            Pl2Slider.IsEnabled = false;
+            VoltSlider.IsEnabled = false;
+            CpuApplyButton.IsEnabled = false;
+            CpuResetButton.IsEnabled = false;
+
+            // 只读快照：它此刻把值定在哪里。纯文字、没有可点的东西 —— 既填住了
+            // 滑块撤走后的空缺，也让"被接管"这件事有据可查。读不到的那行不摆。
+            TsInfo.Visibility = Visibility.Visible;
+
+            if (p.Pl1 is { } pl1 && p.Pl2 is { } pl2)
+            {
+                TsPl.Text = $"PL1 {pl1} W · PL2 {pl2} W（ThrottleStop 的设定）";
+                TsPl.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                TsPl.Visibility = Visibility.Collapsed;
+            }
+
+            // 两个读数不能停在"读取中…"：滑块虽然收起，TS 一退出这两个值就要原样露出来
+            if (p.Pl1 is { } a) Pl1Value.Text = CpuPowerLimit.Label(a);
+            if (p.Pl2 is { } b) Pl2Value.Text = CpuPowerLimit.Label(b);
+
+            // TS 退出那一拍强制回填滑块：滑块一直停在 Minimum(15)，不 force 就会被
+            // "用户改过没应用"那条判据挡住（15 ≠ 真值 ⇒ 判成 dirty ⇒ 永远不回填），
+            // 界面上就成了"退了 TS 还是旧值 / 一直读取中"。
+            _plForceSync = true;
+
+            var volts = new List<string>(6);
+            if (p.CoreMv is { } core) volts.Add("Core " + CpuVoltageLimit.Label(core));
+            if (p.CacheMv is { } cache) volts.Add("P Cache " + CpuVoltageLimit.Label(cache));
+            if (p.ECacheMv is { } ecache) volts.Add("E Cache " + CpuVoltageLimit.Label(ecache));
+            if (p.GtMv is { } gt) volts.Add("GT " + CpuVoltageLimit.Label(gt));
+            if (p.GtUnsliceMv is { } gu) volts.Add("GT Unslice " + CpuVoltageLimit.Label(gu));
+            if (p.SaMv is { } sa) volts.Add("SA " + CpuVoltageLimit.Label(sa));
+
+            TsVolt.Text = volts.Count > 0 ? string.Join(" · ", volts) : "";
+            TsVolt.Visibility = volts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            LogCpuUi();
+            return;
+        }
+
+        TsInfo.Visibility = Visibility.Collapsed;
+
+        // 回到可用：把上面两处（通道不可用 / TS 接管）留下的灰全部拆掉
         Pl1Slider.IsEnabled = hasPl;
         Pl2Slider.IsEnabled = hasPl;
         VoltSlider.IsEnabled = hasVolt;
@@ -1425,6 +1487,7 @@ public partial class PerfView : UserControl
             I("sa_offset_mv") ?? LastVolt("sa"),
             I("e_cache_offset_mv") ?? LastVolt("e_cache"),
             null,        // 写入回包不带 tune_reason：不可用的说明只由读状态那条路给
+            B("ts_running") == true,
             _cpuVendor,  // 厂商是静态事实：回包没有就沿用上次读到的
             B("pl1_enabled"), B("pl2_enabled")));
     }
@@ -1441,6 +1504,9 @@ public partial class PerfView : UserControl
     /// </summary>
     private void SyncCpuState(LocalApi.CpuPowerInfo p)
     {
+        CpuStateBox.Visibility = p.TsRunning ? Visibility.Collapsed : Visibility.Visible;
+        if (p.TsRunning) return;
+
         string text;
         string? tip = null;
         var reason = p.TuneReason ?? "";

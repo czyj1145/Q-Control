@@ -71,6 +71,14 @@
               <Border x:Name="CpuStateBox" Style="{StaticResource CardTag}" Margin="0,0,8,0">
                 <TextBlock x:Name="CpuState" Text="读取中…" Style="{StaticResource CardTagText}"/>
               </Border>
+              <!-- ThrottleStop 接管：只在它跑着时出现。**这是同时运行的兼容**（它守着同一批 MSR，
+                   我们让路），不是依赖 —— 卡片级的"为什么调不了"比藏在 PL 块里一行字更容易看见。 -->
+              <Border x:Name="TsTag" Style="{StaticResource CardTag}" Margin="0,0,8,0"
+                      Visibility="Collapsed"
+                      ToolTip="ThrottleStop 正在运行：它按自己的设定持续守着功耗墙与电压，本页这两项暂时改不了。退出 ThrottleStop 后自动恢复。">
+                <TextBlock Text="TS 接管" Style="{StaticResource CardTagText}"
+                           Foreground="{DynamicResource WarnBrush}"/>
+              </Border>
               <Border Style="{StaticResource CardTag}">
                 <TextBlock x:Name="PerfState" Text="读取中…" Style="{StaticResource CardTagText}"/>
               </Border>
@@ -140,6 +148,13 @@
                        只留这一处，别再加"为什么调不了"的第二种说法。 -->
                   <TextBlock x:Name="PlHint" Visibility="Collapsed" TextWrapping="Wrap"
                              FontSize="11" Foreground="{DynamicResource WarnBrush}"/>
+                  <!-- 只读快照：TS 接管时把它此刻的设定摆出来（纯文字、没有可点的东西）。
+                       这同样是"同时运行的兼容"：不抢旋钮，但让人看得到现在是谁的值。 -->
+                  <StackPanel x:Name="TsInfo" Visibility="Collapsed" Margin="0,8,0,0">
+                    <TextBlock x:Name="TsPl" Style="{StaticResource RowLabel}"/>
+                    <TextBlock x:Name="TsVolt" Style="{StaticResource RowLabel}"
+                               Margin="0,4,0,0" TextWrapping="Wrap"/>
+                  </StackPanel>
                   <StackPanel x:Name="PlSliders">
                     <Grid>
                     <TextBlock Text="PL1 长时功耗" Style="{StaticResource RowLabel}"/>

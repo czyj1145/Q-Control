@@ -240,7 +240,7 @@ internal sealed class LocalApi
     public sealed record CpuPowerInfo(
         bool PlAvailable, int? Pl1, int? Pl2, bool Locked,
         bool VoltAvailable, int? CoreMv, int? CacheMv, int? GtMv, int? GtUnsliceMv,
-        int? SaMv, int? ECacheMv, string? TuneReason, string? Vendor = null,
+        int? SaMv, int? ECacheMv, string? TuneReason, bool TsRunning, string? Vendor = null,
         // 使能位（bit15 / bit47）：false = 这条墙不生效（瓦数里仍留着旧值）。
         // null = 这一拍没读到 / 旧后端没这个字段 —— 界面只对明确的 false 做提示。
         bool? Pl1Enabled = null, bool? Pl2Enabled = null);
@@ -248,6 +248,8 @@ internal sealed class LocalApi
     /// <summary>
     /// CPU 功耗整块状态：真 PL1/PL2 + 六路电压（都走 PawnIO 的 IntelMSR 模块）。
     /// `PlAvailable=false` 表示 MSR 通道不在 —— 界面把整块置灰并说清原因。
+    /// `TsRunning=true` 表示 ThrottleStop 正在跑：读值仍然是真的，但写入会被它覆盖
+    /// （同时运行的兼容，不是依赖）。
     /// </summary>
     public CpuPowerInfo CpuPower()
     {
@@ -263,13 +265,14 @@ internal sealed class LocalApi
                 Int("core_offset_mv"), Int("cache_offset_mv"), Int("gt_offset_mv"),
                 Int("gt_unslice_offset_mv"), Int("sa_offset_mv"), Int("e_cache_offset_mv"),
                 n["tune_reason"] is JsonValue rv && rv.TryGetValue<string>(out var rs) ? rs : null,
+                Bool("ts_running") == true,
                 n["cpu_vendor"] is JsonValue gv && gv.TryGetValue<string>(out var gs) ? gs : null,
                 Bool("pl1_enabled"), Bool("pl2_enabled"));
         }
         catch
         {
             return new CpuPowerInfo(false, null, null, false, false,
-                null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, false, null);
         }
     }
 

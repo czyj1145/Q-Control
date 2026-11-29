@@ -640,7 +640,7 @@ public partial class SysView : UserControl
             var oem = result.Raw?["oem_curves"]?.AsObject();
             var n = oem?["written"]?.AsArray().Count ?? 0;
 
-            // CPU 调校那一步可能单独失败（非管理员 / 没有 MSR 通道 / 固件锁定）——
+            // CPU 调校那一步可能单独失败（非管理员 / ThrottleStop 在跑 / 没有 MSR 通道）——
             // 配置确实回出厂了，但硬件没动，必须说清是哪一头，别让用户以为全好了。
             var cpu = result.Raw?["cpu_tuning"]?.AsObject();
             var cpuOk = cpu?["ok"]?.GetValue<bool>() == true;

@@ -294,6 +294,10 @@ public static partial class PowerPlans
             ["pl2_enabled"] = pl2Enabled,
             ["locked"] = locked,
             ["source"] = available ? "pawnio" : "none",
+            // ThrottleStop 在跑 ⇒ 它会持续把 MSR 改回自己的设定值。读照旧（读到的就是真值），
+            // 但界面据此收起滑块、改成一行说明；写入侧见 SetCpuLimit 的拒绝分支。
+            // ⚠️ 这是"同时运行时的兼容"，不是依赖：我们既不替它收尾，也不等它退出做别的事。
+            ["ts_running"] = QControl.Hal.Msr.ThrottleStopGuard.IsRunning(),
             // 不可用时的原因（界面拿它显示一行说明：宁可说清"为什么没有"，也别让控件凭空消失）
             ["tune_reason"] = available && volt is not null
                 ? null
@@ -327,6 +331,20 @@ public static partial class PowerPlans
         int? gtUnsliceMv = null, int? saMv = null, int? eCacheMv = null,
         bool? enableWalls = null)
     {
+        // ---- 0. ThrottleStop 在跑就拒绝 ----
+        // 它与 PawnIO 的驱动互不干扰，但写的是同一批 MSR（0x610 / 0x150）：TS 按自己的 profile
+        // 持续回写，实测我们写 70/70 W、六秒后读回 80/80 W。此时"写成功"是假象，不如直接说清。
+        // ⚠️ 这是"同时运行时的兼容"，不是依赖 —— 我们只在它跑着的时候让路，不替它收尾、不等它退出。
+        if (QControl.Hal.Msr.ThrottleStopGuard.IsRunning())
+            return new JsonObject
+            {
+                ["ok"] = false,
+                ["ts_running"] = true,
+                ["source"] = "pawnio",
+                ["error"] = "ThrottleStop 正在运行：它会按自己的设定持续改写 MSR（功耗墙与电压都会被覆盖），"
+                            + "现在调了几秒后就会被改回去。请先退出 ThrottleStop，再在这里调整。",
+            };
+
         var cur = QControl.Hal.Msr.PkgPowerLimitMsr.Read();
         var voltNow = QControl.Hal.Msr.FivrOffset.ReadAll();
         if (cur is null && voltNow is null)
