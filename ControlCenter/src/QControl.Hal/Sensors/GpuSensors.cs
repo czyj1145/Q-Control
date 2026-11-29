@@ -32,11 +32,13 @@ namespace QControl.Hal.Sensors;
 /// </summary>
 public sealed class GpuSensors : IDisposable
 {
-    private const string Query =
-        "name,temperature.gpu,utilization.gpu,power.draw,clocks.current.graphics,memory.used,memory.total,"
-        + "pcie.link.gen.current,pcie.link.width.current";
+    /// <summary>基础查询（老驱动也一定认）。PCIe 两项单独拼在后面，认不出时退回这一条。</summary>
+    private const string BaseQuery =
+        "name,temperature.gpu,utilization.gpu,power.draw,clocks.current.graphics,memory.used,memory.total";
 
-    /// <summary>一行 csv 的段数：`name` + 8 项读数。结构校验的唯一真源。</summary>
+    private const string Query = BaseQuery + ",pcie.link.gen.current,pcie.link.width.current";
+
+    /// <summary>一行 csv 的段数（带 PCIe）：`name` + 8 项读数。结构校验的唯一真源。</summary>
     private const int CsvFields = 9;
 
     /// <summary>明确"这台机器没有可用的 NVIDIA 显卡"（切集显输出 / 驱动不在）后，多久再问一次。</summary>
@@ -52,6 +54,12 @@ public sealed class GpuSensors : IDisposable
 
     /// <summary>上一次记过的不可用原因（同一原因不重复刷日志）。</summary>
     private string? _lastWhy;
+
+    /// <summary>
+    /// 这个驱动的 nvidia-smi 不认 PCIe 两个查询字段 ⇒ 之后只用基础查询（进程内记一次）。
+    /// ⚠️ 不这样缓存的话，老驱动上每一拍都要多起一次注定失败的子进程。
+    /// </summary>
+    private bool _smiPcieUnsupported;
 
     /// <summary>核显占用率（PDH）。只有 NVIDIA 彻底读不到时才会打开，打开前零成本。</summary>
     private readonly GpuEngineUsage _igpuUsage = new();
@@ -168,7 +176,17 @@ public sealed class GpuSensors : IDisposable
     {
         if (DateTime.UtcNow < _smiRetryAt) return Unavailable();
 
-        var (stdout, stderr) = Run($"--query-gpu={Query} --format=csv,noheader,nounits");
+        var (stdout, stderr) = Run($"--query-gpu={(_smiPcieUnsupported ? BaseQuery : Query)} --format=csv,noheader,nounits");
+
+        // ⚠️ PCIe 两项是后加的：老驱动不认时**整条查询失败**（错误写在 stdout，退出码 2），
+        //    但温度 / 功耗 / 频率/显存都还读得到 ⇒ 退回基础查询，只让 PCIe 那行隐藏。
+        //    绝不能在这里走 NoGpu —— 那是"这台机器没有显卡"的判定，不是"多问了一项"。
+        //    进程内记一次：之后直接用基础查询，不再每拍多起一次注定失败的子进程。
+        if (!_smiPcieUnsupported && QControl.Core.Display.SmiQuerySupport.IsUnsupportedField(stdout))
+        {
+            _smiPcieUnsupported = true;
+            (stdout, stderr) = Run($"--query-gpu={BaseQuery} --format=csv,noheader,nounits");
+        }
 
         // 第一关：失败说明。`nvidia-smi` 不区分 stdout/stderr，两个流都看。
         var why = FirstFailure(stdout) ?? FirstFailure(stderr);

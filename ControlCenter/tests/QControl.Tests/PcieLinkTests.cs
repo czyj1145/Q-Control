@@ -35,3 +35,31 @@ public class PcieLinkTests
     public void 认不出就给null_让界面整行隐藏(double? gen, double? width)
         => Assert.Null(PcieLink.Describe(gen, width));
 }
+
+/// <summary>
+/// nvidia-smi 的「字段不认得」回执识别（2026-11-29）：老驱动不认 PCIe 两个查询字段时
+/// 整条查询失败，错误写在 stdout。必须和"没有显卡"区分开——那六项核心读数还读得到。
+/// </summary>
+public class SmiQuerySupportTests
+{
+    [Fact]
+    public void 认出本机实测的字段错误文本()
+        => Assert.True(SmiQuerySupport.IsUnsupportedField(
+            "Field \"pcie.link.gen.current\" is not a valid field to query.\n"));
+
+    [Fact]
+    public void 认出另一种常见写法()
+        => Assert.True(SmiQuerySupport.IsUnsupportedField("Unknown query field pcie.link.width.current"));
+
+    [Fact]
+    public void 大小写不敏感()
+        => Assert.True(SmiQuerySupport.IsUnsupportedField("field \"x\" IS NOT A VALID FIELD TO QUERY"));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver")]
+    [InlineData("No devices were found")]
+    [InlineData("NVIDIA GeForce RTX 5070 Ti, 45, 12, 25.84, 1005, 2582, 12227")]
+    public void 真正的显卡故障与正常数据都不误判(string text)
+        => Assert.False(SmiQuerySupport.IsUnsupportedField(text));
+}
