@@ -23,6 +23,7 @@ internal partial class CpuTuningPanel : UserControl
     private readonly Dictionary<string, Button> _rows = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBlock> _nameLabels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBox> _nameEdits = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TextBlock> _pencils = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBlock> _vals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Slider> _voltSliders = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBlock> _voltValues = new(StringComparer.Ordinal);
@@ -43,11 +44,29 @@ internal partial class CpuTuningPanel : UserControl
     private bool _syncing;
     private bool _busy;
 
+    /// <summary>
+    /// 上一次回填到滑块上的值（= 这一拍的基线）。「应用」只提交**偏离基线**的字段，
+    /// 免得"只改 PL1、顺手把当前 MSR 里的六路欠压一起写成我们的配置"
+    /// （2026-11-29 用户报「TS 的配置怎么显示在我们的 CPU 配置里」——
+    ///  六路欠压的旧值往往就是 ThrottleStop 留下的，全量提交等于把它抄进这套配置）。
+    /// </summary>
+    private int? _basePl1, _basePl2;
+
+    private readonly Dictionary<string, int> _baseMv = new(StringComparer.Ordinal);
+
     /// <summary>正在改名的那一套（null = 不在改名）。**唯一**的改名状态源，别再拿 TextBox.Visibility 判。</summary>
     private string? _renaming;
 
     /// <summary>这一拍鼠标按在 ✎ 上（隧道事件先置位，LostFocus 据此拒绝提交）。</summary>
     private bool _pencilDown;
+
+    /// <summary>
+    /// 这一拍点击只用来"关掉改名输入框"，别再当成"切配置"（切配置要写 MSR，不能让一次点空白带上去）。
+    /// </summary>
+    private bool _swallowRowClick;
+
+    /// <summary>已挂上窗口级「点别处就保存」的窗口（只在 Loaded 里挂一次）。</summary>
+    private Window? _clickHost;
 
     /// <summary>点「返回」：托管方（性能页）负责把"系统模式"视图换回来。</summary>
     public event EventHandler? BackRequested;
@@ -78,6 +97,70 @@ internal partial class CpuTuningPanel : UserControl
 
         // 每次变成可见（进入这个视图）都重新拉一次真值 —— 外面可能刚切过系统模式 / 配置。
         IsVisibleChanged += (_, _) => { if (IsVisible) Reload(); };
+
+        // ⚠️ 改名时"点输入框外 = 保存"**不能只靠 LostFocus**（2026-11-29 21:26 用户报「点输入框外没保存」）：
+        //    只有点到**能拿焦点**的东西（Button / Slider / 另一个 TextBox）焦点才会走；点在卡片空白、
+        //    TextBlock、图标上，焦点原地不动 ⇒ LostFocus 根本不触发，输入框就一直挂着。
+        //    ⇒ 改成窗口级 PreviewMouseDown 判"点哪儿了"，见 OnAnywhereMouseDown。
+        Loaded += (_, _) => HookClickHost();
+    }
+
+    /// <summary>把窗口级点击监听挂上（同一窗口只挂一次，宿主换了才重挂）。</summary>
+    private void HookClickHost()
+    {
+        var w = Window.GetWindow(this);
+        if (w is null || ReferenceEquals(w, _clickHost)) return;
+        if (_clickHost is not null)
+        {
+            _clickHost.PreviewMouseDown -= OnAnywhereMouseDown;
+            _clickHost.Deactivated -= OnHostDeactivated;
+        }
+        _clickHost = w;
+        w.PreviewMouseDown += OnAnywhereMouseDown;
+        // 切到别的程序时窗口不会收到鼠标事件，焦点也留在原处 ⇒ 单独按"失活"收尾
+        w.Deactivated += OnHostDeactivated;
+    }
+
+    private void OnHostDeactivated(object? sender, EventArgs e)
+    {
+        if (_renaming is { } key) CommitRename(key);
+    }
+
+    /// <summary>
+    /// 窗口里任何一次按下（冒泡之前，隧道阶段）：正在改名的输入框之外 ⇒ 保存并退出。
+    ///
+    /// 白名单两处：
+    /// ① 输入框自己（点进去改字、拖选）；
+    /// ② **本行**的 ✎ —— 那是"改主意了、直接退出"的入口，由它自己的处理负责撤销。
+    /// 点别的行的 ✎ 不算白名单：先保存这一行，再进那一行（否则会同时开两个输入框）。
+    /// </summary>
+    private void OnAnywhereMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _swallowRowClick = false;          // 每次按下重算，免得上一拍的"吞点击"漏到这一拍
+        if (_renaming is not { } key) return;
+        if (!_nameEdits.TryGetValue(key, out var edit)) return;
+
+        var src = e.OriginalSource as DependencyObject;
+        if (IsInside(src, edit)) return;
+        if (_pencils.TryGetValue(key, out var ownPencil) && IsInside(src, ownPencil)) return;
+
+        // 点在配置行上（可能是另一行）：这一拍只当"关掉输入框"，别顺手把配置切了
+        if (_rows.Values.Any(b => IsInside(src, b))) _swallowRowClick = true;
+
+        CommitRename(key);
+    }
+
+    /// <summary>node 是不是 host 自己或它的子元素（Visual / 逻辑树都走）。</summary>
+    private static bool IsInside(DependencyObject? node, DependencyObject host)
+    {
+        for (var n = node; n is not null; n = ParentOf(n))
+            if (ReferenceEquals(n, host)) return true;
+        return false;
+
+        static DependencyObject? ParentOf(DependencyObject d)
+            => d is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(d)
+                : LogicalTreeHelper.GetParent(d);
     }
 
     /// <summary>注入后端访问口（构造由 XAML 完成，拿不到构造参数）。</summary>
@@ -110,15 +193,19 @@ internal partial class CpuTuningPanel : UserControl
                 ToolTip = "改这套的名字",
             };
             pencil.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
-            // ⚠️ 改名状态用**字段**记，不靠 TextBox 的 Visibility 判（2026-11-29 用户两次报同一个病：
-            //    「点第二次 ✎ 变成保存并退出」）。原因：按下鼠标这一拍里，输入框可能先丢焦点
-            //    （LostFocus → 保存），谁先谁后由 WPF 决定 —— 用 Visibility 判就等于赌顺序。
+            // ⚠️ 改名交互**定稿**（2026-11-29 21:25 用户拍板）：
+            //    点第 1 次 ✎ = 进改名；点第 2 次 ✎ = **直接退出、一个字都不存**（不是"保存并退出"）。
+            //    理由：改了名没法后悔，得给用户一条"我改主意了"的退路。要保存就按 Enter 或点别处。
+            //    ⚠️ 别再"优化"成 SaveAndExit —— 11-29 那晚来回改了好几轮，最后又退回这一版。
+            // "点别处 = 保存"由窗口级 OnAnywhereMouseDown 保证，**别指望 LostFocus**（见构造函数里的注）。
+            // ⚠️ 改名状态用**字段**记，不靠 TextBox 的 Visibility 判：按下鼠标这一拍里输入框可能先丢焦点
+            //    （LostFocus → 提交），谁先谁后由 WPF 决定 —— 用 Visibility 判就等于赌顺序。
             //    现在 Preview（隧道，一定早于丢焦点）先记下"这次按在 ✎ 上"，LostFocus 一律不提交。
             pencil.PreviewMouseLeftButtonDown += (_, _) => _pencilDown = true;
             pencil.MouseLeftButtonDown += (_, e) =>
             {
                 e.Handled = true;
-                if (_renaming == key) CancelRename(key);   // 再点 ✎ = 只退出，一个字都不存
+                if (_renaming == key) CancelRename(key);   // 再点 ✎ = 只退出，一个字都不存（定稿，别改）
                 else BeginRename(key);
                 _pencilDown = false;
             };
@@ -174,12 +261,18 @@ internal partial class CpuTuningPanel : UserControl
                 Height = 41,   // 与电源计划行同高；定死后 TextBox 进出不会撑高这一行
                 ToolTip = "点这一行切到这套配置（立即写进 CPU）",
             };
-            button.Click += (_, _) => SwitchTo(key);
+            button.Click += (_, _) =>
+            {
+                // 这一拍是"点空白处关掉改名框" → 只保存名字，**不切配置**（切配置要写 MSR）
+                if (_swallowRowClick) { _swallowRowClick = false; return; }
+                SwitchTo(key);
+            };
 
             ConfigRows.Children.Add(button);
             _rows[key] = button;
             _nameLabels[key] = label;
             _nameEdits[key] = edit;
+            _pencils[key] = pencil;
             _vals[key] = val;
         }
     }
@@ -238,8 +331,17 @@ internal partial class CpuTuningPanel : UserControl
         if (_api is null) return;
         var p = _api.CpuPower();
         _active = p.ActiveConfig ?? "c1";
-        _pl1 = p.Pl1;
-        _pl2 = p.Pl2;
+
+        // ⚠️ 这里的滑块编辑的是**这一套配置**，不是"CPU 此刻的读数"（2026-11-29 用户报
+        //    「TS 的配置怎么会显示在我们的 CPU 配置里面」）：以前回填的是 MSR 实时值，
+        //    ThrottleStop 一开、或者它刚退出把值留在寄存器里，面板上摆的就是**它的**数值，
+        //    看着像"我们的配置"。现在一律回填这套自己存的值（后端 `configs[key]`，缺省即
+        //    档案初始值，已含六路）；硬件此刻是多少不在这里冒充。
+        var tsOn = p.TsRunning;
+        var mine = p.Configs?[_active] as JsonObject;
+
+        _pl1 = Int(mine, "pl1_w");
+        _pl2 = Int(mine, "pl2_w");
 
         foreach (var key in AppState.CpuConfigKeys)
         {
@@ -258,29 +360,32 @@ internal partial class CpuTuningPanel : UserControl
 
             // 和电源计划同一套选中态（描边 + 淡底），不用额外的"当前"字样
             btn.Style = (Style)FindResource(key == _active ? "PlanRowOn" : "PlanRow");
-            // ⚠️ 只有总开关关掉才不能切（2026-11-29 晚用户纠正）：TS 在跑不是"这块不能用"，
-            //    它只是"写了会被改回"—— 切过去的写入若被拒，后端会照实回原因。
-            btn.IsEnabled = p.CpuEnabled && !_busy;
+            // ⚠️ TS 在跑 ⇒ 也不能切（2026-11-29 用户要求「TS 接管时变灰」）：切套就是要写 MSR，
+            //    写进去会被它改回，点下去只会得到一句"先退出它" —— 不如直接灰掉。
+            btn.IsEnabled = p.CpuEnabled && !_busy && !tsOn;
         }
 
-
         _syncing = true;
-        if (p.Pl1 is { } raw1) Pl1Slider.Value = raw1;
-        if (p.Pl2 is { } raw2) Pl2Slider.Value = raw2;
-        Pl1Value.Text = p.Pl1 is { } s1 ? CpuPowerLimit.Label(s1) : "—";
-        Pl2Value.Text = p.Pl2 is { } s2 ? CpuPowerLimit.Label(s2) : "—";
+        if (_pl1 is { } raw1) Pl1Slider.Value = raw1;
+        if (_pl2 is { } raw2) Pl2Slider.Value = raw2;
+        Pl1Value.Text = _pl1 is { } s1 ? CpuPowerLimit.Label(s1) : "—";
+        Pl2Value.Text = _pl2 is { } s2 ? CpuPowerLimit.Label(s2) : "—";
 
-        _voltMv["core"] = p.CoreMv ?? 0;
-        _voltMv["cache"] = p.CacheMv ?? 0;
-        _voltMv["e_cache"] = p.ECacheMv ?? 0;
-        _voltMv["gt"] = p.GtMv ?? 0;
-        _voltMv["gt_unslice"] = p.GtUnsliceMv ?? 0;
-        _voltMv["sa"] = p.SaMv ?? 0;
+        _basePl1 = _pl1;
+        _basePl2 = _pl2;
+
+        _voltMv["core"] = Int(mine, "core_mv") ?? 0;
+        _voltMv["cache"] = Int(mine, "cache_mv") ?? 0;
+        _voltMv["e_cache"] = Int(mine, "e_cache_mv") ?? 0;
+        _voltMv["gt"] = Int(mine, "gt_mv") ?? 0;
+        _voltMv["gt_unslice"] = Int(mine, "gt_unslice_mv") ?? 0;
+        _voltMv["sa"] = Int(mine, "sa_mv") ?? 0;
         foreach (var (plane, _, _) in VoltPlanes)
         {
             var mv = _voltMv[plane];
             _voltValues[plane].Text = CpuVoltageLimit.Label(mv);
             _voltSliders[plane].Value = Math.Clamp(mv, CpuVoltageLimit.Min, CpuVoltageLimit.Max);
+            _baseMv[plane] = mv;
         }
         _syncing = false;
 
@@ -289,23 +394,25 @@ internal partial class CpuTuningPanel : UserControl
                     ?? AppState.CpuConfigLabel(key2);
         StateLine.Text = p.DptfPl1 is { } cap
             ? $"当前在用「{name2}」。固件按系统模式给出的上限是 {cap} W —— "
-              + (p.Pl1 is { } mine && mine > cap
-                    ? $"这套设的 {mine} W 高于它，实际仍只有 {cap} W。"
+              + (_pl1 is { } minePl && minePl > cap
+                    ? $"这套设的 {minePl} W 高于它，实际仍只有 {cap} W。"
                     : "这套设的值更严，实际按这套跑。")
             : $"当前在用「{name2}」。读不到固件那份上限（实际值以 CPU 里的 MSR 为准）。";
 
         var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
-        // ⚠️ TS 在跑**不置灰**（2026-11-29 晚用户纠正：整块压暗 + 连开关一起变灰，看着像废了）。
-        //    控件照常能拖，写入时后端会回"ThrottleStop 在跑，先退出"—— 那句话比一片灰更有用。
-        var canEdit = p.CpuEnabled && (hasPl || p.VoltAvailable);
+        // ⚠️ TS 在跑 ⇒ 整块灰掉（2026-11-29 用户要求「TS 接管时变灰」）：
+        //    它的 profile 守着同一批 MSR，这里改什么都会被改回。颜色比解释更直接；
+        //    状态行仍把原因写清楚，免得"灰了不知道为什么"。
+        var canEdit = p.CpuEnabled && !tsOn && (hasPl || p.VoltAvailable);
         EditBlock.IsEnabled = canEdit;
         ApplyButton.IsEnabled = canEdit && !_busy;
         ResetButton.IsEnabled = canEdit && !_busy;
 
-        // 常态不占地方；只有"这条通道现在不按你的按排走"时才占一行说明
+        // 常态不占地方；只有"这条通道现在不按你的安排走"时才占一行说明
         StateLine.Visibility = p.TsRunning || !p.CpuEnabled ? Visibility.Visible : Visibility.Collapsed;
         if (p.TsRunning)
-            StateLine.Text = "ThrottleStop 正在运行：它按自己的设定守着同一批 MSR，这里的改动写进去会被它改回 —— 想让它生效就先退出它。";
+            StateLine.Text = "ThrottleStop 正在运行：功耗墙与欠压由它接管 —— 下面显示的是你这一套配置自己存的值，"
+                             + "不是它此刻的设定。想在这里调，先退出它。";
         else if (!p.CpuEnabled)
             StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
     }
@@ -334,7 +441,9 @@ internal partial class CpuTuningPanel : UserControl
     /// <summary>
     /// 退出改名但**不保存**（再点一次 ✎ 走这里）。
     ///
-    /// ⚠️ 两件事一起做（2026-11-29 用户：「点第二次重命名按钮是保存并退出，不是单独退出」）：
+    /// ⚠️ 这是**定稿行为**（2026-11-29 21:25 用户：「算了，还是直接退出吧，万一用户不想修改了没法回退」）：
+    ///    再点 ✎ = 放弃这次改动，不写盘。要保存请按 Enter 或点输入框外。
+    ///    别再按旧注释改成「保存并退出」—— 那样用户改名后没有反悔的余地。
     ///    ① 状态字段清空 —— 之后任何一次 LostFocus 提交都会在 `_renaming != key` 处直接返回；
     ///    ② 输入框文字还原成原名 —— 就算有谁在这之前已经触发了提交，也命中"名字没变"不写盘。
     ///    别再靠 TextBox.Visibility 判状态：收起输入框就会丢焦点，而丢焦点与 Visibility 的先后
@@ -401,11 +510,38 @@ internal partial class CpuTuningPanel : UserControl
     {
         if (_busy || _api is null) return;
 
+        // 防线：TS 在跑时按钮已是灰的，这条只为挡住"回车 / 连点"这类绕过路径
+        if (_api.CpuPower().TsRunning)
+        {
+            Notice?.Invoke("ThrottleStop 正在运行：先退出它，再在这里调整。", false);
+            return;
+        }
+
+        // ⚠️ 只提交**偏离基线**的字段（2026-11-29 用户报「TS 的配置怎么显示在我们的 CPU
+        //    配置里」的另一半）：以前是全量提交，用户只动 PL1，滑块上那六路欠压（往往还是
+        //    ThrottleStop 留在寄存器里的值）也会被一起写进这套配置 —— 那就成了"我们的配置
+        //    里凭空多出一份别人的欠压"。没动过的项一个字节都不发。
         var body = new JsonObject { ["key"] = _active };
-        body["pl1_w"] = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), _pl1 ?? 0);
-        body["pl2_w"] = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), _pl2 ?? 0);
+        var changed = 0;
+
+        var pl1 = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), _pl1 ?? 0);
+        var pl2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), _pl2 ?? 0);
+        if (_basePl1 != pl1) { body["pl1_w"] = pl1; changed++; }
+        if (_basePl2 != pl2) { body["pl2_w"] = pl2; changed++; }
+
         foreach (var (plane, _, _) in VoltPlanes)
-            body[plane + "_mv"] = _voltMv.TryGetValue(plane, out var mv) ? mv : 0;
+        {
+            var mv = _voltMv.TryGetValue(plane, out var v) ? v : 0;
+            if (_baseMv.TryGetValue(plane, out var bm) && mv == bm) continue;
+            body[plane + "_mv"] = mv;
+            changed++;
+        }
+
+        if (changed == 0)
+        {
+            Notice?.Invoke("这套没有改动：滑块上的值和配置里存的一样。", false);
+            return;
+        }
 
         _busy = true;
         ApplyButton.IsEnabled = false;
