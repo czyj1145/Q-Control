@@ -162,10 +162,11 @@ internal partial class CpuTuningPanel : UserControl
     /// <summary>六路欠压各占一行、各自一条滑块（CPU 视图现在有纵向空间）。</summary>
     private void BuildVoltRows()
     {
-        // 六路各占一个星号行：剩余高度均匀分给六条滑块，中间不会再空出一大块。
-        var grid = new Grid { VerticalAlignment = VerticalAlignment.Stretch };
+        // 六路行高封顶 44px（原来星号行会把剩余高度全摊到六条之间，太散）：
+        // 六行固定高度、整块靠上，剩余空间留给底部按钮那一带。
+        var grid = new Grid { VerticalAlignment = VerticalAlignment.Top };
         for (var i = 0; i < VoltPlanes.Length; i++)
-            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
 
         for (var index = 0; index < VoltPlanes.Length; index++)
         {
