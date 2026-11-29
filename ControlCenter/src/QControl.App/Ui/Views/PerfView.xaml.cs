@@ -1093,6 +1093,14 @@ public partial class PerfView : UserControl
             PlHint.Text = which + " 固件没有启用（使能位 = 0）：数值可以调，但 CPU 不会按它限功率。";
             PlHint.Visibility = Visibility.Visible;
         }
+        else if (hasPl && Pl2BelowPl1Now())
+        {
+            // 这条判据 (CpuPowerLimit.Pl2BelowPl1) 以前只写在 Core 里、界面从没接过 ——
+            // 注释写着"界面上要提示"，实际是个空函数（2026-11-29 补上）。
+            PlHint.Text = $"PL2（{Pl2Slider.Value:0} W）低于 PL1（{Pl1Slider.Value:0} W）："
+                          + "Intel 会按 PL1 跑，PL2 这条形同摆设。";
+            PlHint.Visibility = Visibility.Visible;
+        }
         else
         {
             PlHint.Visibility = Visibility.Collapsed;
@@ -1136,6 +1144,17 @@ public partial class PerfView : UserControl
         //    放在回填**之后**算，才对得上"现在还有没有要写的"。
         SyncApplyState();
         LogCpuUi();
+    }
+
+    /// <summary>
+    /// 按**界面上正显示的两个值**判 PL2 是否低于 PL1（拖动时也要跟着变，所以读滑块而不是读回包）。
+    /// 两个值都过一遍带当前值的钳制，免得滑块还停在初始 Minimum 时误报。
+    /// </summary>
+    private bool Pl2BelowPl1Now()
+    {
+        var pl1 = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), _pl1 ?? 0);
+        var pl2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), _pl2 ?? 0);
+        return CpuPowerLimit.Pl2BelowPl1(pl1, pl2);
     }
 
     /// <summary>
