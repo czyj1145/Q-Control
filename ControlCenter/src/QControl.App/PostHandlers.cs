@@ -217,8 +217,6 @@ internal static class PostHandlers
             pl1, pl2, coreMv, cacheMv, gtMv, gtUnsliceMv, saMv, eCacheMv,
             enableWalls: pl1 is not null || pl2 is not null ? true : null);
 
-        if (!OkOf(res)) return Ok(res);
-
         // 存的是**写完读回**的值（固件可能把墙改小、电压按芯片体质夹过）——
         // 存"我要的"而不存"真生效的"，下次切套就会照着一个没生效的值反复重写。
         int? I(string k) => res[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
@@ -233,6 +231,21 @@ internal static class PostHandlers
         //    ThrottleStop 留下的，整份读回值存盘等于把它的设定抄进我们这套配置。
         //    没提交的字段沿用已存值（没存过就用本套初始值），不是读回值。
         var old = st.CpuConfigFor(key) ?? st.InitialCpuConfig(key);
+
+        if (!OkOf(res))
+        {
+            // 墙被锁 / 写失败，但 SetCpuLimit 是**先写电压后写墙** —— 六路欠压可能已经生效。
+            // 这时只保存电压部分（墙字段沿用旧值），否则下次重放会按旧配置把刚写的电压冲掉。
+            if (res["volt_written"] is JsonValue vw && vw.TryGetValue<bool>(out var wrote) && wrote)
+            {
+                var voltOnly = new QControl.Core.Power.CpuProfile(
+                    null, null, coreMv, cacheMv, eCacheMv, gtMv, gtUnsliceMv, saMv);
+                var savedProfile = QControl.Core.Power.CpuProfile.MergeSaved(old, readback, voltOnly);
+                res["saved"] = !savedProfile.IsEmpty && st.SaveCpuConfig(key, savedProfile);
+            }
+            return Ok(res);
+        }
+
         var profile = QControl.Core.Power.CpuProfile.MergeSaved(old, readback, requested);
 
         // 一个真值都没读到 ⇒ 别拿空对象覆盖已有配置（那等于把这一套抹掉）。

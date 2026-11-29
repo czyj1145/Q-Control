@@ -585,30 +585,30 @@ internal partial class CpuTuningPanel : UserControl
         }
     }
 
-    /// <summary>这一套回到初始值（档案里的 35/55/110 W），欠压归零。</summary>
+    /// <summary>这一套回到初始值（c1/c2/c3 = 档案里的 110/55/35 W），欠压归零；没有初始墙值就只归零欠压。</summary>
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
 
         var p = _api.CpuPower();
-        if (p.DefaultPl1 is not { } d1 || p.DefaultPl2 is not { } d2)
-        {
-            Notice?.Invoke("本机没有这套配置的初始值（档案里没有实测功耗），不能复位。", false);
-            return;
-        }
+        int? d1 = p.DefaultPl1, d2 = p.DefaultPl2;
+        var hasDefaults = d1 is not null && d2 is not null;
 
-        var body = new JsonObject
+        // ⚠️ 没配过初始墙的机型（档案没实测值、也没开机观测到固件墙）不是"不能复位"：
+        //    项目口径是「恢复默认/恢复出厂只归零欠压、不动墙」—— 这里也一样。
+        //    没墙值就只发六路 0，别把复位按钮整块废掉（2026-11-29）。
+        var body = new JsonObject { ["key"] = _active };
+        if (hasDefaults)
         {
-            ["key"] = _active,
-            ["pl1_w"] = d1,
-            ["pl2_w"] = d2,
-            ["core_mv"] = 0,
-            ["cache_mv"] = 0,
-            ["e_cache_mv"] = 0,
-            ["gt_mv"] = 0,
-            ["gt_unslice_mv"] = 0,
-            ["sa_mv"] = 0,
-        };
+            body["pl1_w"] = d1;
+            body["pl2_w"] = d2;
+        }
+        body["core_mv"] = 0;
+        body["cache_mv"] = 0;
+        body["e_cache_mv"] = 0;
+        body["gt_mv"] = 0;
+        body["gt_unslice_mv"] = 0;
+        body["sa_mv"] = 0;
 
         _busy = true;
         ResetButton.IsEnabled = false;
@@ -617,7 +617,9 @@ internal partial class CpuTuningPanel : UserControl
             var r = _api.Post("/api/power/cpu-config", body);
             var name = _nameLabels.TryGetValue(_active, out var l) ? l.Text : _active;
             Notice?.Invoke(r.Ok
-                ? $"「{name}」已回到初始值 {d1} / {d2} W，欠压归零。"
+                ? hasDefaults
+                    ? $"「{name}」已回到初始值 {d1} / {d2} W，欠压归零。"
+                    : $"「{name}」六路欠压已归零（本机没有初始墙值，功耗墙保持当前值）。"
                 : r.Why("复位失败"), r.Ok);
         }
         finally

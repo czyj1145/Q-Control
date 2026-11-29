@@ -446,6 +446,10 @@ public static partial class PowerPlans
         result["gt_unslice_offset_mv"] = voltAfter?.GtUnslice;
         result["sa_offset_mv"] = voltAfter?.Sa;
         result["e_cache_offset_mv"] = voltAfter?.ECache;
+        // ⚠️ 墙的写入结果**不能代表电压**：顺序是先写电压后写墙，墙被固件锁死 / 写失败时
+        //    六路欠压其实已经生效了。调用方（CpuConfigSet）据此仍要保存电压，否则下一次
+        //    重放会按旧配置把刚写进去的电压冲掉（2026-11-29）。
+        result["volt_written"] = wroteAnyVolt;
         return result;
     }
 }
