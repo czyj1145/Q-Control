@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using QControl.App.Http.Contract;
-using QControl.Core.Display;
 
 namespace QControl.App.Ui.Views;
 
@@ -29,8 +28,6 @@ public partial class DashView : UserControl
     private readonly KvRow _gpuPower;
     private readonly KvRow _gpuClock;
     private readonly KvRow _gpuVram;
-    /// <summary>PCIe 链路（当前协商值）—— 数据行的最后一行，2026-11-29 加。</summary>
-    private readonly KvRow _gpuPcie;
 
     private readonly LocalApi _api;
     private bool _exporting;
@@ -57,9 +54,6 @@ public partial class DashView : UserControl
         _gpuPower = UiKit.MakeKv(GpuKv, "功耗");
         _gpuClock = UiKit.MakeKv(GpuKv, "频率");
         _gpuVram = UiKit.MakeKv(GpuKv, "显存");
-        // PCIe 固定压在最底（用户在 2026-11-29 指定的顺序）：它是"链路状态"，
-        // 与上面四行"我这块卡多热多忙"不是一类，放最下面当脚注看。
-        _gpuPcie = UiKit.MakeKv(GpuKv, "PCIe");
 
         Chart.SetLight(UiTheme.Palette == UiPalette.Light);
 
@@ -149,9 +143,6 @@ public partial class DashView : UserControl
                 ? gc.ToString("F0", CultureInfo.InvariantCulture) + " MHz"
                 : null);
             _gpuVram.Set(VramText(status));
-            // 当前链路（不是上限）：读不到就整行隐藏 —— 与其它行同一规矩。
-            // 格式在 Core 里拼（PcieLink），带宽是理论单向值，注释写在那儿。
-            _gpuPcie.Set(PcieLink.Describe(gpu.PcieGen, gpu.PcieWidth));
         }
         else
         {
@@ -165,7 +156,6 @@ public partial class DashView : UserControl
             _gpuPower.Set(null);
             _gpuClock.Set(null);
             _gpuVram.Set(null);
-            _gpuPcie.Set(null);
         }
     }
 
@@ -202,7 +192,6 @@ public partial class DashView : UserControl
         _gpuPower.SetAlways("--");
         _gpuClock.SetAlways("--");
         _gpuVram.SetAlways("--");
-        _gpuPcie.SetAlways("--");
     }
 
     /// <summary>整数（对应 JS 的 fmt(n) = toFixed(0)）。null ⇒ "--"。</summary>

@@ -2198,18 +2198,21 @@ public partial class PerfView : UserControl
 
     private void BuildOcLive()
     {
-        // 行序：核心频率 → 显存频率 → 电源状态 → 温度 → 功耗 → 显卡电压
-        // （末位对齐总览页那两张卡的"…→电压"）
+        // 行序（2026-11-29 用户指定）：温度 → 功耗 → 核心频率 → 显存频率 → 电源状态 → PCIe。
+        // 温度/功耗压最上（一眼看负载与散热），PCIe 带宽压最底 —— 它说的是链路状态，
+        // 和上面几行"这块卡现在多忙多热"不是一类，放最下当脚注看。
+        _ocRows["temp"] = UiKit.MakeKv(OcLive, "温度");
+        _ocRows["power"] = UiKit.MakeKv(OcLive, "功耗");
         _ocRows["clock"] = UiKit.MakeKv(OcLive, "核心频率");
         _ocRows["mem"] = UiKit.MakeKv(OcLive, "显存频率");
         _ocRows["ps"] = UiKit.MakeKv(OcLive, "电源状态");
-        _ocRows["temp"] = UiKit.MakeKv(OcLive, "温度");
-        _ocRows["power"] = UiKit.MakeKv(OcLive, "功耗");
+        _ocRows["pcie"] = UiKit.MakeKv(OcLive, "PCIe");
 
         _ocRows["ps"].Root.ToolTip = "超频偏移只在 P0（最高性能档）生效；数字越大越省电";
+        _ocRows["pcie"].Root.ToolTip = "PCIe 当前协商链路与理论单向带宽；上限见「硬件信息」。省电时会掉档";
 
-        // 五行在卡里均匀铺开（要 align-content:space-evenly 的效果；
-        // StackPanel 只会挤在一起，卡片一高就差得很明显）
+        // 六行在卡里均匀铺开（要 align-content:space-evenly 的效果；
+        // StackPanel 只会挤在一起，卡片一高就差得很明显）。
         // ⚠️ 显卡电压那一行 2026-11-28 起不显示：唯一来源是 HWiNFO，已整体移除。
         UiKit.EnableSpaceEvenly(OcLive);
     }
@@ -2226,6 +2229,9 @@ public partial class PerfView : UserControl
         _ocRows["ps"].Set(nv?.Pstate is { } ps ? "P" + ps.ToString(CultureInfo.InvariantCulture) : null);
         _ocRows["temp"].Set(gpu?.Temp is { } temp ? Fmt(temp) + " °C" : null);
         _ocRows["power"].Set(gpu?.Power is { } power ? Fmt(power, 1) + " W" : null);
+        // 当前链路（不是上限）：读不到就整行隐藏，与其余行同一规矩。
+        // 文案在 Core/Display/PcieLink，带宽按每 lane 有效速率算。
+        _ocRows["pcie"].Set(PcieLink.Describe(gpu?.PcieGen, gpu?.PcieWidth));
 
         // 全缺就整块收起（项目规矩：不留「--」、不补 0、不拿旧值凑数）
         OcLive.Visibility = _ocRows.Values.Any(r => r.Root.Visibility == Visibility.Visible)

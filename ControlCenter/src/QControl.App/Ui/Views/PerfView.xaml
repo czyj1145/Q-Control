@@ -412,9 +412,9 @@
             </StackPanel>
           </StackPanel>
 
-          <!-- 实时值：频率 / 显存频率 / 电源状态 / 温度 / 功耗 / 显卡电压
-               ⚠️ 缺项整行隐藏、全缺整块收起（项目铁律：不留占位横线、不补 0）
-               ⚠️ VerticalAlignment=Center：行少时在余量里居中（等价 align-content:space-evenly） -->
+          <!-- 实时值：温度 / 功耗 / 核心频率 / 显存频率 / 电源状态 / PCIe 带宽
+               ⚠️ 行由 BuildOcLive 代码生成；间距由 UiKit.EnableSpaceEvenly 平分。
+               ⚠️ 缺项整行隐藏、全缺整块收起（项目铁律：不留占位横线、不补 0） -->
           <StackPanel x:Name="OcLive" VerticalAlignment="Stretch" Visibility="Collapsed"/>
         </DockPanel>
       </Border>
