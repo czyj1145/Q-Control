@@ -150,6 +150,13 @@ public partial class PerfView : UserControl
     /// </summary>
     private int? _dptfPl1;
 
+    /// <summary>
+    /// 本档的默认值（本档固件上限；读不到 MMIO 的机器是机器级固件墙）。
+    /// 「恢复默认」写它 —— 别再用机器级那一对 110/157 把每档的差异盖掉。
+    /// </summary>
+    private int? _defPl1;
+    private int? _defPl2;
+
     // 使能位（bit15 / bit47）为 false = 这条墙固件没启用，读数后面加个「未启用」。
     // 只在明确的 false 时置真：null（没读到）不能当成"未启用"，那是把读不到说成故障。
     private bool _pl1Off;
@@ -968,6 +975,8 @@ public partial class PerfView : UserControl
         _pl1 = p.Pl1;
         _pl2 = p.Pl2;
         _dptfPl1 = p.DptfPl1;
+        _defPl1 = p.DefaultPl1;
+        _defPl2 = p.DefaultPl2;
 
         // 滑块量程跟着真值放大（**只放大不缩小**）：有些机型的原厂 PL2 就比本机的 175 W 高
         // （见 CpuPowerLimit 的注释）。不放大时那台机器一进页就显示一个拖不回原值的位置。
@@ -1396,14 +1405,13 @@ public partial class PerfView : UserControl
 
 
     /// <summary>
-    /// 「恢复默认」：六路欠压回 0 mV（不偏移）。
+    /// 「恢复默认」：六路欠压回 0 mV，功耗墙回到**本档默认**（本档固件上限，直读 MCHBAR：
+    /// 办公 30 / 游戏 55 / 狂暴 110；读不到才退回机器级固件墙 110/157），
+    /// 并把这份默认值记进该档配置。
     ///
-    /// ⚠️ **功耗墙不在这里复位**（2026-11-29 用户定）：三档各自的"原厂墙"没有可信出处
-    ///    （0x610 里没有三档表，原厂软件也不写它），猜一个数写进去比不复位更糟。
-    ///    想拿回固件那一版墙，重启/睡眠唤醒即可 —— MSR 是易失的，固件开机自己写。
-    ///
-    /// ⚠️ 一次请求发完：六路电压走同一个 MSR 通道，
-    ///    拆成六次点只会制造中间态。成败仍以回包里的读回值渲染（<see cref="ApplyPowerResult"/>）。
+    /// 2026-11-29 改语义：以前"功耗墙不复位"是三档的"原厂墙"没有可信出处；
+    /// 现在能读到每档的真实上限，复位就回它 —— 与「每个系统模式一套配置」保持一致。
+    /// ⚠️ 一次请求发完：六路电压走同一个 MSR 通道，拆成六次点只会制造中间态。
     /// </summary>
     private async void CpuReset_Click(object sender, RoutedEventArgs e)
     {
@@ -1413,9 +1421,17 @@ public partial class PerfView : UserControl
         // （刚开页 / 切页重进）。`_shownMode` 在最前面：界面显示哪一档就清哪一档的配置。
         var mode = _shownMode ?? _status?.Perf?.Mode ?? _api.PerfModeKey;
 
-        // 固件墙是**机器级的一对值**（2026-11-29 真机标定：固件不按档写 0x610），
-        // 来源是机型档案或本机开机观测；两个都没有就只归零电压，别猜。
-        var fw = _api.FirmwarePl();
+        // 「默认」= **本档固件上限**（直读 MCHBAR：办公 30 / 游戏 55 / 狂暴 110，2026-11-29 实测）。
+        // 读不到 MMIO 才退回机器级固件墙（110/157）。
+        // ⚠️ 以前一律写机器级那一对 ⇒ 三档"恢复默认"后长得一模一样，跟"每档一套配置"矛盾。
+        var d1 = _defPl1;
+        var d2 = _defPl2;
+        if (d1 is null || d2 is null)
+        {
+            var fw = _api.FirmwarePl();
+            d1 = fw?.Pl1;
+            d2 = fw?.Pl2;
+        }
 
         var body = new JsonObject
         {
@@ -1426,10 +1442,10 @@ public partial class PerfView : UserControl
             ["gt_unslice_mv"] = 0,
             ["sa_mv"] = 0,
         };
-        if (fw is { } w)
+        if (d1 is { } p1 && d2 is { } p2)
         {
-            body["pl1_w"] = w.Pl1;
-            body["pl2_w"] = w.Pl2;
+            body["pl1_w"] = p1;
+            body["pl2_w"] = p2;
         }
 
         _plBusy = true;
@@ -1459,20 +1475,17 @@ public partial class PerfView : UserControl
                 return;
             }
 
-            // 该档的配置一起清掉（空对象 ⇒ CpuProfile.Parse 视为"没配过"⇒ 切档跟随固件），
-            // 否则下次切回这一档又会把我们刚清掉的那套值重放回来。
-            var cleared = mode is null || await ClearCpuProfileAsync(mode);
+            // 该档配置**改成默认值**（不是清空）：清空等于"没配过"，下一拍又会按默认重算一遍，
+            // 中间白跳一次 110/157；而且切档回来时还得再算。直接存下默认值最稳。
+            var saved = mode is null || await SaveCpuProfileAsync(mode, d1, d2);
 
-            // 功耗墙的结局要分开说：写回了固件值 / 本机还没有固件墙的记录（只归零了电压）。
-            // 不说明的话用户会看到"点了恢复默认、墙还是 110 W"而以为是 bug。
-            Toast(fw is { } done
-                    ? $"已恢复默认：六路欠压回 0 mV，功耗墙回到固件值"
-                      + (_api.FirmwarePlObserved() ? "（本机开机观测）" : "") + $" {done.Pl1} / {done.Pl2} W"
-                      + (cleared ? "；本档的自定义配置已清除" : "；配置没清掉：切档后还会重放旧值")
-                    : "已恢复默认：六路欠压回 0 mV（功耗墙没动：本机还没有固件墙的记录，"
-                      + "重启一次会自动采集）"
-                      + (cleared ? "；本档的自定义配置已清除" : "；配置没清掉：切档后还会重放旧值"),
-                cleared);
+            // 结局要分开说：有默认值（写了本档上限）/ 本机什么上限都没有（只归零了电压）。
+            Toast(d1 is { } q1 && d2 is { } q2
+                    ? $"已恢复默认：六路欠压回 0 mV，功耗墙回到本档默认 {q1} / {q2} W"
+                      + (saved ? "（已记进本档配置）" : "；配置没存上：切档后还会重放旧值")
+                    : "已恢复默认：六路欠压回 0 mV（功耗墙没动：本机既读不到本档上限，"
+                      + "也还没有固件墙的记录）",
+                saved);
         }
         finally
         {
@@ -1482,13 +1495,29 @@ public partial class PerfView : UserControl
         }
     }
 
-    /// <summary>清掉该档的 CPU 配置（写空对象，`CpuProfile.Parse` 会把它当"没配过"）。</summary>
-    private async Task<bool> ClearCpuProfileAsync(string mode)
+    /// <summary>
+    /// 把"默认值"写进该档配置（`presets.perf.modes[档].cpu`）。
+    /// 电压一律 0（不偏移）—— "恢复默认"的另一半语义就是欠压归零。
+    /// 两个墙读不到（null）就不写配置：留着原来的，切档时还能重放。
+    /// </summary>
+    private async Task<bool> SaveCpuProfileAsync(string mode, int? pl1, int? pl2)
     {
+        if (pl1 is not { } p1 || pl2 is not { } p2) return true;
+
         var r = await Task.Run(() => _api.Post("/api/model/preset", new JsonObject
         {
             ["path"] = new JsonArray("perf", "modes", mode, "cpu"),
-            ["value"] = new JsonObject(),
+            ["value"] = new JsonObject
+            {
+                ["pl1_w"] = p1,
+                ["pl2_w"] = p2,
+                ["core_mv"] = 0,
+                ["cache_mv"] = 0,
+                ["e_cache_mv"] = 0,
+                ["gt_mv"] = 0,
+                ["gt_unslice_mv"] = 0,
+                ["sa_mv"] = 0,
+            },
         }));
         return r.Ok;
     }
@@ -1517,7 +1546,9 @@ public partial class PerfView : UserControl
             null,        // 写入回包不带 tune_reason：不可用的说明只由读状态那条路给
             B("ts_running") == true,
             _cpuVendor,  // 厂商是静态事实：回包没有就沿用上次读到的
-            B("pl1_enabled"), B("pl2_enabled")));
+            B("pl1_enabled"), B("pl2_enabled"),
+            I("dptf_pl1_w") ?? _dptfPl1,
+            I("default_pl1_w") ?? _defPl1, I("default_pl2_w") ?? _defPl2));
     }
 
     /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>

@@ -658,6 +658,14 @@ internal static class PostHandlers
             //    见 HotkeyService.RememberPerfMode 的说明。
             st.Model.Set(["perf", "last_mode"], JsonValue.Create(key));
             st.Model.Save();
+
+            // 切完档**当场**按新档重放 CPU 调校（2026-11-29）：
+            // 以前只靠采样线程下一拍，界面紧接着刷新时读到的还是上一档的 MSR 值 ——
+            // 用户看到的就是"切了档、功耗墙滑块还停在上一档"。
+            // 首次切到某档要先读 DPTF 那份动态 PL1 当默认（固件按档改 MMIO，实测 <200 ms 就绪），
+            // 所以没配置时先等一小会儿再读，别把上一档的数存成这一档的默认。
+            if (st.CpuProfileFor(key) is null) Thread.Sleep(120);
+            st.ApplyCpuProfile(key, force: true);
         }
         return r;
     }

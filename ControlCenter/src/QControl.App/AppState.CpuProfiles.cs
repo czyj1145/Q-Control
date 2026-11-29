@@ -24,6 +24,9 @@ public sealed partial class AppState
     /// <summary>已经按哪一档套过配置（null = 还没套过 ⇒ 首次读到档位就会套一次，等于开机重放）。</summary>
     private string? _cpuProfileApplied;
 
+    /// <summary>重放的串行锁：采样线程（档位变化）与 HTTP 切档（同步重放）都会进。</summary>
+    private readonly object _cpuProfileGate = new();
+
     /// <summary>下次允许重试的时刻（`Environment.TickCount64`）。失败一次退 30 秒。</summary>
     private long _cpuProfileRetryAt;
 
@@ -67,6 +70,11 @@ public sealed partial class AppState
         o["dptf_pl1_ref_w"] = mode is null ? null : Current.DptfPl1For(mode);
         // MMIO 的 PL2 只作诊断（原厂切档不动它，恒 157）。
         o["mmio_pl2_w"] = live?.Pl2Watts;
+
+        // 本档的"默认值"（界面「恢复默认」用它，别再拿机器级固件墙 110/157 盖掉每档的差异）。
+        var def = PickDefault(live, mode);
+        o["default_pl1_w"] = def?.Pl1W;
+        o["default_pl2_w"] = def?.Pl2W;
         return o;
     }
 
@@ -82,70 +90,127 @@ public sealed partial class AppState
 
         // 界面在保存的同时已经把这套值写进 MSR 了 ⇒ 记成"这一档已套用"，
         // 免得采样那一拍又照着刚存的配置重写一遍（多写一次没有意义）。
-        _cpuProfileApplied = modeKey;
-        _cpuProfileLastError = null;
+        lock (_cpuProfileGate)
+        {
+            _cpuProfileApplied = modeKey;
+            _cpuProfileLastError = null;
+        }
         return true;
     }
 
     /// <summary>
-    /// 采样每拍调一次：当前档位与"已套用的档"不同就按该档配置重放一遍。
+    /// 这一档的**默认配置**：本档固件动态上限（MCHBAR 那份；实测办公 30 / 游戏 55 / 狂暴 110）
+    /// + 它给的 PL2；读不到就退回机器级固件墙（MSR 0x610 的那一对）。
     ///
-    /// ⚠️ 只在**档位变化**时动手（外加开机首次读到档位那一次），不是每拍都写 MSR ——
-    ///    MSR 是易失的，但也没易失到每秒都要重放；睡眠唤醒的重放由 `CpuPowerBoot` 管。
+    /// 为什么拿它当默认（2026-11-29 用户要求「每个系统模式不同的配置，切档后滑块能呆在正确的地方」）：
+    ///   以前"没配过"一律交回固件墙 110/157 ⇒ 三档的滑块完全一样，切档等于看不出变化。
+    ///   而 30/55/110 正是这三档的真实上限（原厂切档改的就是这一份），拿它当起点既准确、
+    ///   又天然各不相同 —— 用户第一次切到某档就能看到"这一档能到多少"。
+    /// ⚠️ 读不到 MMIO 的机器退回固件墙（三档又会一样）—— 那是"没有信息"，不猜别的数。
     /// </summary>
-    private void WatchCpuProfile(string? modeKey)
-    {
-        if (modeKey is null || modeKey == _cpuProfileApplied) return;
-        if (Environment.TickCount64 < _cpuProfileRetryAt) return;
+    public CpuProfile? DefaultCpuProfile(string? modeKey)
+        => PickDefault(QControl.Hal.Msr.MchBarPowerLimit.Read(), modeKey);
 
-        var profile = CpuProfileFor(modeKey);
-        var fromFirmware = false;
-        if (profile is null)
+    /// <summary>
+    /// 同上，但复用调用方已经读到的那一拍（状态口每 5 秒读一次，别读两遍）。
+    ///
+    /// 取值顺序（2026-11-29 定）：
+    ///   ① 机型档案的实测值（`power.dptf_pl1_by_mode`，35 / 55 / 110）—— **稳、可预期**，
+    ///      跟用户在 HWiNFO 里看到的三个数一致；
+    ///   ② 实时 MMIO（档案没记的机型）；
+    ///   ③ 机器级固件墙（两者都没有）。
+    /// ⚠️ 为什么不让实时值当第一选择：DPTF 会随温度微调（实测办公除到过 30、游戏 45），
+    ///    拿它当"这一档的默认"会让同一台机器每次初始化出不同的数。
+    ///    实时值仍会用在后缀上（"· 实际 30 W"），说明"你设的 35 现在被压到 30"。
+    /// </summary>
+    private CpuProfile? PickDefault(PkgPowerLimitState? mmio, string? modeKey)
+    {
+        var pl2 = mmio is { Pl2Enabled: true } m2 && m2.Pl2Watts > 0
+            ? m2.Pl2Watts
+            : FirmwarePl()?.Pl2;
+
+        if (modeKey is not null && Current.DptfPl1For(modeKey) is { } byMode)
+            return new CpuProfile(byMode, pl2, 0, 0, 0, 0, 0, 0);
+
+        if (mmio is { Pl1Enabled: true } m && m.Pl1Watts > 0)
+            return new CpuProfile(m.Pl1Watts, pl2, 0, 0, 0, 0, 0, 0);
+
+        return FirmwarePl() is { } fw ? new CpuProfile(fw.Pl1, fw.Pl2, 0, 0, 0, 0, 0, 0) : null;
+    }
+
+    /// <summary>
+    /// 按该档配置重放 CPU 调校。**没配过的档先按本档默认值写进去并落盘**（见 <see cref="DefaultCpuProfile"/>）
+    /// —— 每档各有一套，切档时滑块各停各的位置。
+    ///
+    /// <param name="force">切档那条路用它：即使"这一档已套用"也重放（EC 刚把固件值写回来，必须压回去）。</param>
+    /// 采样线程（档位变化）与 HTTP 切档（同步重放）都会调，所以整段在锁里。
+    /// </summary>
+    public void ApplyCpuProfile(string? modeKey, bool force = false)
+    {
+        if (modeKey is null) return;
+
+        lock (_cpuProfileGate)
         {
-            // 该档没配过 ⇒ 交回**固件墙**（机器级一对，与档位无关；见 CpuFirmwarePl 的注释）。
-            //
-            // ⚠️ 以前这里按"该档原厂墙"写回（先是硬编码表，后搬进机型档案）。2026-11-29 真机标定：
-            //    让原厂软件自己切三档，0x610 全程不变 ⇒ 固件根本没有"每档一对墙"，那三对数是
-            //    各档实测功耗。所以现在只用**机器级**的那一对。
-            // ⚠️ 不知道固件墙（档案没记 + 还没观测到）⇒ **一个字节都不写**，只记一行：
-            //    宁可让这一档沿用上一档的墙，也不拿猜出来的瓦数往 MSR 里写。
-            if (FirmwarePl() is not { } fw)
+            if (!force && modeKey == _cpuProfileApplied) return;
+            if (Environment.TickCount64 < _cpuProfileRetryAt) return;
+
+            var profile = CpuProfileFor(modeKey);
+            var isDefault = false;
+            if (profile is null)
+            {
+                profile = DefaultCpuProfile(modeKey);
+                if (profile is null)
+                {
+                    _cpuProfileApplied = modeKey;
+                    Console.WriteLine($"[perf] 切到「{ModeLabelOf(modeKey)}」：该档没配过，"
+                                      + "也读不到本档固件上限 ⇒ 功耗墙与六路欠压保持当前值（不猜）");
+                    return;
+                }
+                isDefault = true;
+            }
+
+            var r = PowerPlans.SetCpuLimit(profile.Pl1W, profile.Pl2W,
+                profile.CoreMv, profile.CacheMv, profile.GtMv, profile.GtUnsliceMv,
+                profile.SaMv, profile.ECacheMv);
+
+            var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+            if (ok)
             {
                 _cpuProfileApplied = modeKey;
-                Console.WriteLine($"[perf] 切到「{ModeLabelOf(modeKey)}」：该档没配过，"
-                                  + "本机也还没有固件墙的观测 ⇒ 功耗墙与六路欠压保持当前值（不猜）");
+                _cpuProfileLastError = null;
+
+                // 默认值只写一次：存进该档配置，之后切回来就是"这一档自己的那套"。
+                if (isDefault) SaveDefaultProfile(modeKey, profile);
+
+                Console.WriteLine(isDefault
+                    ? $"[perf] 切到「{ModeLabelOf(modeKey)}」：按本档固件上限起了默认配置 {profile.Summary()}"
+                    : $"[perf] 已按「{ModeLabelOf(modeKey)}」的配置重放 CPU 调校：{profile.Summary()}");
                 return;
             }
 
-            profile = new CpuProfile(fw.Pl1, fw.Pl2, 0, 0, 0, 0, 0, 0);
-            fromFirmware = true;
-        }
+            var why = r["error"] is JsonValue ev && ev.TryGetValue<string>(out var s)
+                ? s
+                : r.ToJsonString();
 
-        var r = PowerPlans.SetCpuLimit(profile.Pl1W, profile.Pl2W,
-            profile.CoreMv, profile.CacheMv, profile.GtMv, profile.GtUnsliceMv,
-            profile.SaMv, profile.ECacheMv);
-
-        var ok = r["ok"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<bool>(out var b) && b;
-        if (ok)
-        {
-            _cpuProfileApplied = modeKey;
-            _cpuProfileLastError = null;
-            Console.WriteLine(fromFirmware
-                ? $"[perf] 切到「{ModeLabelOf(modeKey)}」：该档没配过，按固件墙交回 {profile.Summary()}"
-                : $"[perf] 已按「{ModeLabelOf(modeKey)}」的配置重放 CPU 调校：{profile.Summary()}");
-            return;
-        }
-
-        var why = r["error"] is System.Text.Json.Nodes.JsonValue ev && ev.TryGetValue<string>(out var s)
-            ? s
-            : r.ToJsonString();
-
-        _cpuProfileRetryAt = Environment.TickCount64 + 30_000;
-        if (why != _cpuProfileLastError)
-        {
-            _cpuProfileLastError = why;
-            Console.Error.WriteLine($"[perf] 按「{ModeLabelOf(modeKey)}」的配置重放 CPU 调校失败：{why}"
-                                    + "（30 秒后再试；界面上的值仍是从 MSR 读回来的真值）");
+            _cpuProfileRetryAt = Environment.TickCount64 + 30_000;
+            if (why != _cpuProfileLastError)
+            {
+                _cpuProfileLastError = why;
+                Console.Error.WriteLine($"[perf] 按「{ModeLabelOf(modeKey)}」的配置重放 CPU 调校失败：{why}"
+                                        + "（30 秒后再试；界面上的值仍是从 MSR 读回来的真值）");
+            }
         }
     }
+
+    /// <summary>把默认配置记进该档（落盘失败只记一行：不影响本次生效，下次切档会再算一遍）。</summary>
+    private void SaveDefaultProfile(string modeKey, CpuProfile profile)
+    {
+        var r = _model.Set(["perf", "modes", modeKey, "cpu"], profile.ToJson());
+        if (!r.Ok)
+            Console.Error.WriteLine($"[perf] 「{ModeLabelOf(modeKey)}」的默认配置没能落盘"
+                                    + "（不影响本次生效，下次切档会重新算一遍）");
+    }
+
+    /// <summary>采样每拍调一次（档位变了才真正动手）。</summary>
+    private void WatchCpuProfile(string? modeKey) => ApplyCpuProfile(modeKey);
 }
