@@ -174,6 +174,17 @@ internal partial class CpuTuningPanel : UserControl
     public void Refresh() => Reload();
 
     /// <summary>
+    /// 只同步 TS 接管带来的**启用态 / 提示行**，不重拉配置、不回填滑块。
+    /// ⚠️ 别拿 <see cref="Reload"/> 代替：TS 启停是外面每拍探到的状态翻转，
+    ///    用 Reload 会把用户拖了但还没点「应用」的滑块冲回已存值（2026-11-29）。
+    /// </summary>
+    public void RefreshTsState()
+    {
+        if (_api is null) return;
+        ApplyLockState(_api.CpuPower());
+    }
+
+    /// <summary>
     /// 三套配置各一行：与电源计划完全同款的 Button 样式（PlanRow / PlanRowOn），
     /// 行内 [名字] [墙值] [✎改名]。✎ 用 TextBlock + Handled，避免冒泡trigger外层切换。
     /// </summary>
@@ -388,6 +399,20 @@ internal partial class CpuTuningPanel : UserControl
             _baseMv[plane] = mv;
         }
         _syncing = false;
+
+        ApplyLockState(p);
+    }
+
+    /// <summary>
+    /// 只刷新「能不能改」和那行说明 —— 滑块 / 基线 / 配置行文字都不动，
+    /// 这样 TS 启停不会把没应用的草稿冲掉。
+    /// </summary>
+    private void ApplyLockState(LocalApi.CpuPowerInfo p)
+    {
+        var tsOn = p.TsRunning;
+        foreach (var key in AppState.CpuConfigKeys)
+            if (_rows.TryGetValue(key, out var btn))
+                btn.IsEnabled = p.CpuEnabled && !_busy && !tsOn;
 
         var key2 = AppState.CpuConfigKeys.Contains(_active) ? _active : "c1";
         var name2 = (p.Configs?[key2] is JsonObject co ? Str(co, "name") : null)

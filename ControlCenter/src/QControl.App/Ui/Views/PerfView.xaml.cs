@@ -1043,12 +1043,14 @@ public partial class PerfView : UserControl
         if (TsTag.Visibility != tsTag) TsTag.Visibility = tsTag;
 
         // 面板开着时同步 TS 状态（面板只在"变成可见"时自己拉一次真值）
+        // ⚠️ 只同步启用态 / 提示行，别用 Refresh()（= 全量 Reload）：那会把用户拖了
+        //    但还没点「应用」的滑块冲回已存值（2026-11-29）。
         if (CpuPanel.Visibility == Visibility.Visible)
         {
             if (_panelTsOn != p.TsRunning)
             {
                 _panelTsOn = p.TsRunning;
-                CpuPanel.Refresh();
+                CpuPanel.RefreshTsState();
             }
         }
         else
