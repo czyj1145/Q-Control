@@ -53,6 +53,14 @@ public sealed partial class AppState : IDisposable
     private readonly FanCurveEngine _fan;
 
     /// <summary>
+    /// 「这台机器实测是三路风扇」的跨重启备忘（`&lt;配置目录&gt;\state\fan-count.json`）。
+    /// null = 配置目录拿不到，不记（只影响下次启动要不要重探）。
+    /// </summary>
+    private readonly FanCountMemo? _fanMemo;
+    /// <summary>备忘用的机器身份键（SMBIOS 厂商+型号+主板型号），见 <see cref="FanCountMemo.KeyFor"/>。</summary>
+    private readonly string? _fanMemoKey;
+
+    /// <summary>
     /// 曲线引擎的硬件适配层（把 EcHal 的 JsonObject 快照翻成强类型读数）。
     /// 单独留一份引用，方便以后在这里挂诊断；引擎本身只认 IFanHardware。
     /// </summary>
@@ -249,6 +257,18 @@ public sealed partial class AppState : IDisposable
         _device = DeviceResolver.Resolve(ident, _model.EcEnabled);
         _ecOverride = _model.EcEnabled;
 
+        // 三风扇路数的跨重启备忘：判出来过一次，下次启动就别再从头探
+        // （冷机重启后 SYS 风扇不转，靠现探要等到有负载才认，2026-11-29 用户报障）。
+        // 目录规则与 logs\ / history\ 一致：model.json 同级，安装版即 %ProgramData%\Q-Control。
+        var cfgDir = Path.GetDirectoryName(modelPath);
+        _fanMemo = cfgDir is { Length: > 0 }
+            ? new FanCountMemo(Path.Combine(cfgDir, "state", "fan-count.json"))
+            : null;
+        _fanMemoKey = FanCountMemo.KeyFor(
+            Str(ident["system_vendor"]),
+            Str(ident["system_product"]),
+            Str(ident["board_product"]));
+
         // SKU 认家族 / 升级：名字没认出来的机器按 EC 自报 SKU 认；已经被家族档案认出的机器，
         // 如果 SKU 说它是三风扇、而更专用的档案写了 `sku_claim_fans`，也在这里升级过去
         // （雷神猎刃16 就是这种情况：SMBIOS 可能是营销名，但 SYS 风扇不会骗人）。
@@ -258,7 +278,7 @@ public sealed partial class AppState : IDisposable
             _device = family;
 
         var io = new GmWmi(_device.Ec);
-        _ec = new EcHal(io, () => Current, _model);
+        _ec = new EcHal(io, () => Current, _model, _fanMemo, _fanMemoKey);
         _fanHw = new EcFanHardware(_ec);
         _fan = new FanCurveEngine(_fanHw, _model);
         _sensors = new StatusSnapshot();

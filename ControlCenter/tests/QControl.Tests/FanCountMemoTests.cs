@@ -1,0 +1,125 @@
+using QControl.Core.Devices;
+
+namespace QControl.Tests;
+
+/// <summary>
+/// 「这台机器实测是三路风扇」的跨重启备忘（`state\fan-count.json`）。
+///
+/// 为什么值得单测：它只在**别人的机器**上生效（本机两风扇），一旦记错，
+/// 症状是"某台两风扇机上凭空多一个 SYS 圈"或者"重启后照样丢"。
+/// 这里钉死三件事：写得进/读得出（重启 = 新实例）、身份键不同的机器互不影响、
+/// 文件坏了当作没记过（绝不能因为备忘把读状态搞崩）。
+/// </summary>
+public class FanCountMemoTests
+{
+    private static string TempFile()
+        => Path.Combine(Path.GetTempPath(), "qcontrol-memo-" + Guid.NewGuid().ToString("N")[..8],
+                        "state", "fan-count.json");
+
+    [Fact]
+    public void 记下的路数新实例还读得到()
+    {
+        var path = TempFile();
+        try
+        {
+            var first = new FanCountMemo(path);
+            Assert.Null(first.Get("a|b|c"));
+            Assert.True(first.Set("a|b|c", 3, "sys_probe", 0x33));
+
+            // 新实例 = 重启后重新读盘
+            var second = new FanCountMemo(path);
+            Assert.Equal(3, second.Get("a|b|c"));
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(path))!, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void 不同机器的记录互不影响()
+    {
+        var path = TempFile();
+        try
+        {
+            var memo = new FanCountMemo(path);
+            memo.Set(FanCountMemo.KeyFor("Colorful", "G16 Pro", "NL5"), 3, "sys_probe");
+            memo.Set(FanCountMemo.KeyFor("Thunderobot", "Leiren 16", "NL5"), 2, "sku");
+
+            var again = new FanCountMemo(path);
+            Assert.Equal(3, again.Get(FanCountMemo.KeyFor("Colorful", "G16 Pro", "NL5")));
+            Assert.Equal(2, again.Get(FanCountMemo.KeyFor("Thunderobot", "Leiren 16", "NL5")));
+            Assert.Null(again.Get(FanCountMemo.KeyFor("Other", "Laptop", "X")));
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(path))!, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void 身份键归一化大小写与空白()
+    {
+        Assert.Equal("colorful|g16 pro|nl5",
+            FanCountMemo.KeyFor("  Colorful ", "G16 Pro", "NL5 "));
+        // 三项全空 ⇒ 没有身份，别记（记了也认不回是哪台机）
+        Assert.Null(FanCountMemo.KeyFor(null, "", "   "));
+    }
+
+    [Fact]
+    public void 文件坏了当作没记过()
+    {
+        var path = TempFile();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "{ 这不是 JSON");
+
+            var memo = new FanCountMemo(path);
+            Assert.Null(memo.Get("a|b|c"));
+            // 坏文件不影响后续写入
+            Assert.True(memo.Set("a|b|c", 3, "sys_probe"));
+            Assert.Equal(3, new FanCountMemo(path).Get("a|b|c"));
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(path))!, true); } catch { }
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    [InlineData(-1)]
+    public void 非法路数不记(int fans)
+    {
+        var path = TempFile();
+        try
+        {
+            var memo = new FanCountMemo(path);
+            Assert.False(memo.Set("a|b|c", fans, "sys_probe"));
+            Assert.Null(new FanCountMemo(path).Get("a|b|c"));
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(path))!, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void 同一台机器同一路数不重复写盘()
+    {
+        var path = TempFile();
+        try
+        {
+            var memo = new FanCountMemo(path);
+            Assert.True(memo.Set("a|b|c", 3, "sys_probe"));
+            Assert.False(memo.Set("a|b|c", 3, "sys_probe"));   // 没变 ⇒ 不写
+            Assert.True(memo.Set("a|b|c", 4, "sys_probe"));    // 变了 ⇒ 写
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(path))!, true); } catch { }
+        }
+    }
+}

@@ -62,6 +62,18 @@ public sealed class EcHal : IDisposable
     private readonly object _skuLock = new();
     private bool _skuProbed;
     private uint? _sku;
+    /// <summary>SKU 探测失败后的退避：下次允许重试的时刻（秒，见 `ProbeSkuOnce`）。</summary>
+    private double _skuNextTry;
+    /// <summary>SKU 探测已经失败过几次（只影响退避间隔）。</summary>
+    private int _skuFailures;
+
+    /// <summary>
+    /// 「这台机器实测三路风扇」的跨重启备忘（可为 null：临时实例不记）。
+    /// 判定成功时写、构造时读 —— 见 <see cref="FanCountMemo"/>。
+    /// </summary>
+    private readonly FanCountMemo? _fanMemo;
+    /// <summary>备忘用的机器身份键（SMBIOS 厂商+型号+主板），null = 不记。</summary>
+    private readonly string? _machineKey;
 
     /// <summary>
     /// 「这台到底有没有第三路风扇」的运行时探测器（见 <see cref="ThirdFanProbe"/>）。
@@ -99,17 +111,30 @@ public sealed class EcHal : IDisposable
     private double _probeUntil;
     private ushort[] _probeSubs = [];
 
-    public EcHal(GmWmi io, Func<Device> device, ModelStore? model = null)
+    public EcHal(GmWmi io, Func<Device> device, ModelStore? model = null,
+                 FanCountMemo? fanMemo = null, string? machineKey = null)
     {
         _io = io;
         _ec = io.Spec;
         _device = device;
         _model = model;
+        _fanMemo = fanMemo;
+        _machineKey = machineKey;
         // 节流默认值跟 presets.ec.gap 走（早先实现也是）—— 那是**写**间隔，
         // 读间隔由机型档案 read_gap 决定（见 GmWmi.ReadGap）。
         if (model?.Get("ec", "gap") is JsonNode g && Bounds.TryToDouble(g, out var gap) && gap > 0)
             _io.DefaultGap = gap;
         _io.ReadGap = _ec.ReadGap;
+
+        // 上次实测判过三路 ⇒ 出发就是三路，不等 SYS 风扇转起来再攒证据。
+        // 冷机重启后风扇停转，靠 sys_probe 现探要等到有负载才认（最坏一小时），
+        // 用户看到的就是"重启后第三个风扇没了"（2026-11-29 报障）。
+        if (_ec.Fans < 3 && _fanMemo?.Get(_machineKey) is { } memo && memo >= 3)
+        {
+            _ec.RaiseFans(memo, "memo");
+            Console.WriteLine($"[ec] 上次实测这台是 {memo} 路风扇（{Path.GetFileName(_fanMemo.Path)}）"
+                              + "⇒ 直接按三路出发，不再等 SYS 风扇起转");
+        }
     }
 
     public EcSpec Spec => _ec;
@@ -487,26 +512,50 @@ public sealed class EcHal : IDisposable
     public uint? ProbeSkuOnce()
     {
         // 锁而不是单纯 bool：采样线程和"一键采集"会同时进来，先置位再读会让后来的那个
-        // 拿到 null（采集包里就少了 SKU 这一条证据）。这里只探一次，锁一次的代价可以忽略。
+        // 拿到 null（采集包里就少了 SKU 这一条证据）。
         lock (_skuLock)
         {
             if (_skuProbed) return _sku;
-            _skuProbed = true;
-            if (_ec.Sub("sku") < 0) return null;    // 档案没声明 → 不探（别的模具一点不受影响）
+            if (_ec.Sub("sku") < 0) { _skuProbed = true; return null; }   // 档案没声明 → 不探（别的模具一点不受影响）
+
+            // ⚠️ 失败**不能**结案（2026-11-29 修）：以前不管成没成功都 `_skuProbed = true`，
+            //    开机自启时第一次读 `0x0201` 撞上 EC 还没就绪，异常被吞掉后**整个进程
+            //    再也不探 SKU** ⇒ 风扇路数永久停在档案那两路，三风扇机（SKU 0x33/0x35）
+            //    的 SYS 行再也长不出来，只剩 sys_probe 兜底（冷机风扇不转就永远探不到）。
+            //    现在：读成功才结案，失败按退避重试 —— 前 10 次 3 s，之后 60 s，永远可重试。
+            var now = Now();
+            if (now < _skuNextTry) return _sku;
 
             try
             {
-                var sku = Exchange(EcCommand.Read(Sub("sku"))).U32(EcFrame.Dat2);
+                var frame = Exchange(EcCommand.Read(Sub("sku")));
+                var sku = frame.U32(EcFrame.Dat2);
+
+                // 全 0 帧 / SKU=0 都是"这台还没准备好回话"的形态（EC 刚上电、跨进程
+                // 单槽缓冲被顶掉）。没有哪份档案把 0 当有效 SKU，所以按失败重试，
+                // 代价只是每 60 s 一次只读往返。
+                if (sku == 0) throw new EcTransportException("SKU 读回 0（EC 未就绪）");
+
                 _sku = sku;
+                _skuProbed = true;
+                _skuFailures = 0;
                 _ec.ApplySku(sku);
             }
             catch
             {
                 _sku = null;
+                _skuFailures++;
+                _skuNextTry = now + (_skuFailures <= 10 ? SkuRetryFast : SkuRetrySlow);
             }
             return _sku;
         }
     }
+
+    /// <summary>SKU 读失败后的密集重试间隔（秒）：覆盖开机那几秒 EC 就绪窗口。</summary>
+    private const double SkuRetryFast = 3;
+
+    /// <summary>SKU 读失败多次之后的退避（秒）：一直读不回 SKU 的机器别每拍都敲一次。</summary>
+    private const double SkuRetrySlow = 60;
 
     /// <summary>
     /// EC 状态快照（温度 / 转速 / 背光档）。
@@ -622,6 +671,8 @@ public sealed class EcHal : IDisposable
                         if (verdict == ThirdFanVerdict.HasThirdFan && _ec.RaiseFans(3, "sys_probe"))
                         {
                             st["fans_source"] = "sys_probe";
+                            // 记进备忘：下次启动直接三路，不必等风扇再转起来（重启后丢过一次，2026-11-29）
+                            _fanMemo?.Set(_machineKey, 3, "sys_probe", _sku);
                             Console.WriteLine($"[ec] 0x{_ec.SysSub:X4} 连续 {ThirdFanProbe.ConfirmHits} 次读到 "
                                               + $"SYS 转速（{pRpm} RPM / {pTemp} ℃）⇒ 判定三风扇机型，"
                                               + "界面与曲线按三路走（档案/SKU 表没覆盖到也认）");

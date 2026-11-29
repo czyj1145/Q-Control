@@ -147,6 +147,7 @@
     "运行时实测兜底（`ec.sys_probe`，默认开）：万一 SMBIOS 只认出模具、掉回 `quanta-nl5` 家族档案（`fans: 2`），",
     "程序也会继续读 0x0207，a3 连续两次 300~8000 RPM 就当场升级成三路并打日志 `[ec] … 判定三风扇机型`。",
     "所以这台机器的 SYS 行不依赖型号名识别成功；判定来源看 `/api/device` 的 `ec.fans_source`（`profile`/`sku`/`sys_probe`）。",
+    "实测判出的三路会写进 `state\\fan-count.json`（按 SMBIOS 厂商+型号+主板型号记），下次启动直接三路，不等风扇起转。`0x0201` 读失败（开机自启时 EC 还没就绪）也不再是死局：SKU 探测按 3 s / 60 s 退避重试，读到就补判。",
     "下发槽位同样原厂实锤：SetFanSpeedWMI(a2=CPU, a3=GPU, a4=SYS)，与 fan_slots [d0,a,d2] 逐格对应；",
     "两风扇机型原厂对 UFA3 写 255（= 忽略），我们也照写。",
     "新品牌/新板号进不来时：把它的 board_product 或 BIOS 版本号补进 match.any 的对应正则即可，仍然不用采集。",

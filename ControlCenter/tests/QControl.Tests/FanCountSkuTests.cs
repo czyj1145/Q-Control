@@ -349,4 +349,35 @@ public class FanCountSkuTests
         Assert.Equal(3, dev.Ec.Fans);
         Assert.Equal("sku", dev.Ec.FansSource);                         // 来源不被覆盖
     }
+
+    [Theory]
+    [InlineData("sys_probe")]
+    [InlineData("memo")]
+    public void 实测判出的三路不会被SKU表降级(string source)
+    {
+        // 场景（2026-11-29 修 SKU 重试时一并发现的坑）：SKU 探测失败、退避几秒后重试成功，
+        // 而这几秒里 sys_probe 已经从 0x0207 读到真转速。此时表若说"两路"
+        // （quanta-nl5 的 0x34 就是 2），把实测的三路降回去等于用户的风扇行当场消失。
+        // 实测 > 表，这条必须挡住。
+        var raw = Profile("""
+        {
+          "fans": 2,
+          "fans_by_sku": { "0x34": 2, "0x33": 3 },
+          "layout_verified": true,
+          "layout": { "cpu_temp": [4, 4] },
+          "sys_layout": { "sys_temp": [4, 1], "fan3_rpm": [8, 2] },
+          "cmd": { "status": "0x0200", "sku": "0x0201", "sys_info": "0x0207" }
+        }
+        """);
+        var dev = new Device(raw);
+        Assert.True(dev.Ec.RaiseFans(3, source));
+
+        Assert.False(dev.Ec.ApplySku(0x34));          // 表说 2：不许降
+        Assert.Equal(3, dev.Ec.Fans);
+        Assert.Equal(source, dev.Ec.FansSource);
+
+        // 表说 3 时照样可以确认（来源改成 sku，路数不变）
+        Assert.False(dev.Ec.ApplySku(0x33));          // 已经是 3 路 ⇒ 无需改
+        Assert.Equal(3, dev.Ec.Fans);
+    }
 }

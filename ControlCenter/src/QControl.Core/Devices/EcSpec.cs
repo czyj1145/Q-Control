@@ -249,6 +249,12 @@ public sealed class EcSpec
     public bool ApplySku(uint sku)
     {
         if (!FansBySku.TryGetValue(sku, out var n) || n <= 0 || n == Fans) return false;
+
+        // 实测（`0x0207` 读到了 SYS 转速）比表更可信：表说两路也不许把它降回去。
+        // 场景：SKU 探测失败重试成功得比 sys_probe 晚（EC 刚就绪那几秒），
+        // 表一命中就把真·三风扇降成两路，用户的风扇行当场消失。
+        if (n < Fans && FansSource is "sys_probe" or "memo") return false;
+
         Fans = n;
         FansSource = "sku";
         return true;
