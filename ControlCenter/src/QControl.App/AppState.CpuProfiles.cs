@@ -33,6 +33,33 @@ public sealed partial class AppState
     /// <summary>上一次失败的原因 —— 同一条原因只打一行日志。</summary>
     private string? _cpuProfileLastError;
 
+    /// <summary>
+    /// 启动时把三档的默认配置补齐（**只写配置，不碰硬件**）。
+    ///
+    /// 以前要等用户切到某档才落盘，「三档一览」里另外两档就一直标"（默认）"，
+    /// 用户不切过去永远看不到那两档到底是多少。默认值本身不依赖硬件（档案实测 35/55/110），
+    /// 所以放在启动时一次写完最省事。
+    /// ⚠️ 开机**一个字节都不写 MSR**（CpuPowerBoot 的老规矩）：这里只动 `presets.perf.modes.*.cpu`。
+    /// ⚠️ 已经配过的档一律不动 —— 用户调过的值不能被"默认值"覆盖。
+    /// </summary>
+    public void EnsureModeDefaults()
+    {
+        var live = QControl.Hal.Msr.MchBarPowerLimit.Read();
+        foreach (var key in new[] { "office", "game", "beast" })
+        {
+            if (CpuProfileFor(key) is not null) continue;
+            if (PickDefault(live, key) is not { } p) continue;
+
+            var r = _model.Set(["perf", "modes", key, "cpu"], p.ToJson());
+            if (!r.Ok)
+            {
+                Console.Error.WriteLine($"[perf] 启动补齐「{ModeLabelOf(key)}」的默认配置没落盘：{r.Error}");
+                return;
+            }
+            Console.WriteLine($"[perf] 启动补齐「{ModeLabelOf(key)}」的默认配置：{p.Summary()}");
+        }
+    }
+
     /// <summary>该档的 CPU 配置（null = 没配过 ⇒ 跟随固件）。</summary>
     public CpuProfile? CpuProfileFor(string modeKey)
         => CpuProfile.Parse(_model.Get("perf", "modes", modeKey, "cpu"));

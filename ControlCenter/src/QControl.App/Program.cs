@@ -413,6 +413,11 @@ internal static class Program
                 // 给没有记 `power.firmware_pl` 的机型当默认值。
                 state.CaptureBootStockPl();
 
+                // 三档各自的默认 CPU 配置（办公 35 / 游戏 55 / 狂暴 110）在启动时一次补齐：
+                // 只写 `presets.perf.modes.*.cpu`、**不碰硬件**；已有配置的档一律不动。
+                // 这样「三档一览」不会一直挂着"（默认）"，也不用等用户逐个切一遍才落盘。
+                state.EnsureModeDefaults();
+
                 // 开机重放功耗墙：MSR 是易失的，不处理的话每次重启都回到固件默认。
                 // 通道是 PawnIO 的 IntelMSR 模块；模块不在 / MSR 被锁 ⇒ 静默跳过，界面走降级分支。
                 _ = System.Threading.Tasks.Task.Run(
