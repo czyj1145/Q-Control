@@ -56,7 +56,7 @@
       <!-- 间隔由 UiKit.ApplyCardGap(CardGrid) 统一发放，卡上不写 Margin -->
       <Border Grid.Column="0" Style="{StaticResource CardBox}">
         <Grid>
-          <DockPanel x:Name="SysModeView">
+          <DockPanel x:Name="SysModeView" MinHeight="700">
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Mode}"/>
@@ -284,7 +284,7 @@
             </StackPanel>
           </Grid>
         </DockPanel>
-          <ui:CpuTuningPanel x:Name="CpuPanel" Visibility="Collapsed"
+          <ui:CpuTuningPanel x:Name="CpuPanel" Visibility="Collapsed" MinHeight="700"
                              BackRequested="CpuPanel_Back"/>
         </Grid>
       </Border>

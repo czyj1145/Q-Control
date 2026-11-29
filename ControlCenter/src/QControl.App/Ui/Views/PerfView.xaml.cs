@@ -1516,6 +1516,7 @@ public partial class PerfView : UserControl
                 Content = row,
                 Tag = key,
                 Style = (Style)FindResource("PlanRow"),
+                Height = 41,   // 与电源计划行同高；定死后 TextBox 进出不会撑高这一行
                 ToolTip = "点这一行切到这套 CPU 配置（立即写进 CPU）",
             };
             btn.Click += (_, _) => _ = SwitchCfg(key);
