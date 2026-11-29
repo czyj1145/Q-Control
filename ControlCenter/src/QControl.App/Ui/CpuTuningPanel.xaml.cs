@@ -49,9 +49,6 @@ internal partial class CpuTuningPanel : UserControl
     /// <summary>这一拍鼠标按在 ✎ 上（隧道事件先置位，LostFocus 据此拒绝提交）。</summary>
     private bool _pencilDown;
 
-    /// <summary>三行当前的实际排布顺序（按功耗从高到低，见 <see cref="ApplyConfigOrder"/>）。</summary>
-    private string[] _rowOrder = AppState.CpuConfigKeys;
-
     /// <summary>点「返回」：托管方（性能页）负责把"系统模式"视图换回来。</summary>
     public event EventHandler? BackRequested;
 
@@ -266,7 +263,6 @@ internal partial class CpuTuningPanel : UserControl
             btn.IsEnabled = p.CpuEnabled && !_busy;
         }
 
-        ApplyConfigOrder(p.Configs);
 
         _syncing = true;
         if (p.Pl1 is { } raw1) Pl1Slider.Value = raw1;
@@ -316,34 +312,6 @@ internal partial class CpuTuningPanel : UserControl
 
     private static int? Int(JsonObject? o, string key)
         => o?[key] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
-
-    /// <summary>
-    /// 三行按**功耗从高到低**排（2026-11-29 用户：「高功耗的放上面，低功耗的放下面」）。
-    ///
-    /// 每次都按当前值重算，不是写死 c3/c2/c1：谁被调高了谁往上走，省得"配置 1 改成 120 W
-    /// 还排在最后"那种反直觉的排法。做成"搬子元素"而不是重建行 —— 重建会丢选中态、打断输入。
-    /// ⚠️ 正在改名时一律不动（搬动元素会把输入框的焦点打断）；等这一轮结束下一拍自然会归位。
-    /// </summary>
-    private void ApplyConfigOrder(JsonObject? configs)
-    {
-        if (configs is null || _renaming is not null) return;
-
-        var order = AppState.CpuConfigKeys
-            .OrderByDescending(k => Int(configs[k] as JsonObject, "pl1_w") ?? int.MinValue)
-            .ThenBy(k => Array.IndexOf(AppState.CpuConfigKeys, k))
-            .ToArray();
-        if (order.SequenceEqual(_rowOrder)) return;
-
-        for (var i = 0; i < order.Length; i++)
-        {
-            if (!_rows.TryGetValue(order[i], out var btn)) continue;
-            var at = ConfigRows.Children.IndexOf(btn);
-            if (at < 0 || at == i) continue;
-            ConfigRows.Children.RemoveAt(at);
-            ConfigRows.Children.Insert(i, btn);
-        }
-        _rowOrder = order;
-    }
 
     private static string? Str(JsonObject? o, string key)
         => o?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;

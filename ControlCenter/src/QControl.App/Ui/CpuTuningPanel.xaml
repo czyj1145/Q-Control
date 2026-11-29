@@ -103,7 +103,7 @@
                     ToolTip="把滑块上的改动写进 CPU（MSR 0x610 / 0x150），并记进当前这套配置"/>
             <Button x:Name="ResetButton" Content="复位" Style="{StaticResource MiniButtonDanger}"
                     Click="Reset_Click"
-                    ToolTip="这一套回到初始值（配置 1/2/3 = 档案里的 35/55/110 W），欠压归零"/>
+                    ToolTip="这一套回到初始值（配置 1/2/3 = 档案里的 110/55/35 W），欠压归零"/>
           </StackPanel>
           <TextBlock Style="{StaticResource HintText}" VerticalAlignment="Center"
                      TextWrapping="Wrap"

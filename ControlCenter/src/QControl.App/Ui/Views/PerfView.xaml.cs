@@ -172,9 +172,6 @@ public partial class PerfView : UserControl
     /// <summary>这一拍鼠标按在 ✎ 上（隧道事件先置位，LostFocus 据此拒绝提交）。</summary>
     private bool _cfgPencilDown;
 
-    /// <summary>三行当前的实际排布顺序（功耗从高到低）。</summary>
-    private string[] _cfgOrder = AppState.CpuConfigKeys;
-
     /// <summary>
     /// 本档的默认值（本档固件上限；读不到 MMIO 的机器是机器级固件墙）。
     /// 「恢复默认」写它 —— 别再用机器级那一对 110/157 把每档的差异盖掉。
@@ -1079,7 +1076,6 @@ public partial class PerfView : UserControl
                 btn.Style = (Style)FindResource(key == _activeConfig ? "PlanRowOn" : "PlanRow");
                 btn.IsEnabled = p.CpuEnabled;   // 只有总开关关掉时才不能点
             }
-            ApplyCfgOrder(cfgAll);
         }
 
         // 通道不可用（没提权 / AMD / 驱动没装）：**不收起**，整块照常摆在页面上但全部置灰
@@ -1556,33 +1552,6 @@ public partial class PerfView : UserControl
             _cfgEdits[key] = edit;
             _cfgVals[key] = val;
         }
-    }
-
-    /// <summary>
-    /// 三行按**功耗从高到低**排（2026-11-29 用户：「高功耗的放上面，低功耗的放下面」）。
-    /// 每次按当前值重算，谁调高了谁往上走；用"搬子元素"而不是重建行（重建会丢选中态、打断输入）。
-    /// ⚠️ 正在改名时不动（搬元素会打断输入框焦点），下一拍再归位。
-    /// 与 <c>CpuTuningPanel.ApplyConfigOrder</c> 同一条规矩 —— 两处顺序必须一样。
-    /// </summary>
-    private void ApplyCfgOrder(JsonObject configs)
-    {
-        if (_cfgRenaming is not null) return;
-
-        var order = AppState.CpuConfigKeys
-            .OrderByDescending(k => Int(configs[k] as JsonObject, "pl1_w") ?? int.MinValue)
-            .ThenBy(k => Array.IndexOf(AppState.CpuConfigKeys, k))
-            .ToArray();
-        if (order.SequenceEqual(_cfgOrder)) return;
-
-        for (var i = 0; i < order.Length; i++)
-        {
-            if (!_cfgRows.TryGetValue(order[i], out var btn)) continue;
-            var at = CfgRows.Children.IndexOf(btn);
-            if (at < 0 || at == i) continue;
-            CfgRows.Children.RemoveAt(at);
-            CfgRows.Children.Insert(i, btn);
-        }
-        _cfgOrder = order;
     }
 
     private static int? Int(JsonObject o, string key)

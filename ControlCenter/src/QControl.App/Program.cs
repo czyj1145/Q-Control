@@ -414,11 +414,13 @@ internal static class Program
                 state.CaptureBootStockPl();
 
                 // CPU 调校从"按系统模式"改成"三套自选"（2026-11-29）：
-                // 先把旧的 `perf.modes.*.cpu` 搬成 c1/c2/c3（幂等），再补齐空着的套。
-                // 两步都**只写配置、不碰硬件**；active 没变就不会写 MSR。
+                // 先把旧的 `perf.modes.*.cpu` 搬成 c1/c2/c3（幂等），再把键位统一成
+                // "配置 1 = 高功耗"（老机器整套对调 c1↔c3），最后补齐空着的套。
+                // 三步都**只写配置、不碰硬件**；active 没变就不会写 MSR。
                 var lastMode = state.Model.Get("perf", "last_mode") is System.Text.Json.Nodes.JsonValue lv
                                && lv.TryGetValue<string>(out var lm) ? lm : null;
                 state.MigrateLegacyCpuProfiles(lastMode);
+                state.NormalizeCpuConfigOrder();
                 state.EnsureCpuConfigs();
 
                 // 开机重放功耗墙：MSR 是易失的，不处理的话每次重启都回到固件默认。

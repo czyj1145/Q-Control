@@ -129,16 +129,18 @@ public sealed partial class AppState
     }
 
     /// <summary>
-    /// 该套的**初始值**：c1 / c2 / c3 取机型档案里三档的实测 PL1（35 / 55 / 110，
-    /// 对应 office / game / beast 那份 `power.dptf_pl1_by_mode`），PL2 取机器级固件墙。
-    /// 没有档案实测值就退回固件墙（三套会一样）；都没有 ⇒ null（不猜）。
+    /// 该套的**初始值 / 复位值**：**配置 1 = 高功耗档**（2026-11-29 用户定：「默认高功耗的配置 1」），
+    /// 依次 c1 / c2 / c3 取机型档案里 beast / game / office 三档的实测 PL1（本机 110 / 55 / 35），
+    /// PL2 取机器级固件墙。没有档案实测值就退回固件墙（三套会一样）；都没有 ⇒ null（不猜）。
     ///
     /// ⚠️ 三套与档位**只是"初始值"同源**，之后互不相干：切模式不会改动它们。
+    /// ⚠️ 顺序是**固定的 1→2→3（功耗从高到低）**，不按当前值动态排 —— 用户明确要"默认高功耗在上"，
+    ///    不是"谁调高了谁上去"（那样一改数值整个列表就跳，鼠标还在上面）。
     /// </summary>
     public CpuProfile? InitialCpuConfig(string key)
     {
         var index = Array.IndexOf(CpuConfigKeys, key);
-        var mode = index switch { 0 => "office", 1 => "game", 2 => "beast", _ => null };
+        var mode = index switch { 0 => "beast", 1 => "game", 2 => "office", _ => null };
         var fw = FirmwarePl();
 
         if (mode is not null && Current.DptfPl1For(mode) is { } pl1)
@@ -156,7 +158,8 @@ public sealed partial class AppState
     {
         if (_model.Get("cpu") is JsonObject) return;
 
-        var pairs = new[] { ("c1", "office"), ("c2", "game"), ("c3", "beast") };
+        // 键位与档位的对应跟 <see cref="InitialCpuConfig"/> 一致：c1 = beast（高功耗）。
+        var pairs = new[] { ("c1", "beast"), ("c2", "game"), ("c3", "office") };
         var profiles = new JsonObject();
         var moved = 0;
         foreach (var (key, mode) in pairs)
@@ -169,8 +172,8 @@ public sealed partial class AppState
         var active = currentMode switch
         {
             "game" => "c2",
-            "beast" => "c3",
-            _ => "c1",
+            "beast" => "c1",
+            _ => "c3",
         };
 
         // ⚠️ **不能**用 `Set(["cpu"], {...})`：那条路径要过 `PresetDefaults` 的节白名单，
@@ -182,12 +185,56 @@ public sealed partial class AppState
             return;
         }
         _model.Set(["cpu", "active"], JsonValue.Create(active));
+        // 这一笔搬出来的**已经是新键位**（c1 = 高功耗）⇒ 直接打上"排布已规范化"，
+        // 别让紧接着的 NormalizeCpuConfigOrder 再对调一次（那就又变回低功耗在上了）。
+        _model.Set(["cpu", "layout_rev"], JsonValue.Create(1));
 
         // 旧键已经搬走：留着只会让人以为"这里还有一套配置"。
         foreach (var (_, mode) in pairs)
             _model.Set(["perf", "modes", mode, "cpu"], null);
 
         Console.WriteLine($"[cpu] 已把按档配置迁到三套 CPU 配置：搬了 {moved} 套，当前选「{CpuConfigLabel(active)}」");
+    }
+
+    /// <summary>
+    /// 一次性重排键位（2026-11-29 用户：「默认高功耗的配置 1」）：
+    /// 旧口径是 **c1 = 办公 35 W / c2 = 游戏 55 W / c3 = 狂暴 110 W**（低功耗在上），
+    /// 新口径反过来 —— 配置 1 就是高功耗那套。
+    ///
+    /// 已经存过三套的机器（本机就是）：**整套对调 c1 ↔ c3**，值 / 名字 / 当前选中一起搬，
+    /// 这样"配置 1"才是原来那套 110 W 的，用户不用自己重调一遍。
+    ///
+    /// ⚠️ 幂等靠 `cpu.layout_rev >= 1`：写成一次就再不动，否则每次启动左右横跳。
+    /// ⚠️ 必须在 <see cref="EnsureCpuConfigs"/> **之前**跑：搬完空出来的套交给 Ensure 按新口径
+    ///    （c1 = 110 W）补上；跑在其后就等于"默认值先填好又被对调一次"，反而把 110 挪到 c3。
+    /// </summary>
+    public void NormalizeCpuConfigOrder()
+    {
+        if (_model.Get("cpu", "layout_rev") is JsonValue rev
+            && rev.TryGetValue<int>(out var r) && r >= 1) return;
+
+        var p1 = CpuConfigFor("c1");
+        var p3 = CpuConfigFor("c3");
+        var n1 = Str(_model.Get("cpu", "names", "c1"));
+        var n3 = Str(_model.Get("cpu", "names", "c3"));
+        var active = Str(_model.Get("cpu", "active"));
+
+        // 一套都没配过（全新机器）：只打标记，别无谓地写一遍。
+        if (p1 is null && p3 is null && n1 is null && n3 is null)
+        {
+            _model.Set(["cpu", "layout_rev"], JsonValue.Create(1));
+            return;
+        }
+
+        _model.Set(["cpu", "profiles", "c1"], p3?.ToJson());
+        _model.Set(["cpu", "profiles", "c3"], p1?.ToJson());
+        _model.Set(["cpu", "names", "c1"], n3 is null ? null : JsonValue.Create(n3));
+        _model.Set(["cpu", "names", "c3"], n1 is null ? null : JsonValue.Create(n1));
+        if (active is "c1") _model.Set(["cpu", "active"], JsonValue.Create("c3"));
+        else if (active is "c3") _model.Set(["cpu", "active"], JsonValue.Create("c1"));
+
+        _model.Set(["cpu", "layout_rev"], JsonValue.Create(1));
+        Console.WriteLine("[cpu] 三套配置键位已按「高功耗 = 配置 1」对调：c1 ↔ c3（值 / 名字 / 当前选中一起搬）");
     }
 
     /// <summary>
