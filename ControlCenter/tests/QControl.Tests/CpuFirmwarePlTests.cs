@@ -56,4 +56,61 @@ public class CpuFirmwarePlTests
             Assert.Null(new QControl.Core.Devices.Device(profile!.Raw).FirmwarePl());
         }
     }
+
+    // ---------------- BIOS/DPTF 动态 PL1（`power.dptf_pl1_by_mode`）----------------
+    //
+    // 2026-11-29 用户实测：原厂切三档时 MSR 0x610 不变，但 HWiNFO 的「PL1 功耗限制（动态）」
+    // 按档变（35 / 55 / 110）。那是 BIOS/DPTF 在运行时写的一份，CPU 取它与 MSR 更严的一个 ——
+    // 界面靠这个字段说清"调高不生效"。规则同样是不猜：没记 / 写坏 / 越界 ⇒ null。
+
+    [Fact]
+    public void 三档的动态PL1读得出来()
+    {
+        var p = Power("""{"dptf_pl1_by_mode":{"office":35,"game":55,"beast":110}}""");
+        Assert.Equal(35, CpuFirmwarePl.DptfPl1Of(p, "office"));
+        Assert.Equal(55, CpuFirmwarePl.DptfPl1Of(p, "game"));
+        Assert.Equal(110, CpuFirmwarePl.DptfPl1Of(p, "beast"));
+    }
+
+    [Theory]
+    [InlineData("{}", "office")]                                                   // 没有这个节点
+    [InlineData("""{"dptf_pl1_by_mode":null}""", "office")]
+    [InlineData("""{"dptf_pl1_by_mode":35}""", "office")]                           // 不是对象
+    [InlineData("""{"dptf_pl1_by_mode":{"office":35}}""", "beast")]                 // 这一档没记
+    [InlineData("""{"dptf_pl1_by_mode":{"office":"abc"}}""", "office")]             // 不是数值
+    [InlineData("""{"dptf_pl1_by_mode":{"office":5}}""", "office")]                 // 低于 15 W
+    [InlineData("""{"dptf_pl1_by_mode":{"office":500}}""", "office")]               // 超硬顶
+    public void 动态PL1缺项或写坏就当没记录(string power, string mode)
+        => Assert.Null(CpuFirmwarePl.DptfPl1Of(Power(power), mode));
+
+    [Fact]
+    public void 没有档位键就什么都不给()
+        => Assert.Null(CpuFirmwarePl.DptfPl1Of(
+            Power("""{"dptf_pl1_by_mode":{"office":35}}"""), null));
+
+    [Fact]
+    public void 内置档案里NL5记着实测的动态PL1()
+    {
+        // 这三个数来自 2026-11-29 HWiNFO 实测；本机原厂切档改的就是它们，不是 MSR。
+        var profile = QControl.Core.Devices.DeviceProfile.LoadAll().FirstOrDefault(p => p.Id == "quanta-nl5");
+        Assert.NotNull(profile);
+        var dev = new QControl.Core.Devices.Device(profile!.Raw);
+        Assert.Equal(35, dev.DptfPl1For("office"));
+        Assert.Equal(55, dev.DptfPl1For("game"));
+        Assert.Equal(110, dev.DptfPl1For("beast"));
+    }
+
+    [Fact]
+    public void 没实测过的机型不带动态PL1()
+    {
+        // 别的机型没有这一份实测值 ⇒ 一律 null，界面不标（不拿 NL5 的数顶替）。
+        foreach (var id in new[] { "thunderobot-leiren16", "quanta-gmwmi-generic" })
+        {
+            var profile = QControl.Core.Devices.DeviceProfile.LoadAll().FirstOrDefault(p => p.Id == id);
+            Assert.NotNull(profile);
+            var dev = new QControl.Core.Devices.Device(profile!.Raw);
+            foreach (var mode in new[] { "office", "game", "beast" })
+                Assert.Null(dev.DptfPl1For(mode));
+        }
+    }
 }

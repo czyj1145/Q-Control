@@ -432,11 +432,12 @@ internal static class Program
                     "/api/power/plans" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(QControl.Hal.Sensors.PowerPlans.List(),
                                               ApiResponse.JsonOptions),
-                    // CPU 功耗（2026-11-26）：真 PL1/PL2（走 PawnIO 的 MSR 通道）+ 降级的两项电源计划设置。
+                    // CPU 功耗（2026-11-26）：真 PL1/PL2（走 PawnIO 的 MSR 通道）+ 本档固件动态 PL1。
                     // PL 走 MSR 0x610；通道不在时 pl_available=false，界面整块收起。
+                    // dptf_pl1_w（2026-11-29）= BIOS/DPTF 按系统模式维护的那一份（HWiNFO 动态 PL1），
+                    // 只有机型档案记了才有值；CPU 取它与 MSR 更严的一个。
                     "/api/power/cpu-limit" => System.Text.Json.JsonSerializer
-                        .SerializeToUtf8Bytes(QControl.Hal.Sensors.PowerPlans.CpuLimitState(),
-                                              ApiResponse.JsonOptions),
+                        .SerializeToUtf8Bytes(s.CpuLimitState(), ApiResponse.JsonOptions),
                     "/api/app/settings" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.AppSettings(), ApiResponse.JsonOptions),
                     // 「关于」页：版本/机型/端口/启动时间 + 日志现状与尾巴（含手动写入的校验）

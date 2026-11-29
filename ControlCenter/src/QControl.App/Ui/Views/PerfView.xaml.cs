@@ -143,6 +143,13 @@ public partial class PerfView : UserControl
     private int? _pl1;
     private int? _pl2;
 
+    /// <summary>
+    /// 本档 **BIOS/DPTF 动态维护的 PL1**（W，机型档案实测，null = 没记）。
+    /// 原厂切模式改的是这一份、不写 MSR；CPU 取它与 MSR 更严的一个。
+    /// 只在它比 MSR 值低时标一句"实际 XX W"，见 <see cref="PlText"/>。
+    /// </summary>
+    private int? _dptfPl1;
+
     // 使能位（bit15 / bit47）为 false = 这条墙固件没启用，读数后面加个「未启用」。
     // 只在明确的 false 时置真：null（没读到）不能当成"未启用"，那是把读不到说成故障。
     private bool _pl1Off;
@@ -960,6 +967,7 @@ public partial class PerfView : UserControl
 
         _pl1 = p.Pl1;
         _pl2 = p.Pl2;
+        _dptfPl1 = p.DptfPl1;
 
         // 滑块量程跟着真值放大（**只放大不缩小**）：有些机型的原厂 PL2 就比本机的 175 W 高
         // （见 CpuPowerLimit 的注释）。不放大时那台机器一进页就显示一个拖不回原值的位置。
@@ -1091,7 +1099,10 @@ public partial class PerfView : UserControl
         _pl2Off = hasPl && p.Pl2Enabled == false;
         Pl1Value.ToolTip = _pl1Off
             ? "固件没有启用这条墙（使能位 bit15=0）：数值可以调，但 CPU 不会按它限功率"
-            : null;
+            : _dptfPl1 is { } cap1 && (_pl1 ?? 0) > cap1
+                ? $"BIOS/DPTF 按当前系统模式维护的 PL1 是 {cap1} W（HWiNFO 里的「PL1 功耗限制（动态）」，原厂切档只改它、不写 MSR）。"
+                  + $"CPU 取它与 MSR 中更严的一份：这里设得再高，长时功耗也只有 {cap1} W。"
+                : null;
         Pl2Value.ToolTip = _pl2Off
             ? "固件没有启用这条墙（使能位 bit47=0）：数值可以调，但 CPU 不会按它限功率"
             : Pl2BelowPl1Now()
@@ -1231,12 +1242,16 @@ public partial class PerfView : UserControl
     /// <summary>
     /// 读数文字 = "110 W" + 必要时一句后缀。**不额外占行**（性能页只剩 6 px 余量）：
     ///   · 固件没启用这条墙（使能位 = 0）⇒ "110 W · 未启用"（详细原因在悬停里）；
+    ///   · 固件（BIOS/DPTF）按档压的 PL1 更低 ⇒ "110 W · 实际 35 W"（调高不会生效）；
     ///   · PL2 低于 PL1 ⇒ "60 W · 低于 PL1"。
     /// </summary>
     private string PlText(bool isPl1, int watts)
     {
         var text = CpuPowerLimit.Label(watts);
         if (isPl1 ? _pl1Off : _pl2Off) return text + " · 未启用";
+        // 这一份（HWiNFO 的「PL1 功耗限制（动态）」）比 MSR 更严时，CPU 实际按它跑。
+        // 不标出来，办公档把墙拖到 110 就成了"写着 110、实际只有 35"的假状态（2026-11-29 实测）。
+        if (isPl1 && _dptfPl1 is { } cap && watts > cap) return text + $" · 实际 {cap} W";
         if (!isPl1 && Pl2BelowPl1Now()) return text + " · 低于 PL1";
         return text;
     }

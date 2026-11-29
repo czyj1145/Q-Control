@@ -243,7 +243,10 @@ internal sealed class LocalApi
         int? SaMv, int? ECacheMv, string? TuneReason, bool TsRunning, string? Vendor = null,
         // 使能位（bit15 / bit47）：false = 这条墙不生效（瓦数里仍留着旧值）。
         // null = 这一拍没读到 / 旧后端没这个字段 —— 界面只对明确的 false 做提示。
-        bool? Pl1Enabled = null, bool? Pl2Enabled = null);
+        bool? Pl1Enabled = null, bool? Pl2Enabled = null,
+        // 本档 BIOS/DPTF 动态 PL1（W，档案实测）。null = 这台机器没记录 ⇒ 界面不标。
+        // 与 Pl1（MSR 0x610 的值）是两份：CPU 取更严的一份，所以 Pl1 高于它时调高不生效。
+        int? DptfPl1 = null);
 
     /// <summary>
     /// 这台机器的**固件功耗墙**（机器级一对）。null = 档案没记、也还没观测到。
@@ -266,7 +269,7 @@ internal sealed class LocalApi
     {
         try
         {
-            var n = QControl.Hal.Sensors.PowerPlans.CpuLimitState();
+            var n = _state?.CpuLimitState() ?? QControl.Hal.Sensors.PowerPlans.CpuLimitState();
             int? Int(string k) => n[k] is JsonValue v && v.TryGetValue<int>(out var i) ? i : null;
             bool? Bool(string k) => n[k] is JsonValue v && v.TryGetValue<bool>(out var i) ? i : null;
             return new CpuPowerInfo(
@@ -278,7 +281,8 @@ internal sealed class LocalApi
                 n["tune_reason"] is JsonValue rv && rv.TryGetValue<string>(out var rs) ? rs : null,
                 Bool("ts_running") == true,
                 n["cpu_vendor"] is JsonValue gv && gv.TryGetValue<string>(out var gs) ? gs : null,
-                Bool("pl1_enabled"), Bool("pl2_enabled"));
+                Bool("pl1_enabled"), Bool("pl2_enabled"),
+                Int("dptf_pl1_w"));
         }
         catch
         {

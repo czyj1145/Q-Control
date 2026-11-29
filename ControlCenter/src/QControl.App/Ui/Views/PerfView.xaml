@@ -167,7 +167,7 @@
                           Minimum="15" Maximum="125" SmallChange="5" LargeChange="10"
                           TickFrequency="5" IsSnapToTickEnabled="True"
                           Margin="0,4,0,0"
-                          ToolTip="CPU 长时功耗墙（MSR 0x610 的 PL1）。本机三档实测：办公 35W / 游戏 55W / 狂暴 110W。写得比机身散热能力高就会撞温度墙自己降频"/>
+                          ToolTip="CPU 长时功耗墙（MSR 0x610 的 PL1）。固件还会按系统模式动态维护一份 PL1（本机实测：办公 35 W / 游戏 55 W / 狂暴 110 W），CPU 取两者中更严的一份 —— 调到比它高不会更快"/>
                   <Grid Margin="0,10,0,0">
                     <TextBlock Text="PL2 短时功耗" Style="{StaticResource RowLabel}"/>
                     <TextBlock x:Name="Pl2Value" Text="读取中…" HorizontalAlignment="Right"

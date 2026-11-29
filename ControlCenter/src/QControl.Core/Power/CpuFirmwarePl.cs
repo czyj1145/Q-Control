@@ -30,6 +30,28 @@ public static class CpuFirmwarePl
     }
 
     /// <summary>
+    /// **BIOS / DPTF 按系统模式维护的那一份 PL1**（W）—— 机型档案 `power.dptf_pl1_by_mode[档]`。
+    ///
+    /// 为什么单独一个字段（2026-11-29 用户实测）：
+    ///   原厂切办公 / 游戏 / 狂暴时，`0x610` 不变，但 HWiNFO 的「PL1 功耗限制（**动态**）」按档变
+    ///   （本机 35 / 55 / 110 W）。那一份是 BIOS/DPTF 在运行时写进 MMIO 的副本，CPU 取它与 MSR
+    ///   中**更严**的一份 ⇒ 界面把 MSR 调到比它还高，实际长时功耗不会超过它。不标出来的话，
+    ///   「写着 110 W 却只跑到 35 W」就成了假状态（本项目最忌讳那种）。
+    ///
+    /// ⚠️ 只有**作者实测过的机型**才有这个节点；缺项 ⇒ null ⇒ 界面什么都不标（不猜）。
+    /// ⚠️ 值必须过 <see cref="CpuPowerLimit.Pl1Min"/>~<see cref="CpuPowerLimit.HardMax"/>；
+    ///    越界一律当没写 —— 档案是人能手改的。
+    /// </summary>
+    public static int? DptfPl1Of(JsonNode? power, string? modeKey)
+    {
+        if (power is not JsonObject p || string.IsNullOrEmpty(modeKey)) return null;
+        if (p["dptf_pl1_by_mode"] is not JsonObject m) return null;
+        if (m[modeKey] is not JsonNode n || !Bounds.TryToDouble(n, out var d)) return null;
+        var w = (int)Math.Round(d);
+        return w is >= CpuPowerLimit.Pl1Min and <= CpuPowerLimit.HardMax ? w : null;
+    }
+
+    /// <summary>
     /// 一对墙值是否"物理上说得过去"：15 W ≤ 值 ≤ <see cref="CpuPowerLimit.HardMax"/>、PL2 ≥ PL1。
     ///
     /// ⚠️ **不套界面默认量程**（125/175）—— 别的机型原生 PL2 可能就是 200 W。

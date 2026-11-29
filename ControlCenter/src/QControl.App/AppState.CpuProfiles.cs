@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using QControl.Core.Power;
 using QControl.Hal.Sensors;
 
@@ -32,6 +33,26 @@ public sealed partial class AppState
     /// <summary>该档的 CPU 配置（null = 没配过 ⇒ 跟随固件）。</summary>
     public CpuProfile? CpuProfileFor(string modeKey)
         => CpuProfile.Parse(_model.Get("perf", "modes", modeKey, "cpu"));
+
+    /// <summary>
+    /// 「CPU 功耗」整块状态 = MSR `0x610` 的真值（<see cref="PowerPlans.CpuLimitState"/>）
+    /// **+ 本档 BIOS/DPTF 动态 PL1**（`dptf_pl1_w`）。
+    ///
+    /// 为什么要多这一项（2026-11-29 用户实测）：原厂切系统模式改的是 BIOS/DPTF 那一份
+    /// （HWiNFO 的「PL1 功耗限制（**动态**）」，本机 35 / 55 / 110 W），**不写 MSR**；
+    /// CPU 取两者中更严的一份。所以办公档把 MSR 拖到 110 时界面显示 110、实际仍被压到 35 ——
+    /// 不把这一份带出来，就成了"写着能跑 110"的假状态。
+    ///
+    /// ⚠️ 只有机型档案里有 `power.dptf_pl1_by_mode[本档]` 才带值；没有就是 null，
+    ///    界面据此**什么都不标**（别的机型的数不许借过来）。
+    /// </summary>
+    public JsonObject CpuLimitState()
+    {
+        var o = PowerPlans.CpuLimitState();
+        var mode = Str((_cache?["perf"] as JsonObject)?["mode"]);
+        o["dptf_pl1_w"] = mode is null ? null : Current.DptfPl1For(mode);
+        return o;
+    }
 
     /// <summary>
     /// 存该档的 CPU 配置并落盘；`null` = 清掉这条（回到"跟随固件"）。

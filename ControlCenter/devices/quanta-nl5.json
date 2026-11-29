@@ -78,6 +78,10 @@
     "keyboard_rgb": true,
     "kb_zones": 3
   },
+  "power": {
+    "dptf_pl1_by_mode": { "office": 35, "game": 55, "beast": 110 },
+    "dptf_pl1_note": "BIOS/DPTF 按系统模式维护的 PL1（HWiNFO 里的「PL1 功耗限制（动态）」）。2026-11-29 实测：原厂切三档只改这一份，MSR 0x610 全程 110/157 不变；CPU 取两者中更严的一份，所以软件把 MSR 调得比它高不会生效"
+  },
   "notes": [
     "这份档案按**模具家族**写，不按品牌写：七彩虹 隐星 G16 Pro、雷神 猎刃 16 等 NL5 模具机型共用同一份。",
     "为什么能共用：EC 命令表、温度/转速偏移、风扇槽位在整条 NL5 产线（NLXB/NLZD/NLZE/NLY）上是同一套固件行为，",
