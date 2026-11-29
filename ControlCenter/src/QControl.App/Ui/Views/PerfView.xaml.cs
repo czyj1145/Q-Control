@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using QControl.App.Http.Contract;
@@ -151,6 +152,12 @@ public partial class PerfView : UserControl
     private int? _dptfPl1;
 
     /// <summary>
+    /// 当前选中的那套 CPU 配置（c1/c2/c3）。2026-11-29 起与系统模式无关：
+    /// 「应用」存进这套、切套在二级窗口里点。null = 还没读到状态。
+    /// </summary>
+    private string _activeConfig = "c1";
+
+    /// <summary>
     /// 本档的默认值（本档固件上限；读不到 MMIO 的机器是机器级固件墙）。
     /// 「恢复默认」写它 —— 别再用机器级那一对 110/157 把每档的差异盖掉。
     /// </summary>
@@ -158,7 +165,7 @@ public partial class PerfView : UserControl
     private int? _defPl2;
 
     /// <summary>三档一览（每档 pl1_w / pl2_w / saved），只在 PL1 的悬停里展示。</summary>
-    private JsonObject? _modeOverview;
+    private JsonObject? _configs;
 
     // 使能位（bit15 / bit47）为 false = 这条墙固件没启用，读数后面加个「未启用」。
     // 只在明确的 false 时置真：null（没读到）不能当成"未启用"，那是把读不到说成故障。
@@ -980,7 +987,12 @@ public partial class PerfView : UserControl
         _dptfPl1 = p.DptfPl1;
         _defPl1 = p.DefaultPl1;
         _defPl2 = p.DefaultPl2;
-        if (p.Modes is { } modes) _modeOverview = modes;
+        if (p.ActiveConfig is { Length: > 0 } activeKey)
+        {
+            _activeConfig = activeKey;
+            CpuConfigTag.Text = "CPU 调校 · 当前「" + AppState.CpuConfigLabel(activeKey) + "」";
+        }
+        if (p.Configs is { } cfgs) _configs = cfgs;
 
         // 滑块量程跟着真值放大（**只放大不缩小**）：有些机型的原厂 PL2 就比本机的 175 W 高
         // （见 CpuPowerLimit 的注释）。不放大时那台机器一进页就显示一个拖不回原值的位置。
@@ -1116,7 +1128,7 @@ public partial class PerfView : UserControl
                 ? $"BIOS/DPTF 按当前系统模式维护的 PL1 是 {cap1} W（HWiNFO 里的「PL1 功耗限制（动态）」，原厂切档只改它、不写 MSR）。"
                   + $"CPU 取它与 MSR 中更严的一份：这里设得再高，长时功耗也只有 {cap1} W。"
                 : null;
-        var overview = ModeOverviewText(_modeOverview);
+        var overview = ConfigsText(_configs);
         Pl1Value.ToolTip = tip is null ? overview
                          : overview is null ? tip
                          : tip + "\n" + overview;
@@ -1257,25 +1269,27 @@ public partial class PerfView : UserControl
     }
 
     /// <summary>
-    /// 三档一览（"办公 35 / 157 · 游戏 55 / 157 · 狂暴 110 / 157 W"）—— 别的档不用切过去看。
-    /// `saved:false` 的档后面标"（默认）"：还没落盘，切过去时会按本档默认写一次。
+    /// 三套 CPU 配置一览（"配置 1 35 / 157 · 配置 2 55 / 157 · 配置 3 110 / 157 W"）——
+    /// 挂在 PL1 读数的悬停里，不占布局，也不用切过去看。
+    /// `saved:false` 的套后面标"（初始值）"：还没落盘的默认值。
     /// </summary>
-    private static string? ModeOverviewText(JsonObject? modes)
+    private static string? ConfigsText(JsonObject? configs)
     {
-        if (modes is null) return null;
+        if (configs is null) return null;
 
         var parts = new List<string>(3);
-        foreach (var (key, label) in new[] { ("office", "办公"), ("game", "游戏"), ("beast", "狂暴") })
+        foreach (var key in AppState.CpuConfigKeys)
         {
-            if (modes[key] is not JsonObject m) continue;
+            if (configs[key] is not JsonObject m) continue;
             int? W(string k) => m[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
             if (W("pl1_w") is not { } p1) continue;
             var p2 = W("pl2_w");
             var saved = m["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var b) && b;
-            parts.Add($"{label} {p1}" + (p2 is { } q ? $" / {q}" : "") + " W" + (saved ? "" : "（默认）"));
+            parts.Add($"{AppState.CpuConfigLabel(key)} {p1}"
+                      + (p2 is { } q ? $" / {q}" : "") + " W" + (saved ? "" : "（初始值）"));
         }
 
-        return parts.Count == 0 ? null : "三档配置：" + string.Join(" · ", parts);
+        return parts.Count == 0 ? null : "三套配置：" + string.Join(" · ", parts);
     }
 
     /// <summary>
@@ -1336,94 +1350,54 @@ public partial class PerfView : UserControl
          : null;
 
     /// <summary>
-    /// 「应用」：一次把**这一档**的功耗墙 + 六路欠压写进 MSR，并存进该档配置。
+    /// 「应用」：把滑块上的功耗墙 + 六路欠压写进 MSR，并存进**当前这套** CPU 配置
+    /// （`presets.cpu.profiles[active]`；2026-11-29 起 CPU 调校与系统模式脱钩）。
     ///
-    /// 为什么要存（2026-11-28 用户要求「每个系统模式的配置也不同」）：
-    /// 写进 MSR 的值是易失的、而且是全局一套；只有存回 `presets.perf.modes[档].cpu`，
-    /// 切档回来时后端才能把这一档原样重放（见 AppState.WatchCpuProfile）。
-    ///
-    /// ⚠️ 先写硬件、成功了才存配置 —— 反过来会出现"配置说 55 W、硬件还是 100 W"；
-    ///    档位读不到（EC 没报）就只写硬件、不存：存到哪一档都是猜的。
+    /// 一次请求完成两件事：后端先写硬件、成功才存，存的是**写完读回**的值
+    /// （固件可能把墙改小、电压按芯片体质夹过）。
     /// </summary>
     private async void CpuApply_Click(object sender, RoutedEventArgs e)
     {
         if (_plBusy) return;
 
-        // ⚠️ 取**界面上正显示的那一档**（`_shownMode` 含"刚切档、快照还没跟上"的待确认窗口），
-        //    不是原始快照：切完档立刻点应用时，快照可能还指着上一档，配置就存到别人名下
-        //    （2026-11-28 用户「每个系统模式各存一个 CPU 配置」—— 实际踩的就是这个）。
-        var mode = _shownMode ?? _status?.Perf?.Mode ?? _api.PerfModeKey;
+        var key = _activeConfig;
+        var body = new JsonObject { ["key"] = key };
+
         var pl1 = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), _pl1 ?? 0);
         var pl2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), _pl2 ?? 0);
 
-        var body = new JsonObject();
-        // ⚠️ `_pl1` 为 null = **这一拍没读到墙**（滑块此时是灰的，拖不动）。那种状态下绝不能
-        //    把滑块上的数当"用户改的值"发出去 —— 它停在 Minimum(15 W)，后端会把 15 W 当真写进 MSR。
-        if (_pl1 is { } cur1 && pl1 != cur1) body["pl1_w"] = pl1;
-        if (_pl2 is { } cur2 && pl2 != cur2) body["pl2_w"] = pl2;
+        // `_pl1` 为 null = 这一拍没读到墙（滑块是灰的、拖不动）：绝不能把 Minimum(15 W)
+        // 当"用户改的值"发出去，后端会当真写进 MSR、还会记进配置。
+        if (_pl1 is not null) body["pl1_w"] = pl1;
+        if (_pl2 is not null) body["pl2_w"] = pl2;
         foreach (var (plane, mv) in _voltPending) body[plane + "_mv"] = mv;
-        if (body.Count == 0) return;
+        if (body.Count == 1) return;          // 只有 key，没有任何要写的东西
 
         _plBusy = true;
         CpuApplyButton.IsEnabled = false;
         try
         {
-            var result = await Task.Run(() => _api.Post("/api/power/cpu-limit", body));
+            var result = await Task.Run(() => _api.Post("/api/power/cpu-config", body));
 
-            // 与「恢复默认」同一条规矩：先作废未应用的改动，再按读回值渲染
-            // （固件可能把墙改小、电压按芯片体质夹过，界面要立刻显示真生效的那个数）。
+            // 先作废未应用的改动，再按读回值渲染（固件夹过的值要立刻显示出来）。
             if (result.Ok) _voltPending.Clear();
-
-            _plForceSync = true;               // 写完了：滑块该回到读回值，别再"保护"它
+            _plForceSync = true;
             ApplyPowerResult(result.Raw);
 
             if (!result.Ok)
             {
                 Toast(result.Why("应用失败"), false);
-                RenderVolt();              // 失败的滑块回到真值，别停在"看起来改了"
+                RenderVolt();
                 return;
             }
 
-            if (mode is null)
-            {
-                Toast("已生效，但当前档位读不到：没记进配置（切档后不会自动重放）", false);
-                return;
-            }
-
-            // 配置存的是**写完读回**的值（2026-11-28 修）：固件改墙比改 APMD 慢，`PkgPowerLimitMsr.Write`
-            // 的读回值可能已经是它夹过的数；存"我要的"而不存"真生效的"，下次切档就会照着一个
-            // 根本没生效的值反复重写。⚠️ 通道读不到的那几项一律不写（`null` = 该项不动）——
-            // 尤其是 PL：读不到时滑块停在 Minimum(15 W)，把它记进配置等于给这一档存了 15 W 的墙。
-            bool F(string k) => result.Raw?[k] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
-            var plOk = F("pl_available") && _pl1 is not null && _pl2 is not null;
-            var voltOk = F("volt_available");
-            // 未应用的改动已在上面清空 ⇒ VoltOf 此刻取的就是 `_voltMv`，即回包里读回的真值
-            var profile = new CpuProfile(
-                plOk ? _pl1 : null, plOk ? _pl2 : null,
-                voltOk ? VoltOf("core") : null, voltOk ? VoltOf("cache") : null,
-                voltOk ? VoltOf("e_cache") : null, voltOk ? VoltOf("gt") : null,
-                voltOk ? VoltOf("gt_unslice") : null, voltOk ? VoltOf("sa") : null);
-
-            // 一个真值都没读到（理论走不到：后端没有可用通道会直接拒）⇒ 别拿空对象去覆盖已有配置
-            if (profile.IsEmpty)
-            {
-                Toast("已生效，但读不回真值：这次没记进配置（切档后不会自动重放）", false);
-                return;
-            }
-
-            var saved = await Task.Run(() => _api.Post("/api/model/preset", new JsonObject
-            {
-                ["path"] = new JsonArray("perf", "modes", mode, "cpu"),
-                ["value"] = profile.ToJson(),
-            }));
-
-            Toast(saved.Ok
-                    ? $"已应用并记入「{ModeLabel(mode)}」：{profile.Summary()}"
-                    : "已生效，但没能存进配置：" + saved.Why("保存失败") + "（切档后不会自动重放）",
-                saved.Ok);
-
-            // 诊断：存到哪一档、存了什么（用户报"某档没记住"时一眼能看）
-            Console.WriteLine($"[cpu-apply] mode={mode} saved={saved.Ok} {profile.Summary()}");
+            var saved = result.Raw?["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
+            Toast(saved
+                    ? $"已应用并记入「{AppState.CpuConfigLabel(key)}」"
+                    : "已生效，但没能存进配置（下次切到这套会回到旧值）",
+                saved);
+            Console.WriteLine($"[cpu-apply] key={key} saved={saved} "
+                              + $"pl1={result.Raw?["pl1_w"]} pl2={result.Raw?["pl2_w"]}");
         }
         finally
         {
@@ -1434,37 +1408,32 @@ public partial class PerfView : UserControl
 
 
 
+    /// <summary>打开二级窗口：三套 CPU 配置的选择 + 编辑（与系统模式无关）。</summary>
+    private void CpuConfigOpen_Click(object sender, MouseButtonEventArgs e)
+    {
+        var w = new CpuTuningWindow(_api) { Owner = Window.GetWindow(this) };
+        // 窗口里可能换了套 / 改了值：关掉时强制回填一次，别让主界面停在旧值上。
+        w.Closed += (_, _) => { _plForceSync = true; RefreshCpuPower(); };
+        w.Show();
+    }
+
     /// <summary>
-    /// 「恢复默认」：六路欠压回 0 mV，功耗墙回到**本档默认**（本档固件上限，直读 MCHBAR：
-    /// 办公 30 / 游戏 55 / 狂暴 110；读不到才退回机器级固件墙 110/157），
-    /// 并把这份默认值记进该档配置。
+    /// 「复位」：六路欠压回 0 mV，功耗墙回到**这套配置的初始值**
+    /// （配置 1/2/3 = 档案里的 35 / 55 / 110 W），并把这份值记进这套配置。
     ///
-    /// 2026-11-29 改语义：以前"功耗墙不复位"是三档的"原厂墙"没有可信出处；
-    /// 现在能读到每档的真实上限，复位就回它 —— 与「每个系统模式一套配置」保持一致。
     /// ⚠️ 一次请求发完：六路电压走同一个 MSR 通道，拆成六次点只会制造中间态。
     /// </summary>
     private async void CpuReset_Click(object sender, RoutedEventArgs e)
     {
         if (_plBusy) return;
 
-        // 档位优先取后端采样缓存（`CurrentPerfKey`）：界面快照 `_status` 可能还没出第一帧
-        // （刚开页 / 切页重进）。`_shownMode` 在最前面：界面显示哪一档就清哪一档的配置。
-        var mode = _shownMode ?? _status?.Perf?.Mode ?? _api.PerfModeKey;
-
-        // 「默认」= **本档固件上限**（直读 MCHBAR：办公 30 / 游戏 55 / 狂暴 110，2026-11-29 实测）。
-        // 读不到 MMIO 才退回机器级固件墙（110/157）。
-        // ⚠️ 以前一律写机器级那一对 ⇒ 三档"恢复默认"后长得一模一样，跟"每档一套配置"矛盾。
+        var key = _activeConfig;
         var d1 = _defPl1;
         var d2 = _defPl2;
-        if (d1 is null || d2 is null)
-        {
-            var fw = _api.FirmwarePl();
-            d1 = fw?.Pl1;
-            d2 = fw?.Pl2;
-        }
 
         var body = new JsonObject
         {
+            ["key"] = key,
             ["core_mv"] = 0,
             ["cache_mv"] = 0,
             ["e_cache_mv"] = 0,
@@ -1482,22 +1451,9 @@ public partial class PerfView : UserControl
         CpuResetButton.IsEnabled = false;
         try
         {
-            var result = await Task.Run(() => _api.Post("/api/power/cpu-limit", body));
-
-            // ⚠️ **先作废"没应用的改动"，再按读回值渲染**（2026-11-28 修）：
-            //    RenderVolt 的显示优先级是「未应用的改动 > MSR 真值」，顺序反过来时那六个
-            //    未应用的值还压在 _voltPending 里 ⇒ 复位后滑块停在用户拖出来的旧位置，
-            //    跟紧接着那句「已恢复默认：六路电压回 0 mV」自相矛盾，要等下一拍（最多 5 秒）
-            //    才自己跳回 0。写失败时**不清** —— 那些改动没写进去，留着让用户重试。
-            if (result.Ok) _voltPending.Clear();
-
-            _plForceSync = true;               // 复位了：滑块要跟着回原厂值
+            var result = await Task.Run(() => _api.Post("/api/power/cpu-config", body));
+            _plForceSync = true;
             ApplyPowerResult(result.Raw);
-
-            // 诊断：复位到底写了什么（变化才打，正常一次就一行）
-            Console.WriteLine($"[cpu-reset] mode={mode ?? "<null>"} "
-                              + $"ok={result.Ok} core={result.Raw?["core_offset_mv"]} "
-                              + $"pl1={result.Raw?["pl1_w"]} pl2={result.Raw?["pl2_w"]}");
 
             if (!result.Ok)
             {
@@ -1505,17 +1461,14 @@ public partial class PerfView : UserControl
                 return;
             }
 
-            // 该档配置**改成默认值**（不是清空）：清空等于"没配过"，下一拍又会按默认重算一遍，
-            // 中间白跳一次 110/157；而且切档回来时还得再算。直接存下默认值最稳。
-            var saved = mode is null || await SaveCpuProfileAsync(mode, d1, d2);
-
-            // 结局要分开说：有默认值（写了本档上限）/ 本机什么上限都没有（只归零了电压）。
+            var saved = result.Raw?["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
             Toast(d1 is { } q1 && d2 is { } q2
-                    ? $"已恢复默认：六路欠压回 0 mV，功耗墙回到本档默认 {q1} / {q2} W"
-                      + (saved ? "（已记进本档配置）" : "；配置没存上：切档后还会重放旧值")
-                    : "已恢复默认：六路欠压回 0 mV（功耗墙没动：本机既读不到本档上限，"
-                      + "也还没有固件墙的记录）",
+                    ? $"「{AppState.CpuConfigLabel(key)}」已回到初始值：欠压 0 mV，功耗墙 {q1} / {q2} W"
+                      + (saved ? "（已记进这套配置）" : "；配置没存上")
+                    : "已把欠压归零（这套没有初始功耗墙，功耗没动）",
                 saved);
+            Console.WriteLine($"[cpu-reset] key={key} ok={result.Ok} "
+                              + $"pl1={result.Raw?["pl1_w"]} pl2={result.Raw?["pl2_w"]}");
         }
         finally
         {
@@ -1523,33 +1476,6 @@ public partial class PerfView : UserControl
             CpuResetButton.IsEnabled = true;
             SyncApplyState();
         }
-    }
-
-    /// <summary>
-    /// 把"默认值"写进该档配置（`presets.perf.modes[档].cpu`）。
-    /// 电压一律 0（不偏移）—— "恢复默认"的另一半语义就是欠压归零。
-    /// 两个墙读不到（null）就不写配置：留着原来的，切档时还能重放。
-    /// </summary>
-    private async Task<bool> SaveCpuProfileAsync(string mode, int? pl1, int? pl2)
-    {
-        if (pl1 is not { } p1 || pl2 is not { } p2) return true;
-
-        var r = await Task.Run(() => _api.Post("/api/model/preset", new JsonObject
-        {
-            ["path"] = new JsonArray("perf", "modes", mode, "cpu"),
-            ["value"] = new JsonObject
-            {
-                ["pl1_w"] = p1,
-                ["pl2_w"] = p2,
-                ["core_mv"] = 0,
-                ["cache_mv"] = 0,
-                ["e_cache_mv"] = 0,
-                ["gt_mv"] = 0,
-                ["gt_unslice_mv"] = 0,
-                ["sa_mv"] = 0,
-            },
-        }));
-        return r.Ok;
     }
 
     /// <summary>
@@ -1579,7 +1505,7 @@ public partial class PerfView : UserControl
             B("pl1_enabled"), B("pl2_enabled"),
             I("dptf_pl1_w") ?? _dptfPl1,
             I("default_pl1_w") ?? _defPl1, I("default_pl2_w") ?? _defPl2,
-            _modeOverview));
+            _activeConfig, _configs));
     }
 
     /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>

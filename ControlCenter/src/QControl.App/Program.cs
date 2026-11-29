@@ -413,10 +413,13 @@ internal static class Program
                 // 给没有记 `power.firmware_pl` 的机型当默认值。
                 state.CaptureBootStockPl();
 
-                // 三档各自的默认 CPU 配置（办公 35 / 游戏 55 / 狂暴 110）在启动时一次补齐：
-                // 只写 `presets.perf.modes.*.cpu`、**不碰硬件**；已有配置的档一律不动。
-                // 这样「三档一览」不会一直挂着"（默认）"，也不用等用户逐个切一遍才落盘。
-                state.EnsureModeDefaults();
+                // CPU 调校从"按系统模式"改成"三套自选"（2026-11-29）：
+                // 先把旧的 `perf.modes.*.cpu` 搬成 c1/c2/c3（幂等），再补齐空着的套。
+                // 两步都**只写配置、不碰硬件**；active 没变就不会写 MSR。
+                var lastMode = state.Model.Get("perf", "last_mode") is System.Text.Json.Nodes.JsonValue lv
+                               && lv.TryGetValue<string>(out var lm) ? lm : null;
+                state.MigrateLegacyCpuProfiles(lastMode);
+                state.EnsureCpuConfigs();
 
                 // 开机重放功耗墙：MSR 是易失的，不处理的话每次重启都回到固件默认。
                 // 通道是 PawnIO 的 IntelMSR 模块；模块不在 / MSR 被锁 ⇒ 静默跳过，界面走降级分支。

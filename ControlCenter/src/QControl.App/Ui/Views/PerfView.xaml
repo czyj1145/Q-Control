@@ -141,6 +141,17 @@
                    ⚠️ 电源计划的 Turbo 开关与能效偏好已于 2026-11-29 删除（没有 ring0 通道时的
                       降级手段，现在有真通道了）；也不再看 ThrottleStop 在不在跑。 -->
               <StackPanel x:Name="CpuTuningBlock" Margin="0,0,0,14" Visibility="Collapsed">
+                <!-- 2026-11-29：CPU 调校改成"三套配置自选"，完整编辑器在二级窗口
+                     （Ui/CpuTuningWindow）。这里保留同一套滑块的快速入口，并给出当前用的是哪套。 -->
+                <Grid Height="16" Margin="0,0,0,6">
+                  <TextBlock x:Name="CpuConfigTag" Text="CPU 调校" Style="{StaticResource RowLabel}"/>
+                  <TextBlock x:Name="CpuConfigOpen" Text="三套配置…" HorizontalAlignment="Right"
+                             VerticalAlignment="Center" FontSize="11" Cursor="Hand"
+                             TextDecorations="Underline"
+                             Foreground="{DynamicResource TxtBrush}"
+                             MouseLeftButtonUp="CpuConfigOpen_Click"
+                             ToolTip="打开二级窗口：三套 CPU 配置（功耗墙 + 六路欠压）自己选，与系统模式无关"/>
+                </Grid>
                 <!-- 真功耗墙：MSR 0x610，经 PawnIO 的 IntelMSR 模块写入。
                      通道不在时整块隐藏、改用下面那套降级手段 —— 绝不摆一个拖了没反应的滑块。 -->
                 <StackPanel x:Name="PlBlock" Visibility="Collapsed">

@@ -29,6 +29,8 @@ internal static class PostHandlers
             "/api/power/plan" => PowerPlan(req),
             // CPU 功耗调节（2026-11-26）：电源计划的 Turbo 开关 + 能效偏好，不是 MSR 的 PL1/PL2
             "/api/power/cpu-limit" => CpuTuningSet(req),
+            // 三套 CPU 配置（2026-11-29）：切套（active）/ 存套（key + 墙与电压）
+            "/api/power/cpu-config" => CpuConfigSet(req, st),
             "/api/fan/mode" => FanMode(req, st),
             "/api/display/brightness" => DisplayBrightness(req),
 
@@ -164,6 +166,64 @@ internal static class PostHandlers
             //    传 false 会把两条墙一起关掉 —— 那是"调个欠压顺手把功耗墙废了"。
             enableWalls: pl1 is not null || pl2 is not null ? true : null);
 
+        return Ok(res);
+    }
+
+    /// <summary>
+    /// 三套 CPU 配置的切换与保存（2026-11-29：CPU 调校与系统模式脱钩）。
+    ///
+    /// `body` 两种形态：
+    ///   · `{ "active": "c2" }` —— 切到那一套：写盘 + 立刻把它的墙/欠压写进 MSR，返回最新状态；
+    ///   · `{ "key": "c2", "pl1_w": 60, "core_mv": -80, … }` —— 改这一套：
+    ///     字段与 `/api/power/cpu-limit` 完全一致，**先写硬件、成功了才存**。
+    ///
+    /// ⚠️ 只动 MSR（功耗墙 0x610 / 欠压 0x150），不碰 EC、风扇、电源计划 —— 那些归系统模式。
+    /// </summary>
+    private static ApiResponse CpuConfigSet(ApiRequest req, AppState st)
+    {
+        if (!TryBody(req, out var body, out var bad)) return bad!;
+
+        // ① 切一套
+        if (Str(body["active"]) is { Length: > 0 } active)
+            return Ok(st.SetActiveCpuConfig(active));
+
+        // ② 存一套
+        var key = Str(body["key"]);
+        if (key is null) return BadRequest("需要 active（切套）或 key（存套）");
+        if (!AppState.CpuConfigKeys.Contains(key))
+            return BadRequest("不认识的配置键（c1 / c2 / c3）");
+
+        int? pl1 = Num(body["pl1_w"]) is { } p1 ? (int)Math.Round(p1) : null;
+        int? pl2 = Num(body["pl2_w"]) is { } p2 ? (int)Math.Round(p2) : null;
+        int? coreMv = Num(body["core_mv"]) is { } com ? (int)Math.Round(com) : null;
+        int? cacheMv = Num(body["cache_mv"]) is { } cm ? (int)Math.Round(cm) : null;
+        int? gtMv = Num(body["gt_mv"]) is { } gm ? (int)Math.Round(gm) : null;
+        int? gtUnsliceMv = Num(body["gt_unslice_mv"]) is { } gum ? (int)Math.Round(gum) : null;
+        int? saMv = Num(body["sa_mv"]) is { } sm ? (int)Math.Round(sm) : null;
+        int? eCacheMv = Num(body["e_cache_mv"]) is { } ecm ? (int)Math.Round(ecm) : null;
+
+        var anyVolt = coreMv is not null || cacheMv is not null || gtMv is not null
+                      || gtUnsliceMv is not null || saMv is not null || eCacheMv is not null;
+        if (pl1 is null && pl2 is null && !anyVolt)
+            return BadRequest("需要 pl1_w / pl2_w 或任一路电压偏移");
+
+        var res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
+            pl1, pl2, coreMv, cacheMv, gtMv, gtUnsliceMv, saMv, eCacheMv,
+            enableWalls: pl1 is not null || pl2 is not null ? true : null);
+
+        if (!OkOf(res)) return Ok(res);
+
+        // 存的是**写完读回**的值（固件可能把墙改小、电压按芯片体质夹过）——
+        // 存"我要的"而不存"真生效的"，下次切套就会照着一个没生效的值反复重写。
+        int? I(string k) => res[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
+        var profile = new QControl.Core.Power.CpuProfile(
+            I("pl1_w"), I("pl2_w"),
+            I("core_offset_mv"), I("cache_offset_mv"), I("e_cache_offset_mv"),
+            I("gt_offset_mv"), I("gt_unslice_offset_mv"), I("sa_offset_mv"));
+
+        // 一个真值都没读到 ⇒ 别拿空对象覆盖已有配置（那等于把这一套抹掉）。
+        res["saved"] = !profile.IsEmpty && st.SaveCpuConfig(key, profile);
+        res["key"] = key;
         return Ok(res);
     }
 
@@ -658,14 +718,6 @@ internal static class PostHandlers
             //    见 HotkeyService.RememberPerfMode 的说明。
             st.Model.Set(["perf", "last_mode"], JsonValue.Create(key));
             st.Model.Save();
-
-            // 切完档**当场**按新档重放 CPU 调校（2026-11-29）：
-            // 以前只靠采样线程下一拍，界面紧接着刷新时读到的还是上一档的 MSR 值 ——
-            // 用户看到的就是"切了档、功耗墙滑块还停在上一档"。
-            // 首次切到某档要先读 DPTF 那份动态 PL1 当默认（固件按档改 MMIO，实测 <200 ms 就绪），
-            // 所以没配置时先等一小会儿再读，别把上一档的数存成这一档的默认。
-            if (st.CpuProfileFor(key) is null) Thread.Sleep(120);
-            st.ApplyCpuProfile(key, force: true);
         }
         return r;
     }

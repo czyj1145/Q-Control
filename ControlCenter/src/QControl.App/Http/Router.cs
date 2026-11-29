@@ -48,6 +48,8 @@ internal static class Router
         ["/api/power/plan"] = "切换 Windows 电源计划（guid）",
         // CPU 功耗墙 + 六路欠压（pl1_w / pl2_w / *_mv；MSR 0x610 / 0x150，经 PawnIO）
         ["/api/power/cpu-limit"] = "CPU 功耗墙与六路欠压（pl1_w / pl2_w / core_mv … ；需管理员 + PawnIO）",
+        // 三套 CPU 配置（2026-11-29 起与系统模式脱钩）：{active} 切套，{key + 墙/电压} 存套
+        ["/api/power/cpu-config"] = "三套 CPU 配置的切换 / 保存（active 切套；key + pl1_w … 存套）",
         ["/api/display/brightness"] = "内建屏亮度（0~100，WMI；无需管理员）",
         ["/api/fan/mode"] = "手动风扇开 / 关（manual ↔ auto）",
         // ---- EC 直写 ----

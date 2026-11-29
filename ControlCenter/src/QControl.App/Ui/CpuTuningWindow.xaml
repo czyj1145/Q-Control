@@ -1,0 +1,150 @@
+<Window x:Class="QControl.App.Ui.CpuTuningWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:ClassModifier="internal"
+        Title="CPU 调校"
+        Width="430" SizeToContent="Height"
+        WindowStyle="None" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Background="{DynamicResource BgBrush}"
+        FontFamily="{DynamicResource UiFont}" FontSize="14"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display">
+
+  <!--
+    CPU 调校的**二级窗口**（2026-11-29）。
+
+    为什么从性能页搬出来：那里纵向只剩 6 px，塞着两条功耗墙滑块 + 六路欠压 + 应用/复位，
+    而 CPU 调校本来就是"偶尔调一次"的东西 —— 常年占着主界面最贵的位置不值得。
+    现在主界面只留一行摘要 + 「配置…」，三套配置的切换与编辑都在这里。
+
+    ⚠️ 与系统模式**彻底解耦**：这里选的是"用哪套 CPU 配置"，切办公/游戏/狂暴不会改动它。
+       实际长时功耗 = min(所选配置的 PL1, 当前系统模式下固件给的上限)，下面那行提示会说清。
+  -->
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="0" ResizeBorderThickness="0" CornerRadius="0"
+                  GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
+  </WindowChrome.WindowChrome>
+
+  <Window.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="/QControl;component/Ui/Theme.xaml"/>
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
+  </Window.Resources>
+
+  <Border Style="{StaticResource CardBox}" Margin="6" Padding="16">
+    <StackPanel>
+      <Grid x:Name="DragBar" Background="Transparent" Cursor="SizeAll"
+            MouseLeftButtonDown="DragBar_MouseDown">
+        <TextBlock Text="CPU 调校" Style="{StaticResource CardTitle}" Margin="0"/>
+        <Button Content="✕" HorizontalAlignment="Right" VerticalAlignment="Center"
+                Style="{StaticResource MiniButton}" Click="Close_Click"
+                ToolTip="关闭（配置已经实时生效，关掉不影响）"/>
+      </Grid>
+
+      <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,6,0,0"
+                 Text="三套配置各自独立，与系统模式无关。实际长时功耗取「这套设的值」和「当前系统模式给出的上限」中更严的一个。"/>
+
+      <!-- ── 三套配置 ── -->
+      <UniformGrid Columns="3" Margin="0,12,0,0">
+        <Border x:Name="Card1" Tag="c1" Style="{StaticResource CardTag}" Margin="0,0,6,0"
+                Padding="10,8" Cursor="Hand" MouseLeftButtonUp="Config_Click">
+          <StackPanel>
+            <TextBlock x:Name="Name1" Text="配置 1" FontSize="12" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TxtBrush}"/>
+            <TextBlock x:Name="Val1" Text="—" FontSize="12" Margin="0,3,0,0"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="{DynamicResource TxtBrush}"/>
+            <TextBlock x:Name="Sub1" Text="" Style="{StaticResource HintText}" FontSize="10"
+                       Margin="0,2,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
+        <Border x:Name="Card2" Tag="c2" Style="{StaticResource CardTag}" Margin="0,0,6,0"
+                Padding="10,8" Cursor="Hand" MouseLeftButtonUp="Config_Click">
+          <StackPanel>
+            <TextBlock x:Name="Name2" Text="配置 2" FontSize="12" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TxtBrush}"/>
+            <TextBlock x:Name="Val2" Text="—" FontSize="12" Margin="0,3,0,0"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="{DynamicResource TxtBrush}"/>
+            <TextBlock x:Name="Sub2" Text="" Style="{StaticResource HintText}" FontSize="10"
+                       Margin="0,2,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
+        <Border x:Name="Card3" Tag="c3" Style="{StaticResource CardTag}" Margin="0"
+                Padding="10,8" Cursor="Hand" MouseLeftButtonUp="Config_Click">
+          <StackPanel>
+            <TextBlock x:Name="Name3" Text="配置 3" FontSize="12" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TxtBrush}"/>
+            <TextBlock x:Name="Val3" Text="—" FontSize="12" Margin="0,3,0,0"
+                       Typography.NumeralAlignment="Tabular"
+                       Foreground="{DynamicResource TxtBrush}"/>
+            <TextBlock x:Name="Sub3" Text="" Style="{StaticResource HintText}" FontSize="10"
+                       Margin="0,2,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
+      </UniformGrid>
+
+      <TextBlock x:Name="StateLine" Style="{StaticResource HintText}" TextWrapping="Wrap"
+                 Margin="0,8,0,0"/>
+
+      <!-- ── 当前这套的编辑区 ── -->
+      <StackPanel x:Name="EditBlock" Margin="0,10,0,0">
+        <Grid>
+          <TextBlock Text="PL1 长时功耗" Style="{StaticResource RowLabel}"/>
+          <TextBlock x:Name="Pl1Value" Text="读取中…" HorizontalAlignment="Right"
+                     FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                     Typography.NumeralAlignment="Tabular"
+                     Foreground="{DynamicResource TxtBrush}"/>
+        </Grid>
+        <Slider x:Name="Pl1Slider" Style="{StaticResource RangeSlider}"
+                Minimum="15" Maximum="125" SmallChange="5" LargeChange="10"
+                TickFrequency="5" IsSnapToTickEnabled="True" Margin="0,4,0,0"
+                ToolTip="这套配置的长时功耗墙（MSR 0x610 的 PL1）。固件还会按当前系统模式再压一份上限，CPU 取更严的那个"/>
+
+        <Grid Margin="0,10,0,0">
+          <TextBlock Text="PL2 短时功耗" Style="{StaticResource RowLabel}"/>
+          <TextBlock x:Name="Pl2Value" Text="读取中…" HorizontalAlignment="Right"
+                     FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                     Typography.NumeralAlignment="Tabular"
+                     Foreground="{DynamicResource TxtBrush}"/>
+        </Grid>
+        <Slider x:Name="Pl2Slider" Style="{StaticResource RangeSlider}"
+                Minimum="15" Maximum="175" SmallChange="5" LargeChange="10"
+                TickFrequency="5" IsSnapToTickEnabled="True" Margin="0,4,0,0"
+                ToolTip="短时爆发功耗墙（PL2）。低于 PL1 时 CPU 会按 PL1 跑，两个值里就有一个是摆设"/>
+
+        <!-- 六路欠压：六个平面共一条滑块（六条并排放不下） -->
+        <UniformGrid x:Name="VoltTabs" Columns="6" Margin="0,12,0,0"/>
+        <Grid Margin="0,6,0,0">
+          <TextBlock x:Name="VoltHint" Style="{StaticResource RowLabel}" Text="电压偏移"/>
+          <TextBlock x:Name="VoltValue" Text="…" HorizontalAlignment="Right"
+                     FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                     Typography.NumeralAlignment="Tabular"
+                     Foreground="{DynamicResource TxtBrush}"/>
+        </Grid>
+        <Slider x:Name="VoltSlider" Style="{StaticResource RangeSlider}"
+                SmallChange="5" LargeChange="10" TickFrequency="5" IsSnapToTickEnabled="True"
+                Margin="0,4,0,0"
+                ToolTip="所选那一路的电压偏移（负值 = 欠压）。再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调"/>
+
+        <DockPanel Margin="0,12,0,0" LastChildFill="True">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                      Margin="10,0,0,0">
+            <Button x:Name="ApplyButton" Content="应用" Style="{StaticResource MiniButton}"
+                    Margin="0,0,8,0" Click="Apply_Click"
+                    ToolTip="把滑块上的改动写进 CPU（MSR 0x610 / 0x150），并记进当前这套配置"/>
+            <Button x:Name="ResetButton" Content="复位" Style="{StaticResource MiniButtonDanger}"
+                    Click="Reset_Click"
+                    ToolTip="这一套回到初始值（配置 1/2/3 = 档案里的 35/55/110 W），欠压归零"/>
+          </StackPanel>
+          <TextBlock Style="{StaticResource HintText}" VerticalAlignment="Center"
+                     TextWrapping="Wrap"
+                     Text="调校有风险：功耗墙过高可能长期高温，欠压过深可能蓝屏、掉盘 —— 小步试探，异常立刻复位，风险自担。"/>
+        </DockPanel>
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</Window>

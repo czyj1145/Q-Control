@@ -5,250 +5,169 @@ using QControl.Hal.Sensors;
 namespace QControl.App;
 
 /// <summary>
-/// AppState 分片：**按性能模式分别记忆 CPU 调校配置**（功耗墙 + 六路欠压）。
+/// AppState 分片：**三套 CPU 调校配置，用户自己选**（2026-11-29 用户定）。
 ///
-/// 为什么（2026-11-28 用户要求「每个系统模式的配置也不同」）：
-/// 办公要静、游戏要稳、狂暴要猛 —— 一套墙套三档必然有两档别扭。配置落在
-/// `presets.perf.modes[档].cpu`（字段名与 `/api/power/cpu-limit` 一致，见 <see cref="CpuProfile"/>）。
+/// 为什么不再跟随系统模式：
+///   原来 CPU 调校绑在办公 / 游戏 / 狂暴上（`presets.perf.modes[档].cpu`）—— 切档就换一套，
+///   用户没法"办公模式下用游戏那套欠压"。现在拆开：系统模式只管风扇 / 灯效 / 电源计划；
+///   CPU 调校独立成 c1 / c2 / c3 三套，在二级界面里自己选当前用哪套。
 ///
-/// 切线方式：**挂在采样那一拍上**（<see cref="WatchCpuProfile"/>），而不是只在界面的切档按钮里 ——
-/// 因为档位有四条来路（性能页点卡、FN 热键、拔电自动切、原厂侧自己换），
-/// 只有"读到 APMD 变了就套用"这一处能全覆盖，而且关着界面也照样生效。
+/// 存储：`presets.cpu = { active: "c1", profiles: { c1: {...}, c2: {...}, c3: {...} } }`
+///   （字段名与 `/api/power/cpu-limit` 一字不差，见 <see cref="CpuProfile"/>）
 ///
-/// 两条不能省的边界：
-///   ① 该档**没配过**（`presets.perf.modes[档].cpu` 缺失）⇒ 什么都不写，跟随固件。
-///   ② 失败（非管理员 / PawnIO 不在 / 固件锁定）⇒ 记一行日志、30 秒后重试，别每秒刷。
+/// ⚠️ 三套与档位**没有任何映射**：切系统模式不写 MSR、不动配置；只有用户点选才套用。
+/// ⚠️ 实际生效 = min(所选配置, 当前系统模式下固件给的上限)。后者读 MCHBAR 那份
+///    （办公约 30 / 游戏 55 / 狂暴 110），界面用「· 实际 XX W」说清。
 /// </summary>
 public sealed partial class AppState
 {
-    /// <summary>已经按哪一档套过配置（null = 还没套过 ⇒ 首次读到档位就会套一次，等于开机重放）。</summary>
-    private string? _cpuProfileApplied;
+    /// <summary>三套配置的键（顺序即界面顺序）。</summary>
+    public static readonly string[] CpuConfigKeys = ["c1", "c2", "c3"];
 
-    /// <summary>重放的串行锁：采样线程（档位变化）与 HTTP 切档（同步重放）都会进。</summary>
-    private readonly object _cpuProfileGate = new();
+    /// <summary>键 → 界面叫法（日志 / 提示用）。</summary>
+    public static string CpuConfigLabel(string key) => key switch
+    {
+        "c1" => "配置 1",
+        "c2" => "配置 2",
+        "c3" => "配置 3",
+        _ => key,
+    };
+
+    /// <summary>已经套用的是哪一套（null = 还没套过 ⇒ 首次读到就套一次，等于开机重放）。</summary>
+    private string? _cpuApplied;
+
+    /// <summary>套用 / 存盘的串行锁：采样线程与 HTTP 都会进。</summary>
+    private readonly object _cpuGate = new();
 
     /// <summary>下次允许重试的时刻（`Environment.TickCount64`）。失败一次退 30 秒。</summary>
-    private long _cpuProfileRetryAt;
+    private long _cpuRetryAt;
 
     /// <summary>上一次失败的原因 —— 同一条原因只打一行日志。</summary>
-    private string? _cpuProfileLastError;
+    private string? _cpuLastError;
 
-    /// <summary>
-    /// 启动时把三档的默认配置补齐（**只写配置，不碰硬件**）。
-    ///
-    /// 以前要等用户切到某档才落盘，「三档一览」里另外两档就一直标"（默认）"，
-    /// 用户不切过去永远看不到那两档到底是多少。默认值本身不依赖硬件（档案实测 35/55/110），
-    /// 所以放在启动时一次写完最省事。
-    /// ⚠️ 开机**一个字节都不写 MSR**（CpuPowerBoot 的老规矩）：这里只动 `presets.perf.modes.*.cpu`。
-    /// ⚠️ 已经配过的档一律不动 —— 用户调过的值不能被"默认值"覆盖。
-    /// </summary>
-    public void EnsureModeDefaults()
+    /// <summary>当前选中的配置键（配置树里没有 / 写坏 ⇒ 退回 c1）。</summary>
+    public string ActiveCpuConfig
     {
-        var live = QControl.Hal.Msr.MchBarPowerLimit.Read();
-        foreach (var key in new[] { "office", "game", "beast" })
+        get
         {
-            if (CpuProfileFor(key) is not null) continue;
-            // 只补**档案实测过**的机型（NL5 家族）。别的机型没有这三个数，
-            // 写了也只是把"固件墙"复制成三份，反而变成我们替它做了决定。
-            if (!HasMeasuredDefault(key)) continue;
-            if (PickDefault(live, key) is not { } p) continue;
-
-            var r = _model.Set(["perf", "modes", key, "cpu"], p.ToJson());
-            if (!r.Ok)
-            {
-                Console.Error.WriteLine($"[perf] 启动补齐「{ModeLabelOf(key)}」的默认配置没落盘：{r.Error}");
-                return;
-            }
-            Console.WriteLine($"[perf] 启动补齐「{ModeLabelOf(key)}」的默认配置：{p.Summary()}");
+            var k = Str(_model.Get("cpu", "active"));
+            return k is not null && CpuConfigKeys.Contains(k) ? k : "c1";
         }
     }
 
-    /// <summary>该档的 CPU 配置（null = 没配过 ⇒ 跟随固件）。</summary>
-    public CpuProfile? CpuProfileFor(string modeKey)
-        => CpuProfile.Parse(_model.Get("perf", "modes", modeKey, "cpu"));
+    /// <summary>该套的配置（null = 还没存过 ⇒ 用初始值，见 <see cref="InitialCpuConfig"/>）。</summary>
+    public CpuProfile? CpuConfigFor(string key)
+        => CpuProfile.Parse(_model.Get("cpu", "profiles", key));
 
     /// <summary>
-    /// 「CPU 功耗」整块状态 = MSR `0x610` 的真值（<see cref="PowerPlans.CpuLimitState"/>）
-    /// **+ 本档 BIOS/DPTF 动态 PL1**（`dptf_pl1_w`）。
+    /// 该套的**初始值**：c1 / c2 / c3 取机型档案里三档的实测 PL1（35 / 55 / 110，
+    /// 对应 office / game / beast 那份 `power.dptf_pl1_by_mode`），PL2 取机器级固件墙。
+    /// 没有档案实测值就退回固件墙（三套会一样）；都没有 ⇒ null（不猜）。
     ///
-    /// 为什么要多这一项（2026-11-29 用户实测）：原厂切系统模式改的是 BIOS/DPTF 那一份
-    /// （HWiNFO 的「PL1 功耗限制（**动态**）」，本机 35 / 55 / 110 W），**不写 MSR**；
-    /// CPU 取两者中更严的一份。所以办公档把 MSR 拖到 110 时界面显示 110、实际仍被压到 35 ——
-    /// 不把这一份带出来，就成了"写着能跑 110"的假状态。
-    ///
-    /// ⚠️ `dptf_pl1_w` 只给**实时读 MCHBAR 拿到的**（IntelMCHBAR 模块，offset 0x59A0）；
-    ///    读不到就是 null，界面**什么都不标**。档案里的 `power.dptf_pl1_by_mode[本档]`
-    ///    只作为 `dptf_pl1_ref_w` 参考值带出去 —— 那一份是作者某时某刻的读数，DPTF 会随温度再压。
+    /// ⚠️ 三套与档位**只是"初始值"同源**，之后互不相干：切模式不会改动它们。
     /// </summary>
-    public JsonObject CpuLimitState()
+    public CpuProfile? InitialCpuConfig(string key)
     {
-        var o = PowerPlans.CpuLimitState();
-        var mode = Str((_cache?["perf"] as JsonObject)?["mode"]);
-
-        // 只认**实时读 MCHBAR 那份**（BIOS/DPTF 维护的 PL，原厂切档改的就是它）。
-        // 档案里的实测值单独作为 `dptf_pl1_ref_w` 带出去，**界面不拿它当"实际上限"**：
-        // 那份是作者某时某刻的读数，DPTF 会随温度再压（实测 office 档读到过 30 W，档案记的是 35 W）——
-        // 拿档案值标"实际 XX W"就是显示错的（本项目最忌讳）。
-        // 使能位为 0 的那份同样不能当上限（与 MSR 那条"未启用"同一口径）。
-        var live = QControl.Hal.Msr.MchBarPowerLimit.Read();
-        PkgPowerLimitState? liveOn = live is { Pl1Enabled: true } l ? l : null;
-
-        o["dptf_pl1_w"] = liveOn?.Pl1Watts;
-        // "mmio" = 实时读到；null = 这一拍没读到（界面不标）。
-        o["dptf_source"] = liveOn is not null ? "mmio" : null;
-        // 档案里的作者实测值，仅作参考/诊断（不参与界面判定）。
-        o["dptf_pl1_ref_w"] = mode is null ? null : Current.DptfPl1For(mode);
-        // MMIO 的 PL2 只作诊断（原厂切档不动它，恒 157）。
-        o["mmio_pl2_w"] = live?.Pl2Watts;
-
-        // 本档的"默认值"（界面「恢复默认」用它，别再拿机器级固件墙 110/157 盖掉每档的差异）。
-        var def = PickDefault(live, mode);
-        o["default_pl1_w"] = def?.Pl1W;
-        o["default_pl2_w"] = def?.Pl2W;
-
-        // 三档一览：不切档也能说清"另外两档是多少"（界面放在悬停里，不占布局）。
-        o["modes"] = ModeOverview(live);
-        return o;
-    }
-
-    /// <summary>
-    /// 这台机器有没有该档的**实测值**（机型档案 `power.dptf_pl1_by_mode`）。
-    /// 只有实测过的机型，我们才有资格把"每档默认值"落盘成配置 —— 别的机型不替它做决定。
-    /// </summary>
-    private bool HasMeasuredDefault(string modeKey) => Current.DptfPl1For(modeKey) is not null;
-
-    /// <summary>
-    /// 三档各自的 PL1/PL2：**存过配置的用配置**（`presets.perf.modes[档].cpu`），
-    /// 没存过的按本档默认算（档案实测 → 实时 MCHBAR → 固件墙），并用 `saved:false` 标出来
-    /// —— 那一档还没落盘，切过去时会按默认写一次并落盘。
-    /// </summary>
-    private JsonObject ModeOverview(PkgPowerLimitState? live)
-    {
-        var o = new JsonObject();
-        foreach (var key in new[] { "office", "game", "beast" })
-        {
-            var saved = CpuProfileFor(key);
-            var p = saved ?? PickDefault(live, key);
-            o[key] = new JsonObject
-            {
-                ["pl1_w"] = p?.Pl1W,
-                ["pl2_w"] = p?.Pl2W,
-                ["saved"] = saved is not null,
-            };
-        }
-        return o;
-    }
-
-    /// <summary>
-    /// 存该档的 CPU 配置并落盘；`null` = 清掉这条（回到"跟随固件"）。
-    /// 落盘失败要回 false —— 界面据此说"没存上"，不能回个 ok 让用户以为下次切档还在。
-    /// </summary>
-    public bool SaveCpuProfile(string modeKey, CpuProfile? profile)
-    {
-        var r = _model.Set(["perf", "modes", modeKey, "cpu"],
-            profile is null ? null : profile.ToJson());
-        if (!r.Ok) return false;
-
-        // 界面在保存的同时已经把这套值写进 MSR 了 ⇒ 记成"这一档已套用"，
-        // 免得采样那一拍又照着刚存的配置重写一遍（多写一次没有意义）。
-        lock (_cpuProfileGate)
-        {
-            _cpuProfileApplied = modeKey;
-            _cpuProfileLastError = null;
-        }
-        return true;
-    }
-
-    /// <summary>
-    /// 这一档的**默认配置**：本档固件动态上限（MCHBAR 那份；实测办公 30 / 游戏 55 / 狂暴 110）
-    /// + 它给的 PL2；读不到就退回机器级固件墙（MSR 0x610 的那一对）。
-    ///
-    /// 为什么拿它当默认（2026-11-29 用户要求「每个系统模式不同的配置，切档后滑块能呆在正确的地方」）：
-    ///   以前"没配过"一律交回固件墙 110/157 ⇒ 三档的滑块完全一样，切档等于看不出变化。
-    ///   而 30/55/110 正是这三档的真实上限（原厂切档改的就是这一份），拿它当起点既准确、
-    ///   又天然各不相同 —— 用户第一次切到某档就能看到"这一档能到多少"。
-    /// ⚠️ 读不到 MMIO 的机器退回固件墙（三档又会一样）—— 那是"没有信息"，不猜别的数。
-    /// </summary>
-    public CpuProfile? DefaultCpuProfile(string? modeKey)
-        => PickDefault(QControl.Hal.Msr.MchBarPowerLimit.Read(), modeKey);
-
-    /// <summary>
-    /// 同上，但复用调用方已经读到的那一拍（状态口每 5 秒读一次，别读两遍）。
-    ///
-    /// 取值顺序（2026-11-29 定）：
-    ///   ① 机型档案的实测值（`power.dptf_pl1_by_mode`，35 / 55 / 110）—— **稳、可预期**，
-    ///      跟用户在 HWiNFO 里看到的三个数一致；
-    ///   ② 实时 MMIO（档案没记的机型）；
-    ///   ③ 机器级固件墙（两者都没有）。
-    /// ⚠️ 为什么不让实时值当第一选择：DPTF 会随温度微调（实测办公除到过 30、游戏 45），
-    ///    拿它当"这一档的默认"会让同一台机器每次初始化出不同的数。
-    ///    实时值仍会用在后缀上（"· 实际 30 W"），说明"你设的 35 现在被压到 30"。
-    /// </summary>
-    private CpuProfile? PickDefault(PkgPowerLimitState? mmio, string? modeKey)
-    {
+        var index = Array.IndexOf(CpuConfigKeys, key);
+        var mode = index switch { 0 => "office", 1 => "game", 2 => "beast", _ => null };
         var fw = FirmwarePl();
-        var pl2 = fw?.Pl2;
-        if (pl2 is null && mmio is { Pl2Enabled: true } m2 && m2.Pl2Watts > 0) pl2 = m2.Pl2Watts;
 
-        if (modeKey is not null && Current.DptfPl1For(modeKey) is { } byMode)
-            return new CpuProfile(byMode, pl2, 0, 0, 0, 0, 0, 0);
-
-        // ⚠️ **不拿"实时 MMIO"当默认值写 MSR**（2026-11-29 定）：
-        //    0x59A0 只在本机（Raptor Lake）验过，别的平台偏移可能不同。那一份读数有合理性校验、
-        //    用来在界面上标"实际 XX W"没问题；但拿它当默认值**写进 MSR** 就跨过了"不猜"的线 ——
-        //    未验证机型宁可三档都跟随固件墙（等于没配过），也不写一个没实测过的数。
+        if (mode is not null && Current.DptfPl1For(mode) is { } pl1)
+            return new CpuProfile(pl1, fw?.Pl2, 0, 0, 0, 0, 0, 0);
         return fw is { } w ? new CpuProfile(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0) : null;
     }
 
     /// <summary>
-    /// 按该档配置重放 CPU 调校。**没配过的档先按本档默认值写进去并落盘**（见 <see cref="DefaultCpuProfile"/>）
-    /// —— 每档各有一套，切档时滑块各停各的位置。
-    ///
-    /// <param name="force">切档那条路用它：即使"这一档已套用"也重放（EC 刚把固件值写回来，必须压回去）。</param>
-    /// 采样线程（档位变化）与 HTTP 切档（同步重放）都会调，所以整段在锁里。
+    /// 一次性迁移（2026-11-29）：把旧的按档配置 `perf.modes.{office,game,beast}.cpu`
+    /// 搬成 c1 / c2 / c3，`active` 取当前系统模式对应的那套；搬完删掉旧键，
+    /// 免得以后出现"两套配置各说各话"。
+    /// ⚠️ 幂等：`presets.cpu` 已经存在就直接返回，不动任何东西。
     /// </summary>
-    public void ApplyCpuProfile(string? modeKey, bool force = false)
+    public void MigrateLegacyCpuProfiles(string? currentMode)
     {
-        if (modeKey is null) return;
+        if (_model.Get("cpu") is JsonObject) return;
 
-        lock (_cpuProfileGate)
+        var pairs = new[] { ("c1", "office"), ("c2", "game"), ("c3", "beast") };
+        var profiles = new JsonObject();
+        var moved = 0;
+        foreach (var (key, mode) in pairs)
         {
-            if (!force && modeKey == _cpuProfileApplied) return;
-            if (Environment.TickCount64 < _cpuProfileRetryAt) return;
+            if (_model.Get("perf", "modes", mode, "cpu") is not JsonObject old || old.Count == 0) continue;
+            profiles[key] = old.DeepClone();
+            moved++;
+        }
 
-            var profile = CpuProfileFor(modeKey);
-            var isDefault = false;
-            if (profile is null)
+        var active = currentMode switch
+        {
+            "game" => "c2",
+            "beast" => "c3",
+            _ => "c1",
+        };
+
+        // ⚠️ **不能**用 `Set(["cpu"], {...})`：那条路径要过 `PresetDefaults` 的节白名单，
+        //    "cpu" 不在里面 ⇒ 直接失败（2026-11-29 踩过：迁移静默什么都没写、还先把旧键删了）。
+        //    分两步走深度路径；**写成功了才删旧键**，失败就原样留着，下次启动再试。
+        if (!_model.Set(["cpu", "profiles"], profiles).Ok)
+        {
+            Console.Error.WriteLine("[cpu] 迁移失败：三套配置没写进去，旧配置保持原样（下次启动再试）");
+            return;
+        }
+        _model.Set(["cpu", "active"], JsonValue.Create(active));
+
+        // 旧键已经搬走：留着只会让人以为"这里还有一套配置"。
+        foreach (var (_, mode) in pairs)
+            _model.Set(["perf", "modes", mode, "cpu"], null);
+
+        Console.WriteLine($"[cpu] 已把按档配置迁到三套 CPU 配置：搬了 {moved} 套，当前选「{CpuConfigLabel(active)}」");
+    }
+
+    /// <summary>
+    /// 启动时补齐三套的初始值（**只写配置，不碰硬件**）。
+    /// 空着的套按 <see cref="InitialCpuConfig"/> 填上；已经存过的一律不动 —— 用户调过的值不能被覆盖。
+    /// </summary>
+    public void EnsureCpuConfigs()
+    {
+        var active = ActiveCpuConfig;
+        var filled = 0;
+        foreach (var key in CpuConfigKeys)
+        {
+            if (CpuConfigFor(key) is not null) continue;
+            if (InitialCpuConfig(key) is not { } p) continue;
+            if (!_model.Set(["cpu", "profiles", key], p.ToJson()).Ok) continue;
+            filled++;
+            Console.WriteLine($"[cpu] 补齐「{CpuConfigLabel(key)}」的初始配置：{p.Summary()}");
+        }
+        if (filled > 0) Console.WriteLine($"[cpu] 本次补齐 {filled} 套；当前选「{CpuConfigLabel(active)}」");
+    }
+
+    /// <summary>
+    /// 把**当前选中的那套**写进 MSR。采样线程每拍调（没换套就直接返回），
+    /// HTTP 切套 / 开机重放走 `force: true`。
+    /// </summary>
+    public void ApplyActiveCpuConfig(bool force = false)
+    {
+        lock (_cpuGate)
+        {
+            var key = ActiveCpuConfig;
+            if (!force && key == _cpuApplied) return;
+            if (Environment.TickCount64 < _cpuRetryAt) return;
+
+            if (CpuConfigFor(key) is not { } p)
             {
-                profile = DefaultCpuProfile(modeKey);
-                if (profile is null)
-                {
-                    _cpuProfileApplied = modeKey;
-                    Console.WriteLine($"[perf] 切到「{ModeLabelOf(modeKey)}」：该档没配过，"
-                                      + "也读不到本档固件上限 ⇒ 功耗墙与六路欠压保持当前值（不猜）");
-                    return;
-                }
-                isDefault = true;
+                _cpuApplied = key;
+                Console.WriteLine($"[cpu] 「{CpuConfigLabel(key)}」还没配过 ⇒ 功耗墙与六路欠压保持当前值（不猜）");
+                return;
             }
 
-            var r = PowerPlans.SetCpuLimit(profile.Pl1W, profile.Pl2W,
-                profile.CoreMv, profile.CacheMv, profile.GtMv, profile.GtUnsliceMv,
-                profile.SaMv, profile.ECacheMv);
+            var r = PowerPlans.SetCpuLimit(p.Pl1W, p.Pl2W,
+                p.CoreMv, p.CacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv, p.ECacheMv);
 
             var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
             if (ok)
             {
-                _cpuProfileApplied = modeKey;
-                _cpuProfileLastError = null;
-
-                // 默认值只写一次：存进该档配置，之后切回来就是"这一档自己的那套"。
-                // ⚠️ 只对**档案实测过的机型**落盘：别的机型没有那三个数，写进去等于把
-                //    "机器级固件墙"钉死成三档配置（换 BIOS 后还会留着旧值），不如不存。
-                if (isDefault && HasMeasuredDefault(modeKey)) SaveDefaultProfile(modeKey, profile);
-
-                Console.WriteLine(isDefault
-                    ? $"[perf] 切到「{ModeLabelOf(modeKey)}」：按本档固件上限起了默认配置 {profile.Summary()}"
-                    : $"[perf] 已按「{ModeLabelOf(modeKey)}」的配置重放 CPU 调校：{profile.Summary()}");
+                _cpuApplied = key;
+                _cpuLastError = null;
+                Console.WriteLine($"[cpu] 已套用「{CpuConfigLabel(key)}」：{p.Summary()}");
                 return;
             }
 
@@ -256,25 +175,95 @@ public sealed partial class AppState
                 ? s
                 : r.ToJsonString();
 
-            _cpuProfileRetryAt = Environment.TickCount64 + 30_000;
-            if (why != _cpuProfileLastError)
+            _cpuRetryAt = Environment.TickCount64 + 30_000;
+            if (why != _cpuLastError)
             {
-                _cpuProfileLastError = why;
-                Console.Error.WriteLine($"[perf] 按「{ModeLabelOf(modeKey)}」的配置重放 CPU 调校失败：{why}"
+                _cpuLastError = why;
+                Console.Error.WriteLine($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{why}"
                                         + "（30 秒后再试；界面上的值仍是从 MSR 读回来的真值）");
             }
         }
     }
 
-    /// <summary>把默认配置记进该档（落盘失败只记一行：不影响本次生效，下次切档会再算一遍）。</summary>
-    private void SaveDefaultProfile(string modeKey, CpuProfile profile)
+    /// <summary>
+    /// 换一套（界面点选）。写盘 + 立刻套用，返回最新的状态（界面直接拿去渲染）。
+    /// ⚠️ 只写 MSR 的两条墙与六路欠压，**不碰 EC / 风扇 / 电源计划** —— 那些归系统模式管。
+    /// </summary>
+    public JsonObject SetActiveCpuConfig(string key)
     {
-        var r = _model.Set(["perf", "modes", modeKey, "cpu"], profile.ToJson());
-        if (!r.Ok)
-            Console.Error.WriteLine($"[perf] 「{ModeLabelOf(modeKey)}」的默认配置没能落盘"
-                                    + "（不影响本次生效，下次切档会重新算一遍）");
+        if (!CpuConfigKeys.Contains(key))
+            return new JsonObject { ["ok"] = false, ["error"] = "不认识的配置键" };
+
+        _model.Set(["cpu", "active"], JsonValue.Create(key));
+        ApplyActiveCpuConfig(force: true);
+        return CpuLimitState();
     }
 
-    /// <summary>采样每拍调一次（档位变了才真正动手）。</summary>
-    private void WatchCpuProfile(string? modeKey) => ApplyCpuProfile(modeKey);
+    /// <summary>
+    /// 存某一套（界面「应用」）：调用方**先写硬件、成功了才存**（反过来会出现
+    /// "配置说 55 W、硬件还是 100 W"）。这里只负责落盘 + 记账。
+    /// </summary>
+    public bool SaveCpuConfig(string key, CpuProfile? profile)
+    {
+        var r = _model.Set(["cpu", "profiles", key], profile is null ? null : profile.ToJson());
+        if (!r.Ok) return false;
+
+        lock (_cpuGate)
+        {
+            // 界面在保存前已经把这套值写进 MSR 了 ⇒ 记成"已套用"，免得采样那一拍又重写一遍。
+            if (key == ActiveCpuConfig) _cpuApplied = key;
+            _cpuLastError = null;
+        }
+        return true;
+    }
+
+    /// <summary>采样每拍调一次（选中的套没变就直接返回）。</summary>
+    private void WatchCpuConfig() => ApplyActiveCpuConfig();
+
+    /// <summary>
+    /// 「CPU 功耗」整块状态 = MSR `0x610` 真值 + 当前系统模式下固件给的上限（MCHBAR 那份）
+    /// + 三套配置一览 + 当前选中哪套。
+    ///
+    /// ⚠️ `dptf_pl1_w` 与"所选配置"无关：它跟着**系统模式**走（原厂切档只改它）。
+    ///    实际长时功耗 = min(所选配置的 PL1, 这个值) —— 界面靠它标「· 实际 XX W」。
+    /// ⚠️ 只认实时读到的 MCHBAR 值；读不到就是 null，界面什么都不标。
+    ///    档案里的 `power.dptf_pl1_by_mode` 只作 `dptf_pl1_ref_w` 参考（那份是作者某时某刻的读数）。
+    /// </summary>
+    public JsonObject CpuLimitState()
+    {
+        var o = PowerPlans.CpuLimitState();
+        var mode = Str((_cache?["perf"] as JsonObject)?["mode"]);
+
+        var live = QControl.Hal.Msr.MchBarPowerLimit.Read();
+        PkgPowerLimitState? liveOn = live is { Pl1Enabled: true } l ? l : null;
+
+        o["dptf_pl1_w"] = liveOn?.Pl1Watts;
+        o["dptf_source"] = liveOn is not null ? "mmio" : null;
+        o["dptf_pl1_ref_w"] = mode is null ? null : Current.DptfPl1For(mode);
+        o["mmio_pl2_w"] = live?.Pl2Watts;
+
+        var active = ActiveCpuConfig;
+        o["active"] = active;
+
+        var cfgs = new JsonObject();
+        foreach (var key in CpuConfigKeys)
+        {
+            var saved = CpuConfigFor(key);
+            var shown = saved ?? InitialCpuConfig(key);
+            cfgs[key] = new JsonObject
+            {
+                ["pl1_w"] = shown?.Pl1W,
+                ["pl2_w"] = shown?.Pl2W,
+                ["saved"] = saved is not null,
+                ["summary"] = shown?.Summary(),
+            };
+        }
+        o["configs"] = cfgs;
+
+        // 「恢复默认」用：这一套的初始值（c1/c2/c3 = 档案里的 35/55/110）。
+        var init = InitialCpuConfig(active);
+        o["default_pl1_w"] = init?.Pl1W;
+        o["default_pl2_w"] = init?.Pl2W;
+        return o;
+    }
 }
