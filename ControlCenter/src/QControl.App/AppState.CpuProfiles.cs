@@ -48,6 +48,9 @@ public sealed partial class AppState
         foreach (var key in new[] { "office", "game", "beast" })
         {
             if (CpuProfileFor(key) is not null) continue;
+            // 只补**档案实测过**的机型（NL5 家族）。别的机型没有这三个数，
+            // 写了也只是把"固件墙"复制成三份，反而变成我们替它做了决定。
+            if (!HasMeasuredDefault(key)) continue;
             if (PickDefault(live, key) is not { } p) continue;
 
             var r = _model.Set(["perf", "modes", key, "cpu"], p.ToJson());
@@ -107,6 +110,12 @@ public sealed partial class AppState
         o["modes"] = ModeOverview(live);
         return o;
     }
+
+    /// <summary>
+    /// 这台机器有没有该档的**实测值**（机型档案 `power.dptf_pl1_by_mode`）。
+    /// 只有实测过的机型，我们才有资格把"每档默认值"落盘成配置 —— 别的机型不替它做决定。
+    /// </summary>
+    private bool HasMeasuredDefault(string modeKey) => Current.DptfPl1For(modeKey) is not null;
 
     /// <summary>
     /// 三档各自的 PL1/PL2：**存过配置的用配置**（`presets.perf.modes[档].cpu`），
@@ -177,17 +186,18 @@ public sealed partial class AppState
     /// </summary>
     private CpuProfile? PickDefault(PkgPowerLimitState? mmio, string? modeKey)
     {
-        var pl2 = mmio is { Pl2Enabled: true } m2 && m2.Pl2Watts > 0
-            ? m2.Pl2Watts
-            : FirmwarePl()?.Pl2;
+        var fw = FirmwarePl();
+        var pl2 = fw?.Pl2;
+        if (pl2 is null && mmio is { Pl2Enabled: true } m2 && m2.Pl2Watts > 0) pl2 = m2.Pl2Watts;
 
         if (modeKey is not null && Current.DptfPl1For(modeKey) is { } byMode)
             return new CpuProfile(byMode, pl2, 0, 0, 0, 0, 0, 0);
 
-        if (mmio is { Pl1Enabled: true } m && m.Pl1Watts > 0)
-            return new CpuProfile(m.Pl1Watts, pl2, 0, 0, 0, 0, 0, 0);
-
-        return FirmwarePl() is { } fw ? new CpuProfile(fw.Pl1, fw.Pl2, 0, 0, 0, 0, 0, 0) : null;
+        // ⚠️ **不拿"实时 MMIO"当默认值写 MSR**（2026-11-29 定）：
+        //    0x59A0 只在本机（Raptor Lake）验过，别的平台偏移可能不同。那一份读数有合理性校验、
+        //    用来在界面上标"实际 XX W"没问题；但拿它当默认值**写进 MSR** 就跨过了"不猜"的线 ——
+        //    未验证机型宁可三档都跟随固件墙（等于没配过），也不写一个没实测过的数。
+        return fw is { } w ? new CpuProfile(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0) : null;
     }
 
     /// <summary>
@@ -232,7 +242,9 @@ public sealed partial class AppState
                 _cpuProfileLastError = null;
 
                 // 默认值只写一次：存进该档配置，之后切回来就是"这一档自己的那套"。
-                if (isDefault) SaveDefaultProfile(modeKey, profile);
+                // ⚠️ 只对**档案实测过的机型**落盘：别的机型没有那三个数，写进去等于把
+                //    "机器级固件墙"钉死成三档配置（换 BIOS 后还会留着旧值），不如不存。
+                if (isDefault && HasMeasuredDefault(modeKey)) SaveDefaultProfile(modeKey, profile);
 
                 Console.WriteLine(isDefault
                     ? $"[perf] 切到「{ModeLabelOf(modeKey)}」：按本档固件上限起了默认配置 {profile.Summary()}"
