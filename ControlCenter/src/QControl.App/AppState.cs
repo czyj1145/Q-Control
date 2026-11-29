@@ -764,11 +764,13 @@ public sealed partial class AppState : IDisposable
     /// <summary>
     /// 发现墙钟长空档就重放一次（PL + 四路电压）。丢后台线程：重放要开设备、写 MSR，
     /// 加起来几十毫秒，不该占采样那一拍。
+    /// ⚠️ 总开关关着就**不重放**（2026-11-29：CPU 配置默认关，默认态必须一个字节都不写）。
     /// </summary>
     private void WatchWakeGap()
     {
         var gap = Environment.TickCount64 - _lastLoopEnd;
         if (gap < WakeGapMs) return;
+        if (!CpuConfigEnabled) return;
 
         if (Interlocked.Exchange(ref _wakeReplayBusy, 1) == 1) return;
 

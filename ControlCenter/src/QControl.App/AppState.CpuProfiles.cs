@@ -12,8 +12,9 @@ namespace QControl.App;
 ///   用户没法"办公模式下用游戏那套欠压"。现在拆开：系统模式只管风扇 / 灯效 / 电源计划；
 ///   CPU 调校独立成 c1 / c2 / c3 三套，在二级界面里自己选当前用哪套。
 ///
-/// 存储：`presets.cpu = { active: "c1", profiles: { c1: {...}, c2: {...}, c3: {...} } }`
+/// 存储：`presets.cpu = { enabled: false, active: "c1", profiles: { c1: {...}, c2: {...}, c3: {...} } }`
 ///   （字段名与 `/api/power/cpu-limit` 一字不差，见 <see cref="CpuProfile"/>）
+///   **enabled 缺键即关**（默认态，2026-11-29 用户定）；active 缺键即 c1 = 配置 1（高功耗）。
 ///
 /// ⚠️ 三套与档位**没有任何映射**：切系统模式不写 MSR、不动配置；只有用户点选才套用。
 /// ⚠️ 实际生效 = min(所选配置, 当前系统模式下固件给的上限)。后者读 MCHBAR 那份
@@ -57,11 +58,16 @@ public sealed partial class AppState
     public bool TsRunning => QControl.Hal.Msr.ThrottleStopGuard.IsRunning();
 
     /// <summary>
-    /// CPU 配置总开关（默认开）。关掉后**不再按配置写 MSR**，并交回固件那对墙 + 欠压归零。
-    /// ⚠️ 关掉不是"什么都不管"：采样线程看到 disabled 就直接返回，不会偷偷又写回配置。
+    /// CPU 配置总开关（**默认关**，2026-11-29 用户定：「CPU 配置应该默认关闭，默认配置一」）。
+    ///
+    /// 关着时**一个字节都不往 MSR 写**：采样线程直接返回、开机 / 唤醒重放也不跑
+    /// （见 Program.cs 与 <see cref="WatchWakeGap"/>），界面那三套只读。
+    /// 打开后才按选中的那套写 —— 没选过就是 <see cref="ActiveCpuConfig"/> 的默认值「配置 1」（高功耗）。
+    ///
+    /// ⚠️ 缺键 = 关。别把默认态改回开：默认开会被读成"装完就在改硬件"，那是本项目最忌讳的。
     /// </summary>
     public bool CpuConfigEnabled
-        => _model.Get("cpu", "enabled") is not JsonValue v || !v.TryGetValue<bool>(out var b) || b;
+        => _model.Get("cpu", "enabled") is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
     /// <summary>切总开关：开 = 立刻套用当前那套；关 = 交回固件墙 + 欠压归零。返回最新状态。</summary>
     public JsonObject SetCpuConfigEnabled(bool enabled)
@@ -240,10 +246,19 @@ public sealed partial class AppState
     /// <summary>
     /// 启动时补齐三套的初始值（**只写配置，不碰硬件**）。
     /// 空着的套按 <see cref="InitialCpuConfig"/> 填上；已经存过的一律不动 —— 用户调过的值不能被覆盖。
+    /// `active` 缺键 / 写坏时落成 **c1 = 配置 1**（2026-11-29 用户定：「默认配置一」）。
     /// </summary>
     public void EnsureCpuConfigs()
     {
         var active = ActiveCpuConfig;
+
+        // 「默认配置一」也写成实体，别只靠 getter 兜底：别的读路径 / 采集包看到的就是空。
+        if (Str(_model.Get("cpu", "active")) is not { } saved || !CpuConfigKeys.Contains(saved))
+        {
+            if (_model.Set(["cpu", "active"], JsonValue.Create(active)).Ok)
+                Console.WriteLine($"[cpu] 当前配置没存过 ⇒ 记为「{CpuConfigLabel(active)}」");
+        }
+
         var filled = 0;
         foreach (var key in CpuConfigKeys)
         {

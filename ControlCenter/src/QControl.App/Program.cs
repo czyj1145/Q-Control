@@ -425,8 +425,17 @@ internal static class Program
 
                 // 开机重放功耗墙：MSR 是易失的，不处理的话每次重启都回到固件默认。
                 // 通道是 PawnIO 的 IntelMSR 模块；模块不在 / MSR 被锁 ⇒ 静默跳过，界面走降级分支。
-                _ = System.Threading.Tasks.Task.Run(
-                    () => QControl.Hal.Msr.CpuPowerBoot.ApplySaved());
+                // ⚠️ **总开关关着就不重放**（2026-11-29 用户定「CPU 配置默认关闭」）：
+                //    `cpu-power.json` 里还留着上次的值，不拦的话"默认关"会变成"开机偷偷把旧值写进 MSR"。
+                if (state.CpuConfigEnabled)
+                {
+                    _ = System.Threading.Tasks.Task.Run(
+                        () => QControl.Hal.Msr.CpuPowerBoot.ApplySaved());
+                }
+                else
+                {
+                    Console.WriteLine("[cpu] 总开关关着：跳过开机重放（不写 MSR）");
+                }
 
                 var s = state;
                 Router.UseRealData(path => path switch
