@@ -185,6 +185,10 @@ internal static class PostHandlers
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
 
+        // ⓪ 总开关：`{enabled:false}` 交回固件墙并停止重放，`true` 立刻套用当前那套
+        if (body["enabled"] is JsonValue enb && enb.TryGetValue<bool>(out var on))
+            return Ok(st.SetCpuConfigEnabled(on));
+
         // ① 切一套
         if (Str(body["active"]) is { Length: > 0 } active)
             return Ok(st.SetActiveCpuConfig(active));

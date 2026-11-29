@@ -157,6 +157,9 @@ public partial class PerfView : UserControl
     /// </summary>
     private string _activeConfig = "c1";
 
+    /// <summary>CPU 配置总开关的界面缓存（写入回包没带这个字段时兜底）。</summary>
+    private bool _cpuEnabled = true;
+
     /// <summary>系统模式卡里那三行"CPU 配置"（与电源计划同款长条）。</summary>
     private readonly Dictionary<string, Button> _cfgRows = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBlock> _cfgNames = new(StringComparer.Ordinal);
@@ -999,6 +1002,7 @@ public partial class PerfView : UserControl
         _pl1 = p.Pl1;
         _pl2 = p.Pl2;
         _dptfPl1 = p.DptfPl1;
+        _cpuEnabled = p.CpuEnabled;
         _defPl1 = p.DefaultPl1;
         _defPl2 = p.DefaultPl2;
         if (p.ActiveConfig is { Length: > 0 } activeKey)
@@ -1033,11 +1037,15 @@ public partial class PerfView : UserControl
         // 只摆一行入口（有通道才摆 —— 没有可调的东西就不给入口）。
         CpuTuningBlock.Visibility = Visibility.Collapsed;
         CpuEntry.Visibility = hasPl || hasVolt ? Visibility.Visible : Visibility.Collapsed;
-        CpuDetailLink.IsHitTestVisible = !p.TsRunning;
-        CpuDetailLink.Opacity = p.TsRunning ? 0.4 : 1.0;
-        CpuDetailLink.ToolTip = p.TsRunning
-            ? "ThrottleStop 正在运行：退出后才能调整 CPU 配置"
-            : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）";
+        CpuCfgSwitch.IsOn = p.CpuEnabled;
+        var cpuLocked = !p.CpuEnabled || p.TsRunning;
+        CpuDetailLink.IsHitTestVisible = !cpuLocked;
+        CpuDetailLink.Opacity = cpuLocked ? 0.4 : 1.0;
+        CpuDetailLink.ToolTip = !p.CpuEnabled
+            ? "CPU 配置总开关已关闭：先打开开关"
+            : p.TsRunning
+                ? "ThrottleStop 正在运行：退出后才能调整 CPU 配置"
+                : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）";
         // 外面这张卡能"看 + 切"三套配置（但不能调数值，调数值要进详细视图）。
         if (p.Configs is { } cfgAll)
         {
@@ -1052,7 +1060,7 @@ public partial class PerfView : UserControl
                 var p2 = Int(c, "pl2_w");
                 _cfgVals[key].Text = p1 is { } w1 ? w1 + (p2 is { } w2 ? " / " + w2 : "") + " W" : "—";
                 btn.Style = (Style)FindResource(key == _activeConfig ? "PlanRowOn" : "PlanRow");
-                btn.IsEnabled = !p.TsRunning;   // TS 守着 MSR：此时点了只会报"写后读回不一致"
+                btn.IsEnabled = p.CpuEnabled && !p.TsRunning;   // 总开关关 / TS 接管时都不能点
             }
         }
 
@@ -1607,13 +1615,30 @@ public partial class PerfView : UserControl
         }
     }
 
+    /// <summary>总开关：关 = 交回固件墙并停止重放；开 = 立刻套用当前那套。</summary>
+    private async void CpuCfgSwitch_Click(object sender, RoutedEventArgs e)
+    {
+        var want = !CpuCfgSwitch.IsOn;
+        var r = await Task.Run(() => _api.Post("/api/power/cpu-config", new JsonObject { ["enabled"] = want }));
+        if (!r.Ok) Toast(r.Why("切换失败"), false);
+        _plForceSync = true;
+        RefreshCpuPower();
+        CpuPanel.Refresh();
+    }
+
     /// <summary>
     /// 进入 CPU 调校：**整张左卡换成 CpuTuningPanel**（用户要求"进入后直接替换系统模式卡"），
     /// 面板自带"返回"，回来时把系统模式视图换回来并对齐一次状态。
     /// </summary>
     private void CpuEntry_Click(object sender, MouseButtonEventArgs e)
     {
-        if (_api.CpuPower().TsRunning)
+        var st = _api.CpuPower();
+        if (!st.CpuEnabled)
+        {
+            Toast("CPU 配置总开关已关闭：先打开开关", false);
+            return;
+        }
+        if (st.TsRunning)
         {
             Toast("ThrottleStop 正在运行：退出后才能调整 CPU 配置", false);
             return;
@@ -1718,7 +1743,7 @@ public partial class PerfView : UserControl
             B("pl1_enabled"), B("pl2_enabled"),
             I("dptf_pl1_w") ?? _dptfPl1,
             I("default_pl1_w") ?? _defPl1, I("default_pl2_w") ?? _defPl2,
-            _activeConfig, _configs));
+            _activeConfig, _configs, B("cpu_enabled") ?? _cpuEnabled));
     }
 
     /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>
@@ -2014,9 +2039,11 @@ public partial class PerfView : UserControl
 
         OcCoreSlider.IsEnabled = live && dto?.Cap?.Core?.Raw is not null;
         OcMemSlider.IsEnabled = live && dto?.Cap?.Mem?.Raw is not null;
-        // 与左卡 CPU 那颗「应用」同一口径（2026-11-28 用户问「怎么 CPU 不能点、显卡可以」）：
-        // **没有待应用的改动就灰着** —— 写同值只会白写一次 NVML set clocks，还让人误以为有东西要提交。
-        OcApplyButton.IsEnabled = live && !_ocBusy && HasOcPending();
+        // ⚠️ 2026-11-29 用户要求：显卡超频「应用」**一直可以点**，不再按"有没有待应用的改动"置灰。
+        //    点一次 = 把当前两条滑块的值写进驱动，哪怕和已生效值相同（重写一次没有副作用）。
+        //    仍挡两种情况：① live=false（NVML 读不到显卡，写了必失败 —— 2026-11-07 那个 bug）；
+        //    ② _ocBusy（请求进行中防重入，Click 里也有 if 兜底）。
+        OcApplyButton.IsEnabled = live && !_ocBusy;
         OcResetButton.IsEnabled = live && !_ocBusy;
 
         string text;
@@ -2091,11 +2118,8 @@ public partial class PerfView : UserControl
         if (ReferenceEquals(sender, OcCoreSlider)) _ocCorePending = (long)Math.Round(e.NewValue);
         else _ocMemPending = (long)Math.Round(e.NewValue);
 
-        SyncOcEnabled();                   // 「应用」的灰/亮跟着"有没有待提交的值"走
+        SyncOcEnabled();                   // 刷新就绪提示（「应用」现在恒亮，不再看有没有待提交值）
     }
-
-    /// <summary>有没有拖了还没点「应用」的超频偏移（决定那颗按钮亮不亮）。</summary>
-    private bool HasOcPending() => _ocCorePending is not null || _ocMemPending is not null;
 
     private void BuildOcLive()
     {

@@ -205,6 +205,7 @@ internal partial class CpuTuningPanel : UserControl
     {
         if (_api is null) return;
         var p = _api.CpuPower();
+        CpuSwitch.IsOn = p.CpuEnabled;
         _active = p.ActiveConfig ?? "c1";
         _pl1 = p.Pl1;
         _pl2 = p.Pl2;
@@ -227,7 +228,7 @@ internal partial class CpuTuningPanel : UserControl
             // 和电源计划同一套选中态（描边 + 淡底），不用额外的"当前"字样
             btn.Style = (Style)FindResource(key == _active ? "PlanRowOn" : "PlanRow");
             // ThrottleStop 正守着 MSR：我们写进去会被它改回 ⇒ 直接禁用，点了只会报失败
-            btn.IsEnabled = !p.TsRunning && !_busy;
+            btn.IsEnabled = p.CpuEnabled && !p.TsRunning && !_busy;
         }
 
         _syncing = true;
@@ -261,15 +262,17 @@ internal partial class CpuTuningPanel : UserControl
             : $"当前在用「{name2}」。读不到固件那份上限（实际值以 CPU 里的 MSR 为准）。";
 
         var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
-        var canEdit = !p.TsRunning && (hasPl || p.VoltAvailable);
+        var canEdit = p.CpuEnabled && !p.TsRunning && (hasPl || p.VoltAvailable);
         EditBlock.IsEnabled = canEdit;
         ApplyButton.IsEnabled = canEdit && !_busy;
         ResetButton.IsEnabled = canEdit && !_busy;
 
         // 只有 TS 接管时才把那行提示放出来（用户要求常态不要这两处提示）
-        StateLine.Visibility = p.TsRunning ? Visibility.Visible : Visibility.Collapsed;
+        StateLine.Visibility = p.TsRunning || !p.CpuEnabled ? Visibility.Visible : Visibility.Collapsed;
         if (p.TsRunning)
             StateLine.Text = "ThrottleStop 正在运行：功耗墙与欠压由它接管，退出后才能在这里调整。";
+        else if (!p.CpuEnabled)
+            StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
     }
 
     private static int? Int(JsonObject? o, string key)
@@ -403,6 +406,16 @@ internal partial class CpuTuningPanel : UserControl
             _busy = false;
             Reload();
         }
+    }
+
+    /// <summary>总开关：关 = 交回固件墙并停止重放；开 = 立刻套用当前那套。</summary>
+    private void CpuSwitch_Click(object sender, RoutedEventArgs e)
+    {
+        if (_api is null) return;
+        var want = !CpuSwitch.IsOn;
+        var r = _api.Post("/api/power/cpu-config", new JsonObject { ["enabled"] = want });
+        if (!r.Ok) StateLine.Text = r.Why("切换失败");
+        Reload();
     }
 
     private void Back_Click(object sender, MouseButtonEventArgs e) => BackRequested?.Invoke(this, EventArgs.Empty);

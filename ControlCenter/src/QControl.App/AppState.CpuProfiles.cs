@@ -69,6 +69,43 @@ public sealed partial class AppState
     private static DateTime _tsCheckedAt;
     private static bool _tsRunning;
 
+    /// <summary>
+    /// CPU 配置总开关（默认开）。关掉后**不再按配置写 MSR**，并交回固件那对墙 + 欠压归零。
+    /// ⚠️ 关掉不是"什么都不管"：采样线程看到 disabled 就直接返回，不会偷偷又写回配置。
+    /// </summary>
+    public bool CpuConfigEnabled
+        => _model.Get("cpu", "enabled") is not JsonValue v || !v.TryGetValue<bool>(out var b) || b;
+
+    /// <summary>切总开关：开 = 立刻套用当前那套；关 = 交回固件墙 + 欠压归零。返回最新状态。</summary>
+    public JsonObject SetCpuConfigEnabled(bool enabled)
+    {
+        _model.Set(["cpu", "enabled"], JsonValue.Create(enabled));
+
+        if (enabled)
+        {
+            ApplyActiveCpuConfig(force: true);
+        }
+        else
+        {
+            // 交回固件：机器级墙来自档案或开机观测；没有就只归零电压，不猜墙。
+            var fw = FirmwarePl();
+            if (fw is { } w)
+                PowerPlans.SetCpuLimit(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0);
+            else
+                PowerPlans.SetCpuLimit(null, null, 0, 0, 0, 0, 0, 0);
+
+            lock (_cpuGate)
+            {
+                _cpuApplied = null;      // 下次再开时强制重放
+                _cpuLastError = null;
+            }
+            Console.WriteLine(fw is { } done
+                ? $"[cpu] 总开关已关：交回固件墙 {done.Pl1} / {done.Pl2} W，欠压归零"
+                : "[cpu] 总开关已关：欠压归零（没有固件墙记录，墙保持当前值）");
+        }
+        return CpuLimitState();
+    }
+
     /// <summary>当前选中的配置键（配置树里没有 / 写坏 ⇒ 退回 c1）。</summary>
     public string ActiveCpuConfig
     {
@@ -194,6 +231,7 @@ public sealed partial class AppState
         lock (_cpuGate)
         {
             var key = ActiveCpuConfig;
+            if (!CpuConfigEnabled) return;      // 总开关关着：一个字节都不写
             if (!force && key == _cpuApplied) return;
             if (Environment.TickCount64 < _cpuRetryAt) return;
 
@@ -284,6 +322,7 @@ public sealed partial class AppState
 
         o["dptf_pl1_w"] = liveOn?.Pl1Watts;
         o["dptf_source"] = liveOn is not null ? "mmio" : null;
+        o["cpu_enabled"] = CpuConfigEnabled;
         // TS 在跑 ⇒ 界面把 CPU 配置那几块置灰（只读不写；进程检测只用于显示，不参与写入判定）
         o["ts_running"] = TsRunning;
         o["dptf_pl1_ref_w"] = mode is null ? null : Current.DptfPl1For(mode);

@@ -250,7 +250,9 @@ internal sealed class LocalApi
         // 本档的默认值（「恢复默认」写它：本档固件上限，读不到才退回机器级固件墙）。
         int? DefaultPl1 = null, int? DefaultPl2 = null,
         // 当前选中的那套 CPU 配置（c1/c2/c3）+ 三套一览（每套 pl1_w / pl2_w / saved / summary）。
-        string? ActiveConfig = null, JsonObject? Configs = null);
+        string? ActiveConfig = null, JsonObject? Configs = null,
+        // CPU 配置总开关：关着时界面置灰，采样也不再写 MSR。
+        bool CpuEnabled = true);
 
     /// <summary>
     /// 这台机器的**固件功耗墙**（机器级一对）。null = 档案没记、也还没观测到。
@@ -288,7 +290,8 @@ internal sealed class LocalApi
                 Bool("pl1_enabled"), Bool("pl2_enabled"),
                 Int("dptf_pl1_w"), Int("default_pl1_w"), Int("default_pl2_w"),
                 n["active"] is JsonValue av2 && av2.TryGetValue<string>(out var ac2) ? ac2 : null,
-                n["configs"] as JsonObject);
+                n["configs"] as JsonObject,
+                Bool("cpu_enabled") ?? true);
         }
         catch
         {

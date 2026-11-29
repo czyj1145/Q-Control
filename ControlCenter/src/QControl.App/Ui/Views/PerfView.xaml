@@ -149,11 +149,16 @@
               <StackPanel x:Name="CpuEntry" Margin="0,0,0,14" Visibility="Collapsed">
                 <Grid>
                   <TextBlock Text="CPU 配置" Style="{StaticResource RowLabel}"/>
-                  <TextBlock x:Name="CpuDetailLink" Text="详细 ›" HorizontalAlignment="Right"
-                             FontSize="11" Cursor="Hand" TextDecorations="Underline"
-                             Foreground="{DynamicResource TxtBrush}"
-                             MouseLeftButtonUp="CpuEntry_Click"
-                             ToolTip="进入 CPU 调校（整张卡换成三套配置的完整编辑器）"/>
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <ctrl:SwitchButton x:Name="CpuCfgSwitch" Style="{StaticResource SwitchButton}"
+                                       Margin="0,-3,10,0" Click="CpuCfgSwitch_Click"
+                                       ToolTip="CPU 配置总开关：关掉就交回固件墙，不再按配置写 CPU"/>
+                    <TextBlock x:Name="CpuDetailLink" Text="详细 ›"
+                               FontSize="11" Cursor="Hand" TextDecorations="Underline"
+                               Foreground="{DynamicResource TxtBrush}"
+                               MouseLeftButtonUp="CpuEntry_Click"
+                               ToolTip="进入 CPU 调校（整张卡换成三套配置的完整编辑器）"/>
+                  </StackPanel>
                 </Grid>
                 <!-- 和电源计划同款的长条行（代码动态生成，含显式 ✎ 改名入口） -->
                 <StackPanel x:Name="CfgRows" Margin="0,8,0,0"/>
