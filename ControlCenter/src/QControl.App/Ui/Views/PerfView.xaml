@@ -143,17 +143,48 @@
                       降级手段，现在有真通道了）；也不再看 ThrottleStop 在不在跑。 -->
               <!-- CPU 调校入口（2026-11-29）：整块滑块搬进了 CpuTuningPanel —— 进入后**替换整张卡**，
                    返回再换回系统模式。所以这张卡自己不再能调 CPU，只留一行"当前哪套 + 进入"。 -->
-              <Border x:Name="CpuEntry" Style="{StaticResource CardTag}" Margin="0,0,0,14"
-                      Padding="10,7" Cursor="Hand" MouseLeftButtonUp="CpuEntry_Click"
-                      Visibility="Collapsed">
+              <!-- CPU 配置（2026-11-29）：这张卡不再直接调 CPU，但保留"看 + 切"的小节 ——
+                   三套配置点一下就切换（外面可调整用哪套）；「详细 ›」才进入整卡替换的编辑器。
+                   原来那一大段空白就是这里腾出来的，现在拿这个小节填上。 -->
+              <StackPanel x:Name="CpuEntry" Margin="0,0,0,14" Visibility="Collapsed">
                 <Grid>
-                  <TextBlock x:Name="CpuEntryText" Text="CPU 调校" FontSize="12"
-                             VerticalAlignment="Center"
-                             Foreground="{DynamicResource TxtBrush}"/>
-                  <TextBlock Text="›" HorizontalAlignment="Right" VerticalAlignment="Center"
-                             FontSize="15" Foreground="{DynamicResource TxtBrush}"/>
+                  <TextBlock Text="CPU 配置" Style="{StaticResource RowLabel}"/>
+                  <TextBlock x:Name="CpuDetailLink" Text="详细 ›" HorizontalAlignment="Right"
+                             FontSize="11" Cursor="Hand" TextDecorations="Underline"
+                             Foreground="{DynamicResource TxtBrush}"
+                             MouseLeftButtonUp="CpuEntry_Click"
+                             ToolTip="进入 CPU 调校（整张卡换成三套配置的完整编辑器）"/>
                 </Grid>
-              </Border>
+                <UniformGrid Columns="3" Margin="0,8,0,0">
+                  <Border x:Name="CfgChip1" Tag="c1" Style="{StaticResource CardTag}" Margin="0,0,5,0"
+                          Padding="8,6" Cursor="Hand" MouseLeftButtonUp="CfgChip_Click">
+                    <StackPanel>
+                      <TextBlock x:Name="CfgName1" Text="配置 1" FontSize="11" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource TxtBrush}"/>
+                      <TextBlock x:Name="CfgVal1" Text="—" FontSize="11" Margin="0,2,0,0"
+                                 Foreground="{DynamicResource TxtBrush}"/>
+                    </StackPanel>
+                  </Border>
+                  <Border x:Name="CfgChip2" Tag="c2" Style="{StaticResource CardTag}" Margin="0,0,5,0"
+                          Padding="8,6" Cursor="Hand" MouseLeftButtonUp="CfgChip_Click">
+                    <StackPanel>
+                      <TextBlock x:Name="CfgName2" Text="配置 2" FontSize="11" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource TxtBrush}"/>
+                      <TextBlock x:Name="CfgVal2" Text="—" FontSize="11" Margin="0,2,0,0"
+                                 Foreground="{DynamicResource TxtBrush}"/>
+                    </StackPanel>
+                  </Border>
+                  <Border x:Name="CfgChip3" Tag="c3" Style="{StaticResource CardTag}" Margin="0,0,5,0"
+                          Padding="8,6" Cursor="Hand" MouseLeftButtonUp="CfgChip_Click">
+                    <StackPanel>
+                      <TextBlock x:Name="CfgName3" Text="配置 3" FontSize="11" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource TxtBrush}"/>
+                      <TextBlock x:Name="CfgVal3" Text="—" FontSize="11" Margin="0,2,0,0"
+                                 Foreground="{DynamicResource TxtBrush}"/>
+                    </StackPanel>
+                  </Border>
+                </UniformGrid>
+              </StackPanel>
 
               <!-- ⚠️ 2026-11-29：这些滑块已经搬进 CpuTuningPanel（进入时替换整张卡）。
                    控件留着只为让旧的渲染/应用逻辑还能编译，整块**永久隐藏**；

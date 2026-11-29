@@ -31,6 +31,8 @@ internal static class PostHandlers
             "/api/power/cpu-limit" => CpuTuningSet(req),
             // 三套 CPU 配置（2026-11-29）：切套（active）/ 存套（key + 墙与电压）
             "/api/power/cpu-config" => CpuConfigSet(req, st),
+            // 改配置名（只影响显示；/api/model/preset 的 path 白名单不含 cpu，所以走专用口）
+            "/api/power/cpu-config/name" => CpuConfigNameSet(req, st),
             "/api/fan/mode" => FanMode(req, st),
             "/api/display/brightness" => DisplayBrightness(req),
 
@@ -225,6 +227,21 @@ internal static class PostHandlers
         res["saved"] = !profile.IsEmpty && st.SaveCpuConfig(key, profile);
         res["key"] = key;
         return Ok(res);
+    }
+
+    /// <summary>
+    /// 改 CPU 配置的名字（`{key, name}`，只影响显示）。
+    /// ⚠️ 不走 `/api/model/preset`：那条 path 有节白名单（不含 `cpu`）。
+    /// </summary>
+    private static ApiResponse CpuConfigNameSet(ApiRequest req, AppState st)
+    {
+        if (!TryBody(req, out var body, out var bad)) return bad!;
+        var key = Str(body["key"]);
+        var name = Str(body["name"]);
+        if (key is null || name is null) return BadRequest("需要 key 与 name");
+        if (!st.SetCpuConfigName(key, name))
+            return BadRequest("配置键不对，或名字要 1~16 个字");
+        return Ok(new JsonObject { ["key"] = key, ["name"] = name.Trim() });
     }
 
     /// <summary>

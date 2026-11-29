@@ -47,6 +47,9 @@
             <StackPanel>
               <TextBlock x:Name="Name1" Text="配置 1" FontSize="12" FontWeight="SemiBold"
                          Foreground="{DynamicResource TxtBrush}"/>
+              <TextBox x:Name="NameEdit1" Visibility="Collapsed" FontSize="12"
+                       Padding="2,0,2,0" BorderThickness="0,0,0,1"
+                       Background="Transparent" Foreground="{DynamicResource TxtBrush}"/>
               <TextBlock x:Name="Val1" Text="—" FontSize="12" Margin="0,3,0,0"
                          Typography.NumeralAlignment="Tabular"
                          Foreground="{DynamicResource TxtBrush}"/>
@@ -59,6 +62,9 @@
             <StackPanel>
               <TextBlock x:Name="Name2" Text="配置 2" FontSize="12" FontWeight="SemiBold"
                          Foreground="{DynamicResource TxtBrush}"/>
+              <TextBox x:Name="NameEdit2" Visibility="Collapsed" FontSize="12"
+                       Padding="2,0,2,0" BorderThickness="0,0,0,1"
+                       Background="Transparent" Foreground="{DynamicResource TxtBrush}"/>
               <TextBlock x:Name="Val2" Text="—" FontSize="12" Margin="0,3,0,0"
                          Typography.NumeralAlignment="Tabular"
                          Foreground="{DynamicResource TxtBrush}"/>
@@ -71,6 +77,9 @@
             <StackPanel>
               <TextBlock x:Name="Name3" Text="配置 3" FontSize="12" FontWeight="SemiBold"
                          Foreground="{DynamicResource TxtBrush}"/>
+              <TextBox x:Name="NameEdit3" Visibility="Collapsed" FontSize="12"
+                       Padding="2,0,2,0" BorderThickness="0,0,0,1"
+                       Background="Transparent" Foreground="{DynamicResource TxtBrush}"/>
               <TextBlock x:Name="Val3" Text="—" FontSize="12" Margin="0,3,0,0"
                          Typography.NumeralAlignment="Tabular"
                          Foreground="{DynamicResource TxtBrush}"/>
@@ -109,19 +118,9 @@
                   TickFrequency="5" IsSnapToTickEnabled="True" Margin="0,4,0,0"
                   ToolTip="短时爆发功耗墙（PL2）。低于 PL1 时 CPU 会按 PL1 跑，两个值里就有一个是摆设"/>
 
-          <!-- 六路欠压：六个平面共一条滑块 -->
-          <UniformGrid x:Name="VoltTabs" Columns="6" Margin="0,12,0,0"/>
-          <Grid Margin="0,6,0,0">
-            <TextBlock x:Name="VoltHint" Style="{StaticResource RowLabel}" Text="电压偏移"/>
-            <TextBlock x:Name="VoltValue" Text="…" HorizontalAlignment="Right"
-                       FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
-                       Typography.NumeralAlignment="Tabular"
-                       Foreground="{DynamicResource TxtBrush}"/>
-          </Grid>
-          <Slider x:Name="VoltSlider" Style="{StaticResource RangeSlider}"
-                  SmallChange="5" LargeChange="10" TickFrequency="5" IsSnapToTickEnabled="True"
-                  Margin="0,4,0,0"
-                  ToolTip="所选那一路的电压偏移（负值 = 欠压）。再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调"/>
+          <!-- 六路欠压：六行各自一条（CPU 视图现在有纵向空间，六条并排比
+               "胶囊切换 + 单滑块"直观 —— 一眼看到每一路压了多少，不用切着看）。 -->
+          <StackPanel x:Name="VoltRows" Margin="0,12,0,0"/>
 
           <DockPanel Margin="0,12,0,0" LastChildFill="True">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"

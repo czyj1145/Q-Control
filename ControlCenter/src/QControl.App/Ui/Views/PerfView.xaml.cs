@@ -222,6 +222,8 @@ public partial class PerfView : UserControl
         // ⚠️ 必须在 InitializeComponent 之后：CpuPanel 是 XAML 里造出来的，
         //    之前调用拿到的是 null（2026-11-29 踩过，PerfView 构造直接 NRE）。
         CpuPanel.Attach(api);
+        for (var i = 1; i <= 3; i++)
+            ((Border)FindName("CfgChip" + i)!).MouseLeftButtonUp += CfgChip_Click;
 
         BuildModes();
         BuildAutoRow();
@@ -1023,7 +1025,25 @@ public partial class PerfView : UserControl
         // 只摆一行入口（有通道才摆 —— 没有可调的东西就不给入口）。
         CpuTuningBlock.Visibility = Visibility.Collapsed;
         CpuEntry.Visibility = hasPl || hasVolt ? Visibility.Visible : Visibility.Collapsed;
-        CpuEntryText.Text = "CPU 调校 · 当前「" + AppState.CpuConfigLabel(_activeConfig) + "」";
+        // 外面这张卡能"看 + 切"三套配置（但不能调数值，调数值要进详细视图）。
+        if (p.Configs is { } cfgAll)
+        {
+            for (var i = 1; i <= 3; i++)
+            {
+                var key = "c" + i;
+                var chip = (Border)FindName("CfgChip" + i)!;
+                var name = (TextBlock)FindName("CfgName" + i)!;
+                var val = (TextBlock)FindName("CfgVal" + i)!;
+                if (cfgAll[key] is not JsonObject c) continue;
+
+                name.Text = c["name"] is JsonValue nv && nv.TryGetValue<string>(out var ns)
+                    ? ns : AppState.CpuConfigLabel(key);
+                var p1 = c["pl1_w"] is JsonValue pv && pv.TryGetValue<int>(out var pw) ? pw : (int?)null;
+                var p2 = c["pl2_w"] is JsonValue qv && qv.TryGetValue<int>(out var qw) ? qw : (int?)null;
+                val.Text = p1 is { } w1 ? w1 + (p2 is { } w2 ? " / " + w2 : "") + " W" : "—";
+                chip.Opacity = key == _activeConfig ? 1.0 : 0.55;
+            }
+        }
 
         // 通道不可用（没提权 / AMD / 驱动没装）：**不收起**，整块照常摆在页面上但全部置灰
         // （2026-11-28 用户要求：不支持的不隐藏，改成滑块和按钮变灰、不可点击不可拖动）。
@@ -1415,6 +1435,20 @@ public partial class PerfView : UserControl
     }
 
 
+
+    /// <summary>
+    /// 外面那张卡点配置小卡 = 直接切到这一套（不用进详细视图）。
+    /// </summary>
+    private async void CfgChip_Click(object sender, MouseButtonEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not string key || key == _activeConfig) return;
+
+        var r = await Task.Run(() => _api.Post("/api/power/cpu-config", new JsonObject { ["active"] = key }));
+        if (!r.Ok) Toast(r.Why("切换失败"), false);
+        _plForceSync = true;
+        RefreshCpuPower();
+        CpuPanel.Refresh();     // 详细视图下次进来也是新的
+    }
 
     /// <summary>
     /// 进入 CPU 调校：**整张左卡换成 CpuTuningPanel**（用户要求"进入后直接替换系统模式卡"），

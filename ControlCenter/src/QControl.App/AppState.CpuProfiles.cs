@@ -55,9 +55,30 @@ public sealed partial class AppState
         }
     }
 
+    /// <summary>
+    /// 改一套配置的显示名（1~16 字，前后空格去掉）。**只影响显示**，不参与任何判定。
+    /// </summary>
+    public bool SetCpuConfigName(string key, string name)
+    {
+        if (!CpuConfigKeys.Contains(key)) return false;
+        var n = name?.Trim() ?? "";
+        if (n.Length is 0 or > 16) return false;
+        return _model.Set(["cpu", "names", key], JsonValue.Create(n)).Ok;
+    }
+
     /// <summary>该套的配置（null = 还没存过 ⇒ 用初始值，见 <see cref="InitialCpuConfig"/>）。</summary>
     public CpuProfile? CpuConfigFor(string key)
         => CpuProfile.Parse(_model.Get("cpu", "profiles", key));
+
+    /// <summary>
+    /// 这套配置的**显示名**：用户改过的优先（`presets.cpu.names[key]`），否则"配置 1/2/3"。
+    /// 只影响显示与日志，不参与任何判定。
+    /// </summary>
+    public string CpuConfigName(string key)
+    {
+        var n = Str(_model.Get("cpu", "names", key));
+        return string.IsNullOrWhiteSpace(n) ? CpuConfigLabel(key) : n.Trim();
+    }
 
     /// <summary>
     /// 该套的**初始值**：c1 / c2 / c3 取机型档案里三档的实测 PL1（35 / 55 / 110，
@@ -252,6 +273,7 @@ public sealed partial class AppState
             var shown = saved ?? InitialCpuConfig(key);
             cfgs[key] = new JsonObject
             {
+                ["name"] = CpuConfigName(key),
                 ["pl1_w"] = shown?.Pl1W,
                 ["pl2_w"] = shown?.Pl2W,
                 ["saved"] = saved is not null,
