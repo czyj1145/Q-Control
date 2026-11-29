@@ -70,8 +70,8 @@ public sealed partial class AppState
     /// 花在开机那会儿，页面就能 0 毫秒出内容。
     ///
     /// ⚠️ 必须等快照就绪再采：<see cref="HardwareProfile.Collect"/> 要读 status 里的
-    ///    `power_plan` / `gpu_info` / `perf` 才能补出「电源计划 / PCIe 当前 / EC 当前状态」
-    ///    三行。拿 null 采下来的档案会被缓存到进程结束 —— 采集是一次性的，不会自愈，
+    ///    `power_plan` / `gpu`（PCIe **当前**，2026-11-29 起）/ `gpu_info`（PCIe 上限）/
+    ///    `perf` 才能补出「电源计划 / PCIe 当前 / EC 当前状态」三行。拿 null 采下来的档案会被缓存到进程结束 —— 采集是一次性的，不会自愈，
     ///    这三行就永远缺着。
     /// ⚠️ 幂等：已有结果 / 正在采 / 还没有快照，三种情况都直接返回。
     /// </summary>

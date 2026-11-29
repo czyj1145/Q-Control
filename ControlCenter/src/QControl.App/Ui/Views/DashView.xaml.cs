@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using QControl.App.Http.Contract;
+using QControl.Core.Display;
 
 namespace QControl.App.Ui.Views;
 
@@ -12,7 +13,7 @@ namespace QControl.App.Ui.Views;
 /// 几条"看起来多余"的分支，每一条都挡过一个真实故障，别因为"看起来更简洁"删掉：
 ///   · 独显不可用时**必须复位**：没写 else 的写法会让显卡卡停在重启前的读数、被当实时值展示；
 ///   · 缺数据源的行**整行隐藏**（不是 "--"），项目约定：拿不到就不留占位；
-///   · 显存那行把容量/占用/百分比/结温拼成一句（结温只有 HWiNFO 给，没有就不拼）。
+///   · 显存那行把容量/占用/百分比拼成一句（显存结温自 2026-11-28 起不显示：没有原生源）；
 ///
 /// ⚠️ 数值一律 Segoe UI + Tabular（样式里设的）：等宽数字，每秒刷新时行宽不跳。
 /// ⚠️ 本类**只读**快照，不写任何东西 —— 写操作走各自的卡（散热/性能/设置页）。
@@ -28,6 +29,8 @@ public partial class DashView : UserControl
     private readonly KvRow _gpuPower;
     private readonly KvRow _gpuClock;
     private readonly KvRow _gpuVram;
+    /// <summary>PCIe 链路（当前协商值）—— 数据行的最后一行，2026-11-29 加。</summary>
+    private readonly KvRow _gpuPcie;
 
     private readonly LocalApi _api;
     private bool _exporting;
@@ -54,6 +57,9 @@ public partial class DashView : UserControl
         _gpuPower = UiKit.MakeKv(GpuKv, "功耗");
         _gpuClock = UiKit.MakeKv(GpuKv, "频率");
         _gpuVram = UiKit.MakeKv(GpuKv, "显存");
+        // PCIe 固定压在最底（用户在 2026-11-29 指定的顺序）：它是"链路状态"，
+        // 与上面四行"我这块卡多热多忙"不是一类，放最下面当脚注看。
+        _gpuPcie = UiKit.MakeKv(GpuKv, "PCIe");
 
         Chart.SetLight(UiTheme.Palette == UiPalette.Light);
 
@@ -143,6 +149,9 @@ public partial class DashView : UserControl
                 ? gc.ToString("F0", CultureInfo.InvariantCulture) + " MHz"
                 : null);
             _gpuVram.Set(VramText(status));
+            // 当前链路（不是上限）：读不到就整行隐藏 —— 与其它行同一规矩。
+            // 格式在 Core 里拼（PcieLink），带宽是理论单向值，注释写在那儿。
+            _gpuPcie.Set(PcieLink.Describe(gpu.PcieGen, gpu.PcieWidth));
         }
         else
         {
@@ -156,6 +165,7 @@ public partial class DashView : UserControl
             _gpuPower.Set(null);
             _gpuClock.Set(null);
             _gpuVram.Set(null);
+            _gpuPcie.Set(null);
         }
     }
 
@@ -192,6 +202,7 @@ public partial class DashView : UserControl
         _gpuPower.SetAlways("--");
         _gpuClock.SetAlways("--");
         _gpuVram.SetAlways("--");
+        _gpuPcie.SetAlways("--");
     }
 
     /// <summary>整数（对应 JS 的 fmt(n) = toFixed(0)）。null ⇒ "--"。</summary>

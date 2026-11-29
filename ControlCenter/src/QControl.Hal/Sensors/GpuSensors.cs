@@ -33,10 +33,11 @@ namespace QControl.Hal.Sensors;
 public sealed class GpuSensors : IDisposable
 {
     private const string Query =
-        "name,temperature.gpu,utilization.gpu,power.draw,clocks.current.graphics,memory.used,memory.total";
+        "name,temperature.gpu,utilization.gpu,power.draw,clocks.current.graphics,memory.used,memory.total,"
+        + "pcie.link.gen.current,pcie.link.width.current";
 
-    /// <summary>一行 csv 的段数：`name` + 6 项读数。结构校验的唯一真源。</summary>
-    private const int CsvFields = 7;
+    /// <summary>一行 csv 的段数：`name` + 8 项读数。结构校验的唯一真源。</summary>
+    private const int CsvFields = 9;
 
     /// <summary>明确"这台机器没有可用的 NVIDIA 显卡"（切集显输出 / 驱动不在）后，多久再问一次。</summary>
     private const double NoGpuRetrySeconds = 30.0;
@@ -180,13 +181,17 @@ public sealed class GpuSensors : IDisposable
 
         var v = line.Split(',').Select(x => x.Trim()).ToArray();
 
-        // 第二关：结构。这一行必须是 name + 6 项读数。
-        // 段数不够 ⇒ 它不是数据（警告文本、老驱动的其它输出），当"没显卡"，
+        // 第二关：结构。这一行必须是 name + 至少 6 项老读数（pcie 两项是后加的，
+        // 老驱动可能只回 7 段 —— 少两段不该把"有显卡"误判成"没显卡"）。
+        // 段数再少 ⇒ 它不是数据（警告文本、老驱动的其它输出），当"没显卡"，
         // **绝不**把半截英文塞进 name。
-        if (v.Length < CsvFields) return NoGpu(line);
+        if (v.Length < CsvFields - 2) return NoGpu(line);
 
-        // 显卡名理论上不含逗号，但真带了也不能把后面的读数挤错位 ⇒ 读数固定取**最后 6 段**。
-        var numStart = v.Length - (CsvFields - 1);
+        // pcie 两项是否在：9 段 = 全有；7 段 = 老驱动不认那两个字段
+        var hasPcie = v.Length >= CsvFields;
+
+        // 显卡名理论上不含逗号，但真带了也不能把后面的读数挤错位 ⇒ 读数固定取**最后几段**。
+        var numStart = v.Length - (hasPcie ? CsvFields - 1 : 6);
         var name = string.Join(",", v[..numStart]).Trim();
 
         // ⚠️ 解析失败一律给 **null**，不给 0.0：
@@ -209,6 +214,10 @@ public sealed class GpuSensors : IDisposable
             ["clock"] = F(3),
             ["mem_used"] = F(4),
             ["mem_total"] = F(5),
+            // 当前链路 —— 与 NVML 那条路**同键同义**（都是"这一秒协商出来的"，
+            // 不是设备上限），上层不需要知道走的是哪条。老 smi 少这两段 ⇒ 给 null。
+            ["pcie_gen"] = hasPcie ? F(6) : null,
+            ["pcie_width"] = hasPcie ? F(7) : null,
         };
     }
 

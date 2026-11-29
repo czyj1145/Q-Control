@@ -373,9 +373,14 @@ public static class HardwareProfile
             r.Add(Row(label + " 设备 ID", pnp, mono: true, adv: true));
         }
 
-        if (status?["gpu_info"] is JsonObject gi
-            && Truthy(gi["pcie_gen"]) && Truthy(gi["pcie_width"]))
-            r.Add(Row("PCIe 当前", $"Gen{gi["pcie_gen"]} ×{gi["pcie_width"]}", adv: true));
+        // 「PCIe 当前」读的是**实时**那一段（status.gpu）。2026-11-29 修：
+        // 这里以前读 gpu_info 的同名键，而那对键是**设备上限**（StaticInfo）⇒
+        // 「当前」永远等于「上限」。本机 Gen5 ×16 两者恰好相同，所以一直没露馅。
+        // 上限那一行在上面（"PCIe 上限"），两者现在各说各的。
+        if (status?["gpu"] is JsonObject gs
+            && ToDouble(gs["pcie_gen"]) is double cg and > 0
+            && ToDouble(gs["pcie_width"]) is double cw and > 0)
+            r.Add(Row("PCIe 当前", $"Gen{cg:F0} ×{cw:F0}", adv: true));
 
         return Group("gpu", "显卡", r);
     }

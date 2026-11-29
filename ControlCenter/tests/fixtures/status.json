@@ -16,7 +16,9 @@
     "power": 25.84,
     "clock": 1005.0,
     "mem_used": 2582.0,
-    "mem_total": 12227.0
+    "mem_total": 12227.0,
+    "pcie_gen": 5.0,
+    "pcie_width": 16.0
   },
   "memory": {
     "total": 16883888128,

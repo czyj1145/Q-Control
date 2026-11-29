@@ -159,6 +159,12 @@ public sealed class StatusGpuDto
     [JsonPropertyName("mem_total")] public double? MemTotal { get; init; }
     [JsonPropertyName("mem_used")] public double? MemUsed { get; init; }
     [JsonPropertyName("name")] public string? Name { get; init; }
+    /// <summary>
+    /// PCIe 链路**当前**代数 / 宽度（实时）—— 省电时会掉到 Gen1，跑起来爬回 Gen5。
+    /// ⚠️ 与 `/api/gpu/info` 里同名的两个键**不是一回事**：那边是设备**上限**（静态）。
+    /// </summary>
+    [JsonPropertyName("pcie_gen")] public double? PcieGen { get; init; }
+    [JsonPropertyName("pcie_width")] public double? PcieWidth { get; init; }
     [JsonPropertyName("power")] public double? Power { get; init; }
     [JsonPropertyName("temp")] public double? Temp { get; init; }
     [JsonPropertyName("usage")] public double? Usage { get; init; }

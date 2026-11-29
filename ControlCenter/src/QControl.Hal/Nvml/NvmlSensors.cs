@@ -72,6 +72,22 @@ internal static class NvmlSensors
             memTotal = mm.Total;
         }
 
+        // PCIe 链路**当前**协商值（2026-11-29 加）：与 StaticInfo 的 `pcie_gen`/`pcie_width`
+        // **不是同一个量** —— 那两个是设备上限（静态），这两个是这一秒真协商出来的
+        // （省电时掉 Gen1 ×16，一跑起来爬回 Gen5 ×16）。必须每拍读，缓存没有意义。
+        // ⚠️ 这两个**不参与**下面「四项全失败」的判定：链路读数在省电/休眠时会单独失败，
+        //    不能因为 PCIe 读不到就把整块显卡判成不可用。
+        var pcieGen = Try(() =>
+        {
+            Check(nvmlDeviceGetCurrPcieLinkGeneration(dev, out var v), "读 PCIe 当前代数");
+            return (double)v;
+        });
+        var pcieWidth = Try(() =>
+        {
+            Check(nvmlDeviceGetCurrPcieLinkWidth(dev, out var v), "读 PCIe 当前宽度");
+            return (double)v;
+        });
+
         // 四项核心读数**全失败** ⇒ 当作这套路径不可用（典型：Optimus 把 dGPU 关掉了）。
         // 这时必须回落 smi 去拿"没有显卡"的同一个结论，而不是回一帧 available:true 的空壳。
         if (temp is null && usage is null && power is null && clock is null) return null;
@@ -87,6 +103,9 @@ internal static class NvmlSensors
             ["clock"] = clock,
             ["mem_used"] = memUsed,
             ["mem_total"] = memTotal,
+            // 当前链路（实时），键名与 gpu_info 的同名键刻意不同段：那边是上限
+            ["pcie_gen"] = pcieGen,
+            ["pcie_width"] = pcieWidth,
         };
     }
 
@@ -268,4 +287,13 @@ internal static class NvmlSensors
 
     [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
     private static extern int nvmlDeviceGetMaxPcieLinkWidth(IntPtr device, out uint maxLinkWidth);
+
+    // ⚠️ 这两个是**当前**链路（随省电/负载变化），上面两个 Max* 是设备上限。
+    //    名字只差 Max，2026-11-29 加这一行前，设备页的「PCIe 当前」误用了 Max 那对，
+    //    于是"当前"永远等于"上限"（本机实测都是 Gen5 ×16，所以一直没露馅）。
+    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetCurrPcieLinkGeneration(IntPtr device, out uint currLinkGen);
+
+    [DllImport("nvml.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int nvmlDeviceGetCurrPcieLinkWidth(IntPtr device, out uint currLinkWidth);
 }
