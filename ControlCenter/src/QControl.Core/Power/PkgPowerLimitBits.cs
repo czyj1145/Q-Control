@@ -1,0 +1,88 @@
+namespace QControl.Core.Power;
+
+/// <summary>`MSR_PKG_POWER_LIMIT`(0x610) 解出来的可读形态。</summary>
+/// <param name="Pl1Enabled">bit15：1 = PL1 这条墙生效。0 的时候瓦数照样有值，但 CPU 不按它限功率。</param>
+/// <param name="Pl2Enabled">bit47：同上，PL2。</param>
+public readonly record struct PkgPowerLimitState(
+    int Pl1Watts, int Pl2Watts,
+    bool Pl1Enabled, bool Pl2Enabled,
+    bool Locked, ulong Raw);
+
+/// <summary>
+/// MSR 0x610 的**纯位域逻辑** —— I/O 在 Hal（`PkgPowerLimitMsr`），这里只做位运算，好写单测。
+///
+/// 字段布局（Intel SDM，本机 0x610 = 0x0042828000DF8280 实测对得上）：
+/// <code>
+///   PL1 瓦数 bits 14:0   使能 15   钳制(clamp) 16   时间窗 23:17
+///   PL2 瓦数 bits 46:32  使能 47   钳制(clamp) 48   时间窗 55:49
+///   锁位 63（1 = 固件锁死，软件写不进去）
+/// </code>
+///
+/// ⚠️ **使能位必须解出来**（2026-11-29）：它=0 时这条墙不生效，而瓦数字段里照样留着上一次的值。
+///    只报瓦数就会出现"界面写着 110 W、CPU 实际不按它限"这种看着有数、其实没用的状态。
+///    我们对它的口径是：**只显示、不替用户改** —— 写值时不强制置 1（见 <see cref="WithWatts"/>），
+///    界面标出"未启用"，要不要启用是用户/固件的事。
+/// ⚠️ **单位不是硬编码 1/8 W**：真实分母由 `MSR_PKG_POWER_INFO(0x606)` 的低 4 位给（2^n 分之一瓦），
+///    由调用方读出来传进来。本机 n=3 ⇒ 8。
+/// </summary>
+public static class PkgPowerLimitBits
+{
+    /// <summary>寄存器地址（读写在 Hal）。</summary>
+    public const uint MsrAddress = 0x610;
+
+    private const ulong Mask15 = 0x7FFF;
+    private const int Pl1EnableBit = 15;
+    private const int Pl2Shift = 32;
+    private const int Pl2EnableBit = 47;
+    private const int LockBit = 63;
+
+    /// <summary>解一条原始值。<paramref name="unitDivisor"/> ≤ 0 时按 8（本机实测值）兜底。</summary>
+    public static PkgPowerLimitState Decode(ulong raw, int unitDivisor)
+    {
+        var div = unitDivisor > 0 ? unitDivisor : 8;
+        return new PkgPowerLimitState(
+            (int)((raw & Mask15) / (uint)div),
+            (int)(((raw >> Pl2Shift) & Mask15) / (uint)div),
+            ((raw >> Pl1EnableBit) & 1) == 1,
+            ((raw >> Pl2EnableBit) & 1) == 1,
+            ((raw >> LockBit) & 1) == 1,
+            raw);
+    }
+
+    /// <summary>
+    /// 只改两条瓦数，**其余位一个不动**：使能位、钳制位、时间窗、锁位都保留原样。
+    ///
+    /// ⚠️ 为什么这次不再强制置使能位（2026-11-29 改）：以前每次写都置 bit15/bit47=1，
+    ///    等于"顺手把固件关掉的墙打开"。想启用请显式用 <paramref name="enableWall"/>。
+    /// ⚠️ 时间窗尤其不能动：自己拼整条 MSR 会把固件设的窗口抹成 0，那等于改了"短时爆发"的语义。
+    /// </summary>
+    public static ulong WithWatts(ulong raw, int pl1Watts, int pl2Watts, int unitDivisor,
+                                  bool? enableWall = null)
+    {
+        var div = unitDivisor > 0 ? unitDivisor : 8;
+        var w1 = (ulong)Math.Max(0, pl1Watts) * (ulong)div;
+        var w2 = (ulong)Math.Max(0, pl2Watts) * (ulong)div;
+
+        var next = raw & ~Mask15;
+        next |= w1 & Mask15;
+
+        next &= ~(Mask15 << Pl2Shift);
+        next |= (w2 & Mask15) << Pl2Shift;
+
+        if (enableWall is { } on)
+        {
+            if (on)
+            {
+                next |= 1UL << Pl1EnableBit;
+                next |= 1UL << Pl2EnableBit;
+            }
+            else
+            {
+                next &= ~(1UL << Pl1EnableBit);
+                next &= ~(1UL << Pl2EnableBit);
+            }
+        }
+
+        return next;
+    }
+}

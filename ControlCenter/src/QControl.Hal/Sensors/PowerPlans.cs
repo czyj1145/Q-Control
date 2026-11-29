@@ -273,12 +273,16 @@ public static partial class PowerPlans
     public static JsonObject CpuLimitState()
     {
         int? pl1 = null, pl2 = null;
+        bool? pl1Enabled = null, pl2Enabled = null;
         var locked = false;
         var available = false;
 
         if (QControl.Hal.Msr.PkgPowerLimitMsr.Read() is { } t)
         {
             pl1 = t.Pl1Watts; pl2 = t.Pl2Watts; locked = t.Locked;
+            // 使能位（bit15 / bit47）：0 = 这条墙不生效，但瓦数里照样留着上一次的值。
+            // 必须报给界面，否则就成了"写着 110 W、CPU 根本不按它限"的假状态（2026-11-29）。
+            pl1Enabled = t.Pl1Enabled; pl2Enabled = t.Pl2Enabled;
             available = true;
         }
 
@@ -297,6 +301,9 @@ public static partial class PowerPlans
             ["pl_available"] = available,
             ["pl1_w"] = pl1,
             ["pl2_w"] = pl2,
+            // null = 这一拍没读到（不是"未启用"）。界面只对明确的 false 做提示。
+            ["pl1_enabled"] = pl1Enabled,
+            ["pl2_enabled"] = pl2Enabled,
             ["locked"] = locked,
             ["source"] = available ? "pawnio" : "none",
             // ThrottleStop 在跑 ⇒ 它会持续把 MSR 改回自己的设定值。读照旧（读到的就是真值），
@@ -334,7 +341,8 @@ public static partial class PowerPlans
     public static JsonObject SetCpuLimit(
         int? pl1Watts, int? pl2Watts,
         int? coreMv = null, int? cacheMv = null, int? gtMv = null,
-        int? gtUnsliceMv = null, int? saMv = null, int? eCacheMv = null)
+        int? gtUnsliceMv = null, int? saMv = null, int? eCacheMv = null,
+        bool? enableWalls = null)
     {
         // ---- 0. ThrottleStop 在跑就拒绝 ----
         // 它与 PawnIO 的驱动互不干扰，但写的是同一批 MSR（0x610 / 0x150）：TS 按自己的 profile
@@ -422,7 +430,7 @@ public static partial class PowerPlans
             var pl1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(pl1Watts ?? now.Pl1Watts, now.Pl1Watts);
             var pl2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(pl2Watts ?? now.Pl2Watts, now.Pl2Watts);
 
-            var (ok, after, error) = QControl.Hal.Msr.PkgPowerLimitMsr.Write(pl1, pl2);
+            var (ok, after, error) = QControl.Hal.Msr.PkgPowerLimitMsr.Write(pl1, pl2, enableWalls);
             if (ok) QControl.Hal.Msr.CpuPowerBoot.Save(pl1, pl2);
 
             result = new JsonObject
@@ -431,6 +439,10 @@ public static partial class PowerPlans
                 ["pl_available"] = true,
                 ["pl1_w"] = after is { } p ? p.Pl1Watts : pl1,
                 ["pl2_w"] = after is { } q ? q.Pl2Watts : pl2,
+                // 使能位原样带回去：值为 true 才是"这条墙真的在生效"。
+                // 界面拿它判断"写进去了但没生效"（固件把这条墙关着）—— 那种情况不能报成成功。
+                ["pl1_enabled"] = after?.Pl1Enabled,
+                ["pl2_enabled"] = after?.Pl2Enabled,
                 ["locked"] = after is { } c && c.Locked,
                 ["source"] = "pawnio",
             };

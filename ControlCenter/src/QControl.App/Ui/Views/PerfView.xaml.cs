@@ -1078,7 +1078,26 @@ public partial class PerfView : UserControl
         PlBlock.Visibility = hasPl ? Visibility.Visible : Visibility.Collapsed;
         VoltBlock.Visibility = hasVolt ? Visibility.Visible : Visibility.Collapsed;
 
-        PlHint.Visibility = Visibility.Collapsed;
+        // 使能位（2026-11-29）：固件把某条墙关着（bit15 / bit47 = 0）时，瓦数字段里仍留着旧值 ——
+        // 不标注的话界面就成了"写着 110 W、CPU 根本不按它限"。只对**明确的 false** 提示，
+        // null（这一拍没读到 / 旧后端）什么都不说。滑块照常能拖：那是"用户想设成多少"，
+        // 我们不去替固件决定要不要启用（写值时不强置使能位，见 PkgPowerLimitBits）。
+        var pl1Off = hasPl && p.Pl1Enabled == false;
+        var pl2Off = hasPl && p.Pl2Enabled == false;
+        Pl1Value.ToolTip = pl1Off ? "固件没有启用这条墙（使能位 bit15=0）：数值可以调，但不会生效" : null;
+        Pl2Value.ToolTip = pl2Off ? "固件没有启用这条墙（使能位 bit47=0）：数值可以调，但不会生效" : null;
+
+        if (pl1Off || pl2Off)
+        {
+            var which = pl1Off && pl2Off ? "PL1 和 PL2 两条墙" : pl1Off ? "PL1" : "PL2";
+            PlHint.Text = which + " 固件没有启用（使能位 = 0）：数值可以调，但 CPU 不会按它限功率。";
+            PlHint.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            PlHint.Visibility = Visibility.Collapsed;
+        }
+
         PlSliders.Visibility = Visibility.Visible;
 
         if (hasVolt)
@@ -1441,7 +1460,8 @@ public partial class PerfView : UserControl
             I("e_cache_offset_mv") ?? LastVolt("e_cache"),
             null,        // 写入回包不带 tune_reason：不可用的说明只由读状态那条路给
             B("ts_running") == true,
-            _cpuVendor));   // 厂商是静态事实：回包没有就沿用上次读到的
+            _cpuVendor,  // 厂商是静态事实：回包没有就沿用上次读到的
+            B("pl1_enabled"), B("pl2_enabled")));
     }
 
     /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>

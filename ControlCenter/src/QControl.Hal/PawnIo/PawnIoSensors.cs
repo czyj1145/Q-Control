@@ -36,6 +36,7 @@ public sealed class PawnIoSensors : IDisposable
 
     private int _tjMax;                 // 0 = 还没读到
     private double _energyUnit = double.NaN;   // 焦耳/计数
+    private int _powerDivisor = 8;             // 1 W = 多少计数（0x606 bits 3:0，默认按本机实测的 1/8 W）
     private ulong _lastEnergy;
     private long _lastEnergyAt;
     private bool _hasEnergy;
@@ -65,6 +66,11 @@ public sealed class PawnIoSensors : IDisposable
         {
             var esu = (int)((u >> 8) & 0x1F);
             if (esu is >= 0 and <= 20) s._energyUnit = 1.0 / (1 << esu);
+
+            // 同一条 0x606 的 bits 3:0 是**功耗单位**（2^n 分之一瓦），0x610 里的瓦数字段靠它换算。
+            // 顺手记下来：这是"这颗 CPU 的固定属性"，不必每次读墙再发一条 rdmsr。
+            var psu = (int)(u & 0xF);
+            if (psu is >= 0 and <= 20) s._powerDivisor = 1 << psu;
         }
 
         return s;
@@ -145,9 +151,13 @@ public sealed class PawnIoSensors : IDisposable
     {
         if (_closed || _msr is null) return null;
         if (!_msr.TryReadMsr(MsrPkgPowerLimit, out var v)) return null;
-        var pl1 = (int)((v & 0x7FFF) / 8);
-        var pl2 = (int)(((v >> 32) & 0x7FFF) / 8);
-        return pl1 is > 0 and < 400 && pl2 is > 0 and < 400 ? (pl1, pl2) : null;
+
+        // ⚠️ 单位分母用 0x606 bits 3:0（构造时已记进 _powerDivisor），**别硬编码 /8**
+        //    （2026-11-29 修：这里原来写死 8，换到单位不同的机型，诊断口报的瓦数就是错的）。
+        var pl = QControl.Core.Power.PkgPowerLimitBits.Decode(v, _powerDivisor);
+        return pl.Pl1Watts is > 0 and < 400 && pl.Pl2Watts is > 0 and < 400
+            ? (pl.Pl1Watts, pl.Pl2Watts)
+            : null;
     }
 
     /// <summary>

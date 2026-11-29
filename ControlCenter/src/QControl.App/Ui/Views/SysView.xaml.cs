@@ -644,7 +644,7 @@ public partial class SysView : UserControl
             // 配置确实回出厂了，但硬件没动，必须说清是哪一头，别让用户以为全好了。
             var cpu = result.Raw?["cpu_tuning"]?.AsObject();
             var cpuOk = cpu?["ok"]?.GetValue<bool>() == true;
-            // 「档案里没记原厂墙」时后端只写了电压（换机型常见）：那是**如实**的结果，
+            // 「档案里没记原厂墙」时后端只把电压归零（换机型常见）：那是**如实**的结果，
             // 不能报成"已按原厂值写回" —— 用户会以为功耗墙也回去了。
             var cpuNote = cpu is null
                 ? ""

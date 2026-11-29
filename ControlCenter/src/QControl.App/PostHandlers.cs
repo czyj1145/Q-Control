@@ -159,8 +159,15 @@ internal static class PostHandlers
         JsonObject res;
         if (pl1 is not null || pl2 is not null || anyVolt)
         {
+            // `enableWalls: true` —— 这是**用户显式点「应用」/「恢复默认」**的那条路：
+            // 他要的就是这两条墙生效。固件把使能位关着的时候（bit15/47=0），不置 1 就只是
+            // 把数字写进寄存器、CPU 根本不按它限功率，界面却报"已应用"（2026-11-29）。
+            // 自动重放（切档 / TS 收回 / 恢复出厂）不走这里，那些动作保持固件的启用状态。
             res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
-                pl1, pl2, coreMv, cacheMv, gtMv, gtUnsliceMv, saMv, eCacheMv);
+                pl1, pl2, coreMv, cacheMv, gtMv, gtUnsliceMv, saMv, eCacheMv,
+                // ⚠️ 只改电压的请求（没有 pl1_w/pl2_w）必须传 **null**（不动使能位），
+                //    传 false 会把两条墙一起关掉 —— 那是"调个欠压顺手把功耗墙废了"。
+                enableWalls: pl1 is not null || pl2 is not null ? true : null);
             // 同一批里还带降级项就一起落（两边互不干扰）
             if (res["ok"]?.GetValue<bool>() != true) return Ok(res);
         }
