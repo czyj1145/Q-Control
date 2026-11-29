@@ -91,8 +91,14 @@ internal partial class CpuTuningPanel : UserControl
                 ToolTip = "改这套的名字",
             };
             pencil.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
-            pencil.MouseLeftButtonUp += (_, e) => { e.Handled = true; BeginRename(key); };
-            pencil.MouseLeftButtonDown += (_, e) => e.Handled = true;
+            // 再点一次 ✎ = 退出改名（用 Down 处理，免得 TextBox 先 LostFocus 提交又重新进入编辑）
+            pencil.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                if (_nameEdits[key].Visibility == Visibility.Visible) CancelRename(key);
+                else BeginRename(key);
+            };
+            pencil.MouseLeftButtonUp += (_, e) => e.Handled = true;
             DockPanel.SetDock(pencil, Dock.Right);
             row.Children.Add(pencil);
 
@@ -277,6 +283,7 @@ internal partial class CpuTuningPanel : UserControl
     {
         if (_busy || !_nameLabels.TryGetValue(key, out var label)) return;
         var edit = _nameEdits[key];
+        if (edit.Visibility == Visibility.Visible) { CancelRename(key); return; }
         edit.Text = label.Text;
         label.Visibility = Visibility.Collapsed;
         edit.Visibility = Visibility.Visible;

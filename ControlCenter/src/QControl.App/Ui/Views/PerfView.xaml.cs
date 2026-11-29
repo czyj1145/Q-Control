@@ -180,6 +180,9 @@ public partial class PerfView : UserControl
     private bool _plSyncing;
     private bool _plBusy;
 
+    /// <summary>外面三行配置正在切套：POST 走 Task.Run，不挡住 UI ⇒ 自己加锁防连点。</summary>
+    private bool _cfgSwitching;
+
     /// <summary>
     /// 下一次渲染 PL 时**强制回填**（不看"有没有未应用的改动"）。
     /// 应用 / 复位 / 切档之后置位：那些时刻滑块上的值已经写进硬件或已经属于别的档，
@@ -1321,7 +1324,8 @@ public partial class PerfView : UserControl
             if (W("pl1_w") is not { } p1) continue;
             var p2 = W("pl2_w");
             var saved = m["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var b) && b;
-            parts.Add($"{AppState.CpuConfigLabel(key)} {p1}"
+            var name = Str(m, "name") ?? AppState.CpuConfigLabel(key);
+            parts.Add($"{name} {p1}"
                       + (p2 is { } q ? $" / {q}" : "") + " W" + (saved ? "" : "（初始值）"));
         }
 
@@ -1429,7 +1433,7 @@ public partial class PerfView : UserControl
 
             var saved = result.Raw?["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
             Toast(saved
-                    ? $"已应用并记入「{AppState.CpuConfigLabel(key)}」"
+                    ? $"已应用并记入「{CfgName(key)}」"
                     : "已生效，但没能存进配置（下次切到这套会回到旧值）",
                 saved);
             Console.WriteLine($"[cpu-apply] key={key} saved={saved} "
@@ -1464,8 +1468,14 @@ public partial class PerfView : UserControl
                 ToolTip = "改这套的名字",
             };
             pencil.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
-            pencil.MouseLeftButtonDown += (_, e) => e.Handled = true;
-            pencil.MouseLeftButtonUp += (_, e) => { e.Handled = true; BeginCfgRename(key); };
+            // 再点一次 ✎ = 退出改名（Down 里处理，避开 LostFocus 先提交再重进）
+            pencil.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                if (_cfgEdits[key].Visibility == Visibility.Visible) CancelCfgRename(key);
+                else BeginCfgRename(key);
+            };
+            pencil.MouseLeftButtonUp += (_, e) => e.Handled = true;
             DockPanel.SetDock(pencil, Dock.Right);
             row.Children.Add(pencil);
 
@@ -1524,9 +1534,16 @@ public partial class PerfView : UserControl
     private static string? Str(JsonObject o, string key)
         => o[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
+    /// <summary>配置当前显示名（用户改过的优先）。改名只影响显示，但所有提示都得跟着改。</summary>
+    private string CfgName(string key)
+        => _cfgNames.TryGetValue(key, out var t) && !string.IsNullOrWhiteSpace(t.Text)
+            ? t.Text
+            : AppState.CpuConfigLabel(key);
+
     private void BeginCfgRename(string key)
     {
         var edit = _cfgEdits[key];
+        if (edit.Visibility == Visibility.Visible) { CancelCfgRename(key); return; }
         edit.Text = _cfgNames[key].Text;
         _cfgNames[key].Visibility = Visibility.Collapsed;
         edit.Visibility = Visibility.Visible;
@@ -1557,20 +1574,36 @@ public partial class PerfView : UserControl
         if (name == label.Text) return;
 
         var r = _api.Post("/api/power/cpu-config/name", new JsonObject { ["key"] = key, ["name"] = name });
-        if (r.Ok) label.Text = name;
+        if (r.Ok)
+        {
+            label.Text = name;
+            if (_configs?[key] is JsonObject c) c["name"] = name;   // 悬停那一览也立刻跟上
+        }
         Toast(r.Ok ? $"已改名为「{name}」" : r.Why("改名失败"), r.Ok);
     }
 
     /// <summary>点外面那行 = 切到这一套（不用进详细视图）。</summary>
     private async Task SwitchCfg(string key)
     {
-        if (key == _activeConfig) return;
-
-        var r = await Task.Run(() => _api.Post("/api/power/cpu-config", new JsonObject { ["active"] = key }));
-        if (!r.Ok) Toast(r.Why("切换失败"), false);
-        _plForceSync = true;
-        RefreshCpuPower();
-        CpuPanel.Refresh();     // 详细视图下次进来也是新的
+        if (_cfgSwitching || key == _activeConfig) return;
+        _cfgSwitching = true;
+        try
+        {
+            var r = await Task.Run(() => _api.Post("/api/power/cpu-config", new JsonObject { ["active"] = key }));
+            if (!r.Ok)
+            {
+                // 没切成：后端那一套没动，别强制回填 —— 用户拖了没应用的滑块要留着。
+                Toast(r.Why("切换失败"), false);
+                return;
+            }
+            _plForceSync = true;
+            RefreshCpuPower();
+            CpuPanel.Refresh();     // 详细视图下次进来也是新的
+        }
+        finally
+        {
+            _cfgSwitching = false;
+        }
     }
 
     /// <summary>
@@ -1642,7 +1675,7 @@ public partial class PerfView : UserControl
 
             var saved = result.Raw?["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
             Toast(d1 is { } q1 && d2 is { } q2
-                    ? $"「{AppState.CpuConfigLabel(key)}」已回到初始值：欠压 0 mV，功耗墙 {q1} / {q2} W"
+                    ? $"「{CfgName(key)}」已回到初始值：欠压 0 mV，功耗墙 {q1} / {q2} W"
                       + (saved ? "（已记进这套配置）" : "；配置没存上")
                     : "已把欠压归零（这套没有初始功耗墙，功耗没动）",
                 saved);

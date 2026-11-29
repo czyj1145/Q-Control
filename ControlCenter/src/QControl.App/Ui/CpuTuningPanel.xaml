@@ -36,7 +36,9 @@
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                   Padding="0" Focusable="False">
-      <StackPanel Margin="0,10,0,0">
+      <!-- 内容不足整卡高度时垂直居中：切换视图时卡片高度不变、上下留白均分，
+           不会出现"上面顶着、下面空一大块"（2026-11-29 用户说高度不一致） -->
+      <StackPanel Margin="0,10,0,0" VerticalAlignment="Center">
         <!-- 2026-11-29 用户要求：配置行上方两处提示都不要（省高度） -->
 
         <!-- ── 三套配置 ── -->
