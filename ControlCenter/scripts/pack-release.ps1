@@ -195,7 +195,9 @@ Step '放 PawnIO 驱动与用户态库（绿色版自解自装）'
 # 带上这些还有一个好处：**离线可装**，不必让用户去官网找。
 $pawnDir = Join-Path $stage 'PawnIO'
 New-Item -ItemType Directory -Force -Path $pawnDir | Out-Null
-$pawnSrc = Join-Path $repoRoot 'src\QControl.Setup\Deps\pawnio'
+# ⚠️ 根目录变量叫 $root（第 46 行算出来的）；这里原来写成 $repoRoot（未定义）⇒
+#    打包到这一步直接抛「检索不到变量」、整包失败（2026-11-29 首次跑通 PawnIO 分支时才发现）。
+$pawnSrc = Join-Path $root 'src\QControl.Setup\Deps\pawnio'
 if (Test-Path $pawnSrc) {
     Copy-Item (Join-Path $pawnSrc '*') $pawnDir -Force
     $pawnBytes = (Get-ChildItem $pawnDir -File | Measure-Object Length -Sum).Sum
