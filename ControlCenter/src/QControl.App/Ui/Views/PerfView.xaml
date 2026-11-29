@@ -57,10 +57,10 @@
       <Border Grid.Column="0" Style="{StaticResource CardBox}">
         <Grid>
           <!-- ⚠️ MinHeight = **恒定卡片高度**（两个视图同一个值 ⇒ 进出 CPU 调校视图卡片不跳）。
-               2026-11-29 从 700 收到 620：实测"系统模式"内容 615、"CPU 调校"内容 583，
-               700 白留了 100px 在卡里 —— 用户说的"空白太多"就是它。
-               取 620 的理由：比两个视图的内容都高一点点（进出不跳），又不给多余高度。 -->
-          <DockPanel x:Name="SysModeView" MinHeight="620">
+               2026-11-29 第二次标定：给「偏移电压」加了标题与说明之后，CPU 调校视图的内容
+               长到 689（系统模式 615）；两个视图都钉 690，进出仍不跳，页面总高 748 也不出滚动条。
+               系统模式那个视图内部有星号间隔行，多出来的高度会被均匀摊到三段留白上。 -->
+          <DockPanel x:Name="SysModeView" MinHeight="690">
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Mode}"/>
@@ -155,18 +155,26 @@
                    ⚠️ 电源计划的 Turbo 开关与能效偏好已于 2026-11-29 删除（没有 ring0 通道时的
                       降级手段，现在有真通道了）；也不再看 ThrottleStop 在不在跑。 -->
               <StackPanel x:Name="CpuEntry" Margin="0,0,0,14" Visibility="Collapsed">
+                <!-- ⚠️ 「详细 ›」**紧挨着标题**（2026-11-29 用户：「详细文字放 CPU 配置右边挨着，
+                     文字下面的线去掉」）：进详情的入口属于标题这件事，别吊到行的最右端和开关挤成一堆。
+                     标题与链接同处左侧一组、共用一条基线；开关独占右侧，右外边距归零（那颗 10
+                     原本是给旧位置的下划线让位）。 -->
                 <Grid>
-                  <TextBlock x:Name="CpuEntryLabel" Text="CPU 配置" Style="{StaticResource RowLabel}"/>
-                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <ctrl:SwitchButton x:Name="CpuCfgSwitch" Style="{StaticResource SwitchButton}"
-                                       Margin="0,-3,10,0" Click="CpuCfgSwitch_Click"
-                                       ToolTip="CPU 配置总开关：关掉就交回固件墙，不再按配置写 CPU"/>
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="CpuEntryLabel" Text="CPU 配置"
+                               Style="{StaticResource RowLabel}"
+                               VerticalAlignment="Center"/>
                     <TextBlock x:Name="CpuDetailLink" Text="详细 ›"
-                               FontSize="11" Cursor="Hand" TextDecorations="Underline"
+                               FontSize="11" Cursor="Hand" Margin="8,1,0,0"
+                               VerticalAlignment="Center"
                                Foreground="{DynamicResource TxtBrush}"
                                MouseLeftButtonUp="CpuEntry_Click"
                                ToolTip="进入 CPU 调校（整张卡换成三套配置的完整编辑器）"/>
                   </StackPanel>
+                  <ctrl:SwitchButton x:Name="CpuCfgSwitch" Style="{StaticResource SwitchButton}"
+                                     HorizontalAlignment="Right" VerticalAlignment="Center"
+                                     Click="CpuCfgSwitch_Click"
+                                     ToolTip="CPU 配置总开关：关掉就交回固件墙，不再按配置写 CPU"/>
                 </Grid>
                 <!-- 和电源计划同款的长条行（代码动态生成，含显式 ✎ 改名入口） -->
                 <StackPanel x:Name="CfgRows" Margin="0,8,0,0"/>
@@ -300,7 +308,7 @@
             </StackPanel>
           </Grid>
         </DockPanel>
-          <ui:CpuTuningPanel x:Name="CpuPanel" Visibility="Collapsed" MinHeight="620"
+          <ui:CpuTuningPanel x:Name="CpuPanel" Visibility="Collapsed" MinHeight="690"
                              BackRequested="CpuPanel_Back"/>
         </Grid>
       </Border>

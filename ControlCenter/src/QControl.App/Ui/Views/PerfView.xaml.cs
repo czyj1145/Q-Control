@@ -234,6 +234,8 @@ public partial class PerfView : UserControl
         // ⚠️ 必须在 InitializeComponent 之后：CpuPanel 是 XAML 里造出来的，
         //    之前调用拿到的是 null（2026-11-29 踩过，PerfView 构造直接 NRE）。
         CpuPanel.Attach(api);
+        CpuPanel.ConfigRenamed += OnCpuConfigRenamed;
+        CpuPanel.Notice += (text, ok) => Toast(text, ok);
         BuildCfgRows();
 
         BuildModes();
@@ -1038,19 +1040,20 @@ public partial class PerfView : UserControl
         CpuTuningBlock.Visibility = Visibility.Collapsed;
         CpuEntry.Visibility = hasPl || hasVolt ? Visibility.Visible : Visibility.Collapsed;
         CpuCfgSwitch.IsOn = p.CpuEnabled;
-        var cpuLocked = !p.CpuEnabled || p.TsRunning;
+        // 只有**总开关关掉**才算"这块现在不能用" ⇒ 变灰（2026-11-29 用户第一次要求）。
+        // ⚠️ ThrottleStop 在跑**不算**（2026-11-29 晚用户纠正：「TS 在跑时，不管总开关开还是关，
+        //    都变灰，连同总开关一起变灰」）：它只是"写了会被它改回"，不是"这里没有这条通道"。
+        //    整块压暗会让人以为这块废了、连把这块点回来的开关都像坏的 —— 现在换成卡头那颗橙色
+        //    「TS 接管」标签说清原因，控件照常可点（写入时后端会照实回"先退出 TS"）。
+        var cpuLocked = !p.CpuEnabled;
         CpuDetailLink.IsHitTestVisible = !cpuLocked;
         CpuDetailLink.Opacity = cpuLocked ? 0.4 : 1.0;
-        // 「CPU 配置」这块整块变灰（2026-11-29 用户要求）：标题与三行都压到 0.45，
-        // 只留**开关本身**原样 —— 它正是把这块重新点亮的那颗控件，压暗了反而像坏了。
         // 三行的灰来自 PlanRow 模板的禁用触发器（IsEnabled=false 时整行 0.45），
         // 这里**只管标题**那一行 —— 别再给 CfgRows 叠一层 opacity，叠加会暗到看不见字。
         CpuEntryLabel.Opacity = cpuLocked ? 0.45 : 1.0;
         CpuDetailLink.ToolTip = !p.CpuEnabled
             ? "CPU 配置总开关已关闭：先打开开关"
-            : p.TsRunning
-                ? "ThrottleStop 正在运行：退出后才能调整 CPU 配置"
-                : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）";
+            : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）";
         // 外面这张卡能"看 + 切"三套配置（但不能调数值，调数值要进详细视图）。
         if (p.Configs is { } cfgAll)
         {
@@ -1065,7 +1068,7 @@ public partial class PerfView : UserControl
                 var p2 = Int(c, "pl2_w");
                 _cfgVals[key].Text = p1 is { } w1 ? w1 + (p2 is { } w2 ? " / " + w2 : "") + " W" : "—";
                 btn.Style = (Style)FindResource(key == _activeConfig ? "PlanRowOn" : "PlanRow");
-                btn.IsEnabled = p.CpuEnabled && !p.TsRunning;   // 总开关关 / TS 接管时都不能点
+                btn.IsEnabled = p.CpuEnabled;   // 只有总开关关掉时才不能点
             }
         }
 
@@ -1554,6 +1557,19 @@ public partial class PerfView : UserControl
             ? t.Text
             : AppState.CpuConfigLabel(key);
 
+    /// <summary>
+    /// 详情面板里改完名：外面这三行 + 悬停那一览**立刻**跟着改，不等下一秒那拍轮询
+    /// （2026-11-29 用户报「配置改名在 CPU 配置详情里面不能实时看到修改」）。
+    /// 面板自己那行由它自己刷；这里补的是退出视图后才会看见的另一份显示。
+    /// </summary>
+    private void OnCpuConfigRenamed(string key, string name)
+    {
+        if (_cfgNames.TryGetValue(key, out var label)) label.Text = name;
+        if (_cfgEdits.TryGetValue(key, out var edit) && edit.Visibility != Visibility.Visible)
+            edit.Text = name;
+        if (_configs?[key] is JsonObject c) c["name"] = name;
+    }
+
     private void BeginCfgRename(string key)
     {
         var edit = _cfgEdits[key];
@@ -1567,6 +1583,11 @@ public partial class PerfView : UserControl
 
     private void CancelCfgRename(string key)
     {
+        // 先还原文字再收起：收起会丢焦点，那一拍 `LostFocus → CommitCfgRename` 迟早会来，
+        // 靠 Visibility 判先后是赌顺序；文字还原后提交命中 `name == label.Text` 早退，绝不存
+        // （与 CpuTuningPanel.CancelRename 同一条规矩，2026-11-29 用户报"再点 ✎ 变成保存并退出"）。
+        if (_cfgNames.TryGetValue(key, out var label) && _cfgEdits.TryGetValue(key, out var edit))
+            edit.Text = label.Text;
         _cfgEdits[key].Visibility = Visibility.Collapsed;
         _cfgNames[key].Visibility = Visibility.Visible;
     }
@@ -1643,12 +1664,8 @@ public partial class PerfView : UserControl
             Toast("CPU 配置总开关已关闭：先打开开关", false);
             return;
         }
-        if (st.TsRunning)
-        {
-            Toast("ThrottleStop 正在运行：退出后才能调整 CPU 配置", false);
-            return;
-        }
-
+        // ⚠️ TS 在跑时**照进**（2026-11-29 晚用户纠正：别再整块压暗、也别拦门）：
+        //    进去看得到当前三套与六路值，调完点「应用」时后端会照实回"先退出 ThrottleStop"。
         SysModeView.Visibility = Visibility.Collapsed;
         CpuPanel.Visibility = Visibility.Visible;   // IsVisibleChanged 里会拉一次真值
     }

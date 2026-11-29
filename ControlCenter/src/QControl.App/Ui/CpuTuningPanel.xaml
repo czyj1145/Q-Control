@@ -23,8 +23,14 @@
     </ResourceDictionary>
   </UserControl.Resources>
 
-  <DockPanel>
-    <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
+  <!-- ⚠️ 根容器是 **StackPanel**，不是 DockPanel/Grid（2026-11-29 两次踩坑后定死）：
+       · DockPanel 会让最后一个子元素"填满剩余高度"，高度不够时就把它压到比内容还矮；
+       · Grid 的星号行同理，全 Auto 也仍会按"测量给的高度"把最后一行挤扁。
+       两者都会让六路最后一行与按钮那一排叠在一起，而且看起来像"卡片高度够、内容却切了"。
+       StackPanel 沿排布方向**用无限高度去量**子元素 ⇒ 报出来的就是内容真实高度，
+       卡片该长高就长高（外面 MinHeight 620 是下限，不是上限）。 -->
+  <StackPanel>
+    <Grid Style="{StaticResource CardHeader}">
       <StackPanel Orientation="Horizontal">
         <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Cpu}"/>
         <TextBlock Text="CPU 调校" Style="{StaticResource CardTitle}"/>
@@ -39,29 +45,21 @@
       </StackPanel>
     </Grid>
 
-    <Grid Margin="0,10,0,0">
-      <!-- 固定高度下让内容把卡片填满：下面 EditBlock 吃掉剩余高度，内部再用两处星号行
-           把空隙均匀分到 PL2→六路、六路→按钮之间，不再有"上半挤、下半空一大块"。 -->
-      <Grid.RowDefinitions>
-        <RowDefinition Height="Auto"/>
-        <RowDefinition Height="Auto"/>
-        <RowDefinition Height="*"/>
-      </Grid.RowDefinitions>
-
-      <StackPanel x:Name="ConfigRows" Grid.Row="0"/>
-      <TextBlock x:Name="StateLine" Grid.Row="1" Style="{StaticResource HintText}"
+    <!-- ⚠️ 这里整块用 **StackPanel**，不是 Grid（2026-11-29）：
+         Grid 的星号行只吃剩余高度、不会把容器顶高；换成全 Auto 之后，WPF 仍会在
+         "测量给的高度 < 内容想要的高度"时把最后一行挤掉（截图里 SA 那条滑块被切、
+         按钮压在免责声明上）。StackPanel 永远按内容自然高度报尺寸 —— 卡片该长高就长高，
+         外面那个 MinHeight 620 是下限、不是上限。 -->
+    <StackPanel Margin="0,10,0,0">
+      <StackPanel x:Name="ConfigRows"/>
+      <TextBlock x:Name="StateLine" Style="{StaticResource HintText}"
                  TextWrapping="Wrap" Visibility="Collapsed" Margin="0,6,0,0"/>
 
-      <Grid x:Name="EditBlock" Grid.Row="2" Margin="0,8,0,0">
-        <Grid.RowDefinitions>
-          <RowDefinition Height="Auto"/>   <!-- PL1 -->
-          <RowDefinition Height="Auto"/>   <!-- PL2 -->
-          <RowDefinition Height="Auto"/>   <!-- 配置行与滑块之间不留空 -->
-          <RowDefinition Height="*"/>      <!-- 六路区吃掉剩余高度，六条在内部均分 -->
-          <RowDefinition Height="Auto"/>   <!-- 按钮 -->
-        </Grid.RowDefinitions>
-
-        <StackPanel Grid.Row="0">
+      <StackPanel x:Name="EditBlock" Margin="0,10,0,0">
+        <!-- ⚠️ 间距**只有一套刻度**（2026-11-29 用户：「间距合理一点，统一一点」）：
+             段与段 12 / 标签与滑块 6 / 六路行与行 12 / 按钮与上面 12 / 组内 4~8。
+             别一处 4 一处 5 一处 10 —— 之前"每条自己算"看着就是没对齐。 -->
+        <StackPanel>
           <Grid>
             <TextBlock Text="PL1 长时功耗" Style="{StaticResource RowLabel}"/>
             <TextBlock x:Name="Pl1Value" Text="读取中…" HorizontalAlignment="Right"
@@ -70,12 +68,12 @@
                        Foreground="{DynamicResource TxtBrush}"/>
           </Grid>
           <Slider x:Name="Pl1Slider" Style="{StaticResource RangeSlider}"
-                  Margin="0,4,0,0" Minimum="15" Maximum="125" SmallChange="5" LargeChange="10"
+                  Margin="0,6,0,0" Minimum="15" Maximum="125" SmallChange="5" LargeChange="10"
                   TickFrequency="5" IsSnapToTickEnabled="True"
                   ToolTip="这套配置的长时功耗墙（MSR 0x610 的 PL1）。固件还会按当前系统模式再压一份上限，CPU 取更严的那个"/>
         </StackPanel>
 
-        <StackPanel Grid.Row="1" Margin="0,10,0,0">
+        <StackPanel Margin="0,12,0,0">
           <Grid>
             <TextBlock Text="PL2 短时功耗" Style="{StaticResource RowLabel}"/>
             <TextBlock x:Name="Pl2Value" Text="读取中…" HorizontalAlignment="Right"
@@ -84,18 +82,23 @@
                        Foreground="{DynamicResource TxtBrush}"/>
           </Grid>
           <Slider x:Name="Pl2Slider" Style="{StaticResource RangeSlider}"
-                  Margin="0,4,0,0" Minimum="15" Maximum="175" SmallChange="5" LargeChange="10"
+                  Margin="0,6,0,0" Minimum="15" Maximum="175" SmallChange="5" LargeChange="10"
                   TickFrequency="5" IsSnapToTickEnabled="True"
                   ToolTip="短时爆发功耗墙（PL2）。低于 PL1 时 CPU 会按 PL1 跑，两个值里就有一个是摆设"/>
         </StackPanel>
 
-        <!-- 六路欠压：六行各自一条（一眼看全六路，不用切平面）
-             ⚠️ VerticalAlignment=Center：六行固定 44 高之后，卡里剩下的高度全落在它们**下面**
-                （SA 与底部按钮之间一条真空）。居中后余量上下对半分，看着才是排开的。 -->
-        <StackPanel x:Name="VoltRows" Grid.Row="3" Margin="0,10,0,0"
-                    VerticalAlignment="Center"/>
+        <!-- 六路欠压：**整组**（标题 + 一句说明 + 六行）自成一段
+             （2026-11-29 用户：「CPU 配置详情内，加个偏移电压的文字提示」）。
+             这句是**可见文字**，不是 tooltip —— 第一次进来的人不知道"负数是欠压"，
+             而负着调又正是最容易一脚踩到蓝屏的那一步。 -->
+        <StackPanel x:Name="VoltSection" Margin="0,12,0,0">
+          <TextBlock Text="偏移电压" Style="{StaticResource RowLabel}"/>
+          <TextBlock Style="{StaticResource HintText}" Margin="0,4,0,0" TextWrapping="Wrap"
+                     Text="负值 = 欠压：同频用更低的电压，凉一点、省一点，压过头会算错 / 蓝屏 / 掉盘；0 = 不偏移。六路各自独立，拖完点「应用」才写进 CPU。"/>
+          <StackPanel x:Name="VoltRows" Margin="0,8,0,0"/>
+        </StackPanel>
 
-        <DockPanel Grid.Row="4" LastChildFill="True" Margin="0,6,0,0">
+        <DockPanel LastChildFill="True" Margin="0,12,0,0">
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
                       Margin="10,0,0,0">
             <Button x:Name="ApplyButton" Content="应用" Style="{StaticResource MiniButton}"
@@ -109,7 +112,7 @@
                      TextWrapping="Wrap"
                      Text="调校有风险：功耗墙过高可能长期高温，欠压过深可能蓝屏、掉盘 —— 小步试探，异常立刻复位，风险自担。"/>
         </DockPanel>
-      </Grid>
-    </Grid>
-  </DockPanel>
+      </StackPanel>
+    </StackPanel>
+  </StackPanel>
 </UserControl>

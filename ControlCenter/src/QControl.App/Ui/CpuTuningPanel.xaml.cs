@@ -28,10 +28,14 @@ internal partial class CpuTuningPanel : UserControl
     private readonly Dictionary<string, TextBlock> _voltValues = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _voltMv = new(StringComparer.Ordinal);
 
-    private static readonly (string Plane, string Label)[] VoltPlanes =
+    private static readonly (string Plane, string Label, string Tip)[] VoltPlanes =
     [
-        ("core", "Core"), ("cache", "P Cache"), ("e_cache", "E Cache"),
-        ("gt", "GT"), ("gt_unslice", "GT Unslice"), ("sa", "SA"),
+        ("core", "Core", "Core 平面：CPU 核心。主力欠压项，掉压先表现为算错 / 蓝屏"),
+        ("cache", "P Cache", "P Cache 平面：P 核缓存 / Ring（MSR 0x150 的 Cache 域）。掉压往往先从这里崩"),
+        ("e_cache", "E Cache", "E Cache 平面：E 核 L2 缓存（Atom L2 平面）"),
+        ("gt", "GT", "GT 平面：核显 slice，独显直连下基本不影响"),
+        ("gt_unslice", "GT Unslice", "GT Unslice 平面：核显未切片域 / 媒体引擎，编解码与显示用"),
+        ("sa", "SA", "SA 平面：System Agent（内存控制器 / PCIe），压太狠先表现为内存不稳"),
     ];
 
     private string _active = "c1";
@@ -41,6 +45,15 @@ internal partial class CpuTuningPanel : UserControl
 
     /// <summary>点「返回」：托管方（性能页）负责把"系统模式"视图换回来。</summary>
     public event EventHandler? BackRequested;
+
+    /// <summary>
+    /// 改装配置名成功（key, 新名字）：托管方（性能页）那三行是**另一份显示**，
+    /// 得立刻一起改 —— 不然退出详情后看到的还是旧名字（2026-11-29 用户报"改完看不到"）。
+    /// </summary>
+    public event Action<string, string>? ConfigRenamed;
+
+    /// <summary>一条要给用户看见的短消息（改名成功 / 失败）：面板自己没有提示条，交给托管方弹。</summary>
+    public event Action<string, bool>? Notice;
 
     public CpuTuningPanel()
     {
@@ -162,16 +175,15 @@ internal partial class CpuTuningPanel : UserControl
     /// <summary>六路欠压各占一行、各自一条滑块（CPU 视图现在有纵向空间）。</summary>
     private void BuildVoltRows()
     {
-        // 六路行高封顶 44px（原来星号行会把剩余高度全摊到六条之间，太散）：
-        // 六行固定高度、整块靠上，剩余空间留给底部按钮那一带。
-        var grid = new Grid { VerticalAlignment = VerticalAlignment.Top };
-        for (var i = 0; i < VoltPlanes.Length; i++)
-            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
-
+        // 行的结构**只有一种**：标题行（名字在左、读数在右）+ 一条滑块；行与行 12px。
+        // ⚠️ 别再回到"固定 44 行高 + 行内 7 的补偿边距"（2026-11-29 用户：「间距合理一点，统一一点」）：
+        //    44 减掉内容高之后剩下的那点余量说不清属于谁，六行看着就是六种间距。
+        //    现在行高由内容决定，间距只写在一处。
         for (var index = 0; index < VoltPlanes.Length; index++)
         {
-            var (plane, label) = VoltPlanes[index];
-            var row = new StackPanel { Margin = new Thickness(0, 0, 0, 7) };
+            var (plane, label, tip) = VoltPlanes[index];
+            var row = new StackPanel { ToolTip = tip };
+            if (index > 0) row.Margin = new Thickness(0, 12, 0, 0);
 
             var head = new Grid();
             var name = new TextBlock { Text = label, FontSize = 11 };
@@ -190,6 +202,7 @@ internal partial class CpuTuningPanel : UserControl
                 LargeChange = 10,
                 TickFrequency = 5,
                 IsSnapToTickEnabled = true,
+                Margin = new Thickness(0, 6, 0, 0),
             };
             slider.ValueChanged += (_, e) =>
             {
@@ -201,13 +214,10 @@ internal partial class CpuTuningPanel : UserControl
 
             row.Children.Add(head);
             row.Children.Add(slider);
-            row.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetRow(row, index);
-            grid.Children.Add(row);
+            VoltRows.Children.Add(row);
             _voltSliders[plane] = slider;
             _voltValues[plane] = val;
         }
-        VoltRows.Children.Add(grid);
     }
 
     /// <summary>从后端拉一次真值，刷新三行 + 编辑区。</summary>
@@ -236,8 +246,9 @@ internal partial class CpuTuningPanel : UserControl
 
             // 和电源计划同一套选中态（描边 + 淡底），不用额外的"当前"字样
             btn.Style = (Style)FindResource(key == _active ? "PlanRowOn" : "PlanRow");
-            // ThrottleStop 正守着 MSR：我们写进去会被它改回 ⇒ 直接禁用，点了只会报失败
-            btn.IsEnabled = p.CpuEnabled && !p.TsRunning && !_busy;
+            // ⚠️ 只有总开关关掉才不能切（2026-11-29 晚用户纠正）：TS 在跑不是"这块不能用"，
+            //    它只是"写了会被改回"—— 切过去的写入若被拒，后端会照实回原因。
+            btn.IsEnabled = p.CpuEnabled && !_busy;
         }
 
         _syncing = true;
@@ -252,7 +263,7 @@ internal partial class CpuTuningPanel : UserControl
         _voltMv["gt"] = p.GtMv ?? 0;
         _voltMv["gt_unslice"] = p.GtUnsliceMv ?? 0;
         _voltMv["sa"] = p.SaMv ?? 0;
-        foreach (var (plane, _) in VoltPlanes)
+        foreach (var (plane, _, _) in VoltPlanes)
         {
             var mv = _voltMv[plane];
             _voltValues[plane].Text = CpuVoltageLimit.Label(mv);
@@ -271,15 +282,17 @@ internal partial class CpuTuningPanel : UserControl
             : $"当前在用「{name2}」。读不到固件那份上限（实际值以 CPU 里的 MSR 为准）。";
 
         var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
-        var canEdit = p.CpuEnabled && !p.TsRunning && (hasPl || p.VoltAvailable);
+        // ⚠️ TS 在跑**不置灰**（2026-11-29 晚用户纠正：整块压暗 + 连开关一起变灰，看着像废了）。
+        //    控件照常能拖，写入时后端会回"ThrottleStop 在跑，先退出"—— 那句话比一片灰更有用。
+        var canEdit = p.CpuEnabled && (hasPl || p.VoltAvailable);
         EditBlock.IsEnabled = canEdit;
         ApplyButton.IsEnabled = canEdit && !_busy;
         ResetButton.IsEnabled = canEdit && !_busy;
 
-        // 只有 TS 接管时才把那行提示放出来（用户要求常态不要这两处提示）
+        // 常态不占地方；只有"这条通道现在不按你的按排走"时才占一行说明
         StateLine.Visibility = p.TsRunning || !p.CpuEnabled ? Visibility.Visible : Visibility.Collapsed;
         if (p.TsRunning)
-            StateLine.Text = "ThrottleStop 正在运行：功耗墙与欠压由它接管，退出后才能在这里调整。";
+            StateLine.Text = "ThrottleStop 正在运行：它按自己的设定守着同一批 MSR，这里的改动写进去会被它改回 —— 想让它生效就先退出它。";
         else if (!p.CpuEnabled)
             StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
     }
@@ -304,8 +317,18 @@ internal partial class CpuTuningPanel : UserControl
         edit.SelectAll();
     }
 
+    /// <summary>
+    /// 退出改名但**不保存**：把输入框里的字先还原成原名字，再收起。
+    ///
+    /// ⚠️ 为什么要还原（2026-11-29 用户：「点第二次重命名按钮是保存并退出，不是单独退出」）：
+    ///    收起输入框会让它丢焦点，`LostFocus → CommitRename` 迟早会跟着来 —— 谁先谁后由 WPF 决定，
+    ///    靠"检查 Visibility"是赌顺序。这里把编辑框的文字抹回原样，那一拍提交就命中
+    ///    `name == label.Text` 的早退分支，等于**无论如何都不会存**。
+    /// </summary>
     private void CancelRename(string key)
     {
+        if (_nameLabels.TryGetValue(key, out var label) && _nameEdits.TryGetValue(key, out var edit))
+            edit.Text = label.Text;
         _nameEdits[key].Visibility = Visibility.Collapsed;
         _nameLabels[key].Visibility = Visibility.Visible;
     }
@@ -322,14 +345,21 @@ internal partial class CpuTuningPanel : UserControl
 
         if (name.Length is 0 or > 16)
         {
-            StateLine.Text = "名字要 1~16 个字（改名字只影响显示，不影响配置）";
+            Notice?.Invoke("名字要 1~16 个字（改名字只影响显示，不影响配置）", false);
             return;
         }
         if (name == label.Text || _api is null) return;
 
         var r = _api.Post("/api/power/cpu-config/name", new JsonObject { ["key"] = key, ["name"] = name });
-        StateLine.Text = r.Ok ? $"已把「{label.Text}」改名为「{name}」" : r.Why("改名失败");
-        if (r.Ok) label.Text = name;
+        if (!r.Ok)
+        {
+            Notice?.Invoke(r.Why("改名失败"), false);
+            return;
+        }
+
+        label.Text = name;
+        ConfigRenamed?.Invoke(key, name);
+        Notice?.Invoke($"已改名为「{name}」", true);
     }
 
     /// <summary>点行 = 切到那一套（立即写 MSR）。</summary>
@@ -340,7 +370,7 @@ internal partial class CpuTuningPanel : UserControl
         try
         {
             var r = _api.Post("/api/power/cpu-config", new JsonObject { ["active"] = key });
-            if (!r.Ok) StateLine.Text = r.Why("切换失败");
+            if (!r.Ok) Notice?.Invoke(r.Why("切换失败"), false);
         }
         finally
         {
@@ -357,7 +387,7 @@ internal partial class CpuTuningPanel : UserControl
         var body = new JsonObject { ["key"] = _active };
         body["pl1_w"] = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), _pl1 ?? 0);
         body["pl2_w"] = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), _pl2 ?? 0);
-        foreach (var (plane, _) in VoltPlanes)
+        foreach (var (plane, _, _) in VoltPlanes)
             body[plane + "_mv"] = _voltMv.TryGetValue(plane, out var mv) ? mv : 0;
 
         _busy = true;
@@ -366,7 +396,9 @@ internal partial class CpuTuningPanel : UserControl
         {
             var r = _api.Post("/api/power/cpu-config", body);
             var name = _nameLabels.TryGetValue(_active, out var l) ? l.Text : _active;
-            StateLine.Text = r.Ok ? $"已写进「{name}」并生效。" : r.Why("应用失败");
+            // ⚠️ 别写进 StateLine：那一行常态是收起的（只在 TS 接管 / 总开关关着时露脸），
+            //    写进去等于"点了没反应"。操作回执一律走 Notice（托管方弹提示条）。
+            Notice?.Invoke(r.Ok ? $"已写进「{name}」并生效。" : r.Why("应用失败"), r.Ok);
         }
         finally
         {
@@ -383,7 +415,7 @@ internal partial class CpuTuningPanel : UserControl
         var p = _api.CpuPower();
         if (p.DefaultPl1 is not { } d1 || p.DefaultPl2 is not { } d2)
         {
-            StateLine.Text = "本机没有这套配置的初始值（档案里没有实测功耗），不能复位。";
+            Notice?.Invoke("本机没有这套配置的初始值（档案里没有实测功耗），不能复位。", false);
             return;
         }
 
@@ -406,9 +438,9 @@ internal partial class CpuTuningPanel : UserControl
         {
             var r = _api.Post("/api/power/cpu-config", body);
             var name = _nameLabels.TryGetValue(_active, out var l) ? l.Text : _active;
-            StateLine.Text = r.Ok
+            Notice?.Invoke(r.Ok
                 ? $"「{name}」已回到初始值 {d1} / {d2} W，欠压归零。"
-                : r.Why("复位失败");
+                : r.Why("复位失败"), r.Ok);
         }
         finally
         {
