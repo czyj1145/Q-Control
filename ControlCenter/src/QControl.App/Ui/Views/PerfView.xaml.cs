@@ -166,6 +166,15 @@ public partial class PerfView : UserControl
     private readonly Dictionary<string, TextBox> _cfgEdits = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBlock> _cfgVals = new(StringComparer.Ordinal);
 
+    /// <summary>正在改名的那一套（null = 不在改名）。与详情面板同一个规矩，别拿 TextBox.Visibility 判。</summary>
+    private string? _cfgRenaming;
+
+    /// <summary>这一拍鼠标按在 ✎ 上（隧道事件先置位，LostFocus 据此拒绝提交）。</summary>
+    private bool _cfgPencilDown;
+
+    /// <summary>三行当前的实际排布顺序（功耗从高到低）。</summary>
+    private string[] _cfgOrder = AppState.CpuConfigKeys;
+
     /// <summary>
     /// 本档的默认值（本档固件上限；读不到 MMIO 的机器是机器级固件墙）。
     /// 「恢复默认」写它 —— 别再用机器级那一对 110/157 把每档的差异盖掉。
@@ -1070,6 +1079,7 @@ public partial class PerfView : UserControl
                 btn.Style = (Style)FindResource(key == _activeConfig ? "PlanRowOn" : "PlanRow");
                 btn.IsEnabled = p.CpuEnabled;   // 只有总开关关掉时才不能点
             }
+            ApplyCfgOrder(cfgAll);
         }
 
         // 通道不可用（没提权 / AMD / 驱动没装）：**不收起**，整块照常摆在页面上但全部置灰
@@ -1484,14 +1494,17 @@ public partial class PerfView : UserControl
                 ToolTip = "改这套的名字",
             };
             pencil.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
-            // 再点一次 ✎ = 退出改名（Down 里处理，避开 LostFocus 先提交再重进）
+            // 再点一次 ✎ = **只退出、不保存**：Preview（隧道）先记下"这次按在 ✎ 上"，
+            // 那一拍里输入框的 LostFocus 就不许提交（与 CpuTuningPanel 同一条规矩）。
+            pencil.PreviewMouseLeftButtonDown += (_, _) => _cfgPencilDown = true;
             pencil.MouseLeftButtonDown += (_, e) =>
             {
                 e.Handled = true;
-                if (_cfgEdits[key].Visibility == Visibility.Visible) CancelCfgRename(key);
+                if (_cfgRenaming == key) CancelCfgRename(key);
                 else BeginCfgRename(key);
+                _cfgPencilDown = false;
             };
-            pencil.MouseLeftButtonUp += (_, e) => e.Handled = true;
+            pencil.MouseLeftButtonUp += (_, e) => { e.Handled = true; _cfgPencilDown = false; };
             DockPanel.SetDock(pencil, Dock.Right);
             row.Children.Add(pencil);
 
@@ -1517,7 +1530,7 @@ public partial class PerfView : UserControl
             edit.SetResourceReference(TextBox.ForegroundProperty, "TxtBrush");
             edit.MouseLeftButtonDown += (_, e) => e.Handled = true;
             edit.MouseLeftButtonUp += (_, e) => e.Handled = true;
-            edit.LostFocus += (_, _) => CommitCfgRename(key);
+            edit.LostFocus += (_, _) => { if (!_cfgPencilDown) CommitCfgRename(key); };
             edit.KeyDown += (_, e) =>
             {
                 if (e.Key == Key.Enter) CommitCfgRename(key);
@@ -1543,6 +1556,33 @@ public partial class PerfView : UserControl
             _cfgEdits[key] = edit;
             _cfgVals[key] = val;
         }
+    }
+
+    /// <summary>
+    /// 三行按**功耗从高到低**排（2026-11-29 用户：「高功耗的放上面，低功耗的放下面」）。
+    /// 每次按当前值重算，谁调高了谁往上走；用"搬子元素"而不是重建行（重建会丢选中态、打断输入）。
+    /// ⚠️ 正在改名时不动（搬元素会打断输入框焦点），下一拍再归位。
+    /// 与 <c>CpuTuningPanel.ApplyConfigOrder</c> 同一条规矩 —— 两处顺序必须一样。
+    /// </summary>
+    private void ApplyCfgOrder(JsonObject configs)
+    {
+        if (_cfgRenaming is not null) return;
+
+        var order = AppState.CpuConfigKeys
+            .OrderByDescending(k => Int(configs[k] as JsonObject, "pl1_w") ?? int.MinValue)
+            .ThenBy(k => Array.IndexOf(AppState.CpuConfigKeys, k))
+            .ToArray();
+        if (order.SequenceEqual(_cfgOrder)) return;
+
+        for (var i = 0; i < order.Length; i++)
+        {
+            if (!_cfgRows.TryGetValue(order[i], out var btn)) continue;
+            var at = CfgRows.Children.IndexOf(btn);
+            if (at < 0 || at == i) continue;
+            CfgRows.Children.RemoveAt(at);
+            CfgRows.Children.Insert(i, btn);
+        }
+        _cfgOrder = order;
     }
 
     private static int? Int(JsonObject o, string key)
@@ -1573,30 +1613,36 @@ public partial class PerfView : UserControl
     private void BeginCfgRename(string key)
     {
         var edit = _cfgEdits[key];
-        if (edit.Visibility == Visibility.Visible) { CancelCfgRename(key); return; }
+        if (_cfgRenaming == key) { CancelCfgRename(key); return; }
         edit.Text = _cfgNames[key].Text;
         _cfgNames[key].Visibility = Visibility.Collapsed;
         edit.Visibility = Visibility.Visible;
+        _cfgRenaming = key;
         edit.Focus();
         edit.SelectAll();
     }
 
+    /// <summary>
+    /// 退出改名但**不保存**：清状态 + 还原文字。
+    /// 两个动作都要做 —— 清状态挡住之后的 LostFocus 提交，还原文字让"已经发生的提交"命中
+    /// "名字没变"早退（与 CpuTuningPanel.CancelRename 同一条规矩，2026-11-29 用户两次报：
+    /// 「点第二次重命名按钮是保存并退出，不是单独退出」）。
+    /// </summary>
     private void CancelCfgRename(string key)
     {
-        // 先还原文字再收起：收起会丢焦点，那一拍 `LostFocus → CommitCfgRename` 迟早会来，
-        // 靠 Visibility 判先后是赌顺序；文字还原后提交命中 `name == label.Text` 早退，绝不存
-        // （与 CpuTuningPanel.CancelRename 同一条规矩，2026-11-29 用户报"再点 ✎ 变成保存并退出"）。
+        _cfgRenaming = null;
         if (_cfgNames.TryGetValue(key, out var label) && _cfgEdits.TryGetValue(key, out var edit))
             edit.Text = label.Text;
-        _cfgEdits[key].Visibility = Visibility.Collapsed;
-        _cfgNames[key].Visibility = Visibility.Visible;
+        if (_cfgEdits.TryGetValue(key, out var e2)) e2.Visibility = Visibility.Collapsed;
+        if (_cfgNames.TryGetValue(key, out var l2)) l2.Visibility = Visibility.Visible;
     }
 
     private void CommitCfgRename(string key)
     {
+        if (_cfgRenaming != key) return;      // 不在改名（或已取消）⇒ 一个字都不写
+        _cfgRenaming = null;
         var edit = _cfgEdits[key];
         var label = _cfgNames[key];
-        if (edit.Visibility != Visibility.Visible) return;
 
         var name = edit.Text.Trim();
         edit.Visibility = Visibility.Collapsed;

@@ -43,6 +43,15 @@ internal partial class CpuTuningPanel : UserControl
     private bool _syncing;
     private bool _busy;
 
+    /// <summary>正在改名的那一套（null = 不在改名）。**唯一**的改名状态源，别再拿 TextBox.Visibility 判。</summary>
+    private string? _renaming;
+
+    /// <summary>这一拍鼠标按在 ✎ 上（隧道事件先置位，LostFocus 据此拒绝提交）。</summary>
+    private bool _pencilDown;
+
+    /// <summary>三行当前的实际排布顺序（按功耗从高到低，见 <see cref="ApplyConfigOrder"/>）。</summary>
+    private string[] _rowOrder = AppState.CpuConfigKeys;
+
     /// <summary>点「返回」：托管方（性能页）负责把"系统模式"视图换回来。</summary>
     public event EventHandler? BackRequested;
 
@@ -104,14 +113,19 @@ internal partial class CpuTuningPanel : UserControl
                 ToolTip = "改这套的名字",
             };
             pencil.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
-            // 再点一次 ✎ = 退出改名（用 Down 处理，免得 TextBox 先 LostFocus 提交又重新进入编辑）
+            // ⚠️ 改名状态用**字段**记，不靠 TextBox 的 Visibility 判（2026-11-29 用户两次报同一个病：
+            //    「点第二次 ✎ 变成保存并退出」）。原因：按下鼠标这一拍里，输入框可能先丢焦点
+            //    （LostFocus → 保存），谁先谁后由 WPF 决定 —— 用 Visibility 判就等于赌顺序。
+            //    现在 Preview（隧道，一定早于丢焦点）先记下"这次按在 ✎ 上"，LostFocus 一律不提交。
+            pencil.PreviewMouseLeftButtonDown += (_, _) => _pencilDown = true;
             pencil.MouseLeftButtonDown += (_, e) =>
             {
                 e.Handled = true;
-                if (_nameEdits[key].Visibility == Visibility.Visible) CancelRename(key);
+                if (_renaming == key) CancelRename(key);   // 再点 ✎ = 只退出，一个字都不存
                 else BeginRename(key);
+                _pencilDown = false;
             };
-            pencil.MouseLeftButtonUp += (_, e) => e.Handled = true;
+            pencil.MouseLeftButtonUp += (_, e) => { e.Handled = true; _pencilDown = false; };
             DockPanel.SetDock(pencil, Dock.Right);
             row.Children.Add(pencil);
 
@@ -144,7 +158,8 @@ internal partial class CpuTuningPanel : UserControl
             edit.SetResourceReference(TextBox.ForegroundProperty, "TxtBrush");
             edit.MouseLeftButtonDown += (_, e) => e.Handled = true;
             edit.MouseLeftButtonUp += (_, e) => e.Handled = true;
-            edit.LostFocus += (_, _) => CommitRename(key);
+            // 按在 ✎ 上的那次丢焦点**不提交**（那次要的是"退出"，见上面 Preview 的注）
+            edit.LostFocus += (_, _) => { if (!_pencilDown) CommitRename(key); };
             edit.KeyDown += (_, e) =>
             {
                 if (e.Key == Key.Enter) CommitRename(key);
@@ -175,7 +190,7 @@ internal partial class CpuTuningPanel : UserControl
     /// <summary>六路欠压各占一行、各自一条滑块（CPU 视图现在有纵向空间）。</summary>
     private void BuildVoltRows()
     {
-        // 行的结构**只有一种**：标题行（名字在左、读数在右）+ 一条滑块；行与行 12px。
+        // 行的结构**只有一种**：标题行（名字在左、读数在右）+ 一条滑块；行与行 10px。
         // ⚠️ 别再回到"固定 44 行高 + 行内 7 的补偿边距"（2026-11-29 用户：「间距合理一点，统一一点」）：
         //    44 减掉内容高之后剩下的那点余量说不清属于谁，六行看着就是六种间距。
         //    现在行高由内容决定，间距只写在一处。
@@ -183,7 +198,7 @@ internal partial class CpuTuningPanel : UserControl
         {
             var (plane, label, tip) = VoltPlanes[index];
             var row = new StackPanel { ToolTip = tip };
-            if (index > 0) row.Margin = new Thickness(0, 12, 0, 0);
+            if (index > 0) row.Margin = new Thickness(0, 10, 0, 0);
 
             var head = new Grid();
             var name = new TextBlock { Text = label, FontSize = 11 };
@@ -251,6 +266,8 @@ internal partial class CpuTuningPanel : UserControl
             btn.IsEnabled = p.CpuEnabled && !_busy;
         }
 
+        ApplyConfigOrder(p.Configs);
+
         _syncing = true;
         if (p.Pl1 is { } raw1) Pl1Slider.Value = raw1;
         if (p.Pl2 is { } raw2) Pl2Slider.Value = raw2;
@@ -300,6 +317,34 @@ internal partial class CpuTuningPanel : UserControl
     private static int? Int(JsonObject? o, string key)
         => o?[key] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
 
+    /// <summary>
+    /// 三行按**功耗从高到低**排（2026-11-29 用户：「高功耗的放上面，低功耗的放下面」）。
+    ///
+    /// 每次都按当前值重算，不是写死 c3/c2/c1：谁被调高了谁往上走，省得"配置 1 改成 120 W
+    /// 还排在最后"那种反直觉的排法。做成"搬子元素"而不是重建行 —— 重建会丢选中态、打断输入。
+    /// ⚠️ 正在改名时一律不动（搬动元素会把输入框的焦点打断）；等这一轮结束下一拍自然会归位。
+    /// </summary>
+    private void ApplyConfigOrder(JsonObject? configs)
+    {
+        if (configs is null || _renaming is not null) return;
+
+        var order = AppState.CpuConfigKeys
+            .OrderByDescending(k => Int(configs[k] as JsonObject, "pl1_w") ?? int.MinValue)
+            .ThenBy(k => Array.IndexOf(AppState.CpuConfigKeys, k))
+            .ToArray();
+        if (order.SequenceEqual(_rowOrder)) return;
+
+        for (var i = 0; i < order.Length; i++)
+        {
+            if (!_rows.TryGetValue(order[i], out var btn)) continue;
+            var at = ConfigRows.Children.IndexOf(btn);
+            if (at < 0 || at == i) continue;
+            ConfigRows.Children.RemoveAt(at);
+            ConfigRows.Children.Insert(i, btn);
+        }
+        _rowOrder = order;
+    }
+
     private static string? Str(JsonObject? o, string key)
         => o?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
@@ -309,35 +354,39 @@ internal partial class CpuTuningPanel : UserControl
     {
         if (_busy || !_nameLabels.TryGetValue(key, out var label)) return;
         var edit = _nameEdits[key];
-        if (edit.Visibility == Visibility.Visible) { CancelRename(key); return; }
+        if (_renaming == key) { CancelRename(key); return; }
         edit.Text = label.Text;
         label.Visibility = Visibility.Collapsed;
         edit.Visibility = Visibility.Visible;
+        _renaming = key;
         edit.Focus();
         edit.SelectAll();
     }
 
     /// <summary>
-    /// 退出改名但**不保存**：把输入框里的字先还原成原名字，再收起。
+    /// 退出改名但**不保存**（再点一次 ✎ 走这里）。
     ///
-    /// ⚠️ 为什么要还原（2026-11-29 用户：「点第二次重命名按钮是保存并退出，不是单独退出」）：
-    ///    收起输入框会让它丢焦点，`LostFocus → CommitRename` 迟早会跟着来 —— 谁先谁后由 WPF 决定，
-    ///    靠"检查 Visibility"是赌顺序。这里把编辑框的文字抹回原样，那一拍提交就命中
-    ///    `name == label.Text` 的早退分支，等于**无论如何都不会存**。
+    /// ⚠️ 两件事一起做（2026-11-29 用户：「点第二次重命名按钮是保存并退出，不是单独退出」）：
+    ///    ① 状态字段清空 —— 之后任何一次 LostFocus 提交都会在 `_renaming != key` 处直接返回；
+    ///    ② 输入框文字还原成原名 —— 就算有谁在这之前已经触发了提交，也命中"名字没变"不写盘。
+    ///    别再靠 TextBox.Visibility 判状态：收起输入框就会丢焦点，而丢焦点与 Visibility 的先后
+    ///    由 WPF 决定，赌顺序必然翻车。
     /// </summary>
     private void CancelRename(string key)
     {
+        _renaming = null;
         if (_nameLabels.TryGetValue(key, out var label) && _nameEdits.TryGetValue(key, out var edit))
             edit.Text = label.Text;
-        _nameEdits[key].Visibility = Visibility.Collapsed;
-        _nameLabels[key].Visibility = Visibility.Visible;
+        if (_nameEdits.TryGetValue(key, out var e2)) e2.Visibility = Visibility.Collapsed;
+        if (_nameLabels.TryGetValue(key, out var l2)) l2.Visibility = Visibility.Visible;
     }
 
     private void CommitRename(string key)
     {
+        if (_renaming != key) return;      // 不在改名（或已经取消过）⇒ 一个字都不写
+        _renaming = null;
         var edit = _nameEdits[key];
         var label = _nameLabels[key];
-        if (edit.Visibility != Visibility.Visible) return;
 
         var name = edit.Text.Trim();
         edit.Visibility = Visibility.Collapsed;

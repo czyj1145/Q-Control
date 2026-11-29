@@ -57,7 +57,7 @@
 
       <StackPanel x:Name="EditBlock" Margin="0,10,0,0">
         <!-- ⚠️ 间距**只有一套刻度**（2026-11-29 用户：「间距合理一点，统一一点」）：
-             段与段 12 / 标签与滑块 6 / 六路行与行 12 / 按钮与上面 12 / 组内 4~8。
+             段与段 10 / 标签与滑块 6 / 六路行与行 10 / 按钮与上面 10。
              别一处 4 一处 5 一处 10 —— 之前"每条自己算"看着就是没对齐。 -->
         <StackPanel>
           <Grid>
@@ -73,7 +73,7 @@
                   ToolTip="这套配置的长时功耗墙（MSR 0x610 的 PL1）。固件还会按当前系统模式再压一份上限，CPU 取更严的那个"/>
         </StackPanel>
 
-        <StackPanel Margin="0,12,0,0">
+        <StackPanel Margin="0,10,0,0">
           <Grid>
             <TextBlock Text="PL2 短时功耗" Style="{StaticResource RowLabel}"/>
             <TextBlock x:Name="Pl2Value" Text="读取中…" HorizontalAlignment="Right"
@@ -87,18 +87,15 @@
                   ToolTip="短时爆发功耗墙（PL2）。低于 PL1 时 CPU 会按 PL1 跑，两个值里就有一个是摆设"/>
         </StackPanel>
 
-        <!-- 六路欠压：**整组**（标题 + 一句说明 + 六行）自成一段
-             （2026-11-29 用户：「CPU 配置详情内，加个偏移电压的文字提示」）。
-             这句是**可见文字**，不是 tooltip —— 第一次进来的人不知道"负数是欠压"，
-             而负着调又正是最容易一脚踩到蓝屏的那一步。 -->
-        <StackPanel x:Name="VoltSection" Margin="0,12,0,0">
+        <!-- 六路欠压：只留一个「偏移电压」小节标题，**不写解释**
+             （2026-11-29 用户：「偏移电压不用解释，懂的人自然懂，去掉解释，再缩短点高度」）。
+             负值 = 欠压这件事不再在界面上讲一遍；要问某一路是干什么的，悬停在那一行上看。 -->
+        <StackPanel x:Name="VoltSection" Margin="0,10,0,0">
           <TextBlock Text="偏移电压" Style="{StaticResource RowLabel}"/>
-          <TextBlock Style="{StaticResource HintText}" Margin="0,4,0,0" TextWrapping="Wrap"
-                     Text="负值 = 欠压：同频用更低的电压，凉一点、省一点，压过头会算错 / 蓝屏 / 掉盘；0 = 不偏移。六路各自独立，拖完点「应用」才写进 CPU。"/>
-          <StackPanel x:Name="VoltRows" Margin="0,8,0,0"/>
+          <StackPanel x:Name="VoltRows" Margin="0,6,0,0"/>
         </StackPanel>
 
-        <DockPanel LastChildFill="True" Margin="0,12,0,0">
+        <DockPanel LastChildFill="True" Margin="0,10,0,0">
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
                       Margin="10,0,0,0">
             <Button x:Name="ApplyButton" Content="应用" Style="{StaticResource MiniButton}"

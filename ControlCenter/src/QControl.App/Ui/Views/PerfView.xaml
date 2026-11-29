@@ -57,10 +57,11 @@
       <Border Grid.Column="0" Style="{StaticResource CardBox}">
         <Grid>
           <!-- ⚠️ MinHeight = **恒定卡片高度**（两个视图同一个值 ⇒ 进出 CPU 调校视图卡片不跳）。
-               2026-11-29 第二次标定：给「偏移电压」加了标题与说明之后，CPU 调校视图的内容
-               长到 689（系统模式 615）；两个视图都钉 690，进出仍不跳，页面总高 748 也不出滚动条。
+               2026-11-29 第三次标定：CPU 调校视图的内容实测 635（去掉「偏移电压」下面那句解释、
+               六路行距 12→10 之后从 689 收下来的）；系统模式那侧现在列 5 条电源计划（约 646）。
+               两个视图都钉 650 —— 比两边内容都略高一点，进出不跳，页面总高 678 仍一屏装得下。
                系统模式那个视图内部有星号间隔行，多出来的高度会被均匀摊到三段留白上。 -->
-          <DockPanel x:Name="SysModeView" MinHeight="690">
+          <DockPanel x:Name="SysModeView" MinHeight="650">
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Mode}"/>
@@ -308,7 +309,7 @@
             </StackPanel>
           </Grid>
         </DockPanel>
-          <ui:CpuTuningPanel x:Name="CpuPanel" Visibility="Collapsed" MinHeight="690"
+          <ui:CpuTuningPanel x:Name="CpuPanel" Visibility="Collapsed" MinHeight="650"
                              BackRequested="CpuPanel_Back"/>
         </Grid>
       </Border>

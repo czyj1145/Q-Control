@@ -245,7 +245,10 @@ internal static class PostHandlers
         if (key is null || name is null) return BadRequest("需要 key 与 name");
         if (!st.SetCpuConfigName(key, name))
             return BadRequest("配置键不对，或名字要 1~16 个字");
-        return Ok(new JsonObject { ["key"] = key, ["name"] = name.Trim() });
+        // ⚠️ `ok` 必须带上（2026-11-29 用户报「改名成功也显示失败」）：界面那条窄写接口
+        //    （UiActions.Post）是按回包里的 `ok` 判成败的，写成 `{key, name}` 就等于
+        //    "名字存进去了、界面报失败" —— 而且外面那三行也不会当场刷新。
+        return Ok(new JsonObject { ["ok"] = true, ["key"] = key, ["name"] = name.Trim() });
     }
 
     /// <summary>

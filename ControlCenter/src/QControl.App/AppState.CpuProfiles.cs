@@ -46,28 +46,15 @@ public sealed partial class AppState
     private string? _cpuLastError;
 
     /// <summary>
-    /// ThrottleStop 是否在跑 —— **只用于界面禁用**（它在写 MSR，我们写进去会被它改回）。
+    /// ThrottleStop 是否在跑 —— **只用于界面提示**（它守着同一批 MSR，我们写进去会被它改回）。
     /// 不参与写入决策：真写了仍按"写后读回"照实报错，不靠猜是谁改的（2026-11-29 定的口径）。
-    /// 每 2 秒缓存一次，别在采样拍上反复扫进程表。
+    ///
+    /// ⚠️ 必须走 <see cref="ThrottleStopGuard.IsRunning"/>，别再自己 `GetProcessesByName("ThrottleStop")`
+    ///    （2026-11-29 用户报「怎么还是识别不到我开了 TS」）：那条是**精确名**匹配，而汉化版
+    ///    进程名是 `ThrottleStop v9.6.0 Chs` ⇒ 明明开着也永远报"没在跑"。
+    ///    守卫那边按**前缀**匹配（Toolhelp 快照 + 1 秒缓存），功耗墙写入侧用的也是它 —— 两处必须同一份判断。
     /// </summary>
-    public bool TsRunning
-    {
-        get
-        {
-            var now = DateTime.UtcNow;
-            if ((now - _tsCheckedAt).TotalSeconds < 2) return _tsRunning;
-            _tsCheckedAt = now;
-            try
-            {
-                _tsRunning = System.Diagnostics.Process.GetProcessesByName("ThrottleStop").Length > 0;
-            }
-            catch { _tsRunning = false; }
-            return _tsRunning;
-        }
-    }
-
-    private static DateTime _tsCheckedAt;
-    private static bool _tsRunning;
+    public bool TsRunning => QControl.Hal.Msr.ThrottleStopGuard.IsRunning();
 
     /// <summary>
     /// CPU 配置总开关（默认开）。关掉后**不再按配置写 MSR**，并交回固件那对墙 + 欠压归零。
