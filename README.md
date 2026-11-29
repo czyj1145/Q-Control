@@ -2,7 +2,7 @@
 
 <!-- 主仓 GitHub（公开），Gitee 为同步镜像；改版本号时同步 release 徽章与 ControlCenter/VERSION -->
 [![Build](https://github.com/czyj1145/Q-Control/actions/workflows/ci.yml/badge.svg)](https://github.com/czyj1145/Q-Control/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.1.0-2ea043)](https://github.com/czyj1145/Q-Control/releases)
+[![Release](https://img.shields.io/badge/release-v0.2.0-2ea043)](https://github.com/czyj1145/Q-Control/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078d4)](#下载)
 [![.NET](https://img.shields.io/badge/.NET-10-512bd4)](#下载)
@@ -59,7 +59,7 @@
 其中 **PCH 温度、CPU 电压、CPU PL1·PL2** 需要系统中的 ring0 驱动 PawnIO：
 
 - 安装版：安装时自动装好，无需操作；
-- 绿色版：需先跑一次 [PawnIO 安装程序](https://pawnio.eu)（管理员），再重启 Q-Control。
+- 绿色版：首次双击时弹一次 UAC，用包内自带的驱动文件自动装好（几秒钟），装完继续启动，无需单独安装。
 
 没装也不影响其它功能，只是这三项整行隐藏（不显示占位值）。PawnIO 为 GPL-2.0，许可全文随包附在 `third_party/pawnio/COPYING`。
 
