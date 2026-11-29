@@ -219,6 +219,8 @@ internal partial class CpuTuningPanel : UserControl
 
             // 和电源计划同一套选中态（描边 + 淡底），不用额外的"当前"字样
             btn.Style = (Style)FindResource(key == _active ? "PlanRowOn" : "PlanRow");
+            // ThrottleStop 正守着 MSR：我们写进去会被它改回 ⇒ 直接禁用，点了只会报失败
+            btn.IsEnabled = !p.TsRunning && !_busy;
         }
 
         _syncing = true;
@@ -252,9 +254,15 @@ internal partial class CpuTuningPanel : UserControl
             : $"当前在用「{name2}」。读不到固件那份上限（实际值以 CPU 里的 MSR 为准）。";
 
         var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
-        EditBlock.IsEnabled = hasPl || p.VoltAvailable;
-        ApplyButton.IsEnabled = EditBlock.IsEnabled && !_busy;
-        ResetButton.IsEnabled = EditBlock.IsEnabled && !_busy;
+        var canEdit = !p.TsRunning && (hasPl || p.VoltAvailable);
+        EditBlock.IsEnabled = canEdit;
+        ApplyButton.IsEnabled = canEdit && !_busy;
+        ResetButton.IsEnabled = canEdit && !_busy;
+
+        // 只有 TS 接管时才把那行提示放出来（用户要求常态不要这两处提示）
+        StateLine.Visibility = p.TsRunning ? Visibility.Visible : Visibility.Collapsed;
+        if (p.TsRunning)
+            StateLine.Text = "ThrottleStop 正在运行：功耗墙与欠压由它接管，退出后才能在这里调整。";
     }
 
     private static int? Int(JsonObject? o, string key)

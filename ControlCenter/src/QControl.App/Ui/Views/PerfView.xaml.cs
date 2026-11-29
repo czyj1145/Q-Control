@@ -1030,6 +1030,11 @@ public partial class PerfView : UserControl
         // 只摆一行入口（有通道才摆 —— 没有可调的东西就不给入口）。
         CpuTuningBlock.Visibility = Visibility.Collapsed;
         CpuEntry.Visibility = hasPl || hasVolt ? Visibility.Visible : Visibility.Collapsed;
+        CpuDetailLink.IsHitTestVisible = !p.TsRunning;
+        CpuDetailLink.Opacity = p.TsRunning ? 0.4 : 1.0;
+        CpuDetailLink.ToolTip = p.TsRunning
+            ? "ThrottleStop 正在运行：退出后才能调整 CPU 配置"
+            : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）";
         // 外面这张卡能"看 + 切"三套配置（但不能调数值，调数值要进详细视图）。
         if (p.Configs is { } cfgAll)
         {
@@ -1044,6 +1049,7 @@ public partial class PerfView : UserControl
                 var p2 = Int(c, "pl2_w");
                 _cfgVals[key].Text = p1 is { } w1 ? w1 + (p2 is { } w2 ? " / " + w2 : "") + " W" : "—";
                 btn.Style = (Style)FindResource(key == _activeConfig ? "PlanRowOn" : "PlanRow");
+                btn.IsEnabled = !p.TsRunning;   // TS 守着 MSR：此时点了只会报"写后读回不一致"
             }
         }
 
@@ -1573,6 +1579,12 @@ public partial class PerfView : UserControl
     /// </summary>
     private void CpuEntry_Click(object sender, MouseButtonEventArgs e)
     {
+        if (_api.CpuPower().TsRunning)
+        {
+            Toast("ThrottleStop 正在运行：退出后才能调整 CPU 配置", false);
+            return;
+        }
+
         SysModeView.Visibility = Visibility.Collapsed;
         CpuPanel.Visibility = Visibility.Visible;   // IsVisibleChanged 里会拉一次真值
     }

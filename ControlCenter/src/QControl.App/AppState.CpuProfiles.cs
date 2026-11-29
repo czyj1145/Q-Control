@@ -45,6 +45,30 @@ public sealed partial class AppState
     /// <summary>上一次失败的原因 —— 同一条原因只打一行日志。</summary>
     private string? _cpuLastError;
 
+    /// <summary>
+    /// ThrottleStop 是否在跑 —— **只用于界面禁用**（它在写 MSR，我们写进去会被它改回）。
+    /// 不参与写入决策：真写了仍按"写后读回"照实报错，不靠猜是谁改的（2026-11-29 定的口径）。
+    /// 每 2 秒缓存一次，别在采样拍上反复扫进程表。
+    /// </summary>
+    public bool TsRunning
+    {
+        get
+        {
+            var now = DateTime.UtcNow;
+            if ((now - _tsCheckedAt).TotalSeconds < 2) return _tsRunning;
+            _tsCheckedAt = now;
+            try
+            {
+                _tsRunning = System.Diagnostics.Process.GetProcessesByName("ThrottleStop").Length > 0;
+            }
+            catch { _tsRunning = false; }
+            return _tsRunning;
+        }
+    }
+
+    private static DateTime _tsCheckedAt;
+    private static bool _tsRunning;
+
     /// <summary>当前选中的配置键（配置树里没有 / 写坏 ⇒ 退回 c1）。</summary>
     public string ActiveCpuConfig
     {
@@ -260,6 +284,8 @@ public sealed partial class AppState
 
         o["dptf_pl1_w"] = liveOn?.Pl1Watts;
         o["dptf_source"] = liveOn is not null ? "mmio" : null;
+        // TS 在跑 ⇒ 界面把 CPU 配置那几块置灰（只读不写；进程检测只用于显示，不参与写入判定）
+        o["ts_running"] = TsRunning;
         o["dptf_pl1_ref_w"] = mode is null ? null : Current.DptfPl1For(mode);
         o["mmio_pl2_w"] = live?.Pl2Watts;
 
