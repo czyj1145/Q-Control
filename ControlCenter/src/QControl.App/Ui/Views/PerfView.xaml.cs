@@ -219,6 +219,10 @@ public partial class PerfView : UserControl
         _api = api;
         InitializeComponent();
 
+        // ⚠️ 必须在 InitializeComponent 之后：CpuPanel 是 XAML 里造出来的，
+        //    之前调用拿到的是 null（2026-11-29 踩过，PerfView 构造直接 NRE）。
+        CpuPanel.Attach(api);
+
         BuildModes();
         BuildAutoRow();
         BuildGfx();
@@ -1015,7 +1019,11 @@ public partial class PerfView : UserControl
                       && p.GtMv is not null && p.GtUnsliceMv is not null
                       && p.SaMv is not null && p.ECacheMv is not null;
 
-        CpuTuningBlock.Visibility = hasPl || hasVolt ? Visibility.Visible : Visibility.Collapsed;
+        // 2026-11-29：CPU 调校整块搬进了 CpuTuningPanel（进入后替换整张卡），这张卡不再直接调 CPU，
+        // 只摆一行入口（有通道才摆 —— 没有可调的东西就不给入口）。
+        CpuTuningBlock.Visibility = Visibility.Collapsed;
+        CpuEntry.Visibility = hasPl || hasVolt ? Visibility.Visible : Visibility.Collapsed;
+        CpuEntryText.Text = "CPU 调校 · 当前「" + AppState.CpuConfigLabel(_activeConfig) + "」";
 
         // 通道不可用（没提权 / AMD / 驱动没装）：**不收起**，整块照常摆在页面上但全部置灰
         // （2026-11-28 用户要求：不支持的不隐藏，改成滑块和按钮变灰、不可点击不可拖动）。
@@ -1408,15 +1416,23 @@ public partial class PerfView : UserControl
 
 
 
-    /// <summary>打开二级窗口：三套 CPU 配置的选择 + 编辑（与系统模式无关）。</summary>
-    private void CpuConfigOpen_Click(object sender, MouseButtonEventArgs e)
+    /// <summary>
+    /// 进入 CPU 调校：**整张左卡换成 CpuTuningPanel**（用户要求"进入后直接替换系统模式卡"），
+    /// 面板自带"返回"，回来时把系统模式视图换回来并对齐一次状态。
+    /// </summary>
+    private void CpuEntry_Click(object sender, MouseButtonEventArgs e)
     {
-        var w = new CpuTuningWindow(_api) { Owner = Window.GetWindow(this) };
-        // 窗口里可能换了套 / 改了值：关掉时强制回填一次，别让主界面停在旧值上。
-        w.Closed += (_, _) => { _plForceSync = true; RefreshCpuPower(); };
-        w.Show();
+        SysModeView.Visibility = Visibility.Collapsed;
+        CpuPanel.Visibility = Visibility.Visible;   // IsVisibleChanged 里会拉一次真值
     }
 
+    private void CpuPanel_Back(object? sender, EventArgs e)
+    {
+        CpuPanel.Visibility = Visibility.Collapsed;
+        SysModeView.Visibility = Visibility.Visible;
+        _plForceSync = true;
+        RefreshCpuPower();      // 回来时把入口那行"当前配置"和状态标签对齐
+    }
     /// <summary>
     /// 「复位」：六路欠压回 0 mV，功耗墙回到**这套配置的初始值**
     /// （配置 1/2/3 = 档案里的 35 / 55 / 110 W），并把这份值记进这套配置。

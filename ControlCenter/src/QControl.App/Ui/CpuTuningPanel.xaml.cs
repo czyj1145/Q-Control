@@ -7,15 +7,15 @@ using QControl.Core.Power;
 namespace QControl.App.Ui;
 
 /// <summary>
-/// CPU 调校的二级窗口：三套配置（c1/c2/c3）各自独立，点卡片即切换。
+/// CPU 调校面板：三套配置（c1/c2/c3）各自独立，点卡片即切换（2026-11-29）。
 ///
-/// 与系统模式**无关**：这里选的是"用哪套 CPU 配置"，切办公/游戏/狂暴不会改动它，
-/// 只有点卡片 / 点应用才写 MSR。
+/// 嵌在性能页左卡里 —— 进入时整张卡替换掉"系统模式"视图，返回时换回去。
+/// 与系统模式**无关**：这里选的是"用哪套 CPU 配置"，切办公/游戏/狂暴不会改动它。
 /// 数值一律以**读回来的真值**为准（切套后、应用后都重新读），不拿滑块上的值冒充。
 /// </summary>
-internal partial class CpuTuningWindow : Window
+internal partial class CpuTuningPanel : UserControl
 {
-    private readonly LocalApi _api;
+    private LocalApi? _api;
 
     private readonly Dictionary<string, Border> _cards = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBlock> _vals = new(StringComparer.Ordinal);
@@ -35,9 +35,11 @@ internal partial class CpuTuningWindow : Window
     private bool _syncing;
     private bool _busy;
 
-    public CpuTuningWindow(LocalApi api)
+    /// <summary>点「返回」：托管方（性能页）负责把"系统模式"视图换回来。</summary>
+    public event EventHandler? BackRequested;
+
+    public CpuTuningPanel()
     {
-        _api = api;
         InitializeComponent();
 
         _cards["c1"] = Card1; _cards["c2"] = Card2; _cards["c3"] = Card3;
@@ -63,8 +65,19 @@ internal partial class CpuTuningWindow : Window
             if (!_syncing) Pl2Value.Text = CpuPowerLimit.Label((int)Math.Round(e.NewValue));
         };
 
-        Loaded += (_, _) => Reload();
+        // 每次变成可见（进入这个视图）都重新拉一次真值 —— 外面可能刚切过系统模式。
+        IsVisibleChanged += (_, _) => { if (IsVisible) Reload(); };
     }
+
+    /// <summary>注入后端访问口（构造由 XAML 完成，拿不到构造参数）。</summary>
+    public void Attach(LocalApi api)
+    {
+        _api = api;
+        if (IsVisible) Reload();
+    }
+
+    /// <summary>托管方主动要求刷新（例如返回后再进来）。</summary>
+    public void Refresh() => Reload();
 
     private void BuildVoltTabs()
     {
@@ -88,6 +101,7 @@ internal partial class CpuTuningWindow : Window
     /// <summary>从后端拉一次真值，刷新三张卡 + 编辑区。</summary>
     private void Reload()
     {
+        if (_api is null) return;
         var p = _api.CpuPower();
         _active = p.ActiveConfig ?? "c1";
         _pl1 = p.Pl1;
@@ -113,7 +127,6 @@ internal partial class CpuTuningWindow : Window
                 _subs[key].Text = "";
             }
 
-            // 选中的那张全亮，其余压暗（不改边框，避免跟 CardTag 的样式打架）
             card.Opacity = key == _active ? 1.0 : 0.55;
             card.Cursor = key == _active ? Cursors.Arrow : Cursors.Hand;
         }
@@ -179,7 +192,7 @@ internal partial class CpuTuningWindow : Window
     /// <summary>点卡片 = 切到那一套（立即写 MSR）。</summary>
     private void Config_Click(object sender, MouseButtonEventArgs e)
     {
-        if (_busy) return;
+        if (_busy || _api is null) return;
         if ((sender as FrameworkElement)?.Tag is not string key || key == _active) return;
 
         _busy = true;
@@ -198,7 +211,7 @@ internal partial class CpuTuningWindow : Window
     /// <summary>把滑块写进 CPU，并记进当前这套配置。</summary>
     private void Apply_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
+        if (_busy || _api is null) return;
 
         var body = new JsonObject { ["key"] = _active };
         body["pl1_w"] = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), _pl1 ?? 0);
@@ -225,7 +238,7 @@ internal partial class CpuTuningWindow : Window
     /// <summary>这一套回到初始值（配置 1/2/3 = 档案里的 35/55/110 W），欠压归零。</summary>
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
+        if (_busy || _api is null) return;
 
         var p = _api.CpuPower();
         if (p.DefaultPl1 is not { } d1 || p.DefaultPl2 is not { } d2)
@@ -263,10 +276,5 @@ internal partial class CpuTuningWindow : Window
         }
     }
 
-    private void DragBar_MouseDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ChangedButton == MouseButton.Left) DragMove();
-    }
-
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Back_Click(object sender, MouseButtonEventArgs e) => BackRequested?.Invoke(this, EventArgs.Empty);
 }
