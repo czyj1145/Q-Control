@@ -58,6 +58,15 @@ public class CpuPowerLimitTests
         Assert.False(CpuPowerLimit.Pl2BelowPl1(80, 80));
     }
 
+    [Fact]
+    public void 非法配对给出可复用的提示_合法配对没有提示()
+    {
+        Assert.Null(CpuPowerLimit.PairError(110, 157));
+        Assert.Null(CpuPowerLimit.PairError(80, 80));   // 相等合法
+        Assert.Equal("PL2（60 W）低于 PL1（80 W）：CPU 会按 PL1 跑，PL2 不会生效；请把 PL2 调到不低于 PL1。",
+            CpuPowerLimit.PairError(80, 60));
+    }
+
     // ---- 上限跟着"当前读到的值"走（换机型也能正常调，2026-11-29）----
 
     [Theory]

@@ -84,7 +84,11 @@
           <Slider x:Name="Pl2Slider" Style="{StaticResource RangeSlider}"
                   Margin="0,6,0,0" Minimum="15" Maximum="175" SmallChange="5" LargeChange="10"
                   TickFrequency="5" IsSnapToTickEnabled="True"
-                  ToolTip="短时爆发功耗墙（PL2）。低于 PL1 时 CPU 会按 PL1 跑，两个值里就有一个是摆设"/>
+                  ToolTip="短时爆发功耗墙（PL2）。必须不低于 PL1：低于 PL1 时 CPU 会按 PL1 跑，这一条不会生效，应用也会被拦住"/>
+          <!-- PL2 低于 PL1 时 CPU 按 PL1 跑 —— 这不是"提示一下就放行"，应用要跟着拦（2026-11-29） -->
+          <TextBlock x:Name="Pl2Warn" Style="{StaticResource HintText}" Visibility="Collapsed"
+                     TextWrapping="Wrap" Margin="0,4,0,0"
+                     Foreground="{DynamicResource WarnBrush}"/>
         </StackPanel>
 
         <!-- 六路欠压：只留一个「偏移电压」小节标题，**不写解释**

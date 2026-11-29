@@ -350,6 +350,29 @@ public static partial class PowerPlans
         if (cur is null && voltNow is null)
             return new JsonObject { ["ok"] = false, ["error"] = "没有可用的 MSR 通道（PawnIO / IntelMSR 模块不可用）" };
 
+        // ---- 0b. PL2 < PL1 的组合一律拒绝（2026-11-29 用户定：不能只提示）----
+        // ⚠️ 必须放在写电压**之前**：SetCpuLimit 是先写电压后写墙，等发现墙非法再回头，
+        //    就已经留下"欠压生效了、墙没动"的半截状态。
+        //    只在真的要动墙时判（pl1/pl2 至少一个给了值）：总开关关闭那次 `{null, null, 0…}`
+        //    只是归零欠压，不该被旧配置里的一对非法墙挡住。
+        //    只给了一个墙时，另一头按当前 MSR 补齐 —— 防止"只改 PL1、把 PL2 留在下面"溜过去。
+        if (cur is { } wallNow && (pl1Watts is not null || pl2Watts is not null))
+        {
+            var wantPl1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(pl1Watts ?? wallNow.Pl1Watts, wallNow.Pl1Watts);
+            var wantPl2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(pl2Watts ?? wallNow.Pl2Watts, wallNow.Pl2Watts);
+            if (QControl.Core.Power.CpuPowerLimit.PairError(wantPl1, wantPl2) is { } pairError)
+                return new JsonObject
+                {
+                    ["ok"] = false,
+                    ["pl_pair_invalid"] = true,
+                    ["pl1_w"] = wantPl1,
+                    ["pl2_w"] = wantPl2,
+                    ["pl_available"] = true,
+                    ["source"] = "pawnio",
+                    ["error"] = pairError,
+                };
+        }
+
         // ---- 1. 电压偏移 ----
         var wroteAnyVolt = false;
         foreach (var (plane, want) in new[]

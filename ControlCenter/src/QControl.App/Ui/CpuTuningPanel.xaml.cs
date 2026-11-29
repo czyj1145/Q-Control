@@ -44,6 +44,9 @@ internal partial class CpuTuningPanel : UserControl
     private bool _syncing;
     private bool _busy;
 
+    /// <summary>当前这组控件能不能改（总开关 / TS / 通道状态），由 ApplyLockState 维护。</summary>
+    private bool _canEdit;
+
     /// <summary>
     /// 上一次回填到滑块上的值（= 这一拍的基线）。「应用」只提交**偏离基线**的字段，
     /// 免得"只改 PL1、顺手把当前 MSR 里的六路欠压一起写成我们的配置"
@@ -88,11 +91,16 @@ internal partial class CpuTuningPanel : UserControl
 
         Pl1Slider.ValueChanged += (_, e) =>
         {
-            if (!_syncing) Pl1Value.Text = CpuPowerLimit.Label((int)Math.Round(e.NewValue));
+            if (_syncing) return;
+            Pl1Value.Text = CpuPowerLimit.Label((int)Math.Round(e.NewValue));
+            // 拖 PL1 也会把 PL2 拖进"低于 PL1"的非法区 ⇒ 提示和应用按钮都要跟着变
+            RefreshPlPairState();
         };
         Pl2Slider.ValueChanged += (_, e) =>
         {
-            if (!_syncing) Pl2Value.Text = CpuPowerLimit.Label((int)Math.Round(e.NewValue));
+            if (_syncing) return;
+            Pl2Value.Text = CpuPowerLimit.Label((int)Math.Round(e.NewValue));
+            RefreshPlPairState();
         };
 
         // 每次变成可见（进入这个视图）都重新拉一次真值 —— 外面可能刚切过系统模式 / 配置。
@@ -428,10 +436,9 @@ internal partial class CpuTuningPanel : UserControl
         // ⚠️ TS 在跑 ⇒ 整块灰掉（2026-11-29 用户要求「TS 接管时变灰」）：
         //    它的 profile 守着同一批 MSR，这里改什么都会被改回。颜色比解释更直接；
         //    状态行仍把原因写清楚，免得"灰了不知道为什么"。
-        var canEdit = p.CpuEnabled && !tsOn && (hasPl || p.VoltAvailable);
-        EditBlock.IsEnabled = canEdit;
-        ApplyButton.IsEnabled = canEdit && !_busy;
-        ResetButton.IsEnabled = canEdit && !_busy;
+        _canEdit = p.CpuEnabled && !tsOn && (hasPl || p.VoltAvailable);
+        EditBlock.IsEnabled = _canEdit;
+        ResetButton.IsEnabled = _canEdit && !_busy;
 
         // 常态不占地方；只有"这条通道现在不按你的安排走"时才占一行说明
         StateLine.Visibility = p.TsRunning || !p.CpuEnabled ? Visibility.Visible : Visibility.Collapsed;
@@ -440,6 +447,27 @@ internal partial class CpuTuningPanel : UserControl
                              + "不是它此刻的设定。想在这里调，先退出它。";
         else if (!p.CpuEnabled)
             StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
+
+        // ⚠️ ApplyButton 不在这里直给：PL2 低于 PL1 时即使通道可用也不能点「应用」
+        RefreshPlPairState();
+    }
+
+    /// <summary>
+    /// 按**界面上正显示的两个值**判配对（拖动时就要跟着变，不读回包）。
+    /// 先过一遍带当前值的钳制，免得滑块还停在 Minimum 时误报。
+    /// </summary>
+    private (int Pl1, int Pl2) ShownWalls()
+        => (CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), _pl1 ?? 0),
+            CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), _pl2 ?? 0));
+
+    /// <summary>非法配对：显示 PL2 下方那行警告，并把「应用」置灰（复位仍可用作逃生口）。</summary>
+    private void RefreshPlPairState()
+    {
+        var (pl1, pl2) = ShownWalls();
+        var error = CpuPowerLimit.PairError(pl1, pl2);
+        Pl2Warn.Text = error ?? "";
+        Pl2Warn.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
+        ApplyButton.IsEnabled = _canEdit && !_busy && error is null;
     }
 
     private static int? Int(JsonObject? o, string key)
@@ -546,13 +574,27 @@ internal partial class CpuTuningPanel : UserControl
         //    配置里」的另一半）：以前是全量提交，用户只动 PL1，滑块上那六路欠压（往往还是
         //    ThrottleStop 留在寄存器里的值）也会被一起写进这套配置 —— 那就成了"我们的配置
         //    里凭空多出一份别人的欠压"。没动过的项一个字节都不发。
+        var (pl1, pl2) = ShownWalls();
+
+        // 按钮灰着仍挡不住「回车 / 连点」这类路径，这里再拦一次。只提示、不替用户改数。
+        if (CpuPowerLimit.PairError(pl1, pl2) is { } pairError)
+        {
+            Notice?.Invoke(pairError, false);
+            RefreshPlPairState();
+            return;
+        }
+
         var body = new JsonObject { ["key"] = _active };
         var changed = 0;
 
-        var pl1 = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), _pl1 ?? 0);
-        var pl2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), _pl2 ?? 0);
-        if (_basePl1 != pl1) { body["pl1_w"] = pl1; changed++; }
-        if (_basePl2 != pl2) { body["pl2_w"] = pl2; changed++; }
+        // 功耗墙**成对**提交：写入通道按"只要动了一条就校验这一对"来拦，
+        // 只发 pl1_w 会把 PL2 留在旧值上 —— 界面上看到的和真正写进 CPU 的对不上。
+        if (_basePl1 != pl1 || _basePl2 != pl2)
+        {
+            body["pl1_w"] = pl1;
+            body["pl2_w"] = pl2;
+            changed++;
+        }
 
         foreach (var (plane, _, _) in VoltPlanes)
         {
@@ -593,12 +635,15 @@ internal partial class CpuTuningPanel : UserControl
         var p = _api.CpuPower();
         int? d1 = p.DefaultPl1, d2 = p.DefaultPl2;
         var hasDefaults = d1 is not null && d2 is not null;
+        // 初始值本身若是一对非法墙（档案写坏 / 别的机型实测值写反了），也不能照着写进去。
+        var defaultPairError = hasDefaults ? CpuPowerLimit.PairError(d1!.Value, d2!.Value) : null;
+        var writeWalls = hasDefaults && defaultPairError is null;
 
         // ⚠️ 没配过初始墙的机型（档案没实测值、也没开机观测到固件墙）不是"不能复位"：
         //    项目口径是「恢复默认/恢复出厂只归零欠压、不动墙」—— 这里也一样。
         //    没墙值就只发六路 0，别把复位按钮整块废掉（2026-11-29）。
         var body = new JsonObject { ["key"] = _active };
-        if (hasDefaults)
+        if (writeWalls)
         {
             body["pl1_w"] = d1;
             body["pl2_w"] = d2;
@@ -616,11 +661,12 @@ internal partial class CpuTuningPanel : UserControl
         {
             var r = _api.Post("/api/power/cpu-config", body);
             var name = _nameLabels.TryGetValue(_active, out var l) ? l.Text : _active;
-            Notice?.Invoke(r.Ok
-                ? hasDefaults
-                    ? $"「{name}」已回到初始值 {d1} / {d2} W，欠压归零。"
-                    : $"「{name}」六路欠压已归零（本机没有初始墙值，功耗墙保持当前值）。"
-                : r.Why("复位失败"), r.Ok);
+            var okNote = writeWalls
+                ? $"「{name}」已回到初始值 {d1} / {d2} W，欠压归零。"
+                : defaultPairError is not null
+                    ? $"「{name}」六路欠压已归零（初始值 PL2 低于 PL1，功耗墙保持当前值）。"
+                    : $"「{name}」六路欠压已归零（本机没有初始墙值，功耗墙保持当前值）。";
+            Notice?.Invoke(r.Ok ? okNote : r.Why("复位失败"), r.Ok);
         }
         finally
         {

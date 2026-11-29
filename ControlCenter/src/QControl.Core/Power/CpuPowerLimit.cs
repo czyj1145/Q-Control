@@ -71,7 +71,18 @@ public static class CpuPowerLimit
 
     /// <summary>
     /// 两个墙的合理性检查：PL2 低于 PL1 时 Intel 会按 PL1 跑，
-    /// 用户看到的"两个值"就有一半是摆设 —— 界面上要提示，但**不强行改用户的输入**。
+    /// 用户看到的"两个值"就有一半是摆设。
+    /// ⚠️ 2026-11-29 用户定：不能只提示 —— 界面挡住「应用」，写入通道也拒绝这一对值。
+    ///    但**不擅自改用户的输入**（不把 PL2 抬到 PL1），由用户自己决定调哪一头。
     /// </summary>
     public static bool Pl2BelowPl1(int pl1Watts, int pl2Watts) => pl2Watts < pl1Watts;
+
+    /// <summary>
+    /// 非法配对的统一回执：界面提示与写入拒绝共用同一句话。
+    /// null = 这一对合法（相等也合法）。
+    /// </summary>
+    public static string? PairError(int pl1Watts, int pl2Watts)
+        => Pl2BelowPl1(pl1Watts, pl2Watts)
+            ? $"PL2（{pl2Watts} W）低于 PL1（{pl1Watts} W）：CPU 会按 PL1 跑，PL2 不会生效；请把 PL2 调到不低于 PL1。"
+            : null;
 }
