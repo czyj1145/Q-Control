@@ -30,9 +30,9 @@
         <TextBlock Text="CPU 调校" Style="{StaticResource CardTitle}"/>
       </StackPanel>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-        <ctrl:SwitchButton x:Name="CpuSwitch" Style="{StaticResource SwitchButton}"
-                           Margin="0,0,12,0" Click="CpuSwitch_Click"
-                           ToolTip="CPU 配置总开关：关掉就交回固件墙，不再按配置写 CPU"/>
+        <!-- ⚠️ 这里**没有**总开关（2026-11-29 用户要求去掉）：开关只有外面「系统模式」卡上那一颗，
+             进这个视图之前它就是开着的（关着进不来），再摆一颗等于同一个东西两个把手。
+             要关就点「‹ 返回」回外面关。 -->
         <TextBlock x:Name="BackLink" Text="‹ 返回" FontSize="12" Cursor="Hand"
                    MouseLeftButtonUp="Back_Click" Foreground="{DynamicResource TxtBrush}"
                    ToolTip="回到系统模式（配置已经实时生效，返回不影响）"/>
@@ -89,8 +89,11 @@
                   ToolTip="短时爆发功耗墙（PL2）。低于 PL1 时 CPU 会按 PL1 跑，两个值里就有一个是摆设"/>
         </StackPanel>
 
-        <!-- 六路欠压：六行各自一条（一眼看全六路，不用切平面） -->
-        <StackPanel x:Name="VoltRows" Grid.Row="3" Margin="0,10,0,0"/>
+        <!-- 六路欠压：六行各自一条（一眼看全六路，不用切平面）
+             ⚠️ VerticalAlignment=Center：六行固定 44 高之后，卡里剩下的高度全落在它们**下面**
+                （SA 与底部按钮之间一条真空）。居中后余量上下对半分，看着才是排开的。 -->
+        <StackPanel x:Name="VoltRows" Grid.Row="3" Margin="0,10,0,0"
+                    VerticalAlignment="Center"/>
 
         <DockPanel Grid.Row="4" LastChildFill="True" Margin="0,6,0,0">
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"

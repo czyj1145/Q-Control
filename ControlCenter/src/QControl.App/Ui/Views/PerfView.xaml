@@ -56,7 +56,11 @@
       <!-- 间隔由 UiKit.ApplyCardGap(CardGrid) 统一发放，卡上不写 Margin -->
       <Border Grid.Column="0" Style="{StaticResource CardBox}">
         <Grid>
-          <DockPanel x:Name="SysModeView" MinHeight="700">
+          <!-- ⚠️ MinHeight = **恒定卡片高度**（两个视图同一个值 ⇒ 进出 CPU 调校视图卡片不跳）。
+               2026-11-29 从 700 收到 620：实测"系统模式"内容 615、"CPU 调校"内容 583，
+               700 白留了 100px 在卡里 —— 用户说的"空白太多"就是它。
+               取 620 的理由：比两个视图的内容都高一点点（进出不跳），又不给多余高度。 -->
+          <DockPanel x:Name="SysModeView" MinHeight="620">
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Mode}"/>
@@ -86,13 +90,23 @@
             </StackPanel>
           </Grid>
 
-          <!-- 两行 + 一个星号间隔行 = justify-content:space-between 的等价物
-               （内容比卡片高时星号行自然收成 0，不会把内容挤扁） -->
+          <!-- 四块内容 + 三条星号间隔行 = **均匀分布**（等价 justify-content:space-between
+               摊到每一段之间）。
+               ⚠️ 2026-11-29 用户：「性能页的空白太多了」。原来只有**一条**星号行、摆在
+                  「亮度」和「CPU 配置」之间 ⇒ 100px 的高度全落在一个洞里，看着像没画完。
+                  现在四块（三档 / 亮度 / CPU 配置 / 电源计划）各自独占一行，余量由三条星号行
+                  平分 —— 所以看到的是"三段均匀留白"，不是中间一个真空。
+               ⚠️ 卡片高度仍是**恒定 700**（SysModeView / CpuPanel 的 MinHeight）：
+                  进 CPU 调校视图时卡片不跟着变高变矮。内容比卡片高时星号行自动收成 0。 -->
           <Grid>
             <Grid.RowDefinitions>
-              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>   <!-- ① 三档 + 拔电自动切档 -->
               <RowDefinition Height="*"/>
-              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>   <!-- ② 内建屏亮度 -->
+              <RowDefinition Height="*"/>
+              <RowDefinition Height="Auto"/>   <!-- ③ CPU 配置 -->
+              <RowDefinition Height="*"/>
+              <RowDefinition Height="Auto"/>   <!-- ④ 电源计划 -->
             </Grid.RowDefinitions>
 
             <!-- ① 三档（办公 / 游戏 / 狂暴）：按钮 + 该档实测功耗墙 -->
@@ -110,45 +124,39 @@
                       语义要求 IsOn 只由真值渲染，写死在 XAML 里就会被 WPF 的按钮状态带跑。
                    ⚠️ 没有电池的机型整行收起（这里没有"拔掉适配器"这回事，见 SyncAutoRow） -->
               <StackPanel x:Name="AutoHost" Margin="0,10,0,0" Visibility="Collapsed"/>
+            </StackPanel>
 
-              <!-- 笔记本屏幕亮度（2026-11-05）：切档会切电源计划，而每条计划各自存着「显示器亮度」
+            <!-- ② 笔记本屏幕亮度（2026-11-05）：切档会切电源计划，而每条计划各自存着「显示器亮度」
                    索引（本机 平衡 75 / 办公 55 / 游戏 50 / 高性能 40）⇒ 一切档屏幕就跳。
                    这里给一个就地能拨的入口。语义 = **每档各自记住**：写亮度会同时更新
                    当前那条计划的索引，所以这档调到多少、切走再切回来还是多少。
                    ⚠️ 只对**内建屏**有效：外接显示器走 DDC/CI，这套 WMI 管不到。
                    ⚠️ 读不到内建屏（外接屏 / 台式机）时整块隐藏，不留拖了没反应的滑块；
                       合盖时置灰并在数值位置写"已合盖"（见 SyncBrightEnabled）。 -->
-              <StackPanel x:Name="BrightBlock" Margin="0,12,0,0" Visibility="Collapsed">
-                <Grid>
-                  <TextBlock Text="内建屏亮度" Style="{StaticResource RowLabel}"/>
-                  <TextBlock x:Name="BrightValue" Text="读取中…" HorizontalAlignment="Right"
-                             FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
-                             Typography.NumeralAlignment="Tabular"
-                             Foreground="{DynamicResource TxtBrush}"/>
-                </Grid>
-                <Slider x:Name="BrightSlider" Style="{StaticResource RangeSlider}"
-                        Minimum="0" Maximum="100" SmallChange="1" LargeChange="10"
-                        Margin="0,6,0,0"
-                        ToolTip="笔记本内建屏的亮度（0~100）。亮度记在当前电源计划上 —— 切模式会回到目标计划自己的值。外接显示器不走这套接口，这里调不到它；合盖时内建屏断电，调了也看不见"/>
-              </StackPanel>
+            <StackPanel x:Name="BrightBlock" Grid.Row="2" Visibility="Collapsed">
+              <Grid>
+                <TextBlock Text="内建屏亮度" Style="{StaticResource RowLabel}"/>
+                <TextBlock x:Name="BrightValue" Text="读取中…" HorizontalAlignment="Right"
+                           FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                           Typography.NumeralAlignment="Tabular"
+                           Foreground="{DynamicResource TxtBrush}"/>
+              </Grid>
+              <Slider x:Name="BrightSlider" Style="{StaticResource RangeSlider}"
+                      Minimum="0" Maximum="100" SmallChange="1" LargeChange="10"
+                      Margin="0,6,0,0"
+                      ToolTip="笔记本内建屏的亮度（0~100）。亮度记在当前电源计划上 —— 切模式会回到目标计划自己的值。外接显示器不走这套接口，这里调不到它；合盖时内建屏断电，调了也看不见"/>
             </StackPanel>
 
-            <!-- ② 显卡模式已搬到右卡（与超频同属显卡），这里不再有这一块 -->
-
-            <!-- ③ 电源计划（原来「电源与电池」卡并进来的，与切模式联动的那一份） -->
-            <StackPanel Grid.Row="2">
+            <!-- ③ CPU 配置（2026-11-29）：这张卡不直接调 CPU，只保留"看 + 切"的小节 ——
+                 三套配置点一下就切换；「详细 ›」才进入整卡替换的编辑器。 -->
+            <StackPanel x:Name="CpuEntryRow" Grid.Row="4">
               <!-- CPU 功耗墙 + 六路欠压（MSR 0x610 / 0x150，经 PawnIO 的 IntelMSR 模块）
                    ⚠️ 用户态直接写 MSR 一律 STATUS_DEBUGGER_INACTIVE，这是唯一通道。
                    ⚠️ 电源计划的 Turbo 开关与能效偏好已于 2026-11-29 删除（没有 ring0 通道时的
                       降级手段，现在有真通道了）；也不再看 ThrottleStop 在不在跑。 -->
-              <!-- CPU 调校入口（2026-11-29）：整块滑块搬进了 CpuTuningPanel —— 进入后**替换整张卡**，
-                   返回再换回系统模式。所以这张卡自己不再能调 CPU，只留一行"当前哪套 + 进入"。 -->
-              <!-- CPU 配置（2026-11-29）：这张卡不再直接调 CPU，但保留"看 + 切"的小节 ——
-                   三套配置点一下就切换（外面可调整用哪套）；「详细 ›」才进入整卡替换的编辑器。
-                   原来那一大段空白就是这里腾出来的，现在拿这个小节填上。 -->
               <StackPanel x:Name="CpuEntry" Margin="0,0,0,14" Visibility="Collapsed">
                 <Grid>
-                  <TextBlock Text="CPU 配置" Style="{StaticResource RowLabel}"/>
+                  <TextBlock x:Name="CpuEntryLabel" Text="CPU 配置" Style="{StaticResource RowLabel}"/>
                   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <ctrl:SwitchButton x:Name="CpuCfgSwitch" Style="{StaticResource SwitchButton}"
                                        Margin="0,-3,10,0" Click="CpuCfgSwitch_Click"
@@ -283,13 +291,16 @@
                 </StackPanel>
               </StackPanel>
               </Grid>
+            </StackPanel>
 
+            <!-- ④ 电源计划（原来「电源与电池」卡并进来的，与切模式联动的那一份） -->
+            <StackPanel Grid.Row="6">
               <TextBlock Text="电源计划" Style="{StaticResource RowLabel}" Margin="0,0,0,6"/>
               <StackPanel x:Name="PlansHost"/>
             </StackPanel>
           </Grid>
         </DockPanel>
-          <ui:CpuTuningPanel x:Name="CpuPanel" Visibility="Collapsed" MinHeight="700"
+          <ui:CpuTuningPanel x:Name="CpuPanel" Visibility="Collapsed" MinHeight="620"
                              BackRequested="CpuPanel_Back"/>
         </Grid>
       </Border>

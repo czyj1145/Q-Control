@@ -476,6 +476,12 @@
             <Trigger Property="IsPressed" Value="True">
               <Setter TargetName="Press" Property="Opacity" Value="0.12"/>
             </Trigger>
+            <!-- 禁用态：整行压暗（2026-11-29 用户：「关掉开关后，CPU 配置那一部分变灰」）。
+                 这套模板原本只有悬停/按下两种反馈，禁用了看起来跟能点一样 ——
+                 CPU 配置那三行在总开关关掉时就是这样。和 ModeCard / RangeSlider 同一条口径（0.45）。 -->
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.45"/>
+            </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>

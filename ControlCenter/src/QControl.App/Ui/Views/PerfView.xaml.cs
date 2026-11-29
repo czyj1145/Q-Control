@@ -1041,6 +1041,11 @@ public partial class PerfView : UserControl
         var cpuLocked = !p.CpuEnabled || p.TsRunning;
         CpuDetailLink.IsHitTestVisible = !cpuLocked;
         CpuDetailLink.Opacity = cpuLocked ? 0.4 : 1.0;
+        // 「CPU 配置」这块整块变灰（2026-11-29 用户要求）：标题与三行都压到 0.45，
+        // 只留**开关本身**原样 —— 它正是把这块重新点亮的那颗控件，压暗了反而像坏了。
+        // 三行的灰来自 PlanRow 模板的禁用触发器（IsEnabled=false 时整行 0.45），
+        // 这里**只管标题**那一行 —— 别再给 CfgRows 叠一层 opacity，叠加会暗到看不见字。
+        CpuEntryLabel.Opacity = cpuLocked ? 0.45 : 1.0;
         CpuDetailLink.ToolTip = !p.CpuEnabled
             ? "CPU 配置总开关已关闭：先打开开关"
             : p.TsRunning

@@ -215,7 +215,6 @@ internal partial class CpuTuningPanel : UserControl
     {
         if (_api is null) return;
         var p = _api.CpuPower();
-        CpuSwitch.IsOn = p.CpuEnabled;
         _active = p.ActiveConfig ?? "c1";
         _pl1 = p.Pl1;
         _pl2 = p.Pl2;
@@ -418,15 +417,8 @@ internal partial class CpuTuningPanel : UserControl
         }
     }
 
-    /// <summary>总开关：关 = 交回固件墙并停止重放；开 = 立刻套用当前那套。</summary>
-    private void CpuSwitch_Click(object sender, RoutedEventArgs e)
-    {
-        if (_api is null) return;
-        var want = !CpuSwitch.IsOn;
-        var r = _api.Post("/api/power/cpu-config", new JsonObject { ["enabled"] = want });
-        if (!r.Ok) StateLine.Text = r.Why("切换失败");
-        Reload();
-    }
+    // 总开关**不在这里**（2026-11-29 用户要求从详情里去掉）：它只在外面「系统模式」卡上，
+    // 关着的时候进不来这个视图（外面那颗「详细 ›」置灰且不可点）。
 
     private void Back_Click(object sender, MouseButtonEventArgs e) => BackRequested?.Invoke(this, EventArgs.Empty);
 }
