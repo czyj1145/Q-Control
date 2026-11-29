@@ -105,13 +105,6 @@ public static partial class PowerPlans
     private static readonly Guid ThrottleMax = new("bc5038f7-23e0-4960-96da-33abaf5935ec");
     private static readonly Guid SysCoolPol = new("94d3a615-a899-4ac5-ae2b-e4d8f634367f");
 
-    // CPU 功耗调节的两项（2026-11-26）。都在「处理器电源管理」子组下、都是隐藏项，
-    // `powercfg /q` 默认列不出来 —— 只能走 powrprof 的 ValueIndex 接口读写。
-    // ⚠️ PERFBOOSTMODE：0 = 禁用 Turbo（实测 80W → 20W），2 = Aggressive（本机默认）。
-    private static readonly Guid BoostMode = new("be337238-0d82-4146-a960-4f3749d470c7");
-    // ⚠️ PERFEPP：能效偏好 0~100（本机默认 33），越大越省电。软调，别当硬上限用。
-    private static readonly Guid PerfEpp = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6863");
-
     // 「显示」子组里的「显示器亮度」（powercfg 的 SUB_VIDEO / VIDEONORMALLEVEL）——
     // 切档会切电源计划，而亮度是计划里的一项，所以界面要能直接看到每条计划是多少。
     private static readonly Guid SubVideo = new("7516b95f-f776-4464-8c53-06167f40cc99");
@@ -255,20 +248,16 @@ public static partial class PowerPlans
 
     // ================================================================ CPU 功耗调节
     //
-    // ⚠️ 这里**不碰** PL1/PL2（MSR 0x610，用户态写不了：NtSystemDebugControl 恒返回
-    //    STATUS_DEBUGGER_INACTIVE），也不用「最大处理器状态」（PROCTHROTTLEMAX）——
-    //    后者写进去能读回来、读着一切正常，但在 Intel HWP 机器上**实际不生效**
-    //    （2026-11-26 本机实测：设 30%，满负载仍跑 171~186% ≈ 3.9GHz / 80W）。
-    //    真正管用的是 PERFBOOSTMODE（禁 Turbo）与 PERFEPP（能效偏好），见 CpuTuning。
+    // 功率调校只有一条路：MSR（0x610 的 PL1/PL2、0x150 的六路欠压），经 PawnIO 的 IntelMSR 模块。
+    // ⚠️ 2026-11-29 用户定：电源计划的 Turbo 开关 / 能效偏好（PERFBOOSTMODE / PERFEPP）整块删掉 ——
+    //    那一套是"没有 ring0 通道时"的降级手段，现在有真通道了，留着只是多一个主人。
 
     /// <summary>
-    /// 汇总「CPU 功耗」整块状态：真 PL1/PL2 + FIVR 四路电压偏移（都走 PawnIO 的 IntelMSR 模块）
-    /// + 降级手段（Turbo / 能效偏好）。
-    /// `pl_available=false` 意味着驱动不在 ⇒ 界面只摆降级那一套，绝不假装 PL 能调。
+    /// 汇总「CPU 功耗」整块状态：真 PL1/PL2 + FIVR 六路电压偏移（都走 PawnIO 的 IntelMSR 模块）。
+    /// `pl_available=false` 意味着驱动不在 ⇒ 界面把整块置灰并说清原因，绝不假装 PL 能调。
     ///
     /// ⚠️ 2026-11-28：**只留这一条通道**，Intel XTU 的桥接已整个删掉（用户定：不要多余依赖）。
-    ///    原来的双路是"XTU 优先、TS 退路"，两套各写各的（BIOS OC 表 vs MSR）⇒ 同一个旋钮两个主人，
-    ///    出现过"写 70/70、六秒后读回 80/80"。现在只有 MSR，易失，开机由 CpuPowerBoot 重放。
+    ///    现在只有 MSR，易失，开机由 CpuPowerBoot 重放。
     /// </summary>
     public static JsonObject CpuLimitState()
     {
@@ -289,7 +278,6 @@ public static partial class PowerPlans
         // 电压走 MSR 0x150（与 PL 同一台设备）。读不到就整块电压不显示。
         var volt = QControl.Hal.Msr.FivrOffset.ReadAll();
 
-        var tuning = CpuTuningState();
         return new JsonObject
         {
             ["ok"] = true,
@@ -306,9 +294,6 @@ public static partial class PowerPlans
             ["pl2_enabled"] = pl2Enabled,
             ["locked"] = locked,
             ["source"] = available ? "pawnio" : "none",
-            // ThrottleStop 在跑 ⇒ 它会持续把 MSR 改回自己的设定值。读照旧（读到的就是真值），
-            // 但界面据此收起滑块、改成一行说明；写入侧见 SetCpuLimit 的拒绝分支。
-            ["ts_running"] = QControl.Hal.Msr.ThrottleStopGuard.IsRunning(),
             // 不可用时的原因（界面拿它显示一行说明：宁可说清"为什么没有"，也别让控件凭空消失）
             ["tune_reason"] = available && volt is not null
                 ? null
@@ -324,8 +309,6 @@ public static partial class PowerPlans
             ["gt_unslice_offset_mv"] = volt?.GtUnslice,
             ["sa_offset_mv"] = volt?.Sa,
             ["e_cache_offset_mv"] = volt?.ECache,
-            ["boost"] = tuning["boost"]?.DeepClone(),
-            ["epp"] = tuning["epp"]?.DeepClone(),
         };
     }
 
@@ -344,19 +327,6 @@ public static partial class PowerPlans
         int? gtUnsliceMv = null, int? saMv = null, int? eCacheMv = null,
         bool? enableWalls = null)
     {
-        // ---- 0. ThrottleStop 在跑就拒绝 ----
-        // 它与 PawnIO 的驱动互不干扰，但写的是同一批 MSR（0x610 / 0x150）：TS 按自己的 profile
-        // 持续回写，实测我们写 70/70 W、六秒后读回 80/80 W。此时"写成功"是假象，不如直接说清。
-        if (QControl.Hal.Msr.ThrottleStopGuard.IsRunning())
-            return new JsonObject
-            {
-                ["ok"] = false,
-                ["ts_running"] = true,
-                ["source"] = "pawnio",
-                ["error"] = "ThrottleStop 正在运行：它会按自己的设定持续改写 MSR（功耗墙与电压都会被覆盖），"
-                            + "现在调了几秒后就会被改回去。请先退出 ThrottleStop，再在这里调整。",
-            };
-
         var cur = QControl.Hal.Msr.PkgPowerLimitMsr.Read();
         var voltNow = QControl.Hal.Msr.FivrOffset.ReadAll();
         if (cur is null && voltNow is null)
@@ -459,127 +429,5 @@ public static partial class PowerPlans
         result["sa_offset_mv"] = voltAfter?.Sa;
         result["e_cache_offset_mv"] = voltAfter?.ECache;
         return result;
-    }
-
-
-    /// <summary>读活动计划的 `PERFBOOSTMODE`（0 = 禁用 Turbo）与 `PERFEPP`（0~100）。</summary>
-    public static JsonObject CpuTuningState()
-    {
-        // ⚠️ 先问系统"现在哪条计划是活动的"（进程内一次调用），**不要**为了这一条信息去跑
-        //    `powercfg /list` 并解析它的输出 —— 这个函数在状态口上每秒被调一次（2026-11-28）。
-        //    只有 PowerGetActiveScheme 不可用时才退回老路。
-        var scheme = ActiveScheme();
-        if (scheme is null)
-        {
-            var info = List();
-            if (info["active"] is not JsonValue av || !av.TryGetValue<string>(out var guid)
-                || !Guid.TryParse(guid, out var parsed))
-            {
-                return new JsonObject { ["ok"] = false, ["boost"] = null, ["epp"] = null };
-            }
-            scheme = parsed;
-        }
-
-        var boost = ReadIndex(scheme.Value, BoostMode);
-        var epp = ReadIndex(scheme.Value, PerfEpp);
-
-        return new JsonObject
-        {
-            ["ok"] = boost is not null && epp is not null,
-            ["boost"] = boost is null ? null : JsonValue.Create(boost.Value > 0),
-            ["epp"] = epp is null ? null : JsonValue.Create(epp.Value),
-        };
-    }
-
-    private static int? ReadIndex(Guid scheme, Guid setting)
-    {
-        try
-        {
-            var sub = SubProcessor;
-            var set = setting;
-            var rc = PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref set, out var v);
-            return rc == 0 ? (int)v : null;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// 写 CPU 功耗调节的两项，**所有电源计划一起写**（切性能模式会换计划，
-    /// 只写当前那条的话一切档就被换回默认值）。两个参数都可省，只写给了的那个。
-    ///
-    /// 回包：`{"ok", "boost", "epp", "applied", "failed"?}`，`boost`/`epp` 是**写完读回**的值
-    /// （界面拿它渲染，不拿用户拖出来的数字糊）；一条都没写成功就带 `error`。
-    /// </summary>
-    public static JsonObject SetCpuTuning(bool? boost, int? epp)
-    {
-        var info = List();
-        var plans = info["plans"] as JsonArray ?? new JsonArray();
-        var applied = 0;
-        var failed = new JsonArray();
-
-        foreach (var node in plans)
-        {
-            if (node is not JsonObject o) continue;
-            if (o["guid"] is not JsonValue jv || !jv.TryGetValue<string>(out var gs)) continue;
-            if (!Guid.TryParse(gs, out var scheme)) { failed.Add(gs); continue; }
-
-            var okRow = true;
-            if (boost is { } b)
-                okRow &= WriteIndex(scheme, BoostMode, (uint)QControl.Core.Power.CpuTuning.BoostValue(b));
-            if (epp is { } e)
-                okRow &= WriteIndex(scheme, PerfEpp, (uint)QControl.Core.Power.CpuTuning.ClampEpp(e));
-
-            if (okRow) applied++;
-            else failed.Add(gs);
-        }
-
-        // 索引写进注册表了，活动方案要再 apply 一次才当场生效。
-        if (info["active"] is JsonValue av && av.TryGetValue<string>(out var ag)
-            && Guid.TryParse(ag, out var active))
-        {
-            try { PowerSetActiveScheme(IntPtr.Zero, ref active); } catch { /* 不致命：下次切计划也会生效 */ }
-        }
-
-        var ok = applied > 0 && failed.Count == 0;
-        var res = new JsonObject { ["ok"] = ok };
-
-        // 回读真值：写完读什么就回什么；读不到给 null，界面据此退回上一次真值
-        if (info["active"] is JsonValue a2 && a2.TryGetValue<string>(out var ags)
-            && Guid.TryParse(ags, out var act))
-        {
-            var rb = ReadIndex(act, BoostMode);
-            var re = ReadIndex(act, PerfEpp);
-            res["boost"] = rb is null ? null : JsonValue.Create(rb.Value > 0);
-            res["epp"] = re is null ? null : JsonValue.Create(re.Value);
-        }
-        else
-        {
-            res["boost"] = null;
-            res["epp"] = null;
-        }
-
-        res["applied"] = applied;
-        if (failed.Count > 0) res["failed"] = failed;
-        if (applied == 0) res["error"] = "没有一条电源计划写入成功";
-        return res;
-    }
-
-    private static bool WriteIndex(Guid scheme, Guid setting, uint value)
-    {
-        try
-        {
-            var sub = SubProcessor;
-            var set = setting;
-            var ac = PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref set, value);
-            var dc = PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref sub, ref set, value);
-            return ac == 0 && dc == 0;
-        }
-        catch
-        {
-            return false;
-        }
     }
 }

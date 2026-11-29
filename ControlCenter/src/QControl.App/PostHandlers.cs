@@ -120,29 +120,27 @@ internal static class PostHandlers
     /// <summary>
     /// CPU 功耗。`body` 里可以带任意组合：
     ///   · `pl1_w` / `pl2_w` → 真功耗墙（MSR 0x610，经 PawnIO 的 IntelMSR 模块写入）
-    ///   · `core_mv` / `cache_mv` / `gt_mv` / `sa_mv` → FIVR 四路电压偏移（MSR 0x150，同一台设备）
-    ///   · `boost` / `epp`   → 降级手段（电源计划：Turbo 开关 / 能效偏好）
+    ///   · `core_mv` / `cache_mv` / `gt_mv` / `sa_mv` … → FIVR 六路电压偏移（MSR 0x150，同一台设备）
     ///
     /// ⚠️ **这些都不是我们自己造的 ring0 通道**：用户态没有任何合法办法直接写 MSR
     ///    （`NtSystemDebugControl` 恒返回 STATUS_DEBUGGER_INACTIVE，EC 里没有 PL 字段）。
     ///    唯一通道是 PawnIO 的 `IntelMSR` 模块；设备打不开就回
-    ///    `pl_available:false` / `volt_available:false`，界面据此整块收起。
+    ///    `pl_available:false` / `volt_available:false`，界面据此整块置灰。
     /// ⚠️ 2026-11-28 起**只有这一条通道**：Intel XTU 的桥接已删（双通道 == 双主人，
     ///    出现过"写 70/70、六秒后读回 80/80"）。代价是 MSR 易失，靠开机/唤醒重放。
-    /// ⚠️ ThrottleStop 在跑时**直接拒绝写入**（<see cref="QControl.Hal.Msr.ThrottleStopGuard"/>）：
-    ///    它与 PawnIO 的驱动互不干扰，但写的是同一批 MSR，TS 会按自己的 profile 持续回写。
+    /// ⚠️ 2026-11-29 又删掉电源计划的 Turbo 开关与能效偏好（PERFBOOSTMODE / PERFEPP）：
+    ///    那是没有 ring0 通道时的降级手段，现在有真通道，留着只是多一个旋钮。
+    /// ⚠️ 也不再扫 ThrottleStop 进程去"谦让"：写完读回不一致时 `SetCpuLimit` 会照实报错，
+    ///    不靠猜是谁改的。
     /// </summary>
     private static ApiResponse CpuTuningSet(ApiRequest req)
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
 
-        bool? boost = body["boost"] is JsonValue bv && bv.TryGetValue<bool>(out var b) ? b : null;
-        int? epp = Num(body["epp"]) is { } e ? (int)Math.Round(e) : null;
         int? pl1 = Num(body["pl1_w"]) is { } p1 ? (int)Math.Round(p1) : null;
         int? pl2 = Num(body["pl2_w"]) is { } p2 ? (int)Math.Round(p2) : null;
         // 六路电压偏移（mV，≤0）：core / cache / gt / gt_unslice / sa / e_cache。
-        // 本机当前 core/cache/e_cache -125、gt/gt_unslice -24、sa 0（用户先前用 ThrottleStop 调的，
-        // 不是出厂默认）—— 起点不假设 0，按读回来的值走。
+        // 起点不假设 0，按读回来的值走。
         int? coreMv = Num(body["core_mv"]) is { } com ? (int)Math.Round(com) : null;
         int? cacheMv = Num(body["cache_mv"]) is { } cm ? (int)Math.Round(cm) : null;
         int? gtMv = Num(body["gt_mv"]) is { } gm ? (int)Math.Round(gm) : null;
@@ -153,35 +151,18 @@ internal static class PostHandlers
         var anyVolt = coreMv is not null || cacheMv is not null || gtMv is not null
                       || gtUnsliceMv is not null || saMv is not null || eCacheMv is not null;
 
-        if (boost is null && epp is null && pl1 is null && pl2 is null && !anyVolt)
-            return BadRequest("需要 pl1_w / pl2_w / core_mv / cache_mv / gt_mv / gt_unslice_mv / sa_mv / e_cache_mv / boost / epp 之一");
+        if (pl1 is null && pl2 is null && !anyVolt)
+            return BadRequest("需要 pl1_w / pl2_w / core_mv / cache_mv / gt_mv / gt_unslice_mv / sa_mv / e_cache_mv 之一");
 
-        JsonObject res;
-        if (pl1 is not null || pl2 is not null || anyVolt)
-        {
-            // `enableWalls: true` —— 这是**用户显式点「应用」/「恢复默认」**的那条路：
-            // 他要的就是这两条墙生效。固件把使能位关着的时候（bit15/47=0），不置 1 就只是
-            // 把数字写进寄存器、CPU 根本不按它限功率，界面却报"已应用"（2026-11-29）。
-            // 自动重放（切档 / TS 收回 / 恢复出厂）不走这里，那些动作保持固件的启用状态。
-            res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
-                pl1, pl2, coreMv, cacheMv, gtMv, gtUnsliceMv, saMv, eCacheMv,
-                // ⚠️ 只改电压的请求（没有 pl1_w/pl2_w）必须传 **null**（不动使能位），
-                //    传 false 会把两条墙一起关掉 —— 那是"调个欠压顺手把功耗墙废了"。
-                enableWalls: pl1 is not null || pl2 is not null ? true : null);
-            // 同一批里还带降级项就一起落（两边互不干扰）
-            if (res["ok"]?.GetValue<bool>() != true) return Ok(res);
-        }
-        else
-        {
-            res = new JsonObject { ["ok"] = true };
-        }
-
-        if (boost is not null || epp is not null)
-        {
-            var tuning = QControl.Hal.Sensors.PowerPlans.SetCpuTuning(boost, epp);
-            res = QControl.Hal.Sensors.PowerPlans.CpuLimitState();
-            res["tuning_ok"] = tuning["ok"]?.GetValue<bool>() ?? false;
-        }
+        // `enableWalls: true` —— 这是**用户显式点「应用」/「恢复默认」**的那条路：
+        // 他要的就是这两条墙生效。固件把使能位关着的时候（bit15/47=0），不置 1 就只是
+        // 把数字写进寄存器、CPU 根本不按它限功率，界面却报"已应用"（2026-11-29）。
+        // 自动重放（切档 / 恢复出厂）不走这里，那些动作保持固件的启用状态。
+        var res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
+            pl1, pl2, coreMv, cacheMv, gtMv, gtUnsliceMv, saMv, eCacheMv,
+            // ⚠️ 只改电压的请求（没有 pl1_w/pl2_w）必须传 **null**（不动使能位），
+            //    传 false 会把两条墙一起关掉 —— 那是"调个欠压顺手把功耗墙废了"。
+            enableWalls: pl1 is not null || pl2 is not null ? true : null);
 
         return Ok(res);
     }

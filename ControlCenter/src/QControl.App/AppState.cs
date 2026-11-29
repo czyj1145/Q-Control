@@ -667,10 +667,6 @@ public sealed partial class AppState : IDisposable
                 // 按档重放 CPU 调校（功耗墙 + 六路欠压）：档位一变就把该档配置写进 MSR。
                 // 挂在这里而不是界面里 —— 档位有四条来路（点卡 / FN / 拔电 / 原厂侧），
                 // 只有"读到 APMD 变了"这一处能全覆盖，且关着界面也生效。
-                // ThrottleStop 退出 ⇒ 把它留在 MSR 里的值收回（寄存器不会自己恢复）。
-                // 必须在 WatchCpuProfile 之前：收回成功会把"这一档已套用"记上，
-                // 否则紧随其后的那一拍会按"没配过的档"再写一遍（顺手把电压抹成 0）。
-                try { WatchTsHandover(perfMode); } catch { /* 收回不许影响采样 */ }
                 try { WatchCpuProfile(perfMode); } catch { /* 套用不许影响采样 */ }
                 if (++_linkTick % LinkTickEvery == 0)
                 {

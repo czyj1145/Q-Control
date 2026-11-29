@@ -16,7 +16,7 @@ internal static class Router
         ["/api/hardware"] = "hardware",
         ["/api/history"] = "history",
         ["/api/power/plans"] = "power_plans",
-        // CPU 功耗调节（2026-11-26）：活动计划的 Turbo 开关 + 能效偏好（EPP）。
+        // CPU 功耗墙 + 六路欠压的真值（MSR 0x610 / 0x150，经 PawnIO）。
         ["/api/power/cpu-limit"] = "power_cpu_limit",
         ["/api/fancurve"] = "fancurve",
         ["/api/gpu/info"] = "gpu_info",
@@ -46,8 +46,8 @@ internal static class Router
     {
         // ---- 电源 / 风扇 ----
         ["/api/power/plan"] = "切换 Windows 电源计划（guid）",
-        // CPU 功耗调节：Turbo 开关（PERFBOOSTMODE）+ 能效偏好（PERFEPP），写穿所有计划
-        ["/api/power/cpu-limit"] = "CPU 功耗调节 boost:true/false + epp:0~100（电源计划，非 MSR）",
+        // CPU 功耗墙 + 六路欠压（pl1_w / pl2_w / *_mv；MSR 0x610 / 0x150，经 PawnIO）
+        ["/api/power/cpu-limit"] = "CPU 功耗墙与六路欠压（pl1_w / pl2_w / core_mv … ；需管理员 + PawnIO）",
         ["/api/display/brightness"] = "内建屏亮度（0~100，WMI；无需管理员）",
         ["/api/fan/mode"] = "手动风扇开 / 关（manual ↔ auto）",
         // ---- EC 直写 ----

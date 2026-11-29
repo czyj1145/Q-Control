@@ -67,18 +67,9 @@
                       别像以前那样吊在最右端；
                    ② 与右卡 OcState 同一套口径 —— 能读写说「就绪」，非管理员说「需管理员权限」，
                       通道不在说「通道不可用」，**非 Intel 平台（AMD）说「不支持 AMD」**
-                      （原因与"不是驱动没装好"那句解释都在 tooltip 里）。
-                   ③ TS 接管时收起（卡头已经有一个「TS 接管」在说同一件事）。 -->
+                      （原因与"不是驱动没装好"那句解释都在 tooltip 里）。 -->
               <Border x:Name="CpuStateBox" Style="{StaticResource CardTag}" Margin="0,0,8,0">
                 <TextBlock x:Name="CpuState" Text="读取中…" Style="{StaticResource CardTagText}"/>
-              </Border>
-              <!-- ThrottleStop 接管：只在它跑着时出现。卡片级的"为什么调不了"，
-                   比只在 PL 块里藏一行字更容易被看见。点不了，只做说明。 -->
-              <Border x:Name="TsTag" Style="{StaticResource CardTag}" Margin="0,0,8,0"
-                      Visibility="Collapsed"
-                      ToolTip="ThrottleStop 正在运行：它按自己的设定持续守着功耗墙与电压，本页这两项暂时改不了。退出 ThrottleStop 后自动恢复。">
-                <TextBlock Text="TS 接管" Style="{StaticResource CardTagText}"
-                           Foreground="{DynamicResource WarnBrush}"/>
               </Border>
               <Border Style="{StaticResource CardTag}">
                 <TextBlock x:Name="PerfState" Text="读取中…" Style="{StaticResource CardTagText}"/>
@@ -137,29 +128,18 @@
 
             <!-- ③ 电源计划（原来「电源与电池」卡并进来的，与切模式联动的那一份） -->
             <StackPanel Grid.Row="2">
-              <!-- CPU 功耗调节（2026-11-26）
-                   ⚠️ **不是 PL1/PL2**：那两个字段在 MSR 0x610，用户态写不进去
-                      （NtSystemDebugControl 恒返回 STATUS_DEBUGGER_INACTIVE）。
-                   也不是「最大处理器状态」—— 那个写进去能读回来，但在 Intel HWP 机器上
-                   不生效（实测设 30%，满负载仍跑 3.9GHz / 80W）。
-                   真正管用的是下面两项，实测数据见各自 tooltip。
-                   ⚠️ 两项都写穿所有电源计划：切性能模式会换计划，只写当前那条一切档就回默认。 -->
+              <!-- CPU 功耗墙 + 六路欠压（MSR 0x610 / 0x150，经 PawnIO 的 IntelMSR 模块）
+                   ⚠️ 用户态直接写 MSR 一律 STATUS_DEBUGGER_INACTIVE，这是唯一通道。
+                   ⚠️ 电源计划的 Turbo 开关与能效偏好已于 2026-11-29 删除（没有 ring0 通道时的
+                      降级手段，现在有真通道了）；也不再看 ThrottleStop 在不在跑。 -->
               <StackPanel x:Name="CpuTuningBlock" Margin="0,0,0,14" Visibility="Collapsed">
                 <!-- 真功耗墙：MSR 0x610，经 PawnIO 的 IntelMSR 模块写入。
                      通道不在时整块隐藏、改用下面那套降级手段 —— 绝不摆一个拖了没反应的滑块。 -->
                 <StackPanel x:Name="PlBlock" Visibility="Collapsed">
-                  <!-- ThrottleStop 主程序在跑时它会持续把 MSR 改回自己的设定值（实测写 70 读回 80）。
-                       后端直接拒绝写入（见 Hal/Msr/ThrottleStopGuard），这里**不摆滑块**、
-                       只留一行说明 + 一份只读快照（它现在到底把值定在哪里）。 -->
+                  <!-- 通道不可用（没提权 / AMD / 驱动没装）时的说明行；常态 Collapsed。
+                       只留这一处，别再加"为什么调不了"的第二种说法。 -->
                   <TextBlock x:Name="PlHint" Visibility="Collapsed" TextWrapping="Wrap"
                              FontSize="11" Foreground="{DynamicResource WarnBrush}"/>
-                  <!-- 只读快照：纯文字，没有任何可点的东西 —— 不违背"不留死控件"，
-                       但能把 TS 接管时的空白填住，也让用户看得到它此刻的设定。 -->
-                  <StackPanel x:Name="TsInfo" Visibility="Collapsed" Margin="0,8,0,0">
-                    <TextBlock x:Name="TsPl" Style="{StaticResource RowLabel}"/>
-                    <TextBlock x:Name="TsVolt" Style="{StaticResource RowLabel}"
-                               Margin="0,4,0,0" TextWrapping="Wrap"/>
-                  </StackPanel>
                   <StackPanel x:Name="PlSliders">
                     <Grid>
                     <TextBlock Text="PL1 长时功耗" Style="{StaticResource RowLabel}"/>
@@ -240,7 +220,7 @@
                         <Button x:Name="CpuResetButton" Content="复位"
                                 Style="{StaticResource MiniButtonDanger}"
                                 Click="CpuReset_Click"
-                                ToolTip="六路电压偏移写回 0 mV（出厂默认）；功耗墙回到当前档的原厂值（办公 35 / 游戏 55 / 狂暴 110 W，PL2 157 W），并清掉本档的自定义配置。当前档位读不到时只复位电压、不动功耗墙"/>
+                                ToolTip="六路欠压写回 0 mV（不偏移），并清掉本档的自定义配置。功耗墙不复位 —— 三档的原厂墙没有可信出处；想拿回固件那一版就重启（MSR 是易失的）"/>
                       </StackPanel>
                       <TextBlock Style="{StaticResource HintText}" VerticalAlignment="Center"
                                  Text="调校有风险：功耗墙过高可能长期高温、缩短寿命，欠压过深可能蓝屏、掉盘 —— 小步试探，异常立刻复位，风险自担。"/>

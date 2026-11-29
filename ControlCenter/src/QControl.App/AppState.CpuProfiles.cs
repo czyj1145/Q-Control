@@ -14,10 +14,9 @@ namespace QControl.App;
 /// 因为档位有四条来路（性能页点卡、FN 热键、拔电自动切、原厂侧自己换），
 /// 只有"读到 APMD 变了就套用"这一处能全覆盖，而且关着界面也照样生效。
 ///
-/// 三条不能省的边界：
+/// 两条不能省的边界：
 ///   ① 该档**没配过**（`presets.perf.modes[档].cpu` 缺失）⇒ 什么都不写，跟随固件。
-///   ② ThrottleStop 在跑 ⇒ 不写（它会按自己的 profile 回写，写了也是假象），30 秒后再看。
-///   ③ 失败（非管理员 / PawnIO 不在 / 固件锁定）⇒ 记一行日志、30 秒后重试，别每秒刷。
+///   ② 失败（非管理员 / PawnIO 不在 / 固件锁定）⇒ 记一行日志、30 秒后重试，别每秒刷。
 /// </summary>
 public sealed partial class AppState
 {
@@ -29,70 +28,6 @@ public sealed partial class AppState
 
     /// <summary>上一次失败的原因 —— 同一条原因只打一行日志。</summary>
     private string? _cpuProfileLastError;
-
-    /// <summary>上一次看到的 ThrottleStop 状态（null = 还没查过）。</summary>
-    private bool? _tsSeen;
-
-    /// <summary>
-    /// ThrottleStop 退出后把 MSR 收回我们手里 —— 每条采样拍调一次（带缓存的前缀匹配，代价可忽略）。
-    ///
-    /// 为什么必须有（2026-11-28 用户报「我都退出 TS 了，PL1/PL2 还是 TS 的配置」）：
-    ///   MSR 是**寄存器**，不是配置文件。TS 退出只是停掉它自己的守护线程，它最后写进去的
-    ///   80/80 W 与那套欠压**原封不动留在寄存器里** —— 没有谁会自动写回去，它就一直是有效值，
-    ///   直到重启 / 睡眠唤醒 / 换 EC 档位（这三条我们自己会重放）。所以"TS 退出"这件事必须
-    ///   由我们察觉并接手，否则界面上就是一个没人负责的数。
-    ///
-    /// 收回什么（两档口径，都不猜）：
-    ///   ① 该档有用户存过的配置 ⇒ 整套按配置重放（墙 + 六路电压）。
-    ///   ② 该档没配过 ⇒ **只把六路电压归零**（用户 2026-11-28 定："要，电压也归零"）。
-    ///      0 mV 就是"不偏移"的唯一正确表达；留着 TS 留下的 -125 mV 等于替它继续生效，
-    ///      那才是没收回。功耗墙**不动** —— 三档的"原厂墙"没有可信出处（2026-11-29 查证），
-    ///      猜一个数写进 MSR 比不复位更糟；想拿回固件那一版，重启即可。
-    /// </summary>
-    internal void WatchTsHandover(string? modeKey)
-    {
-        var running = QControl.Hal.Msr.ThrottleStopGuard.IsRunning();
-        var was = _tsSeen;
-        _tsSeen = running;
-
-        if (was != true || running) return;      // 只在「在跑 → 退出」那一下动手
-
-        if (modeKey is null)
-        {
-            Console.WriteLine("[perf] ThrottleStop 已退出，但当前档位读不到：MSR 里仍是它留下的值"
-                              + "（切一次档位就能收回）");
-            return;
-        }
-
-        var profile = CpuProfileFor(modeKey);
-
-        var r = profile is not null
-            ? PowerPlans.SetCpuLimit(profile.Pl1W, profile.Pl2W,
-                profile.CoreMv, profile.CacheMv, profile.GtMv, profile.GtUnsliceMv,
-                profile.SaMv, profile.ECacheMv)
-            : PowerPlans.SetCpuLimit(null, null, 0, 0, 0, 0, 0, 0);
-
-        if (!SetOk(r))
-        {
-            var why = r?["error"] is System.Text.Json.Nodes.JsonValue ev && ev.TryGetValue<string>(out var e)
-                ? e
-                : r?.ToJsonString() ?? "没有回包";
-            Console.WriteLine($"[perf] ThrottleStop 已退出，收回 MSR 失败：{why}（切一次档位会重试）");
-            return;
-        }
-
-        // 记成"这一档已套用"，免得紧跟着的 WatchCpuProfile 又按"没配过的档"重写一遍
-        _cpuProfileApplied = modeKey;
-        _cpuProfileLastError = null;
-
-        Console.WriteLine(profile is not null
-            ? $"[perf] ThrottleStop 已退出：按「{ModeLabelOf(modeKey)}」的配置收回 MSR —— {profile.Summary()}"
-            : "[perf] ThrottleStop 已退出：该档没有自定义配置，只把六路欠压归零（功耗墙不动）");
-    }
-
-    /// <summary>`SetCpuLimit` 的回包是不是 `ok:true`。</summary>
-    private static bool SetOk(System.Text.Json.Nodes.JsonObject? r)
-        => r?["ok"] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
     /// <summary>该档的 CPU 配置（null = 没配过 ⇒ 跟随固件）。</summary>
     public CpuProfile? CpuProfileFor(string modeKey)

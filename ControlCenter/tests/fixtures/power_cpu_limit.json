@@ -1,1 +1,1 @@
-{"ok": true, "pl_available": false, "pl1_w": null, "pl2_w": null, "locked": false, "boost": true, "epp": 33}
+{"ok": true, "cpu_vendor": null, "pl_available": false, "pl1_w": null, "pl2_w": null, "pl1_enabled": null, "pl2_enabled": null, "locked": false, "source": "none", "tune_reason": "MSR 通道不可用", "volt_available": false, "core_offset_mv": null, "cache_offset_mv": null, "gt_offset_mv": null, "gt_unslice_offset_mv": null, "sa_offset_mv": null, "e_cache_offset_mv": null}
