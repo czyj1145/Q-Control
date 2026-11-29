@@ -77,4 +77,83 @@ public class CpuProfileTests
     [Fact]
     public void 全空等于没配过()
         => Assert.True(new CpuProfile().IsEmpty);
+
+    // ---- 部分保存：只提交偏离基线的字段，不许把 MSR 里的别人的值抄进配置 ----
+
+    [Fact]
+    public void 只改PL1时其余字段沿用已存配置()
+    {
+        var saved = new CpuProfile(55, 157, -50, -40, -30, -20, -10, 0);
+        // 回包是当前 MSR 全量值：PL2 / 六路欠压都是 ThrottleStop 留下的
+        var readback = new CpuProfile(80, 80, -125, -125, -125, -24, -24, 0);
+
+        var merged = CpuProfile.MergeSaved(saved, readback, new CpuProfile(Pl1W: 80));
+
+        Assert.Equal(80, merged.Pl1W);          // 提交了的字段取读回真值
+        Assert.Equal(157, merged.Pl2W);         // 没提交的字段保留旧值
+        Assert.Equal(-50, merged.CoreMv);
+        Assert.Equal(-40, merged.CacheMv);
+        Assert.Equal(-30, merged.ECacheMv);
+        Assert.Equal(-20, merged.GtMv);
+        Assert.Equal(-10, merged.GtUnsliceMv);
+        Assert.Equal(0, merged.SaMv);
+    }
+
+    [Fact]
+    public void 只改一路欠压时墙与其它五路不动()
+    {
+        var saved = new CpuProfile(110, 157, -50, -40, -30, -20, -10, 0);
+        // Core 刚写入 -60 ⇒ 读回就是 -60；其余字段没提交，读回仍是 TS 留在 MSR 里的值
+        var readback = new CpuProfile(110, 80, -60, -125, -125, -24, -24, 0);
+
+        var merged = CpuProfile.MergeSaved(saved, readback, new CpuProfile(CoreMv: -60));
+
+        Assert.Equal(110, merged.Pl1W);
+        Assert.Equal(157, merged.Pl2W);
+        Assert.Equal(-60, merged.CoreMv);       // 提交了的取读回真值
+        Assert.Equal(-40, merged.CacheMv);      // 其余保留已存值，不是读回的 -125
+        Assert.Equal(-30, merged.ECacheMv);
+        Assert.Equal(-20, merged.GtMv);
+        Assert.Equal(-10, merged.GtUnsliceMv);
+        Assert.Equal(0, merged.SaMv);
+    }
+
+    [Fact]
+    public void 显式归零不会被当成没提交()
+    {
+        var saved = new CpuProfile(55, 157, -50);
+        var readback = new CpuProfile(55, 157, 0);
+
+        var merged = CpuProfile.MergeSaved(saved, readback, new CpuProfile(CoreMv: 0));
+
+        Assert.Equal(0, merged.CoreMv);
+    }
+
+    [Fact]
+    public void 读回失败时保留旧值不许拿null抹掉配置()
+    {
+        var saved = new CpuProfile(55, 157, -50);
+        var readback = new CpuProfile();   // 一个真值都没读到
+
+        var merged = CpuProfile.MergeSaved(saved, readback, new CpuProfile(Pl1W: 60));
+
+        Assert.Equal(60, merged.Pl1W);
+        Assert.Equal(157, merged.Pl2W);
+        Assert.Equal(-50, merged.CoreMv);
+    }
+
+    [Fact]
+    public void 没存过的套用初始值兜住未提交字段()
+    {
+        var initial = new CpuProfile(110, 157, 0, 0, 0, 0, 0, 0);
+        // PL1 刚写入 70 ⇒ 读回 70；其余没提交，读回是 TS 的值
+        var readback = new CpuProfile(70, 80, -125, -125, -125, -24, -24, 0);
+
+        var merged = CpuProfile.MergeSaved(initial, readback, new CpuProfile(Pl1W: 70));
+
+        Assert.Equal(70, merged.Pl1W);
+        Assert.Equal(157, merged.Pl2W);
+        Assert.Equal(0, merged.CoreMv);
+        Assert.Equal(0, merged.GtMv);
+    }
 }

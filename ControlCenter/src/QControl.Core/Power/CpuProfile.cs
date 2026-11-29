@@ -78,6 +78,31 @@ public sealed record CpuProfile(
         return o;
     }
 
+    /// <summary>
+    /// 部分保存：只把 <paramref name="requested"/> 里**显式给了值**的字段从
+    /// <paramref name="readback"/>（写完读回的真值）取，其余字段一律沿用 <paramref name="saved"/>。
+    ///
+    /// ⚠️ 为什么不能整份拿读回值存（2026-11-29「TS 的配置怎么显示在我们的 CPU 配置里」）：
+    ///    `SetCpuLimit` 的回包永远带**全部**六路欠压与两条墙的当前 MSR 值 —— 用户只改了 PL1、
+    ///    其它字段没提交时，那些值是 ThrottleStop 留在寄存器里的设定，整份存下去就等于把
+    ///    别人的配置抄进我们这一套。读回为 null（没读到）时也保留旧值，不许拿 null 抹掉配置。
+    /// </summary>
+    public static CpuProfile MergeSaved(CpuProfile? saved, CpuProfile readback, CpuProfile requested)
+    {
+        // 提交了的字段：优先写后读回的真值（固件可能钳过），读不到就退回用户请求值，再退回旧值。
+        // 没提交的字段：一律沿用旧值，绝不碰读回的 MSR 全量值。
+        int? Pick(int? old, int? read, int? want) => read ?? want ?? old;
+        return new CpuProfile(
+            Pl1W: requested.Pl1W is null ? saved?.Pl1W : Pick(saved?.Pl1W, readback.Pl1W, requested.Pl1W),
+            Pl2W: requested.Pl2W is null ? saved?.Pl2W : Pick(saved?.Pl2W, readback.Pl2W, requested.Pl2W),
+            CoreMv: requested.CoreMv is null ? saved?.CoreMv : Pick(saved?.CoreMv, readback.CoreMv, requested.CoreMv),
+            CacheMv: requested.CacheMv is null ? saved?.CacheMv : Pick(saved?.CacheMv, readback.CacheMv, requested.CacheMv),
+            ECacheMv: requested.ECacheMv is null ? saved?.ECacheMv : Pick(saved?.ECacheMv, readback.ECacheMv, requested.ECacheMv),
+            GtMv: requested.GtMv is null ? saved?.GtMv : Pick(saved?.GtMv, readback.GtMv, requested.GtMv),
+            GtUnsliceMv: requested.GtUnsliceMv is null ? saved?.GtUnsliceMv : Pick(saved?.GtUnsliceMv, readback.GtUnsliceMv, requested.GtUnsliceMv),
+            SaMv: requested.SaMv is null ? saved?.SaMv : Pick(saved?.SaMv, readback.SaMv, requested.SaMv));
+    }
+
     /// <summary>界面那句「本档已套用 55 W / 157 W · Core -100 mV」用的一行摘要（缺项不写）。
     /// 电压域名统一用 ThrottleStop 的叫法（Core / P Cache / E Cache / GT / GT Unslice / SA）。</summary>
     public string Summary()

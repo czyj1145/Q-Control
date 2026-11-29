@@ -222,10 +222,18 @@ internal static class PostHandlers
         // 存的是**写完读回**的值（固件可能把墙改小、电压按芯片体质夹过）——
         // 存"我要的"而不存"真生效的"，下次切套就会照着一个没生效的值反复重写。
         int? I(string k) => res[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
-        var profile = new QControl.Core.Power.CpuProfile(
+        var requested = new QControl.Core.Power.CpuProfile(
+            pl1, pl2, coreMv, cacheMv, eCacheMv, gtMv, gtUnsliceMv, saMv);
+        var readback = new QControl.Core.Power.CpuProfile(
             I("pl1_w"), I("pl2_w"),
             I("core_offset_mv"), I("cache_offset_mv"), I("e_cache_offset_mv"),
             I("gt_offset_mv"), I("gt_unslice_offset_mv"), I("sa_offset_mv"));
+        // ⚠️ 只合并**这次显式提交的字段**（2026-11-29 用户报「TS 的配置怎么显示在我们的 CPU 配置里」）：
+        //    `SetCpuLimit` 的回包带的是当前 MSR 全量值 —— 只改 PL1 时，那六路欠压往往是
+        //    ThrottleStop 留下的，整份读回值存盘等于把它的设定抄进我们这套配置。
+        //    没提交的字段沿用已存值（没存过就用本套初始值），不是读回值。
+        var old = st.CpuConfigFor(key) ?? st.InitialCpuConfig(key);
+        var profile = QControl.Core.Power.CpuProfile.MergeSaved(old, readback, requested);
 
         // 一个真值都没读到 ⇒ 别拿空对象覆盖已有配置（那等于把这一套抹掉）。
         res["saved"] = !profile.IsEmpty && st.SaveCpuConfig(key, profile);
