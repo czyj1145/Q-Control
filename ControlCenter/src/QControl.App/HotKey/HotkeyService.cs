@@ -31,6 +31,16 @@ internal sealed class HotkeyService : IDisposable
     private const string GmcClass = "GMC_WMIEvent";
     private const string CbwmiClass = "WMI2Event";
     private const byte FanEvid = 0x30;      // BUFF[0] = EVID
+
+    /// <summary>
+    /// `WMI2Event` 里 `EVID = 0x33` = **Fn 锁（FnLock）**，状态在 BUFF[27]（0 = 多媒体键优先 / 1 = F1~F12 优先）。
+    ///
+    /// 2026-12-01 真机实测：连按三次 Fn+Esc，这一位 01 → 00 → 01 严格交替；
+    /// 同一次按键只来一条事件，且**不改变** `0x0200` 任何字节、也不产生 GMC 事件。
+    /// 原厂 ControlCenter 里没有 FnLock 代码（只有 OSD 服务里两张没用上的图），所以这套是实测出来的。
+    /// </summary>
+    private const byte FnLockEvid = 0x33;
+    private const int FnLockStateOffset = 27;
     private const int FanFmaxOffset = 0x1E; // BUFF[0x1E] = FMAX（1 = 飓风，0 = 自动）
 
     /// <summary>
@@ -653,6 +663,24 @@ internal sealed class HotkeyService : IDisposable
     {
         // 诊断：每个 CBWMI 事件都留前 32 字节（含无线/触控板那些我们不认识的）
         _lastDetail = string.Join(" ", detail.Take(32).Select(b => b.ToString("X2")));
+
+        // Fn 锁（Fn+Esc）：独立的一类事件，见 FnLockEvid 的说明
+        if (detail.Length > FnLockStateOffset && detail[0] == FnLockEvid)
+        {
+            var lockedOn = detail[FnLockStateOffset] != 0;
+            var prevLock = _fnLock;
+            _fnLock = lockedOn ? 1 : 0;
+            AddRecent("cbwmi", new Dictionary<string, (object?, object?)>
+            {
+                ["fn_lock"] = (prevLock < 0 ? null : prevLock == 1, lockedOn),
+            }, 0, "Fn+Esc → " + (lockedOn ? "F1~F12 优先" : "多媒体键优先"));
+
+            // 每次按键都带当前状态，所以不用先建基线：第一次按就能弹（重复事件由 1.5s 去重挡住）
+            ShowOsd(lockedOn ? "fnlock" : "fnlock_off", "Fn 键锁",
+                    lockedOn ? "已锁定（F1~F12 优先）" : "已解锁（多媒体键优先）");
+            return;
+        }
+
         if (detail.Length <= FanFmaxOffset || detail[0] != FanEvid) return;
         _fanEvents++;
 
@@ -782,6 +810,8 @@ internal sealed class HotkeyService : IDisposable
         ["running"] = _cbwmi?.Running ?? false,
         ["count"] = _cbwmi?.Count ?? 0,
         ["fan_events"] = _fanEvents,
+        // Fn 锁：null = 还没收到过 Fn+Esc
+        ["fn_lock"] = _fnLock < 0 ? null : _fnLock == 1,
         ["last"] = _cbwmi?.LastAt,
         ["last_detail"] = _lastDetail,
         ["error"] = _cbwmi?.LastError ?? _cbwmiError,
@@ -789,6 +819,9 @@ internal sealed class HotkeyService : IDisposable
 
     private long _fanEvents;
     private string? _lastDetail;
+
+    /// <summary>Fn 锁状态：-1 = 还没收到过事件；0 = 多媒体键优先；1 = F1~F12 优先。</summary>
+    private int _fnLock = -1;
 
     // ---------------------------------------------------------------- 原始缓冲区差分
 

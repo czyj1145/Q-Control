@@ -316,6 +316,47 @@ internal static class OsdCard
                               0.7f, r, g, b, 255);
                 break;
             }
+            case "fnlock":      // 闭合的锁（Fn 锁开着）
+            case "fnlock_off":  // 开口的锁（多媒体键优先）
+            {
+                // 锁体
+                var body = new RectangleF(cx - h * 0.78f, cy - h * 0.05f, h * 1.56f, h * 1.15f);
+                StrokeRounded(c, body, 2.4f * s, stroke, accent, badgeBg);
+                // 锁梁：闭合时两端都落在锁体上，开口时右侧抬高并断开
+                var open = kind == "fnlock_off";
+                var arcCy = cy - h * 0.5f;
+                var arcW = h * 0.9f;
+                c.FillRounded((int)MathF.Round(cx - arcW / 2f), (int)MathF.Round(arcCy - h * 0.55f),
+                              Math.Max(2, (int)MathF.Round(arcW)),
+                              Math.Max(2, (int)MathF.Round(h * 0.6f)),
+                              arcW / 2f, r, g, b, 255);
+                c.FillRounded((int)MathF.Round(cx - arcW / 2f + stroke),
+                              (int)MathF.Round(arcCy - h * 0.55f + stroke),
+                              Math.Max(1, (int)MathF.Round(arcW - stroke * 2)),
+                              Math.Max(1, (int)MathF.Round(h * 0.6f)),
+                              arcW / 2f, badgeBg.R, badgeBg.G, badgeBg.B, 255);
+                if (open)
+                {
+                    // 把弧的右腿切掉一截 = 开口
+                    c.FillRounded((int)MathF.Round(cx + arcW * 0.06f), (int)MathF.Round(arcCy - h * 0.6f),
+                                  Math.Max(2, (int)MathF.Round(arcW * 0.6f)),
+                                  Math.Max(1, (int)MathF.Round(h * 0.34f)),
+                                  0.6f, badgeBg.R, badgeBg.G, badgeBg.B, 255);
+                }
+                else
+                {
+                    // 闭合：两条腿落到锁体上
+                    c.FillRounded((int)MathF.Round(cx - arcW / 2f + stroke), (int)MathF.Round(arcCy),
+                                  Math.Max(1, (int)MathF.Round(stroke)), Math.Max(1, (int)MathF.Round(h * 0.42f)),
+                                  0.4f, r, g, b, 255);
+                    c.FillRounded((int)MathF.Round(cx + arcW / 2f - stroke * 2), (int)MathF.Round(arcCy),
+                                  Math.Max(1, (int)MathF.Round(stroke)), Math.Max(1, (int)MathF.Round(h * 0.42f)),
+                                  0.4f, r, g, b, 255);
+                }
+                // 钥匙孔
+                c.FillEllipse(new PointF(cx, cy + h * 0.5f), h * 0.13f, r, g, b, 255);
+                break;
+            }
             case "camera":      // 机身 + 镜头 + 顶部小凸起
             {
                 var body = new RectangleF(cx - h, cy - h * 0.62f, h * 2, h * 1.34f);
