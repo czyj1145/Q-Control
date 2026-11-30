@@ -194,6 +194,9 @@ public sealed partial class AppState
             var wpf = false;
             var gpu = false;
             var wpfNames = new JsonArray();
+            // 2026-11-30：`gpu_driver_loaded` 只给 true/false 回答不了"该不该为它改渲染路径"
+            // —— 三张 UMD（D3D9 / D3D11 / OpenGL）的私有提交差一个量级，名字比布尔值有用。
+            var gpuNames = new JsonArray();
             foreach (ProcessModule m in me.Modules)
             {
                 count++;
@@ -208,7 +211,10 @@ public sealed partial class AppState
                 else if (n.StartsWith("nvwgf2um", StringComparison.OrdinalIgnoreCase)
                          || n.StartsWith("nvoglv", StringComparison.OrdinalIgnoreCase)
                          || n.Equals("nvd3dumx.dll", StringComparison.OrdinalIgnoreCase))
+                {
                     gpu = true;
+                    gpuNames.Add(n);
+                }
             }
             return new JsonObject
             {
@@ -216,6 +222,7 @@ public sealed partial class AppState
                 ["wpf_loaded"] = wpf,
                 ["wpf_modules"] = wpfNames,     // 具体是哪几个（判"谁把它拉进来的"用）
                 ["gpu_driver_loaded"] = gpu,
+                ["gpu_modules"] = gpuNames,     // 同上，但针对显卡 UMD —— 三张卡的体积差一个量级
             };
         }
         catch
