@@ -221,6 +221,20 @@ internal static class MachineProbe
         var candidates = EcWriteProbe.ApmdCandidates(ConfiguredApmd(st));
         o["candidates"] = new JsonArray(candidates.Select(c => (JsonNode?)JsonValue.Create(c)).ToArray());
 
+        // **先确认没人跟我们在抢这个寄存器**：原厂 ControlCenter 界面开着时，FN+3 与它自己的
+        // 定时同步都会改 APMD —— 那时候"写完立刻读回一致"证明不了是我们的写生效了
+        // （也可能恰好撞上它写的那个值），据此改档案就是拿别人的行为当自己的证据。
+        // 读两拍比对：自己在变就照实标出来，并且**不许宣称 effective**。
+        Thread.Sleep(SettleMs);
+        var recheck = original;
+        try { recheck = st.Ec.ReadPerfApmd(); } catch { /* 读不到就当没变，主结论不受影响 */ }
+        var contended = recheck != original;
+        o["before_recheck"] = recheck;
+        o["contended"] = contended;
+        if (contended)
+            notes.Add($"采集期间 APMD 自己在变（{original} → {recheck}）：原厂控制中心可能开着，"
+                      + "这次性能档写验证算不出结论，别据此改档案。");
+
         var steps = new JsonArray();
         var allOk = true;
 
@@ -249,7 +263,9 @@ internal static class MachineProbe
         }
 
         o["steps"] = steps;
-        o["effective"] = allOk && steps.Count > 0;
+        // 争用中就不给结论：读回一致也可能只是撞上了原厂写的那一拍。
+        o["effective"] = allOk && steps.Count > 0 && !contended;
+        if (contended) o["not_effective_why"] = "contended";
 
         // ---- 恢复原档（无论前面成没成，只要读过原值就一定写回）----
         try
@@ -269,6 +285,22 @@ internal static class MachineProbe
             o["restored"] = false;
             o["restore_error"] = e.Message;
             notes.Add("性能档恢复失败：" + e.Message + " —— 请手动切一次档位。");
+        }
+
+        // 恢复也要复核一次：原厂 daemon 可能在几百毫秒后把档位又同步回去。只查"写完立刻读回"
+        // 的话，报告写着 restored:true，用户回头发现档位变了，而包里没有任何线索。
+        try
+        {
+            Thread.Sleep(SettleMs * 2);
+            var late = st.Ec.ReadPerfApmd();
+            o["readback_after_restore_late"] = late;
+            if (late != original)
+                notes.Add($"性能档恢复后又被改掉了（写回 {original}、约 {SettleMs * 2} 毫秒后读回 {late}）："
+                          + "原厂可能在同步档位，请手动确认一次。");
+        }
+        catch
+        {
+            // 读不到就算了：恢复本身已经有结论，别把这一段变成失败。
         }
 
         return o;
@@ -327,8 +359,12 @@ internal static class MachineProbe
         {
             o["attempted"] = false;
             o["skip"] = "写入后读不到 status 帧，没法比对，所以没有结论。";
-            notes.Add("背光没验：写完读不回 status。");
             RestoreLevel(st, backlightSub, statusSub, LevelHigh, null, notes, probeAddr);
+            o["restore_note"] = "读不回 status ⇒ 无法确认档位；已把背光恢复成最亮档（" + LevelHigh
+                                + "），原本是关着的请手动调回去。";
+            // 这句话要进 report 的说明段：包里的 restore_note 只有翻 json 才看得到。
+            notes.Add("背光没验：写完读不回 status。已把背光恢复成最亮档（" + LevelHigh
+                      + "），原本是关着的请手动调回去。");
             return new BacklightResult(o, null);
         }
 
@@ -357,11 +393,13 @@ internal static class MachineProbe
 
         var restored = RestoreLevel(st, backlightSub, statusSub, original, scan.Offset, notes, probeAddr);
         o["original"] = scan.Offset is not null ? original : null;
-        o["restored"] = restored;
+        // 没有偏移 = 读不回比对点，恢复只能"尽力"⇒ 结论是 **null（不知道）**，不是 true。
+        // 以前这里恒填 true：报告写着"已恢复"，用户回头发现灯变了，而包里看不出是没验还是没恢复。
+        o["restored"] = scan.Offset is not null ? restored : (bool?)null;
         o["restored_level"] = original;
         if (scan.Offset is null)
             o["restore_note"] = "没认出档位字段，已把背光恢复成最亮档（" + LevelHigh + "）；"
-                                + "如果它原本是关着的，请手动调回来。";
+                                + "restored=null 表示没法读回确认。如果它原本是关着的，请手动调回来。";
 
         return new BacklightResult(o, scan.Offset);
     }

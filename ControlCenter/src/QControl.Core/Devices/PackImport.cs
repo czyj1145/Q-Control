@@ -313,10 +313,13 @@ public static class PackImport
             }
             else if (perf is not null)
             {
-                warnings.Add("写探针试了 0x0300（性能档）但读回对不上："
-                             + (Str(perf["skip"]) is { Length: > 0 } ps ? ps
-                                : "命令有回帧、APMD 却没变成写进去的值 —— 这台机器多半把 GWD0 又映射了一层，"
-                                  + "或者这个子命令号对应的不是 APMD。开写之前必须先搞清楚。"));
+                warnings.Add(Bool(perf["contended"])
+                    ? "写探针试了 0x0300（性能档），但采集期间 APMD 自己在变（原厂控制中心可能开着）"
+                      + "⇒ 这次结论不算数。关掉原厂控制中心后重采一次。"
+                    : "写探针试了 0x0300（性能档）但读回对不上："
+                      + (Str(perf["skip"]) is { Length: > 0 } ps ? ps
+                         : "命令有回帧、APMD 却没变成写进去的值 —— 这台机器多半把 GWD0 又映射了一层，"
+                           + "或者这个子命令号对应的不是 APMD。开写之前必须先搞清楚。"));
             }
 
             if (lightEffective)
