@@ -954,7 +954,7 @@ public partial class AboutView : UserControl
             UpdateDesc.Text = $"{Humanize.BytesOrDash(d.Received)} / {Humanize.BytesOrDash(d.Total)} · {Humanize.Rate(d.Speed)}";
             UpdateDesc.ToolTip = d.File;
             SetPrimary("取消", enabled: true, tip: "停止下载并删掉半截文件");
-            ShowAlt("发布页", latest.Url);
+            ShowRelease(latest);
             return true;
         }
 
@@ -965,7 +965,7 @@ public partial class AboutView : UserControl
             UpdateDesc.Text = "停掉下载并删掉半截文件";
             UpdateDesc.ToolTip = null;
             SetPrimary("取消中…", enabled: false, tip: null);
-            ShowAlt("发布页", latest.Url);
+            ShowRelease(latest);
             return true;
         }
 
@@ -976,7 +976,7 @@ public partial class AboutView : UserControl
             UpdateDesc.Text = "核对 SHA256 与文件体积（几秒）";
             UpdateDesc.ToolTip = d.File;
             SetPrimary("校验中…", enabled: false, tip: null);
-            ShowAlt("发布页", latest.Url);
+            ShowRelease(latest);
             return true;
         }
 
@@ -995,7 +995,7 @@ public partial class AboutView : UserControl
                 d.Target, d.Portable == true, d.File, d.ExpectedSha256, latest.Tag, latest.Version);
             SetPrimary(installing ? "再次打开" : "安装", enabled: true,
                        tip: installing ? "重新打开安装向导" : "校验过才允许安装；会弹管理员授权");
-            ShowAlt("发布页", latest.Url);
+            ShowRelease(latest);
             return false;
         }
 
@@ -1006,7 +1006,7 @@ public partial class AboutView : UserControl
             var why = DlError(d) ?? "更新源没给原因";
             UpdateDesc.Text = why;
             UpdateDesc.ToolTip = why;
-            ShowAlt("发布页", latest.Url);
+            ShowRelease(latest);
             SetPrimary(InstallerAsset(latest) is null ? "打开发布页" : "重试下载", enabled: true,
                        tip: "重新下载安装包");
             return false;
@@ -1021,9 +1021,11 @@ public partial class AboutView : UserControl
 
         var bits = new List<string>();
         if (Humanize.Day(latest.PublishedAt) is { } day) bits.Add(day + " 发布");
-        if (latest.Notes is { Length: > 0 } note) bits.Add(Humanize.OneLine(note, 48));
+        // 摘要取公告的**第一条正文**（不是原始 Markdown）：以前直接把 body 前 48 字塞进来，
+        // 于是这一行显示的是「## 更新内容 ### 新增 **侧栏新…」—— 标记全露在外面。
+        if (NotesSummary(latest.Notes) is { Length: > 0 } note) bits.Add(Humanize.OneLine(note, 48));
         UpdateDesc.Text = bits.Count > 0 ? string.Join(" · ", bits) : "点「下载」把安装包下到本机";
-        // 说明只占一行，长的部分会被省略号吃掉 —— 完整发布说明挂 ToolTip
+        // 说明只占一行，长的部分会被省略号吃掉 —— 完整公告点「更新说明」看弹窗
         UpdateDesc.ToolTip = latest.Notes is { Length: > 0 } full ? full : null;
 
         var exe = InstallerAsset(latest);
@@ -1031,7 +1033,7 @@ public partial class AboutView : UserControl
                    tip: exe is null
                        ? "该版本没附安装包，只能到发布页手动下载"
                        : $"下载安装包（{(exe.Size is long sz && sz > 0 ? Humanize.BytesOrDash(sz) : "体积未知")}）并校验 SHA256");
-        ShowAlt("发布页", latest.Url);
+        ShowRelease(latest);
         return false;
     }
 
@@ -1067,6 +1069,38 @@ public partial class AboutView : UserControl
     }
 
     private void HideAlt() => UpdateAltButton.Visibility = Visibility.Collapsed;
+
+    /// <summary>
+    /// 次按钮：**有公告就打开公告弹窗**，发布本身没写公告才退回「发布页」。
+    ///
+    /// 为什么不是三颗按钮（下载 / 更新说明 / 发布页）：这一行只占半幅卡，
+    /// 三颗并排会把版本号和「有新版本 x.y.z」挤成半行 —— 挤掉的正是用户要看的那句。
+    /// 公告弹窗里另有「打开发布页」，去发布页这条路没断。
+    /// </summary>
+    private void ShowRelease(UpdateLatestDto latest)
+    {
+        var notes = HasNotes(latest);
+        ShowAlt(notes ? "更新说明" : "发布页", latest.Url);
+        UpdateAltButton.ToolTip = notes
+            ? "在弹窗里看这一版改了什么（发布说明全文）"
+            : "在浏览器里打开发布页（看完整说明与校验和）";
+    }
+
+    private static bool HasNotes(UpdateLatestDto latest) => latest.Notes is { Length: > 0 };
+
+    /// <summary>
+    /// 那一行说明的摘要：取公告里**第一条正文**（跳过 `## 更新内容` / `### 新增` 这类标题），
+    /// 没有正文才退回第一块。解析在 Core（<see cref="ReleaseNotes"/>），这里不另写一份。
+    /// </summary>
+    private static string? NotesSummary(string? notes)
+    {
+        var blocks = ReleaseNotes.Parse(notes);
+        var first = blocks.FirstOrDefault(b => b.Kind is NotesBlockKind.Paragraph or NotesBlockKind.Bullet)
+                    ?? blocks.FirstOrDefault();
+        if (first is null) return null;
+        var text = string.Concat(first.Spans.Select(s => s.Text)).Trim();
+        return text.Length > 0 ? text : null;
+    }
 
     /// <summary>
     /// 给这一块上状态色：圆点 + 状态标签字色 +（必要时）行底色/描边 + 按钮等级。
@@ -1148,9 +1182,33 @@ public partial class AboutView : UserControl
         RenderUpdate(_api.Update());     // 后端已置 checking，立刻切态并开始轮询
     }
 
-    /// <summary>次按钮：打开发布页（地址在 Render 时写进 Tag，这里不再猜）。</summary>
-    private void UpdateAlt_Click(object sender, RoutedEventArgs e)
-        => OpenUrl(UpdateAltButton.Tag as string ?? _update?.Latest?.Url, "发布页");
+    /// <summary>
+    /// 次按钮：有公告就弹公告（<see cref="ReleaseNotesDialog"/>），没有才去浏览器打开发布页。
+    /// 地址一律从渲染时写进 Tag 的那份取，这里不猜。
+    /// </summary>
+    private async void UpdateAlt_Click(object sender, RoutedEventArgs e)
+    {
+        var latest = _update?.Latest;
+        if (latest is not null && HasNotes(latest))
+        {
+            await ReleaseNotesDialog.ShowAsync(
+                this, NotesTitle(latest), NotesMeta(latest), latest.Notes, latest.Url);
+            return;
+        }
+        OpenUrl(UpdateAltButton.Tag as string ?? latest?.Url, "发布页");
+    }
+
+    /// <summary>公告弹窗的标题：`更新内容 · 0.2.0（预发布）`。</summary>
+    private static string NotesTitle(UpdateLatestDto latest)
+    {
+        var ver = string.IsNullOrEmpty(latest.Version) ? latest.Tag : latest.Version;
+        var pre = latest.Prerelease == true ? "（预发布）" : "";
+        return string.IsNullOrEmpty(ver) ? "更新内容" : $"更新内容 · {ver}{pre}";
+    }
+
+    /// <summary>标题下那行小字：发布日期（精确到秒没意义，见 <see cref="Humanize.Day"/>）。</summary>
+    private static string? NotesMeta(UpdateLatestDto latest)
+        => Humanize.Day(latest.PublishedAt) is { } day ? day + " 发布" : null;
 
     /// <summary>
     /// 起下载 / 取消下载。两者都是"后端只置状态、活儿在后台"，所以发完请求立刻重画状态。

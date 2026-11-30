@@ -14,7 +14,7 @@
     ⚠️ 全页只有这几类按钮会发 POST：检查更新 / 下载更新 / 安装（都不碰 EC，安装会提权起安装器）、
        开始-结束记录、打开目录、清理（先确认）。
     ⚠️ 版本块有两颗按钮：主按钮随状态变（检查 / 下载 / 取消 / 安装），
-       次按钮只在「有新版本」时出现（打开发布页看完整说明）。
+       次按钮只在「有新版本」时出现（弹窗看这一版的更新说明；发布没写公告时退回发布页）。
     ⚠️ 区间记录状态在**后端**（LogCapture）：关页面 / 刷新 / 隔几分钟回来都还算数，
        界面只负责"把后端状态画出来"；计时按后端给的 since 自己数，不轮询。
     ⚠️ 「复制」「导出」这类危险动作都走确认框：清理要先拉一次占用统计，
@@ -67,17 +67,17 @@
                     Margin="0,12,0,0">
               <DockPanel>
                 <!-- 两颗按钮：**主动作**跟着状态走（检查 / 下载 / 取消 / 安装），
-                     **次动作**只在"有新版本"时出现（打开发布页，看完整说明）。
+                     **次动作**只在"有新版本"时出现（弹窗看公告；没公告就打开发布页）。
                      右对齐的 DockPanel 里顺序是反的：先停靠的贴最右 —— 所以主动作写在前面。 -->
                 <Button x:Name="UpdateButton" Content="检查更新" DockPanel.Dock="Right"
                         VerticalAlignment="Center"
                         Style="{StaticResource MiniButton}" Click="Update_Click"
                         ToolTip="查询 GitHub 最新发布（失败时改用 Gitee）"/>
-                <Button x:Name="UpdateAltButton" Content="发布页" DockPanel.Dock="Right"
+                <Button x:Name="UpdateAltButton" Content="更新说明" DockPanel.Dock="Right"
                         VerticalAlignment="Center" Visibility="Collapsed"
                         Style="{StaticResource MiniButton}" Margin="0,0,8,0"
                         Click="UpdateAlt_Click"
-                        ToolTip="在浏览器里打开发布页（看完整说明与校验和）"/>
+                        ToolTip="在弹窗里看这一版改了什么（发布说明全文）"/>
                 <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
                   <StackPanel Orientation="Horizontal">
                     <!-- 状态灯：7px 圆点，与外设卡（CapBox / AutoBox）同一个规格 -->

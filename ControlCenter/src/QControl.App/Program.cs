@@ -130,7 +130,7 @@ internal static class Program
                   --size <WxH>         截图尺寸（默认跟窗口一致：1320x880 上限）
                   --ui-toast <text>    截图时弹一条提示条（核位置会不会压住页面底部按钮）
                   --ui-dialog <kind>   截图时弹框拍进去：confirm / choose / gfx-confirm / guide /
-                                       vendor-notrunning / vendor-nowindow（采集前的原厂门槛两版）
+                                       vendor-notrunning / vendor-nowindow / notes（更新说明弹窗）
                   --flip               截图前在活窗口里切一次主题（验「切主题后是否跟着变」）
                   --ui-actions-selftest 自检"UI → PostHandlers"窄写接口（只读，不动硬件）
                   --ui-reopen-selftest 连开连关 3 次界面（验「关窗口再打开」不崩，只读）
