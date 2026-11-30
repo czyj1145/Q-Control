@@ -58,7 +58,8 @@ internal static class FamilyFallback
     /// 多试几次的代价只在失败时发生（最坏 ~1.2 s），成功的机器一个字节都不多等。
     /// </para>
     /// </summary>
-    public static Device? TryResolveBySku(Device current, ModelStore model)
+    public static Device? TryResolveBySku(Device current, ModelStore model,
+                                          FanCountMemo? memo = null, string? machineKey = null)
     {
         // 档案没声明 0x0201 就没得探（未适配的模具连命令表都可能没有）
         if (current.Ec.Sub("sku") < 0) return null;
@@ -107,7 +108,20 @@ internal static class FamilyFallback
         //    同模具三风扇机一大堆，其中大头没有 Logo 灯 —— 这里给 true 就等于在别人的
         //    背光页上摆一个点了没反应的色块。只有名字命中（Resolve 直出）那条路才带灯；
         //    真机名字认不出来但确实有灯的，**改档案**（match 正则 / 用户档案），不设开关。
-        return new Device(profile.Raw, new MatchResult(fields, block), current.EcOverride,
-                          extraLightsByProfile: false);
+        var upgraded = new Device(profile.Raw, new MatchResult(fields, block), current.EcOverride,
+                                  extraLightsByProfile: false);
+
+        if (upgraded.Ec.Fans >= 3 && current.Ec.Fans < 3)
+        {
+            // 记进备忘：**这条路以前不记**，于是下次开机一旦 0x0201 读不到（跨进程单槽被顶掉、
+            // 开机 EC 未就绪），机器就退回家族档案的两路，靠 0x0207 现探又要等 SYS 风扇转起来
+            // —— 用户看到的就是「一开始能用、重启以后 SYS 就没了」（2026-11-30 报障）。
+            // SKU 是固件自己报的，和三路实测同级可信，够资格进备忘。
+            memo?.Set(machineKey, upgraded.Ec.Fans, "sku", value);
+            Console.WriteLine($"[device] 已记下这台是 {upgraded.Ec.Fans} 路风扇（依据 EC SKU 0x{value:X}），"
+                              + "下次开机不必再等 SKU / SYS 转速");
+        }
+
+        return upgraded;
     }
 }

@@ -274,7 +274,7 @@ public sealed partial class AppState : IDisposable
         // （雷神猎刃16 就是这种情况：SMBIOS 可能是营销名，但 SYS 风扇不会骗人）。
         // ⚠️ 必须在下面造 GmWmi/EcHal **之前**换：档案一进 EcHal 就跟着风扇引擎一路下去，
         //    之后再换只能重建整个实例。认到了会在 matched_by 里追加 `ec_sku`。
-        if (FamilyFallback.TryResolveBySku(_device, _model) is { } family)
+        if (FamilyFallback.TryResolveBySku(_device, _model, _fanMemo, _fanMemoKey) is { } family)
         {
             _device = family;
             Console.WriteLine($"[device] EC SKU 认领到专用档案：{family.Id}"

@@ -43,7 +43,7 @@ public enum ThirdFanVerdict
 /// **负向证据（2026-11-22 加）**：两风扇机上 `0x0207` 的 a2 是 **GPU 温度的逐拍镜像**
 /// （本机实测 6 拍 52/53 完全同步、a3=0）。连续 <see cref="QuietAfterMirrors"/> 拍
 /// 「a3=0 且 a2 贴着 GPU 温度」⇒ 基本可以认定这条命令在本机没有 SYS 语义，
-/// 采样间隔放慢到 <see cref="QuietIntervalSeconds"/>（30 min），少一点无谓的 EC 往返。
+/// 采样间隔放慢到 <see cref="QuietIntervalSeconds"/>（10 min），少一点无谓的 EC 往返。
 /// </para>
 /// <para>
 /// ⚠️ 但它**不是判决**，只是降速：一旦 a2 偏离 GPU 温度（三风扇机上 SYS 有独立传感器，
@@ -69,10 +69,21 @@ public sealed class ThirdFanProbe
     public const int MirrorToleranceC = 1;
 
     /// <summary>连续几次「a3=0 且 a2 镜像 GPU 温度」才认定这条命令在本机没有 SYS 语义。</summary>
-    public const int QuietAfterMirrors = 4;
+    /// <remarks>
+    /// 2026-11-30 从 4 提到 8：降速窗口只有 2 分钟（4 拍 × 30 s）时，三风扇机冷启动那几分钟
+    /// 刚好 SYS 停转、a2 又贴着 GPU 温度，就会被打进 30 分钟档 —— 风扇起来也认不出来，
+    /// 用户看到的是「一开始能用、重启以后 SYS 就没了」。宁可多探 2 分钟，也不要认错。
+    /// </remarks>
+    public const int QuietAfterMirrors = 8;
 
-    /// <summary>降速后的采样间隔（秒）：30 min 一次，只读命令，几乎零成本。</summary>
-    public const int QuietIntervalSeconds = 1800;
+    /// <summary>
+    /// 降速后的采样间隔（秒）：10 分钟一次，只读命令，几乎零成本。
+    /// </summary>
+    /// <remarks>
+    /// 2026-11-30 从 30 min 收到 10 min：降速只是"少点无谓往返"，不该把三风扇机的识别
+    /// 拖到半小时以后。两风扇机的代价 = 每小时多 4 条只读 0xFA00（单条约 12 ms）。
+    /// </remarks>
+    public const int QuietIntervalSeconds = 600;
 
     private double _lastAt = double.NegativeInfinity;
     private int _mirrorHits;
@@ -97,7 +108,7 @@ public sealed class ThirdFanProbe
     /// <summary>还要不要继续采。判出三风扇之后就没必要了。</summary>
     public bool Pending => Verdict == ThirdFanVerdict.Waiting;
 
-    /// <summary>采样间隔（秒）：降速 30 min；否则前 20 次 30 s，之后 5 min。</summary>
+    /// <summary>采样间隔（秒）：降速 10 min；否则前 20 次 30 s，之后 5 min。</summary>
     public double IntervalSeconds
         => Quiet ? QuietIntervalSeconds : Samples < 20 ? 30 : 300;
 

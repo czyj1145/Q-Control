@@ -229,7 +229,7 @@ public class FanCountSkuTests
     }
 
     [Fact]
-    public void 两风扇机a2镜像GPU温度时探测降速到30分钟()
+    public void 两风扇机a2镜像GPU温度时探测降速到十分钟()
     {
         // 本机实测形态：a2 逐拍等于 GPU 温度、a3=0（52/52、53/53，一拍不差）。
         var probe = new ThirdFanProbe();
@@ -241,12 +241,30 @@ public class FanCountSkuTests
         }
         Assert.True(probe.Quiet);
         Assert.Equal(ThirdFanProbe.QuietIntervalSeconds, probe.IntervalSeconds);
-        Assert.Equal(1800, probe.IntervalSeconds);
+        // 2026-11-30：从 30 min 收到 10 min —— 降速不该把三风扇机的识别拖到半小时以后，
+        // 两风扇机的代价只是每小时多 4 条只读 0xFA00。
+        Assert.Equal(600, probe.IntervalSeconds);
 
         // 降速后仍然会采（只是慢），不是停掉
         Assert.False(probe.ShouldSample(now - 60));
-        Assert.True(probe.ShouldSample(now + 1800));
+        Assert.True(probe.ShouldSample(now + 600));
         Assert.True(probe.Pending);
+    }
+
+    [Fact]
+    public void 镜像四拍还不足以降速()
+    {
+        // 2026-11-30：三风扇机冷启动那几分钟 SYS 停转、a2 又贴着 GPU 温度是常态，
+        // 4 拍（2 分钟）就降速会把「风扇起来也认不出来」做成必然。要求 8 拍再降。
+        var probe = new ThirdFanProbe();
+        var now = 0.0;
+        for (var i = 0; i < 4; i++)
+        {
+            probe.Observe(now, 55, 0, 55);
+            now += probe.IntervalSeconds;
+        }
+        Assert.False(probe.Quiet);
+        Assert.Equal(30, probe.IntervalSeconds);        // 还在密集采样档
     }
 
     [Fact]
