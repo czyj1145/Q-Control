@@ -182,6 +182,19 @@ internal sealed class HotkeyService : IDisposable
                 var (key, _) = _ec.PerfModeKey(_ec.ReadPerfApmd());
                 if (!string.IsNullOrEmpty(key)) _prev["perf"] = key;
             }
+
+            // 摄像头键的基线**在启动时就建好**：这样第一次按 Fn+摄像头 就能生效，
+            // 而不是"头一下只建基线、什么都不做"（那一下用户会当成没反应）。
+            try
+            {
+                var hw = _ec.ReadHardwareStatus();
+                if (hw["camera"] is JsonValue cv && cv.TryGetValue<uint>(out var cam) && cam is > 0 and <= 0xFF)
+                    _cameraLatch = (int)cam;
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine("[camera] 启动建基线失败（不影响其它功能）：" + e.Message);
+            }
         }
         catch (Exception e)
         {
@@ -541,24 +554,49 @@ internal sealed class HotkeyService : IDisposable
     private DateTime _cameraAt = DateTime.MinValue;
 
     /// <summary>
-    /// 摄像头键 → 禁用/启用摄像头设备。**照抄原厂的判据**（反编译 ControlCenter v3.0.0.25）：
-    /// 拿事件里的 `[6]` 和 EC `0x0202` 的相机位（`Dat5`）比，只有**不一致**时才动手 ——
-    /// 这是原厂用来把"摄像头键"从同一族事件里挑出来的唯一办法。
+    /// 上一拍的 EC 相机位（`0x0202` Dat5）。**只由我们自己更新** —— 这就是原厂
+    /// `CameraStatus` 的镜像：他们也在窗口加载时读一次、之后自己记，而不是每次现场读。
+    ///
+    /// 为什么要缓存：现场读永远是"事件之后"的值（和 `[6]` 一模一样），拿它跟事件比
+    /// 永远相等 ⇒ 判据永不成立（2026-11-30 真机：8 次按键一次都没触发）。
+    /// 真正能用的信号是"这一位**变了**" —— 它只随摄像头键翻，触控板/麦克风/FnLock 不动它。
+    /// </summary>
+    private int _cameraLatch = -1;
+
+    /// <summary>这次按键从"进回调"到"提示条弹出"用了多久（诊断用，见 [camera] 日志）。</summary>
+    private long _cameraT0;
+
+    /// <summary>
+    /// 摄像头键 → 禁用/启用摄像头设备。
     ///
     /// <para>
-    /// ⚠️ 本机实测 `Dat5` 恒 2（按了几轮都没动），所以这条判据在**这块 BIOS 上可能是死的**；
-    /// 每次都打一行 `[camera]` 日志（b6 / EC 位 / 设备在位）就是为了下次一眼看出是哪一种。
+    /// 判据的来源是原厂（反编译 ControlCenter v3.0.0.25）：它在窗口加载时读一次
+    /// `0x0202` 的相机位，之后**自己记着**，事件里拿 `[6]` 跟这个**缓存值**比。
+    /// 照抄成"每次现场读"就不成立了 —— 现场读到的永远是事件之后的值，
+    /// 跟 `[6]` 一模一样，判据永不成立（2026-11-30 真机 8 次按键全部落在这一支）。
+    /// </para>
+    ///
+    /// <para>
+    /// 所以这里改成看**这一位有没有变**：`Dat5` 只随摄像头键翻，触控板/麦克风/FnLock
+    /// 那一族事件不动它。变了就是摄像头键，目标状态 = 1 开 / 2 关。
+    /// 每次仍打 `[camera]` 日志（b6 / 位的变化 / 设备在位），真机上分不清时靠它定位。
     /// </para>
     /// </summary>
     private void TryCameraKey(byte b6)
     {
-        // 一次按键抛 3~4 个事件，只处理第一个
+        // 快速否决，**不读 EC**：事件里的 `[6]` 在触发那一刻就等于 EC 的相机位，
+        // 与缓存相同 ⇒ 这一位没翻过 ⇒ 不是摄像头键（触控板/麦克风/FnLock 全走这条）。
+        // 为什么要省这一下：EC 通道有节流、还要排在采样后面，一次读就能把提示条拖慢 0.5~1 秒。
+        if (_cameraLatch > 0 && b6 == _cameraLatch) return;
+
+        // 一次按键抛 3~4 个事件，只处理第一个（缓存一更新，后面的自然走上面的快速否决）
         lock (_dedupeLock)
         {
-            if ((DateTime.UtcNow - _cameraAt).TotalMilliseconds < 1200) return;
+            if ((DateTime.UtcNow - _cameraAt).TotalMilliseconds < 600) return;
             _cameraAt = DateTime.UtcNow;
         }
         if (Interlocked.CompareExchange(ref _cameraBusy, 1, 0) != 0) return;
+        _cameraT0 = Environment.TickCount64;
 
         _ = Task.Run(() =>
         {
@@ -570,40 +608,36 @@ internal sealed class HotkeyService : IDisposable
 
     private void CameraKeyCore(byte b6)
     {
-        var latch = 0;
-        try
-        {
-            var hw = _ec.ReadHardwareStatus();
-            latch = (int)(hw["camera"] is JsonValue v && v.TryGetValue<uint>(out var c) ? c : 0);
-        }
-        catch (Exception e)
-        {
-            Console.WriteLine("[camera] 读 0x0202 失败：" + e.Message);
-        }
-
-        var state = CameraSwitch.State();
-        var on = state["on"]?.GetValue<bool>() == true;
+        // 关键路径上**不读 EC**：`[6]` 在触发那一刻就等于 EC 的相机位（实测 8/8 次一致），
+        // 拿它直接当目标状态（1=开、2=关），设备操作走完再回头核对一次。
+        // 之前是先读 0x0202 → 再动设备，那一次往返就要 150~300ms（EC 有节流、还排在采样后面）。
         var target = b6 == 1;
-        Console.WriteLine($"[camera] 键 b6={b6} EC 相机位={latch} 设备在位={on}");
-
-        // 原厂判据：位是 0（这台没有该能力）或与事件值相同（不是摄像头键）都不动
-        if (latch == 0 || latch == b6)
-        {
-            Console.WriteLine("[camera] 判据不成立，跳过（这个事件不是摄像头键，或这台没有该能力）");
-            return;
-        }
-        if (target == on)
-        {
-            Console.WriteLine("[camera] 已经是目标状态，忽略");
-            return;
-        }
+        _cameraLatch = b6;               // 先记下来：同一次按键的后续事件立刻走快速否决
 
         var r = CameraSwitch.Set(target);
         var ok = r["ok"]?.GetValue<bool>() == true;
         Console.WriteLine($"[camera] {(target ? "启用" : "禁用")}：ok={ok} changed={r["changed"]} "
+                          + $"耗时={Environment.TickCount64 - _cameraT0}ms "
                           + (r["error"]?.GetValue<string>() ?? ""));
         ShowOsd("camera", "摄像头", ok ? (target ? "已开启" : "已关闭")
                                        : "操作失败：" + (r["error"]?.GetValue<string>() ?? "未知原因"));
+
+        // 后台核对：`[6]` 与 EC 位万一不一致（这版固件没见，但别的机型未可知），
+        // 以 EC 为准修正缓存并留一行日志 —— 不能把错当成"判据不成立"吞掉。
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var hw = _ec.ReadHardwareStatus();
+                if (hw["camera"] is JsonValue v && v.TryGetValue<uint>(out var c) && c is > 0 and <= 0xFF
+                    && (int)c != b6)
+                {
+                    Console.WriteLine($"[camera] 注意：事件 [6]={b6} 与 EC 相机位={c} 不一致，以 EC 为准");
+                    _cameraLatch = (int)c;
+                }
+            }
+            catch { /* 核对失败不影响本次操作 */ }
+        });
     }
 
     // ---------------------------------------------------------------- CBWMI：FN+1
