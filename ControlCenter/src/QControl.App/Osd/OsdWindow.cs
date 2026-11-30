@@ -238,14 +238,20 @@ internal sealed class OsdWindow : IDisposable
     /// 弹一条提示。任意线程可调。
     /// 返回 false = 没弹（osd 关着 / 窗口起不来 / 内容为空）。
     /// </summary>
-    public bool Show(string kind, string title, string subtitle)
+    /// <param name="force">
+    /// true = **我们自己动手改的东西**，不管归属模式都要画。
+    /// 理由：让位是为了"同一个键别两边都画"，而这类提示的前提是原厂根本没参与
+    /// （Fn+3 是我们自己写的 APMD、Win 键锁是我们自己的开关）——
+    /// 原厂不知道发生过什么，让位的结果就是用户点了没任何反馈。
+    /// </param>
+    public bool Show(string kind, string title, string subtitle, bool force = false)
     {
         if (!Enabled || !_available || _hwnd == IntPtr.Zero) return false;
         if (string.IsNullOrEmpty(title) && string.IsNullOrEmpty(subtitle)) return false;
 
         // 按模式让位（见 Mode）。判断放在最前面，连位图都不渲 ——
         // 让位时不该有任何可观测的动作。
-        if (YieldToVendor(kind)) return false;
+        if (!force && YieldToVendor(kind)) return false;
 
         lock (_lock) _pending = new OsdSpec(kind ?? "", title ?? "", subtitle ?? "");
         PostMessage(_hwnd, WmAppShow, IntPtr.Zero, IntPtr.Zero);

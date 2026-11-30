@@ -316,6 +316,25 @@ internal static class OsdCard
                               0.7f, r, g, b, 255);
                 break;
             }
+            case "win":         // 四格窗：与键盘上的 Win 键同一个图形
+            {
+                var q = h * 0.78f;                 // 单格边长
+                var gap = h * 0.18f;               // 十字缝
+                var x0 = cx - q - gap / 2f;
+                var y0 = cy - q - gap / 2f;
+                for (var gx = 0; gx < 2; gx++)
+                {
+                    for (var gy = 0; gy < 2; gy++)
+                    {
+                        c.FillRounded((int)MathF.Round(x0 + gx * (q + gap)),
+                                      (int)MathF.Round(y0 + gy * (q + gap)),
+                                      Math.Max(2, (int)MathF.Round(q)),
+                                      Math.Max(2, (int)MathF.Round(q)),
+                                      0.8f * s, r, g, b, 255);
+                    }
+                }
+                break;
+            }
             case "media_play":      // ▶ 播放/暂停（同一个键，副标题说明是切换）
             {
                 var pts = new[]

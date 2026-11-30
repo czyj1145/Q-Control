@@ -141,6 +141,7 @@ public sealed partial class AppState
         if (!ecOk && !hookOk)
         {
             Console.WriteLine($"[winkey] 锁定 Win 键失败：EC 与钩子都没成功（{_winLock.Error}）");
+            try { _hotkey.ShowOsd("win", "Win 键", "锁定失败", force: true); } catch { }
             return new JsonObject
             {
                 ["ok"] = false,
@@ -148,6 +149,20 @@ public sealed partial class AppState
                 ["locked"] = WinKeyLocked,
                 ["backend"] = WinKeyBackendName,
             };
+        }
+
+        // 提示条：锁没锁上必须当场看见 —— 用户是按"打游戏别误触"的心态点的开关，
+        // 而外接键盘那一半只在钩子成功时才生效，不写清楚他会以为全锁了。
+        try
+        {
+            var sub = on
+                ? (hookOk ? "已锁定（含外接键盘）" : "已锁定（仅内建键盘）")
+                : "已解锁";
+            _hotkey.ShowOsd("win", "Win 键", sub, force: true);
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[winkey] OSD 提示失败：" + e.Message);
         }
 
         Console.WriteLine($"[winkey] Win 键 → {(on ? "锁定" : "解锁")}"
@@ -753,7 +768,9 @@ public sealed partial class AppState
 
     /// <summary>`POST /api/osd`：界面上操作背光/性能时也弹同一条提示（与 FN 路径一致）。</summary>
     public bool ShowOsd(string kind, string title, string subtitle)
-        => _hotkey.ShowOsd(kind, title, subtitle);
+        // 界面上的动作都是我们自己做的，一律不让位给原厂（force）——
+        // 否则"归属=原厂为主"时，用户点我们的按钮会看不到任何反馈。
+        => _hotkey.ShowOsd(kind, title, subtitle, force: true);
 
     /// <summary>
     /// 恢复出厂之后，把**进程里缓存着的开关**按新配置重新应用一遍（2026-11-26 审查）。

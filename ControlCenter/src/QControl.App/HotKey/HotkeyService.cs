@@ -99,6 +99,28 @@ internal sealed class HotkeyService : IDisposable
     private string? _lastKey;
     private DateTime _lastAt = DateTime.MinValue;
 
+    /// <summary>
+    /// 事件帧按原厂语义解出来的几个字节（2026-11-30 反编译 ControlCenter v3.0.0.25 得到）：
+    /// `[0]`=背光档位 / `[4]==1` HDMI / `[5]==0x9F` 适配器 / `[6]` 摄像头状态 /
+    /// `[7]` 性能键 / `[8]` 打开控制中心。**只做诊断与"背光即时提示"**，
+    /// 不拿它认键（认错了就写错 EC，见 <see cref="DetailPerfKey"/> 的说明）。
+    /// </summary>
+    private JsonObject? _lastFrame;
+
+    /// <summary>
+    /// 背光事件已经用帧里的档位直接弹过 OSD 时，在此时间点之前**忽略** EC 差分读到的背光变化。
+    ///
+    /// 为什么需要：EC 的 `backlight_level` 有时比事件慢一拍。先按帧弹了"高亮"，
+    /// 差分随后读到旧值 → 又弹一条"低亮"，用户看到的是"按一下闪两下、最后那条还是错的"。
+    /// </summary>
+    private DateTime _briSuppressUntil = DateTime.MinValue;
+
+    /// <summary>
+    /// 我们自己刚切过档（Fn+3 的写路径）时的时间窗：窗口内那条"性能模式"提示条**不让位**。
+    /// 原厂没参与这次切换，让位的结果就是按下去什么反馈都没有（见 OsdWindow.Show 的 force）。
+    /// </summary>
+    private DateTime _perfForceUntil = DateTime.MinValue;
+
     private long _retryUntilTicks;
     private int _retryBusy;
 
@@ -178,6 +200,18 @@ internal sealed class HotkeyService : IDisposable
     private void OnGmcEvent(byte[] detail)
     {
         _gmcLastDetail = string.Join(" ", detail.Take(32).Select(b => b.ToString("X2")));
+        _lastFrame = DecodeFrame(detail);
+
+        // 背光档位能在帧里直接读到（见 DecodeFrame），先记下来、进锁之后再弹：
+        // 只认 1/2 —— `0` 既可能是"关闭"，也可能是别的事件的零填充，交给 EC 差分确认。
+        // ⚠️ 还要排除性能键：帧索引一旦对不上，把 Fn+3 认成背光就会天天弹错卡（先保稳）。
+        int? bri = detail.Length > 8 && detail[0] is 1 or 2
+                   && (detail.Length <= 1 || detail[1] != DetailPerfKey)
+                   && detail[4] == 0 && detail[5] == 0 && detail[6] == 0
+                   && detail[7] == 0 && detail[8] == 0
+            ? detail[0]
+            : null;
+
         // FN+3：一次按键会连抛好几个事件，去重交给 TryCyclePerfMode
         if (detail.Length > 1 && detail[1] == DetailPerfKey) _perfPending = true;
 
@@ -192,6 +226,20 @@ internal sealed class HotkeyService : IDisposable
         var found = false;
         try
         {
+            if (bri is { } level)
+            {
+                // 帧里就有答案就别等 EC：这是 OSD "跟手"的唯一来源（差分最慢要 1 秒多）
+                var same = _prev.TryGetValue("backlight", out var oldBri) && Equals(oldBri, level);
+                if (!same)
+                {
+                    var sub = BriSubtitle.TryGetValue(level, out var s) ? s : $"档位 {level}";
+                    ShowOsd("backlight", "键盘背光", sub);
+                    _prev["backlight"] = level;             // 差分别再弹一次
+                    _briSuppressUntil = DateTime.UtcNow.AddSeconds(1.2);
+                    found = true;
+                }
+            }
+
             while (true)
             {
                 if (_perfPending)
@@ -199,7 +247,9 @@ internal sealed class HotkeyService : IDisposable
                     _perfPending = false;
                     TryCyclePerfMode();      // 写完 APMD 之后，LadderOnce 就能读到新档位
                 }
-                found = LadderOnce();
+                // ⚠️ 用 |= 而不是 =：这一拍"帧里已弹过背光"不能被后面的阶梯结果抹掉，
+                //    否则会白跑一次补读（虽然 1.2s 的抑制窗口挡住了重复提示条）。
+                found |= LadderOnce();
                 // 交换成 0 再判：读到 0 = 这一轮期间没人要求重跑 ⇒ 收工
                 if (Interlocked.Exchange(ref _again, 0) == 0) break;
             }
@@ -254,12 +304,12 @@ internal sealed class HotkeyService : IDisposable
 
         if (!_ec.WritesAllowed)
         {
-            ShowOsd("perf", "性能模式", "EC 写入已关闭");
+            ShowOsd("perf", "性能模式", "EC 写入已关闭", force: true);
             return;
         }
         if (!_ec.IsAdmin())
         {
-            ShowOsd("perf", "性能模式", "需要管理员权限");
+            ShowOsd("perf", "性能模式", "需要管理员权限", force: true);
             return;
         }
 
@@ -276,9 +326,13 @@ internal sealed class HotkeyService : IDisposable
             var r = _ec.SetPerfMode(index);
             if (r["ok"]?.GetValue<bool>() != true)
             {
-                ShowOsd("perf", "性能模式", "切换失败：" + (r["error"]?.GetValue<string>() ?? "未知原因"));
+                ShowOsd("perf", "性能模式", "切换失败：" + (r["error"]?.GetValue<string>() ?? "未知原因"),
+                        force: true);
                 return;
             }
+
+            // 这一档是我们自己写进去的：稍后差分读到 APMD 变化时那条提示条不许让位
+            _perfForceUntil = DateTime.UtcNow.AddSeconds(3);
 
             // 与界面按钮同口径：EC 切成功之后才跟电源计划（失败就不动系统计划，
             // 免得出现"计划是新档、EC 还是旧档"）。已是该计划则不发 —— 每次
@@ -287,11 +341,11 @@ internal sealed class HotkeyService : IDisposable
         }
         catch (WriteDeniedException e)
         {
-            ShowOsd("perf", "性能模式", "切换被拒绝：" + e.Message);
+            ShowOsd("perf", "性能模式", "切换被拒绝：" + e.Message, force: true);
         }
         catch (Exception e)
         {
-            ShowOsd("perf", "性能模式", "切换失败：" + e.Message);
+            ShowOsd("perf", "性能模式", "切换失败：" + e.Message, force: true);
         }
     }
 
@@ -384,6 +438,11 @@ internal sealed class HotkeyService : IDisposable
         if (changed.Count > 0 || (rawDiff?.Count ?? 0) > 0)
             AddRecent(source, changed, noise, null, rawDiff);
 
+        // 帧里已经弹过背光（见 OnGmcEvent）：这一窗户里的背光变化一律不信 ——
+        // EC 慢一拍读到的是旧值，弹出来就是"按一下闪两下、后一条还是错的"。
+        if (changed.ContainsKey("backlight") && DateTime.UtcNow < _briSuppressUntil)
+            changed.Remove("backlight");
+
         if (changed.ContainsKey("backlight"))
         {
             var lv = changed["backlight"].New is int i ? i : 0;
@@ -396,7 +455,8 @@ internal sealed class HotkeyService : IDisposable
         {
             var key = changed["perf"].New as string ?? "";
             var label = ModeLabel.TryGetValue(key, out var s) ? s : key;
-            ShowOsd("perf", "性能模式", label);
+            // 自己刚写进去的那一档必须看得见（原厂不知道我们改过，让位就等于没反馈）
+            ShowOsd("perf", "性能模式", label, force: DateTime.UtcNow < _perfForceUntil);
             RememberPerfMode(key);
             return true;
         }
@@ -514,7 +574,11 @@ internal sealed class HotkeyService : IDisposable
     /// 弹一条 OSD。同一内容 1.5 秒内不重复（按一次 FN 会抛好几个 GMC 事件）。
     /// 返回 false = 没弹（osd 关着 / 窗口起不来 / 被去重）。
     /// </summary>
-    public bool ShowOsd(string kind, string title, string subtitle)
+    /// <param name="force">
+    /// true = **我们自己动手改的结果**（Fn+3 的切档、Win 键锁），不许让位给原厂 ——
+    /// 原厂没参与这件事，让位等于用户按了没反馈。见 <see cref="OsdWindow.Show"/>。
+    /// </param>
+    public bool ShowOsd(string kind, string title, string subtitle, bool force = false)
     {
         if (!Osd.Enabled) return false;
 
@@ -526,7 +590,7 @@ internal sealed class HotkeyService : IDisposable
             _lastKey = key;
             _lastAt = now;
         }
-        return Osd.Show(kind, title, subtitle);
+        return Osd.Show(kind, title, subtitle, force);
     }
 
     // ---------------------------------------------------------------- 诊断
@@ -549,6 +613,7 @@ internal sealed class HotkeyService : IDisposable
         if (noise > 0) obj["noise"] = noise;
         // 事件自带的那几个字节：FN+2 和 FN+3 如果不同，就能直接认键
         if (source == "event" && _gmcLastDetail is not null) obj["detail"] = _gmcLastDetail;
+        if (source == "event" && _lastFrame is not null) obj["frame"] = _lastFrame.DeepClone();
         if (raw is { Count: > 0 }) obj["raw"] = raw.DeepClone();
         if (note is not null) obj["note"] = note;
 
@@ -571,6 +636,28 @@ internal sealed class HotkeyService : IDisposable
         return arr;
     }
 
+    /// <summary>
+    /// 把事件帧按原厂语义解出几个字节，**只做诊断**。
+    ///
+    /// 为什么只做诊断：原厂的判据是"`[7]!=0` 就是性能键"，但本机一直是靠
+    /// `EventDetail[1]==0x07` 认的 —— 两套索引对不上时，信错了就是**按一下别的键把性能档切了**。
+    /// 所以这里只把字节摆出来（`/api/osd` 的 `last_frame` + `recent[].frame`），
+    /// 等用户按一遍真实的 Fn 键、把帧对上之后再决定要不要拿它驱动行为。
+    /// </summary>
+    private static JsonObject? DecodeFrame(byte[] d)
+    {
+        if (d.Length < 9) return null;
+        return new JsonObject
+        {
+            ["b0"] = d[0],   // 背光档位（0/1/2）
+            ["b4"] = d[4],   // ==1 → HDMI 插入
+            ["b5"] = d[5],   // ==0x9F(159) → 适配器插入
+            ["b6"] = d[6],   // 1=摄像头开 / 2=关
+            ["b7"] = d[7],   // !=0 → 性能模式键
+            ["b8"] = d[8],   // !=0 → 打开控制中心键
+        };
+    }
+
     // ---------------------------------------------------------------- 状态
 
     /// <summary>`/api/osd.hotkey`：GMC 监听器状态。</summary>
@@ -581,6 +668,7 @@ internal sealed class HotkeyService : IDisposable
         ["count"] = _gmc?.Count ?? 0,
         ["last"] = _gmc?.LastAt,
         ["last_detail"] = _gmcLastDetail,
+        ["last_frame"] = _lastFrame?.DeepClone(),
         ["error"] = _gmc?.LastError ?? _hotkeyError,
     };
 
