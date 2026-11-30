@@ -441,15 +441,6 @@ internal static class Installer
     }
 
     /// <summary>
-    /// 安装目录里**属于用户、不属于程序**的文件：清理旧版本时必须放过。
-    ///
-    /// 为什么要这份白名单：安装版把配置放在 `%ProgramData%`，但便携版（以及从便携版转过来用的人）
-    /// 会在 exe 旁边留一份 `model.json` 和 `logs\`；`HWiNFO\` 更是 README 明确教用户放的
-    /// （自己那份 HWiNFO 便携版，用来补 PCH 温度等五项数据）。
-    /// 清理是为了收掉上一版的**程序文件** —— 顺手删掉用户改过的配置或第三方工具，
-    /// 就变成"装个新版把设置弄丢了"。
-    /// </summary>
-    /// <summary>
     /// 安装目录能不能动：`/dir=` 指到一个"不是本程序"的非空目录时直接拒绝。
     ///
     /// 后面的 <see cref="CleanStale"/> 会把"不在载荷清单里、又不是用户数据"的文件删掉
@@ -487,24 +478,56 @@ internal static class Installer
         throw new SetupException(sb.ToString());
     }
 
+    /// <summary>
+    /// 0.1.0 的载荷里带了这个占位说明（README 教用户把自己那份 HWiNFO64.exe 拖进来）。
+    /// 2026-11-28 起控制中心不再读 HWiNFO ⇒ 它只是上一版的**程序文件**，升级时该收掉；
+    /// 同一个目录里用户真放了自己的 HWiNFO64.exe，那是他的东西，仍然留着。
+    /// 只按文件名认这一份，不做"HWiNFO\ 里全是残留"这类推断。
+    /// </summary>
+    private const string LegacyHwinfoNote = "把 HWiNFO64.exe 放在这里.txt";
+
+    private static bool IsLegacyHwinfoNote(string rel)
+    {
+        if (!rel.StartsWith("HWiNFO/", StringComparison.OrdinalIgnoreCase)
+            && !rel.StartsWith("tools/HWiNFO/", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var name = rel.Substring(rel.LastIndexOf('/') + 1);
+        return name.Equals(LegacyHwinfoNote, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 安装目录里**属于用户、不属于程序**的文件：清理旧版本时必须放过。
+    ///
+    /// 为什么要这份白名单：安装版把配置放在 `%ProgramData%`，但便携版（以及从便携版转过来用的人）
+    /// 会在 exe 旁边留一份 `model.json` 和 `logs\`；`HWiNFO\` 里则可能放着用户自己那份
+    /// HWiNFO 便携版（0.1.0 时代用来补 PCH 温度等五项数据，现在程序已经不读了，但文件是他的）。
+    /// 清理是为了收掉上一版的**程序文件** —— 顺手删掉用户改过的配置或第三方工具，
+    /// 就变成"装个新版把设置弄丢了"。
+    /// </summary>
     private static bool IsUserData(string rel)
         => rel.Equals("model.json", StringComparison.OrdinalIgnoreCase)
            || rel.Equals("model.json.broken", StringComparison.OrdinalIgnoreCase)
            || rel.StartsWith("logs/", StringComparison.OrdinalIgnoreCase)
            // 历史采样档（2026-10-31）：便携版落在 app\history\，升级时不能当"旧版本残留"删掉
            || rel.StartsWith("history/", StringComparison.OrdinalIgnoreCase)
-           || rel.StartsWith("HWiNFO/", StringComparison.OrdinalIgnoreCase)
-           || rel.StartsWith("tools/HWiNFO/", StringComparison.OrdinalIgnoreCase);
+           // HWiNFO\ 里剩下的用户文件留着，但我们自己写的说明 txt 例外（见 IsLegacyHwinfoNote）
+           || (!IsLegacyHwinfoNote(rel)
+               && (rel.StartsWith("HWiNFO/", StringComparison.OrdinalIgnoreCase)
+                   || rel.StartsWith("tools/HWiNFO/", StringComparison.OrdinalIgnoreCase)));
 
-    /// <summary>目录版白名单：这几个顶层目录（及它们下面）不因为"空了"被删掉。</summary>
+    /// <summary>
+    /// 目录版白名单：这几个顶层目录（及它们下面）不因为"空了"被删掉。
+    ///
+    /// ⚠️ `HWiNFO\` / `tools\HWiNFO\` **不在**这里：说明 txt 收掉后目录空了就该一起消失，
+    ///    否则 0.1.0 升级上来永远留一个空壳（2026-11-30 用户报的就是这个）。
+    ///    目录里还有用户自己的 HWiNFO64.exe 时不算空，自然留得住。
+    /// </summary>
     private static bool IsUserDataDir(string rel)
         => rel.Equals("logs", StringComparison.OrdinalIgnoreCase)
            || rel.Equals("history", StringComparison.OrdinalIgnoreCase)
-           || rel.Equals("HWiNFO", StringComparison.OrdinalIgnoreCase)
            || rel.Equals("tools", StringComparison.OrdinalIgnoreCase)
            || rel.StartsWith("logs/", StringComparison.OrdinalIgnoreCase)
            || rel.StartsWith("history/", StringComparison.OrdinalIgnoreCase)
-           || rel.StartsWith("HWiNFO/", StringComparison.OrdinalIgnoreCase)
            || rel.StartsWith("tools/", StringComparison.OrdinalIgnoreCase);
 
     private static void DeleteTask()
@@ -566,7 +589,7 @@ internal static class Installer
     /// 分工（2026-10-30 用户定，别搞混）：
     ///   · **卸载** = 用户不要了 ⇒ 全删，包括 `HWiNFO\` 里他自己放的 HWiNFO64.exe；
     ///   · **覆盖安装 / 升级** = 换程序、数据照旧 ⇒ 靠 <see cref="CleanStale"/> 的
-    ///     `IsUserData` 白名单保住 `HWiNFO\`、`logs\`、`model.json`（见 <see cref="IsUserData"/>）。
+    ///     `IsUserData` 白名单保住 `logs\`、`model.json`（见 <see cref="IsUserData"/>）。
     ///   两个方向相反，不要为了"保护用户"把卸载也改成保留 —— 那会让卸载永远卸不干净。
     ///
     /// 这件事有**三个**坑，任何一个踩中都等于"卸载完了文件夹还在"：

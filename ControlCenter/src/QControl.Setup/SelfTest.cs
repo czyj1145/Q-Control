@@ -143,10 +143,13 @@ internal static class SelfTest
         {
             Check("安装全流程", () =>
             {
-                // 先造两个"上一版留下的"文件再装：用户升级安装的真实样子。
-                // 老布局把 240 多个 dll 平铺在安装目录根，只解包不清理的话，装完照样是
-                // "新布局 + 旧 dll 一片" —— 这次的改动等于没生效。
-                Directory.CreateDirectory(options.InstallDir);
+                // ⚠️ 分两步，别合并：真实升级场景里这个目录**已经是安装目录**（有 QControl.exe），
+                //    2026-11-23 加的 EnsureInstallableDir 守卫才认它；直接往空目录里塞一堆
+                //    陌生文件再装，会被当成"/dir= 指错了地方"当场拒绝（自检从那天起一直是红的）。
+                Installer.Install(options, desktopShortcut: true, progress: null, CancellationToken.None);
+
+                // 再往里塞"上一版留下的"文件：老布局把 240 多个 dll 平铺在安装目录根，
+                // 只解包不清理的话，装完照样是"新布局 + 旧 dll 一片"。
                 var staleRoot = Path.Combine(options.InstallDir, "System.Private.CoreLib.dll");
                 var staleDir = Path.Combine(options.InstallDir, "old-layout");
                 File.WriteAllText(staleRoot, "stale");
@@ -159,6 +162,11 @@ internal static class SelfTest
                 Directory.CreateDirectory(userHwinfo);
                 File.WriteAllText(Path.Combine(userHwinfo, "HWiNFO64.exe"), "user's own copy");
 
+                // 正面：同一目录里 0.1.0 载荷自带的说明 txt 属于"上一版的程序文件"，
+                // 程序已经不用 HWiNFO 了 ⇒ 升级必须带走（2026-11-30 用户报的残留）
+                var legacyNote = Path.Combine(userHwinfo, "把 HWiNFO64.exe 放在这里.txt");
+                File.WriteAllText(legacyNote, "0.1.0 的说明");
+
                 var sw = Stopwatch.StartNew();
                 Installer.Install(options, desktopShortcut: true, progress: null, CancellationToken.None);
                 sw.Stop();
@@ -170,6 +178,8 @@ internal static class SelfTest
                     return "早先实现的废弃子目录没被清掉";
                 if (!File.Exists(Path.Combine(userHwinfo, "HWiNFO64.exe")))
                     return "用户自己放的 HWiNFO\\ 被当成残留删掉了 —— 升级不能动用户数据";
+                if (File.Exists(legacyNote))
+                    return "0.1.0 留在 HWiNFO\\ 里的说明 txt 没被清掉 —— 程序已经不用 HWiNFO，这是纯残留";
 
                 foreach (var exe in new[]
                          {
