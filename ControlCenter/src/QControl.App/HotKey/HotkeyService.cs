@@ -115,12 +115,6 @@ internal sealed class HotkeyService : IDisposable
     /// </summary>
     private DateTime _briSuppressUntil = DateTime.MinValue;
 
-    /// <summary>
-    /// 我们自己刚切过档（Fn+3 的写路径）时的时间窗：窗口内那条"性能模式"提示条**不让位**。
-    /// 原厂没参与这次切换，让位的结果就是按下去什么反馈都没有（见 OsdWindow.Show 的 force）。
-    /// </summary>
-    private DateTime _perfForceUntil = DateTime.MinValue;
-
     private long _retryUntilTicks;
     private int _retryBusy;
 
@@ -304,12 +298,12 @@ internal sealed class HotkeyService : IDisposable
 
         if (!_ec.WritesAllowed)
         {
-            ShowOsd("perf", "性能模式", "EC 写入已关闭", force: true);
+            ShowOsd("perf", "性能模式", "EC 写入已关闭");
             return;
         }
         if (!_ec.IsAdmin())
         {
-            ShowOsd("perf", "性能模式", "需要管理员权限", force: true);
+            ShowOsd("perf", "性能模式", "需要管理员权限");
             return;
         }
 
@@ -326,13 +320,9 @@ internal sealed class HotkeyService : IDisposable
             var r = _ec.SetPerfMode(index);
             if (r["ok"]?.GetValue<bool>() != true)
             {
-                ShowOsd("perf", "性能模式", "切换失败：" + (r["error"]?.GetValue<string>() ?? "未知原因"),
-                        force: true);
+                ShowOsd("perf", "性能模式", "切换失败：" + (r["error"]?.GetValue<string>() ?? "未知原因"));
                 return;
             }
-
-            // 这一档是我们自己写进去的：稍后差分读到 APMD 变化时那条提示条不许让位
-            _perfForceUntil = DateTime.UtcNow.AddSeconds(3);
 
             // 与界面按钮同口径：EC 切成功之后才跟电源计划（失败就不动系统计划，
             // 免得出现"计划是新档、EC 还是旧档"）。已是该计划则不发 —— 每次
@@ -341,11 +331,11 @@ internal sealed class HotkeyService : IDisposable
         }
         catch (WriteDeniedException e)
         {
-            ShowOsd("perf", "性能模式", "切换被拒绝：" + e.Message, force: true);
+            ShowOsd("perf", "性能模式", "切换被拒绝：" + e.Message);
         }
         catch (Exception e)
         {
-            ShowOsd("perf", "性能模式", "切换失败：" + e.Message, force: true);
+            ShowOsd("perf", "性能模式", "切换失败：" + e.Message);
         }
     }
 
@@ -455,8 +445,7 @@ internal sealed class HotkeyService : IDisposable
         {
             var key = changed["perf"].New as string ?? "";
             var label = ModeLabel.TryGetValue(key, out var s) ? s : key;
-            // 自己刚写进去的那一档必须看得见（原厂不知道我们改过，让位就等于没反馈）
-            ShowOsd("perf", "性能模式", label, force: DateTime.UtcNow < _perfForceUntil);
+            ShowOsd("perf", "性能模式", label);
             RememberPerfMode(key);
             return true;
         }
@@ -574,11 +563,7 @@ internal sealed class HotkeyService : IDisposable
     /// 弹一条 OSD。同一内容 1.5 秒内不重复（按一次 FN 会抛好几个 GMC 事件）。
     /// 返回 false = 没弹（osd 关着 / 窗口起不来 / 被去重）。
     /// </summary>
-    /// <param name="force">
-    /// true = **我们自己动手改的结果**（Fn+3 的切档、Win 键锁），不许让位给原厂 ——
-    /// 原厂没参与这件事，让位等于用户按了没反馈。见 <see cref="OsdWindow.Show"/>。
-    /// </param>
-    public bool ShowOsd(string kind, string title, string subtitle, bool force = false)
+    public bool ShowOsd(string kind, string title, string subtitle)
     {
         if (!Osd.Enabled) return false;
 
@@ -590,7 +575,7 @@ internal sealed class HotkeyService : IDisposable
             _lastKey = key;
             _lastAt = now;
         }
-        return Osd.Show(kind, title, subtitle, force);
+        return Osd.Show(kind, title, subtitle);
     }
 
     // ---------------------------------------------------------------- 诊断
