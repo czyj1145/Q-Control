@@ -21,8 +21,12 @@ namespace QControl.Core.Devices;
 /// </para>
 ///
 /// <para>
-/// ⚠️ 只记**实测**判出来的三路（`sys_probe`），不记 SKU 查表的结果：表是档案里的静态事实，
-///    每轮启动重读一次就够，记下来反而会在"用户改了档案/换了主板"时打架。
+/// 两个来源都记：运行时实测（`sys_probe`）与启动时 `0x0201` 查表（`sku`）。
+/// <c>source=sku</c> 时一并记下 SKU 值：下次开机 EC 未就绪、0x0201 读空时还要拿它
+/// 重走一次档案升级（见 <see cref="GetSku"/>）—— 只把风扇路数顶到三路是不够的，
+/// Logo 灯、背光分区和专用布局都跟着档案走，缺了它们用户看到的仍是"重启后少了一块"。
+/// </para>
+/// <para>
 /// ⚠️ 写盘失败一律静默（默认目录不可写、被杀软锁住都可能）—— 记不住顶多退回"再探一次"，
 ///    绝不能让读状态这条路因为备忘出错而失败。
 /// </para>
@@ -69,6 +73,26 @@ public sealed class FanCountMemo
             return row["fans"] is JsonValue v && v.TryGetValue<int>(out var n) && n is >= 1 and <= 4
                 ? n
                 : null;
+        }
+    }
+
+    /// <summary>
+    /// 备忘里记下的 SKU 值（只有 <c>source=sku</c> 那次才有）；没记过 / 格式不对返回 null。
+    /// 供下次开机 0x0201 读空时重走档案升级用，不能只靠风扇路数顶三路。
+    /// </summary>
+    public uint? GetSku(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        lock (_lock)
+        {
+            if (_machines[key] is not JsonObject row) return null;
+            var raw = Str(row["sku"]);
+            if (raw.Length == 0) return null;
+            // Set 写的是 "0x33"；也认纯十进制，免得手工改过备忘就读不回来
+            return raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? uint.TryParse(raw.AsSpan(2), System.Globalization.NumberStyles.HexNumber,
+                                null, out var hex) ? hex : null
+                : uint.TryParse(raw, out var dec) ? dec : null;
         }
     }
 

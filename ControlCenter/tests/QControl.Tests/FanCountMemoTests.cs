@@ -37,6 +37,44 @@ public class FanCountMemoTests
     }
 
     [Fact]
+    public void SKU值跨重启还读得到()
+    {
+        // 0x0201 读空时要用它重走档案升级（只顶风扇路数会丢 Logo 灯 / 背光分区）
+        var path = TempFile();
+        try
+        {
+            var first = new FanCountMemo(path);
+            Assert.Null(first.GetSku("a|b|c"));
+            Assert.True(first.Set("a|b|c", 3, "sku", 0x33));
+
+            var second = new FanCountMemo(path);          // 新实例 = 重启后重新读盘
+            Assert.Equal(0x33u, second.GetSku("a|b|c"));
+            Assert.Equal(3, second.Get("a|b|c"));
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(path))!, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void 实测判出的备忘里没有SKU值()
+    {
+        // sys_probe 只记路数，没有 SKU ⇒ 启动读空时不能凭空造一个去升档案
+        var path = TempFile();
+        try
+        {
+            var memo = new FanCountMemo(path);
+            Assert.True(memo.Set("a|b|c", 3, "sys_probe"));
+            Assert.Null(memo.GetSku("a|b|c"));
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(path))!, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void 不同机器的记录互不影响()
     {
         var path = TempFile();

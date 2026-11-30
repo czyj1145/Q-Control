@@ -56,6 +56,8 @@ internal static class FamilyFallback
     /// `0x0201` 读空（跨进程单槽缓冲被原厂服务/别的读取者顶掉）。以前一次失败就退回家族档案，
     /// 那台机器的 Logo 灯与背光分区整轮都按家族档案走 —— 用户看到的是「重启后灯效页少了东西」。
     /// 多试几次的代价只在失败时发生（最坏 ~1.2 s），成功的机器一个字节都不多等。
+    /// 四次都读空还有第二道兜底：上次成功时记进 `fan-count.json` 的 SKU 值取回来照常升级
+    /// （2026-11-30）—— 没有它，备忘只能顶住风扇路数，Logo 灯与背光分区仍按家族档案走。
     /// </para>
     /// </summary>
     public static Device? TryResolveBySku(Device current, ModelStore model,
@@ -88,11 +90,21 @@ internal static class FamilyFallback
 
         if (sku is not { } value)
         {
-            // 用户报「重启后识别不到 XX」时，这行是唯一能区分"SKU 没读到"和"档案没认领"的证据
-            Console.WriteLine($"[device] 0x0201 连试 {SkuAttempts} 次没读到 SKU："
-                              + "机型只按名字/家族认（同模具三风扇机的风扇路数仍有 sys_probe 兜底，"
-                              + "但 Logo 灯与背光分区会缺）");
-            return null;
+            // 本次读空：把上次 SKU 认领成功时记下的值取回来重走一遍升级。
+            // ⚠️ 光靠 EcHal 读备忘把 fan count 顶到三路**不够**：那份备忘不含档案 id，
+            //    Logo 灯、背光分区、SYS 布局都跟着档案走，仍会按家族档案跑 —— 用户看到的就是
+            //    「风扇有了、重启后灯效页还是少一块」（2026-11-30 报障补的最后一环）。
+            if (memo?.GetSku(machineKey) is not { } remembered)
+            {
+                // 这行是唯一能区分"SKU 没读到"和"档案没认领"的证据，别删
+                Console.WriteLine($"[device] 0x0201 连试 {SkuAttempts} 次没读到 SKU，备忘里也没有："
+                                  + "机型只按名字/家族认（同模具三风扇机的风扇路数仍有 sys_probe 兜底，"
+                                  + "但 Logo 灯与背光分区会缺）");
+                return null;
+            }
+            value = remembered;
+            Console.WriteLine($"[device] 0x0201 本次没读到，按备忘里的 SKU 0x{value:X} 认机型"
+                              + "（风扇路数、Logo 灯与背光分区都按这份档案走）");
         }
 
         var profile = DeviceResolver.BetterBySku(current, value);
