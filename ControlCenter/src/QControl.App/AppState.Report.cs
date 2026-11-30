@@ -282,6 +282,25 @@ public sealed partial class AppState
         var withGuide = observeSeconds > 0;
         if (withGuide) Guide.BeginWarmup();
 
+        // 采集是「看这台机器自己怎么转」，前提是**我们不要在写**。
+        // 自定义风扇开着时，曲线会在整个采样期按温度写 UFA —— 采集看到的转速全是它写出来的：
+        // 哪一路跟 CPU、SYS 有没有第三路、转速偏移的高低位，全部变成"我们的曲线在干什么"。
+        // 更糟的是万一它把某一路压在下限甚至停转，靠转速的判据会直接判不出来，
+        // 而用户在界面上看不出原因（只会觉得"采了个空包"）。
+        // 所以：采集前先交回固件，采完再恢复用户原来的状态。
+        var curveWasRunning = _fan.Running;
+        if (curveWasRunning)
+        {
+            var stop = _fan.Stop(release: true);
+            var released = stop["released"] is JsonValue rv && rv.TryGetValue<bool>(out var rb) ? rb : (bool?)null;
+            if (released == true)
+                Console.WriteLine("[adopt] 自定义风扇已暂停并交回 EC 固件（采完自动恢复，转速由固件自己调）");
+            else
+                Console.Error.WriteLine("[adopt] 自定义风扇已暂停，但交回固件没成功（"
+                    + (Str(stop["last_error"]) ?? "原因未知")
+                    + "）—— 采集期间风扇可能停在原转速，靠转速的判据会打折");
+        }
+
         try
         {
             return MachineAdopt.Collect(this, AppVersion, seconds, probe, observeSeconds,
@@ -294,6 +313,23 @@ public sealed partial class AppState
         }
         finally
         {
+            // 先把风扇还给用户原来的状态，再收尾 —— 恢复失败也照样往下走（不能因为风扇
+            // 没接回来就把整包采集结果丢掉；30 秒后 HealFanCurve 还会自己接一次）。
+            if (curveWasRunning && !_fan.Running)
+            {
+                try
+                {
+                    var back = _fan.Start();
+                    Console.WriteLine(back["ok"] is JsonValue okv && okv.TryGetValue<bool>(out var okb) && okb
+                        ? "[adopt] 采集结束，自定义风扇已恢复"
+                        : "[adopt] 采集结束，自定义风扇恢复失败：" + (Str(back["error"]) ?? "未知原因"));
+                }
+                catch (Exception e)
+                {
+                    Console.Error.WriteLine("[adopt] 恢复自定义风扇失败：" + e.Message);
+                }
+            }
+
             _adoptStage = null;         // 采完/失败都清空：界面靠"null = 没在采"收尾
             _adoptStep = 0;
             Guide.End();                // 失败在半路时别把小窗钉在屏幕上（End 幂等）

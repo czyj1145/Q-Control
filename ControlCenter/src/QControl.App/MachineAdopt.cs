@@ -202,6 +202,12 @@ internal static class MachineAdopt
         var sysVerdict = ThirdFanVerdict.Waiting;
         if (sysReadable && st.Ec.Spec.Fans < 3)
         {
+            // 前面几段（引导写转速 / 加负载）会把 UFA 钉住，EC 拿到非零 UFA 就一直照它转 ——
+            // 这时读 0x0207 得到的是**我们自己写出来的转速**：既可能把停着的 SYS 判成"有"，
+            // 也可能把本来在转的判成"没有"。读之前先交回固件（没写过 UFA 就什么都不做）。
+            try { st.Fan.Stop(release: true); }
+            catch (Exception e) { selfCheck.Add("读 SYS 第三路前交回固件失败：" + e.Message); }
+
             stage("读 SYS 第三路…");
             var probe3 = new ThirdFanProbe();
             var probe3Clock = 0.0;
