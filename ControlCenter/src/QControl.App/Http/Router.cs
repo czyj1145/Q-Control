@@ -39,6 +39,9 @@ internal static class Router
         // 诊断口：进程内存拆账（工作集 / 提交 / 托管堆各代 / 最近一次归还工作集）。
         // 2026-10-27 加，回答「还能不能再压」时用它，别再靠猜。
         ["/api/debug/mem"] = "debug_mem",
+        // 诊断口：导出 ACPI 表（DSDT / SSDT）到 logs\acpi-<时间戳>\。
+        // 用来回答「这台机器到底有几档显卡模式」—— 看固件里 GFXT 的分支数，不靠 EC 读数猜。
+        ["/api/debug/acpi"] = "debug_acpi",
     };
 
     /// <summary>POST 端点全集。**路径必须存在**，否则界面会当 404 处理。</summary>

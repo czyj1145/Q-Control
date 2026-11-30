@@ -12,8 +12,8 @@ using QControl.App.Osd;
 using QControl.Core.Model;
 using QControl.Hal.Ec;
 using QControl.Hal.Nvml;
-using QControl.Hal.Sensors;
 using QControl.Hal.Sys;
+using QControl.Hal.Sensors;
 using QControl.Hal.Wmi;
 
 namespace QControl.App;
@@ -250,6 +250,29 @@ public sealed partial class AppState
             ["saved_mb"] = before < 0 || after < 0 ? null : Math.Round(before - after, 1),
             ["last"] = MemTrim.Last,
         };
+    }
+
+    /// <summary>
+    /// `GET /api/debug/acpi`：把本机 ACPI 表（DSDT / SSDT）导出到 logs 下的一个时间戳目录。
+    ///
+    /// 为什么要有这个口：判断一台机器**有几档显卡模式**，唯一不靠猜的证据是固件里
+    /// 处理 WMI 0x0203 的那段按哪几个值分支；给别的模具补档案时，一份 DSDT 也比十轮采集
+    /// 更能说清 EC 命令结构。之前只能靠第三方 dump 工具，而这类工具全是"装驱动"的路子 ——
+    /// 其实 Windows 自己就把整张表放在注册表里（<c>HKLM\HARDWARE\ACPI\DSDT\...\00000000</c>），
+    /// 一个驱动都不用装，普通权限就能读。
+    ///
+    /// ⚠️ 只读；导出的文件带机器信息（OEM 串等），**只落本机 logs，不进适配报告、不上传**。
+    /// </summary>
+    public JsonObject DebugAcpi()
+    {
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        var dir = Path.Combine(LogDirectory, "acpi-" + stamp);
+        var result = AcpiTables.Dump(dir);
+        if (result["ok"]?.GetValue<bool>() == true)
+            Console.WriteLine($"[acpi] 已导出 ACPI 表到 {dir}");
+        else
+            Console.WriteLine("[acpi] 导出失败：" + (result["error"]?.GetValue<string>() ?? "原因未知"));
+        return result;
     }
 
     private static bool Truthy(JsonNode? n) => Device.Truthy(n);

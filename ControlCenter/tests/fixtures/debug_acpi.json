@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "dir": "C:\\ProgramData\\Q-Control\\logs\\acpi-20260101-000000",
+  "bytes": 0,
+  "has_dsdt": false,
+  "tables": [],
+  "error": "纯桩模式：没有真实固件表（真机走 GetSystemFirmwareTable，需要管理员）"
+}

@@ -490,6 +490,9 @@ internal static class Program
                     // 诊断口：进程内存拆账（工作集 / 提交 / 托管堆各代 / 上次归还工作集）
                     "/api/debug/mem" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.DebugMem(), ApiResponse.JsonOptions),
+                    // 诊断口：导出 ACPI 表（DSDT / SSDT）到 logs\acpi-<时间戳>\
+                    "/api/debug/acpi" => System.Text.Json.JsonSerializer
+                        .SerializeToUtf8Bytes(s.DebugAcpi(), ApiResponse.JsonOptions),
                     "/api/hardware" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.HardwareInfo(), ApiResponse.JsonOptions),
                     _ => null,
