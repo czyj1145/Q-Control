@@ -86,6 +86,43 @@ public class Nl5FamilyMatchTests
         Assert.Null(Fields(ident));
     }
 
+    // ---- 2026-11-30 报障：型号名被 OEM 填成 R16 ----
+
+    [Theory]
+    [InlineData("雷神")]
+    [InlineData("THUNDEROBOT")]
+    public void 型号名填成R16时靠板号NLY仍认出猎刃16(string vendor)
+    {
+        // 现场：猎刃16 的 SMBIOS 型号名是 R16，型号名规则（猎刃16 / LeiShen 16）一个都不中，
+        // 于是退回家族档案（fans: 2）—— 第三个风扇连显示位都没有，只有偶尔探测中了才出现。
+        // 板号 NLY + 厂商雷神 足以认出这是同模具那台三风扇机，不再依赖营销名。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = vendor,
+            ["system_product"] = "R16",
+            ["board_product"] = "NLY",
+        };
+
+        var dev = DeviceResolver.Resolve(ident, ecOverride: null, forceId: null);
+
+        Assert.Equal("thunderobot-leiren16", dev.Id);
+        Assert.Equal(3, dev.Ec.Fans);
+    }
+
+    [Fact]
+    public void 别家的NLY板号只落到家族档案()
+    {
+        // 同一条板号规则必须带厂商：七彩虹那台是两风扇，不能被拉进猎刃16（三风扇 + Logo）。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "COLORFUL",
+            ["system_product"] = "G16 Pro",
+            ["board_product"] = "NLY",
+        };
+
+        Assert.Equal("quanta-nl5", DeviceResolver.Resolve(ident, ecOverride: null, forceId: null).Id);
+    }
+
     [Fact]
     public void 别家的G16Pro不许认成NL5()
     {
