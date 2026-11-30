@@ -2,9 +2,11 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Microsoft.Win32;
+using QControl.Core.Text;
 using QControl.Core.Updates;
 
 namespace QControl.App.Updates;
@@ -16,8 +18,12 @@ namespace QControl.App.Updates;
 /// 之所以分成两个类：检查结果是进程级事实（每天一次、跨页留存），而下装是**一次会失败的过程**
 /// （进度 / 取消 / 校验 / 提权），两者生命周期完全不同，混在一起状态机会乱。
 ///
-/// 流程：选附件 → 流式下载（带进度与 20 秒无数据超时）→ 核对体积 → 核对 SHA256 →
+/// 流程：选附件 → 从 GitHub / Gitee 拼出同一文件的多条通道 → 并发测速选最快的 →
+///       流式下载（带进度、20 秒无数据超时、断线换通道）→ 核对体积 → 核对 SHA256 →
 ///       <c>ready</c> → 用户点「安装」→ 提权启动安装包（**向导**，不静默）。
+///
+/// ⚠️ 测速只借用每条通道开头的一小段（256 KB），**不采信测速结果作为完整性依据**：
+///    最终仍以整包体积 + SHA256 为准，换通道也不会绕过校验。
 ///
 /// ⚠️ 为什么用向导而不是 `/silent`：静默装完不会把控制中心拉回来，用户会以为程序没了；
 ///    向导里点「安装」之后安装器自己会请我们退出（它先 POST /api/app/quit 再写文件），
@@ -36,6 +42,19 @@ internal sealed class UpdateDownload
     /// <summary>多久没收到数据就判"卡住了"。国内直连 GitHub 时这个数不罕见。</summary>
     private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(20);
 
+    /// <summary>每条通道借 256 KB 测速；再多就是浪费流量，太少则握手开销会盖过真实速度。</summary>
+    private const long ProbeBytes = 256 * 1024;
+
+    /// <summary>测速窗口上限：慢通道不能拖住整个下载，到点就按已收到的字节算。</summary>
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(6);
+
+    /// <summary>两家发布地址模板。只在 API 没给附件地址时兜底，仍按 tag + 文件名拼。</summary>
+    private static readonly (string Name, string Template)[] Mirrors =
+    [
+        ("GitHub", "https://github.com/czyj1145/Q-Control/releases/download/{0}/{1}"),
+        ("Gitee", "https://gitee.com/czyj1145/Q-Control/releases/download/{0}/{1}"),
+    ];
+
     /// <summary>
     /// 单个更新包的体积上限。安装包实测 60~120 MB，500 MB 足够宽松；
     /// 没有它时源不报 `Content-Length` 就等于"想写多大写多大"。
@@ -46,14 +65,16 @@ internal sealed class UpdateDownload
 
     // ---------------------------------------------------------------- 状态
     //
-    // idle / downloading / cancelling / verifying / ready / installing / error
-    // 只有 downloading / cancelling / verifying 需要界面轮询，其余都是"停下来等用户"。
+    // idle / probing / downloading / cancelling / verifying / ready / installing / error
+    // 只有 probing / downloading / cancelling / verifying 需要界面轮询，其余都是"停下来等用户"。
     private string _state = "idle";
     private string? _tag;          // 这一份属于哪个版本（tag，如 v0.2.0）—— 与 latest.tag 比，避免把旧包当新包
     private string? _file;         // 落盘的安装包完整路径
     private long _received;
     private long _total;
-    private double _speed;         // 平均速度（字节/秒），只用于显示
+    private double _speed;         // 近期速度（字节/秒），只用于显示与 ETA
+    private long? _eta;            // 预计剩余秒数；没有可信速率就是 null（界面不显示）
+    private string? _channel;      // 当前/选中的通道名
     private string? _error;
     private string? _expectedSha;  // 发布公布的 SHA256（没公布就是 null）
     private string? _actualSha;    // 本地算出来的
@@ -108,7 +129,7 @@ internal sealed class UpdateDownload
         {
             if (string.Equals(_tag, latest.Tag, StringComparison.OrdinalIgnoreCase))
             {
-                if (_state is "downloading" or "cancelling" or "verifying" or "ready")
+                if (_state is "probing" or "downloading" or "cancelling" or "verifying" or "ready")
                     return Reply();
             }
         }
@@ -120,15 +141,19 @@ internal sealed class UpdateDownload
         var path = Path.Combine(VersionDir(latest.Tag), fileName);
         var (target, portable) = DetectTarget();
         var cts = new CancellationTokenSource();
+        var channels = BuildChannels(latest, asset);
 
         lock (_gate)
         {
-            _state = "downloading";
+            // 多家可测速时先进 probing：界面如实说"正在挑通道"，不先摆一个 0% 的假进度。
+            _state = channels.Count > 1 ? "probing" : "downloading";
             _tag = latest.Tag;
             _file = path;
             _received = 0;
             _total = asset.Size > 0 ? asset.Size : 0;
             _speed = 0;
+            _eta = null;
+            _channel = channels.Count == 1 ? channels[0].Name : null;
             _error = null;
             _expectedSha = null;
             _actualSha = null;
@@ -138,8 +163,9 @@ internal sealed class UpdateDownload
             _cts = cts;
         }
 
-        Log($"开始下载 {fileName}（{(asset.Size > 0 ? Mb(asset.Size) : "体积未知")}）：{uri}");
-        _ = Task.Run(() => RunAsync(latest, asset, path, cts.Token));
+        Log($"开始下载 {fileName}（{(asset.Size > 0 ? Mb(asset.Size) : "体积未知")}）" +
+            (channels.Count > 1 ? $"，{channels.Count} 条通道待选" : $"，通道 {channels[0].Name}"));
+        _ = Task.Run(() => RunAsync(latest, asset, path, channels, cts.Token));
         return Reply();
     }
 
@@ -148,7 +174,7 @@ internal sealed class UpdateDownload
     {
         lock (_gate)
         {
-            if (_state is not ("downloading" or "verifying")) return Reply();
+            if (_state is not ("probing" or "downloading" or "verifying")) return Reply();
             _state = "cancelling";
             _cts?.Cancel();
             return Reply();
@@ -166,7 +192,7 @@ internal sealed class UpdateDownload
         string file;
         lock (_gate)
         {
-            if (_state is "downloading" or "cancelling" or "verifying")
+            if (_state is "probing" or "downloading" or "cancelling" or "verifying")
                 return Fail("还在下载，等下载完再安装");
             if (_file is not { Length: > 0 } f || _state is not ("ready" or "installing"))
                 return Fail("还没下好安装包，先点「下载」");
@@ -221,6 +247,8 @@ internal sealed class UpdateDownload
                 ["total"] = _total,
                 ["percent"] = _total > 0 ? (long)Math.Clamp(_received * 100 / _total, 0, 100) : null,
                 ["speed"] = (long)_speed,
+                ["eta"] = _eta,
+                ["channel"] = _channel,
                 ["file"] = _file,
                 ["verified"] = _verified,
                 ["expected_sha256"] = _expectedSha,
@@ -234,7 +262,8 @@ internal sealed class UpdateDownload
 
     // ---------------------------------------------------------------- 下载
 
-    private async Task RunAsync(ReleaseInfo latest, ReleaseAsset asset, string path, CancellationToken ct)
+    private async Task RunAsync(ReleaseInfo latest, ReleaseAsset asset, string path,
+                                IReadOnlyList<DownloadChannel> channels, CancellationToken ct)
     {
         try
         {
@@ -242,10 +271,58 @@ internal sealed class UpdateDownload
             PruneOtherVersions(dir);                       // 旧版本的包没有用，顺手清掉
             Directory.CreateDirectory(dir);
 
-            await DownloadAsync(asset, path, ct).ConfigureAwait(false);
+            var ordered = channels;
+            var seedRate = 0.0;
+            if (channels.Count > 1)
+            {
+                SetState("probing");
+                var probes = await ProbeAllAsync(channels, ct).ConfigureAwait(false);
+                var ranked = DownloadChannelPicker.Rank(probes);
+                ordered = ranked.Count > 0 ? ranked : channels;
+                var winner = probes.FirstOrDefault(p => p.Channel == ordered[0]);
+                seedRate = winner.BytesPerSecond;          // 首屏就有 ETA，不用等满 1 秒采样
+                Log("通道测速后顺序：" + string.Join(" → ", ordered.Select(c => c.Name)));
+            }
+
+            SetState("downloading");
+
+            // 传输失败才换通道；体积 / 哈希校验失败不换 —— 那种情况换源也救不了，还白下一遍。
+            Exception? lastError = null;
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                var ch = ordered[i];
+                lock (_gate)
+                {
+                    _channel = ch.Name;
+                    _received = 0;
+                    _total = asset.Size > 0 ? asset.Size : 0;
+                    _speed = i == 0 ? seedRate : 0;
+                    _eta = _total > 0 && _speed > 0 ? (long)Math.Ceiling(_total / _speed) : null;
+                    _error = null;
+                }
+
+                try
+                {
+                    await DownloadAsync(ch, asset, path, ct).ConfigureAwait(false);
+                    lastError = null;
+                    break;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;                                  // 用户点了取消：别再自动换一条接着下
+                }
+                catch (Exception e)
+                {
+                    lastError = e;
+                    TryDelete(path);
+                    if (i + 1 < ordered.Count)
+                        Log($"{ch.Name} 通道失败，改用 {ordered[i + 1].Name}：{e.Message}");
+                }
+            }
+            if (lastError is not null) throw lastError;
 
             SetState("verifying");
-            var expected = await ExpectedHashAsync(latest.Assets, asset.Name, ct).ConfigureAwait(false);
+            var expected = await ExpectedHashAsync(BuildHashUrls(latest), asset.Name, ct).ConfigureAwait(false);
             lock (_gate) { _expectedSha = expected; }
 
             if (expected is { Length: 64 })
@@ -265,8 +342,8 @@ internal sealed class UpdateDownload
                 lock (_gate) { _verified = false; }
             }
 
-            lock (_gate) { _state = "ready"; _error = null; _speed = 0; }
-            Log($"下载完成：{path}" + (expected is null
+            lock (_gate) { _state = "ready"; _error = null; _speed = 0; _eta = 0; }
+            Log($"下载完成（通道 {_channel}）：{path}" + (expected is null
                 ? "（发布未提供 SHA256，只核对了体积）"
                 : "（SHA256 校验通过）"));
         }
@@ -281,6 +358,8 @@ internal sealed class UpdateDownload
                 _received = 0;
                 _total = 0;
                 _speed = 0;
+                _eta = null;
+                _channel = null;
                 _error = null;
             }
             Log("下载已取消");
@@ -288,7 +367,7 @@ internal sealed class UpdateDownload
         catch (Exception e)
         {
             TryDelete(path);
-            lock (_gate) { _state = "error"; _speed = 0; _error = e.Message; }
+            lock (_gate) { _state = "error"; _speed = 0; _eta = null; _error = e.Message; }
             Log("下载失败：" + e.Message);
         }
         finally
@@ -297,15 +376,74 @@ internal sealed class UpdateDownload
         }
     }
 
-    /// <summary>流式下载 + 进度。每次读都挂一个 20 秒看门狗：卡住就报错，而不是挂到天荒地老。</summary>
-    private async Task DownloadAsync(ReleaseAsset asset, string path, CancellationToken ct)
+    /// <summary>并发探测每条通道开头 256 KB 的实际吞吐；失败 / 超时的通道直接不参与排名。</summary>
+    private static async Task<IReadOnlyList<ChannelProbe>> ProbeAllAsync(
+        IReadOnlyList<DownloadChannel> channels, CancellationToken ct)
+    {
+        var results = await Task.WhenAll(channels.Select(c => ProbeAsync(c, ct))).ConfigureAwait(false);
+        return results.Where(p => p is not null).Select(p => p!.Value).ToList();
+    }
+
+    private static async Task<ChannelProbe?> ProbeAsync(DownloadChannel channel, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(ProbeTimeout);
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, channel.Url);
+            req.Headers.Range = new RangeHeaderValue(0, ProbeBytes - 1);
+            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead,
+                                                  timeout.Token).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                Log($"测速 {channel.Name} 失败：HTTP {(int)resp.StatusCode}");
+                return null;
+            }
+
+            await using var src = await resp.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+            var buffer = new byte[81920];
+            long bytes = 0;
+            while (bytes < ProbeBytes)
+            {
+                // 有的镜像不认 Range（直接回 200 整包），读够样本就停，不把整个包拉下来。
+                var want = (int)Math.Min(buffer.Length, ProbeBytes - bytes);
+                var n = await src.ReadAsync(buffer.AsMemory(0, want), timeout.Token).ConfigureAwait(false);
+                if (n == 0) break;
+                bytes += n;
+            }
+            sw.Stop();
+            if (bytes == 0) return null;
+
+            var probe = new ChannelProbe(channel, bytes, Math.Max(sw.Elapsed.TotalSeconds, 0.001));
+            Log($"测速 {channel.Name}：{Mb(bytes)} / {probe.ElapsedSeconds:F2}s ≈ " +
+                Humanize.Rate((long)probe.BytesPerSecond));
+            return probe;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;                                          // 真取消要一路抛到 RunAsync
+        }
+        catch (Exception e)
+        {
+            Log($"测速 {channel.Name} 失败：{e.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 流式下载 + 进度 + ETA。速度按近 1 秒窗口算（全程平均会被开头的握手拖死），
+    /// 每次读都挂 20 秒看门狗：卡住就报错，让 RunAsync 换下一条通道。
+    /// </summary>
+    private async Task DownloadAsync(DownloadChannel channel, ReleaseAsset asset,
+                                     string path, CancellationToken ct)
     {
         using var resp = await Http
-            .GetAsync(asset.Url!, HttpCompletionOption.ResponseHeadersRead, ct)
+            .GetAsync(channel.Url, HttpCompletionOption.ResponseHeadersRead, ct)
             .ConfigureAwait(false);
 
         if (!resp.IsSuccessStatusCode)
-            throw new HttpRequestException($"更新源返回 HTTP {(int)resp.StatusCode}（下载地址可能已过期）");
+            throw new HttpRequestException($"{channel.Name} 返回 HTTP {(int)resp.StatusCode}（下载地址可能已过期）");
 
         var total = resp.Content.Headers.ContentLength ?? (asset.Size > 0 ? asset.Size : 0);
         lock (_gate) { _total = total; }
@@ -316,6 +454,8 @@ internal sealed class UpdateDownload
 
         var buffer = new byte[81920];
         var sw = Stopwatch.StartNew();
+        var sample = Stopwatch.StartNew();
+        var sampleBytes = 0L;
 
         while (true)
         {
@@ -329,8 +469,8 @@ internal sealed class UpdateDownload
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
-                    throw new IOException(
-                        $"{StallTimeout.TotalSeconds:F0} 秒没收到数据，下载卡住了（网络中断或被限速）");
+                    throw new IOException($"{channel.Name} 通道 {StallTimeout.TotalSeconds:F0} 秒没收到数据，" +
+                                          "下载卡住了（网络中断或被限速）");
                 }
             }
 
@@ -342,18 +482,28 @@ internal sealed class UpdateDownload
                 throw new InvalidDataException($"安装包超过 {MaxBytes / 1048576} MB，已中止下载");
 
             await dst.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
+            sampleBytes += n;
 
-            lock (_gate)
+            lock (_gate) { _received += n; }
+
+            if (sample.Elapsed.TotalSeconds >= 0.8)
             {
-                _received += n;
-                var secs = sw.Elapsed.TotalSeconds;
-                if (secs > 0.2) _speed = _received / secs;
+                var instant = sampleBytes / sample.Elapsed.TotalSeconds;
+                lock (_gate)
+                {
+                    // 新样本权重更大：网速掉下来时 ETA 要立刻跟着变，而不是被历史数据拖住。
+                    _speed = _speed <= 0 ? instant : _speed * 0.4 + instant * 0.6;
+                    _eta = EstimateEta(_received, _total, _speed);
+                }
+                sampleBytes = 0;
+                sample.Restart();
             }
         }
 
         lock (_gate)
         {
-            _speed = 0;
+            _speed = _received / Math.Max(sw.Elapsed.TotalSeconds, 0.001);
+            _eta = 0;
             if (_total > 0 && _received != _total)
                 throw new InvalidDataException($"下载不完整：{_received} / {_total} 字节");
             // 源没报长度且一个字节都没拿到 ⇒ 别把 0 字节的"安装包"交给提权执行
@@ -362,18 +512,33 @@ internal sealed class UpdateDownload
         }
     }
 
+    /// <summary>剩余秒数；没有总体积或没有速率时如实返回 null（界面不写"预计 0 秒"骗人）。</summary>
+    private static long? EstimateEta(long received, long total, double speed)
+    {
+        if (total <= 0 || speed <= 0) return null;
+        var remain = Math.Max(0, total - received);
+        if (remain == 0) return 0;
+        return (long)Math.Clamp(Math.Ceiling(remain / speed), 1, int.MaxValue);
+    }
+
     /// <summary>
     /// 从发布附件里找 `SHA256.txt` 并取出**这个文件**那一行。取不到就返回 null（不报错）：
     /// 校验是加分项，不该让"发布忘了传校验和"变成"更新功能不可用"。
     /// </summary>
-    private static async Task<string?> ExpectedHashAsync(IReadOnlyList<ReleaseAsset> assets,
+    private static async Task<string?> ExpectedHashAsync(IReadOnlyList<string> urls,
                                                          string fileName, CancellationToken ct)
     {
-        var meta = assets.FirstOrDefault(a => string.Equals(a.Name, HashAssetName, StringComparison.OrdinalIgnoreCase))
-                   ?? assets.FirstOrDefault(a => a.Name.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase)
-                                              || a.Name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
-                                                 && a.Name.Contains("SHA256", StringComparison.OrdinalIgnoreCase));
-        if (meta?.Url is not { Length: > 0 } url) return null;
+        foreach (var url in urls)
+        {
+            var hash = await HashFromAsync(url, fileName, ct).ConfigureAwait(false);
+            if (hash is not null) return hash;
+        }
+        return null;
+    }
+
+    /// <summary>取一处 SHA256.txt 并找出**这个文件**那一行；取不到就返回 null（不报错）。</summary>
+    private static async Task<string?> HashFromAsync(string url, string fileName, CancellationToken ct)
+    {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !AllowedUrl(uri)) return null;
 
         try
@@ -381,7 +546,7 @@ internal sealed class UpdateDownload
             using var resp = await Http.GetAsync(url, ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
-                Log($"取校验和失败（HTTP {(int)resp.StatusCode}），本次只核对体积");
+                Log($"取校验和失败（HTTP {(int)resp.StatusCode}），继续试下一处");
                 return null;
             }
 
@@ -399,14 +564,34 @@ internal sealed class UpdateDownload
                 if (hash.Length == 64 && hash.All(Uri.IsHexDigit)) return hash.ToLowerInvariant();
             }
 
-            Log("校验和文件里没有 " + fileName + " 那一行，本次只核对体积");
+            Log("校验和文件里没有 " + fileName + " 那一行");
             return null;
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            Log("取校验和出错（本次只核对体积）：" + e.Message);
+            Log("取校验和出错：" + e.Message);
             return null;
         }
+    }
+
+    /// <summary>两家的校验和文件都试一遍：某家 CDN 挂了不该让整包变成"未校验"。</summary>
+    private static IReadOnlyList<string> BuildHashUrls(ReleaseInfo latest)
+    {
+        var infos = new List<ReleaseInfo> { latest };
+        infos.AddRange(UpdateChecker.Instance.Candidates.Select(c => c.Info));
+
+        var urls = new List<string>();
+        foreach (var info in infos)
+        {
+            var meta = info.Assets.FirstOrDefault(a => string.Equals(a.Name, HashAssetName, StringComparison.OrdinalIgnoreCase))
+                       ?? info.Assets.FirstOrDefault(a => a.Name.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase)
+                                                       || a.Name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
+                                                          && a.Name.Contains("SHA256", StringComparison.OrdinalIgnoreCase));
+            if (meta?.Url is not { Length: > 0 } url) continue;
+            if (!urls.Any(u => string.Equals(u, url, StringComparison.OrdinalIgnoreCase)))
+                urls.Add(url);
+        }
+        return urls;
     }
 
     private static async Task<string> Sha256Async(string path, CancellationToken ct)
@@ -428,6 +613,55 @@ internal sealed class UpdateDownload
         return exes.FirstOrDefault(a => a.Name.Contains("setup", StringComparison.OrdinalIgnoreCase))
                ?? exes.FirstOrDefault();
     }
+
+    /// <summary>
+    /// 同一安装包的所有下载地址：优先用两家 API 给的附件地址；某家没给（Gitee 老接口
+    /// 没 size 但不缺地址）时用 tag + 文件名补一条。调试假源只用它自己的地址，
+    /// 否则会莫名其妙去连真仓库。
+    /// </summary>
+    private static IReadOnlyList<DownloadChannel> BuildChannels(ReleaseInfo latest, ReleaseAsset asset)
+    {
+        var found = UpdateChecker.Instance.Candidates;
+        var infos = found.Count > 0
+            ? found.Select(f => (f.Kind, f.Info)).ToList()
+            : new List<(FeedKind Kind, ReleaseInfo Info)> { (FeedKind.GitHub, latest) };
+
+        var channels = new List<DownloadChannel>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string name, string? url, int priority)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !AllowedUrl(uri)) return;
+            if (!seen.Add(url)) return;
+            channels.Add(new DownloadChannel(name, url, priority));
+        }
+
+        var priority = 0;
+        foreach (var (kind, info) in infos)
+        {
+            var same = info.Assets.FirstOrDefault(a =>
+                string.Equals(a.Name, asset.Name, StringComparison.OrdinalIgnoreCase));
+            Add(ChannelName(kind), same?.Url, priority++);
+        }
+
+        if (UpdateChecker.SourceOverride is null)
+        {
+            var i = 0;
+            foreach (var (name, template) in Mirrors)
+            {
+                if (channels.Any(c => c.Name == name)) continue;
+                Add(name, string.Format(template, Uri.EscapeDataString(latest.Tag),
+                                        Uri.EscapeDataString(asset.Name)), 100 + i++);
+            }
+        }
+
+        // 连 API 都没给地址时至少还有最初校验过的那条（Start 已确认它是合法 https）。
+        if (channels.Count == 0) Add("更新源", asset.Url, 0);
+        return channels;
+    }
+
+    private static string ChannelName(FeedKind kind) => kind == FeedKind.GitHub ? "GitHub" : "Gitee";
 
     private static string FileNameOf(ReleaseAsset asset, ReleaseInfo latest)
     {

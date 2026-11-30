@@ -6,6 +6,9 @@ public enum UpdateCardStage
     /// <summary>还没下载（正常的新版本提示）。</summary>
     Newer,
 
+    /// <summary>正在并发测速、挑最快的下载通道。</summary>
+    Probing,
+
     Downloading,
     Cancelling,
     Verifying,
@@ -43,6 +46,7 @@ public static class UpdateCard
         if (!sameRelease) return UpdateCardStage.Newer;
         return downloadState switch
         {
+            "probing" => UpdateCardStage.Probing,
             "downloading" => UpdateCardStage.Downloading,
             "cancelling" => UpdateCardStage.Cancelling,
             "verifying" => UpdateCardStage.Verifying,

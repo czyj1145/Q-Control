@@ -39,6 +39,8 @@
     "total": 2097152,
     "percent": 100,
     "speed": 0,
+    "eta": 0,
+    "channel": "GitHub",
     "file": "C:\\Users\\user\\AppData\\Local\\Q-Control\\update\\v0.2.0\\QControl-0.2.0-setup-win-x64.exe",
     "verified": true,
     "expected_sha256": "90ac392f39c9fb3149c159d742d7289fc60f628b5daacdf9ecd545c1709b3e29",

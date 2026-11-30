@@ -12,7 +12,8 @@ namespace QControl.App.Updates;
 /// 为什么是单例而不是每次检查新建：结果要跨页面留存（切走再切回来还在），
 /// 而"有没有新版本"是个进程级事实。所有状态都在 <see cref="_gate"/> 里读写。
 ///
-/// 更新源按 **GitHub → Gitee 回退**：两个仓库同步发布，哪边先通就用哪边。
+/// 更新源按 **GitHub → Gitee 回退**：两个仓库同步发布，GitHub 优先拿版本号，
+/// 但**两边都查**（并发，最坏 8 秒而不是 16 秒）—— 下载器要用另一边的地址做测速通道。
 /// 都没通就把两边的失败原因并排带出来 —— 报障只看"检查失败"是没法查的。
 ///
 /// ⚠️ 自动检查**每天最多一次**（<see cref="AutoCheckInterval"/>），手动点按钮不受限制。
@@ -51,6 +52,7 @@ internal sealed class UpdateChecker
     /// <summary>idle / checking / latest / newer / empty / error</summary>
     private string _state = "idle";
     private ReleaseInfo? _latest;
+    private IReadOnlyList<(FeedKind Kind, ReleaseInfo Info)> _candidates = [];
     private string? _source;
     private string? _error;
     private DateTime? _checkedAt;     // 最近一次**成功**检查
@@ -155,6 +157,15 @@ internal sealed class UpdateChecker
     }
 
     /// <summary>
+    /// 同一版本在各家的发布信息 —— 下载器按附件名从两家各取一个地址来测速。
+    /// 只有 <see cref="Latest"/> 能决定"有没有新版"，这里只提供通道，不参与比较。
+    /// </summary>
+    public IReadOnlyList<(FeedKind Kind, ReleaseInfo Info)> Candidates
+    {
+        get { lock (_gate) return _candidates; }
+    }
+
+    /// <summary>
     /// `GET /api/app/update` 的响应体。界面每秒最多拉几次（只在检查期间），
     /// 所以这里必须便宜：只拼一份内存状态，不发任何请求。
     ///
@@ -213,27 +224,38 @@ internal sealed class UpdateChecker
 
     private async Task CheckOnce()
     {
+        // 两边同时问：原来逐家等（8 秒 + 8 秒）只是为了挑一个版本号，
+        // 而下载器现在需要两家的附件地址 —— 顺手把最坏等待时间也砍成一半。
+        var kinds = new[] { FeedKind.GitHub, FeedKind.Gitee };
+        var results = await Task.WhenAll(kinds.Select(FetchAsync)).ConfigureAwait(false);
+
         var errors = new List<(string Name, string? Error)>();
         var missing = 0;
+        var found = new List<(FeedKind Kind, ReleaseInfo Info)>();
 
-        foreach (var kind in new[] { FeedKind.GitHub, FeedKind.Gitee })
+        for (var i = 0; i < kinds.Length; i++)
         {
-            var (ok, info, error, notFound) = await FetchAsync(kind).ConfigureAwait(false);
+            var (ok, info, error, notFound) = results[i];
             if (!ok || info is null)
             {
                 if (notFound) missing++;
-                errors.Add((kind == FeedKind.GitHub ? "GitHub" : "Gitee", error));
+                errors.Add((Name(kinds[i]), error));
                 continue;
             }
+            found.Add((kinds[i], info));
+        }
 
-            // 有一个源答上了就下结论 —— 两家发布是同步的，再去问另一家只会让结论互相矛盾
-            Settle(kind, info);
+        if (found.Count > 0)
+        {
+            // GitHub 优先拿版本号（顺序固定，不靠谁先回）；另一家只作为下载通道留下。
+            Settle(found[0].Kind, found[0].Info, found);
             return;
         }
 
         lock (_gate)
         {
             _latest = null;
+            _candidates = [];
             _source = null;
 
             if (missing == 2)
@@ -271,9 +293,15 @@ internal sealed class UpdateChecker
         return string.Join("；", failures.Select(f => f.Name + "：" + (f.Error ?? unknown)));
     }
 
-    private void Settle(FeedKind kind, ReleaseInfo info)
+    private void Settle(FeedKind kind, ReleaseInfo info,
+                        IReadOnlyList<(FeedKind Kind, ReleaseInfo Info)> found)
     {
         var current = AppState.AppVersion;
+
+        // 只留同一 tag 的镜像：发布没同步好时宁可少一条通道，也不能拿别的版本的包来测速。
+        var sameTag = found.Where(f => string.Equals(f.Info.Tag, info.Tag, StringComparison.OrdinalIgnoreCase))
+                           .DistinctBy(f => f.Kind)
+                           .ToList();
 
         if (!SemVer.TryParse(current, out var cur) || !SemVer.TryParse(info.Tag, out var lat))
         {
@@ -282,6 +310,7 @@ internal sealed class UpdateChecker
                 _state = "error";
                 _error = $"版本号无法比较（本机 {current} / 远端 {info.Tag}）";
                 _latest = info;
+                _candidates = sameTag;
                 _source = Name(kind);
             }
             return;
@@ -292,6 +321,7 @@ internal sealed class UpdateChecker
         lock (_gate)
         {
             _latest = info;
+            _candidates = sameTag;
             _source = Name(kind);
             _checkedAt = DateTime.Now;
             _error = null;

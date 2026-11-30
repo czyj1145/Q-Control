@@ -71,6 +71,26 @@ public class HumanizeTests
     public void Rate_按档位折算(long v, string want)
         => Assert.Equal(want, Humanize.Rate(v));
 
+    // ---- Eta：预计剩余时间（没有速率就整段不显示） ----
+
+    [Fact]
+    public void Eta_没有可信速率返回null()
+    {
+        Assert.Null(Humanize.Eta(null));
+        Assert.Null(Humanize.Eta(-1));
+    }
+
+    [Theory]
+    [InlineData(0, "即将完成")]
+    [InlineData(1, "即将完成")]
+    [InlineData(45, "剩 45 秒")]
+    [InlineData(60, "剩 1 分")]
+    [InlineData(95, "剩 1 分 35 秒")]
+    [InlineData(3600, "剩 1 小时")]
+    [InlineData(3725, "剩 1 小时 2 分")]
+    public void Eta_按剩余秒数选一档(long sec, string want)
+        => Assert.Equal(want, Humanize.Eta(sec));
+
     // ---- Uptime：只给天/小时/分 ----
 
     [Theory]

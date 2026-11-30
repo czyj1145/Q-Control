@@ -49,6 +49,25 @@ public static class Humanize
             : Math.Max(1, s / 1024) + " KB/s";
     }
 
+    /// <summary>
+    /// 下载剩余时间：按剩余秒数选一档，**只在有真实速率时调用**（没有速率传 null，界面整段不显示）。
+    /// 不超过 1 秒说「即将完成」，不写「剩 0 秒」这种看着像卡住的话。
+    /// </summary>
+    public static string? Eta(long? seconds)
+    {
+        if (seconds is not long s || s < 0) return null;
+        if (s <= 1) return "即将完成";
+        if (s < 60) return $"剩 {s} 秒";
+
+        var m = s / 60;
+        var rem = s % 60;
+        if (m < 60) return rem > 0 ? $"剩 {m} 分 {rem} 秒" : $"剩 {m} 分";
+
+        var h = m / 60;
+        var mm = m % 60;
+        return mm > 0 ? $"剩 {h} 小时 {mm} 分" : $"剩 {h} 小时";
+    }
+
     /// <summary>已运行时长：只给「天/小时/分」这一档粒度（精确到秒对用户没意义）。</summary>
     public static string Uptime(long sec)
     {

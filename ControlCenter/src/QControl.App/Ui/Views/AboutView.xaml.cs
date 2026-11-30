@@ -826,7 +826,7 @@ public partial class AboutView : UserControl
 
     /// <summary>下载相关的三个瞬时态 —— 只有它们需要界面继续轮询。</summary>
     private static bool DlBusy(UpdateDownloadDto? d)
-        => d?.State is "downloading" or "cancelling" or "verifying";
+        => d?.State is "probing" or "downloading" or "cancelling" or "verifying";
 
     /// <summary>
     /// 把 `/api/app/update` 快照画成作者卡底部那一块：**版本号 + 状态短标签 + 说明 + 按钮**。
@@ -945,14 +945,32 @@ public partial class AboutView : UserControl
         var lv = string.IsNullOrEmpty(latest.Version) ? "新版本" : latest.Version!;
         var pre = latest.Prerelease == true ? "（预发布）" : "";
 
+        if (stage == UpdateCardStage.Probing)
+        {
+            // 测速段还没有可信进度：如实说在挑通道，摆一个 0% 反而是假数据。
+            PaintUpdate(dot: "AccBrush", title: "AccBrush", border: "AccBrush", background: "AccSoftBrush");
+            UpdateTitle.Text = "正在选下载通道…";
+            UpdateDesc.Text = "同时测一下 GitHub 与 Gitee，选最快的那条";
+            UpdateDesc.ToolTip = "每条只借 256 KB 测速；最终仍按整包体积与 SHA256 校验";
+            SetPrimary("取消", enabled: true, tip: "停止测速并退出下载");
+            ShowRelease(latest);
+            return true;
+        }
+
         if (stage == UpdateCardStage.Downloading)
         {
             // 下载中是**唯一**该把整行点亮又带进度的时候：强调色 + 实心圆点，
             // 但按钮降级成普通样式（这时候主动作是"取消"，不是"继续"）。
             PaintUpdate(dot: "AccBrush", title: "AccBrush", border: "AccBrush", background: "AccSoftBrush");
             UpdateTitle.Text = $"正在下载 {d.Percent ?? 0}%";
-            UpdateDesc.Text = $"{Humanize.BytesOrDash(d.Received)} / {Humanize.BytesOrDash(d.Total)} · {Humanize.Rate(d.Speed)}";
-            UpdateDesc.ToolTip = d.File;
+            var parts = new List<string>
+            {
+                $"{Humanize.BytesOrDash(d.Received)} / {Humanize.BytesOrDash(d.Total)}",
+                Humanize.Rate(d.Speed),
+            };
+            if (Humanize.Eta(d.Eta) is { } eta) parts.Add(eta);
+            UpdateDesc.Text = string.Join(" · ", parts);
+            UpdateDesc.ToolTip = DownloadTip(d);
             SetPrimary("取消", enabled: true, tip: "停止下载并删掉半截文件");
             ShowRelease(latest);
             return true;
@@ -1032,7 +1050,8 @@ public partial class AboutView : UserControl
         SetPrimary(exe is null ? "打开发布页" : "下载", enabled: true,
                    tip: exe is null
                        ? "该版本没附安装包，只能到发布页手动下载"
-                       : $"下载安装包（{(exe.Size is long sz && sz > 0 ? Humanize.BytesOrDash(sz) : "体积未知")}）并校验 SHA256");
+                       : $"自动选最快的通道下载（{(exe.Size is long sz && sz > 0 ? Humanize.BytesOrDash(sz) : "体积未知")}），" +
+                         "显示预计剩余时间，下完校验 SHA256");
         ShowRelease(latest);
         return false;
     }
@@ -1040,6 +1059,16 @@ public partial class AboutView : UserControl
     /// <summary>下载失败的原因（DTO 里是 JsonElement?，可能为 null）。</summary>
     private static string? DlError(UpdateDownloadDto? dl)
         => dl?.Error is { ValueKind: JsonValueKind.String } e ? e.GetString() : null;
+
+    /// <summary>下载中的悬停详情：用了哪条通道、预计还要多久、包落在哪。</summary>
+    private static string DownloadTip(UpdateDownloadDto d)
+    {
+        var lines = new List<string>();
+        if (!string.IsNullOrEmpty(d.Channel)) lines.Add("通道：" + d.Channel);
+        if (Humanize.Eta(d.Eta) is { } eta) lines.Add(eta);
+        if (!string.IsNullOrEmpty(d.File)) lines.Add("安装包：" + d.File);
+        return lines.Count > 0 ? string.Join("\n", lines) : "正在下载";
+    }
 
     /// <summary>发布附件里的安装包：选包规则在 Core（优先 setup，其次第一个 exe）。</summary>
     private static UpdateLatestAssetsItemDto? InstallerAsset(UpdateLatestDto latest)

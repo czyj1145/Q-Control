@@ -33,6 +33,7 @@ public class UpdateCardTests
     // ---- Stage：子状态 ----
 
     [Theory]
+    [InlineData("probing", UpdateCardStage.Probing)]
     [InlineData("downloading", UpdateCardStage.Downloading)]
     [InlineData("cancelling", UpdateCardStage.Cancelling)]
     [InlineData("verifying", UpdateCardStage.Verifying)]

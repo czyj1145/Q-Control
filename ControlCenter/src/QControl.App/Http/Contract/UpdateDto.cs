@@ -13,8 +13,10 @@ namespace QControl.App.Http.Contract;
 public sealed class UpdateDownloadDto
 {
     [JsonPropertyName("actual_sha256")] public string? ActualSha256 { get; init; }
+    [JsonPropertyName("channel")] public string? Channel { get; init; }
     // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住
     [JsonPropertyName("error")] public JsonElement? Error { get; init; }
+    [JsonPropertyName("eta")] public long? Eta { get; init; }
     [JsonPropertyName("expected_sha256")] public string? ExpectedSha256 { get; init; }
     [JsonPropertyName("file")] public string? File { get; init; }
     [JsonPropertyName("percent")] public long? Percent { get; init; }

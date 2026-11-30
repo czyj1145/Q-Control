@@ -72,7 +72,7 @@
                 <Button x:Name="UpdateButton" Content="检查更新" DockPanel.Dock="Right"
                         VerticalAlignment="Center"
                         Style="{StaticResource MiniButton}" Click="Update_Click"
-                        ToolTip="查询 GitHub 最新发布（失败时改用 Gitee）"/>
+                        ToolTip="并发查询 GitHub / Gitee 的最新发布"/>
                 <Button x:Name="UpdateAltButton" Content="更新说明" DockPanel.Dock="Right"
                         VerticalAlignment="Center" Visibility="Collapsed"
                         Style="{StaticResource MiniButton}" Margin="0,0,8,0"
