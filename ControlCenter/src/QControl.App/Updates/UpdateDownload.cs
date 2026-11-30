@@ -8,6 +8,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Win32;
 using QControl.Core.Text;
 using QControl.Core.Updates;
+using QControl.Shared;
 
 namespace QControl.App.Updates;
 
@@ -182,14 +183,19 @@ internal sealed class UpdateDownload
     }
 
     /// <summary>
-    /// `POST /api/app/update/install`：把已校验的安装包交给安装器（提权 + 向导）。
+    /// `POST /api/app/update/install`：把已校验的安装包交给安装器**静默覆盖安装**。
     ///
-    /// ⚠️ 这里**不主动退出**：安装器写文件前会先 POST /api/app/quit 请我们退，
-    ///    那样"用户点了安装向导的取消"时控制中心还活着（自己抢着退就变成"点错就没了"）。
+    /// ⚠️ 这里仍**不主动退出**：安装器写文件前会先 POST /api/app/quit 请我们退，
+    ///    由它把风扇交回固件（强杀会跳过 on_quit）。区别只在于传 `/silent` 并把
+    ///    交接标记写进 ProgramData —— 装完（成功或失败）由安装器重新拉起控制中心，
+    ///    用户不用再点一次向导。
+    /// ⚠️ 标记必须在启动安装器**之前**写：主程序一退出，只有这份文件记得"是谁发起的"。
+    ///    启动失败时立刻删掉，别留一个会让下次静默安装莫名自动重启的残留。
     /// </summary>
     public JsonObject Install()
     {
         string file;
+        string tag;
         lock (_gate)
         {
             if (_state is "probing" or "downloading" or "cancelling" or "verifying")
@@ -197,6 +203,7 @@ internal sealed class UpdateDownload
             if (_file is not { Length: > 0 } f || _state is not ("ready" or "installing"))
                 return Fail("还没下好安装包，先点「下载」");
             file = f;
+            tag = _tag ?? "";
         }
 
         if (!File.Exists(file))
@@ -207,27 +214,31 @@ internal sealed class UpdateDownload
 
         try
         {
+            UpdateHandoff.WriteMarker(file, tag);
             Process.Start(new ProcessStartInfo(file)
             {
                 UseShellExecute = true,
                 Verb = "runas",            // 安装器清单是 requireAdministrator；已提权时不会再弹
+                Arguments = "/silent",
                 WorkingDirectory = Path.GetDirectoryName(file)!,
             });
         }
         catch (Win32Exception e) when (e.NativeErrorCode == 1223)
         {
             // ERROR_CANCELLED：用户点了 UAC 的「否」—— 不是故障，把状态放回去
+            UpdateHandoff.DeleteMarker();
             lock (_gate) { _state = "ready"; }
             return Fail("你取消了管理员授权，安装没有开始");
         }
         catch (Exception e)
         {
+            UpdateHandoff.DeleteMarker();
             lock (_gate) { _state = "error"; _error = "启动安装程序失败：" + e.Message; }
             return Reply();
         }
 
         lock (_gate) { _state = "installing"; _error = null; }
-        Log("安装程序已启动：" + file);
+        Log($"已启动静默自动更新 {tag}：{file}（装完由安装器自动拉起控制中心）");
         return Reply();
     }
 

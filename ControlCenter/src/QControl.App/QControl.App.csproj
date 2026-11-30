@@ -98,6 +98,11 @@
     <ProjectReference Include="..\QControl.Hal\QControl.Hal.csproj" />
   </ItemGroup>
 
+  <!-- 与安装器共用同一份「点安装 → 静默覆盖 → 自动拉起」交接文件，避免两边路径/格式各写一套。 -->
+  <ItemGroup>
+    <Compile Include="..\Shared\UpdateHandoff.cs" Link="Shared\UpdateHandoff.cs" />
+  </ItemGroup>
+
   <!--
     同一个 .ico 还要能被 WPF 当**资源**读到（MainWindow.xaml 的 Icon= 走 pack URI）。
     SDK 不会自动把 .ico 收成 Resource，必须显式列出来，否则加载时

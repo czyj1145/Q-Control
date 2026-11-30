@@ -12,6 +12,7 @@ using System.Windows.Threading;
 using QControl.App.Http.Contract;
 using QControl.App.Ui.Views;
 using QControl.Core.Window;
+using QControl.Shared;
 
 namespace QControl.App.Ui;
 
@@ -231,6 +232,7 @@ public partial class MainWindow : Window
             _timer.Start();
             OnTick(null, EventArgs.Empty);          // 立刻出一帧，别让用户先看一秒"读取中…"
             PrewarmBacklight();
+            if (themeOverride is null) ShowSilentUpdateResult();
         };
         Closed += (_, _) =>
         {
@@ -238,6 +240,23 @@ public partial class MainWindow : Window
             DetachTheme();
         };
         StateChanged += (_, _) => SyncMaximizeGlyph();
+    }
+
+    /// <summary>
+    /// 静默自动更新后第一次开窗：把安装器写回的结果说清楚。
+    /// 版本号比不上就如实报"没装成"，不能拿标记里的目标版本当既成事实。
+    /// </summary>
+    private void ShowSilentUpdateResult()
+    {
+        var result = UpdateHandoff.ConsumeResult();
+        if (result is null) return;
+
+        var current = AppState.AppVersion;
+        var target = result.Version.TrimStart('v', 'V');
+        if (result.Ok && string.Equals(target, current, StringComparison.OrdinalIgnoreCase))
+            Toast("已更新到 " + current + "，控制中心已自动重启", true, ms: 5000);
+        else
+            Toast("自动更新未完成：" + (result.Error ?? ("当前仍是 " + current)), false, ms: 6000);
     }
 
     // ---------------------------------------------------------------- 窗口外观

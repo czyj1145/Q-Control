@@ -22,6 +22,11 @@
     <ProjectReference Include="..\..\src\QControl.Core\QControl.Core.csproj" />
   </ItemGroup>
 
+  <!-- 与主程序/安装器共用同一份交接逻辑，单测用 DirectoryOverride 挪到临时目录。 -->
+  <ItemGroup>
+    <Compile Include="..\..\src\Shared\UpdateHandoff.cs" Link="Shared\UpdateHandoff.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <!-- 黄金向量：由独立实现算出来、再逐条人工核对过的
          输入→输出对照表。测试逐条比对，证明 C# 迁移与原实现等价 —— 不是

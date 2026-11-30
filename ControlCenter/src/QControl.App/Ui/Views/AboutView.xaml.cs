@@ -1003,16 +1003,16 @@ public partial class AboutView : UserControl
             var installing = stage == UpdateCardStage.Installing;
             PaintUpdate(dot: "AccBrush", title: "AccBrush", border: "AccBrush", background: "AccSoftBrush",
                         accentButton: !installing);
-            UpdateTitle.Text = installing ? "安装程序已启动" : $"已下载 {lv}{pre}";
+            UpdateTitle.Text = installing ? "正在自动安装…" : $"已下载 {lv}{pre}";
             UpdateDesc.Text = installing
-                ? "向导里点「安装」，写文件前控制中心会自动退出"
+                ? "控制中心会退出十几秒，静默覆盖后自动重启"
                 : d.Verified == true
-                    ? "SHA256 校验通过 · 点「安装」启动安装向导"
-                    : "发布未提供 SHA256，只核对了体积 · 点「安装」";
+                    ? "SHA256 校验通过 · 点「安装」自动覆盖并重启"
+                    : "发布未提供 SHA256，只核对了体积 · 点「安装」自动覆盖并重启";
             UpdateDesc.ToolTip = UpdateCard.ReadyTip(
                 d.Target, d.Portable == true, d.File, d.ExpectedSha256, latest.Tag, latest.Version);
-            SetPrimary(installing ? "再次打开" : "安装", enabled: true,
-                       tip: installing ? "重新打开安装向导" : "校验过才允许安装；会弹管理员授权");
+            SetPrimary(installing ? "安装中…" : "安装", enabled: !installing,
+                       tip: installing ? "静默安装进行中，完成后自动重启" : "校验过才允许装；自动退出 → 覆盖 → 自动重启");
             ShowRelease(latest);
             return false;
         }
@@ -1258,18 +1258,18 @@ public partial class AboutView : UserControl
     }
 
     /// <summary>
-    /// 点「安装」：先确认，再交给后端提权起安装器。
+    /// 点「安装」：确认一次，然后**自动**退出 → 静默覆盖 → 自动重启控制中心。
     ///
-    /// 为什么要确认：这一步会弹 UAC，并在向导点「安装」后让控制中心退出
-    /// （风扇会交回 EC 固件，按固件自己的曲线调速）。一句话说清"会发生什么"比让人自己猜强。
+    /// 为什么还要确认：这一步会让程序消失十几秒，风扇会交回 EC 固件按它自己的曲线调速。
+    /// 用户必须事先知道这件事；但确认之后不该再要求他点第二下「安装」。
     /// </summary>
     private async Task InstallAsync(UpdateLatestDto latest, UpdateDownloadDto dl)
     {
         var ver = string.IsNullOrEmpty(latest.Version) ? "新版本" : latest.Version!;
         var lines = new List<string>
         {
-            "点「启动安装」会打开安装向导；向导一开始写文件，控制中心就会自动退出"
-            + "（风扇会交回 EC 固件按它自己的曲线调速，装完可从开始菜单再打开）。",
+            "点「自动安装」后控制中心会自己退出十几秒，静默覆盖完成后自动重新打开，不用再点安装向导。"
+            + "期间风扇交回 EC 固件按它自己的曲线调速。",
         };
         if (dl.Target is { Length: > 0 } target) lines.Insert(0, "安装到：" + target);
         if (dl.Portable == true)
@@ -1279,7 +1279,7 @@ public partial class AboutView : UserControl
             this,
             $"安装 {ver}？",
             string.Join("\n\n", lines),
-            okText: "启动安装");
+            okText: "自动安装");
         if (!ok) return;
 
         UpdateButton.IsEnabled = false;
@@ -1289,8 +1289,8 @@ public partial class AboutView : UserControl
 
         var why = DlError(now?.Download);
         if (why is { Length: > 0 }) Toast(why, false);
-        else if (!r.Ok) Toast(r.Why("启动安装程序失败"), false);
-        else Toast("安装程序已启动：在向导里点「安装」", true);
+        else if (!r.Ok) Toast(r.Why("启动自动安装失败"), false);
+        else Toast("正在自动安装：程序会退出十几秒，完成后自动重启", true);
     }
 
     /// <summary>在浏览器里打开一个地址。非 https 一律拦下（更新源被劫持时这是第一道闸）。</summary>

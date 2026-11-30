@@ -1,4 +1,7 @@
-﻿using System.Windows;
+﻿using System.Diagnostics;
+using System.Threading;
+using System.Windows;
+using QControl.Shared;
 
 namespace QControl.Setup;
 
@@ -71,16 +74,95 @@ internal static class Program
 
     private static int RunSilent(SetupOptions options)
     {
-        if (options.Mode == SetupMode.Uninstall)
+        // 只有主程序点「安装」发起的那一次才有标记：批量部署走 /silent 时"装完拉起程序"
+        // 是部署脚本的事，安装器不能自作主张多起一个进程（那样会变成两份实例）。
+        var handoff = UpdateHandoff.ReadMarker();
+        var ok = false;
+        string? error = null;
+        try
         {
-            // 静默卸载**默认保留**配置与日志：删用户数据必须是显式选择（向导里那个勾选框）。
-            Installer.Uninstall(options, purgeData: false, progress: null, CancellationToken.None);
+            if (options.Mode == SetupMode.Uninstall)
+            {
+                // 静默卸载**默认保留**配置与日志：删用户数据必须是显式选择（向导里那个勾选框）。
+                Installer.Uninstall(options, purgeData: false, progress: null, CancellationToken.None);
+            }
+            else
+            {
+                Installer.Install(options, desktopShortcut: true, progress: null, CancellationToken.None);
+            }
+            ok = true;
         }
-        else
+        catch (Exception ex)
         {
-            Installer.Install(options, desktopShortcut: true, progress: null, CancellationToken.None);
+            error = ex.Message;
+            throw;                              // 外层照旧记日志 / 返回失败码
+        }
+        finally
+        {
+            // 失败也要把旧版拉回来：用户点完安装后程序已经退了，没人接手就是"软件没了"。
+            if (handoff is not null && options.Mode == SetupMode.Install)
+            {
+                UpdateHandoff.WriteResult(ok, handoff.Version, error);
+                UpdateHandoff.DeleteMarker();
+                RestartAfterInstall(options);
+            }
         }
         return ExitOk;
+    }
+
+    /// <summary>
+    /// 静默装完（或失败后）把控制中心拉回来。优先走自启任务 —— 全机唯一入口，
+    /// 由它决定提权级别和启动参数；任务不在就退回直接起安装目录里的 exe。
+    /// </summary>
+    private static void RestartAfterInstall(SetupOptions options)
+    {
+        var rc = Installer.RunHidden("schtasks.exe",
+            $"/run /tn \"\\{SetupOptions.TaskName}\"", 10000);
+
+        // 任务已经把程序拉起来时再直接起一次 = 两份实例抢端口、抢风扇。
+        for (var i = 0; i < 12 && !AppAlreadyUp(); i++) Thread.Sleep(500);
+        if (AppAlreadyUp())
+        {
+            Log.Info(rc == 0 ? "已通过自启任务重新拉起控制中心" : "控制中心已重新运行（任务调用未返回成功）");
+            return;
+        }
+
+        var exe = Path.Combine(options.InstallDir, SetupOptions.MainExe);
+        if (!File.Exists(exe))
+        {
+            Log.Error("自动重启失败：安装目录里没有 " + exe);
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo(exe)
+            {
+                UseShellExecute = false,        // 安装器已是管理员：继承令牌，不再弹 UAC
+                CreateNoWindow = false,
+                Arguments = "--tray --port " + SetupOptions.Port,
+                WorkingDirectory = options.InstallDir,
+            });
+            Log.Info("已直接重新拉起控制中心：" + exe);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("自动重启失败：" + ex.Message);
+        }
+    }
+
+    private static bool AppAlreadyUp()
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(1) };
+            using var res = http.GetAsync($"http://127.0.0.1:{SetupOptions.Port}/api/status")
+                                .GetAwaiter().GetResult();
+            return res.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     // ---------------------------------------------------------------- 只解包

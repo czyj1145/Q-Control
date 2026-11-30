@@ -81,6 +81,8 @@
       下绿色版下不了，这种不一致最难查。
     -->
     <Compile Include="..\Shared\RuntimeDownload.cs" Link="Shared\RuntimeDownload.cs" />
+    <!-- 软件内自动更新的交接文件：主程序写标记，安装器写结果并拉起控制中心。 -->
+    <Compile Include="..\Shared\UpdateHandoff.cs" Link="Shared\UpdateHandoff.cs" />
   </ItemGroup>
 
   <ItemGroup>
