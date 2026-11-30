@@ -4,6 +4,7 @@ using QControl.Core.FanCurve;
 using QControl.Core.Model;
 using QControl.Hal.Ec;
 using QControl.Hal.Sensors;
+using QControl.Hal.Sys;
 
 namespace QControl.App.HotKey;
 
@@ -40,6 +41,12 @@ internal sealed class HotkeyService : IDisposable
     ///    全零样本的结论，靠逐事件记录才发现这一位是有值的。
     /// </summary>
     private const byte DetailPerfKey = 0x07;
+
+    /// <summary>
+    /// `GMC_WMIEvent.EventDetail[1] == 0x06` = 摄像头 / 触控板 / 麦克风 / FnLock 共用的那一族事件。
+    /// 族里只有 `[6]` 在 1/2 之间跳，**没有键 ID**（2026-11-25 实测 + 2026-11-30 真机复核）。
+    /// </summary>
+    private const byte CameraEvid = 0x06;
 
     // ---- 补读节奏（与早先实现的 OSD_RETRY_* 一致）----
     private static readonly TimeSpan RetryTail = TimeSpan.FromSeconds(1.6);
@@ -208,6 +215,12 @@ internal sealed class HotkeyService : IDisposable
 
         // FN+3：一次按键会连抛好几个事件，去重交给 TryCyclePerfMode
         if (detail.Length > 1 && detail[1] == DetailPerfKey) _perfPending = true;
+
+        // 摄像头键：原厂逻辑在 `evid==0x06` 那一族事件里看第 7 个字节（0 基 index 6）。
+        // ⚠️ 触控板/麦克风/FnLock 抛的是同一族事件、同一个字节在 1/2 之间跳，
+        //    所以**只能靠原厂那条判据**（和 EC 0x0202 的相机位比对）来区分，见 CameraKeyCore。
+        if (detail.Length > 6 && detail[1] == CameraEvid && detail[6] is 1 or 2)
+            TryCameraKey(detail[6]);
 
         if (!Monitor.TryEnter(_gate))
         {
@@ -520,6 +533,77 @@ internal sealed class HotkeyService : IDisposable
                 Interlocked.Exchange(ref _retryBusy, 0);
             }
         });
+    }
+
+    // ---------------------------------------------------------------- 摄像头
+
+    private int _cameraBusy;
+    private DateTime _cameraAt = DateTime.MinValue;
+
+    /// <summary>
+    /// 摄像头键 → 禁用/启用摄像头设备。**照抄原厂的判据**（反编译 ControlCenter v3.0.0.25）：
+    /// 拿事件里的 `[6]` 和 EC `0x0202` 的相机位（`Dat5`）比，只有**不一致**时才动手 ——
+    /// 这是原厂用来把"摄像头键"从同一族事件里挑出来的唯一办法。
+    ///
+    /// <para>
+    /// ⚠️ 本机实测 `Dat5` 恒 2（按了几轮都没动），所以这条判据在**这块 BIOS 上可能是死的**；
+    /// 每次都打一行 `[camera]` 日志（b6 / EC 位 / 设备在位）就是为了下次一眼看出是哪一种。
+    /// </para>
+    /// </summary>
+    private void TryCameraKey(byte b6)
+    {
+        // 一次按键抛 3~4 个事件，只处理第一个
+        lock (_dedupeLock)
+        {
+            if ((DateTime.UtcNow - _cameraAt).TotalMilliseconds < 1200) return;
+            _cameraAt = DateTime.UtcNow;
+        }
+        if (Interlocked.CompareExchange(ref _cameraBusy, 1, 0) != 0) return;
+
+        _ = Task.Run(() =>
+        {
+            try { CameraKeyCore(b6); }
+            catch (Exception e) { Console.WriteLine("[camera] 处理失败：" + e.Message); }
+            finally { Interlocked.Exchange(ref _cameraBusy, 0); }
+        });
+    }
+
+    private void CameraKeyCore(byte b6)
+    {
+        var latch = 0;
+        try
+        {
+            var hw = _ec.ReadHardwareStatus();
+            latch = (int)(hw["camera"] is JsonValue v && v.TryGetValue<uint>(out var c) ? c : 0);
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[camera] 读 0x0202 失败：" + e.Message);
+        }
+
+        var state = CameraSwitch.State();
+        var on = state["on"]?.GetValue<bool>() == true;
+        var target = b6 == 1;
+        Console.WriteLine($"[camera] 键 b6={b6} EC 相机位={latch} 设备在位={on}");
+
+        // 原厂判据：位是 0（这台没有该能力）或与事件值相同（不是摄像头键）都不动
+        if (latch == 0 || latch == b6)
+        {
+            Console.WriteLine("[camera] 判据不成立，跳过（这个事件不是摄像头键，或这台没有该能力）");
+            return;
+        }
+        if (target == on)
+        {
+            Console.WriteLine("[camera] 已经是目标状态，忽略");
+            return;
+        }
+
+        var r = CameraSwitch.Set(target);
+        var ok = r["ok"]?.GetValue<bool>() == true;
+        Console.WriteLine($"[camera] {(target ? "启用" : "禁用")}：ok={ok} changed={r["changed"]} "
+                          + (r["error"]?.GetValue<string>() ?? ""));
+        ShowOsd("camera", "摄像头", ok ? (target ? "已开启" : "已关闭")
+                                       : "操作失败：" + (r["error"]?.GetValue<string>() ?? "未知原因"));
     }
 
     // ---------------------------------------------------------------- CBWMI：FN+1

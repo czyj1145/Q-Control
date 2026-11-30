@@ -74,6 +74,7 @@ internal static class Router
         ["/api/app/settings"] = "开机自启 / 启动方式 / 主题 / OSD",
         // 键盘：低级键盘钩子吞掉左右 Win 键（进程内；控制中心退出即自动恢复）
         ["/api/keyboard/win-lock"] = "锁定 Win 键（打游戏防误触；不写注册表，退出即恢复）",
+        ["/api/camera"] = "摄像头开关（禁用/启用设备，需管理员；与原厂 Fn 键同一实现）",
         // 日志区间：开始打标记 → 结束时把这一段单独导出成 logs/capture-*.log
         ["/api/app/log/capture/start"] = "开始区间记录（在日志里打开始标记）",
         ["/api/app/log/capture/stop"] = "结束区间记录并把这段导出成独立文件",

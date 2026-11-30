@@ -316,6 +316,18 @@ internal static class OsdCard
                               0.7f, r, g, b, 255);
                 break;
             }
+            case "camera":      // 机身 + 镜头 + 顶部小凸起
+            {
+                var body = new RectangleF(cx - h, cy - h * 0.62f, h * 2, h * 1.34f);
+                StrokeRounded(c, body, 3f * s, stroke, accent, badgeBg);
+                c.FillRounded((int)MathF.Round(cx - h * 0.3f), (int)MathF.Round(cy - h * 0.92f),
+                              Math.Max(2, (int)MathF.Round(h * 0.6f)),
+                              Math.Max(1, (int)MathF.Round(h * 0.34f)),
+                              1.2f * s, r, g, b, 255);
+                c.FillEllipse(new PointF(cx, cy + h * 0.05f), h * 0.42f, r, g, b, 255);
+                c.FillEllipse(new PointF(cx, cy + h * 0.05f), h * 0.2f, badgeBg.R, badgeBg.G, badgeBg.B, 255);
+                break;
+            }
             case "win":         // 四格窗：与键盘上的 Win 键同一个图形
             {
                 var q = h * 0.78f;                 // 单格边长

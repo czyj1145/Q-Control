@@ -922,6 +922,26 @@ public sealed class EcHal : IDisposable
         };
     }
 
+    /// <summary>
+    /// 读 `0x0202` 的能力位帧（原厂 `GetHardwareStatus` 用的就是这一帧）。纯读。
+    ///
+    /// 槽位对应（反编译 ControlCenter v3.0.0.25 实证）：`Dat4 == 2` ⇒ 支持高刷、
+    /// `Dat5` = **摄像头状态**、`Dat6 == 2` ⇒ 支持独显直连。
+    /// ⚠️ 这三位的"支持"语义只在本机验过一半：本机 Dat6 读 1 而机器正跑在独显直连，
+    /// 这块 BIOS 没把这位填成 2 —— 所以它们只能当**单向证据**，不能反过来判"不支持"。
+    /// </summary>
+    public JsonObject ReadHardwareStatus()
+    {
+        var f = Exchange(EcCommand.Read(Sub("read_perf")));
+        return new JsonObject
+        {
+            ["raw"] = f.Hex,
+            ["hsr"] = f.U32(EcFrame.Dat4),
+            ["camera"] = f.U32(EcFrame.Dat5),
+            ["dds"] = f.U32(EcFrame.Dat6),
+        };
+    }
+
     /// <summary>读 VGAT / RPM5（读组 0x0207）。纯读。</summary>
     public JsonObject ReadGpuRpm()
     {

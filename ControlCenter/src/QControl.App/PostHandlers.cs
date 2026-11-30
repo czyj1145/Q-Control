@@ -55,6 +55,8 @@ internal static class PostHandlers
             "/api/app/settings" => SetAppSettings(req, st),
             // 键盘：锁定 Win 键（低级键盘钩子，进程内；控制中心一退出按键就恢复）
             "/api/keyboard/win-lock" => KeyboardWinLock(req, st),
+            // 摄像头开关（禁用/启用设备）：与原厂 Fn 摄像头键同一套实现
+            "/api/camera" => CameraSet(req),
             // 日志区间：开始 / 结束（结束时导出独立文件），状态在后端，刷新页面不丢
             "/api/app/log/capture/start" => Ok(st.StartLogCapture()),
             "/api/app/log/capture/stop" => Ok(st.StopLogCapture()),
@@ -307,6 +309,20 @@ internal static class PostHandlers
             return BadRequest("缺少 locked（true / false）");
 
         return Ok(st.SetWinKeyLock(locked));
+    }
+
+    /// <summary>
+    /// 摄像头开关：`body: {on: true|false}` —— 直接禁用/启用摄像头设备
+    /// （与原厂 `Fn + 摄像头` 走同一套 SetupAPI，见 `QControl.Hal.Sys.CameraSwitch`）。
+    ///
+    /// ⚠️ 需要管理员；禁用后设备从系统里消失，只有再启用（这个接口 / 设备管理器）才能恢复。
+    /// </summary>
+    private static ApiResponse CameraSet(ApiRequest req)
+    {
+        if (!TryBody(req, out var body, out var bad)) return bad!;
+        if (body["on"] is not JsonValue v || !v.TryGetValue<bool>(out var on))
+            return BadRequest("缺少 on（true / false）");
+        return Ok(QControl.Hal.Sys.CameraSwitch.Set(on));
     }
 
     /// <summary>
