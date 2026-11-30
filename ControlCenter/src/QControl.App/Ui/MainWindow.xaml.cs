@@ -68,6 +68,18 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, ToggleButton> _nav = new();
 
     /// <summary>
+    /// 侧栏「关于」右上角那颗「有新版本」的点（<see cref="SyncUpdateBadge"/> 维护）。
+    /// 只有「关于」那一项挂点，其余项是 null。
+    /// </summary>
+    private System.Windows.Shapes.Ellipse? _navBadge;
+
+    /// <summary>本次会话里「新版本提示」是不是已经被看见过（进过关于页就算）。</summary>
+    private bool _updateSeen;
+
+    /// <summary>更新状态的抽样计数：每 4 拍（约 2 秒）看一眼就够，见 <see cref="SyncUpdateBadge"/>。</summary>
+    private int _badgeTicks;
+
+    /// <summary>
     /// 「引导适配」的置顶小窗。生命周期挂在**主窗口**而不是关于页：采集那 1 分钟里
     /// 用户可能翻去别的页看温度，页面卸载会停掉自己的轮询 —— 那时弹窗就不能浮出来了。
     /// </summary>
@@ -343,9 +355,41 @@ public partial class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Center,
         });
 
+        // 「有新版本」的点：挂在「关于」那一项的图标右上角（2026-11-30 用户要求）。
+        // ⚠️ 为什么挂在**侧栏**而不是只标关于页里那颗按钮：人平时不看关于页，
+        //    只在关于页里标一颗点等于"自己告诉自己"。侧栏是常驻的，跨页看得见。
+        // ⚠️ 为什么用 Grid 包一层：ContentPresenter 居中排的是"内容"，
+        //    点必须盖在图标角上 —— 直接塞进纵向 StackPanel 会多出一行高度，
+        //    侧栏每一项的 62px 节奏就乱了。
+        // ⚠️ 颜色用 AccBrush（与关于页「有新版本」那一行同一支强调色），
+        //    **不是** HotBrush：红/橙在本产品里表示"出事了"，新版本不是故障。
+        var host = new Grid();
+        host.Children.Add(content);
+        if (spec.Key == "about")
+        {
+            var dot = new System.Windows.Shapes.Ellipse
+            {
+                Width = 8,
+                Height = 8,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                // 负右缩进：点要落在图标右上方**外侧**，压在笔画上会像图标缺了个角。
+                // 描一圈侧栏底色，跟图标的描边分开（背景色一变就看不出这是"挂在角上的点"）。
+                // 描边只留 1px：1.5px 时深色主题下这一圈会吃掉大半个点，看着像一弯月牙。
+                Margin = new Thickness(0, 1, -5, 0),
+                StrokeThickness = 1,
+                Visibility = Visibility.Collapsed,
+                ToolTip = "有新版本：点开「关于」看更新说明",
+            };
+            dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AccBrush");
+            dot.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "RailBrush");
+            host.Children.Add(dot);
+            _navBadge = dot;
+        }
+
         var button = new ToggleButton
         {
-            Content = content,
+            Content = host,
             Style = (Style)FindResource("NavItem"),
             Focusable = false,
             Tag = spec.Key,
@@ -443,6 +487,7 @@ public partial class MainWindow : Window
         // 那看起来像"闪了一下"，而不是"切过去了"。
         var changed = _current != key;
         _current = key;
+        SyncUpdateBadge();       // 人已经站在关于页：这颗点没有意义了，立刻熄
 
         foreach (var (name, button) in _nav)
         {
@@ -589,7 +634,44 @@ public partial class MainWindow : Window
         // auto 模式下才真的读注册表；其它模式这行什么都不做
         UiTheme.PollSystem();
         SyncGuideWindow();
+
+        // 「有新版本」的点：每 4 拍（约 2 秒）对一次。
+        // 后端那份快照是内存拼的、不发请求，但也没必要半秒解析一次 JSON ——
+        // 自动检查一天一次，手动检查几秒出结果，2 秒的滞后用户看不出来。
+        if (++_badgeTicks % 4 == 0) SyncUpdateBadge();
     }
+
+    /// <summary>
+    /// 侧栏「关于」那颗「有新版本」的点：
+    /// **后端说 newer 且这次会话还没看过** 才亮。
+    ///
+    /// 「看过」= 进过关于页（那一行的圆点、强调色和「有新版本 x.y.z」都在，
+    /// 人到了就算通知到了）或者点开过更新说明 —— 两者都发生在关于页，所以这里
+    /// 只用判断当前页是不是 about，不必再单独记"弹窗看过"。
+    ///
+    /// ⚠️ 状态一旦不再是 newer（已是最新 / 检查失败 / 还没查）就把「看过」清零：
+    ///    否则装完这一版之后，同一个进程里再真的出新版就不提示了。
+    /// ⚠️ 只读 <see cref="LocalApi.Update"/> 这份内存快照 —— 别在这里发起检查，
+    ///    侧栏常驻，网络请求必须由「开窗自动查一次」或用户点按钮触发。
+    /// </summary>
+    private void SyncUpdateBadge()
+    {
+        if (_navBadge is null) return;      // 截图 / 纯桩模式没有关于页
+
+        var state = _api.Update()?.State;
+        if (state != "newer")
+        {
+            _updateSeen = false;
+            ShowNavBadge(false);
+            return;
+        }
+
+        if (_current == "about") _updateSeen = true;
+        ShowNavBadge(!_updateSeen);
+    }
+
+    private void ShowNavBadge(bool on)
+        => _navBadge!.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>
     /// 引导弹窗的开关：**轮到用户操作时**才浮出来（观察真开始），观察一结束收掉。
