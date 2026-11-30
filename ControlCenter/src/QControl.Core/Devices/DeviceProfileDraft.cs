@@ -31,6 +31,16 @@ public static class DeviceProfileDraft
     /// <param name="samples">这段采样采了几帧（作者判断证据强度用）。</param>
     /// <param name="refs">用了哪些原生参照（"没认出温度"时能分清是没负载还是没参照）。</param>
     /// <param name="selfCheck">采集过程中的异常，原样转述，不吞。</param>
+    /// <param name="declaredFans">
+    /// 这台机器**判出来的**风扇路数（档案 + EC SKU + `0x0207` 实测三路，见 MachineAdopt 3.54）。
+    /// 0 = 没结论，照抄 generic 的两路。
+    ///
+    /// <para>
+    /// ⚠️ 以前草案的 `ec.fans` 恒等于 generic 的 2：三风扇机采一遍，草案写 2，导入后 SYS 行
+    /// 和那一路曲线全没了（2026-11-30 查证）。路数与"温度偏移"不同：它读不出来也能判
+    /// （SKU / `0x0207` a3），所以有结论就必须写进去。
+    /// </para>
+    /// </param>
     public static JsonObject Build(
         JsonObject identity,
         JsonObject candidates,
@@ -39,7 +49,8 @@ public static class DeviceProfileDraft
         string appVersion,
         int samples,
         JsonObject refs,
-        IReadOnlyList<string> selfCheck)
+        IReadOnlyList<string> selfCheck,
+        int declaredFans = 0)
     {
         var (project, projectWhy) = DetectProject(candidates);
         var product = Str(identity["system_product"]);
@@ -53,6 +64,8 @@ public static class DeviceProfileDraft
 
         // ec 段照抄 generic：能采到帧就说明这台机器本来就在用 generic 的命令表。
         var ec = generic["ec"]?.DeepClone() as JsonObject ?? new JsonObject();
+        // 路数有结论就写结论（1..4），没结论（0）就照抄 generic。
+        if (declaredFans is >= 1 and <= 4) ec["fans"] = declaredFans;
         var layoutJson = new JsonObject();
         foreach (var (field, (off, len)) in advice.Layout.OrderBy(kv => kv.Key, StringComparer.Ordinal))
             layoutJson[field] = new JsonArray(off, len);

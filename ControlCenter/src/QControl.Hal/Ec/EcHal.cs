@@ -558,6 +558,45 @@ public sealed class EcHal : IDisposable
     private const double SkuRetrySlow = 60;
 
     /// <summary>
+    /// **只读一拍 `0x0207`**，取出 SYS 那一路的温度与转速 —— 给「一键采集」用。
+    ///
+    /// <para>
+    /// 为什么需要单独一个入口：采集的转速采样只读 `0x0200` 那一帧，而第三路在另一条子命令里
+    /// （a2 = SYS 温度、a3 = SYS 转速）。只数 `0x0200` 的话，三风扇机上永远只能数到两路，
+    /// 草案就会把三路写成两路（2026-11-30 查证：草案的 `ec.fans` 恒取 generic 的 2）。
+    /// </para>
+    /// <para>
+    /// 失败 / 这一帧不可信（全 0 = EC 未就绪或单槽被顶掉）一律回 null ——
+    /// 采集包里宁可少一段证据，也不能记一条假读数。
+    /// </para>
+    /// </summary>
+    public (long TempC, long Rpm)? ReadSysOneShot()
+    {
+        if (_ec.SysSub < 0 || _ec.SysLayout.Count == 0) return null;
+
+        try
+        {
+            var tSlot = _ec.SysLayout.TryGetValue("sys_temp", out var ts) ? ts : (EcFrame.Dat2, 1);
+            var rSlot = _ec.SysLayout.TryGetValue("fan3_rpm", out var rs) ? rs : (EcFrame.Dat3, 2);
+
+            var sf = Exchange(EcCommand.Read((ushort)_ec.SysSub));
+            if (sf.IsAllZero)
+            {
+                // 全 0 不是"风扇停转"：真停转时 a2 的温度仍在。隔一个写间隔再读一次。
+                var again = Exchange(EcCommand.Read((ushort)_ec.SysSub), _ec.MinGap);
+                if (again.IsAllZero) return null;
+                sf = again;
+            }
+
+            return (ValueOf(sf, tSlot), ValueOf(sf, rSlot));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// EC 状态快照（温度 / 转速 / 背光档）。
     /// <para>
     /// ⚠️ 偏移来自机型档案 `ec.layout`。`LayoutVerified=false` 的机型**只回原始字节**，

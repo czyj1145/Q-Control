@@ -190,9 +190,36 @@ internal static class MachineAdopt
         var identity = report["identity"] as JsonObject ?? new JsonObject();
         var candidates = report["vendor_candidates"] as JsonObject ?? new JsonObject();
 
+        // 3.54) 风扇路数的**结论** —— 必须在生成档案之前定下来，草案要把结论写进去。
+        //
+        // 为什么单独读一次 0x0207：后面 3.51 那段转速采样只读 `0x0200` 帧，而第三路
+        // 在另一条子命令里（a2=SYS 温度 / a3=SYS 转速）⇒ 三风扇机上永远只能数到两路，
+        // 草案就会把三路写成两路（2026-11-30 查证：草案的 `ec.fans` 恒取 generic 的 2）。
+        // 判据与运行期同一套（ThirdFanProbe：连续两次 300~8000 RPM），不另发明规则。
+        var declaredFans = st.Ec.Spec.Fans;
+        var sysReadable = st.Ec.Spec.SysSub >= 0 && st.Ec.Spec.SysLayout.Count > 0;
+        var sysSamples = new JsonArray();
+        var sysVerdict = ThirdFanVerdict.Waiting;
+        if (sysReadable && st.Ec.Spec.Fans < 3)
+        {
+            stage("读 SYS 第三路…");
+            var probe3 = new ThirdFanProbe();
+            var probe3Clock = 0.0;
+            for (var i = 0; i < 3; i++)
+            {
+                if (i > 0) Thread.Sleep(1200);
+                if (st.Ec.ReadSysOneShot() is not { } one) break;
+                probe3Clock += 1.2;
+                sysVerdict = probe3.Observe(probe3Clock, one.TempC, one.Rpm);
+                sysSamples.Add(new JsonObject { ["temp_c"] = one.TempC, ["rpm"] = one.Rpm });
+            }
+            // 判出第三路就抬到三路：路数是"结论"不是"猜"，实测/固件自报都算证据。
+            if (sysVerdict == ThirdFanVerdict.HasThirdFan) declaredFans = Math.Max(declaredFans, 3);
+        }
+
         stage("生成档案…");
         var profile = DeviceProfileDraft.Build(
-            identity, candidates, generic, advice, version, samples.Count, refs, selfCheck);
+            identity, candidates, generic, advice, version, samples.Count, refs, selfCheck, declaredFans);
 
         // 3.50) 时序与回显的实测结论写进草案。两个键都只影响"读得多快/信不信这一帧"，
         //       写错了最坏是慢或重试，不会动硬件 —— 但仍然只进草案（verified 恒 false）。
@@ -217,7 +244,7 @@ internal static class MachineAdopt
         //       转速采样只读 `status`（0x0200）那一帧，而 SYS 第三路在 0x0207 里 ——
         //       三风扇机上这里永远只能数到 2，拿它覆盖就等于把三路写成两路
         //       （猎刃16 跑一次一键采集就会中招，草案导入后 SYS 圈环和曲线全没了）。
-        var declaredFans = st.Ec.Spec.Fans;
+        //       `declaredFans` 已在 3.54 定好（档案 + SKU + 0x0207 实测），草案按它写。
         var fanCount = FanCountOf(advice);
         if (fanCount >= 2 && fanCount > declaredFans)
         {
@@ -227,10 +254,16 @@ internal static class MachineAdopt
         else if (fanCount >= 2 && fanCount < declaredFans)
         {
             AddProfileNote(profile,
-                $"这台按 SKU 判出来是 {declaredFans} 路风扇，但转速采样只数到 {fanCount} 路 —— "
+                $"这台判出来是 {declaredFans} 路风扇，但转速采样只数到 {fanCount} 路 —— "
                 + "SYS 那一路不在 0x0200 帧里（在 0x0207），采样看不到。"
                 + $"草案保留 {declaredFans} 路，不要按 {fanCount} 路理解。");
         }
+
+        // 第三路是**实测**判出来的：把依据写进草案，作者一眼能看出这是证据不是抄来的。
+        if (sysVerdict == ThirdFanVerdict.HasThirdFan)
+            AddProfileNote(profile,
+                "0x0207 的 a3 连续读到 SYS 转速 ⇒ 这台是三风扇，草案按 3 路写"
+                + "（SYS 路不在 0x0200 帧里，转速采样数不到它，只能单独读那条子命令）。");
         if (profile["adopt"] is JsonObject adoptFan)
         {
             var fanNotes = new List<string>(fanAdvice.Notes);
@@ -326,6 +359,23 @@ internal static class MachineAdopt
             // 认出来的那两路，把整段序列原样贴上：形状判定（而不是相关性）最容易出的错
             // 是"把温度×100 这类平滑字段当成转速"，作者扫一眼数字量级就能否掉。
             ["series"] = FanSeriesJson(fanSamples, fanAdvice),
+        };
+
+        // SYS 第三路单独一块：它不在 0x0200 帧里，采样那一套**结构上看不到它**，
+        // 所以必须单独把「读到了什么、按什么判」写进包里，作者复核时才对得上账。
+        report["sys_fan"] = new JsonObject
+        {
+            ["readable"] = sysReadable,
+            ["sampled"] = sysReadable && st.Ec.Spec.Fans < 3,
+            ["verdict"] = sysVerdict == ThirdFanVerdict.HasThirdFan ? "has_third_fan" : "no_evidence",
+            ["ticks"] = sysSamples.Count,
+            ["samples"] = sysSamples.DeepClone(),
+            ["note"] = !sysReadable
+                ? "档案没声明 ec.cmd.sys_info / sys_layout ⇒ 这台读不出第三路，只能按转速采样数到的路数走。"
+                : st.Ec.Spec.Fans >= 3
+                    ? "运行期已经按三路在跑（档案 / SKU / 备忘判出来的），这次没有再采。"
+                    : "0x0207 的 a3 要连续两次落在 300~8000 RPM 才算有第三路；"
+                      + "风扇当时没转就判不出来 —— 这是「不猜硬件」的代价。",
         };
 
         // 「加 CPU 负载看哪路起来」单独一块：它是因果证据，和"形状/相关性"都不是一回事。

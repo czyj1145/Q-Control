@@ -410,6 +410,24 @@ public class MachineAdoptTests
         selfCheck: []);
 
     [Fact]
+    public void 草案的风扇路数跟着采集时的结论走()
+    {
+        // 2026-11-30：以前 `ec.fans` 恒取 generic 的 2 —— 三风扇机采一遍，草案写 2，
+        // 导入后 SYS 行和那一路曲线整条消失（转速采样只读 0x0200，数不到 0x0207 里的第三路）。
+        var generic = EmbeddedData.ReadObject("devices/quanta-gmwmi-generic.json");
+        var advice = EcLayoutAdvisor.Advise(CpuLoadSamples());
+
+        JsonObject Build(int fans) => DeviceProfileDraft.Build(
+            Identity(), Candidates(), generic, advice, "0.1.0", samples: 10,
+            refs: new JsonObject { ["cpu_power"] = true }, selfCheck: [], declaredFans: fans);
+
+        Assert.Equal(2, Build(0)["ec"]!["fans"]!.GetValue<int>());      // 没结论 ⇒ 照抄 generic
+        Assert.Equal(3, Build(3)["ec"]!["fans"]!.GetValue<int>());      // EC 说 / 实测是三路 ⇒ 写三路
+        Assert.Equal(1, Build(1)["ec"]!["fans"]!.GetValue<int>());      // 单风扇机型也照写
+        Assert.Equal(2, Build(9)["ec"]!["fans"]!.GetValue<int>());      // 越界值不认，退回 generic
+    }
+
+    [Fact]
     public void 草案用项目号生成本机档案且写入恒关()
     {
         var advice = EcLayoutAdvisor.Advise(CpuLoadSamples());
