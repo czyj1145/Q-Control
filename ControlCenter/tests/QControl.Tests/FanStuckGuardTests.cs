@@ -309,6 +309,67 @@ public sealed class FanStuckGuardTests
         Assert.Equal(0, g.Attempts);
     }
 
+    // ================================================================ 三路各自的温度（2026-11-30 报障）
+
+    [Fact]
+    public void CPU热而GPU凉时GPU风扇不算卡住()
+    {
+        // 现场日志：GPU 42 ℃ / GPU 风扇 1930 RPM（完全正常），CPU 79~87 ℃。
+        // 以前三路统一取 CPU/GPU 里较高的那个温度 ⇒ GPU 风扇被判「高温不转」，
+        // 每 ~90 秒交回一次固件、曲线再接管，风扇模式来回切。
+        var g = Guard();
+        var v = FanGuardVerdict.None;
+        var rescued = false;
+        for (var i = 0; i < 60; i++)
+        {
+            v = g.Update(1000 + i * 5, [4000, 1930, null], [85.0, 42.0, null], null, true);
+            rescued |= v.RescueNow;
+        }
+
+        Assert.False(v.Stuck);
+        Assert.False(rescued);
+        Assert.Equal(0, g.Attempts);
+    }
+
+    [Fact]
+    public void GPU风扇真卡住时按GPU温度判并指出第二路()
+    {
+        var g = Guard();
+        var v = FanGuardVerdict.None;
+        for (var i = 0; i < 30; i++)
+            v = g.Update(1000 + i * 5, [4000, 1500, null], [55.0, 84.0, null], null, true);
+
+        Assert.True(v.Stuck);
+        Assert.Equal(FanStuckGuard.ReasonHot, v.Reason);
+        Assert.Equal(2, v.Fan);
+        Assert.Equal(84, v.Temp ?? -1, 0);
+        Assert.Equal(60, v.NeedSeconds, 0);      // 按 GPU 那一路的温度折算
+    }
+
+    [Fact]
+    public void SYS风扇用SYS温度判定不借CPU的()
+    {
+        var g = Guard();
+        var v = FanGuardVerdict.None;
+        for (var i = 0; i < 40; i++)
+            v = g.Update(1000 + i * 5, [4000, 3000, 1200], [88.0, 60.0, 40.0], null, true);
+
+        Assert.False(v.Stuck);
+    }
+
+    [Fact]
+    public void 没有自己温度的那一路不参与判定()
+    {
+        // 显卡温度读不到（没有传感器 / 这一拍读取失败）⇒ 不拿 CPU 的温度替它判。
+        var g = Guard();
+        var v = FanGuardVerdict.None;
+        for (var i = 0; i < 40; i++)
+            v = g.Update(1000 + i * 5, [1500, 1500, null], [90.0, null, null], null, true);
+
+        Assert.True(v.Stuck);
+        Assert.Equal(1, v.Fan);
+    }
+
     // ================================================================ 闸门与配额
 
     [Fact]

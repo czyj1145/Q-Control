@@ -216,16 +216,25 @@ public sealed partial class AppState
 
         ApplyGuardConfig();
 
-        // 温度取 CPU / GPU 的最高值：两边任一边真热，风扇都该转。
+        // **每一路用自己那一路的温度**：
+        //   fan1(CPU) ← EC cpu_temp／fan2(GPU) ← EC gpu_temp，读不到再用 NVML／
+        //   fan3(SYS) ← 0x0207 的 sys_temp。
+        // ⚠️ 以前三路统一取 CPU/GPU 里较高的那个（MaxValid），于是「CPU 85 ℃ + GPU 42 ℃」时
+        //    GPU 风扇 1930 RPM 会被判成「高温不转」→ 每 ~90 秒交回一次固件、曲线再接管，
+        //    风扇模式来回切（2026-11-30 报障）。GPU 风扇只管 GPU 的热，CPU 热不该让它背。
         // ⚠️ 必须过合理性校验 —— EC 抖出来的 0 / 4294967295 会把"高温"判据直接点着。
-        var temp = MaxValid(I0(ec["cpu_temp"]) is { } ct ? (double)ct : null,
-                            I0(ec["gpu_temp"]) is { } gt ? (double)gt : null,
-                            Num(snap?["gpu"]?["temp"]));
+        //    某一路没有传感器就是 null：那一路不参与高温/摆动判据，不借别人的温度。
+        double?[] temps =
+        [
+            ValidTemp(I0(ec["cpu_temp"])),
+            ValidTemp(I0(ec["gpu_temp"])) ?? ValidTemp(Num(snap?["gpu"]?["temp"])),
+            ValidTemp(I0(ec["sys_temp"])),
+        ];
 
         // duty 只在我们真控制风扇时才有意义（曲线没跑就没有"下发了什么"）
         var duty = _fan.Running ? _fan.LastDuty : null;
 
-        var v = _fanGuard.Update(NowSec, [r1, r2, r3], temp, duty, canAct: CanRescueNow());
+        var v = _fanGuard.Update(NowSec, [r1, r2, r3], temps, duty, canAct: CanRescueNow());
         _fanGuardVerdict = v;
 
         if (!v.Stuck)
@@ -449,17 +458,12 @@ public sealed partial class AppState
 
     // ================================================================ 小工具
 
-    private static double? MaxValid(params double?[] temps)
-    {
-        double? best = null;
-        foreach (var t in temps)
-        {
-            if (t is not { } x) continue;
-            if (x <= FanCurveEngine.TempValidLo || x >= FanCurveEngine.TempValidHi) continue;
-            if (best is null || x > best) best = x;
-        }
-        return best;
-    }
+    /// <summary>
+    /// 一个温度读数过合理性校验：越界 / 未知一律 null（当作"这一路没传感器"）。
+    /// EC 抖动时会吐 0 或 4294967295，那种值一旦进了判据就等于把"高温"点着。
+    /// </summary>
+    private static double? ValidTemp(double? t)
+        => t is { } x && x > FanCurveEngine.TempValidLo && x < FanCurveEngine.TempValidHi ? x : null;
 
     private static string FanName(int? fan) => fan switch
     {

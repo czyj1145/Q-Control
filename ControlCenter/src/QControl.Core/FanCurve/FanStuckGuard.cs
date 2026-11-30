@@ -238,18 +238,18 @@ public sealed class FanStuckGuard
     private double _lastUpdate;
     private bool _wasStuck;
 
-    // ---- 风险模型用的温度趋势 ----
-    /// <summary>最近 <see cref="RiseWindowSeconds"/> 内的温度样本（首尾差就是升温速率）。</summary>
-    private readonly List<(double T, double Temp)> _temps = [];
-    private double? _rise;
+    // ---- 风险模型用的温度趋势（**每一路各一条**；刻度不同的传感器不能混用）----
+    /// <summary>最近 <see cref="RiseWindowSeconds"/> 内的温度样本（首尾差就是升温速率），下标 = 风扇序号。</summary>
+    private readonly List<(double T, double Temp)>[] _temps = [[], [], []];
+    private readonly double?[] _rise = new double?[3];
 
     // ================================================================ 只读状态（诊断用）
 
     public int Attempts => _attempts;
     public bool Stuck => _wasStuck;
     public double LastStuckAt => _lastStuckAt;
-    /// <summary>当前升温速率（°C/min，指数平滑）；样本不够时 null。</summary>
-    public double? RisePerMin => _rise;
+    /// <summary>当前升温速率（°C/min，指数平滑）；样本不够时 null。取各路里最陡的那一条（诊断面板看的是"这台机器热得多快"）。</summary>
+    public double? RisePerMin => MaxRise();
     /// <summary>距离下次允许自救还有多久（秒），0 = 现在就可以。</summary>
     public double RetryIn(double now) => Math.Max(0, _nextAt - now);
 
@@ -272,8 +272,7 @@ public sealed class FanStuckGuard
         _lastStuckAt = double.NegativeInfinity;
         _wasStuck = false;
         _lastUpdate = 0;
-        _temps.Clear();
-        _rise = null;
+        ClearTrends();
     }
 
     /// <summary>只清"观测窗口"（冻结窗口 / 探针 / 保持期），配额保持不变。</summary>
@@ -290,14 +289,27 @@ public sealed class FanStuckGuard
     /// </summary>
     /// <param name="now">同一条时钟（Unix 秒）。</param>
     /// <param name="rpms">各路转速（CPU / GPU / SYS），没有的传 null。</param>
-    /// <param name="temp">**最能代表当前热负担**的温度（CPU / GPU 取最高；已过合理性校验）。</param>
+    /// <param name="temps">
+    /// **每一路自己那一路的温度**（下标与 <paramref name="rpms"/> 对齐；没有传感器的传 null，
+    /// 已过合理性校验）。
+    ///
+    /// <para>
+    /// ⚠️ 不能三路统一取 CPU/GPU 里较高的那个（2026-11-30 报障）：那样「CPU 85 ℃ + GPU 42 ℃」
+    /// 时 GPU 风扇 1930 RPM 会被判成「高温不转」，每 ~90 秒交回一次固件、曲线再接管，来回切。
+    /// 风扇只管自己那一路的热源 —— GPU 风扇看 GPU 温度，CPU 风扇看 CPU 温度，SYS 风扇看 SYS 温度。
+    /// </para>
+    /// <para>
+    /// 某一路没有自己的温度传感器就传 null：那一路**不参与高温/摆动判据**
+    /// （拿别人的温度判它，正是上面那个误判的来源）。宁可不判，也不替它猜。
+    /// </para>
+    /// </param>
     /// <param name="duty">我们当前下发的目标（%）；没在控制就传 null。</param>
     /// <param name="canAct">
     /// 现在允不允许真的写 EC（管理员 / 写入开关 / 机型许可 / 没交给原厂 / 不是用户手动钉转速）。
     /// false 时照样判卡（界面能显示），但**不给** <see cref="FanGuardVerdict.RescueNow"/>。
     /// </param>
     public FanGuardVerdict Update(double now, IReadOnlyList<int?> rpms,
-                                  double? temp, int? duty, bool canAct)
+                                  IReadOnlyList<double?> temps, int? duty, bool canAct)
     {
         // 观测断了（睡眠唤醒 / EC 读停摆 / 时钟回拨）⇒ 窗口全部重新起算。
         // 配额（attempts）不动：这还是同一段卡死，别因为睡了一觉又给三次机会。
@@ -305,22 +317,24 @@ public sealed class FanStuckGuard
         if (_lastUpdate > 0 && (gap > MaxGapSeconds || now < _lastUpdate))
         {
             ResetWindows();
-            _temps.Clear();               // 中间断了一段时间，速率得重新起算
-            _rise = null;
+            ClearTrends();                // 中间断了一段时间，速率得重新起算
         }
-        else if (temp is { } cur)
+        else
         {
-            TrackTemp(now, cur);
+            TrackTemps(now, temps);
         }
         _lastUpdate = now;
 
-        var (stuck, reason, fan, rpmAt, frozenSec) = Detect(now, rpms, temp, duty);
+        var (stuck, reason, fan, rpmAt, tempAt, frozenSec, riseAt) = Detect(now, rpms, temps, duty);
 
         // ⚠️ 没有转速读数 ≠ 0 转：`Detect` 没判到卡住时 `rpmAt` 是 null，以前用 `?? 0` 兜底，
         //    于是"未卡住 + ≥78℃"的每一拍都报 high —— 风扇明明在 4000 转，界面上却常驻
         //    "风险高 / 需持续 85 秒"（2026-11-23 审查）。null 一路传下去，由 RiskOf 单独处理。
-        var risk = RiskOf(temp, rpmAt);
-        var need = NeedSeconds(temp, rpmAt ?? 0);
+        // 没判到卡住时，风险看**整台机器最热的那一路**（界面报的是"这台现在烫不烫"）；
+        // 判到卡住时看**被判的那一路**，两者不能混。
+        var hottest = MaxTemp(temps);
+        var risk = stuck ? RiskOf(tempAt, rpmAt) : RiskOf(hottest, null);
+        var need = stuck ? NeedSeconds(tempAt, rpmAt ?? 0, riseAt) : NeedSeconds(hottest, 0, MaxRise());
 
         if (!stuck)
         {
@@ -336,7 +350,7 @@ public sealed class FanStuckGuard
                 Recovered = recovered,
                 Risk = risk,
                 NeedSeconds = need,
-                RisePerMin = _rise,
+                RisePerMin = MaxRise(),
             };
         }
 
@@ -351,22 +365,71 @@ public sealed class FanStuckGuard
             _nextAt = now + CooldownSeconds * _attempts;
         }
 
-        return new FanGuardVerdict(true, reason, fan, rpmAt, temp, frozenSec, rescue, false,
-                                   risk, need, _rise);
+        return new FanGuardVerdict(true, reason, fan, rpmAt, tempAt, frozenSec, rescue, false,
+                                   risk, need, riseAt ?? MaxRise());
     }
 
     /// <summary>
-    /// 记一个温度样本并重算升温速率：**窗口首尾差**，不是相邻两拍差。
+    /// 单温度版本（三路共用同一个温度）。只给"这台机器只有一路温度传感器"或测试用 ——
+    /// 真实机型走 <see cref="Update(double, IReadOnlyList{int?}, IReadOnlyList{double?}, int?, bool)"/>，
+    /// 每一路传自己的温度（理由见那边的说明）。
+    /// </summary>
+    public FanGuardVerdict Update(double now, IReadOnlyList<int?> rpms,
+                                  double? temp, int? duty, bool canAct)
+        => Update(now, rpms, [temp, temp, temp], duty, canAct);
+
+    /// <summary>
+    /// 记一拍温度样本并重算每一路的升温速率：**窗口首尾差**，不是相邻两拍差。
     /// 理由见 <see cref="RiseWindowSeconds"/> 的注释（EC 温度是整数，相邻差全是量化噪声）。
     /// </summary>
-    private void TrackTemp(double now, double temp)
+    private void TrackTemps(double now, IReadOnlyList<double?> temps)
     {
-        _temps.Add((now, temp));
-        // 只留窗口内的样本；至少留两个，否则窗口里永远只有一个点
-        while (_temps.Count > 2 && now - _temps[0].T > RiseWindowSeconds) _temps.RemoveAt(0);
+        for (var i = 0; i < _temps.Length; i++)
+        {
+            var list = _temps[i];
+            if ((i < temps.Count ? temps[i] : null) is not { } cur)
+            {
+                // 这一拍没有这一路的温度（读失败 / 没这个传感器）：不给速率结论，
+                // 但已攒的样本留着 —— 下一拍接上还能算，别因为一次读失败从头攒。
+                _rise[i] = null;
+                continue;
+            }
 
-        var span = now - _temps[0].T;
-        _rise = span >= RiseMinSpanSeconds ? (temp - _temps[0].Temp) / span * 60.0 : null;
+            list.Add((now, cur));
+            // 只留窗口内的样本；至少留两个，否则窗口里永远只有一个点
+            while (list.Count > 2 && now - list[0].T > RiseWindowSeconds) list.RemoveAt(0);
+
+            var span = now - list[0].T;
+            _rise[i] = span >= RiseMinSpanSeconds ? (cur - list[0].Temp) / span * 60.0 : null;
+        }
+    }
+
+    /// <summary>清掉所有温度趋势样本（观测断了 / 换模式 / 重置时）。</summary>
+    private void ClearTrends()
+    {
+        for (var i = 0; i < _temps.Length; i++)
+        {
+            _temps[i].Clear();
+            _rise[i] = null;
+        }
+    }
+
+    /// <summary>各路里最陡的升温速率（诊断用）；一条都没有时 null。</summary>
+    private double? MaxRise()
+    {
+        double? best = null;
+        foreach (var r in _rise)
+            if (r is { } x && (best is null || x > best)) best = x;
+        return best;
+    }
+
+    /// <summary>各路里最高的有效温度（风险等级用）；一条都没有时 null。</summary>
+    private static double? MaxTemp(IReadOnlyList<double?> temps)
+    {
+        double? best = null;
+        foreach (var t in temps)
+            if (t is { } x && (best is null || x > best)) best = x;
+        return best;
     }
 
     /// <summary>
@@ -398,7 +461,13 @@ public sealed class FanStuckGuard
     /// 下限 <see cref="MinFrozenSeconds"/>。
     /// </para>
     /// </summary>
-    public double NeedSeconds(double? temp, int rpm)
+    public double NeedSeconds(double? temp, int rpm) => NeedSeconds(temp, rpm, MaxRise());
+
+    /// <summary>
+    /// 同 <see cref="NeedSeconds(double?, int)"/>，但升温速率由调用方给 ——
+    /// 判某一路时要用**那一路自己**的升温速率（显卡在爬、CPU 平稳，两者的紧迫程度不一样）。
+    /// </summary>
+    public double NeedSeconds(double? temp, int rpm, double? rise)
     {
         if (temp is not { } t) return HotFrozenSeconds;
 
@@ -407,9 +476,9 @@ public sealed class FanStuckGuard
         var sec = HotFrozenSeconds + (DangerFrozenSeconds - HotFrozenSeconds) * f;
 
         // 升温越快越等不起：2 °C/min 不动，4 °C/min 及以上打五折。
-        if (_rise is { } rise && rise > RiseRateWarn)
+        if (rise is { } r && r > RiseRateWarn)
         {
-            var k = Math.Clamp((rise - RiseRateWarn) / Math.Max(0.1, RiseRateWarn), 0, 1);
+            var k = Math.Clamp((r - RiseRateWarn) / Math.Max(0.1, RiseRateWarn), 0, 1);
             sec *= 1.0 - 0.5 * k;
         }
 
@@ -417,17 +486,21 @@ public sealed class FanStuckGuard
     }
 
     /// <summary>
-    /// 判卡。返回 (是否卡住, 判据, 哪一路, 转速, 冻结了多少秒)。
+    /// 判卡。返回 (是否卡住, 判据, 哪一路, 转速, 那一路的温度, 冻结了多少秒, 那一路的升温速率)。
     ///
     /// 顺序上先判"冻结窗口"（对固件调速的机器也成立），再判 duty 探针
     /// （只有我们在控制时才有意义）。
     /// </summary>
-    private (bool Stuck, string? Reason, int? Fan, int? Rpm, double FrozenSec)
-        Detect(double now, IReadOnlyList<int?> rpms, double? temp, int? duty)
+    private (bool Stuck, string? Reason, int? Fan, int? Rpm, double? Temp, double FrozenSec, double? Rise)
+        Detect(double now, IReadOnlyList<int?> rpms, IReadOnlyList<double?> temps, int? duty)
     {
         for (var i = 0; i < _frozen.Length; i++)
         {
             var rpm = i < rpms.Count ? rpms[i] : null;
+            // 这一路**自己那一路**的温度（GPU 风扇看 GPU 温度，不看 CPU 的）。
+            // 没有就是 null ⇒ 这一路不参与高温 / 摆动判据，宁可不判也不替它借别人的温度。
+            var temp = i < temps.Count ? temps[i] : null;
+            var rise = _rise[i];
 
             // 没有读数 / 读数为 0（风停或没传感器）：不参与判定。
             // ⚠️ 0 不能当"卡住"：写 UFA 也转不起来的是坏风扇，自救只会白折腾。
@@ -465,8 +538,10 @@ public sealed class FanStuckGuard
 
             // ① 高温不动 —— 等待时间按**当前温度和升温速率**折算（见 NeedSeconds），
             //    不是固定的 90 秒：78 °C 等 90 秒，92 °C 只等 20 秒，升温快再打折。
-            if (temp is { } t1 && t1 >= HotTemp && v <= HotRpm && sec >= NeedSeconds(t1, v))
-                return (true, ReasonHot, i + 1, v, sec);
+            //    ⚠️ 温度必须是**这一路自己的**：三路统一取最大值时，CPU 热、GPU 凉也会把
+            //    GPU 风扇判成"高温不转"（2026-11-30 报障，每 ~90 秒切一次）。
+            if (temp is { } t1 && t1 >= HotTemp && v <= HotRpm && sec >= NeedSeconds(t1, v, rise))
+                return (true, ReasonHot, i + 1, v, t1, sec, rise);
 
             // ② 温度摆了这么多度，转速一级都没跳。
             //    温度没风险（低于 RiskTemp）时不算 —— 58 °C 不动是正常的，别去打扰风扇。
@@ -474,19 +549,22 @@ public sealed class FanStuckGuard
             //    2026-11-26 收严，见 SwingMaxRpm 的注释。
             if (f.TempHi >= RiskTemp && f.TempHi - f.TempLo >= TempSwing
                 && v <= SwingMaxRpm && sec >= FrozenSeconds)
-                return (true, ReasonSwing, i + 1, v, sec);
+                return (true, ReasonSwing, i + 1, v, temp, sec, rise);
         }
 
         // ③ 下发新目标后转速不跟（只在我们真有目标时判，且温度得有风险才动手）
         var curRpm = FirstRpm(rpms);
-        var risky = temp is { } tr && tr >= RiskTemp;
+        // 「写了不跟」判的是 fan1（我们下发的那一路），但"有没有风险"看整台机器最热的那一路：
+        // 显卡在满载而 CPU 凉，照样不该把目标值钉在原地。
+        var hot = MaxTemp(temps);
+        var risky = hot is { } tr && tr >= RiskTemp;
 
         // ③-a 保持期：上一次"下发不跟"命中后，只要转速还没动，就还处于同一段卡死。
         if (_dutyHold is { } h && risky)
         {
             if (curRpm is { } hc && Math.Abs(hc - h.Rpm) <= RpmTolerance
                 && now - h.T <= DutyHoldSeconds)
-                return (true, ReasonDuty, 1, hc, now - h.T);
+                return (true, ReasonDuty, 1, hc, hot, now - h.T, MaxRise());
             _dutyHold = null;
         }
 
@@ -508,7 +586,7 @@ public sealed class FanStuckGuard
                     if (!saturated && moved < ResponseTolerance && risky)
                     {
                         _dutyHold = (now, cr);
-                        return (true, ReasonDuty, 1, cr, now - p.T);
+                        return (true, ReasonDuty, 1, cr, hot, now - p.T, MaxRise());
                     }
                 }
             }
@@ -529,7 +607,7 @@ public sealed class FanStuckGuard
             _lastDuty = null;
         }
 
-        return (false, null, null, null, 0);
+        return (false, null, null, null, null, 0, null);
     }
 
     private static int? FirstRpm(IReadOnlyList<int?> rpms)
