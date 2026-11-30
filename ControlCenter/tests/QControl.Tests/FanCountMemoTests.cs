@@ -57,15 +57,18 @@ public class FanCountMemoTests
         }
     }
 
-    [Fact]
-    public void 实测判出的备忘里没有SKU值()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void 实测判出的备忘不会被当成SKU证据(bool withSku)
     {
-        // sys_probe 只记路数，没有 SKU ⇒ 启动读空时不能凭空造一个去升档案
+        // sys_probe 那条路会顺手记下当时的 SKU（可能是串帧脏值）。
+        // 不管带不带，都不能拿它去升档案 —— 那会把 Logo 灯/背光分区也带出来。
         var path = TempFile();
         try
         {
             var memo = new FanCountMemo(path);
-            Assert.True(memo.Set("a|b|c", 3, "sys_probe"));
+            Assert.True(memo.Set("a|b|c", 3, "sys_probe", withSku ? 0x33 : null));
             Assert.Null(memo.GetSku("a|b|c"));
         }
         finally

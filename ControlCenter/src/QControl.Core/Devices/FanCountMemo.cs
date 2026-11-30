@@ -77,8 +77,14 @@ public sealed class FanCountMemo
     }
 
     /// <summary>
-    /// 备忘里记下的 SKU 值（只有 <c>source=sku</c> 那次才有）；没记过 / 格式不对返回 null。
+    /// 备忘里记下的 SKU 值；没记过 / 格式不对 / <b>不是 SKU 认领那条路写的</b> 都返回 null。
     /// 供下次开机 0x0201 读空时重走档案升级用，不能只靠风扇路数顶三路。
+    ///
+    /// <para>
+    /// ⚠️ 只认 <c>source=sku</c>：<c>sys_probe</c> 那条路也会顺手把当时读到的 SKU 记进来
+    /// （见 EcHal），而它可能来自串帧/未就绪的脏值；拿那种值去升档案会连带把 Logo 灯、
+    /// 背光分区这些"只有名字命中才给"的控件也打开，与探测只配得到三路的设计冲突。
+    /// </para>
     /// </summary>
     public uint? GetSku(string? key)
     {
@@ -86,6 +92,7 @@ public sealed class FanCountMemo
         lock (_lock)
         {
             if (_machines[key] is not JsonObject row) return null;
+            if (!string.Equals(Str(row["source"]), "sku", StringComparison.Ordinal)) return null;
             var raw = Str(row["sku"]);
             if (raw.Length == 0) return null;
             // Set 写的是 "0x33"；也认纯十进制，免得手工改过备忘就读不回来
