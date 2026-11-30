@@ -132,6 +132,10 @@ public sealed class ThirdFanProbe
         {
             Hits++;
             _mirrorHits = 0;
+            // 退出降速 ⇒ 重新按 30 s 密集采 20 次（见 IntervalSeconds）。
+            // 不重置的话：降速期间 Samples 一直在涨，等 SYS 风扇真正转起来时 Samples 早已过 20，
+            // 间隔直接是 5 min，确认第二拍又要等 5 min —— 用户看到的就是"起来了也不认"。
+            if (Quiet) Samples = 1;
             Quiet = false;                  // 「有转速」比任何负向证据都强
             if (Hits >= ConfirmHits) Verdict = ThirdFanVerdict.HasThirdFan;
             return Verdict;
@@ -150,6 +154,8 @@ public sealed class ThirdFanProbe
         {
             // 温度偏离 GPU ⇒ 可能有独立 SYS 传感器，回到密集采样（哪怕已经降速过）
             _mirrorHits = 0;
+            // 同上面：降速久了 Samples 已过 20，不重置就回不到 30 s 密集档。
+            if (Quiet) Samples = 1;
             Quiet = false;
         }
         return Verdict;

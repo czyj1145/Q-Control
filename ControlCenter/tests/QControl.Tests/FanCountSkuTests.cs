@@ -286,6 +286,34 @@ public class FanCountSkuTests
     }
 
     [Fact]
+    public void 降速很久后恢复仍回到30秒密集档()
+    {
+        // 降速期间 Samples 一直涨（10 min 一拍，几小时就过 20）。
+        // 恢复时若只看 Samples<20，就会从"降速 10 min"直接跳到"5 min"，
+        // 而不是注释承诺的 30 s —— SYS 风扇起来后要再等两拍 × 5 min 才认出来。
+        var probe = new ThirdFanProbe();
+        var now = 0.0;
+        for (var i = 0; i < ThirdFanProbe.QuietAfterMirrors; i++)
+        {
+            probe.Observe(now, 45, 0, 45);
+            now += probe.IntervalSeconds;
+        }
+        Assert.True(probe.Quiet);
+        for (var i = 0; i < 16; i++)               // 累计到 >20 拍，全在降速档
+        {
+            probe.Observe(now, 45, 0, 45);
+            now += probe.IntervalSeconds;
+        }
+        Assert.Equal(600, probe.IntervalSeconds);
+
+        probe.Observe(now, 52, 2300, 45);          // 风扇起转，退出降速
+        Assert.False(probe.Quiet);
+        Assert.Equal(30, probe.IntervalSeconds);   // 必须回到密集档，不能停在 5 min
+        Assert.Equal(ThirdFanVerdict.Waiting, probe.Verdict);
+        Assert.Equal(ThirdFanVerdict.HasThirdFan, probe.Observe(now + 30, 53, 2400, 45));
+    }
+
+    [Fact]
     public void 降速不是判决_读到转速照样升级()
     {
         var probe = new ThirdFanProbe();
