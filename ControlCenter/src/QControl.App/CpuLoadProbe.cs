@@ -70,7 +70,12 @@ internal static class CpuLoadProbe
 
         try
         {
-            if (fanWasRunning) st.Fan.Stop(release: false);
+            // ⚠️ 必须**交回固件**（release:true），不能只停写（release:false）。
+            //    EC 拿到非零 UFA 就一直照它转：只停写的话，风扇会钉在我们最后写的那个 %上，
+            //    加 30 秒满载转速纹丝不动 —— 于是「哪一路跟着 CPU 起来」永远判不出来，
+            //    而报告里只会写"这段负载没把温度推到拐点"，看起来像正常现象
+            //    （2026-11-30 真机采集实测：基线 2994 转，满载 30 秒只变了 8 转）。
+            if (fanWasRunning) st.Fan.Stop(release: true);
 
             while (sw.ElapsedMilliseconds < durationMs && !st.ObserveStopRequested)
             {

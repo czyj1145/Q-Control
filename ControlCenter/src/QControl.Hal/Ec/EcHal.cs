@@ -579,7 +579,25 @@ public sealed class EcHal : IDisposable
             var tSlot = _ec.SysLayout.TryGetValue("sys_temp", out var ts) ? ts : (EcFrame.Dat2, 1);
             var rSlot = _ec.SysLayout.TryGetValue("fan3_rpm", out var rs) ? rs : (EcFrame.Dat3, 2);
 
+            // 串帧保护（与 ReadStatus 同一套）：`read_gap` 提速之后，连续读两条不同子命令时
+            // 固件可能把**上一条**（0x0200）的响应原样返回。那一帧里的数是 CPU 温度 / fan1 转速，
+            // 单看数值全都"合理"，记进采集包就是一条假证据（会把两风扇机判成三风扇）。
+            // 0x0207 不回显，没法靠回显挡 ⇒ 先读一次 status 当参照：串了就隔一个写间隔重读，
+            // 再串就这一拍不要。
+            EcFrame? reference = _ec.Sub("status") >= 0
+                ? Exchange(EcCommand.Read((ushort)_ec.Sub("status")))
+                : null;
+
             var sf = Exchange(EcCommand.Read((ushort)_ec.SysSub));
+            if (reference is { } rf)
+            {
+                if (SamePayload(sf, rf))
+                {
+                    sf = Exchange(EcCommand.Read((ushort)_ec.SysSub), _ec.MinGap);
+                    if (SamePayload(sf, rf)) return null;
+                }
+            }
+
             if (sf.IsAllZero)
             {
                 // 全 0 不是"风扇停转"：真停转时 a2 的温度仍在。隔一个写间隔再读一次。
