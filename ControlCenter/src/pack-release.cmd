@@ -42,8 +42,9 @@ if errorlevel 1 (
 )
 
 set "DOTNET_EXE=%DOTNET%"
-rem  ⚠️ 2026-10-28 把 ps1 挪到了 ControlCenter\scripts\：这里必须走 ..\scripts\，
-rem     早先的 %~dp0pack-release.ps1 在挪动当天就再也跑不起来了（发版脚本静默失效）。
+rem  The .ps1 moved to ControlCenter\scripts\ on 2026-10-28: it must be called
+rem  through ..\scripts\. The old %~dp0pack-release.ps1 path silently stopped working
+rem  that day. ASCII only, like the rest of this file - cp936 consoles garble UTF-8 rems.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\scripts\pack-release.ps1" %*
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (

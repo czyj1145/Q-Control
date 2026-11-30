@@ -90,7 +90,9 @@ function Format-Mb([long]$bytes) { return ('{0:N0} MB' -f ($bytes / 1MB)) }
 #    原始包整个清掉、换成了当时 main 的新构建 —— 本地历史版本产物就这么没了（远端 release 附件
 #    没受影响，事后从 release 下回来的）。所以本版本文件夹里已经有产物就直接停：
 #    先升 VERSION；确实要重打同一个版本号，才显式加 -Force。
-$existingOutputs = @($portableZip, $setupExe, $hashFile) | Where-Object { Test-Path -LiteralPath $_ }
+# ⚠️ 外层 @() 不能省：StrictMode Latest 下 Where-Object 没匹配就返回 $null，
+#    $null.Count 直接抛 PropertyNotFound（2026-11-30 首次真用这条保护时踩到）。
+$existingOutputs = @(@($portableZip, $setupExe, $hashFile) | Where-Object { Test-Path -LiteralPath $_ })
 if ($existingOutputs.Count -gt 0) {
     if (-not $Force) {
         $names = @($existingOutputs | ForEach-Object { Split-Path -Leaf $_ }) -join '、'
