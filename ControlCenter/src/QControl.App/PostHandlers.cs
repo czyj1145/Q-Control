@@ -777,8 +777,25 @@ internal static class PostHandlers
         // 越界/小数同样拒绝：以前交给 Bounds.Clamp，0/9 会被改成 1/3 真写进 EC（重启后生效）。
         if (gfx != Math.Round(gfx) || gfx is < 1 or > 3)
             return BadRequest("mode 只接受整数 1（混合）/ 2（独显直连）/ 3（集显）");
+
+        // ⚠️ 只认机型档案声明过的档位（`ec.gfx_modes`）。界面上按同一个白名单画卡，
+        //    这里再挡一次 —— 直接 POST 绕不过界面。写一个这台机器没有的模式，
+        //    重启后可能黑屏开机不了、只能刷 BIOS，所以**没有证据就一律拒**。
+        var allowed = AllowedGfxModes(st);
+        if (!allowed.Contains((int)gfx))
+            return BadRequest(allowed.Count == 0
+                ? "本机型档案没有声明任何显卡模式，已拒绝写入（写错档位可能导致黑屏、需刷 BIOS）"
+                : $"本机型只支持显卡模式 {string.Join("/", allowed)}，已拒绝写入 {(int)gfx}");
+
         return Guarded(() => st.Ec.SetGfxMode((int)gfx), out _);
     }
+
+    /// <summary>机型档案声明的可写显卡模式（`caps.gfx_modes`）；空 = 一档都不许写。</summary>
+    private static List<int> AllowedGfxModes(AppState st)
+        => st.Current.Caps()["gfx_modes"] is JsonArray arr
+            ? arr.Select(x => x is JsonValue v && v.TryGetValue<int>(out var m) ? m : 0)
+                 .Where(m => m is >= 1 and <= 3).Distinct().ToList()
+            : [];
 
     /// <summary>逆向调试：下发任意参数命令，看 EC 真实回包。</summary>
     private static ApiResponse EcRaw(ApiRequest req, AppState st)

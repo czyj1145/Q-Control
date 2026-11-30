@@ -19,6 +19,8 @@ public sealed class ModelViewDeviceCapsDto
     [JsonPropertyName("fan_curve")] public bool? FanCurve { get; init; }
     [JsonPropertyName("fan_manual")] public bool? FanManual { get; init; }
     [JsonPropertyName("gfx_switch")] public bool? GfxSwitch { get; init; }
+    // 显卡模式白名单（档案 ec.gfx_modes）：界面只画这里面的档位
+    [JsonPropertyName("gfx_modes")] public List<long>? GfxModes { get; init; }
     [JsonPropertyName("kb_zones")] public long? KbZones { get; init; }
     [JsonPropertyName("keyboard_rgb")] public bool? KeyboardRgb { get; init; }
     [JsonPropertyName("perf_modes")] public List<string>? PerfModes { get; init; }

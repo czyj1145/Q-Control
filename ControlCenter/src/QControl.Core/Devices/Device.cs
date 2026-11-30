@@ -186,6 +186,12 @@ public sealed class Device
             ? Ec.Fans
             : (explicitCaps.ContainsKey("fan_count") ? IntOrNull(explicitCaps["fan_count"]) : null);
 
+        // 显卡模式：界面**只按白名单画卡**（`ec.gfx_modes`），没声明就一张都不画。
+        // ⚠️ `gfx_switch` 只表示"这台有 0x0203 这条命令"，**不是**"能切成哪几种"——
+        //    写一个这台机器不存在的模式会黑屏、得刷 BIOS，所以界面的真源是 gfx_modes。
+        //    写总闸关掉时白名单一起清空（不然会画出不能点的卡）。
+        var gfxModes = w ? Ec.GfxModes : (IReadOnlyList<int>)Array.Empty<int>();
+
         var caps = new JsonObject
         {
             ["ec"] = Ec.Has,
@@ -200,6 +206,7 @@ public sealed class Device
                 ? new JsonArray(pm.Select(x => x?.DeepClone()).ToArray())
                 : new JsonArray(),
             ["gfx_switch"] = Pick("gfx_switch", w && Ec.Sub("gfx") >= 0),
+            ["gfx_modes"] = new JsonArray(gfxModes.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray()),
             // 分区数未知（未适配机型）⇒ 背光页画不出 A/B/C 页签，整页不给。
             // "不知道就别装作知道"：写错 LED 地址最多亮错一个区，
             // 但界面上摆三个不存在的分区等于骗人。

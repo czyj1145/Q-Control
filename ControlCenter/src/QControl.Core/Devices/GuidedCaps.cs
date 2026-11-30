@@ -135,6 +135,21 @@ public static class GuidedCaps
             // 键盘两区/三区已经由上面那条记过了，别在清单里重复出现
             if (key != "keyboard_rgb" || !zonesKept) kept.Add(label);
         }
+
+        // 显卡模式白名单：并集。本次"观察到原厂写过"的值 + 旧档案里已确认的值
+        // （旧值是人照着原厂控制台看的，比"这次恰好没切到那一档"更可信）。
+        // 两边都是"见过"的证据，并集不会凭空多出档位；但**绝不补默认三档** ——
+        // 多给一个不存在的模式，用户点下去重启就可能黑屏、要刷 BIOS。
+        var curGfx = Ints(caps["gfx_modes"]);
+        var oldGfx = Ints(oldCaps["gfx_modes"]);
+        var gfxUnion = curGfx.Union(oldGfx).Where(v => v is >= 1 and <= 3).OrderBy(v => v).ToList();
+        if (gfxUnion.Except(curGfx).Any())
+        {
+            var arr = new JsonArray();
+            foreach (var m in gfxUnion) arr.Add(m);
+            caps["gfx_modes"] = arr;
+            kept.Add("显卡模式 " + string.Join("/", gfxUnion.Except(curGfx)));
+        }
     }
 
     /// <summary>
@@ -300,5 +315,18 @@ public static class GuidedCaps
             if (v.TryGetValue<string>(out var s) && int.TryParse(s.Trim(), out var p)) return p;
         }
         return 0;
+    }
+
+    /// <summary>整数数组取出（`gfx_modes` 这类白名单用）；非数字项丢掉，不上报脏值。</summary>
+    private static List<int> Ints(JsonNode? node)
+    {
+        var list = new List<int>();
+        if (node is not JsonArray arr) return list;
+        foreach (var n in arr)
+        {
+            var v = Int(n);
+            if (v != 0 && !list.Contains(v)) list.Add(v);
+        }
+        return list;
     }
 }

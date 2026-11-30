@@ -42,6 +42,7 @@
     "burst_gap": 0.02,
     "kb_trunk_addr": 6,
     "fans": 3,
+    "gfx_modes": [1, 2],
     "fans_by_sku": {
       "0x33": 3,
       "0x35": 3
@@ -134,7 +135,6 @@
       "game",
       "beast"
     ],
-    "gfx_switch": true,
     "keyboard_rgb": true,
     "kb_zones": 3
   },
@@ -161,6 +161,8 @@
     "两风扇机型原厂对 UFA3 写 255（= 忽略），我们也照写。",
     "新品牌/新板号进不来时：把它的 board_product 或 BIOS 版本号补进 match.any 的对应正则即可，仍然不用采集。",
     "`DeviceResolver.BetterBySku` 的第二道门：`sku_claim_fans` 只对目标档案 `fans_by_sku` 里判为 ≥claim 的 SKU 生效。",
-    "原厂 daemon 的 `IsSupport3Fan = (sku-52)<=1`（52/53）是**型号档位标志**，不等于装了第三风扇（SKU 52 实机 a3=0 即反例）。"
+    "原厂 daemon 的 `IsSupport3Fan = (sku-52)<=1`（52/53）是**型号档位标志**，不等于装了第三风扇（SKU 52 实机 a3=0 即反例）。",
+    "显卡模式白名单 `ec.gfx_modes: [1,2]`（2026-11-30）：同模具 NL5 有三档，但这台**没有实机确认过集显输出**，所以不列 3 —— 往 EC 写一个不存在的模式，重启后可能黑屏开机不了、只能刷 BIOS。",
+    "确认方法：在原厂控制台里看有没有「集显模式」这一项，有就把它加进来；没有就保持 [1,2]。程序不按 0x0202/0x0203 猜档位数。"
   ]
 }

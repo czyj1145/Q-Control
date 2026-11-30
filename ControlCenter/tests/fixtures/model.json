@@ -310,6 +310,11 @@
     "beast"
    ],
    "gfx_switch": true,
+   "gfx_modes": [
+    1,
+    2,
+    3
+   ],
    "keyboard_rgb": true,
    "kb_zones": 3
   }

@@ -433,6 +433,13 @@ public static class AdoptGuide
             gfxValue += "；" + gfxReadNote;
         }
 
+        // 界面白名单只放**这一轮真的看到原厂写过的值**（`ec.gfx_modes`）：
+        // 没看到就一个都不给 —— 往 EC 写一个这台机器不存在的模式会黑屏、只能刷 BIOS，
+        // 所以"猜三档"这条路不许走。作者在原厂控制台看清楚有哪几档后再手写进档案。
+        caps["gfx_modes"] = new JsonArray(gfxValues.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray());
+        if (gfxValues.Count == 0)
+            gfxValue += "；界面不开放（未声明 gfx_modes，需原厂控制台确认档位后手写）";
+
         // 显卡也进 findings 清单：它没有引导步骤，没有这一条用户会以为程序漏了这一项。
         findings.Add(new GuideFinding(GfxStep, "显卡模式", true, false, 0, gfxValue,
                                       "程序验不了切档，按默认开启处理"));

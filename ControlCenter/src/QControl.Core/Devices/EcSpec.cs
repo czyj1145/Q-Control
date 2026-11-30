@@ -97,6 +97,22 @@ public sealed class EcSpec
     public bool SysProbe { get; }
 
     /// <summary>
+    /// 这台机器**允许出现在界面上的显卡模式**（档案 `ec.gfx_modes`，1=混合 / 2=独显直连 / 3=集显输出）。
+    ///
+    /// <para>
+    /// ⚠️ **空 = 一档都不给**，界面整块显卡模式不画。这是刻意的默认值：
+    /// 往 EC 写一个这台机器不存在的模式，重启后可能直接黑屏开机不了，只能刷 BIOS 才能救
+    /// （同模具的控制中心 open-revo 在 0.8.8 的「重要事项」里就点名了这个坑）。
+    /// </para>
+    /// <para>
+    /// 为什么不由程序自己判：`0x0203` 只能读"现在是哪一档"，读不出"支持哪几档"；
+    /// `0x0202` 的能力位在本机实测与 `0x0203` 互相矛盾（a6=1 而实际正在独显直连），
+    /// 拿它判会误关或误开。唯一的合法证据是"原厂控制台里看得见这一档"，所以只认档案显式声明。
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<int> GfxModes { get; }
+
+    /// <summary>
     /// <see cref="Fans"/> 这次是怎么定下来的：`profile`（档案写死）/ `sku`（0x0201 查表）
     /// / `sys_probe`（运行时读到 SYS 转速）。只为诊断 —— 用户报"我这台是三风扇啊"时，
     /// 一眼能看出是档案判错还是探测器没拿到读数。
@@ -228,6 +244,16 @@ public sealed class EcSpec
         SysProbe = o.ContainsKey("sys_probe")
             ? Bool(o["sys_probe"])
             : Cmd.ContainsKey("sys_info") && SysLayout.Count > 0;
+
+        // 显卡模式白名单：只认 1..3（见 <see cref="GfxModes"/>）；写错值当没写，
+        // 顺序统一升序 = 界面列序。缺键 / 空数组都等于"一档不给"。
+        var gfxModes = new List<int>();
+        if (o["gfx_modes"] is JsonArray gma)
+            foreach (var n in gma)
+                if (TryInt(n, out var m) && m is >= 1 and <= 3 && !gfxModes.Contains(m))
+                    gfxModes.Add(m);
+        gfxModes.Sort();
+        GfxModes = gfxModes;
     }
 
     /// <summary>子命令号；未配置返回 <paramref name="fallback"/>（默认 -1 = "不支持"）。</summary>

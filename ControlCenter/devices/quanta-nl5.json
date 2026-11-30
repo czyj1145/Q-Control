@@ -31,6 +31,7 @@
     "kb_trunk_addr": 6,
     "fans": 2,
     "fans_by_sku": { "0x33": 3, "0x34": 2, "0x35": 3 },
+    "gfx_modes": [1, 2, 3],
     "sys_probe": true,
     "layout_verified": true,
     "layout": {
@@ -74,7 +75,6 @@
     "fan_manual": true,
     "fan_curve": true,
     "perf_modes": ["office", "game", "beast"],
-    "gfx_switch": true,
     "keyboard_rgb": true,
     "kb_zones": 3
   },
@@ -111,6 +111,10 @@
     "两风扇机上 0x0207 的 a2 是 **GPU 温度的镜像**（本机实测 a2=53、gpu_temp=53 同值），不是 SYS 温度 —— `fans>=3` 才读它这道门是对的。",
     "换机器验模具的方法：跑 src/QControl.EcProbe 的 [4b] 段，把它打出的那行 JSON 与另一台机器 diff。",
     "背光分区方向**实测确认**（2026-11-22，三区染色法：发 addr3=红 / addr4=绿 / addr5=蓝，肉眼看到「左蓝中绿右红」）",
-    "⇒ **addr5 = 左(A)、addr4 = 中(B)、addr3 = 右(C)**，与 `presets.backlight.zones` 里的 A/B/C 命名、以及 CCLite 的记录一致。"
+    "⇒ **addr5 = 左(A)、addr4 = 中(B)、addr3 = 右(C)**，与 `presets.backlight.zones` 里的 A/B/C 命名、以及 CCLite 的记录一致。",
+    "显卡模式只放 `ec.gfx_modes` 里列出的档位（本机 [1,2,3]，用户 2026-11-30 确认原厂控制台三档齐全）：界面按它画卡，后端 `/api/ec/gfx` 也按它放行。",
+    "为什么要白名单：往 EC 写一个这台机器不存在的模式，重启后可能黑屏开机不了、只能刷 BIOS 才能救（同模具的 open-revo 在 0.8.8「重要事项」里点名过）。",
+    "所以档位数只认「原厂控制台里看得见哪几档」，程序不自己猜：0x0203 只报当前档，0x0202 的 a6 在本机与 0x0203 互相矛盾（见上一条）。",
+    "**新机型适配时若原厂只有两档（无集显），这里必须只写 [1,2]；写错会毁机器。**"
   ]
 }

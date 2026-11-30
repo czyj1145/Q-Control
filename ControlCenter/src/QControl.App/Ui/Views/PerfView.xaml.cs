@@ -260,7 +260,7 @@ public partial class PerfView : UserControl
 
         BuildModes();
         BuildAutoRow();
-        BuildGfx();
+        BuildGfx(Array.Empty<long>());   // 白名单要等第一份快照，见 ApplyCaps
         BuildOcLive();
 
         RebootCancel.Click += (_, _) => _ = OnRebootCancel();
@@ -469,14 +469,18 @@ public partial class PerfView : UserControl
         if (caps is null) return;
 
         var hasPerf = caps.PerfModes is { Count: > 0 };
-        var hasGfx = caps.GfxSwitch == true;
-        var sig = hasPerf + "|" + hasGfx;
+        // 显卡模式：**只画档案声明过的档位**（`caps.gfx_modes`）。空 = 这台没有可靠证据，
+        // 整块不显示 —— 多画一个不存在的模式，点下去重启就可能黑屏（要刷 BIOS 才能救）。
+        var gfxCodes = caps.GfxModes?.Where(m => m is >= 1 and <= 3).Distinct().ToList() ?? [];
+        var hasGfx = gfxCodes.Count > 0;
+        var sig = hasPerf + "|" + string.Join(",", gfxCodes);
         if (sig == _capsSig) return;
         _capsSig = sig;
 
         _hasPerf = hasPerf;
         ModesHost.Visibility = hasPerf ? Visibility.Visible : Visibility.Collapsed;
         GfxBlock.Visibility = hasGfx ? Visibility.Visible : Visibility.Collapsed;
+        if (hasGfx) BuildGfx(gfxCodes);
         SyncAutoRow();
     }
 
@@ -2487,11 +2491,29 @@ public partial class PerfView : UserControl
         }
     }
 
-    private void BuildGfx()
+    /// <summary>
+    /// 按**白名单**造显卡模式卡（`codes` 来自机型档案 `ec.gfx_modes`）。
+    ///
+    /// ⚠️ 这里不是"固定三张"：往 EC 写一个这台机器不存在的模式，重启后可能黑屏开机不了，
+    ///    只能刷 BIOS 才能救。所以卡片数 = 档案声明的档位数，没声明就一张都没有（整块隐藏）。
+    ///    未用到的列宽压成 0，一两张卡也会铺满这一行。
+    /// </summary>
+    private void BuildGfx(IReadOnlyList<long> codes)
     {
-        for (var i = 0; i < GfxModes.Length; i++)
+        GfxHost.Children.Clear();
+        _gfxButtons.Clear();
+
+        var n = codes.Count;
+        for (var i = 0; i < GfxHost.ColumnDefinitions.Count; i++)
+            GfxHost.ColumnDefinitions[i].Width = i < n
+                ? new GridLength(1, GridUnitType.Star)
+                : new GridLength(0);
+
+        for (var i = 0; i < n; i++)
         {
-            var (code, name, desc, icon) = GfxModes[i];
+            var (code, name, desc, icon) = Array.Find(GfxModes, g => g.Code == codes[i]);
+            // 1..3 之外的值 ApplyCaps 已经滤掉；这里只是不让它变成一张空白卡
+            if (name is null) continue;
 
             var content = new StackPanel { Orientation = Orientation.Vertical };
             content.Children.Add(UiKit.Icon(icon, 28, 1.6));
@@ -2506,7 +2528,7 @@ public partial class PerfView : UserControl
             {
                 Content = content,
                 Style = (Style)FindResource("GfxCard"),
-                Margin = new Thickness(0, 0, i == GfxModes.Length - 1 ? 0 : 8, 0),
+                Margin = new Thickness(0, 0, i == n - 1 ? 0 : 8, 0),
                 // 说明只进 tooltip（卡上不放那行小字）
                 ToolTip = _api.GfxDesc(code) ?? desc,
             };
