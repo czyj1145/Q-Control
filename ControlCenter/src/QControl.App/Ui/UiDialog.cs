@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -22,20 +23,39 @@ namespace QControl.App.Ui;
 /// </summary>
 internal static class UiDialog
 {
+    /// <summary>
+    /// 正文下面的一段醒目警告。排版见 <see cref="AppendWarning"/>：
+    /// 淡底 + 左侧 3px 竖条 + 加粗标题，跟正文的灰字明确分开 ——
+    /// 一段长警告混在正文里只会糊成一坨，谁也不会读（2026-11-07 的老排版就是这样）。
+    /// </summary>
+    /// <param name="Title">标题（一句话，别再带 ⚠ 前缀，竖条已经是信号了）。</param>
+    /// <param name="Text">正文，可以用 \n 分行；一行说一件事。</param>
+    public sealed record Warning(string Title, string Text);
+
     /// <summary>二选一确认。返回 false = 用户取消 / 没窗口可挂。</summary>
+    /// <param name="warnings">正文之后逐段渲染的警告块（null / 空 = 不画）。</param>
+    /// <param name="disclaimer">最后一段免责声明（11px 灰字，前面隔一条细线）。</param>
+    /// <param name="requireCheck">
+    /// 勾选门：给了文字就在免责声明下面摆一个勾选框，**没勾上主按钮是灰的**。
+    /// 刻意不用"再弹一次确认"那种套路 —— 这道门的用途是让用户动手承认一件事
+    /// （比如"我确认原厂控制台里有这一档"），文字警告点两下就过去了，勾选要真的读一遍。
+    /// </param>
     public static async Task<bool> ConfirmAsync(
         FrameworkElement ctx,
         string title,
         string message,
         string okText = "继续",
         string cancelText = "取消",
-        bool danger = false)
+        bool danger = false,
+        IReadOnlyList<Warning>? warnings = null,
+        string? disclaimer = null,
+        string? requireCheck = null)
     {
         var picked = await ChooseAsync(ctx, title, message,
         [
             ("ok", okText, true, danger),
             ("cancel", cancelText, false, false),
-        ]);
+        ], warnings, disclaimer, requireCheck);
         return picked == "ok";
     }
 
@@ -47,7 +67,10 @@ internal static class UiDialog
         FrameworkElement ctx,
         string title,
         string message,
-        IReadOnlyList<(string Key, string Label, bool Primary, bool Danger)> choices)
+        IReadOnlyList<(string Key, string Label, bool Primary, bool Danger)> choices,
+        IReadOnlyList<Warning>? warnings = null,
+        string? disclaimer = null,
+        string? requireCheck = null)
     {
         if (Window.GetWindow(ctx) is not MainWindow window)
         {
@@ -75,12 +98,7 @@ internal static class UiDialog
             Style = (Style)window.FindResource("DialogTitle"),
         });
 
-        var body = new TextBlock
-        {
-            Text = message,
-            Style = (Style)window.FindResource("DialogBody"),
-        };
-        stack.Children.Add(body);
+        var gate = AppendBody(window, stack, message, warnings, disclaimer, requireCheck);
 
         var buttons = new StackPanel
         {
@@ -111,8 +129,20 @@ internal static class UiDialog
             button.Click += (_, _) => Finish(choice.Key);
             buttons.Children.Add(button);
 
-            // 默认焦点给主按钮：键盘用户按回车就是"继续"
-            if (choice.Primary) card.Loaded += (_, _) => button.Focus();
+            // 勾选门：没勾上主按钮就是灰的；勾/取消勾实时跟着开合
+            if (choice.Primary && gate is not null)
+            {
+                button.IsEnabled = gate.IsChecked == true;
+                gate.Checked += (_, _) => button.IsEnabled = true;
+                gate.Unchecked += (_, _) => button.IsEnabled = false;
+            }
+
+            // 默认焦点：有勾选门就先给勾选框（要用户真的读一遍），否则给主按钮
+            if (choice.Primary)
+            {
+                var first = gate ?? (UIElement)button;
+                card.Loaded += (_, _) => first.Focus();
+            }
         }
 
         stack.Children.Add(buttons);
@@ -136,5 +166,160 @@ internal static class UiDialog
         mask.Focus();
 
         return completion.Task;
+    }
+
+    // ---------------------------------------------------------------- 正文排版
+
+    /// <summary>
+    /// 正文 = 灰字段落 → 若干警告块 → 免责声明 → 勾选门（可选）。
+    /// ⚠️ 卡片正文只有 440 − 20×2 = 400px（一行 ~30 个汉字），所以每段都得"一行说一件事"；
+    ///    这里只负责段间距与视觉层级，救不了一段糊在一起的文字。
+    /// </summary>
+    /// <returns>勾选门那颗勾选框（没有就 null），调用方用它控制主按钮开合。</returns>
+    private static CheckBox? AppendBody(
+        MainWindow window, StackPanel stack, string message,
+        IReadOnlyList<Warning>? warnings, string? disclaimer, string? requireCheck)
+    {
+        var gate = string.IsNullOrWhiteSpace(requireCheck) ? null : requireCheck;
+        var hasExtra = warnings is { Count: > 0 }
+                       || !string.IsNullOrWhiteSpace(disclaimer)
+                       || gate is not null;
+
+        var body = new TextBlock
+        {
+            Text = message,
+            Style = (Style)window.FindResource("DialogBody"),
+        };
+        // 后面还有块时收掉 DialogBody 自带的 18px 下边距：间距交给各块自己定，
+        // 否则警告块头顶会多出一段空白，看着像漏画了一段。
+        if (hasExtra) body.Margin = new Thickness(0, 10, 0, 0);
+        stack.Children.Add(body);
+
+        if (warnings is { Count: > 0 })
+        {
+            for (var i = 0; i < warnings.Count; i++)
+            {
+                // 最后一块后面还有东西（免责声明 / 勾选门）就贴 0，否则留 18 再接按钮 ——
+                // 跟 DialogBody 原本的下边距一致，别让按钮贴着警告块。
+                var last = i == warnings.Count - 1;
+                var more = !string.IsNullOrWhiteSpace(disclaimer) || gate is not null;
+                AppendWarning(window, stack, warnings[i], last && !more ? 18 : 0);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(disclaimer))
+            AppendDisclaimer(window, stack, disclaimer!, bottomMargin: gate is null ? 18 : 0);
+
+        if (gate is null) return null;
+
+        // 勾选门：字号跟正文一致、行高放宽一点（这一段是要被读的），勾选框在左边
+        var check = new CheckBox
+        {
+            Style = (Style)window.FindResource("DialogCheck"),
+            Content = new TextBlock
+            {
+                Text = gate,
+                FontSize = 12.5,
+                LineHeight = 19,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = (Brush)window.FindResource("TxtBrush"),
+            },
+            Margin = new Thickness(0, 14, 0, 18),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        stack.Children.Add(check);
+        return check;
+    }
+
+    /// <summary>
+    /// 一块警告：淡底圆角 + 左侧 3px 竖条 + 加粗标题 + 正文。
+    /// 底色用 WarnSoftBrush（8% 填充），**不**给整圈描边 —— 圆角描边在深色底上会画出
+    /// 一张"红框表格"，比警告本身还抢眼。
+    /// </summary>
+    private static void AppendWarning(MainWindow window, StackPanel stack, Warning warning, double bottomMargin = 0)
+    {
+        var content = new StackPanel();
+
+        if (!string.IsNullOrWhiteSpace(warning.Title))
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = warning.Title,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                LineHeight = 19,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = (Brush)window.FindResource("WarnBrush"),
+            });
+        }
+
+        content.Children.Add(new TextBlock
+        {
+            Text = warning.Text,
+            FontSize = 12.5,
+            FontWeight = FontWeights.Medium,
+            LineHeight = 20,
+            TextWrapping = TextWrapping.Wrap,
+            // 正文用主字色而不是警告色：整段橙字读完眼睛疼，橙只用来标记"这整块是警告"
+            Foreground = (Brush)window.FindResource("TxtBrush"),
+            Margin = string.IsNullOrWhiteSpace(warning.Title) ? new Thickness(0) : new Thickness(0, 3, 0, 0),
+        });
+
+        var bar = new Border
+        {
+            Width = 3,
+            CornerRadius = new CornerRadius(2),
+            Background = (Brush)window.FindResource("WarnBrush"),
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(bar, 0);
+        Grid.SetColumn(content, 1);
+        content.Margin = new Thickness(11, 0, 0, 0);
+        grid.Children.Add(bar);
+        grid.Children.Add(content);
+
+        stack.Children.Add(new Border
+        {
+            Background = (Brush)window.FindResource("WarnSoftBrush"),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 10, 13, 11),
+            Margin = new Thickness(0, 12, 0, bottomMargin),
+            Child = grid,
+        });
+    }
+
+    /// <summary>
+    /// 免责声明：一条细线隔开 + 11px 灰字。刻意比正文小一号、且只有"免责声明"四个字加重 ——
+    /// 它是"看过了就好"的那一段，不能跟警告抢注意力。
+    /// </summary>
+    private static void AppendDisclaimer(MainWindow window, StackPanel stack, string text,
+                                         double bottomMargin = 18)
+    {
+        stack.Children.Add(new Border
+        {
+            Height = 1,
+            Background = (Brush)window.FindResource("LineBrush"),
+            Margin = new Thickness(0, 14, 0, 0),
+        });
+
+        var block = new TextBlock
+        {
+            FontSize = 11,
+            LineHeight = 17,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Brush)window.FindResource("DimBrush"),
+            Margin = new Thickness(0, 10, 0, bottomMargin),
+        };
+        block.Inlines.Add(new Run("免责声明  ")
+        {
+            FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)window.FindResource("TxtBrush"),
+        });
+        block.Inlines.Add(new Run(text));
+        stack.Children.Add(block);
     }
 }

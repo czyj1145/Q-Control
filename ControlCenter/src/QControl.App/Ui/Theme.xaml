@@ -577,6 +577,12 @@
             <Trigger Property="IsMouseOver" Value="True">
               <Setter Property="Opacity" Value="0.88"/>
             </Trigger>
+            <!-- 勾选门没勾上时主按钮就是 disabled：模板里没有这条会照样画成亮渐变，
+                 用户根本看不出"现在点不了"（2026-12-01 踩过）。 -->
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter Property="Opacity" Value="0.38"/>
+              <Setter Property="Cursor" Value="Arrow"/>
+            </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
@@ -692,6 +698,50 @@
     <Setter Property="TextWrapping" Value="Wrap"/>
     <Setter Property="Margin" Value="0,10,0,18"/>
     <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
+  </Style>
+
+  <!-- 对话框里的「勾选门」（未适配机型切显卡模式那一屏）。
+       WPF 自带 CheckBox 在深色底下是系统画的白框，跟这套界面不是一路货，整块换掉：
+       15px 圆角方框 + 主色渐变填充 + 对勾。⚠️ 勾与框都要 IsHitTestVisible=False，
+       否则点在勾上不触发勾选（点的是 Path 不是 CheckBox）。 -->
+  <Style x:Key="DialogCheck" TargetType="CheckBox">
+    <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="CheckBox">
+          <Grid Background="Transparent">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Border x:Name="Box" Width="16" Height="16" CornerRadius="4"
+                    BorderThickness="1" VerticalAlignment="Top" Margin="0,2,0,0"
+                    Background="{DynamicResource Panel2Brush}"
+                    BorderBrush="{DynamicResource DimBrush}"
+                    IsHitTestVisible="False">
+              <Path x:Name="Tick" Width="9" Height="9" Stretch="Uniform"
+                    Data="M0,4.4 L3.2,7.8 L9,1.3"
+                    Stroke="{DynamicResource OnAccFgBrush}" StrokeThickness="1.9"
+                    StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                    Visibility="Collapsed" IsHitTestVisible="False"/>
+            </Border>
+            <ContentPresenter Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center"/>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccGradBrush}"/>
+              <Setter TargetName="Box" Property="BorderBrush" Value="Transparent"/>
+              <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+            </Trigger>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccBrush}"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
 
   <!-- ======================================================================

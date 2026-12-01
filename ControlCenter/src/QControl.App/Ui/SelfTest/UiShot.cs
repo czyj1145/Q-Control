@@ -191,16 +191,17 @@ internal static class UiShot
             "即将切换到「狂暴模式」\n\n"
             + "这会向 EC 的 APMD 寄存器下发 0x00，并同步切换 Windows 电源计划「高性能」。",
             "切换", "取消"),
-        // 显卡模式**写入前**的确认框：正文最长的一版（三段"写入/生效/当下" + 一段警告），
-        // 换行挤不挤、警告段跟正文有没有分开，只能看图判断。
-        "gfx-confirm" => UiDialog.ConfirmAsync(window, "切换显卡模式",
-            "即将把显卡模式切换到「集显输出」\n当前：独显直连\n\n"
-            + "· 写入：向 EC 的 0xFB00（GFXT）写组写入该模式\n"
-            + "· 生效：需重启电脑，由固件下次开机时应用（与原厂一致）\n"
-            + "· 当下：显示输出暂不变化，属正常现象\n\n"
-            + "⚠ 集显输出：独显不参与，游戏 / 渲染性能大幅下降，\n"
-            + "   本界面之后也读不到 NVIDIA 数据。",
-            "写入 EC", "取消"),
+        // 显卡模式**写入前**的确认框：正文 + 尾部块，换行挤不挤只能看图判断。
+        // 文案直接取 GfxPrompt 那份（同一个方法），别在这里抄第二遍。
+        "gfx-confirm" => GfxPrompt.ConfirmAsync(window, "集显输出", "独显直连",
+            verified: true, deviceName: "隐星 G16 Pro", acknowledged: false),
+        // 未适配机型、这台还没勾选承认过：警告块 + 免责声明 + 勾选门，卡片最高的一版
+        // （撑出窗口 / 勾选框把主按钮挤歪 / 免责声明挤成一行，都只能看图发现）。
+        "gfx-confirm-unverified" => GfxPrompt.ConfirmAsync(window, "独显直连", "混合输出",
+            verified: false, deviceName: "神舟S8", acknowledged: false),
+        // 同一台机器、已经勾选承认过（备忘里 ack=true）：没有勾选门
+        "gfx-confirm-unverified-proven" => GfxPrompt.ConfirmAsync(window, "独显直连", "混合输出",
+            verified: false, deviceName: "神舟S8", acknowledged: true),
         "choose" => UiDialog.ChooseAsync(window, "显卡模式已写入 EC",
             "已写入 EC：模式 2 · 独显直连\n"
             + "显示输出将在下次开机时由固件切换（与原厂一致），\n"

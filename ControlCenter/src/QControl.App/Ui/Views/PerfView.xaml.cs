@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using QControl.App.Http.Contract;
 using QControl.App.Ui.Controls;
+using QControl.Core.Devices;
 using QControl.Core.Display;
 using QControl.Core.Power;
 using QControl.Hal.Sensors;
@@ -260,7 +261,7 @@ public partial class PerfView : UserControl
 
         BuildModes();
         BuildAutoRow();
-        BuildGfx(Array.Empty<long>());   // 白名单要等第一份快照，见 ApplyCaps
+        BuildGfx(Array.Empty<long>(), verified: true, [], []);   // 档位要等第一份快照，见 ApplyCaps
         BuildOcLive();
 
         RebootCancel.Click += (_, _) => _ = OnRebootCancel();
@@ -469,18 +470,37 @@ public partial class PerfView : UserControl
         if (caps is null) return;
 
         var hasPerf = caps.PerfModes is { Count: > 0 };
-        // 显卡模式：**只画档案声明过的档位**（`caps.gfx_modes`）。空 = 这台没有可靠证据，
-        // 整块不显示 —— 多画一个不存在的模式，点下去重启就可能黑屏（要刷 BIOS 才能救）。
-        var gfxCodes = caps.GfxModes?.Where(m => m is >= 1 and <= 3).Distinct().ToList() ?? [];
+
+        // 显卡模式：摆哪几档由 `GfxModePolicy` 一处判定（2026-12-01 改）。
+        //   · 已验证机型 = 档案声明过的档位（作者在原厂控制台看过，就是证据）；
+        //   · 未适配机型 = 三档全摆（1/2/3 是广达 0x0203 的固定枚举，不会猜错），
+        //     但每档都标「未验证」，点进去要勾选确认；固件认不认只能重启后看，
+        //     不能用写后回读判（0x0203 读的是上次开机的 SAPD，见 EcHal.ReadGfxProbe）。
+        // ⚠️ 写总闸关着时仍然整块不画（`caps.writes=false`）：卡片能点、点了 403 是最差的观感，
+        //    与「写总闸关掉时档案白名单一起清空」的既有行为对齐。
+        var verified = status?.Device?.Verified == true;
+        var accepted = status?.Device?.GfxModesAccepted?.Select(m => (int)m).ToList();
+        var rejected = status?.Device?.GfxModesRejected?.Select(m => (int)m).ToList();
+        var declared = caps.GfxModes?.Select(m => (int)m).ToList() ?? [];
+
+        // ⚠️ 还要有 0x0203 这条命令（caps.gfx_switch）：没声明命令的未适配档案
+        //    不能因为"三档全摆"就画出三张点了必然失败的白卡。
+        var gfxCodes = (caps.Writes == true
+            ? GfxModePolicy.Drawable(declared, verified, rejected, hasCommand: caps.GfxSwitch == true)
+            : []).Select(m => (long)m).ToList();
+
         var hasGfx = gfxCodes.Count > 0;
-        var sig = hasPerf + "|" + string.Join(",", gfxCodes);
+        // 签名里带上"哪些档位算已验证"：备忘或档案一变，卡片角标要跟着重画
+        var sig = hasPerf + "|" + string.Join(",", gfxCodes)
+                  + "|" + (verified ? "v" : "u")
+                  + "|" + string.Join(",", verified ? declared : accepted ?? []);
         if (sig == _capsSig) return;
         _capsSig = sig;
 
         _hasPerf = hasPerf;
         ModesHost.Visibility = hasPerf ? Visibility.Visible : Visibility.Collapsed;
         GfxBlock.Visibility = hasGfx ? Visibility.Visible : Visibility.Collapsed;
-        if (hasGfx) BuildGfx(gfxCodes);
+        if (hasGfx) BuildGfx(gfxCodes, verified, declared, accepted ?? []);
         SyncAutoRow();
     }
 
@@ -560,6 +580,10 @@ public partial class PerfView : UserControl
             ["kind"] = "perf",
             ["title"] = "性能模式",
             ["subtitle"] = ModeLabel(key),
+            // 与 FN 键那条路同一个 level：没带过去时 OSD 只会画旧版蓝色闪电，
+            // 用户点档位卡看不到羽毛/手柄和办公青/游戏蓝/狂暴红。
+            ["level"] = QControl.App.HotKey.HotkeyService.PerfLevel(key),
+            ["steps"] = 3,
         }, quiet: true));
 
         // 切完**当场**把 PL 两行对一次表：固件改墙比改 APMD 慢，而按档重放（WatchCpuProfile）
@@ -620,27 +644,14 @@ public partial class PerfView : UserControl
 
     private async void OnGfxClick(long code)
     {
-        var name = _api.GfxName(code);
-        var now = _status?.GfxMode is { } cur ? "当前：" + _api.GfxName(cur) : "当前值未知";
+        var verified = _status?.Device?.Verified == true;
 
-        // 排版口径（2026-11-07）：卡片正文只有 ~400px 宽（DialogCard 440 − padding 20×2），
-        // 一行放得下 ~30 个汉字。所以**一行说一件事**：写入 / 生效 / 当下三段固定顺序，
-        // 警告单独一段，句子超长就自己折。别再把几条塞成一段 —— 会糊成一坨灰字。
-        var warn = code switch
-        {
-            2 => "⚠ 独显直连：核显会被固件隐藏，续航变短（游戏帧数最高）。",
-            3 => "⚠ 集显输出：独显不参与，游戏 / 渲染性能大幅下降，\n"
-                 + "   本界面之后也读不到 NVIDIA 数据。",
-            _ => "",
-        };
-
-        var ask = $"即将把显卡模式切换到「{name}」\n{now}\n\n"
-                  + "· 写入：向 EC 的 0xFB00（GFXT）写组写入该模式\n"
-                  + "· 生效：需重启电脑，由固件下次开机时应用（与原厂一致）\n"
-                  + "· 当下：显示输出暂不变化，属正常现象";
-        if (warn.Length > 0) ask += "\n\n" + warn;
-
-        var go = await UiDialog.ConfirmAsync(this, "切换显卡模式", ask, "写入 EC", "取消");
+        // 确认框的文案 / 警告 / 勾选门全在 GfxPrompt（`--ui-dialog gfx-*` 拍的是同一份），
+        // 这里只把"切哪一档、当前哪一档、这台验没验过 / 认没认过"递进去。
+        var go = await GfxPrompt.ConfirmAsync(this, _api.GfxName(code),
+            _status?.GfxMode is { } cur ? _api.GfxName(cur) : null,
+            verified, _status?.Device?.Name,
+            _status?.Device?.GfxModesAcknowledged == true);
         if (!go) return;
 
         var result = await Task.Run(() =>
@@ -662,6 +673,8 @@ public partial class PerfView : UserControl
             return;
         }
 
+        // ⚠️ 写成功 ≠ 固件接受：GFXT 要重启才生效，0x0203 此刻读到的还是上次开机的模式，
+        //    不能据此判"这一档不存在"并拦下重启（会把刚写进去的档永久拉黑）。
         var appliedName = _api.GfxName(result.Mode);
 
         // 写进 EC 只是"存了个值"，真正生效要靠重启 —— 所以写完直接问一句，别让人猜下一步。
@@ -2492,13 +2505,15 @@ public partial class PerfView : UserControl
     }
 
     /// <summary>
-    /// 按**白名单**造显卡模式卡（`codes` 来自机型档案 `ec.gfx_modes`）。
+    /// 造显卡模式卡。档位清单由 <see cref="GfxModePolicy.Drawable"/> 给（已验证 = 档案声明的，
+    /// 未适配 = 三档全摆但可能带「未验证」角标）。
     ///
-    /// ⚠️ 这里不是"固定三张"：往 EC 写一个这台机器不存在的模式，重启后可能黑屏开机不了，
-    ///    只能刷 BIOS 才能救。所以卡片数 = 档案声明的档位数，没声明就一张都没有（整块隐藏）。
+    /// ⚠️ 角标不是装饰：未验证的档位写进去如果固件不认，重启后可能黑屏只能刷 BIOS。
+    ///    所以验证过的档位**不标**，没证据的才标 —— 卡片数与角标都跟着证据走。
     ///    未用到的列宽压成 0，一两张卡也会铺满这一行。
     /// </summary>
-    private void BuildGfx(IReadOnlyList<long> codes)
+    private void BuildGfx(IReadOnlyList<long> codes, bool verified,
+                          IReadOnlyList<int> declared, IReadOnlyList<int> accepted)
     {
         GfxHost.Children.Clear();
         _gfxButtons.Clear();
@@ -2515,6 +2530,8 @@ public partial class PerfView : UserControl
             // 1..3 之外的值 ApplyCaps 已经滤掉；这里只是不让它变成一张空白卡
             if (name is null) continue;
 
+            var proven = GfxModePolicy.IsProven(declared, verified, (int)code, accepted);
+
             var content = new StackPanel { Orientation = Orientation.Vertical };
             content.Children.Add(UiKit.Icon(icon, 28, 1.6));
             content.Children.Add(new TextBlock
@@ -2523,6 +2540,18 @@ public partial class PerfView : UserControl
                 Style = (Style)FindResource("CardButtonName"),
                 FontSize = 12.5,
             });
+            if (!proven)
+            {
+                content.Children.Add(new TextBlock
+                {
+                    Text = "未验证",
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Margin = new Thickness(0, 3, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Foreground = (Brush)FindResource("WarnBrush"),
+                });
+            }
 
             var button = new CardButton
             {
@@ -2530,7 +2559,8 @@ public partial class PerfView : UserControl
                 Style = (Style)FindResource("GfxCard"),
                 Margin = new Thickness(0, 0, i == n - 1 ? 0 : 8, 0),
                 // 说明只进 tooltip（卡上不放那行小字）
-                ToolTip = _api.GfxDesc(code) ?? desc,
+                ToolTip = (proven ? "" : "这一档还没在本机验证过：写入前要勾选确认，固件是否接受只能重启后看。\n")
+                          + (_api.GfxDesc(code) ?? desc),
             };
             var value = code;
             button.Click += (_, _) => OnGfxClick(value);

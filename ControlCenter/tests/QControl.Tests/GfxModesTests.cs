@@ -8,7 +8,8 @@ namespace QControl.Tests;
 ///
 /// 为什么值得单独钉：往 EC 写一个这台机器不存在的模式，重启后可能黑屏开机不了、
 /// 只能刷 BIOS 才能救（同模具 open-revo 在 0.8.8「重要事项」里点名过）。
-/// 所以"界面能画几张卡"必须严格等于"档案声明了几档"，默认是**一档都不给**。
+/// 所以 `caps.gfx_modes` 严格等于"档案作者确认过几档"，默认**一档都不声明**；
+/// 未适配机型"三档都摆出来试"是界面/后端策略，见 <see cref="GfxModePolicyTests"/>。
 /// </summary>
 public class GfxModesTests
 {
@@ -34,11 +35,13 @@ public class GfxModesTests
     [Fact]
     public void 通用档案不给任何显卡模式_哪怕它确实有这条命令()
     {
-        // 通用档案的机器是谁都可能 —— 写错档位会毁机器，所以宁可不显示。
+        // 档案层面仍然是"没有证据就不声明"：`caps.gfx_modes` 是**作者确认过的档位**，
+        // 不是"能不能试"。未适配机型的"三档都摆出来试"是界面层的策略
+        // （见 GfxModePolicyTests：`Drawable(..., verified: false)` = 1/2/3）。
         var caps = new Device(DeviceResolver.AllProfiles.First(p => p.Id == "quanta-gmwmi-generic").Raw,
                               null, true).Caps();
         Assert.True(Device.Truthy(caps["gfx_switch"]));       // "有 0x0203 这条命令"
-        Assert.Empty(caps["gfx_modes"]!.AsArray());           // 但一档都不许写
+        Assert.Empty(caps["gfx_modes"]!.AsArray());           // 但档案不替它作证
     }
 
     [Fact]

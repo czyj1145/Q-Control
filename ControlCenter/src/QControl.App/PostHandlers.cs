@@ -794,24 +794,58 @@ internal static class PostHandlers
         if (gfx != Math.Round(gfx) || gfx is < 1 or > 3)
             return BadRequest("mode 只接受整数 1（混合）/ 2（独显直连）/ 3（集显）");
 
-        // ⚠️ 只认机型档案声明过的档位（`ec.gfx_modes`）。界面上按同一个白名单画卡，
-        //    这里再挡一次 —— 直接 POST 绕不过界面。写一个这台机器没有的模式，
-        //    重启后可能黑屏开机不了、只能刷 BIOS，所以**没有证据就一律拒**。
+        // ⚠️ 放行规则见 `GfxModePolicy.Writable`：已验证机型只认档案声明的档位；
+        //    未适配机型三档全放（风险门是界面上的勾选确认）。
+        //    ⚠️ 不能拿 0x0203 的写后回读当"固件认不认"的证据：那条命令读的是 SAPD
+        //    （上次开机生效的模式），GFXT 写入要重启才由固件应用 —— 写完立刻读回，
+        //    读到的必然是旧档位，会把刚写入的档误判成 rejected（见 EcHal.ReadGfxProbe）。
         var allowed = AllowedGfxModes(st);
         if (!allowed.Contains((int)gfx))
-            return BadRequest(allowed.Count == 0
-                ? "本机型档案没有声明任何显卡模式，已拒绝写入（写错档位可能导致黑屏、需刷 BIOS）"
-                : $"本机型只支持显卡模式 {string.Join("/", allowed)}，已拒绝写入 {(int)gfx}");
+            return BadRequest(!Device.Truthy(st.Current.Caps()["gfx_switch"])
+                ? "本机型档案没有声明 0x0203 显卡模式命令，已拒绝写入"
+                : allowed.Count == 0
+                    ? "本机型档案没有声明任何显卡模式，已拒绝写入（写错档位可能导致黑屏、需刷 BIOS）"
+                    : $"本机型只支持显卡模式 {string.Join("/", allowed)}，已拒绝写入 {(int)gfx}");
 
-        return Guarded(() => st.Ec.SetGfxMode((int)gfx), out _);
+        var resp = Guarded(() => st.Ec.SetGfxMode((int)gfx), out var result);
+        if (resp.Status != 200) return resp;                       // 403：闸没开 / 没授权
+        if (result is null) return resp;
+
+        // 写成功即结束：GFXT 的值要重启才生效，此刻没有任何运行时证据能证明
+        // "固件接受/不接受这一档"，所以不记账 accepted/rejected（见上方 0x0203 说明）。
+        // 未适配机型的勾选门按**机器**记：用户勾过、这次也真的写进去了 ⇒ 以后这台不再问。
+        // ⚠️ 只有写成功才记，取消 / 失败都不记 —— 勾选框是"承认风险"，不是"点过就算"。
+        if (result["ok"] is JsonValue ok && ok.TryGetValue<bool>(out var wrote) && wrote
+            && !st.Current.Verified)
+        {
+            try { st.GfxMemo?.Acknowledge(st.MachineKey); }
+            catch { /* 备忘坏了不影响本次写入结论 */ }
+        }
+
+        return resp;
     }
 
-    /// <summary>机型档案声明的可写显卡模式（`caps.gfx_modes`）；空 = 一档都不许写。</summary>
+    /// <summary>
+    /// 本机放行的显卡模式：档案声明的 ∪ （未适配机型的三档），再摘掉备忘里标成 rejected 的档。
+    /// ⚠️ 备忘里的 accepted/rejected 目前没有运行时写入方：0x0203 读的是上次开机的 SAPD，
+    ///    写完 GFXT 立刻回读只会读到旧值，不能拿来记账（见 EcHal.ReadGfxProbe）。
+    ///    判定本身见 <see cref="GfxModePolicy"/>，备忘结构见 <see cref="GfxModeMemo"/>。
+    /// </summary>
     private static List<int> AllowedGfxModes(AppState st)
-        => st.Current.Caps()["gfx_modes"] is JsonArray arr
+    {
+        var caps = st.Current.Caps();
+        var declared = caps["gfx_modes"] is JsonArray arr
             ? arr.Select(x => x is JsonValue v && v.TryGetValue<int>(out var m) ? m : 0)
                  .Where(m => m is >= 1 and <= 3).Distinct().ToList()
             : [];
+
+        return GfxModePolicy.Writable(
+            declared,
+            st.Current.Verified,
+            st.GfxMemo?.Accepted(st.MachineKey),
+            st.GfxMemo?.Rejected(st.MachineKey),
+            hasCommand: Device.Truthy(caps["gfx_switch"]));
+    }
 
     /// <summary>逆向调试：下发任意参数命令，看 EC 真实回包。</summary>
     private static ApiResponse EcRaw(ApiRequest req, AppState st)
@@ -1360,12 +1394,18 @@ internal static class PostHandlers
         if (!TryBody(req, out var body, out var bad)) return bad!;
 
         // 截断与早先实现一致：kind 16 / title 32 / subtitle 32 字符。
-        // steps / level 两个字段照收但不再绘制（2026-10-13 去掉了档位方块条）。
+        // ⚠️ tone / level / steps 必须透传：OsdSpec 靠它们选状态色与性能档位图标
+        //    （羽毛/手柄/闪电、办公青/游戏蓝/狂暴红）。以前这条 HTTP 口只收不传，
+        //    界面点档位卡弹出来的仍是旧版蓝色闪电卡，与 FN 键路径不一致。
+        //    steps 不再画方块条（2026-10-13 删过），只用来给 level 定量程。
         var kind = Cut(Str(body["kind"]), 16);
         var title = Cut(Str(body["title"]), 32);
         var subtitle = Cut(Str(body["subtitle"]), 32);
+        var tone = Str(body["tone"]) is { } t && t is "ok" or "warn" or "off" ? t : null;
+        var level = Num(body["level"]) is { } lv ? (int)Math.Round(lv) : (int?)null;
+        var steps = Num(body["steps"]) is { } st2 ? (int)Math.Round(st2) : (int?)null;
 
-        return Ok(new JsonObject { ["ok"] = st.ShowOsd(kind, title, subtitle) });
+        return Ok(new JsonObject { ["ok"] = st.ShowOsd(kind, title, subtitle, tone, level, steps) });
     }
 
     private static string Cut(string? s, int max)

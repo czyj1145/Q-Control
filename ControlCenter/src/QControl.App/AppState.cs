@@ -61,6 +61,14 @@ public sealed partial class AppState : IDisposable
     private readonly string? _fanMemoKey;
 
     /// <summary>
+    /// 「这台机器哪些显卡模式被固件接受过」的跨重启备忘（`&lt;配置目录&gt;\state\gfx-modes.json`）。
+    /// 未适配机型放开三档之后，勾选门按机器只问一次（Acknowledge）；accepted/rejected
+    /// 是兼容既有备忘的字段，没有运行时写入方（0x0203 回读是上次开机的 SAPD，不能当证据）。
+    /// null = 配置目录拿不到，不记（只影响下次要不要重新勾选）。
+    /// </summary>
+    private readonly GfxModeMemo? _gfxMemo;
+
+    /// <summary>
     /// 曲线引擎的硬件适配层（把 EcHal 的 JsonObject 快照翻成强类型读数）。
     /// 单独留一份引用，方便以后在这里挂诊断；引擎本身只认 IFanHardware。
     /// </summary>
@@ -268,6 +276,10 @@ public sealed partial class AppState : IDisposable
             Str(ident["system_vendor"]),
             Str(ident["system_product"]),
             Str(ident["board_product"]));
+        // 显卡模式的"固件接受过哪几档"：与风扇那份同一个键、同一个目录，重启不丢
+        _gfxMemo = cfgDir is { Length: > 0 }
+            ? new GfxModeMemo(Path.Combine(cfgDir, "state", "gfx-modes.json"))
+            : null;
 
         // SKU 认家族 / 升级：名字没认出来的机器按 EC 自报 SKU 认；已经被家族档案认出的机器，
         // 如果 SKU 说它是三风扇、而更专用的档案写了 `sku_claim_fans`，也在这里升级过去
@@ -339,6 +351,15 @@ public sealed partial class AppState : IDisposable
     }
 
     public EcHal Ec => _ec;
+
+    /// <summary>
+    /// 显卡模式的跨重启备忘（哪些档位被固件接受过）。null = 配置目录拿不到。
+    /// 界面用它决定「这一档还要不要勾选确认」，后端用它决定「这一档还放不放行」。
+    /// </summary>
+    public GfxModeMemo? GfxMemo => _gfxMemo;
+
+    /// <summary>备忘用的机器身份键（与风扇那份共用一个键）。</summary>
+    public string? MachineKey => _fanMemoKey;
 
     /// <summary>风扇曲线引擎（`/api/fancurve` 与 `/api/fan/mode` 的唯一入口）。</summary>
     public FanCurveEngine Fan => _fan;

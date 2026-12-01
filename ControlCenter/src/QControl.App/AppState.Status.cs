@@ -594,6 +594,16 @@ public sealed partial class AppState
             snap["vendor"] = _vendor?.DeepClone();
 
             snap["device"] = dev.Summary();
+            // 显卡模式备忘（`state\gfx-modes.json`，见 GfxModeMemo）：accepted/rejected 是兼容字段，
+            // 目前没有运行时写入方（0x0203 回读是上次开机的 SAPD，不能当证据）；
+            // acknowledged 才是未适配机型勾选门的依据。
+            // ⚠️ 三个键**恒存在**（空数组也发）：契约往返靠它们对齐，别按需省略。
+            if (snap["device"] is JsonObject devObj)
+            {
+                devObj["gfx_modes_accepted"] = Modes(GfxMemo?.Accepted(MachineKey));
+                devObj["gfx_modes_rejected"] = Modes(GfxMemo?.Rejected(MachineKey));
+                devObj["gfx_modes_acknowledged"] = GfxMemo?.IsAcknowledged(MachineKey) == true;
+            }
             snap["env"] = _ec.EnvInfo();
         }
 
@@ -618,6 +628,10 @@ public sealed partial class AppState
 
     private static long Us(long from, long to)
         => (long)((to - from) * 1_000_000.0 / Stopwatch.Frequency);
+
+    /// <summary>整数数组（显卡模式备忘这类短清单用）。null ⇒ 空数组，别让键消失。</summary>
+    private static JsonArray Modes(IReadOnlyList<int>? modes)
+        => new((modes ?? []).Select(m => (JsonNode?)JsonValue.Create(m)).ToArray());
 
     /// <summary>
     /// `hwmon` 段：电池充放电功率 / 虚拟内存 —— **两项都是原生读数**。

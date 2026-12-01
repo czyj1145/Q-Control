@@ -206,6 +206,9 @@ internal sealed class UiPalette
         res["OkBrush"] = Solid(Ok);
         res["Ok2Brush"] = Solid(Ok2);
         res["WarnBrush"] = Solid(Warn);
+        // 警告块的淡底（确认框里的「未适配机型」那一段）：1px 描边 + 8% 填充太重，
+        // 只铺底色、把描边留给左侧那根 3px 竖条。
+        res["WarnSoftBrush"] = Solid(WithAlpha(Warn, 0x1e));
         res["HotBrush"] = Solid(Hot);
         res["RailBrush"] = Solid(Rail);
         res["TopbarBrush"] = Solid(Topbar);

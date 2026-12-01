@@ -42,8 +42,8 @@ public sealed class StatusDeviceCapsDto
     [JsonPropertyName("fan_curve")] public bool? FanCurve { get; init; }
     [JsonPropertyName("fan_manual")] public bool? FanManual { get; init; }
     [JsonPropertyName("gfx_switch")] public bool? GfxSwitch { get; init; }
-    // 显卡模式白名单（档案 ec.gfx_modes）：界面只画这里面有的档位，空 = 一档都不画。
-    // gfx_switch 只说明"有 0x0203 这条命令"，不能拿来决定摆几张卡。
+    // 显卡模式白名单（档案 ec.gfx_modes）：已验证机型只画这里面有的档位；
+    // 未适配机型三档全摆（但必须先有 0x0203 这条命令，见 gfx_switch）。
     [JsonPropertyName("gfx_modes")] public List<long>? GfxModes { get; init; }
     [JsonPropertyName("kb_zones")] public long? KbZones { get; init; }
     [JsonPropertyName("keyboard_rgb")] public bool? KeyboardRgb { get; init; }
@@ -62,6 +62,12 @@ public sealed class StatusDeviceDto
     [JsonPropertyName("name")] public string? Name { get; init; }
     [JsonPropertyName("verified")] public bool? Verified { get; init; }
     [JsonPropertyName("writes_allowed")] public bool? WritesAllowed { get; init; }
+    // 显卡模式备忘（`state\gfx-modes.json`）：accepted/rejected 目前没有运行时写入方，
+    // 仅为兼容既有备忘保留；0x0203 写后回读是上次开机的 SAPD，不能拿来判固件认不认。
+    [JsonPropertyName("gfx_modes_accepted")] public List<long>? GfxModesAccepted { get; init; }
+    [JsonPropertyName("gfx_modes_rejected")] public List<long>? GfxModesRejected { get; init; }
+    // 这台机器上用户已经勾选承认过"只切原厂有的档位"（未适配机型的勾选门按机器记一次）
+    [JsonPropertyName("gfx_modes_acknowledged")] public bool? GfxModesAcknowledged { get; init; }
 }
 
 public sealed class StatusDiskInfoItemDto
