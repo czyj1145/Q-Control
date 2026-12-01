@@ -74,9 +74,10 @@ internal sealed class KeyWatch
                 // ---- 三个键灯（便宜）：一次 attach 读三个，见 ReadLocks ----
                 var (caps, num, scroll) = ReadLocks();
 
-                Emit(ref _caps, caps, "caps", "大写锁定", caps ? "已开启" : "已关闭");
-                Emit(ref _num, num, "num", "数字键盘", num ? "已开启" : "已关闭");
-                Emit(ref _scroll, scroll, "scroll", "滚动锁定", scroll ? "已开启" : "已关闭");
+                Emit(ref _caps, caps, "caps", "大写锁定", caps ? "已开启" : "已关闭", caps ? "ok" : "off");
+                Emit(ref _num, num, "num", "数字键盘", num ? "已开启" : "已关闭", num ? "ok" : "off");
+                Emit(ref _scroll, scroll, "scroll", "滚动锁定", scroll ? "已开启" : "已关闭",
+                     scroll ? "ok" : "off");
 
                 // ---- 触控板 / 麦克风（较贵，1 s 一次）----
                 if (clock.ElapsedMilliseconds - lastSlow >= SlowMs)
@@ -84,10 +85,13 @@ internal sealed class KeyWatch
                     lastSlow = clock.ElapsedMilliseconds;
 
                     if (TouchpadEnabled() is { } pad)
-                        Emit(ref _touchpad, pad, "touchpad", "触控板", pad ? "已开启" : "已关闭");
+                        Emit(ref _touchpad, pad, "touchpad", "触控板", pad ? "已开启" : "已关闭",
+                             pad ? "ok" : "off");
 
+                    // 静音是"要留神"的状态，用 warn（红）而不是灰 —— 灰读起来像"关闭了这项功能"
                     if (!_micBroken && MicMuted() is { } muted)
-                        Emit(ref _mic, muted, "mic", "麦克风", muted ? "已静音" : "已开启");
+                        Emit(ref _mic, muted, "mic", "麦克风", muted ? "已静音" : "已开启",
+                             muted ? "warn" : "ok");
                 }
             }
             catch
@@ -104,7 +108,7 @@ internal sealed class KeyWatch
     /// 直接调 <see cref="OsdWindow.Show"/>，不经过热键的 1.5 s 去重 ——
     /// 这里每次变化都是真的状态翻转，不该被吞。
     /// </summary>
-    private void Emit(ref bool? prev, bool now, string kind, string title, string subtitle)
+    private void Emit(ref bool? prev, bool now, string kind, string title, string subtitle, string tone)
     {
         var before = prev;
         prev = now;
@@ -113,7 +117,7 @@ internal sealed class KeyWatch
         // 若这里出现两行，说明状态源本身抖了；只有一行则第二次是原厂 OSD 画的。
         Console.WriteLine($"[keywatch] {kind} {before}->{now}");
         if (!_osd.Enabled) return;
-        _osd.Show(kind, title, subtitle);
+        _osd.Show(kind, title, subtitle, tone);
     }
 
     // ---------------------------------------------------------------- 状态源

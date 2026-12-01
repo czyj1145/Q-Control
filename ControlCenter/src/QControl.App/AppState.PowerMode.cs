@@ -278,7 +278,7 @@ public sealed partial class AppState
                 : $"[perf] {why}：恢复成 {label}（APMD={got}）");
 
             SyncPlanFor(target);        // 与手动切档同一条规矩：EC 写成了才跟电源计划
-            _hotkey.ShowOsd("perf", "性能模式", label);
+            _hotkey.ShowOsd("perf", "性能模式", label, null, HotKey.HotkeyService.PerfLevel(target), 3);
             return AutoWrite.Done;
         }
         catch (Exception e)

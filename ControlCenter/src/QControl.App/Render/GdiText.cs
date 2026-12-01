@@ -101,7 +101,7 @@ internal static class GdiText
     private sealed class FontPen : IDisposable
     {
         public readonly IntPtr Dc;
-        public readonly IntPtr Font;
+        public IntPtr Font;              // 非 readonly：SelectObject 失败时当场删掉并清零，避免 Dispose 再删一次
         public bool Ok;
 
         public FontPen(string family, float px)
@@ -114,13 +114,19 @@ internal static class GdiText
             // MM_TEXT = 1：逻辑单位即像素，负高度 = 字面像素高度
             SetMapMode(Dc, 1);
             var h = (int)MathF.Round(px);
-            Font = CreateFontW(-h, 0, 0, 0, FwNormal, 0, 0, 0,
-                               DefaultCharset, OutTtPrecis, ClipDefaultPrecis,
-                               AntialiasedQuality, DefaultPitch | FfDontcare, family);
-            if (Font == IntPtr.Zero) return;
+            var font = CreateFontW(-h, 0, 0, 0, FwNormal, 0, 0, 0,
+                                   DefaultCharset, OutTtPrecis, ClipDefaultPrecis,
+                                   AntialiasedQuality, DefaultPitch | FfDontcare, family);
+            if (font == IntPtr.Zero) return;
 
-            var old = SelectObject(Dc, Font);
-            if (old == IntPtr.Zero) { DeleteObject(Font); return; }
+            var old = SelectObject(Dc, font);
+            if (old == IntPtr.Zero)
+            {
+                // 句柄在这里就交回并清零；readonly 字段做不到这一点，Dispose 会二次 DeleteObject。
+                DeleteObject(font);
+                return;
+            }
+            Font = font;
             Ok = true;
         }
 

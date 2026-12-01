@@ -237,8 +237,14 @@ internal sealed class OsdWindow : IDisposable
     /// <summary>
     /// 弹一条提示。任意线程可调。
     /// 返回 false = 没弹（osd 关着 / 窗口起不来 / 内容为空）。
+    ///
+    /// <paramref name="tone"/> / <paramref name="level"/> / <paramref name="steps"/> 见
+    /// <see cref="OsdSpec"/>：色调决定副标题与徽章的颜色，level 决定性能档位图标/色相，
+    /// steps 只给 level 定量程（不画方块条，2026-10-13 已删）。
+    /// 三个都可空 —— 旧的 <c>Show(kind, title, sub)</c> 调用照旧，卡片不会变形。
     /// </summary>
-    public bool Show(string kind, string title, string subtitle)
+    public bool Show(string kind, string title, string subtitle,
+                     string? tone = null, int? level = null, int? steps = null)
     {
         if (!Enabled || !_available || _hwnd == IntPtr.Zero) return false;
         if (string.IsNullOrEmpty(title) && string.IsNullOrEmpty(subtitle)) return false;
@@ -249,7 +255,7 @@ internal sealed class OsdWindow : IDisposable
         //    「提示条归属」那四个选项就是唯一裁决，谁也不许绕。
         if (YieldToVendor(kind)) return false;
 
-        lock (_lock) _pending = new OsdSpec(kind ?? "", title ?? "", subtitle ?? "");
+        lock (_lock) _pending = new OsdSpec(kind ?? "", title ?? "", subtitle ?? "", tone, level, steps);
         PostMessage(_hwnd, WmAppShow, IntPtr.Zero, IntPtr.Zero);
         return true;
     }
@@ -425,20 +431,29 @@ internal sealed class OsdWindow : IDisposable
             ReleaseDC(IntPtr.Zero, screenDc);
             return;
         }
-        Marshal.Copy(_bitmap.PremulBgra, 0, bits, _cardW * _cardH * 4);
 
-        var old = SelectObject(memDc, hbmp);
+        // ⚠️ 从这句起所有 GDI 对象都要在 finally 里交回：以前 Marshal.Copy 在 try 之外，
+        //    位图尺寸万一对不上抛异常，hbmp / memDc / screenDc 三个句柄一起漏。
         try
         {
-            if (!UpdateLayeredWindow(_hwnd, screenDc, ref ptDst, ref size, memDc,
-                                     ref ptSrc, 0, ref blend, UlwAlpha))
+            Marshal.Copy(_bitmap.PremulBgra, 0, bits, _cardW * _cardH * 4);
+
+            var old = SelectObject(memDc, hbmp);
+            try
             {
-                _lastError = "UpdateLayeredWindow 失败：" + Marshal.GetLastWin32Error();
+                if (!UpdateLayeredWindow(_hwnd, screenDc, ref ptDst, ref size, memDc,
+                                         ref ptSrc, 0, ref blend, UlwAlpha))
+                {
+                    _lastError = "UpdateLayeredWindow 失败：" + Marshal.GetLastWin32Error();
+                }
+            }
+            finally
+            {
+                if (old != IntPtr.Zero) SelectObject(memDc, old);
             }
         }
         finally
         {
-            SelectObject(memDc, old);
             DeleteObject(hbmp);
             DeleteDC(memDc);
             ReleaseDC(IntPtr.Zero, screenDc);

@@ -193,18 +193,9 @@ internal sealed class HotkeyService : IDisposable
                 if (!string.IsNullOrEmpty(key)) _prev["perf"] = key;
             }
 
-            // 摄像头键的基线**在启动时就建好**：这样第一次按 Fn+摄像头 就能生效，
-            // 而不是"头一下只建基线、什么都不做"（那一下用户会当成没反应）。
-            try
-            {
-                var hw = _ec.ReadHardwareStatus();
-                if (hw["camera"] is JsonValue cv && cv.TryGetValue<uint>(out var cam) && cam is > 0 and <= 0xFF)
-                    _cameraLatch = (int)cam;
-            }
-            catch (Exception e)
-            {
-                Console.WriteLine("[camera] 启动建基线失败（不影响其它功能）：" + e.Message);
-            }
+            // 摄像头键的基线单独建：读不到就保持"未就绪"，事件路径会现场补一次，
+            // 绝不在基线为空时拿同族事件去动摄像头（见 TryCameraKey）。
+            InitCameraLatch(log: true);
         }
         catch (Exception e)
         {
@@ -240,8 +231,9 @@ internal sealed class HotkeyService : IDisposable
         if (detail.Length > 1 && detail[1] == DetailPerfKey) _perfPending = true;
 
         // 摄像头键：原厂逻辑在 `evid==0x06` 那一族事件里看第 7 个字节（0 基 index 6）。
-        // ⚠️ 触控板/麦克风/FnLock 抛的是同一族事件、同一个字节在 1/2 之间跳，
-        //    所以**只能靠原厂那条判据**（和 EC 0x0202 的相机位比对）来区分，见 CameraKeyCore。
+        // ⚠️ 触控板/麦克风/FnLock 抛的是同一族事件、同一个字节也在 1/2 之间跳，
+        //    事件里没有键 ID —— 唯一的判据是「EC 相机位变了」（基线建好后缓存的位），
+        //    见 TryCameraKey；基线没建好时先补读，绝不拿同族事件盲猜。
         if (detail.Length > 6 && detail[1] == CameraEvid && detail[6] is 1 or 2)
             TryCameraKey(detail[6]);
 
@@ -263,7 +255,7 @@ internal sealed class HotkeyService : IDisposable
                 if (!same)
                 {
                     var sub = BriSubtitle.TryGetValue(level, out var s) ? s : $"档位 {level}";
-                    ShowOsd("backlight", "键盘背光", sub);
+                    ShowOsd("backlight", "键盘背光", sub, level > 0 ? "ok" : "off", level, 3);
                     _prev["backlight"] = level;             // 差分别再弹一次
                     _briSuppressUntil = DateTime.UtcNow.AddSeconds(1.2);
                     found = true;
@@ -334,12 +326,12 @@ internal sealed class HotkeyService : IDisposable
 
         if (!_ec.WritesAllowed)
         {
-            ShowOsd("perf", "性能模式", "EC 写入已关闭");
+            ShowOsd("perf", "性能模式", "EC 写入已关闭", "warn");
             return;
         }
         if (!_ec.IsAdmin())
         {
-            ShowOsd("perf", "性能模式", "需要管理员权限");
+            ShowOsd("perf", "性能模式", "需要管理员权限", "warn");
             return;
         }
 
@@ -356,7 +348,7 @@ internal sealed class HotkeyService : IDisposable
             var r = _ec.SetPerfMode(index);
             if (r["ok"]?.GetValue<bool>() != true)
             {
-                ShowOsd("perf", "性能模式", "切换失败：" + (r["error"]?.GetValue<string>() ?? "未知原因"));
+                ShowOsd("perf", "性能模式", "切换失败：" + (r["error"]?.GetValue<string>() ?? "未知原因"), "warn");
                 return;
             }
 
@@ -367,11 +359,11 @@ internal sealed class HotkeyService : IDisposable
         }
         catch (WriteDeniedException e)
         {
-            ShowOsd("perf", "性能模式", "切换被拒绝：" + e.Message);
+            ShowOsd("perf", "性能模式", "切换被拒绝：" + e.Message, "warn");
         }
         catch (Exception e)
         {
-            ShowOsd("perf", "性能模式", "切换失败：" + e.Message);
+            ShowOsd("perf", "性能模式", "切换失败：" + e.Message, "warn");
         }
     }
 
@@ -473,7 +465,7 @@ internal sealed class HotkeyService : IDisposable
         {
             var lv = changed["backlight"].New is int i ? i : 0;
             var sub = BriSubtitle.TryGetValue(lv, out var s) ? s : $"档位 {lv}";
-            ShowOsd("backlight", "键盘背光", sub);
+            ShowOsd("backlight", "键盘背光", sub, lv > 0 ? "ok" : "off", lv, 3);
             return true;
         }
 
@@ -481,7 +473,7 @@ internal sealed class HotkeyService : IDisposable
         {
             var key = changed["perf"].New as string ?? "";
             var label = ModeLabel.TryGetValue(key, out var s) ? s : key;
-            ShowOsd("perf", "性能模式", label);
+            ShowOsd("perf", "性能模式", label, null, PerfLevel(key), 3);
             RememberPerfMode(key);
             return true;
         }
@@ -570,11 +562,39 @@ internal sealed class HotkeyService : IDisposable
     /// 为什么要缓存：现场读永远是"事件之后"的值（和 `[6]` 一模一样），拿它跟事件比
     /// 永远相等 ⇒ 判据永不成立（2026-11-30 真机：8 次按键一次都没触发）。
     /// 真正能用的信号是"这一位**变了**" —— 它只随摄像头键翻，触控板/麦克风/FnLock 不动它。
+    ///
+    /// ⚠️ 取值：-1 = 基线还没建（事件来了要现场补读），0 = 这台没有摄像头能力（永远放过），
+    /// 1/2 = 当前档。跨线程读写一律走 Volatile/Interlocked。
     /// </summary>
     private int _cameraLatch = -1;
 
+    /// <summary>相机位基线是否已建立（0/1）。基线没建好时绝不拿同族事件猜摄像头键。</summary>
+    private int _cameraReady;
+
     /// <summary>这次按键从"进回调"到"提示条弹出"用了多久（诊断用，见 [camera] 日志）。</summary>
     private long _cameraT0;
+
+    /// <summary>
+    /// 读一次 EC 相机位建立基线。读到 0 也算"建立完成，但没这个能力"；
+    /// 读不到（异常 / 字段缺失）就保持未就绪，让下一次事件再试。
+    /// </summary>
+    private bool InitCameraLatch(bool log)
+    {
+        try
+        {
+            var hw = _ec.ReadHardwareStatus();
+            if (hw["camera"] is not JsonValue v || !v.TryGetValue<uint>(out var c) || c > 0xFF)
+                return false;
+            Interlocked.Exchange(ref _cameraLatch, (int)c);   // 0 = 无能力，后续直接放过
+            Volatile.Write(ref _cameraReady, 1);
+            return true;
+        }
+        catch (Exception e)
+        {
+            if (log) Console.WriteLine("[camera] 建相机位基线失败（不影响其它功能）：" + e.Message);
+            return false;
+        }
+    }
 
     /// <summary>
     /// 摄像头键 → 禁用/启用摄像头设备。
@@ -594,10 +614,18 @@ internal sealed class HotkeyService : IDisposable
     /// </summary>
     private void TryCameraKey(byte b6)
     {
+        // 基线在后台建，监听器却已经开了 —— 开机头一拍可能先来事件。这时现场补读一次：
+        // 一次 EC 往返只落在这一段冷路径上，换来"绝不在没有基线时拿触控板事件动摄像头"。
+        if (Volatile.Read(ref _cameraReady) == 0) InitCameraLatch(log: false);
+        if (Volatile.Read(ref _cameraReady) == 0) return;   // 连基线都读不到，宁可不弹
+
+        var latch = Volatile.Read(ref _cameraLatch);
+        if (latch <= 0) return;                            // 0 = 这台没有摄像头能力（旧版也有这道门）
+
         // 快速否决，**不读 EC**：事件里的 `[6]` 在触发那一刻就等于 EC 的相机位，
         // 与缓存相同 ⇒ 这一位没翻过 ⇒ 不是摄像头键（触控板/麦克风/FnLock 全走这条）。
         // 为什么要省这一下：EC 通道有节流、还要排在采样后面，一次读就能把提示条拖慢 0.5~1 秒。
-        if (_cameraLatch > 0 && b6 == _cameraLatch) return;
+        if (b6 == latch) return;
 
         // 一次按键抛 3~4 个事件，只处理第一个（缓存一更新，后面的自然走上面的快速否决）
         lock (_dedupeLock)
@@ -622,7 +650,7 @@ internal sealed class HotkeyService : IDisposable
         // 拿它直接当目标状态（1=开、2=关），设备操作走完再回头核对一次。
         // 之前是先读 0x0202 → 再动设备，那一次往返就要 150~300ms（EC 有节流、还排在采样后面）。
         var target = b6 == 1;
-        _cameraLatch = b6;               // 先记下来：同一次按键的后续事件立刻走快速否决
+        Interlocked.Exchange(ref _cameraLatch, b6);   // 先记下来：同一次按键的后续事件立刻走快速否决
 
         var r = CameraSwitch.Set(target);
         var ok = r["ok"]?.GetValue<bool>() == true;
@@ -630,7 +658,8 @@ internal sealed class HotkeyService : IDisposable
                           + $"耗时={Environment.TickCount64 - _cameraT0}ms "
                           + (r["error"]?.GetValue<string>() ?? ""));
         ShowOsd("camera", "摄像头", ok ? (target ? "已开启" : "已关闭")
-                                       : "操作失败：" + (r["error"]?.GetValue<string>() ?? "未知原因"));
+                                       : "操作失败：" + (r["error"]?.GetValue<string>() ?? "未知原因"),
+                ok ? (target ? "ok" : "off") : "warn");
 
         // 后台核对：`[6]` 与 EC 位万一不一致（这版固件没见，但别的机型未可知），
         // 以 EC 为准修正缓存并留一行日志 —— 不能把错当成"判据不成立"吞掉。
@@ -639,11 +668,11 @@ internal sealed class HotkeyService : IDisposable
             try
             {
                 var hw = _ec.ReadHardwareStatus();
-                if (hw["camera"] is JsonValue v && v.TryGetValue<uint>(out var c) && c is > 0 and <= 0xFF
+                if (hw["camera"] is JsonValue v && v.TryGetValue<uint>(out var c) && c <= 0xFF
                     && (int)c != b6)
                 {
                     Console.WriteLine($"[camera] 注意：事件 [6]={b6} 与 EC 相机位={c} 不一致，以 EC 为准");
-                    _cameraLatch = (int)c;
+                    Interlocked.Exchange(ref _cameraLatch, (int)c);   // 0 = 后续一律放过
                 }
             }
             catch { /* 核对失败不影响本次操作 */ }
@@ -677,7 +706,8 @@ internal sealed class HotkeyService : IDisposable
 
             // 每次按键都带当前状态，所以不用先建基线：第一次按就能弹（重复事件由 1.5s 去重挡住）
             ShowOsd(lockedOn ? "fnlock" : "fnlock_off", "Fn 键锁",
-                    lockedOn ? "已锁定（F1~F12 优先）" : "已解锁（多媒体键优先）");
+                    lockedOn ? "已锁定（F1~F12 优先）" : "已解锁（多媒体键优先）",
+                    lockedOn ? "ok" : "off");
             return;
         }
 
@@ -700,7 +730,7 @@ internal sealed class HotkeyService : IDisposable
         }, 0, "FN+1 → " + (max ? "最大（飓风）" : "自动"));
 
         if (prev != max)
-            Osd.Show("fan", "风扇", max ? "最大（飓风）" : "自动");
+            Osd.Show("fan", "风扇", max ? "最大（飓风）" : "自动", max ? "warn" : "off");
     }
 
     // ---------------------------------------------------------------- OSD
@@ -709,7 +739,8 @@ internal sealed class HotkeyService : IDisposable
     /// 弹一条 OSD。同一内容 1.5 秒内不重复（按一次 FN 会抛好几个 GMC 事件）。
     /// 返回 false = 没弹（osd 关着 / 窗口起不来 / 被去重）。
     /// </summary>
-    public bool ShowOsd(string kind, string title, string subtitle)
+    public bool ShowOsd(string kind, string title, string subtitle,
+                        string? tone = null, int? level = null, int? steps = null)
     {
         if (!Osd.Enabled) return false;
 
@@ -721,8 +752,17 @@ internal sealed class HotkeyService : IDisposable
             _lastKey = key;
             _lastAt = now;
         }
-        return Osd.Show(kind, title, subtitle);
+        return Osd.Show(kind, title, subtitle, tone, level, steps);
     }
+
+    /// <summary>档位键 → OSD 档位号（1=办公 / 2=游戏 / 3=狂暴），决定图标与身份色。认不出返回 0（退回通用闪电）。</summary>
+    internal static int PerfLevel(string? key) => key switch
+    {
+        "office" => 1,
+        "game" => 2,
+        "beast" => 3,
+        _ => 0,
+    };
 
     // ---------------------------------------------------------------- 诊断
 

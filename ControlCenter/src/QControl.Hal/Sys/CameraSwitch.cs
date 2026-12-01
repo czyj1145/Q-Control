@@ -107,16 +107,19 @@ public static class CameraSwitch
 
         var after = State();
         var isOn = after["on"]?.GetValue<bool>() == true;
+        // 想开却一个设备都没有：这不是"幂等成功"，而是这次什么都没做到。
+        // 以前 ok 只看 failed.Count，error 里写了"没有找到摄像头设备"却仍回 ok:true，
+        // 调用方（FN 键 OSD / POST /api/camera）只判 ok ⇒ 误报"已开启"。
+        var noDevice = on && !isOn && changed == 0;
         return new JsonObject
         {
-            ["ok"] = failed.Count == 0,
+            ["ok"] = failed.Count == 0 && !noDevice,
             ["on"] = isOn,
             ["changed"] = changed,
             ["devices"] = after["devices"]?.DeepClone(),
-            // 想开却一个都没有（既没装也被删了）→ 这条要说清楚；关着是正常结果，不报错
             ["error"] = failed.Count > 0
                 ? string.Join("；", failed.Take(3))
-                : (on && !isOn && changed == 0 ? "没有找到摄像头设备" : null),
+                : (noDevice ? "没有找到摄像头设备" : null),
         };
     }
 

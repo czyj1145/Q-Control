@@ -3,8 +3,22 @@ using QControl.App.Ui;
 
 namespace QControl.App.Osd;
 
-/// <summary>OSD 显示内容。<c>Kind</c> 决定徽章里画什么图标（backlight / perf / fan / 其它→圆点）。</summary>
-internal sealed record OsdSpec(string Kind, string Title, string Subtitle);
+/// <summary>
+/// OSD 显示内容。<c>Kind</c> 决定徽章里画什么图标与身份色（backlight / perf / fan / 其它→圆点）。
+///
+/// 2026-12-01 加两个可选量，让"状态"不只靠一句中文表达：
+/// <list type="bullet">
+/// <item><c>Tone</c> —— <c>ok</c> / <c>warn</c> / <c>off</c>：副标题按状态上色（绿/红/灰），
+///       <c>off</c> 时图标与竖条也压灰、<c>warn</c> 时转暖红，一眼看出"出事了"；</item>
+/// <item><c>Level</c> —— 有档位的提示（背光三档、性能三档）用它决定**颜色深浅/色相**：
+///       性能按档换色相（蓝→青→红），背光低亮压暗一档。</item>
+/// </list>
+/// ⚠️ **档位不画方块条**：2026-10-13 用户明确要求「键盘背光下面的三个格子删除」，
+///    档位信息只由副标题文字 + 颜色表达。别再把分段条加回来。
+/// 三者都可空；缺省时卡片与旧版一致，外部 <c>/api/osd</c> 传自定义文案也不会变形。
+/// </summary>
+internal sealed record OsdSpec(string Kind, string Title, string Subtitle,
+                               string? Tone = null, int? Level = null, int? Steps = null);
 
 /// <summary>画好的一帧卡片：预乘 BGRA，调用方直接建位图贴 <c>UpdateLayeredWindow</c>。</summary>
 internal sealed record CardBitmap(int W, int H, byte[] PremulBgra);
@@ -28,15 +42,15 @@ internal static class OsdCard
 {
     // ---------------- 版面（逻辑像素）----------------
     public const int Margin = 20;
-    public const int CardH = 66;
-    private const int CardMinW = 224;
+    public const int CardH = 72;
+    private const int CardMinW = 250;
     private const int CardPadX = 18;
     private const int BarW = 4;
     private const int BarInset = 14;
     private const int Gap = 13;
-    private const int Badge = 34;
-    private const int BadgeR = 10;
-    private const int CardR = 14;
+    private const int Badge = 40;
+    private const int BadgeR = 11;
+    private const int CardR = 16;
     private const float TitleSz = 21f;
     private const float SubSz = 13.5f;
 
@@ -59,6 +73,10 @@ internal static class OsdCard
         var badgeX = stripeX + BarW * s + Gap * s;
         var textX = badgeX + badge + Gap * s;
 
+        // 档位只影响配色（见下面的 accent），**不占版面** —— 不画方块条
+        var steps = spec.Steps is > 1 and <= 6 ? spec.Steps.Value : 0;
+        var level = spec.Level is { } lv ? Math.Clamp(lv, 0, Math.Max(steps, 3)) : 0;
+
         var w = (int)MathF.Max(textX + MathF.Max(tw, sw) + px, CardMinW * s);
         var h = (int)(CardH * s);
         w = Math.Max(1, w);
@@ -66,8 +84,20 @@ internal static class OsdCard
 
         var c = new SoftCanvas(w, h);
 
-        // ---- 底板：圆角 + 竖向渐变（BgAlpha 作用于两端颜色）----
-        var bar = pal.Bar;
+        // ---- 身份色：哪一类提示；warn 状态下整个徽章转暖红（性能保持档位色，见 PerfAccent）----
+        var accent = spec.Kind == "perf" && level > 0
+            ? pal.PerfAccent(level)
+            : pal.Accent(spec.Kind);
+        // 背光低亮压暗一档：同色相不同明度，比多画一组格子干净（见 record 注释）
+        if (spec.Kind == "backlight" && level == 1) accent = Mix(accent, pal.Muted, 0.45f);
+        if (spec.Tone == "warn") accent = pal.Warn;
+        else if (spec.Tone == "off") accent = Mix(accent, pal.Muted, 0.6f);
+
+        // 徽章底是 accent 以 BadgeAlpha 叠在渐变底上；描边要"擦"回这块，得先算混合结果
+        var badgeSolid = Blend(pal.BgTop, accent, pal.BadgeAlpha);
+
+        // ⚠️ 底板**不掺类别色**（2026-12-01 试过 5~8%）：暗底上饱和色一掺，整张卡片像"警报卡"，
+        //    浅色下更脏（风扇/狂暴两张直接变粉红）。类别只由竖条 + 徽章 + 副标题色表达。
         var top = (pal.BgTop.R, pal.BgTop.G, pal.BgTop.B, BgAlpha);
         var bottom = (pal.BgBottom.R, pal.BgBottom.G, pal.BgBottom.B, BgAlpha);
         c.FillRoundedGradient(0, 0, w, h, CardR * s, top, bottom);
@@ -77,20 +107,33 @@ internal static class OsdCard
         c.FillRounded((int)MathF.Round(stripeX), (int)MathF.Round(barInset),
                       Math.Max(1, (int)MathF.Round(BarW * s)),
                       Math.Max(1, (int)MathF.Round(h - 2 * barInset)),
-                      BarW * s / 2f, bar.R, bar.G, bar.B, 255);
+                      BarW * s / 2f, accent.R, accent.G, accent.B, 255);
 
         // ---- 图标徽章 ----
         var badgeBox = new RectangleF(badgeX, (h - badge) / 2f, badge, badge);
         c.FillRounded((int)MathF.Round(badgeBox.X), (int)MathF.Round(badgeBox.Y),
                       Math.Max(1, (int)MathF.Round(badgeBox.Width)),
                       Math.Max(1, (int)MathF.Round(badgeBox.Height)),
-                      BadgeR * s, bar.R, bar.G, bar.B, pal.BadgeAlpha);
+                      BadgeR * s, accent.R, accent.G, accent.B, pal.BadgeAlpha);
+        DrawIcon(c, spec.Kind, badgeBox, s, accent, badgeSolid, level);
 
-        DrawIcon(c, spec.Kind, badgeBox, s, bar, pal.BgTop);
+        // 麦克风静音 / 摄像头关闭：压一条斜杠 —— 这两个图标的"禁用"含义在系统 UI 里是通用语言，
+        // 比只改颜色更不容易看错（颜色只说明"状态变了"，斜杠说明"它被停用了"）。
+        // ⚠️ 摄像头"操作失败"也是 warn，但设备并没有被关掉：按 kind+tone 精确匹配，
+        //    别把失败的红卡画成"已禁用"，否则用户会以为摄像头被关了。
+        if ((spec.Kind == "mic" && spec.Tone == "warn")
+            || (spec.Kind == "camera" && spec.Tone == "off"))
+        {
+            var m = badge * 0.24f;
+            c.StrokeLine(new PointF(badgeX + m, badgeBox.Y + m),
+                         new PointF(badgeX + badge - m, badgeBox.Y + badge - m),
+                         MathF.Max(1.5f, 1.9f * s), accent.R, accent.G, accent.B, 255);
+        }
 
         // ---- 文字（有副标题时整体上移一点，让两行视觉居中）----
         var fg = (pal.Fg.R, pal.Fg.G, pal.Fg.B, (byte)255);
-        var fg2 = (pal.Fg2.R, pal.Fg2.G, pal.Fg2.B, (byte)255);
+        var toneRgb = pal.ToneColor(spec.Tone) ?? pal.Fg2;
+        var fg2 = (toneRgb.R, toneRgb.G, toneRgb.B, (byte)255);
         var ty = sub.Length > 0 ? h * 0.5f - 12.5f * s : h * 0.5f;
         DrawText(c, title, TitleSz * s, textX, ty, th, fg);
         if (sub.Length > 0)
@@ -101,6 +144,18 @@ internal static class OsdCard
                         pal.Edge.R, pal.Edge.G, pal.Edge.B, pal.EdgeAlpha);
 
         return new CardBitmap(w, h, c.Buffer);
+    }
+
+    /// <summary>accent 以 alpha 叠在 bg 上的结果（徽章底那块实色，供描边"擦"回）。</summary>
+    private static Rgb Blend(Rgb bg, Rgb fg, byte alpha) => Mix(bg, fg, alpha / 255f);
+
+    /// <summary>线性混色：<paramref name="t"/> = 0 取 a、1 取 b。</summary>
+    private static Rgb Mix(Rgb a, Rgb b, float t)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        return new Rgb((byte)MathF.Round(a.R + (b.R - a.R) * t),
+                       (byte)MathF.Round(a.G + (b.G - a.G) * t),
+                       (byte)MathF.Round(a.B + (b.B - a.B) * t));
     }
 
     // ---------------------------------------------------------------- 开发用截图
@@ -114,18 +169,23 @@ internal static class OsdCard
     /// </summary>
     public static int Shot(string path)
     {
-        var samples = new (string Kind, string Title, string Sub)[]
+        var samples = new OsdSpec[]
         {
-            ("backlight", "键盘背光", "三档"),
-            ("perf", "性能模式", "平衡"),
-            ("fan", "风扇", "最大（飓风）"),
-            ("caps", "大写锁定", "已开启"),
-            ("num", "数字键盘", "已开启"),
-            ("scroll", "滚动锁定", "已关闭"),
-            ("touchpad", "触控板", "已关闭"),
-            ("mic", "麦克风", "已静音"),
-            ("media_play", "媒体播放", "播放 / 暂停"),
-            ("media_next", "媒体播放", "下一首"),
+            new("backlight", "键盘背光", "高亮", "ok", 2, 3),
+            new("backlight", "键盘背光", "关闭", "off", 0, 3),
+            new("perf", "性能模式", "狂暴模式", null, 3, 3),
+            new("perf", "性能模式", "游戏模式", null, 2, 3),
+            new("perf", "性能模式", "办公模式", null, 1, 3),
+            new("fan", "风扇", "最大（飓风）", "warn"),
+            new("caps", "大写锁定", "已开启", "ok"),
+            new("caps", "大写锁定", "已关闭", "off"),
+            new("scroll", "滚动锁定", "已关闭", "off"),
+            new("touchpad", "触控板", "已关闭", "off"),
+            new("mic", "麦克风", "已静音", "warn"),
+            new("camera", "摄像头", "已开启", "ok"),
+            new("camera", "摄像头", "已关闭", "off"),
+            new("fnlock", "Fn 键锁", "已锁定（F1~F12 优先）", "ok"),
+            new("media_play", "媒体播放", "播放 / 暂停"),
         };
         var variants = new (string Name, OsdPalette Pal, Rgb DeskTop, Rgb DeskBottom)[]
         {
@@ -146,7 +206,7 @@ internal static class OsdCard
         {
             var cards = new List<CardBitmap>(samples.Length);
             foreach (var x in samples)
-                cards.Add(Render(new OsdSpec(x.Kind, x.Title, x.Sub), s, v.Pal));
+                cards.Add(Render(x, s, v.Pal));
 
             var w = cards.Max(c => c.W) + pad * 2;
             var h = cards.Sum(c => c.H) + gapY * (cards.Count - 1) + pad * 2;
@@ -191,12 +251,16 @@ internal static class OsdCard
 
     // ---------------------------------------------------------------- 图标
 
-    /// <summary>极简图标：键盘（背光）/ 闪电（性能）/ 风车（风扇）/ 圆点（通用）。</summary>
-    private static void DrawIcon(SoftCanvas c, string kind, RectangleF box, float s, Rgb accent, Rgb badgeBg)
+    /// <summary>
+    /// 极简图标：键盘（背光）/ 性能按档（羽毛·手柄·闪电）/ 风车（风扇）/ 圆点（通用）。
+    /// <paramref name="level"/> 只对 <c>perf</c> 有意义（1 办公 / 2 游戏 / 3 狂暴）。
+    /// </summary>
+    private static void DrawIcon(SoftCanvas c, string kind, RectangleF box, float s, Rgb accent,
+                                 Rgb badgeBg, int level = 0)
     {
         var cx = box.X + box.Width / 2f;
         var cy = box.Y + box.Height / 2f;
-        var size = box.Width * 0.56f;
+        var size = box.Width * 0.60f;
         var h = size / 2f;
         var stroke = MathF.Max(1.2f, 2f * s);
         var r = accent.R;
@@ -226,17 +290,9 @@ internal static class OsdCard
             }
             case "perf":
             {
-                var pts = new[]
-                {
-                    new PointF(cx - h * 0.18f, cy - h),
-                    new PointF(cx - h * 0.72f, cy + h * 0.18f),
-                    new PointF(cx - h * 0.02f, cy + h * 0.18f),
-                    new PointF(cx - h * 0.38f, cy + h),
-                    new PointF(cx + h * 0.82f, cy - h * 0.26f),
-                    new PointF(cx + h * 0.12f, cy - h * 0.26f),
-                    new PointF(cx + h * 0.58f, cy - h),
-                };
-                c.FillPolygon(pts, r, g, b, 255);
+                // 2026-12-01：按档位画界面「性能」页那张图（办公=羽毛 / 游戏=手柄 / 狂暴=闪电），
+                // 不再三档共用一个闪电 —— 用户：「不要全都是闪电图标」。
+                DrawPerf(c, level, cx, cy, size, stroke, accent, badgeBg);
                 break;
             }
             case "fan":
@@ -430,6 +486,106 @@ internal static class OsdCard
                 c.FillEllipse(new PointF(cx, cy), h * 0.6f, r, g, b, 255);
                 break;
         }
+    }
+
+    /// <summary>
+    /// 性能模式图标 —— 与界面「性能」页三张档位卡**同一套轮廓**（<c>Ui/Icons.cs</c> 的
+    /// <c>ModeOffice</c> 羽毛 / <c>ModeGame</c> 手柄 / <c>ModeBeast</c> 闪电）。
+    ///
+    /// 坐标原样照抄那三条 SVG path（24×24 网格），按 <paramref name="size"/> 等比铺到徽章上，
+    /// 所以 OSD 和界面里的图标看起来是同一张图，只是尺寸不同。
+    /// 未识别档位（level 0）退回闪电 —— 宁可给个通用符号，也别画错成"办公"。
+    /// </summary>
+    private static void DrawPerf(SoftCanvas c, int level, float cx, float cy, float size,
+                                 float stroke, Rgb accent, Rgb badgeBg)
+    {
+        // 24 网格里各图标的实际占位不一样（羽毛几乎铺满，手柄只有中间 10 格高），
+        // 放大一点点让它们在同一个徽章里"看起来一样大"；缩放绕中心，不破坏形状。
+        var zoom = level == 2 ? 1.45f : 1f;
+        float X(float v) => cx + (v - 12f) / 24f * size * zoom;      // 24 网格 → 屏幕
+        float Y(float v) => cy + (v - 12f) / 24f * size * zoom;
+        float L(float v) => v / 24f * size * zoom;                   // 长度换算
+
+        switch (level)
+        {
+            case 1:     // 办公：羽毛（外轮廓闭合 + 一片羽轴）
+            {
+                var outline = new List<PointF>(48);
+                Cubic(outline, 4, 20, 4, 20, 6.5f, 10.5f, 20, 4);
+                Cubic(outline, 20, 4, 20, 4, 21, 16.5f, 12.5f, 19.5f);
+                Cubic(outline, 12.5f, 19.5f, 8.4f, 20.8f, 4, 20, 4, 20);
+                Polyline(c, outline, stroke, accent, X, Y, closed: true);
+
+                var vein = new List<PointF>(16);
+                Cubic(vein, 5.5f, 18.5f, 7, 13, 10.5f, 9.5f, 15, 7.5f);
+                Polyline(c, vein, stroke, accent, X, Y, closed: false);
+                break;
+            }
+            case 2:     // 游戏：手柄（圆角机身 + 十字键 + 两颗按钮）
+            {
+                var body = new RectangleF(X(2), Y(7.5f), L(20), L(10));
+                StrokeRounded(c, body, L(5), stroke, accent, badgeBg);
+
+                // ⚠️ 交叉键按界面原图是 3/24 网格，落到 40px 徽章上只有 4px、糊成一块；
+                //    这里放大到 4.4/24（形状不变），这是"1.4 秒扫一眼"能认出来的下限。
+                var arm = MathF.Max(2f, stroke * 1.15f);
+                c.FillRounded((int)MathF.Round(X(6.6f)), (int)MathF.Round(Y(12.5f) - arm / 2f),
+                              Math.Max(3, (int)MathF.Round(L(4.4f))), Math.Max(1, (int)MathF.Round(arm)),
+                              arm / 2f, accent.R, accent.G, accent.B, 255);
+                c.FillRounded((int)MathF.Round(X(8.8f) - arm / 2f), (int)MathF.Round(Y(10.3f)),
+                              Math.Max(1, (int)MathF.Round(arm)), Math.Max(3, (int)MathF.Round(L(4.4f))),
+                              arm / 2f, accent.R, accent.G, accent.B, 255);
+                var dot = MathF.Max(1.2f, arm * 0.62f);
+                c.FillEllipse(new PointF(X(16.2f), Y(11.2f)), dot, accent.R, accent.G, accent.B, 255);
+                c.FillEllipse(new PointF(X(18.2f), Y(13.8f)), dot, accent.R, accent.G, accent.B, 255);
+                break;
+            }
+            default:    // 狂暴 / 未知：闪电
+            {
+                var h = size / 2f;
+                var pts = new[]
+                {
+                    new PointF(cx - h * 0.18f, cy - h),
+                    new PointF(cx - h * 0.72f, cy + h * 0.18f),
+                    new PointF(cx - h * 0.02f, cy + h * 0.18f),
+                    new PointF(cx - h * 0.38f, cy + h),
+                    new PointF(cx + h * 0.82f, cy - h * 0.26f),
+                    new PointF(cx + h * 0.12f, cy - h * 0.26f),
+                    new PointF(cx + h * 0.58f, cy - h),
+                };
+                c.FillPolygon(pts, accent.R, accent.G, accent.B, 255);
+                break;
+            }
+        }
+    }
+
+    /// <summary>三次贝塞尔采样成折线（<paramref name="into"/> 存 24 网格坐标，首点不重复）。</summary>
+    private static void Cubic(List<PointF> into,
+                              float x0, float y0, float x1, float y1,
+                              float x2, float y2, float x3, float y3, int steps = 12)
+    {
+        for (var i = 1; i <= steps; i++)
+        {
+            var t = i / (float)steps;
+            var u = 1f - t;
+            into.Add(new PointF(
+                u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3,
+                u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3));
+        }
+    }
+
+    /// <summary>把 24 网格的折线逐段描边（<paramref name="closed"/> 时补最后一条回到起点）。</summary>
+    private static void Polyline(SoftCanvas c, List<PointF> pts, float width, Rgb color,
+                                 Func<float, float> X, Func<float, float> Y, bool closed)
+    {
+        for (var i = 0; i + 1 < pts.Count; i++)
+            c.StrokeLine(new PointF(X(pts[i].X), Y(pts[i].Y)),
+                         new PointF(X(pts[i + 1].X), Y(pts[i + 1].Y)),
+                         width, color.R, color.G, color.B, 255);
+        if (closed && pts.Count > 1)
+            c.StrokeLine(new PointF(X(pts[^1].X), Y(pts[^1].Y)),
+                         new PointF(X(pts[0].X), Y(pts[0].Y)),
+                         width, color.R, color.G, color.B, 255);
     }
 
     /// <summary>圆角矩形描边：外框实心 + 内框用徽章底"擦"回，得到 stroke 效果。</summary>

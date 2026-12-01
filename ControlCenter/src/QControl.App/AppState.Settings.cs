@@ -141,7 +141,7 @@ public sealed partial class AppState
         if (!ecOk && !hookOk)
         {
             Console.WriteLine($"[winkey] 锁定 Win 键失败：EC 与钩子都没成功（{_winLock.Error}）");
-            try { _hotkey.ShowOsd("win", "Win 键", "锁定失败"); } catch { }
+            try { _hotkey.ShowOsd("win", "Win 键", "锁定失败", "warn"); } catch { }
             return new JsonObject
             {
                 ["ok"] = false,
@@ -158,7 +158,7 @@ public sealed partial class AppState
             var sub = on
                 ? (hookOk ? "已锁定（含外接键盘）" : "已锁定（仅内建键盘）")
                 : "已解锁";
-            _hotkey.ShowOsd("win", "Win 键", sub);
+            _hotkey.ShowOsd("win", "Win 键", sub, on ? "ok" : "off");
         }
         catch (Exception e)
         {
@@ -767,8 +767,9 @@ public sealed partial class AppState
     }
 
     /// <summary>`POST /api/osd`：界面上操作背光/性能时也弹同一条提示（与 FN 路径一致）。</summary>
-    public bool ShowOsd(string kind, string title, string subtitle)
-        => _hotkey.ShowOsd(kind, title, subtitle);
+    public bool ShowOsd(string kind, string title, string subtitle,
+                        string? tone = null, int? level = null, int? steps = null)
+        => _hotkey.ShowOsd(kind, title, subtitle, tone, level, steps);
 
     /// <summary>
     /// 恢复出厂之后，把**进程里缓存着的开关**按新配置重新应用一遍（2026-11-26 审查）。

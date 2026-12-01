@@ -279,7 +279,8 @@ public sealed partial class AppState
             // "还档"本身不该再记一笔（记了会留下一条 reason=restore 的残账，开机时白清一次）
             if (reason != "restore") SaveAutoState(reason, target, prev);
             SyncPlanFor(target);
-            _hotkey.ShowOsd("perf", "性能模式", ModeLabelOf(target));
+            _hotkey.ShowOsd("perf", "性能模式", ModeLabelOf(target), null,
+                            HotKey.HotkeyService.PerfLevel(target), 3);
             Console.WriteLine($"[auto] {why}：已切到 {ModeLabelOf(target)}（APMD={got}）");
             return AutoWrite.Done;
         }
