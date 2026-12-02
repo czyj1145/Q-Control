@@ -9,7 +9,8 @@
     关于页 —— 三张卡：
       ① 关于作者（半幅）：应用标志 + 身份说明 + 三颗主页按钮 + 一句说明（不再署名）
       ② 应用信息（半幅）：版本 / 机型 / 监听端口 / 启动时间 / 已运行
-      ③ 日志（整行）：当前文件 + 区间记录 / 自动记录（并排）+ 占用空间 + 最近日志尾巴
+      ③ 硬件防护（整行）：能力检测 + 活动告警 + 策略摘要 + 总开关（只读判定，不写硬件）
+      ④ 日志（整行）：当前文件 + 区间记录 / 自动记录（并排）+ 占用空间 + 最近日志尾巴
 
     ⚠️ 全页只有这几类按钮会发 POST：检查更新 / 下载更新 / 安装（都不碰 EC，安装会提权起安装器）、
        开始-结束记录、打开目录、清理（先确认）。
@@ -37,6 +38,7 @@
           VerticalAlignment="Stretch">
       <Grid x:Name="CardGrid" Margin="19,15,19,15" VerticalAlignment="Stretch">
         <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="*"/>
@@ -282,8 +284,61 @@
           </DockPanel>
         </Border>
 
-        <!-- ==================== ④ 日志（整行） ==================== -->
+        <!-- ==================== ③ 硬件防护（整行） ==================== -->
+        <!--
+          只读判定 + 一条总开关。
+          ⚠️ 这一卡**不写硬件**：温度/链路/写入速率都是读出来的；唯一的"动作"是改
+             presets.guard（阈值与开关）和标已读。真正拦写的地方在 EC 写入口（EcHal 守卫链）。
+          ⚠️ 关掉总开关会连写入护栏一起停，所以需要管理员 —— 非管理员点这颗开关会收到 403，
+             界面把它原样说出来（不假装关掉了）。
+        -->
         <Border Grid.Row="2" Grid.ColumnSpan="2" Style="{StaticResource CardBox}">
+          <DockPanel>
+            <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
+              <StackPanel Orientation="Horizontal">
+                <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Shield}"/>
+                <TextBlock Text="硬件防护" Style="{StaticResource CardTitle}"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Border x:Name="GuardTagBox" Style="{StaticResource CardTag}" Margin="0,0,8,0">
+                  <TextBlock x:Name="GuardTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
+                </Border>
+                <Button x:Name="GuardAckButton" Content="标为已读" Style="{StaticResource MiniButton}"
+                        Click="GuardAck_Click"
+                        ToolTip="清掉告警记录的未读标记（不删记录、不影响正在生效的防护）"/>
+              </StackPanel>
+            </Grid>
+
+            <Grid Margin="0,2,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+
+              <!-- 三行：能力检测 / 活动告警 / 最近一条告警。行由 code-behind 造 -->
+              <StackPanel x:Name="GuardKv" Grid.Column="0" Margin="0,0,18,0"
+                          VerticalAlignment="Center"/>
+
+              <Border Grid.Column="1" Style="{StaticResource SetRow}" VerticalAlignment="Center"
+                      MinWidth="212">
+                <DockPanel>
+                  <ctrl:SwitchButton x:Name="GuardSwitch" DockPanel.Dock="Right"
+                                     Style="{StaticResource SwitchButton}"
+                                     VerticalAlignment="Center" Margin="10,0,0,0"
+                                     Click="GuardSwitch_Click"/>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="防护总开关" Style="{StaticResource SetTitle}"/>
+                    <TextBlock x:Name="GuardSwitchHint" Text="读取中…" Style="{StaticResource SetDesc}"
+                               TextWrapping="Wrap"/>
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+            </Grid>
+          </DockPanel>
+        </Border>
+
+        <!-- ==================== ④ 日志（整行） ==================== -->
+        <Border Grid.Row="3" Grid.ColumnSpan="2" Style="{StaticResource CardBox}">
           <DockPanel>
             <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
               <StackPanel Orientation="Horizontal">

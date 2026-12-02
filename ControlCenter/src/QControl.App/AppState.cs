@@ -325,6 +325,10 @@ public sealed partial class AppState : IDisposable
         Logging.LogCapture.SetAuto(
             Truthy(_model.Get(JsonValue.Create(false), "log", "auto")),
             (int)(Num(_model.Get(JsonValue.Create(90), "log", "auto_temp")) ?? 90));
+
+        // 硬件防护策略（presets.guard：阈值 / 开关 / 禁写名单追加项 / 写入护栏参数）。
+        // 只读配置、不碰硬件；判定要到采样循环第一拍才开始（见 TickGuard）。
+        ApplyGuardPolicy(verbose: true);
     }
 
     public ModelStore Model => _model;
@@ -711,6 +715,10 @@ public sealed partial class AppState : IDisposable
             // 风扇卡死自救（未开手动转速时）：判据见 Core/FanCurve/FanStuckGuard。
             // 排在自愈之后 —— 自救自己会 Stop/Start，先把"曲线根本没跑"那种交给自愈。
             try { TryFanStuckRescue(_cache); } catch { /* 自救不许影响采样 */ }
+
+            // 硬件防护：温度/链路/写入被拒/写入速率的判定与告警（只读，不写硬件）。
+            // 排在上一条之后 —— 它把"风扇卡死"的判定结果当输入抬成一条告警。
+            try { TickGuard(_cache); } catch { /* 防护不许影响采样 */ }
 
             // 区间记录心跳：**只在"正在记录"的那几分钟里**每 2 拍写一行紧凑状态。
             // 为什么需要：平时后端只记"事件"，一段没问题的时间窗口里日志是一片空白，

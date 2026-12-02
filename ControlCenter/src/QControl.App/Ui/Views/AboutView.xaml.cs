@@ -66,6 +66,11 @@ public partial class AboutView : UserControl
     private readonly TextBlock _startedValue;
     private readonly TextBlock _uptimeValue;
 
+    // 硬件防护三行（能力 / 活动告警 / 最近一条）
+    private readonly TextBlock _guardCapValue;
+    private readonly TextBlock _guardActiveValue;
+    private readonly TextBlock _guardLastValue;
+
     private AboutDto? _about;
     private bool _capActive;
     private bool _capAuto;
@@ -98,6 +103,12 @@ public partial class AboutView : UserControl
         // 不加就是"五行挤在上半截、下面空一大块"，留白节奏不统一。
         UiKit.EnableSpaceEvenly(InfoKv, minGap: 8, maxGap: 26);
 
+        // 硬件防护三行：能力检测 / 活动告警 / 最近一条（数据来自 GET /api/guard）
+        _guardCapValue = MakeInfoRow("防护能力", GuardKv);
+        _guardActiveValue = MakeInfoRow("活动告警", GuardKv);
+        _guardLastValue = MakeInfoRow("最近告警", GuardKv);
+        UiKit.EnableSpaceEvenly(GuardKv, minGap: 8, maxGap: 26);
+
         // 区间计时：记录中每秒刷一次「正在记录 mm:ss」
         _capTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _capTimer.Tick += (_, _) => RenderCapStateText();
@@ -123,6 +134,7 @@ public partial class AboutView : UserControl
         {
             LoadAbout();                 // 记录中时会把 _capTimer 接回来
             LoadUsage();
+            LoadGuard();
             // 更新状态是纯内存快照（不发请求），直接读；正在查就把轮询接上
             RenderUpdate(_api.Update());
             _uptimeTimer.Start();
@@ -158,7 +170,7 @@ public partial class AboutView : UserControl
     ///    跟系统页、总览页的 12.5/14 摆在一起就是"这张卡小一号"。
     ///    这里不用 MakeKv 只因为机型名会很长，要 Auto + * 两列把值右对齐并允许截断。
     /// </summary>
-    private TextBlock MakeInfoRow(string label)
+    private TextBlock MakeInfoRow(string label, Panel? host = null)
     {
         var line = new Border { Style = (Style)FindResource("KvRow") };
         var grid = new Grid();
@@ -175,7 +187,7 @@ public partial class AboutView : UserControl
         Grid.SetColumn(value, 1);
         grid.Children.Add(value);
         line.Child = grid;
-        InfoKv.Children.Add(line);
+        (host ?? InfoKv).Children.Add(line);
         return value;
     }
 
@@ -1372,12 +1384,187 @@ public partial class AboutView : UserControl
     {
         LoadAbout();
         LoadUsage();
+        LoadGuard();
         RenderUpdate(_api.Update());
     }
 
     private void LoadAbout() => Offload(() => _api.About(), RenderAbout);
 
     private void LoadUsage() => Offload(() => _api.LogUsage(), RenderUsage);
+
+    private void LoadGuard() => Offload(() => _api.Guard(), RenderGuard);
+
+    /// <summary>
+    /// 硬件防护卡。数据来自 `GET /api/guard`（后端每拍判定，这里只画快照）。
+    ///
+    /// <para>
+    /// 三条信息按"现在要不要紧"排：**能力**（防护到底有没有在起作用）→ **活动告警**
+    /// （此刻正在发生什么）→ **最近一条**（刚刚发生过什么）。能力不可用时必须**点名**
+    /// 是哪一项（没标定温度偏移 / 非管理员 / 没转速传感器）—— 画一个假绿点比不画更坏。
+    /// </para>
+    /// </summary>
+    private void RenderGuard(JsonObject? g)
+    {
+        if (g is null)
+        {
+            GuardTagBox.Style = (Style)FindResource("CardTagWarn");
+            GuardTag.Style = (Style)FindResource("CardTagTextWarn");
+            GuardTag.Text = "读不到";
+            _guardCapValue.Text = "后端未就绪";
+            _guardActiveValue.Text = "--";
+            _guardLastValue.Text = "--";
+            GuardSwitch.IsOn = false;
+            GuardSwitch.IsEnabled = false;
+            GuardSwitchHint.Text = "读不到防护状态（后端可能还没就绪，重启控制中心后再看）";
+            return;
+        }
+
+        var enabled = g["enabled"]?.GetValue<bool>() == true;
+        var level = g["level"]?.GetValue<string>() ?? "ok";
+        var unacked = IntOf(g["alerts"]?["unacked"]);
+
+        GuardTagBox.Style = (Style)FindResource(!enabled ? "CardTag"
+            : level == "critical" ? "CardTagHot"
+            : level == "warn" ? "CardTagWarn" : "CardTagOk");
+        GuardTag.Style = (Style)FindResource(!enabled ? "CardTagText"
+            : level == "critical" ? "CardTagTextHot"
+            : level == "warn" ? "CardTagTextWarn" : "CardTagTextOk");
+        GuardTag.Text = !enabled ? "已关闭"
+            : level == "critical" ? "危险"
+            : level == "warn" ? (unacked > 0 ? $"告警 · {unacked}" : "告警")
+            : "正常";
+
+        // ---- 能力检测：几项可用 + 不可用的点名 ----
+        var caps = g["capabilities"] as JsonObject;
+        var total = 0;
+        var off = new List<string>();
+        var details = new List<string>();
+        if (caps is not null)
+        {
+            foreach (var (key, node) in caps)
+            {
+                total++;
+                var available = node?["available"]?.GetValue<bool>() == true;
+                var detail = node?["detail"]?.GetValue<string>() ?? "";
+                var name = CapName(key);
+                if (!available) off.Add(name);
+                details.Add($"{(available ? "✓" : "✗")} {name}：{detail}");
+            }
+        }
+        _guardCapValue.Text = total == 0 ? "--"
+            : off.Count == 0 ? $"{total}/{total} 项可用"
+            : $"{total - off.Count}/{total} 项可用（{string.Join("、", off)} 不可用）";
+        _guardCapValue.ToolTip = details.Count == 0 ? null : string.Join("\n", details);
+
+        // ---- 活动告警 ----
+        var active = g["active"] as JsonArray;
+        if (active is null || active.Count == 0)
+        {
+            _guardActiveValue.Text = enabled ? "无" : "未判定（总开关关着）";
+            _guardActiveValue.ToolTip = null;
+        }
+        else
+        {
+            var titles = new List<string>();
+            var tips = new List<string>();
+            foreach (var n in active)
+            {
+                titles.Add(n?["title"]?.GetValue<string>() ?? "告警");
+                tips.Add($"{n?["title"]?.GetValue<string>()}：{n?["detail"]?.GetValue<string>()}");
+            }
+            _guardActiveValue.Text = $"{active.Count} 条（{string.Join("、", titles)}）";
+            _guardActiveValue.ToolTip = string.Join("\n", tips);
+        }
+
+        // ---- 最近一条（新的在前） ----
+        var first = (g["alerts"]?["items"] as JsonArray)?.FirstOrDefault() as JsonObject;
+        if (first is null)
+        {
+            _guardLastValue.Text = "没有记录";
+            _guardLastValue.ToolTip = null;
+        }
+        else
+        {
+            var at = first["at"]?.GetValue<string>() ?? "";
+            var title = first["title"]?.GetValue<string>() ?? "";
+            _guardLastValue.Text = $"{at}  {title}{(first["acked"]?.GetValue<bool>() == true ? "（已读）" : "")}";
+            _guardLastValue.ToolTip = $"{first["detail"]?.GetValue<string>()}";
+        }
+
+        // ---- 总开关 ----
+        var pol = g["policy"] as JsonObject;
+        GuardSwitch.IsOn = enabled;
+        GuardSwitch.IsEnabled = true;
+        GuardSwitchHint.Text = enabled
+            ? $"CPU ≥ {NumText(pol?["cpu_warn_c"])} ℃ 持续 {NumText(pol?["warn_s"])} 秒起报；"
+              + $"写命令 {NumText(pol?["write_max"])} 次 / {NumText(pol?["write_window_s"])} 秒超限即拦"
+            : "已关闭：不判定、不告警，写入护栏也一起停";
+    }
+
+    private static string CapName(string key) => key switch
+    {
+        "thermal" => "温度",
+        "tacho" => "风扇转速",
+        "ec_link" => "EC 链路",
+        "write_guard" => "写入权限",
+        "write_shield" => "禁写名单",
+        "write_rate" => "写入速率",
+        _ => key,
+    };
+
+    private static string NumText(JsonNode? n)
+    {
+        if (n is JsonValue v)
+        {
+            if (v.TryGetValue<double>(out var d)) return d.ToString("0.#", CultureInfo.InvariantCulture);
+            if (v.TryGetValue<int>(out var i)) return i.ToString(CultureInfo.InvariantCulture);
+        }
+        return "--";
+    }
+
+    /// <summary>
+    /// 防护总开关。关掉 = 连写入护栏一起停，所以后端要求管理员；
+    /// 非管理员会被 403 挡住 —— 这里如实报出来，并把开关拨回真值（不假装关掉了）。
+    /// </summary>
+    private async void GuardSwitch_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        var want = !GuardSwitch.IsOn;
+        _busy = true;
+        try
+        {
+            var r = await Task.Run(() => _api.Post("/api/guard/config",
+                new JsonObject { ["enabled"] = want }));
+            Toast(r.Ok
+                ? (want ? "硬件防护已开启" : "硬件防护已关闭（写入护栏一起停）")
+                : r.Why("切换防护开关失败"), r.Ok);
+        }
+        finally
+        {
+            _busy = false;
+            LoadGuard();      // 无论成败都回到真值
+        }
+    }
+
+    /// <summary>把告警标为已读。只改未读标记，不删记录、不影响正在生效的判定。</summary>
+    private async void GuardAck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            var r = await Task.Run(() => _api.Post("/api/guard/ack", new JsonObject()));
+            var n = IntOf(r.Raw?["acked"]);
+            Toast(r.Ok
+                ? (n > 0 ? $"已标记 {n} 条告警为已读" : "没有未读告警")
+                : r.Why("标记已读失败"), r.Ok);
+        }
+        finally
+        {
+            _busy = false;
+            LoadGuard();
+        }
+    }
 
     /// <summary>
     /// 记录状态对时（每 2 秒一次，见 <see cref="_pollTimer"/>）：自动档会**自己**开一段、

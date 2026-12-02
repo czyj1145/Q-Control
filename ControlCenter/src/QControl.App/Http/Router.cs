@@ -44,6 +44,9 @@ internal static class Router
         ["/api/debug/acpi"] = "debug_acpi",
         // 诊断口：EC 的 256 字节 RAM 原样读回（只读，走 PawnIO 的 LpcACPIEC 端口通道）。
         ["/api/debug/ecram"] = "debug_ecram",
+        // 硬件防护（2026-12-02）：防护能力检测 + 当前告警 + 策略 + 统计（只读）。
+        // 桩只服务于纯桩模式；真机走 AppState.GuardState()。
+        ["/api/guard"] = "guard",
     };
 
     /// <summary>POST 端点全集。**路径必须存在**，否则界面会当 404 处理。</summary>
@@ -102,6 +105,12 @@ internal static class Router
         ["/api/vendor/stop"] = "退出原厂控制中心进程",
         // 诊断：当场 GC + 归还工作集，回前后数字（平时由关窗 / 空闲自动触发）
         ["/api/debug/mem/trim"] = "诊断：当场回收并归还工作集（回前后 MB）",
+        // ---- 硬件防护 ----
+        // 策略：只写 presets.guard（阈值/开关/禁写名单追加项/写入护栏），不碰硬件。
+        // 关掉总开关或放开写入拦截需要管理员（防护默认开启，不该由一个普通调用者拆掉）。
+        ["/api/guard/config"] = "改防护策略（阈值/开关/写入护栏参数；只写配置）",
+        // 告警已读：只改内存里的未读标记，不删记录
+        ["/api/guard/ack"] = "把告警标为已读（code 可选，缺省=全部）",
         // ---- 风扇曲线 ----
         ["/api/fancurve/start"] = "启动曲线接管（自定义风扇未开启时拒绝）",
         // 软件曲线总开关：false = 交回 EC 固件（出厂默认），true = 软件曲线接管

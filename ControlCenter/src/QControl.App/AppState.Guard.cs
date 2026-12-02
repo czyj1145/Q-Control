@@ -1,0 +1,338 @@
+using System.Text.Json.Nodes;
+using QControl.Core.Model;
+using QControl.Core.Safety;
+using QControl.Hal.Ec;
+
+namespace QControl.App;
+
+/// <summary>
+/// AppState 分片：**硬件防护**（策略 → 判定 → 告警 → 日志，以及写入侧的两道护栏）。
+///
+/// <para>
+/// 这一层只做"接线"：判定逻辑在 <see cref="GuardWatch"/>（纯逻辑、可单测），
+/// 写入侧的禁写名单与速率熔断在 `EcWriteShield` / `WriteStormGuard`（挂在 `EcHal` 的守卫链上）。
+/// 本文件负责：把每拍快照喂进去、把新告警落进 <see cref="GuardLog"/> 与主日志、
+/// 把状态给 `/api/guard`、把配置改动写回 `presets.guard`。
+/// </para>
+///
+/// <para>
+/// ⚠️ 防护**只读、不写硬件**：它不会自己去调风扇、改功耗墙、切显卡模式。
+/// 唯一的"拦截"发生在 EC 写入口（不该写的命令、写得太快）—— 而且拦下来会**如实报错**，
+/// 绝不静默吞掉（那正是本项目最忌讳的"假成功"）。
+/// </para>
+/// <para>
+/// ⚠️ 采集（观察原厂 / 一键采集）期间**不判定**：那段时间的温度与转速是被我们故意
+/// 造出来的（满载采样、钉住转速），判出来全是噪声，和 `FanGuard` 同一条闸门。
+/// </para>
+/// </summary>
+public sealed partial class AppState
+{
+    private readonly GuardWatch _guardWatch = new();
+    private readonly GuardLog _guardLog = new();
+    private GuardPolicy _guardPolicy = GuardPolicy.CreateDefault();
+    private GuardSnapshot _guardSnap = GuardSnapshot.Empty;
+
+    /// <summary>配置热加载的节拍（每 20 拍重新读一次 `presets.guard` ≈ 10 秒）。</summary>
+    private int _guardCfgTick;
+
+    /// <summary>当前生效的策略（界面上显示的阈值就是它）。</summary>
+    public GuardPolicy GuardPolicy => _guardPolicy;
+
+    /// <summary>最近一拍判定结果（`/api/guard` 与界面读它）。</summary>
+    public GuardSnapshot GuardSnapshot => _guardSnap;
+
+    /// <summary>告警记录（内存环形，最近 64 条）。</summary>
+    public GuardLog GuardAlerts => _guardLog;
+
+    /// <summary>
+    /// 重新读一遍 `presets.guard` 并套到判定器 / 写入护栏上。**只动内存与配置，不碰 EC**。
+    /// </summary>
+    /// <param name="verbose">true = 把"配置有问题、已按 X 处理"写进日志（启动与用户改配置时用）。</param>
+    public IReadOnlyList<string> ApplyGuardPolicy(bool verbose = false)
+    {
+        JsonObject? cfg = null;
+        lock (_model.SyncRoot)
+        {
+            // 深拷贝：JsonObject 不是线程安全的，而配置随时可能被界面/HTTP 改
+            if (_model.Presets["guard"] is JsonObject g) cfg = (JsonObject)g.DeepClone();
+        }
+
+        var p = GuardPolicy.FromJson(cfg, out var notes);
+        _guardPolicy = p;
+        _guardWatch.Policy = p;
+        EcHal.ApplyStormPolicy(_ec.Storm, p);
+
+        // 禁写名单的"追加项"（内置的 0x0400 / 0x0204 永远在，配置删不掉）
+        var extra = new List<string>();
+        if (cfg?["ec_deny"] is JsonArray arr)
+            foreach (var n in arr)
+                if (n?.ToString() is { Length: > 0 } s) extra.Add(s);
+        foreach (var note in _ec.Shield.Reload(extra)) notes.Add(note);
+
+        if (verbose)
+        {
+            foreach (var n in notes) Console.WriteLine("[guard] 配置：" + n);
+            Console.WriteLine($"[guard] 策略已套用：{(p.Enabled ? "开启" : "**关闭**")}"
+                              + $"，高温 {p.CpuWarnC:0.#}/{p.CpuCritC:0.#} ℃（CPU）"
+                              + $"、{p.GpuWarnC:0.#}/{p.GpuCritC:0.#} ℃（GPU）"
+                              + $"，写入护栏 {(p.StormEnforce ? "拦截" : "只告警")}"
+                              + $" {p.StormMaxWrites} 次 / {p.StormWindowSeconds:0} 秒");
+        }
+        return notes;
+    }
+
+    /// <summary>
+    /// 采样线程每拍调一次（排在 `TryFanStuckRescue` 之后 —— 那条会更新卡死判定，
+    /// 这里要拿它的结论当输入）。
+    /// </summary>
+    private void TickGuard(JsonObject? snap)
+    {
+        // 配置热加载：记事本改完 ~10 秒内生效，不必重启（与风扇曲线的口径一致）
+        if (++_guardCfgTick % 20 == 0)
+        {
+            try { ApplyGuardPolicy(); } catch { /* 配置读不出来就继续用上一份 */ }
+        }
+
+        if (!_guardPolicy.Enabled)
+        {
+            if (_guardSnap.Active.Count > 0)
+            {
+                _guardWatch.Reset();
+                _guardSnap = GuardSnapshot.Empty;
+            }
+            return;
+        }
+
+        // 采集期间不判定：那段时间的温度/转速是我们故意造出来的
+        if (Observing || Adopting)
+        {
+            _guardWatch.Reset();
+            _guardSnap = GuardSnapshot.Empty;
+            return;
+        }
+
+        var ec = snap?["ec"] as JsonObject;
+        var breaker = _ec.Transport.Breaker;
+        var swNow = SwSec;          // 断路器用单调钟（与 GmWmi 同源）
+        var clockNow = NowSec;      // 写入护栏用墙钟（与 EcHal.RequireWrite 的 Now() 同源）
+
+        var sample = new GuardSample(
+            CpuTempC: ValidTemp(I0(ec?["cpu_temp"])),
+            GpuTempC: ValidTemp(I0(ec?["gpu_temp"])) ?? ValidTemp(Num(snap?["gpu"]?["temp"])),
+            CpuRpm: I0(ec?["fan1_rpm"]),
+            GpuRpm: I0(ec?["fan2_rpm"]),
+            EcLinkOpen: breaker.IsOpen,
+            EcLinkError: breaker.State(swNow).LastError,
+            FanStuck: _fanGuardVerdict.Stuck,
+            FanStuckReason: _fanGuardVerdict.Reason,
+            FanStuckFan: _fanGuardVerdict.Fan,
+            WritesAllowed: Current.WritesAllowed,
+            Admin: _ec.IsAdmin(),
+            DeniedWritesTotal: (int)Math.Min(int.MaxValue, _ec.WriteLog.Denied),
+            StormTripped: _ec.Storm.Tripped(clockNow),
+            StormBlocks: _ec.Storm.Blocks);
+
+        var res = _guardWatch.Update(NowSec, sample);
+        _guardSnap = res;
+
+        // 只把**这一拍新产生/升级**的告警落库与打日志 —— 每拍一条会把日志刷成一片。
+        foreach (var a in res.Raised)
+        {
+            _guardLog.Add(a, DateTimeOffset.Now);
+            // 布尔类判据（风扇卡死 / 链路断 / 写入被拒）是"看到就算"，持续 0 秒没有信息量
+            var held = a.HeldSeconds >= 1 ? $"（已持续 {a.HeldSeconds:0} 秒）" : "";
+            Console.WriteLine($"[guard] {GuardSeverityText.Chinese(a.Severity)}：{a.Title} —— {a.Detail}{held}");
+        }
+
+        foreach (var code in res.Cleared)
+            Console.WriteLine($"[guard] 恢复：{GuardCodes.Title(code)}");
+    }
+
+    /// <summary>断路器/熔断器用的单调时钟（秒）。</summary>
+    private static double SwSec => System.Diagnostics.Stopwatch.GetTimestamp()
+                                   / (double)System.Diagnostics.Stopwatch.Frequency;
+
+    // ================================================================ 接口
+
+    /// <summary>
+    /// `GET /api/guard` —— **防护能力检测 + 当前状态 + 策略 + 告警 + 统计**。
+    ///
+    /// <para>
+    /// `capabilities` 里的每一项都说清楚"这台机器上它能不能用、为什么"：
+    /// 机型没标定 / 非管理员 / 没有转速传感器时，界面据此整块说明而不是画一个假绿点。
+    /// </para>
+    /// </summary>
+    public JsonObject GuardState()
+    {
+        var snap = _cache;                          // 采样线程刷出来的那一帧（只读）
+        var ec = snap?["ec"] as JsonObject;
+        var breaker = _ec.Transport.Breaker;
+        var swNow = SwSec;          // 断路器用单调钟（与 GmWmi 同源）
+        var clockNow = NowSec;      // 写入护栏用墙钟（与 EcHal.RequireWrite 的 Now() 同源）
+
+        var cpuTemp = ValidTemp(I0(ec?["cpu_temp"]));
+        var gpuTemp = ValidTemp(I0(ec?["gpu_temp"])) ?? ValidTemp(Num(snap?["gpu"]?["temp"]));
+        var hasTacho = I0(ec?["fan1_rpm"]) is not null || I0(ec?["fan2_rpm"]) is not null;
+
+        var capabilities = new JsonObject
+        {
+            ["thermal"] = Capability(cpuTemp is not null || gpuTemp is not null,
+                cpuTemp is not null || gpuTemp is not null
+                    ? $"可读温度（CPU {Fmt(cpuTemp)} / GPU {Fmt(gpuTemp)}）"
+                    : "这台机型没有标定温度偏移，温度判据不生效"),
+
+            ["tacho"] = Capability(hasTacho,
+                hasTacho ? "可读风扇转速" : "EC 读不到转速（风扇卡死判据不生效）"),
+
+            ["ec_link"] = Capability(_ecAvailable != false,
+                breaker.IsOpen
+                    ? breaker.BlockMessage(swNow)
+                    : "EC 链路正常"),
+
+            ["write_guard"] = Capability(Current.WritesAllowed && _ec.IsAdmin(),
+                !_ec.IsAdmin() ? "非管理员：写命令会被拒（属预期行为，不计入告警）"
+                : !Current.WritesAllowed ? $"机型不允许写：{Current.DenyHint()}"
+                : "可写（守卫链：名单 → 开关 → 权限 → arm → 速率）"),
+
+            // 这两项是纯软件护栏，任何机型都有
+            ["write_shield"] = Capability(true,
+                "禁写名单：" + string.Join(" / ", _ec.Shield.All.Select(CmdTable.Hex))),
+
+            ["write_rate"] = Capability(true,
+                $"{_guardPolicy.StormMaxWrites} 次 / {_guardPolicy.StormWindowSeconds:0} 秒"
+                + (_guardPolicy.StormEnforce ? "，超限拦截" : "，超限只告警")),
+        };
+
+        var active = new JsonArray();
+        foreach (var a in _guardSnap.Active)
+            active.Add(new JsonObject
+            {
+                ["code"] = a.Code,
+                ["severity"] = GuardSeverityText.Key(a.Severity),
+                ["title"] = a.Title,
+                ["detail"] = a.Detail,
+                ["held_s"] = Math.Round(a.HeldSeconds, 1),
+            });
+
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["enabled"] = _guardPolicy.Enabled,
+            // ok / warn / critical —— 界面右上角那颗点用它
+            ["level"] = _guardSnap.Highest is { } h ? GuardSeverityText.Key(h) : "ok",
+            ["capabilities"] = capabilities,
+            ["policy"] = _guardPolicy.ToJson(),
+            ["active"] = active,
+            ["alerts"] = _guardLog.ToJson(),
+            ["ec"] = new JsonObject
+            {
+                ["link_open"] = breaker.IsOpen,
+                ["fails"] = breaker.Fails,
+                ["opens"] = breaker.Opens,
+                ["retry_in_s"] = breaker.RetryIn(swNow),
+                ["last_error"] = breaker.State(swNow).LastError,
+            },
+            ["write"] = new JsonObject
+            {
+                ["allowed"] = Current.WritesAllowed,
+                ["admin"] = _ec.IsAdmin(),
+                ["duty_taken"] = _ec.DutyApplied is not null,
+                ["storm_tripped"] = _ec.Storm.Tripped(clockNow),
+                ["storm_blocks"] = _ec.Storm.Blocks,
+                ["storm_retry_in_s"] = _ec.Storm.RetryIn(clockNow),
+                ["in_window"] = _ec.Storm.CountInWindow(clockNow),
+                ["denied_total"] = _ec.WriteLog.Denied,
+                ["denied_subs"] = new JsonArray(_ec.Shield.All.Select(s => (JsonNode?)CmdTable.Hex(s)).ToArray()),
+            },
+            ["stats"] = new JsonObject
+            {
+                ["alerts_total"] = _guardLog.Total,
+                ["active"] = _guardSnap.Active.Count,
+                ["unacked"] = _guardLog.Unacked,
+            },
+        };
+    }
+
+    /// <summary>
+    /// 改防护策略（`POST /api/guard/config`）。**只写配置，不碰硬件**。
+    ///
+    /// <para>
+    /// 权限：关掉总开关 / 放开写入拦截（`write_enforce=false`）**需要管理员** ——
+    /// 防护是"默认就该在"的那一层，把它拆掉不该由一个普通调用者决定。
+    /// 收紧（调低阈值、开拦截）不需要权限。
+    /// </para>
+    /// </summary>
+    public JsonObject SetGuardConfig(JsonObject body)
+    {
+        var relax = (body["enabled"] is { } en && !Truthy(en))
+                    || (body["write_enforce"] is { } we && !Truthy(we));
+
+        if (relax && !_ec.IsAdmin())
+        {
+            return new JsonObject
+            {
+                ["ok"] = false,
+                ["error"] = "关闭硬件防护需要管理员权限（防护默认开启，不能由一个普通调用者拆掉）",
+            };
+        }
+
+        // 只认白名单里的键：别的键一律不写进配置（避免把 typo 变成"看起来配了、其实没生效"）
+        var allowed = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "enabled", "cpu_warn_c", "cpu_crit_c", "gpu_warn_c", "gpu_crit_c",
+            "warn_s", "crit_s", "clear_s", "hysteresis_c", "reraise_s",
+            "denied_count", "denied_window_s",
+            "write_max", "write_window_s", "write_cooldown_s", "write_enforce",
+            "ec_deny",
+        };
+
+        var patch = new JsonObject();
+        var ignored = new JsonArray();
+        foreach (var (k, v) in body)
+        {
+            if (!allowed.Contains(k)) { ignored.Add(k); continue; }
+            patch[k] = v?.DeepClone();
+        }
+        if (patch.Count == 0)
+            return new JsonObject { ["ok"] = false, ["error"] = "没有可写的键（见 GET /api/guard 的 policy 段）" };
+
+        var set = _model.Set(["guard"], patch);
+        if (!set.Ok)
+            return new JsonObject { ["ok"] = false, ["error"] = set.Error };
+
+        var notes = ApplyGuardPolicy(verbose: true);
+
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["policy"] = _guardPolicy.ToJson(),
+            ["notes"] = new JsonArray(notes.Select(n => (JsonNode?)n).ToArray()),
+            ["ignored"] = ignored,
+            ["denied_subs"] = new JsonArray(_ec.Shield.All.Select(s => (JsonNode?)CmdTable.Hex(s)).ToArray()),
+        };
+    }
+
+    /// <summary>
+    /// 标记告警已读（`POST /api/guard/ack`）。<c>code</c> 缺省 = 全部。
+    /// 只改内存里的已读位，不删记录、不碰配置。
+    /// </summary>
+    public JsonObject AckGuardAlerts(string? code)
+    {
+        var n = _guardLog.Acknowledge(code);
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["acked"] = n,
+            ["unacked"] = _guardLog.Unacked,
+            ["code"] = string.IsNullOrWhiteSpace(code) ? null : code,
+        };
+    }
+
+    private static JsonObject Capability(bool available, string detail) => new()
+    {
+        ["available"] = available,
+        ["detail"] = detail,
+    };
+
+    private static string Fmt(double? v) => v is { } x ? $"{x:0.#} ℃" : "--";
+}

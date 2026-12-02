@@ -73,6 +73,13 @@ internal static class PostHandlers
             "/api/app/update/cancel" => Ok(st.CancelUpdateDownload()),
             "/api/app/update/install" => Ok(st.InstallUpdate()),
 
+            // ---- 硬件防护（2026-12-02）----
+            // 只写 presets.guard：阈值 / 开关 / 禁写名单追加项 / 写入护栏参数。
+            // 不写 EC、不写 MSR；关总开关与放开写入拦截要管理员（见 AppState.SetGuardConfig）。
+            "/api/guard/config" => GuardConfig(req, st),
+            // 告警已读（只改内存标记，不删记录）
+            "/api/guard/ack" => GuardAck(req, st),
+
             // ---- 配置读写 ----
             "/api/model/preset" => ModelPreset(req, st),
             "/api/model/reset" => ModelReset(req, st),
@@ -1459,6 +1466,42 @@ internal static class PostHandlers
             ["released"] = released["released"]?.DeepClone(),
             ["stuck"] = released["stuck"]?.DeepClone(),
         });
+    }
+
+    // ================================================================ 硬件防护
+
+    /// <summary>
+    /// 改防护策略。**只写配置**（`presets.guard`），一个字节都不发给 EC。
+    ///
+    /// <para>
+    /// 两类请求分开处理：
+    /// <list type="bullet">
+    /// <item><b>收紧</b>（调低阈值、开拦截、追加禁写项）—— 谁都允许，那是加保险；</item>
+    /// <item><b>放开</b>（关总开关、`write_enforce:false`）—— 需要管理员，返回 403。
+    ///   理由见 `AppState.SetGuardConfig`：防护默认就该在，拆掉它不该由普通调用者决定。</item>
+    /// </list>
+    /// </para>
+    /// <para>
+    /// ⚠️ `ec_deny` 只能**追加**：内置的 0x0400 / 0x0204 删不掉（传空数组也不会放开它们）。
+    /// </para>
+    /// </summary>
+    private static ApiResponse GuardConfig(ApiRequest req, AppState st)
+    {
+        if (!TryBody(req, out var body, out var bad)) return bad!;
+
+        var r = st.SetGuardConfig(body);
+        if (r["ok"]?.GetValue<bool>() == true) return Ok(r);
+
+        var error = r["error"]?.GetValue<string>() ?? "策略没有生效";
+        // 权限类失败必须是 403：界面/脚本据此区分"参数错"与"你没被允许"
+        return error.Contains("管理员", StringComparison.Ordinal) ? Forbidden(error) : BadRequest(error);
+    }
+
+    /// <summary>把告警标为已读。`body: {"code": "thermal_high"}`，缺省 = 全部。</summary>
+    private static ApiResponse GuardAck(ApiRequest req, AppState st)
+    {
+        if (!TryBody(req, out var body, out var bad)) return bad!;
+        return Ok(st.AckGuardAlerts(Str(body["code"])));
     }
 
     // ================================================================ 工具

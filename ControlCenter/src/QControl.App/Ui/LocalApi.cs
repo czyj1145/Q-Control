@@ -330,6 +330,12 @@ internal sealed class LocalApi
     public LogUsageDto? LogUsage() => Read<LogUsageDto>(() => _state!.LogUsage());
 
     /// <summary>
+    /// `GET /api/guard`：硬件防护的能力检测 / 活动告警 / 策略 / 统计。
+    /// 每次调用都是新造的一份 JsonObject（后端只读快照），直接给界面画。
+    /// </summary>
+    public JsonObject? Guard() => _state?.GuardState();
+
+    /// <summary>
     /// 区间记录的现状（手动 / 自动那两格）—— 关于页在**可见时每 2 秒**对齐一次。
     ///
     /// 为什么需要：自动档什么时候开一段、什么时候收，都不是用户点的；页面只在切进来时

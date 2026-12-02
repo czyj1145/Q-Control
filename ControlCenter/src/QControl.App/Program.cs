@@ -497,6 +497,9 @@ internal static class Program
                     // 诊断口：EC 的 256 字节 RAM 原样读回（只读，PawnIO LpcACPIEC）
                     "/api/debug/ecram" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.DebugEcRam(), ApiResponse.JsonOptions),
+                    // 硬件防护：能力检测 + 活动告警 + 策略 + 统计（只读，不写硬件）
+                    "/api/guard" => System.Text.Json.JsonSerializer
+                        .SerializeToUtf8Bytes(s.GuardState(), ApiResponse.JsonOptions),
                     "/api/hardware" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.HardwareInfo(), ApiResponse.JsonOptions),
                     _ => null,
