@@ -75,6 +75,12 @@ public sealed class EcHal : IDisposable
     private readonly object _skuLock = new();
     private bool _skuProbed;
     private uint? _sku;
+
+    /// <summary>
+    /// `0x0201` 回包的 `a0` —— 固件自报的**能力等级**（与 SKU 同一次读拿到，不额外发命令）。
+    /// null = 还没探到。见 <see cref="FwIface"/>。
+    /// </summary>
+    private uint? _fwIface;
     /// <summary>SKU 探测失败后的退避：下次允许重试的时刻（秒，见 `ProbeSkuOnce`）。</summary>
     private double _skuNextTry;
     /// <summary>SKU 探测已经失败过几次（只影响退避间隔）。</summary>
@@ -546,6 +552,26 @@ public sealed class EcHal : IDisposable
     public uint? Sku => _sku;
 
     /// <summary>
+    /// 固件能力等级（`0x0201` 回包的 `a0`，与 SKU 同一次读拿到）。null = 还没探到。
+    ///
+    /// <para>
+    /// **这是个被固件改写过的字段**，不是命令回显：真机读回来是 <c>0x0200</c>（512），
+    /// 而如果它是回显，就该是 `0xFA00`（64000）—— 原厂 `ControlCenter` 也正是把它当版本用。
+    /// </para>
+    /// <para>
+    /// 原厂的三段门控（反编译 3.0.0.12 的 <c>CheckBIOSVersion</c> / <c>GetSupportStatus</c>）：
+    /// <c>&gt;= 260</c> 给"显示 / 高刷"页、<c>&gt;= 262</c> 才写新性能模式、<c>&gt;= 512</c> 才给
+    /// "用户自定义风扇"。判据本身见 <see cref="QControl.Core.Devices.FwIfaceCaps"/>。
+    /// </para>
+    /// <para>
+    /// ⚠️ 我们只用它当**证据**（采集包 + `/api/device`），**不拿它开/关界面**：
+    /// 阈值语义只在本机验过（本机 512，三项全真，与"这台确实支持自定义风扇"一致），
+    /// 别的固件把 a0 用作什么含义没人保证。
+    /// </para>
+    /// </summary>
+    public uint? FwIface => _fwIface;
+
+    /// <summary>
     /// 探一次型号 SKU，并据此定风扇路数（档案 `ec.fans_by_sku`）。进程内只探一次。
     ///
     /// <para>
@@ -588,6 +614,9 @@ public sealed class EcHal : IDisposable
                 if (sku == 0) throw new EcTransportException("SKU 读回 0（EC 未就绪）");
 
                 _sku = sku;
+                // 同一条回包的 a0 = 固件能力等级（不是回显，见 FwIface 的说明）。
+                // 跟 SKU 一起记下来：这条只读一次，不该为它多发一条命令。
+                _fwIface = frame.U16(0);
                 _skuProbed = true;
                 _skuFailures = 0;
                 _ec.ApplySku(sku);
@@ -1023,6 +1052,40 @@ public sealed class EcHal : IDisposable
         return new JsonObject
         {
             ["flag"] = ValueOf(f, (EcFrame.Dat2, 1)),   // 低 1 字节；高位是固件留的脏数据
+            ["raw"] = f.Hex,
+        };
+    }
+
+    /// <summary>
+    /// 读固件**自己那套默认曲线的编号**（`0x0205` 的 a2）。纯读，只用于采集与旁证。
+    ///
+    /// <para>
+    /// 语义来自反编译原厂 ControlCenter 3.0.0.12 的 <c>GetDefaultFanData()</c>：
+    /// 它读这条，`0` 用 NLXB 那套默认曲线、`1` 用 NLZD 的（两套硬编码在它代码里），
+    /// **其它值没有分支**。所以这个数字是"固件默认曲线表编号"，不是型号、也不是档位。
+    /// </para>
+    /// <para>
+    /// ⚠️ 本机实测（2026-12-03，隐星 G16 Pro / DP241 BIOS）读回 <b>5</b> —— 原厂那个
+    /// `switch (0 / 1)` 落到它的默认分支，说明**别按 0/1 给人家安型号**：
+    /// 这只说明"这台用的是第 5 张表"，表里是什么原厂没写、我们也不猜。
+    /// 之所以值得记：它和 SKU、风扇路数是互证的第三票，采到别的机型时能一眼看出
+    /// "同一块板换了固件表"还是"换了板"。
+    /// </para>
+    /// <para>
+    /// ⚠️ 只写不读的另一半：`0x0205` 的**写**侧是三路 UFA（见 <see cref="SetFans"/>），
+    /// 读回来的 a2 与 UFA 无关 —— 别拿它当"当前转速是多少"。
+    /// ⚠️ 档案没声明 `ec.cmd.fan` 时不探（别的模具连这条命令都不一定有）。
+    /// </para>
+    /// </summary>
+    public JsonObject ReadFanDefaultCurve()
+    {
+        if (_ec.Sub("fan") < 0)
+            throw new InvalidOperationException("机型档案没有声明 ec.cmd.fan，无法读默认曲线编号");
+
+        var f = Exchange(EcCommand.Read(Sub("fan")));
+        return new JsonObject
+        {
+            ["id"] = ValueOf(f, (EcFrame.Dat2, 1)),
             ["raw"] = f.Hex,
         };
     }

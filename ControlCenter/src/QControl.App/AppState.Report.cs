@@ -163,6 +163,9 @@ public sealed partial class AppState
             ["identity"] = identity,
             ["device"] = dev.View(),
             ["profiles"] = profiles,
+            // EC 自己报的几件事（只读）：型号 SKU、固件能力等级、固件默认曲线编号。
+            // 适配别的机型时这三条最省事 —— 不用等谁来猜"这台固件认不认自定义风扇"。
+            ["ec"] = EcSelfReport(),
             ["ts"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0,
         };
 
@@ -178,6 +181,44 @@ public sealed partial class AppState
         }
 
         return outObj;
+    }
+
+    /// <summary>
+    /// EC 自报的三项（全只读）：`sku` / `fw_iface` + `fw_caps` / `fan_default`。
+    ///
+    /// 为什么单独成段而不并进 <c>device</c>：`device` 是**档案说的**（这台该是什么样），
+    /// 这一段是**固件自己说的**（这台实际报什么）。两者打架时（SKU 与档案的
+    /// `fans_by_sku` 不符、固件说不支持自定义风扇而档案说支持）就是一个明确的适配线索。
+    ///
+    /// ⚠️ 读不到就**不写该键**，绝不填 0 或 false —— 0 也是合法 SKU / 等级，
+    /// 界面拿它当"固件说不支持"就会得出反向结论。
+    /// </summary>
+    private JsonObject EcSelfReport()
+    {
+        var ec = new JsonObject();
+        if (!Current.EcCapable) return ec;
+
+        try
+        {
+            if (_ec.ProbeSkuOnce() is { } sku) ec["sku"] = sku;
+            if (_ec.FwIface is { } fw)
+            {
+                ec["fw_iface"] = fw;
+                // 三项能力的判据照抄原厂（见 FwIfaceCaps 的注释），只当证据，不用来开关界面。
+                ec["fw_caps"] = FwIfaceCaps.From(fw).ToJson();
+            }
+        }
+        catch { /* 探测本身失败：留空，让界面按"读不到"处理 */ }
+
+        // 固件默认曲线编号：与 SKU / 风扇路数互相印证的一票，读不到就不写
+        try
+        {
+            var fd = _ec.ReadFanDefaultCurve();
+            ec["fan_default"] = new JsonObject { ["id"] = fd["id"]?.DeepClone() };
+        }
+        catch { /* 没声明这条命令 / EC 忙：缺这一项 */ }
+
+        return ec;
     }
 
     // ================================================================ 机型适配报告

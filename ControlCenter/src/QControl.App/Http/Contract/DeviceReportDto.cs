@@ -72,9 +72,36 @@ public sealed class DeviceReportDeviceEcDto
 public sealed class DeviceReportDto
 {
     [JsonPropertyName("device")] public DeviceReportDeviceDto? Device { get; init; }
+    // 固件自报的几项（只读，2026-12-03 加）：sku / fw_iface + fw_caps / fan_default。
+    // 手写在生成器产物里是刻意的：重跑 _gen_dtos.py 会顺手把别的 DTO 重新排序，
+    // 这里只需要多这一个类，不要把无关的 diff 带进来。
+    [JsonPropertyName("ec")] public DeviceReportEcDto? Ec { get; init; }
     [JsonPropertyName("identity")] public DeviceReportIdentityDto? Identity { get; init; }
     [JsonPropertyName("profiles")] public List<DeviceReportProfilesItemDto>? Profiles { get; init; }
     [JsonPropertyName("ts")] public double? Ts { get; init; }
+}
+
+/// <summary>固件自己说的三件事（读不到就不出现对应的键）。</summary>
+public sealed class DeviceReportEcDto
+{
+    [JsonPropertyName("fan_default")] public DeviceReportEcFanDefaultDto? FanDefault { get; init; }
+    [JsonPropertyName("fw_caps")] public DeviceReportEcFwCapsDto? FwCaps { get; init; }
+    [JsonPropertyName("fw_iface")] public long? FwIface { get; init; }
+    [JsonPropertyName("sku")] public long? Sku { get; init; }
+}
+
+/// <summary>`0x0205` 读回：固件默认曲线表编号（本机 = 5，与原厂的 0/1 分支不同）。</summary>
+public sealed class DeviceReportEcFanDefaultDto
+{
+    [JsonPropertyName("id")] public long? Id { get; init; }
+}
+
+/// <summary>按 `0x0201` 的 a0 算的三项能力，判据照抄原厂（只当证据）。</summary>
+public sealed class DeviceReportEcFwCapsDto
+{
+    [JsonPropertyName("display_page")] public bool? DisplayPage { get; init; }
+    [JsonPropertyName("new_power_mode")] public bool? NewPowerMode { get; init; }
+    [JsonPropertyName("user_fan")] public bool? UserFan { get; init; }
 }
 
 public sealed class DeviceReportIdentityDto

@@ -77,6 +77,19 @@ public readonly struct EcFrame
             ? BinaryPrimitives.ReadUInt32LittleEndian(Span.Slice(offset, 4))
             : 0;
 
+    /// <summary>
+    /// 小端 16 位；越界返回 0。**命令头专用**（offset 0 = `a0`，2 = `a1`）。
+    ///
+    /// 为什么需要它（2026-12-03）：`0x0201` 的回包里 `a0` 不是命令回显 —— 固件把它改写成
+    /// 一个**能力等级**（本机读 512，原厂据此判断要不要给"自定义风扇"页，见
+    /// <c>EcHal.FwIface</c>）。用 <see cref="U32"/>(0) 取会把 a0 与 a1 拼在一起，
+    /// 看着"也是个数"，很容易当成 SKU 那一类值用错。
+    /// </summary>
+    public ushort U16(int offset)
+        => offset >= 0 && offset + 2 <= Size
+            ? BinaryPrimitives.ReadUInt16LittleEndian(Span.Slice(offset, 2))
+            : (ushort)0;
+
     /// <summary>交给传输层的字节数组（不复制）。</summary>
     public byte[] ToArray() => Bytes;
 

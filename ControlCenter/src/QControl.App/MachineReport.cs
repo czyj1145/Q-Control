@@ -214,6 +214,21 @@ internal static partial class MachineReport
             // SKU：三风扇判定（0x33/0x34）的唯一依据，采集包里带上，
             // 事后再问用户"你这台是不是三风扇"就没意义了。读不到就不写这个键。
             if (st.Ec.ProbeSkuOnce() is { } sku) ec["sku"] = sku;
+            // 固件能力等级（0x0201 的 a0，与 SKU 同一次读）：原厂拿它三段门控
+            // （>=260 显示页 / >=262 新模式 / >=512 自定义风扇）。我们只记录，不当判据用 ——
+            // 别的机型把 a0 当什么含义没人保证，但"这台自己说支持什么"比档案猜的可靠。
+            if (st.Ec.FwIface is { } fw)
+            {
+                ec["fw_iface"] = fw;
+                ec["fw_caps"] = FwIfaceCaps.From(fw).ToJson();
+            }
+            // 固件默认曲线编号（0x0205 的 a2：0=NLXB / 1=NLZD）：与 SKU、风扇路数互证的第三票。
+            try
+            {
+                var fd = st.Ec.ReadFanDefaultCurve();
+                ec["fan_default"] = new JsonObject { ["id"] = fd["id"]?.DeepClone() };
+            }
+            catch { /* 没声明这条命令 / EC 忙：缺这一项，别让整份报告失败 */ }
             ec["cmd"] = spec.View()["cmd"]?.DeepClone() ?? new JsonObject();
 
             var (ok, detail) = st.Ec.Transport.Available();
