@@ -117,7 +117,7 @@ internal sealed class LightPreview : Grid
             _rearBlock.Visibility = logo ? Visibility.Collapsed : Visibility.Visible;
             _ports.Visibility = logo ? Visibility.Collapsed : Visibility.Visible;
 
-            var geometry = logo ? Emblem() : TailStrips();
+            var geometry = logo ? QMark() : TailStrips();
             _glow.Data = geometry;
             _core.Data = geometry;
         }
@@ -127,25 +127,31 @@ internal sealed class LightPreview : Grid
         _brush.Color = color;
     }
 
-    /// <summary>徽标：一圈发光椭圆环 + 中间那个 T 形刻痕（原厂 A 面那枚就是这样的椭圆标）。</summary>
-    private static Geometry Emblem()
+    /// <summary>
+    /// 徽标：直接用我们自己的标志（那个 Q），按当前颜色发光。
+    ///
+    /// 用户 2026-12-03 定的：不用去仿雷神那枚椭圆形标，用控制中心自己的 logo 就行 ——
+    /// 这块图的作用是"告诉你现在在调哪盏灯"，不是产品实拍。
+    /// 形状取自 Assets/qcontrol-mark.png（圆环 + 右下那道斜尾），用几何画是为了能染色：
+    /// 位图只能整块贴上去，颜色就跟着色盘走不了了。
+    /// </summary>
+    private static Geometry QMark()
     {
-        var outer = new EllipseGeometry(new Point(310, 180), 44, 56);
-        var inner = new EllipseGeometry(new Point(310, 180), 33, 44);
-        var ring = new CombinedGeometry(GeometryCombineMode.Exclude, outer, inner);
+        var ring = new CombinedGeometry(
+            GeometryCombineMode.Exclude,
+            new EllipseGeometry(new Point(310, 172), 52, 52),
+            new EllipseGeometry(new Point(310, 172), 27, 27));
+
+        // Q 的尾巴：一根圆角短棒，从圆环右下角斜着伸出去（旋转 45° 落在环外沿上）
+        var tail = new RectangleGeometry(new Rect(326, 190, 23, 60), 11, 11)
+        {
+            Transform = new RotateTransform(45, 337, 201),
+        };
 
         var group = new GeometryGroup();
         group.Children.Add(ring);
-        group.Children.Add(TShape());
+        group.Children.Add(tail);
         return group;
-    }
-
-    private static Geometry TShape()
-    {
-        var g = new GeometryGroup();
-        g.Children.Add(new RectangleGeometry(new Rect(291, 160, 38, 9), 2, 2));
-        g.Children.Add(new RectangleGeometry(new Rect(305, 160, 10, 34), 2, 2));
-        return g;
     }
 
     /// <summary>尾灯：后侧那条灯带，被中间的机身断开成左右两段。</summary>
