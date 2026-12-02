@@ -384,6 +384,17 @@ internal static class Program
         // 有 model.json 就接真数据（P6）：/api/status 与 /api/model 现算；
         // 没有就退纯桩模式 —— 桩数据是旧快照，绝不冒充实时读数。
         AppState? state = null;
+
+        // 「临时实例」= 与常驻实例**同进程类型**的只读渲染 / 自检（截图、菜单图、一屏自检…）。
+        // 它们也会走下面构造 AppState 的那条路，所以凡是"改用户配置 / 写会话锚点"的启动逻辑
+        // 都必须按这个开关关掉 —— 否则一次截图就会把常驻实例刚写的锚点冲掉（见 CheckLastSessionBugcheck）。
+        var ephemeralInstance = selftest
+                                || shotPath is not null || menuShot is not null || osdShot is not null
+                                || argv.Contains("--ui-fit-selftest")
+                                || argv.Contains("--ui-actions-selftest")
+                                || argv.Contains("--ui-reopen-selftest")
+                                || argv.Contains("--ui-refresh-selftest")
+                                || argv.Contains("--autostart-selftest");
         var modelPath = Paths.FindModel(ArgValue(argv, "--model"));
         if (modelPath is null)
         {
@@ -400,6 +411,12 @@ internal static class Program
                 // presets.cpu 套用配置，晚一步等于先把那套可疑的值又写了一遍。
                 // 只在服务路径调用：截图/自检实例与常驻实例同进程共存，在那里跑会误伤。
                 state.RecoverUnconfirmedCpuWrite();
+
+                // 上次运行是不是蓝屏结束的（2026-12-02）：是的话关掉「重启后自动应用」与 CPU
+                // 调校总开关，并记一条 Critical 告警 —— 两阶段提交只看得到"写入后 60 秒内崩溃"，
+                // 跑一阵才崩的情况只能靠系统事件日志补（见 AppState.BugcheckGuard）。
+                // ⚠️ 必须在下面按 presets.cpu / presets.gpu_oc 重放之前跑，否则等于先写一遍再关。
+                if (!ephemeralInstance) state.CheckLastSessionBugcheck();
 
                 // 显卡模式：上次写过 GFXT 的话，这次开机读 SAPD 验证到底生效没有
                 // （写完立刻回读读到的必然是旧档，重启后的 SAPD 才是证据）。

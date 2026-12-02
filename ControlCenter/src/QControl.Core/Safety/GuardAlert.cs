@@ -24,6 +24,9 @@ public static class GuardCodes
     /// <summary>上次 MSR 写入后机器没能确认（蓝屏 / 断电 / 强杀），已自动回退并关掉 CPU 调校。</summary>
     public const string CpuRollback = "cpu_rollback";
 
+    /// <summary>上次运行是蓝屏结束的：本次跳过超频 / 降压重放，并关掉对应开关（2026-12-02）。</summary>
+    public const string BugcheckRollback = "bugcheck_rollback";
+
     /// <summary>BIOS / EC 固件换代后，机型档案的偏移不再是"已验证"状态（写入已自动关闭）。</summary>
     public const string FirmwareDrift = "firmware_drift";
 
@@ -42,6 +45,7 @@ public static class GuardCodes
         WriteDenied => "EC 写入被拒",
         WriteStorm => "EC 写入速率超限",
         CpuRollback => "CPU 调校已回退",
+        BugcheckRollback => "蓝屏后已降级",
         FirmwareDrift => "固件已更新",
         EcDrift => "EC 设定被改写",
         GfxSwitchFailed => "显卡模式没切成功",
