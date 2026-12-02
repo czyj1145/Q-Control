@@ -114,6 +114,12 @@ public partial class LightView : UserControl
     private readonly Dictionary<string, Button> _extraButtons = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// 无分区机型（只有亮度）把 Logo / 尾灯摆成左上方那排 tab —— 与三区机型的 A/B/C 同一个位置、
+    /// 同一种样式（原厂界面也是这么排的，2026-12-02 用户给的原厂截图）。
+    /// </summary>
+    private readonly Dictionary<string, CardButton> _extraTabs = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// 哪几路独立灯珠的颜色是**我们记过的**（`presets.backlight.logo / tail` 存在）。
     ///
     /// 为什么需要：EC 读不回灯的颜色。没记过的机型（第一次运行）界面上只能先摆白色做预览，
@@ -237,13 +243,33 @@ public partial class LightView : UserControl
     /// 段间距 ~50。只用于给色盘留出空间，**估大一点**没关系（顶多色盘小一档），
     /// 估小了色盘会顶破面板、整页多出一条滚动条。
     ///
-    /// 键盘没有分区的机型多两行（Logo 灯 / 尾灯色块），而且它们就是这页的主控件，
-    /// 不能像三区机型那样被挤到看不见 —— 所以那边按多 ~130px 算，色盘相应小一档。
+    /// 注：无分区机型（只有亮度 + Logo/尾灯 tab）的右栏与三区机型**行数一样**
+    /// （灯珠改用 tab 选、不再占两行色块），所以这里不用分档。
     /// </summary>
-    private double RestHeight => _api.BacklightBrightnessOnly ? 470 : 340;
+    private const double RestHeight = 340;
 
     private void BuildTabs()
     {
+        // 键盘没有分区的机型：tab 就是那两颗灯（原厂界面同样是 LOGO / 尾灯 两颗，
+        // 选谁在左边看谁 —— 见 LightPreview）。
+        if (_api.BacklightBrightnessOnly)
+        {
+            foreach (var (name, addr) in _api.ExtraLightAddrs.OrderBy(kv => kv.Key == "logo" ? 0 : 1))
+            {
+                var tab = new CardButton
+                {
+                    Content = name == "logo" ? "LOGO" : "尾灯",
+                    Style = (Style)FindResource("KbTab"),
+                    ToolTip = (name == "logo" ? "Logo 灯" : "尾灯") + "（EC 地址 " + addr + "）",
+                    Tag = name,
+                };
+                tab.Click += Tab_Click;
+                _extraTabs[name] = tab;
+                TabsHost.Children.Add(tab);
+            }
+            return;
+        }
+
         var addrs = _api.KbZoneAddrs;
         var names = ZoneNames(addrs.Length);
         for (var i = 0; i < addrs.Length; i++)
@@ -366,7 +392,9 @@ public partial class LightView : UserControl
     /// </summary>
     private void BuildSync()
     {
-        if (_api.KbZoneAddrs.Length > 1) return;
+        // 能联动的目标有两个以上才有意义：多分区键盘，或者多颗独立灯珠
+        // （ZERO NLZE 那种只有 Logo + 尾灯 的机器，原厂界面照样给「神光同步」）。
+        if (_api.KbZoneAddrs.Length > 1 || _api.ExtraLightAddrs.Count > 1) return;
         // 单分区机型没有"联动"这回事（自己跟自己联动），整格收掉，
         // 列数跟着改 —— 否则 UniformGrid 会留一个空位，看着像少了个开关。
         SecSync.Visibility = Visibility.Collapsed;
@@ -421,17 +449,46 @@ public partial class LightView : UserControl
     {
         if (!_api.BacklightBrightnessOnly) return;
 
-        TabsHost.Visibility = Visibility.Collapsed;
         Keyboard.Visibility = Visibility.Collapsed;
-        NoKbRgbNote.Visibility = Visibility.Visible;
 
-        // 连独立灯珠都没有的机器就只剩亮度：色盘 / 纯色 / 灯效都无从下手，一起收掉
         if (_api.ExtraLightAddrs.Count == 0)
         {
+            // 连独立灯珠都没有的机器就只剩亮度：没有可选的灯 ⇒ tab / 示意图一起收掉，
+            // 只留一句话（否则左边空着一大片，像页面加载失败）。
+            TabsHost.Visibility = Visibility.Collapsed;
+            Preview.Visibility = Visibility.Collapsed;
+            PreviewHint.Visibility = Visibility.Visible;
+            PreviewHint.VerticalAlignment = VerticalAlignment.Center;
+            PreviewHint.Text = "本机键盘背光只有三档亮度，没有分区，也没有可调颜色的灯。";
             Wheel.Visibility = Visibility.Collapsed;
             PuresHost.Visibility = Visibility.Collapsed;
             if (_effects.Length > 0) EffHost.Visibility = Visibility.Collapsed;
+            return;
         }
+
+        Preview.Visibility = Visibility.Visible;
+        // 颜色块那两行由 tab 取代（原厂界面上就没有色块行）；再摆一遍是重复的两套入口。
+        SecExtraLights.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 左栏示意图：画"此刻色盘在改的那颗灯"，用当前颜色点亮。
+    /// 顺便管底部那句提示 —— 只有**这盏灯的颜色还没记过**时才说，
+    /// 因为那时调亮度/灯效不会带上它（EC 读不回颜色，见 _extraKnown）。
+    /// </summary>
+    private void RenderPreview(int[] rgb)
+    {
+        if (!_api.BacklightBrightnessOnly) return;
+
+        var kind = _activeExtra == "tail" ? LightPreview.Kind.Tail : LightPreview.Kind.Logo;
+        Preview.Show(kind, rgb);
+
+        if (_api.ExtraLightAddrs.Count == 0) return;
+        var known = _activeExtra is not null && _extraKnown.Contains(_activeExtra);
+        PreviewHint.Visibility = known ? Visibility.Collapsed : Visibility.Visible;
+        if (!known)
+            PreviewHint.Text = "软件读不到这盏灯当前的颜色（EC 不提供）。先在色盘上选一次："
+                               + "之后调亮度、换灯效它才会跟着一起下发。";
     }
 
     /// <summary>灯珠集合的指纹：只用来判断"要不要重建"，顺序无关。</summary>
@@ -666,12 +723,15 @@ public partial class LightView : UserControl
             for (var i = 0; i < _tabs.Count; i++)
                 _tabs[i].IsOn = _activeExtra is null && i == _active;
         }
+        foreach (var (name, tab) in _extraTabs) tab.IsOn = _activeExtra == name;
 
         // 色盘/色值跟着"当前在编辑谁"走：键盘分区，或者独立灯珠（Logo / 尾灯）
         int[]? rgb = _activeExtra is not null && _extraColors.TryGetValue(_activeExtra, out var extra)
             ? extra
             : _zones.Length > 0 ? _zones[_active] : null;
         if (rgb is null) return;
+
+        RenderPreview(rgb);
 
         HexText.Text = "#" + rgb[0].ToString("X2") + rgb[1].ToString("X2") + rgb[2].ToString("X2");
         Wheel.SetColor(Color.FromRgb((byte)rgb[0], (byte)rgb[1], (byte)rgb[2]));
@@ -814,6 +874,14 @@ public partial class LightView : UserControl
 
     private void Tab_Click(object sender, RoutedEventArgs e)
     {
+        // 无分区机型：tab 的 Tag 是灯珠名字（logo / tail）
+        if (sender is CardButton { Tag: string name } && _extraColors.ContainsKey(name))
+        {
+            _activeExtra = name;
+            RenderZones();
+            RenderExtras();
+            return;
+        }
         if (sender is not CardButton { Tag: int index }) return;
         SelectZone(index);
     }
@@ -885,6 +953,13 @@ public partial class LightView : UserControl
         if (_activeExtra is { } extra)
         {
             _extraColors[extra] = [rgb[0], rgb[1], rgb[2]];
+            // 神光同步：两路灯同色（原厂在这台机器上也是这个语义）
+            if (_sync)
+                foreach (var name in _extraColors.Keys.ToList())
+                {
+                    _extraColors[name] = [rgb[0], rgb[1], rgb[2]];
+                    _extraKnown.Add(name);
+                }
             RenderZones();
             RenderExtras();
             if (!commit || _busy) return;
@@ -1114,6 +1189,23 @@ public partial class LightView : UserControl
             return;
         }
 
+        // 无分区机型：把当前这颗灯的颜色推给另一颗（原厂「神光同步」就是这两路灯同色）
+        if (want && _extraColors.Count > 1)
+        {
+            var rgb = _activeExtra is not null && _extraColors.TryGetValue(_activeExtra, out var cur)
+                ? cur
+                : _extraColors.Values.First();
+            foreach (var name in _extraColors.Keys.ToList())
+            {
+                _extraColors[name] = rgb.ToArray();
+                _extraKnown.Add(name);       // 用户按了同步 ⇒ 两路都按这个颜色写
+            }
+            RenderZones();
+            RenderExtras();
+            _ = EnableSyncAsync();
+            return;
+        }
+
         _ = SaveSyncAsync(false, "已关闭分区联动：各分区颜色独立");
     }
 
@@ -1123,13 +1215,14 @@ public partial class LightView : UserControl
         try
         {
             // 三区连发在 EC 层（SetBacklightZones 走写批），这里只是一次请求
-            if (!await ApplyAsync($"{_zones.Length} 个分区已联动 {HexText.Text}", force: true))
+            var count = _zones.Length > 0 ? _zones.Length : _extraColors.Count;
+            if (!await ApplyAsync($"{count} 路灯光已联动 {HexText.Text}", force: true))
             {
                 _sync = false;
                 RenderSync();
                 return;
             }
-            await SaveSyncAsync(true, $"分区联动已开启：以后调任一区，{_zones.Length} 个分区一起变");
+            await SaveSyncAsync(true, $"分区联动已开启：以后调任一路，{count} 路一起变");
         }
         finally
         {
