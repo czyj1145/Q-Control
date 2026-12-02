@@ -149,6 +149,26 @@ public class Nl5FamilyMatchTests
     }
 
     [Fact]
+    public void 雷神ZERO但板号不是NLZD不套这份档案()
+    {
+        // 2023 与 2024 款模具基本没变（同一块板），2025 款大改（2026-12-02 用户说明）。
+        // 所以识别必须带板号：只认型号名 ZERO 会把 2025 也拉进来，按错的偏移读温度。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "THUNDEROBOT",
+            ["system_product"] = "ZERO",
+            ["board_product"] = "NLZZ",
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.NotEqual("thunderobot-zero", dev.Id);
+        Assert.NotEqual("quanta-nl5", dev.Id);
+        Assert.Equal("quanta-gmwmi-generic", dev.Id);
+    }
+
+    [Fact]
     public void 雷神ZERO的型号名不能被别家厂商捡走()
     {
         // 「ZERO」是个通用词（微星 / 机械革命都有同名系列），必须连厂商和板号一起对上。
