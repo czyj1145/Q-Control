@@ -24,6 +24,39 @@ public class OemLedFormatTests
         Assert.Equal("12ff0000;1200FFFF;1200FFFF;1200FFFF;1200FFFF", s);
     }
 
+    /// <summary>
+    /// 键盘没有分区的机型（ZERO NLZE）：段 1 = LOGO、段 2 = TRUNK（尾灯），键盘三段原样不动。
+    /// EC 读不回灯色，原厂这套 5 段值是唯一能知道"这两颗灯现在什么颜色"的地方。
+    /// </summary>
+    [Fact]
+    public void Build_没有分区时只写LOGO与尾灯两段()
+    {
+        var p = new BacklightProfile(1, 6, [], [255, 0, 0], [0, 0, 255]);
+        var s = OemLedFormat.Build("1100FFFF;1100FFFF;1100FFFF;1100FFFF;1100FFFF", p).Split(';');
+
+        Assert.Equal("61FF0000", s[0]);          // LOGO：dt3d = effect 6 / level 1
+        Assert.Equal("610000FF", s[1]);          // TRUNK（尾灯）
+        Assert.Equal("1100FFFF", s[2]);          // 键盘三段不动
+        Assert.Equal("1100FFFF", s[4]);
+    }
+
+    [Fact]
+    public void LightsOf_读出两路灯的颜色与档位灯效()
+    {
+        var (logo, tail, level, effect) = OemLedFormat.LightsOf(
+            "61FF0000;610000FF;1100FFFF;1100FFFF;1100FFFF");
+
+        Assert.Equal([255, 0, 0], logo ?? []);
+        Assert.Equal([0, 0, 255], tail ?? []);
+        Assert.Equal(1, level);
+        Assert.Equal(6, effect);
+
+        // 全 0 段 = 原厂没设过
+        var empty = OemLedFormat.LightsOf("00000000;00000000;1100FFFF;1100FFFF;1100FFFF");
+        Assert.Null(empty.Logo);
+        Assert.Null(empty.Tail);
+    }
+
     [Fact]
     public void Build_分区异色时按地址降序对应段3到段5()
     {

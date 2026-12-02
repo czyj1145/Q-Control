@@ -738,12 +738,8 @@ public sealed partial class AppState
             profile = BacklightModes.ForMode(_model.Presets, key, BacklightZones.Sanitize(Current.KbZones));
         if (profile is null) return;
 
-        // 没有键盘分区 ⇒ 不碰原厂注册表。
-        // 那套键（LEDModule / HighPerformance / LED_Custom…）是 NL5 那代原厂 ControlCenter 的
-        // 存档格式，ZERO NLZE 上跑的是另一套原厂程序：往里写空分区表既不一定被读，
-        // 又可能覆盖掉它自己的键。宁可"我们这边记住"，也不去猜别人的存储格式。
-        if (profile.Zones.Length == 0) return;
-
+        // 没有分区也照样镜像：原厂 5 段值的段 1/2 就是 LOGO 与尾灯，
+        // 那正是无分区机型唯二的两路灯（Mirror 内部会挡住"段数不是 5"的陌生格式）。
         OemLedRegistry.Mirror(key, profile, setModule);
     }
 
@@ -757,8 +753,6 @@ public sealed partial class AppState
     /// </summary>
     internal void MirrorOemLedAll(string? liveKey)
     {
-        // 无键盘分区的机型连 LEDModule 都不动（见 MirrorOemLed 里的说明）
-        if (Current.BacklightBrightnessOnly) return;
         foreach (var k in BacklightModes.Keys) MirrorOemLed(k, setModule: false);
         OemLedRegistry.SetModule(BacklightModes.Key(liveKey));
     }
@@ -774,6 +768,25 @@ public sealed partial class AppState
     {
         var maxZones = BacklightZones.Sanitize(Current.KbZones);
         var extras = Current.ExtraLightAddrs;          // 独立灯珠（Logo / 尾灯）不是键盘分区
+
+        // 键盘没有分区的机型：原厂那套 5 段值里段 1 = LOGO、段 2 = TRUNK（尾灯），
+        // 正好是这台机器唯二能调颜色的灯 ⇒ 读出来播种，第一次进页面就显示它们的真实颜色。
+        if (Current.BacklightBrightnessOnly)
+        {
+            if (OemLedRegistry.ReadLights(key) is not { } lights) return null;
+
+            var seededLights = new BacklightProfile(
+                Math.Clamp(lights.Level ?? 2, 0, 2),
+                Math.Clamp(lights.Effect ?? 1, 0, 15),
+                [],
+                lights.Logo,
+                lights.Tail);
+
+            Console.WriteLine($"[light/oem] 「{BacklightModes.Label(key)}」档我们这边没有档案，"
+                              + "用原厂注册表里的两路灯色补上（EC 读不回颜色）");
+            WriteProfileForMode(key, seededLights);
+            return seededLights;
+        }
 
         // ① 地址表只认现有事实（`presets.backlight.zones`，含老结构的 addr＋rgb）：原厂值里只有颜色、没有地址。
         //    走 Snapshot 拿现表 = 免费获得去重 / 去掉 addr<1 / 按机型分区数收口。

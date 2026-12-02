@@ -174,8 +174,10 @@ public class Nl5FamilyMatchTests
         Assert.Equal([1, 3, 6], dev.KbEffects.ToArray());
         Assert.Equal(8, dev.ExtraLightAddrs["logo"]);
         Assert.Equal(7, dev.ExtraLightAddrs["tail"]);
-        // 产品层面没确认的东西一个都不开放
-        Assert.Empty(dev.Caps()["perf_modes"]!.AsArray());
+        // 三档性能模式都在（2026-12-03 用户确认采集时是跳过了这三步，不是没有）
+        Assert.Equal(["office", "game", "beast"], dev.Caps()["perf_modes"]!.AsArray()
+                                                        .Select(x => x!.GetValue<string>()).ToArray());
+        // 没验证过的一项都不开放
         Assert.False(dev.Caps()["fan_manual"]!.GetValue<bool>());
         Assert.False(dev.Caps()["gfx_switch"]!.GetValue<bool>());
         // `/api/device` 的形态也一起钉住：界面 / 排障都读这一段

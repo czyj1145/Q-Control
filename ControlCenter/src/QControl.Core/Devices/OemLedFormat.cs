@@ -24,6 +24,15 @@ public static class OemLedFormat
     /// <summary>原厂值里的段数（LOGO / TRUNK / KB1..3）。</summary>
     public const int SegmentCount = 5;
 
+    /// <summary>段 1 = LOGO 灯（EC 槽位 8）。</summary>
+    public const int LogoSlot = 0;
+
+    /// <summary>
+    /// 段 2 = TRUNK —— 原厂 <c>REG_LED.TRUNK</c> = EC 槽位 7，也就是雷神 ZERO 机身后侧那条**尾灯**。
+    /// （NL5 那代没有尾灯，这条灯带被当成"整条"用，所以旧注释写的是"整条灯带"。）
+    /// </summary>
+    public const int TrunkSlot = 1;
+
     /// <summary>原厂没写过时它自己的出厂值：常亮(1) / 50%(1) / 全白。</summary>
     public const string FallbackSegment = "1100FFFF";
 
@@ -47,10 +56,18 @@ public static class OemLedFormat
             slot[i] = i < parts.Length && parts[i].Length > 0 ? parts[i] : FallbackSegment;
 
         var zones = profile.Zones.OrderByDescending(z => z.Addr).ToList();
-        if (zones.Count == 0) return string.Join(';', slot);
 
         var dt3d = (byte)(((profile.Effect & 0x0F) << 4) | (profile.Level & 0x0F));
         string Hex(int[] rgb) => $"{dt3d:X2}{rgb[0]:X2}{rgb[1]:X2}{rgb[2]:X2}";
+
+        // 键盘没有分区的机型（ZERO NLZE）：只有段 1（LOGO）与段 2（TRUNK/尾灯）可写，
+        // 键盘三段原样保留 —— 那三条在这台机器上没有对应的灯。
+        if (zones.Count == 0)
+        {
+            if (profile.Logo is { } onlyLogo) slot[LogoSlot] = Hex(onlyLogo);
+            if (profile.Tail is { } onlyTail) slot[TrunkSlot] = Hex(onlyTail);
+            return string.Join(';', slot);
+        }
 
         slot[1] = Hex(zones[0].Rgb);                       // TRUNK = 键盘主色
         if (profile.Logo is { } logo) slot[0] = Hex(logo);  // 没有就保留原厂 LOGO 段
@@ -100,5 +117,41 @@ public static class OemLedFormat
 
         if (zones.Count == 0) return null;
         return new BacklightProfile(Math.Clamp(level, 0, 2), Math.Clamp(effect, 0, 15), zones.ToArray());
+    }
+
+    /// <summary>
+    /// 只取两路独立灯珠（段 1 = LOGO、段 2 = TRUNK/尾灯）的颜色，外加第一段有效的档位/灯效。
+    ///
+    /// 给"键盘没有分区、只有这两颗灯"的机型用：那台机器上原厂存的就是这两段，
+    /// 读出来就能第一次就显示灯现在的颜色（EC 本身读不回）。
+    /// 全是 0 的段当作"原厂没设过"，返回 null。
+    /// </summary>
+    public static (int[]? Logo, int[]? Tail, int? Level, int? Effect) LightsOf(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return (null, null, null, null);
+
+        var parts = raw.Split(';', StringSplitOptions.TrimEntries);
+
+        int[]? Seg(int index)
+        {
+            if (index >= parts.Length) return null;
+            if (!uint.TryParse(parts[index], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var v)
+                || v == 0) return null;
+            return [(int)((v >> 16) & 0xFF), (int)((v >> 8) & 0xFF), (int)(v & 0xFF)];
+        }
+
+        int? level = null, effect = null;
+        foreach (var index in (int[])[LogoSlot, TrunkSlot, 2, 3, 4])
+        {
+            if (index >= parts.Length) continue;
+            if (!uint.TryParse(parts[index], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var v)
+                || v == 0) continue;
+            var dt3d = (int)((v >> 24) & 0xFF);
+            level = dt3d & 0x0F;
+            effect = (dt3d >> 4) & 0x0F;
+            break;
+        }
+
+        return (Seg(LogoSlot), Seg(TrunkSlot), level, effect);
     }
 }

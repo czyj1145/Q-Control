@@ -29,6 +29,57 @@ internal static class OemLedRegistry
     /// </summary>
     public const string RegistryPath = @"SOFTWARE\WOW6432Node\NL5\ControlCenter";
 
+    /// <summary>
+    /// 本机原厂 LED 键的**实际**位置。
+    ///
+    /// NL5 那代固定是 <see cref="RegistryPath"/>；别的板子上原厂软件可能挂在
+    /// 自己的厂商名下（雷神 ZERO 的采集里 <c>SOFTWARE\NL5</c> 就不存在），
+    /// 所以这里做一次**只读**探测：先认 NL5 那条老路，再扫一层
+    /// <c>SOFTWARE(\WOW6432Node)\&lt;厂商&gt;\ControlCenter</c>，哪个键里有
+    /// <c>LEDModule</c> 或 <c>HighPerformance</c> 就认哪个。
+    ///
+    /// 为什么值得扫：灯色 EC 读不回来，原厂注册表是**唯一**能知道"这两颗灯现在什么颜色"
+    /// 的地方（5 段：LOGO / TRUNK=尾灯 / 键盘 1..3）。扫不到就照旧当"不知道"，不猜。
+    /// </summary>
+    private static string? LedKeyPath()
+    {
+        if (_pathProbed) return _path;
+        _pathProbed = true;
+
+        try
+        {
+            using var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            if (root.OpenSubKey(RegistryPath) is not null) return _path = RegistryPath;
+
+            foreach (var basePath in (string[])[@"SOFTWARE\WOW6432Node", @"SOFTWARE"])
+            {
+                using var hive = root.OpenSubKey(basePath);
+                if (hive is null) continue;
+
+                foreach (var vendor in hive.GetSubKeyNames())
+                {
+                    // 两种摆法都认：<厂商>\ControlCenter，以及直接把 LED 值挂在 <厂商> 下
+                    foreach (var candidate in (string[])[vendor + @"\ControlCenter", vendor])
+                    {
+                        using var key = hive.OpenSubKey(candidate);
+                        if (key?.GetValue(ModuleValue) is null && key?.GetValue("HighPerformance") is null) continue;
+                        return _path = basePath + @"\" + candidate;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // 探不到就当没有：原厂镜像本来就是加分项，不能让异常挡住灯效主流程
+        }
+
+        Console.WriteLine("[light/oem] 没找到原厂 ControlCenter 的 LED 键：跳过灯效同步与颜色播种");
+        return _path = null;
+    }
+
+    private static string? _path;
+    private static bool _pathProbed;
+
     /// <summary>原厂「当前灯效策略」指针的键名。</summary>
     public const string ModuleValue = "LEDModule";
 
@@ -75,7 +126,8 @@ internal static class OemLedRegistry
             // 与原厂同一个视图：它是 32 位程序，写的是 WOW6432Node 的物理路径，
             // 这里钉 64 位视图才不会被动过一次 WOW64 重定向。
             using var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-            using var key = root.OpenSubKey(RegistryPath, writable: true);
+            if (LedKeyPath() is not { } path) return false;
+            using var key = root.OpenSubKey(path, writable: true);
             if (key is null)
             {
                 if (!_missingLogged)
@@ -88,6 +140,11 @@ internal static class OemLedRegistry
             }
 
             var current = key.GetValue(name) as string;
+            // 段数不足 5 的值不是我们认得的那套格式（别的板子的原厂程序可能换过布局）：
+            // 键盘有分区的机型照旧写（NL5 就是它自己那套），只有独立灯珠时**不碰**。
+            if (profile.Zones.Length == 0
+                && (current ?? "").Split(';', StringSplitOptions.TrimEntries).Length < OemLedFormat.SegmentCount)
+                return false;
             var value = OemLedFormat.Build(current, profile);
             var module = setModule ? ModuleOf(modeKey) : null;
             var currentModule = key.GetValue(ModuleValue) is int m ? (uint)m : (uint?)null;
@@ -123,7 +180,8 @@ internal static class OemLedRegistry
         try
         {
             using var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-            using var key = root.OpenSubKey(RegistryPath, writable: true);
+            if (LedKeyPath() is not { } path) return;
+            using var key = root.OpenSubKey(path, writable: true);
             if (key is null) return;
             if (key.GetValue(ModuleValue) is int i && (uint)i == want) return;
             key.SetValue(ModuleValue, want, RegistryValueKind.DWord);
@@ -143,6 +201,34 @@ internal static class OemLedRegistry
     /// 没有地址，所以地址必须来自机型档案 / `presets.backlight.zones`，绝不猜。
     /// 读不成 / 全是 0 / 段数不够 ⇒ null（由调用方保持"缺档不凑"）。
     /// </summary>
+    /// <summary>
+    /// 读某一档里**两路独立灯珠**的颜色（段 1 = LOGO、段 2 = TRUNK/尾灯）。
+    ///
+    /// 专给"键盘没有分区、只有这两颗灯"的机型（ZERO NLZE）：那台机器的 EC 读不回颜色，
+    /// 但原厂控制中心一直把这两颗灯的颜色存在这套 5 段值里 —— 读出来第一次进页面
+    /// 就能显示灯现在的颜色，不用让用户先盲选一次。
+    /// </summary>
+    public static (int[]? Logo, int[]? Tail, int? Level, int? Effect)? ReadLights(string modeKey)
+    {
+        var name = ValueNameOf(modeKey);
+        if (name is null) return null;
+
+        try
+        {
+            using var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            if (LedKeyPath() is not { } path) return null;
+            using var key = root.OpenSubKey(path);
+            if (key?.GetValue(name) is not string raw) return null;
+
+            var parsed = OemLedFormat.LightsOf(raw);
+            return parsed.Logo is null && parsed.Tail is null ? null : parsed;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static BacklightProfile? Read(string modeKey, IReadOnlyList<int> addrs, int maxZones = 0)
     {
         var name = ValueNameOf(modeKey);
@@ -151,7 +237,8 @@ internal static class OemLedRegistry
         try
         {
             using var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-            using var key = root.OpenSubKey(RegistryPath);
+            if (LedKeyPath() is not { } path) return null;
+            using var key = root.OpenSubKey(path);
             return key?.GetValue(name) is string raw
                 ? OemLedFormat.Parse(raw, addrs, maxZones)
                 : null;
