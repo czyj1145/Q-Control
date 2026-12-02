@@ -155,12 +155,25 @@ internal sealed class LightPreview : Grid
         return geometry;
     }
 
-    /// <summary>尾灯：后侧那条灯带，被中间的机身断开成左右两段。</summary>
+    /// <summary>
+    /// 尾灯：机身后侧左右各一条**方正的 C 形**灯（2026-12-03 用户指定，不是直灯带）。
+    /// 每边由三段横平竖直的矩形拼成：上横 + 外侧竖 + 下横，开口朝向中间的机身块。
+    /// 用直角矩形而不是圆弧，才是"方正的 C"。
+    /// </summary>
     private static Geometry TailStrips()
     {
         var g = new GeometryGroup();
-        g.Children.Add(new RectangleGeometry(new Rect(52, 158, 190, 12), 6, 6));
-        g.Children.Add(new RectangleGeometry(new Rect(378, 158, 190, 12), 6, 6));
+
+        // 左 C：开口朝右（外侧竖边在左）
+        g.Children.Add(new RectangleGeometry(new Rect(60, 146, 170, 12)));    // 上
+        g.Children.Add(new RectangleGeometry(new Rect(60, 146, 12, 74)));     // 外竖
+        g.Children.Add(new RectangleGeometry(new Rect(60, 208, 170, 12)));    // 下
+
+        // 右 C：开口朝左（外侧竖边在右）
+        g.Children.Add(new RectangleGeometry(new Rect(390, 146, 170, 12)));   // 上
+        g.Children.Add(new RectangleGeometry(new Rect(548, 146, 12, 74)));    // 外竖
+        g.Children.Add(new RectangleGeometry(new Rect(390, 208, 170, 12)));   // 下
+
         return g;
     }
 

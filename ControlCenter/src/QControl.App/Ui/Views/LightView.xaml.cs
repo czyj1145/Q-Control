@@ -321,7 +321,7 @@ public partial class LightView : UserControl
         // 用 12 列、每颗占 3 列、起点 0 / 4 / 8 ⇒ 每颗仍是整行的 1/4（与四码时一样宽），
         // 左右间隔也均等。四码时退回原来的 4 列各占 1 列。
         EffHost.ColumnDefinitions.Clear();
-        for (var i = 0; i < 12; i++)
+        for (var i = 0; i < 24; i++)
             EffHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         for (var index = 0; index < _effects.Length; index++)
@@ -361,7 +361,7 @@ public partial class LightView : UserControl
     /// <summary>
     /// 灯效按钮的排布：键盘上有四码；**独立灯珠（Logo / 尾灯）没有流光溢彩**，那一颗收掉。
     /// 用 12 列固定网格：四颗各占 3 列（0/3/6/9），三颗各占 3 列（0/4/8）——
-    /// 按钮宽度始终是整行的 1/4，"左中右"也是均分的（用户 2026-12-03 要求）。
+    /// 按钮宽度始终是整行的 1/4；三颗的中心落在 1/6 / 1/2 / 5/6（三个等分的正中）。
     /// </summary>
     private void LayoutEffects()
     {
@@ -375,13 +375,17 @@ public partial class LightView : UserControl
             button.Visibility = slot < 0 ? Visibility.Collapsed : Visibility.Visible;
             if (slot < 0) continue;
 
-            Grid.SetColumn(button, slot * (visible.Length == 3 ? 4 : 3));
-            Grid.SetColumnSpan(button, 3);
+            // 24 列：按钮固定占 6 列（整行 1/4，宽度不随数量变）。
+            // 三颗各占一个等分（中心 1/6、1/2、5/6）：起点 1 / 9 / 17 列；
+            // 四颗放 0 / 6 / 12 / 18（中心 1/8、3/8、5/8、7/8），和老版 UniformGrid 一样。
+            var starts = (int[])[0, 6, 12, 18];
+            var at = visible.Length == 3 ? (int[])[1, 9, 17] : starts;
+            Grid.SetColumn(button, at[Math.Min(slot, at.Length - 1)]);
+            Grid.SetColumnSpan(button, 6);
+            // 左右各留 4px（而不是只有右边留 8px）⇒ 按钮在格子里居中，中心线才真的对齐
+            button.Margin = new Thickness(4, 0, 4, 0);
         }
 
-        // 最后一颗不留右边距（否则整排看着右缩 8px）
-        if (visible.Length > 0)
-            _effButtons[visible[^1].Code].Margin = new Thickness(0);
     }
 
     /// <summary>
