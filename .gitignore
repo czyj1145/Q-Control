@@ -26,6 +26,11 @@ ControlCenter/logs/
 #    内容是本机温度/转速/功耗曲线，体积每天约 1 MB，属于运行时数据而非源码。
 ControlCenter/history/
 
+# ── 运行时备忘（2026-12-02）：源码树里的 model.json 旁边会生成 state\
+#    （firmware.json = 本机 BIOS 指纹 / fan-count.json / gfx-modes.json）。
+#    都是"这台机器"的运行时结论，含主机标识，不入库；删掉只会让程序重新判定一次。
+ControlCenter/state/
+
 # ── 脚本缓存（recon/ 下的 .py 工具会生成）──
 __pycache__/
 *.py[cod]
