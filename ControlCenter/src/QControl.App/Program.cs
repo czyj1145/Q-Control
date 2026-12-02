@@ -401,6 +401,10 @@ internal static class Program
                 // 只在服务路径调用：截图/自检实例与常驻实例同进程共存，在那里跑会误伤。
                 state.RecoverUnconfirmedCpuWrite();
 
+                // 显卡模式：上次写过 GFXT 的话，这次开机读 SAPD 验证到底生效没有
+                // （写完立刻回读读到的必然是旧档，重启后的 SAPD 才是证据）。
+                state.CheckGfxSwitchResult();
+
                 // 档位档案归位（2026-11-17）：老配置的 `fan.mode_curves*` / `backlight.mode_profiles`
                 // 在载入时被搬进 `perf.modes[档].{fan,light}` 并删掉老键。用户会发现自己的
                 // model.json 里那几个键不见了 —— 日志里必须有这一行，否则就是"配置被吃了"。

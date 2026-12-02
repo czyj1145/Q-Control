@@ -295,12 +295,37 @@ public sealed partial class AppState
                 } : null,
                 // 跨重启保留的回退记录（内存那份只覆盖本次进程）
                 ["last_rollback"] = QControl.Hal.Msr.CpuPowerBoot.RollbackHistory,
+                // 显卡模式：待验证的切换 + 上次结论（重启后才判得出来）
+                ["gfx"] = new JsonObject
+                {
+                    ["pending"] = _gfxSwitch?.Pending is { } p ? new JsonObject
+                    {
+                        ["mode"] = p.Mode,
+                        ["from"] = p.From,
+                        ["at"] = p.At,
+                    } : null,
+                    ["last"] = _gfxSwitch?.Last is { } l ? new JsonObject
+                    {
+                        ["ok"] = l.Applied,
+                        ["requested"] = l.Requested,
+                        ["current"] = l.Current,
+                        ["at"] = l.At,
+                    } : null,
+                },
                 // BIOS 指纹：变了就把写入口关掉，重新采集后自动恢复
                 ["firmware"] = new JsonObject
                 {
                     ["bios"] = _biosVersion,
                     ["drift"] = _firmwareDriftReason,
                 },
+            },
+            // 采样心跳：快照里的 ts 是 UTC 秒（与 /api/status 同源），这里换算成"多少秒前"
+            ["watchdog"] = new JsonObject
+            {
+                ["frame_age_s"] = snap?["ts"] is JsonValue tv && tv.TryGetValue<double>(out var ts)
+                    ? Math.Round(Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0 - ts), 1)
+                    : null,
+                ["slow_threshold_s"] = SlowTickMs / 1000,
             },
             ["stats"] = new JsonObject
             {

@@ -814,6 +814,10 @@ internal static class PostHandlers
                     ? "本机型档案没有声明任何显卡模式，已拒绝写入（写错档位可能导致黑屏、需刷 BIOS）"
                     : $"本机型只支持显卡模式 {string.Join("/", allowed)}，已拒绝写入 {(int)gfx}");
 
+        // 写前的提示（外接屏 / GPU 占用 / 电池）：**只提示不拦截** —— 多屏用户切模式是
+        // 正常需求，硬拦会把一个正常功能变成"没人能用"。随响应带回，界面写在确认弹窗里。
+        var warnings = st.GfxPreflightWarnings((int)gfx);
+
         var resp = Guarded(() => st.Ec.SetGfxMode((int)gfx), out var result);
         if (resp.Status != 200) return resp;                       // 403：闸没开 / 没授权
         if (result is null) return resp;
@@ -822,14 +826,23 @@ internal static class PostHandlers
         // "固件接受/不接受这一档"，所以不记账 accepted/rejected（见上方 0x0203 说明）。
         // 未适配机型的勾选门按**机器**记：用户勾过、这次也真的写进去了 ⇒ 以后这台不再问。
         // ⚠️ 只有写成功才记，取消 / 失败都不记 —— 勾选框是"承认风险"，不是"点过就算"。
-        if (result["ok"] is JsonValue ok && ok.TryGetValue<bool>(out var wrote) && wrote
-            && !st.Current.Verified)
+        var didWrite = result["ok"] is JsonValue ok && ok.TryGetValue<bool>(out var wrote) && wrote;
+
+        if (didWrite && !st.Current.Verified)
         {
             try { st.GfxMemo?.Acknowledge(st.MachineKey); }
             catch { /* 备忘坏了不影响本次写入结论 */ }
         }
 
-        return resp;
+        // 写成功才记账：下次开机读 SAPD 验证这一档到底有没有生效（失败还记账会误报）。
+        if (didWrite) st.RecordGfxSwitch((int)gfx);
+
+        if (warnings.Count == 0) return resp;
+
+        // 把提示并进回包（界面弹窗要用）。重新序列化一次是值得的：这些是"用户此刻看不见、
+        // 但重启后会发生"的事，只写进日志等于没说。
+        result["warnings"] = new JsonArray(warnings.Select(w => (JsonNode?)w).ToArray());
+        return Ok(result);
     }
 
     /// <summary>

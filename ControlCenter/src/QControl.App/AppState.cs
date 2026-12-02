@@ -294,6 +294,12 @@ public sealed partial class AppState : IDisposable
             ? new GfxModeMemo(Path.Combine(cfgDir, "state", "gfx-modes.json"))
             : null;
 
+        // 显卡切换的一次性记账：写 GFXT 时记下请求的档，**下次开机**读 SAPD 验证
+        // （写完立刻回读读到的必然是旧档，只有重启后的 SAPD 才是合法证据）
+        _gfxSwitch = cfgDir is { Length: > 0 }
+            ? new GfxSwitchJournal(Path.Combine(cfgDir, "state", "gfx-switch.json"))
+            : null;
+
         // 固件指纹：与风扇那份同一个键（厂商|型号|主板），同一个 state 目录
         _fwMemo = cfgDir is { Length: > 0 }
             ? new FirmwareMemo(Path.Combine(cfgDir, "state", "firmware.json"))
@@ -783,6 +789,17 @@ public sealed partial class AppState : IDisposable
 
             var interval = _onBattery ? SampleIntervalBattMs : SampleIntervalAcMs;
             var spent = Environment.TickCount64 - started;
+
+            // 采样心跳：一拍花掉好几秒 = 卡在 EC 上（读超时 / 固件忙）。这期间界面上的
+            // 温度转速会停在上一帧，而界面自身察觉不到"数据是死的" —— 日志里必须留痕，
+            // 否则事后只有"数字看着正常但不对"这一条线索。
+            // 卡住时会每拍都超时 ⇒ 60 秒最多打一行，别把日志刷成一片。
+            if (spent >= SlowTickMs && Environment.TickCount64 - _slowLoggedAt >= 60_000)
+            {
+                _slowLoggedAt = Environment.TickCount64;
+                Console.Error.WriteLine($"[sample] 这一拍花了 {spent / 1000.0:0.#} 秒（EC 慢或卡住）："
+                                        + "界面上的读数会停在这一拍之前，恢复后自动继续");
+            }
             var wait = interval - (int)spent;
             if (wait > 0)
             {
@@ -812,6 +829,11 @@ public sealed partial class AppState : IDisposable
 
     /// <summary>正常采样 1~2 秒一拍；空档超过这个值就当作睡眠/休眠唤醒。</summary>
     private const int WakeGapMs = 12_000;
+
+    /// <summary>一拍超过这么久就记一行"EC 慢"（别每拍都记，见 <see cref="_slowLoggedAt"/>）。</summary>
+    private const int SlowTickMs = 8_000;
+
+    private long _slowLoggedAt;
 
     /// <summary>上一拍结束的时刻（`Environment.TickCount64`）。</summary>
     private long _lastLoopEnd = Environment.TickCount64;

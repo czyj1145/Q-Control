@@ -30,6 +30,9 @@ public static class GuardCodes
     /// <summary>我们写进 EC 的值被别的程序改掉了（原厂服务在抢 EC）。</summary>
     public const string EcDrift = "ec_drift";
 
+    /// <summary>显卡模式写进去了，但重启后固件没有按它生效。</summary>
+    public const string GfxSwitchFailed = "gfx_switch_failed";
+
     public static string Title(string code) => code switch
     {
         ThermalHigh => "温度偏高",
@@ -41,6 +44,7 @@ public static class GuardCodes
         CpuRollback => "CPU 调校已回退",
         FirmwareDrift => "固件已更新",
         EcDrift => "EC 设定被改写",
+        GfxSwitchFailed => "显卡模式没切成功",
         _ => code,
     };
 }

@@ -91,6 +91,14 @@
   "last_rollback": {
    "at": "2026-12-02 19:06:35",
    "count": 1
+  },
+  "gfx": {
+   "pending": null,
+   "last": null
   }
+ },
+ "watchdog": {
+  "frame_age_s": 0.5,
+  "slow_threshold_s": 8
  }
 }

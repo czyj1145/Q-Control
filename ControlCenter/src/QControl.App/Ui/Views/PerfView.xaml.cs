@@ -659,13 +659,22 @@ public partial class PerfView : UserControl
         {
             // 0x0203 属高危写命令：先 arm 授权 → 再下发（授权一次性）
             var armed = _api.Post("/api/ec/arm", new JsonObject { ["cmd"] = 0x0203 });
-            if (!armed.Ok) return (Ok: false, Error: armed.Why("授权失败"), Mode: code);
+            if (!armed.Ok) return (Ok: false, Error: armed.Why("授权失败"), Mode: code, Warnings: Array.Empty<string>());
             var written = _api.Post("/api/ec/gfx", new JsonObject { ["mode"] = code });
-            if (!written.Ok) return (Ok: false, Error: written.Why("写入失败"), Mode: code);
+            if (!written.Ok) return (Ok: false, Error: written.Why("写入失败"), Mode: code, Warnings: Array.Empty<string>());
 
             // 用**回包里的 mode**（后端按实际写入的档位回）：这才是"写进去的是什么"
             var applied = written.Raw?["mode"] is JsonValue v && v.TryGetValue<long>(out var m) ? m : code;
-            return (Ok: true, Error: (string?)null, Mode: applied);
+
+            // 写前预检的提示（外接屏 / GPU 占用 / 电池）：后端随回包带回，这里念给用户听。
+            // ⚠️ 这些**不是**拒绝理由（该写的已经写进去了），只是"重启后会发生什么"。
+            var warns = (written.Raw?["warnings"] as JsonArray)?
+                .Select(n => n is JsonValue wv && wv.TryGetValue<string>(out var ws) ? ws : null)
+                .Where(w => !string.IsNullOrWhiteSpace(w))
+                .Select(w => w!)
+                .ToArray() ?? Array.Empty<string>();
+
+            return (Ok: true, Error: (string?)null, Mode: applied, Warnings: warns);
         });
 
         if (!result.Ok)
@@ -684,11 +693,18 @@ public partial class PerfView : UserControl
         //   · 稍后重启 = 什么都不做，值留在 EC 里，等用户自己重启。
         // ⚠️ 不要用 `shutdown /r /t N`（N>0）：那会让系统自己弹一个倒计时框，不归我们管。
         // 排版同 <see cref="OnGfxClick"/> 的确认框：一条一行，选项用「· 名称：说明」。
+        // 预先发现的注意事项放在「重启前不会发生变化」之后、选项之前：
+        // 用户是在**决定要不要现在重启**，这时候说最有用。
+        var warnBlock = result.Warnings.Length == 0
+            ? ""
+            : "\n注意：\n" + string.Join("\n", result.Warnings.Select(w => "· " + w)) + "\n";
+
         var pick = await UiDialog.ChooseAsync(this, "显卡模式已写入 EC",
             $"已写入 EC：模式 {result.Mode} · {appliedName}\n"
             + "显示输出将在下次开机时由固件切换（与原厂一致），\n"
-            + "重启前不会发生变化。\n\n"
-            + "· 立即重启：立即重启电脑\n"
+            + "重启前不会发生变化。\n"
+            + warnBlock
+            + "\n· 立即重启：立即重启电脑\n"
             + "· 稍后重启：本次不执行任何操作，稍后自行重启\n\n"
             + "已写入的值不会丢失，重启后生效。",
             [
