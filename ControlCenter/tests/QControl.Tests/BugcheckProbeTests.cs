@@ -86,6 +86,52 @@ public class BugcheckProbeTests
         Assert.Null(BugcheckProbe.Parse(xml, Since));
     }
 
+    // ---------------------------------------------------------------- TDR（4101）
+
+    [Fact]
+    public void 单次TDR只收集不降级()
+    {
+        var scan = BugcheckProbe.Scan(Event(4101, "2026-12-02T09:00:00.0000000Z", "Display"), Since);
+        Assert.Equal(1, scan.TdrCount);
+        Assert.Null(scan.Bugcheck);         // TDR 不是蓝屏，判定在 App 层按次数做
+    }
+
+    [Fact]
+    public void 两次TDR都数到()
+    {
+        var xml = Event(4101, "2026-12-02T09:00:00.0000000Z", "Display")
+                  + Event(4101, "2026-12-02T11:00:00.0000000Z", "Display");
+        var scan = BugcheckProbe.Scan(xml, Since);
+        Assert.Equal(2, scan.TdrCount);
+        // 升序：最近一次取 [^1]
+        Assert.Equal(new DateTimeOffset(2026, 12, 2, 11, 0, 0, TimeSpan.Zero), scan.Tdr[^1]);
+    }
+
+    [Fact]
+    public void 别家provider的4101不算显卡重置()
+    {
+        // 4101 这个编号不是 Display 独占，别的组件也用 —— 只认 Source = Display
+        var scan = BugcheckProbe.Scan(Event(4101, "2026-12-02T09:00:00.0000000Z", "SomeOtherProvider"), Since);
+        Assert.Equal(0, scan.TdrCount);
+    }
+
+    [Fact]
+    public void 区间外的TDR不算()
+    {
+        var scan = BugcheckProbe.Scan(Event(4101, "2026-12-01T11:00:00.0000000Z", "Display"), Since);
+        Assert.Equal(0, scan.TdrCount);
+    }
+
+    [Fact]
+    public void 蓝屏和TDR可以同时拿到()
+    {
+        var xml = Event(41, "2026-12-02T09:00:00.0000000Z", "Microsoft-Windows-Kernel-Power", "26")
+                  + Event(4101, "2026-12-02T08:30:00.0000000Z", "Display");
+        var scan = BugcheckProbe.Scan(xml, Since);
+        Assert.NotNull(scan.Bugcheck);
+        Assert.Equal(1, scan.TdrCount);
+    }
+
     // ---------------------------------------------------------------- 真机样本
     // 2026-12-02 从本机 wevtutil 取的真实输出（已删 Guid / 主机名）。两条特征与上面手写的不一样：
     //   ① wevtutil 的属性用**单引号**（上面手写的是双引号）；

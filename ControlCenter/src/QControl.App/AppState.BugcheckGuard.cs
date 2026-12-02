@@ -5,58 +5,82 @@ using QControl.Core.Safety;
 namespace QControl.App;
 
 /// <summary>
-/// AppState 分片：**上次运行是不是蓝屏结束的**，以及由此触发的自动降级（2026-12-02）。
+/// AppState 分片：**上次运行有没有崩溃过**，以及由此触发的自动降级（2026-12-02）。
 ///
 /// 为什么需要：`CpuPowerJournal` 的两阶段提交只覆盖"写入后 60 秒内崩溃"。降压不稳的典型
 /// 表现是跑一阵子才崩，那时 pending 早已提交，机制看不见；GPU 侧的「重启后自动应用」同理，
 /// 不知道上次是崩的就会把可疑值原样写回 —— 两条路都可能造成连环崩。
 ///
 /// 判据来自系统事件日志（见 <see cref="BugcheckProbe"/>），锚点是**上次本程序启动的时刻**
-/// （`state\session.json`），只认"上次运行期间"发生的蓝屏，不把上周的旧账算到这次头上。
+/// （`state\session.json`），只认"上次运行期间"发生的事，不把上周的旧账算到这次头上。
 ///
-/// 处置（用户 2026-12-02 定：**只有确认蓝屏才降级**）：
-///   · 关掉「重启后自动应用」+ 关掉 CPU 调校总开关（**只改配置、不碰硬件**：MSR 和 NVML 都是
-///     易失的，重启后本来就是固件值，不重放就不会被写回去）；
-///   · 本次开机不重放（<see cref="ReplayGpuOc"/> 里还有第二道闸）；
-///   · 记一条 Critical 告警（关于页「硬件防护」卡能看到，日志里也有一行）。
-/// 断电 / 长按电源 / 强杀（Kernel-Power 41 但 BugcheckCode = 0）**不降级** —— 那类跟超频无关，
-/// 每次都关只会让用户觉得软件在乱动东西。
+/// 处置分三档（用户 2026-12-02 定：**证据要硬，别乱关**）：
+/// <list type="number">
+/// <item><b>蓝屏</b>（Kernel-Power 41 且 BugcheckCode ≠ 0 / WER 1001）⇒ 关「重启后自动应用」
+///   + 关 CPU 调校总开关 + Critical 告警。两条路都可能是元凶，一起收。</item>
+/// <item><b>TDR ≥ 2 次</b>（Display 4101）⇒ **只**关「重启后自动应用」+ Critical 告警。
+///   反复的显卡驱动重置基本指向超频不稳；它跟 CPU 降压无关，不去动 CPU 的设置。</item>
+/// <item><b>TDR 1 次</b> ⇒ 只记一条 Warn 提示，**不关任何开关**。单次可能是驱动自身问题、
+///   外接屏热插拔、浏览器 GPU 进程 —— 凭一次就关掉用户的超频太粗暴。</item>
+/// </list>
+///
+/// 断电 / 长按电源 / 强杀（41 但 BugcheckCode = 0）**一律不降级**：那类跟超频无关。
+/// 全部只改配置、不碰硬件：MSR 与 NVML 偏移重启即归零，不重放就是固件默认。
 /// </summary>
 public sealed partial class AppState
 {
     private const string SessionFileName = "session.json";
 
-    /// <summary>本次开机是否判定到"上次运行以蓝屏结束"。重放路径据此直接跳过。</summary>
-    private bool _bugcheckLastRun;
+    /// <summary>TDR 判"反复"的门槛（一次不算，两次起算）。</summary>
+    private const int TdrRepeatThreshold = 2;
 
-    /// <summary>给诊断口 / 测试看：这次开机有没有因为上次蓝屏而降级。</summary>
-    public bool BugcheckOnLastRun => _bugcheckLastRun;
+    /// <summary>本次开机是否因为上次崩溃而跳过了重放。重放路径据此直接跳过（第二道闸）。</summary>
+    private bool _skipReplayForCrash;
+
+    /// <summary>给诊断口 / 测试看：这次开机有没有因为上次崩溃而降级。</summary>
+    public bool CrashOnLastRun => _skipReplayForCrash;
 
     /// <summary>
     /// 启动时调一次（**只在服务路径**，见 Program.cs 的 ephemeral 判定）：
-    /// 读上次启动时刻 → 查区间内的蓝屏证据 → 写新的锚点 → 命中则降级。
+    /// 读上次启动时刻 → 查区间内的崩溃证据 → 写新的锚点 → 按档处置。
     ///
     /// ⚠️ 无论有没有命中都要写锚点，否则下一次开机永远不知道"上次"从哪算起。
     /// ⚠️ 任何异常都只记日志：这段跑在服务启动路径上，绝不能因为它让控制中心起不来。
     /// </summary>
-    public void CheckLastSessionBugcheck()
+    public void CheckLastSessionCrash()
     {
         try
         {
             var path = SessionPath;
             var since = ReadSessionStart(path);
-            var hit = since is { } s ? BugcheckProbe.FindSince(s) : null;
+            var scan = since is { } s ? BugcheckProbe.Scan(s) : CrashScan.Empty;
 
             WriteSessionStart(path, DateTimeOffset.Now);
 
-            if (hit is not { } h) return;
+            if (scan.IsEmpty) return;
 
-            _bugcheckLastRun = true;
-            DemoteAfterBugcheck(h);
+            // ① 蓝屏：硬证据，一次就降级，两条路一起收
+            if (scan.Bugcheck is { } hit)
+            {
+                _skipReplayForCrash = true;
+                DemoteAfterBugcheck(hit, scan.TdrCount);
+                return;
+            }
+
+            // ② 只有 TDR：反复才降级，且只收显卡这一半
+            if (scan.TdrCount >= TdrRepeatThreshold)
+            {
+                _skipReplayForCrash = true;
+                DemoteAfterRepeatedTdr(scan.Tdr);
+                return;
+            }
+
+            // ③ 单次 TDR：只提示
+            WarnSingleTdr(scan.Tdr[0]);
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine("[guard] 检查上次是否蓝屏时出错（跳过降级）：" + e.Message);
+            Console.Error.WriteLine("[guard] 检查上次是否崩溃过时出错（跳过降级）：" + e.Message);
         }
     }
 
@@ -111,10 +135,10 @@ public sealed partial class AppState
     }
 
     /// <summary>
-    /// 命中蓝屏：关掉两条会自动写硬件的记忆，并抬一条 Critical 告警。
+    /// 蓝屏命中：关掉两条会自动写硬件的记忆，并抬一条 Critical 告警。
     /// **只改配置** —— 硬件侧不用管（MSR 与 NVML 偏移重启即归零，不重放就是固件默认）。
     /// </summary>
-    private void DemoteAfterBugcheck(BugcheckHit hit)
+    private void DemoteAfterBugcheck(BugcheckHit hit, int tdrCount)
     {
         var turned = new List<string>();
 
@@ -137,18 +161,65 @@ public sealed partial class AppState
             ? "已关闭：" + string.Join("、", turned)
             : "当时没有开启的项目，本次也没有重放";
         var when = hit.At.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+        var tdrNote = tdrCount > 0 ? $"，另有 {tdrCount} 次显卡驱动重置" : "";
 
         Console.Error.WriteLine(
-            $"[guard] 上次运行以蓝屏结束（{hit.Detail}，系统记录于 {when}）：{what}。"
+            $"[guard] 上次运行以蓝屏结束（{hit.Detail}，系统记录于 {when}{tdrNote}）：{what}。"
             + "确认机器稳定后，再在性能页重新打开。");
 
         _guardLog.Add(new GuardAlert(
             GuardCodes.BugcheckRollback,
             GuardSeverity.Critical,
             "上次蓝屏，已跳过超频与降压",
-            $"系统事件日志显示上次运行以蓝屏结束（{hit.Detail}，{when}）。"
+            $"系统事件日志显示上次运行以蓝屏结束（{hit.Detail}，{when}）{tdrNote}。"
             + $"为避免开机又把可疑设定写回去造成连环崩溃，{what}；本次开机没有重放任何超频 / 降压值。"
             + "确认机器稳定（比如先只开一项、跑一段时间）后，再到性能页重新打开。",
+            0), DateTimeOffset.Now);
+    }
+
+    /// <summary>反复 TDR：**只**收显卡这一半（CPU 降压与 TDR 无关，不动它）。</summary>
+    private void DemoteAfterRepeatedTdr(IReadOnlyList<DateTimeOffset> tdr)
+    {
+        var gpu = GpuOcAutoPref;
+        var turned = false;
+        if (gpu.Enabled)
+        {
+            SaveGpuOcPreset(false, gpu.Core, gpu.Mem);
+            turned = true;
+        }
+
+        var last = tdr[^1].ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+        var what = turned
+            ? $"已关闭超频自动应用（核心 {Signed(gpu.Core)} / 显存 {Signed(gpu.Mem)} MHz），本次开机没有重放"
+            : "当时「重启后自动应用」没开，本次开机也没有重放";
+
+        Console.Error.WriteLine(
+            $"[guard] 上次运行期间显卡驱动被重置 {tdr.Count} 次（TDR 4101，最近 {last}）：{what}。"
+            + "CPU 调校未受影响（TDR 与 CPU 降压无关）。");
+
+        _guardLog.Add(new GuardAlert(
+            GuardCodes.TdrRepeat,
+            GuardSeverity.Critical,
+            "显卡驱动反复重置，已关闭超频",
+            $"上次运行期间显卡驱动被系统重置了 {tdr.Count} 次（TDR，事件 4101，最近一次 {last}）。"
+            + $"反复重置基本指向超频不稳，{what}。CPU 调校没有动（TDR 与 CPU 降压无关）。"
+            + "建议把核心 / 显存偏移降一档，稳定一段时间后再重新打开。",
+            0), DateTimeOffset.Now);
+    }
+
+    /// <summary>单次 TDR：只提示，一个开关都不碰。</summary>
+    private void WarnSingleTdr(DateTimeOffset at)
+    {
+        var when = at.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+        Console.WriteLine($"[guard] 上次运行期间显卡驱动被重置过 1 次（TDR 4101，{when}）：只提示，不关任何开关");
+
+        _guardLog.Add(new GuardAlert(
+            GuardCodes.TdrOnce,
+            GuardSeverity.Warn,
+            "显卡驱动重置过一次",
+            $"上次运行期间显卡驱动停止响应并被系统恢复（TDR，事件 4101，{when}）。"
+            + "单次不一定是超频引起（驱动自身问题、外接屏热插拔、浏览器 GPU 进程都会触发），"
+            + "所以没有关闭你的设置。如果反复出现，建议把核心 / 显存偏移降一档再试。",
             0), DateTimeOffset.Now);
     }
 }

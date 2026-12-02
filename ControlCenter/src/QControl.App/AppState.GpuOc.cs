@@ -168,16 +168,17 @@ public sealed partial class AppState
 
         try
         {
-            // 第二道闸（第一道是 CheckLastSessionBugcheck 已经把 enabled 关掉）：
-            // 上次是蓝屏结束的，本次开机一律不重放 —— 宁可这次少一个超频，也别连环崩。
-            if (_bugcheckLastRun)
+            // 第二道闸（第一道是 CheckLastSessionCrash 已经把 enabled 关掉）：
+            // 上次崩溃过（蓝屏，或显卡驱动反复重置），本次开机一律不重放 ——
+            // 宁可这次少一个超频，也别连环崩。
+            if (_skipReplayForCrash)
             {
-                Console.WriteLine($"[gpu-oc] {why}跳过：上次运行以蓝屏结束，已关闭「重启后自动应用」");
+                Console.WriteLine($"[gpu-oc] {why}跳过：上次运行以崩溃结束，已关闭「重启后自动应用」");
                 return new JsonObject
                 {
                     ["ok"] = true,
                     ["applied"] = false,
-                    ["why"] = "上次蓝屏，已跳过重放",
+                    ["why"] = "上次崩溃，已跳过重放",
                 };
             }
 

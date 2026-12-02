@@ -27,6 +27,12 @@ public static class GuardCodes
     /// <summary>上次运行是蓝屏结束的：本次跳过超频 / 降压重放，并关掉对应开关（2026-12-02）。</summary>
     public const string BugcheckRollback = "bugcheck_rollback";
 
+    /// <summary>上次运行期间显卡驱动被重置过一次（TDR / 事件 4101）。单次只提示，不关任何开关。</summary>
+    public const string TdrOnce = "tdr_once";
+
+    /// <summary>上次运行期间显卡驱动反复重置（≥2 次 TDR）：已关掉超频自动应用。</summary>
+    public const string TdrRepeat = "tdr_repeat";
+
     /// <summary>BIOS / EC 固件换代后，机型档案的偏移不再是"已验证"状态（写入已自动关闭）。</summary>
     public const string FirmwareDrift = "firmware_drift";
 
@@ -46,6 +52,8 @@ public static class GuardCodes
         WriteStorm => "EC 写入速率超限",
         CpuRollback => "CPU 调校已回退",
         BugcheckRollback => "蓝屏后已降级",
+        TdrOnce => "显卡驱动重置过一次",
+        TdrRepeat => "显卡驱动反复重置",
         FirmwareDrift => "固件已更新",
         EcDrift => "EC 设定被改写",
         GfxSwitchFailed => "显卡模式没切成功",

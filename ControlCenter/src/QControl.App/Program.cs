@@ -412,11 +412,11 @@ internal static class Program
                 // 只在服务路径调用：截图/自检实例与常驻实例同进程共存，在那里跑会误伤。
                 state.RecoverUnconfirmedCpuWrite();
 
-                // 上次运行是不是蓝屏结束的（2026-12-02）：是的话关掉「重启后自动应用」与 CPU
-                // 调校总开关，并记一条 Critical 告警 —— 两阶段提交只看得到"写入后 60 秒内崩溃"，
-                // 跑一阵才崩的情况只能靠系统事件日志补（见 AppState.BugcheckGuard）。
+                // 上次运行有没有崩溃（2026-12-02）：蓝屏 ⇒ 关「重启后自动应用」与 CPU 调校总开关；
+                // 显卡驱动反复重置（TDR ≥2）⇒ 只关超频；单次 TDR 只提示。两阶段提交只看得到
+                // "写入后 60 秒内崩溃"，跑一阵才崩的情况只能靠系统事件日志补（见 AppState.BugcheckGuard）。
                 // ⚠️ 必须在下面按 presets.cpu / presets.gpu_oc 重放之前跑，否则等于先写一遍再关。
-                if (!ephemeralInstance) state.CheckLastSessionBugcheck();
+                if (!ephemeralInstance) state.CheckLastSessionCrash();
 
                 // 显卡模式：上次写过 GFXT 的话，这次开机读 SAPD 验证到底生效没有
                 // （写完立刻回读读到的必然是旧档，重启后的 SAPD 才是证据）。

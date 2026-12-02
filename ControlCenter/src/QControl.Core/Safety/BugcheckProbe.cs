@@ -12,6 +12,23 @@ namespace QControl.Core.Safety;
 public readonly record struct BugcheckHit(DateTimeOffset At, long Code, string Detail);
 
 /// <summary>
+/// 一次崩溃扫描的结果：蓝屏证据（最多一条，取最早）+ 显卡驱动重置（TDR）的时间点。
+///
+/// 两者分开报是因为**处置尺度不同**：蓝屏是硬证据，直接降级；TDR 单次可能是驱动 bug、
+/// 热插拔显示器、浏览器 GPU 进程，只有**反复出现**才指向超频不稳（判据在 App 层）。
+/// </summary>
+public sealed record CrashScan(BugcheckHit? Bugcheck, IReadOnlyList<DateTimeOffset> Tdr)
+{
+    public static readonly CrashScan Empty = new(null, Array.Empty<DateTimeOffset>());
+
+    /// <summary>TDR 次数（事件 4101，Source = Display）。</summary>
+    public int TdrCount => Tdr.Count;
+
+    /// <summary>什么都没扫到。</summary>
+    public bool IsEmpty => Bugcheck is null && Tdr.Count == 0;
+}
+
+/// <summary>
 /// 蓝屏探针：从**系统事件日志**里找"上次运行期间是不是蓝屏结束的"。
 ///
 /// 为什么必须有它：`CpuPowerJournal` 的两阶段提交只管"写入后 60 秒内崩溃"。降压不稳
@@ -19,10 +36,12 @@ public readonly record struct BugcheckHit(DateTimeOffset At, long Code, string D
 /// GPU 超频侧的「重启后自动应用」同理 —— 不知道上次是崩的，就会把可疑值原样写回去，
 /// 等于自己把地雷重新埋上。
 ///
-/// 判据用两条系统事件（微软官方的"上次没有正常关机"证据）：
+/// 判据用三条系统事件：
 ///   · `Microsoft-Windows-Kernel-Power` **41**：意外重启，`BugcheckCode ≠ 0` 才是蓝屏，
 ///     = 0 是断电 / 长按电源 / 硬复位 —— 这类跟超频无关，不该降级；
-///   · `Microsoft-Windows-WER-SystemErrorReporting` **1001**：系统记下的 BugCheck 报告。
+///   · `Microsoft-Windows-WER-SystemErrorReporting` **1001**：系统记下的 BugCheck 报告；
+///   · `Display` **4101**：显卡驱动超时恢复（TDR）—— 超频过高最常见的表现，
+///     但它**不产生蓝屏**，所以单独收集、由 App 层按次数决定处置（见 <see cref="CrashScan"/>）。
 ///
 /// ⚠️ 只读事件日志，不写任何东西；读不到（被策略拦住 / 日志被清）返回 null，
 ///    调用方按"未知"处理 —— **未知绝不等于"崩溃过"**，否则一次权限问题就会把用户的超频关掉。
@@ -31,13 +50,15 @@ public static class BugcheckProbe
 {
     /// <summary>
     /// 解析 `wevtutil ... /f:xml` 的输出。**纯函数**，单测直接喂字符串。
-    /// 返回 <paramref name="since"/> 之后**最早**的一条蓝屏证据；null = 该区间内没有。
+    /// 蓝屏只取 <paramref name="since"/> 之后**最早**的一条；TDR 收集区间内的全部时间点（升序）。
     /// </summary>
-    public static BugcheckHit? Parse(string? xml, DateTimeOffset since)
+    public static CrashScan Scan(string? xml, DateTimeOffset since)
     {
-        if (string.IsNullOrWhiteSpace(xml)) return null;
+        if (string.IsNullOrWhiteSpace(xml)) return CrashScan.Empty;
 
         BugcheckHit? earliest = null;
+        var tdr = new List<DateTimeOffset>();
+
         foreach (var chunk in xml.Split("</Event>", StringSplitOptions.RemoveEmptyEntries))
         {
             if (!chunk.Contains("<Event", StringComparison.Ordinal)) continue;
@@ -51,28 +72,43 @@ public static class BugcheckProbe
 
             var id = NumberOf(el, "EventID");
             var code = NumberOf(el, "BugcheckCode");
-            var fromWer = ProviderName(el)?.Contains("SystemErrorReporting", StringComparison.OrdinalIgnoreCase) == true;
+            var provider = ProviderName(el);
+            var fromWer = provider?.Contains("SystemErrorReporting", StringComparison.OrdinalIgnoreCase) == true;
 
-            BugcheckHit? hit = id switch
+            // 显卡驱动超时恢复（TDR）：System 日志里 Source = Display，消息是
+            // "Display driver %1 stopped responding and has successfully recovered."
+            // 单次不足以定罪（见 CrashScan 的注释），这里只如实收集。
+            if (id == 4101 && string.Equals(provider, "Display", StringComparison.OrdinalIgnoreCase))
+            {
+                tdr.Add(at.Value);
+                continue;
+            }
+
+            var hit = id switch
             {
                 // Kernel-Power 41 且 BugcheckCode 非 0 = 蓝屏；= 0 是断电/硬复位，不算
                 41 when code is > 0 => new BugcheckHit(at.Value, code.Value,
                     $"Kernel-Power 41，BugcheckCode {code.Value}"),
                 // WER 的 BugCheck 报告：即使没带 code 也是蓝屏
                 1001 when fromWer => new BugcheckHit(at.Value, code ?? 0, "BugCheck 1001"),
-                _ => null,
+                _ => (BugcheckHit?)null,
             };
 
             if (hit is { } h && (earliest is null || h.At < earliest.Value.At)) earliest = h;
         }
-        return earliest;
+
+        return new CrashScan(earliest, tdr.OrderBy(t => t).ToArray());
     }
 
+    /// <summary>只要蓝屏那一条（旧接口，测试与老调用方用）。</summary>
+    public static BugcheckHit? Parse(string? xml, DateTimeOffset since) => Scan(xml, since).Bugcheck;
+
+
     /// <summary>
-    /// 真机探测（只在启动路径调一次）。任何失败都回 null —— 读不到就当"没证据"，
-    /// 让开机行为退回"照常重放"，而不是凭一个异常把用户的设定关掉。
+    /// 真机探测（只在启动路径调一次）。任何失败都回 <see cref="CrashScan.Empty"/> —— 读不到就当
+    /// "没有证据"，让开机行为退回"照常重放"，而不是凭一个异常把用户的设定关掉。
     /// </summary>
-    public static BugcheckHit? FindSince(DateTimeOffset since, int timeoutMs = 3000)
+    public static CrashScan Scan(DateTimeOffset since, int timeoutMs = 3000)
     {
         try
         {
@@ -87,28 +123,33 @@ public static class BugcheckProbe
             // 参数按 ArgumentList 逐项传，不经 shell：/q: 里的方括号和星号不能被 cmd 展开
             psi.ArgumentList.Add("qe");
             psi.ArgumentList.Add("System");
-            psi.ArgumentList.Add("/q:*[System[(EventID=41 or EventID=1001)]]");
+            // 蓝屏两条 + 显卡驱动重置（4101）；provider 在解析里再校验，不依赖 XPath 的谓词支持
+            psi.ArgumentList.Add("/q:*[System[(EventID=41 or EventID=1001 or EventID=4101)]]");
             psi.ArgumentList.Add("/f:xml");
-            psi.ArgumentList.Add("/c:20");
-            psi.ArgumentList.Add("/rd:true");       // 最新的 20 条（只要区间内的事件，20 条绰绰有余）
+            psi.ArgumentList.Add("/c:30");
+            psi.ArgumentList.Add("/rd:true");       // 最新的 30 条（区间内的事件够用）
 
             using var p = Process.Start(psi);
-            if (p is null) return null;
+            if (p is null) return CrashScan.Empty;
 
-            // 输出量很小（20 条事件，几 KB），先整段读完再等退出不会撑爆管道
+            // 输出量很小（30 条事件，几十 KB），先整段读完再等退出不会撑爆管道
             var text = p.StandardOutput.ReadToEnd();
             if (!p.WaitForExit(timeoutMs))
             {
                 try { p.Kill(entireProcessTree: true); } catch { /* 退出路径不抛 */ }
-                return null;
+                return CrashScan.Empty;
             }
-            return Parse(text, since);
+            return Scan(text, since);
         }
         catch
         {
-            return null;    // 没有 wevtutil / 被策略拦住 / 权限不足：一律当"未知"
+            return CrashScan.Empty;    // 没有 wevtutil / 被策略拦住 / 权限不足：一律当"未知"
         }
     }
+
+    /// <summary>只要蓝屏那一条（旧接口）。</summary>
+    public static BugcheckHit? FindSince(DateTimeOffset since, int timeoutMs = 3000)
+        => Scan(since, timeoutMs).Bugcheck;
 
     // ---------------------------------------------------------------- 解析小工具
 
