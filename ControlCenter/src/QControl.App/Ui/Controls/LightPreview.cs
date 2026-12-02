@@ -117,7 +117,7 @@ internal sealed class LightPreview : Grid
             _rearBlock.Visibility = logo ? Visibility.Collapsed : Visibility.Visible;
             _ports.Visibility = logo ? Visibility.Collapsed : Visibility.Visible;
 
-            var geometry = logo ? QMark() : TailStrips();
+            var geometry = logo ? QGlyph() : TailStrips();
             _glow.Data = geometry;
             _core.Data = geometry;
         }
@@ -128,30 +128,31 @@ internal sealed class LightPreview : Grid
     }
 
     /// <summary>
-    /// 徽标：直接用我们自己的标志（那个 Q），按当前颜色发光。
+    /// 徽标：一个真正的字母 Q（字形取自系统粗体，再按当前颜色发光）。
     ///
-    /// 用户 2026-12-03 定的：不用去仿雷神那枚椭圆形标，用控制中心自己的 logo 就行 ——
-    /// 这块图的作用是"告诉你现在在调哪盏灯"，不是产品实拍。
-    /// 形状取自 Assets/qcontrol-mark.png（圆环 + 右下那道斜尾），用几何画是为了能染色：
-    /// 位图只能整块贴上去，颜色就跟着色盘走不了了。
+    /// 为什么不用几何拼：第一版用"圆环 + 斜棒"拼，看着像 9 或放大镜，用户直接说"都不像 Q 了"。
+    /// 字形几何是字体自己算出来的，形状一定对；染色靠填充画刷，拖色盘时只改颜色。
     /// </summary>
-    private static Geometry QMark()
+    private static Geometry QGlyph()
     {
-        var ring = new CombinedGeometry(
-            GeometryCombineMode.Exclude,
-            new EllipseGeometry(new Point(310, 172), 52, 52),
-            new EllipseGeometry(new Point(310, 172), 27, 27));
+        var text = new FormattedText(
+            "Q",
+            System.Globalization.CultureInfo.InvariantCulture,
+            FlowDirection.LeftToRight,
+            new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal),
+            132,
+            Brushes.White,
+            1.0);
 
-        // Q 的尾巴：一根圆角短棒，从圆环右下角斜着伸出去（旋转 45° 落在环外沿上）
-        var tail = new RectangleGeometry(new Rect(326, 190, 23, 60), 11, 11)
-        {
-            Transform = new RotateTransform(45, 337, 201),
-        };
+        var geometry = text.BuildGeometry(new Point(0, 0));
+        var box = geometry.Bounds;
+        if (box.IsEmpty) return geometry;
 
-        var group = new GeometryGroup();
-        group.Children.Add(ring);
-        group.Children.Add(tail);
-        return group;
+        // 摆到示意图正中（顶盖中心稍上一点，给下面那行提示留位置）
+        geometry.Transform = new TranslateTransform(
+            310 - (box.X + box.Width / 2),
+            168 - (box.Y + box.Height / 2));
+        return geometry;
     }
 
     /// <summary>尾灯：后侧那条灯带，被中间的机身断开成左右两段。</summary>
