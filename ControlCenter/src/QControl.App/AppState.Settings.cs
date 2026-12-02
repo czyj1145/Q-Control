@@ -898,8 +898,32 @@ public sealed partial class AppState
         return res;
     }
 
-    /// <summary>`POST /api/gpu/oc/reset`：两个时钟域归零。</summary>
-    public JsonObject ResetGpuOc() => Nvml.Reset();
+    /// <summary>
+    /// `POST /api/gpu/oc/reset`：两个时钟域归零 —— 恢复出厂频率。
+    ///
+    /// ⚠️ 「重启后自动应用」开着时，记忆值必须**一起清成 0 / 0**（开关本身不动）：
+    ///    否则用户点了复位、开机又会被重放回原来的超频值 —— 复位等于没做。
+    ///    清成 0/0 后 <see cref="QControl.Core.Display.GpuOcReplay"/> 会按 noop 跳过，
+    ///    开关还亮着，用户下次把滑块拖到想要的值点应用就重新记住。
+    /// </summary>
+    public JsonObject ResetGpuOc()
+    {
+        var res = Nvml.Reset();
+        if (res["ok"] is JsonValue v && v.TryGetValue<bool>(out var ok) && ok)
+        {
+            var cfg = GpuOcAutoPref;
+            if (cfg.Enabled && !cfg.IsNoop)
+            {
+                try
+                {
+                    SaveGpuOcPreset(true, 0, 0);
+                    Console.WriteLine("[gpu-oc] 已复位：记住的超频值同步清零（开关保持开启，开机不再写回旧值）");
+                }
+                catch (Exception e) { Console.Error.WriteLine("[gpu-oc] 复位后清记忆失败：" + e.Message); }
+            }
+        }
+        return res;
+    }
 
     /// <summary>
     /// `GET /api/vendor/state`：原厂软件现状（进程 + 两个自启动入口 + 两个开关）。
