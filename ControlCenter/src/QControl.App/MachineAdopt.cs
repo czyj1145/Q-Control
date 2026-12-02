@@ -1173,9 +1173,29 @@ internal static class MachineAdopt
         sb.AppendLine("  写入权限 : 关闭（verified=false）—— 采集能证明「写命令真的落到 EC 了」，"
                       + "证明不了语义对（哪一档对应哪种功耗要按原厂行为确认）");
         if (report["device"]?["verified"] is JsonValue bv && bv.TryGetValue<bool>(out var builtin) && builtin)
+        {
+            // ⚠️ 2026-12-02：这段以前是写死的一句话（"priority 100 > 草案 50，功能不会退化"），
+            //    在雷神 ZERO 那台机器上等于反过来安慰了用户 —— 命中的内置档案本身就是错的
+            //    （板号 NLZD 被认成猎刃16：三风扇 + 只有 Logo 没有尾灯），而它恰好压住草案。
+            //    现在按 fan_count 那段实测数据说话：运行档案与身份判定对不上时直接报警。
+            var fc = report["fan_count"] as JsonObject;
+            var mismatch = fc?["agree"] is JsonValue av && av.TryGetValue<bool>(out var agree) && !agree;
             sb.AppendLine("  注意     : 上面这行只说本次生成的本机草案。本机已命中内置已验证档案 "
-                          + Str(report["device"]?["id"]) + "（priority 100 > 草案 50），"
-                          + "重启后仍按内置档案识别，功能不会退化。");
+                          + Str(report["device"]?["id"]) + "（优先级高于草案 50），"
+                          + "重启后仍按内置档案识别。");
+            if (mismatch)
+            {
+                var identId = Str(fc?["identity_profile"]);
+                var runFans = Num(fc?["running_fans"]);
+                var identFans = Num(fc?["identity_fans"]);
+                sb.AppendLine("  ⚠ 对不上 : 按身份（厂商 + 型号 + 板号）应该落 " + identId
+                              + "（" + identFans?.ToString("0") + " 路风扇），"
+                              + "而运行中的档案 " + Str(report["device"]?["id"]) + " 判的是 "
+                              + runFans?.ToString("0") + " 路（来源 " + Str(fc?["running_fans_source"]) + "）。"
+                              + "两边不一致 ⇒ 界面上的风扇路数、灯效页有没有 Logo / 尾灯都可能是错的："
+                              + "**不要**照界面判断这台机器的能力，以 fan_count 与新草案为准。");
+            }
+        }
         sb.AppendLine();
 
         var wt = report["write_test"] as JsonObject;
