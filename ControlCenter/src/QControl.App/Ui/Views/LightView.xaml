@@ -142,8 +142,10 @@
                   </StackPanel>
                 </UniformGrid>
 
-                <!-- ② 灯效：四种，EC 只认这四个码。图标自带名字，不再加"灯效"小标题 -->
-                <UniformGrid x:Name="EffHost" Columns="4" Margin="0,18,0,0"/>
+                <!-- ② 灯效：四种，EC 只认这四个码。图标自带名字，不再加"灯效"小标题。
+                     用 Grid 而不是 UniformGrid：只有三码的机型要"左中右"均分、但**按钮保持四码时的宽度**，
+                     列定义由 BuildEffects 按码数生成（三码 = 12 列，按钮各占 3 列）。 -->
+                <Grid x:Name="EffHost" Margin="0,18,0,0"/>
 
                 <!-- ③ 色盘（逐像素 HSV）+ 预设纯色。两组之间要拉开距离：
                      贴太近会让人以为它们是一组控件（用户反馈过） -->

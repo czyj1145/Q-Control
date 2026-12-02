@@ -250,23 +250,10 @@ public partial class LightView : UserControl
 
     private void BuildTabs()
     {
-        // 键盘没有分区的机型：tab 就是那两颗灯（原厂界面同样是 LOGO / 尾灯 两颗，
-        // 选谁在左边看谁 —— 见 LightPreview）。
+        // 键盘没有分区的机型：tab 就是那两颗灯（选谁左边看谁 —— 见 LightPreview）
         if (_api.BacklightBrightnessOnly)
         {
-            foreach (var (name, addr) in _api.ExtraLightAddrs.OrderBy(kv => kv.Key == "logo" ? 0 : 1))
-            {
-                var tab = new CardButton
-                {
-                    Content = name == "logo" ? "LOGO" : "尾灯",
-                    Style = (Style)FindResource("KbTab"),
-                    ToolTip = (name == "logo" ? "Logo 灯" : "尾灯") + "（EC 地址 " + addr + "）",
-                    Tag = name,
-                };
-                tab.Click += Tab_Click;
-                _extraTabs[name] = tab;
-                TabsHost.Children.Add(tab);
-            }
+            AddExtraLightTabs();
             return;
         }
 
@@ -289,6 +276,30 @@ public partial class LightView : UserControl
             _tabs.Add(tab);
             TabsHost.Children.Add(tab);
         }
+
+        // 三区 + Logo + 尾灯共用同一排 tab
+        AddExtraLightTabs();
+    }
+
+    /// <summary>
+    /// 分区 tab 之后追加 Logo / 尾灯两颗（2026-12-03 用户要求："背光显示三分区加 logo 灯与尾灯"）。
+    /// 它们不进 `caps.kb_zones` / 分区表 —— 只是同一排 tab 上的另外两个编辑目标。
+    /// </summary>
+    private void AddExtraLightTabs()
+    {
+        foreach (var (name, addr) in _api.ExtraLightAddrs.OrderBy(kv => kv.Key == "logo" ? 0 : 1))
+        {
+            var tab = new CardButton
+            {
+                Content = name == "logo" ? "LOGO" : "尾灯",
+                Style = (Style)FindResource("KbTab"),
+                ToolTip = (name == "logo" ? "Logo 灯" : "尾灯") + "（EC 地址 " + addr + "，独立灯珠，不计入键盘分区）",
+                Tag = name,
+            };
+            tab.Click += Tab_Click;
+            _extraTabs[name] = tab;
+            TabsHost.Children.Add(tab);
+        }
     }
 
     /// <summary>tab 名字。三区沿用 A/B/C（本机标定），其它数量按字母顺延。</summary>
@@ -306,12 +317,17 @@ public partial class LightView : UserControl
             return;
         }
 
-        // 列数 = 本机灯效数：只有三种时按四列排会挤在左边、右边空一格
-        // （用户 2026-12-03："三种背光模式调整下间距，改成左中右"）。
-        EffHost.Columns = Math.Max(1, _effects.Length);
+        // 三种灯效时要"左中右"均分，但**按钮不能变大**（用户 2026-12-03）：
+        // 用 12 列、每颗占 3 列、起点 0 / 4 / 8 ⇒ 每颗仍是整行的 1/4（与四码时一样宽），
+        // 左右间隔也均等。四码时退回原来的 4 列各占 1 列。
+        EffHost.ColumnDefinitions.Clear();
+        var columns = _effects.Length == 3 ? 12 : Math.Max(1, _effects.Length);
+        for (var i = 0; i < columns; i++)
+            EffHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        foreach (var (code, name, icon) in _effects)
+        for (var index = 0; index < _effects.Length; index++)
         {
+            var (code, name, icon) = _effects[index];
             var stack = new StackPanel { Orientation = Orientation.Vertical };
             stack.Children.Add(new ShapePath
             {
@@ -332,11 +348,20 @@ public partial class LightView : UserControl
                 Tag = code,
             };
             button.Click += Effect_Click;
+            if (_effects.Length == 3)
+            {
+                Grid.SetColumn(button, index * 4);
+                Grid.SetColumnSpan(button, 3);
+            }
+            else
+            {
+                Grid.SetColumn(button, index);
+            }
             _effButtons[code] = button;
             EffHost.Children.Add(button);
         }
 
-        // UniformGrid 里最后一颗不要再留右边距，否则整排看起来右缩了 8px
+        // 最后一颗不要再留右边距，否则整排看起来右缩了 8px
         if (EffHost.Children.Count > 0)
             ((FrameworkElement)EffHost.Children[^1]).Margin = new Thickness(0);
     }
@@ -430,7 +455,8 @@ public partial class LightView : UserControl
         if (_activeExtra is not null && !addrs.ContainsKey(_activeExtra))
             _activeExtra = addrs.ContainsKey("logo") ? "logo" : addrs.ContainsKey("tail") ? "tail" : null;
 
-        SecExtraLights.Visibility = addrs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // 独立灯珠的入口已经挪到上方那排 tab（LOGO / 尾灯），这里不再摆第二套色块行
+        SecExtraLights.Visibility = Visibility.Collapsed;
 
         // 没有键盘分区时，色盘没有"键盘区"可指 —— 默认落在第一颗独立灯珠上，
         // 否则整页的色盘 / 纯色板点了都没反应（它们都要求先有一个目标）。
@@ -471,8 +497,7 @@ public partial class LightView : UserControl
         }
 
         Preview.Visibility = Visibility.Visible;
-        // 颜色块那两行由 tab 取代（原厂界面上就没有色块行）；再摆一遍是重复的两套入口。
-        SecExtraLights.Visibility = Visibility.Collapsed;
+        // 色块行在 BuildExtraLights 里统一收掉（tab 已经是入口）
     }
 
     /// <summary>
@@ -480,9 +505,24 @@ public partial class LightView : UserControl
     /// 顺便管底部那句提示 —— 只有**这盏灯的颜色还没记过**时才说，
     /// 因为那时调亮度/灯效不会带上它（EC 读不回颜色，见 _extraKnown）。
     /// </summary>
+    /// <summary>
+    /// 键盘分区 tab 选中 => 看键盘图；LOGO / 尾灯 tab 选中 => 看那颗灯的示意图。
+    /// 纯粹的"只有亮度"机型没有键盘分区，左栏固定是灯珠示意图（由 ApplyBrightnessOnlyLayout 定）。
+    /// </summary>
+    private void RenderMainView()
+    {
+        // 只有亮度的机型没有键盘分区，左栏固定是灯珠示意图（ApplyBrightnessOnlyLayout 定的）
+        if (_api.BacklightBrightnessOnly) return;
+
+        var light = _activeExtra is not null;
+        Keyboard.Visibility = light ? Visibility.Collapsed : Visibility.Visible;
+        Preview.Visibility = light ? Visibility.Visible : Visibility.Collapsed;
+        if (!light) PreviewHint.Visibility = Visibility.Collapsed;
+    }
+
     private void RenderPreview(int[] rgb)
     {
-        if (!_api.BacklightBrightnessOnly) return;
+        if (_activeExtra is null) return;
 
         var kind = _activeExtra == "tail" ? LightPreview.Kind.Tail : LightPreview.Kind.Logo;
         Preview.Show(kind, rgb);
@@ -735,6 +775,7 @@ public partial class LightView : UserControl
             : _zones.Length > 0 ? _zones[_active] : null;
         if (rgb is null) return;
 
+        RenderMainView();
         RenderPreview(rgb);
 
         HexText.Text = "#" + rgb[0].ToString("X2") + rgb[1].ToString("X2") + rgb[2].ToString("X2");
@@ -784,6 +825,11 @@ public partial class LightView : UserControl
         // 这种灯效下独立灯珠**不会被写**，色块必须看起来是"现在不能动"的，
         // 否则用户点了配色、颜色也变了，灯却不跟 —— 那正是最招人烦的"点了没反应"。
         var kbOnly = !BacklightModes.AppliesToExtraLights((int)_effect);
+        foreach (var (name, tab) in _extraTabs)
+        {
+            tab.IsEnabled = !kbOnly;
+            tab.Opacity = kbOnly ? 0.45 : 1;
+        }
         foreach (var (name, button) in _extraButtons)
         {
             button.IsEnabled = !kbOnly;

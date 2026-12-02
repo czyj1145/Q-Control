@@ -149,11 +149,11 @@ public class Nl5FamilyMatchTests
     }
 
     [Fact]
-    public void 雷神ZERO_NLZE_没有键盘分区_只有亮度与两路灯()
+    public void 雷神ZERO_NLZE_三区键盘加两颗独立灯_能力对齐NL5()
     {
         // 采集包 adopt-ZERO-20261202-232415 的 identity 原样：板号 NLZE、型号名 ZERO、BIOS TP185。
-        // 用户 2026-12-02 明确：这台的键盘没有分区背光（连单区都没有），原厂只能调三档亮度，
-        // 能调颜色的只有 Logo 灯与尾灯，而且没有「流光溢彩」。
+        // 2026-12-03 用户确认：原厂按 SKU 51 把三区那部分藏了，但硬件是三区 + Logo + 尾灯；
+        // 性能档 / 风扇 / 显卡模式与 NL5 一致，不必再实机验证。
         var ident = new JsonObject
         {
             ["system_vendor"] = "THUNDEROBOT",
@@ -165,25 +165,28 @@ public class Nl5FamilyMatchTests
         var dev = DeviceResolver.Resolve(ident, null, null);
 
         Assert.Equal("thunderobot-zero-nlze", dev.Id);
-        // 两路风扇：0x0207 全 0，SKU 0x33 那条三风扇判据不许把第三路带进来
+        Assert.Equal("雷神 ZERO", dev.Name);
         Assert.Equal(2, dev.Ec.Fans);
-        Assert.Equal(0, dev.Caps()["kb_zones"]!.GetValue<int>());
-        Assert.False(dev.Caps()["keyboard_rgb"]!.GetValue<bool>());
-        Assert.True(dev.BacklightBrightnessOnly);
-        // 灯效白名单里没有流光溢彩（7）
-        Assert.Equal([1, 3, 6], dev.KbEffects.ToArray());
+        Assert.Equal(3, dev.Caps()["kb_zones"]!.GetValue<int>());
+        Assert.True(dev.Caps()["keyboard_rgb"]!.GetValue<bool>());
+        Assert.False(dev.BacklightBrightnessOnly);
+        // 键盘四码齐全（含流光溢彩 7），独立灯珠那一档按原厂边界不跟着发
+        Assert.Equal([1, 3, 6, 7], dev.KbEffects.ToArray());
+        // Logo / 尾灯是键盘之外的两颗，不占分区
         Assert.Equal(8, dev.ExtraLightAddrs["logo"]);
         Assert.Equal(7, dev.ExtraLightAddrs["tail"]);
-        // 三档性能模式都在（2026-12-03 用户确认采集时是跳过了这三步，不是没有）
+        // 性能 / 风扇 / 显卡与 NL5 一致
         Assert.Equal(["office", "game", "beast"], dev.Caps()["perf_modes"]!.AsArray()
                                                         .Select(x => x!.GetValue<string>()).ToArray());
-        // 没验证过的一项都不开放
-        Assert.False(dev.Caps()["fan_manual"]!.GetValue<bool>());
-        Assert.False(dev.Caps()["gfx_switch"]!.GetValue<bool>());
+        Assert.True(dev.Caps()["fan_manual"]!.GetValue<bool>());
+        Assert.True(dev.Caps()["fan_curve"]!.GetValue<bool>());
+        Assert.True(dev.Caps()["gfx_switch"]!.GetValue<bool>());
+        Assert.Equal([1, 2, 3], dev.Caps()["gfx_modes"]!.AsArray()
+                                     .Select(x => x!.GetValue<int>()).ToArray());
         // `/api/device` 的形态也一起钉住：界面 / 排障都读这一段
         var view = dev.View();
-        Assert.Equal("brightness", view["backlight"]!["mode"]!.GetValue<string>());
-        Assert.Equal([1, 3, 6], view["backlight"]!["effects"]!.AsArray()
+        Assert.Equal("rgb", view["backlight"]!["mode"]!.GetValue<string>());
+        Assert.Equal([1, 3, 6, 7], view["backlight"]!["effects"]!.AsArray()
                                      .Select(x => x!.GetValue<int>()).ToArray());
         Assert.True(view["lights"]!["logo"]!.GetValue<bool>());
         Assert.True(view["lights"]!["tail"]!.GetValue<bool>());
