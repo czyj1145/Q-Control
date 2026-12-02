@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Management;
 using QControl.Core.Devices;
+using QControl.Core.Ec;
 
 namespace QControl.Hal.Wmi;
 
@@ -82,6 +83,16 @@ public sealed class GmWmi : IDisposable
     /// <summary>单次读失败后的最大尝试次数（含首次）。</summary>
     public int Attempts { get; set; } = 3;
 
+    /// <summary>
+    /// 链路断路器：连续几次「整条命令失败」之后停下来（见 <see cref="EcBreaker"/>）。
+    /// 生活史：以前只有 <see cref="Attempts"/> 这一层单条重试，EC 一旦被拖住，
+    /// 每一发都要等满 15 秒超时，采样线程和写路径一起卡在同一个 EC 上。
+    /// </summary>
+    public EcBreaker Breaker { get; } = new();
+
+    /// <summary>断路器用的单调时钟（秒）。不读系统时间：115 次 NTP 校时都不会让它跳。</summary>
+    private static double NowSec => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+
     /// <summary>最近一次失败原因（诊断用；成功时清空）。</summary>
     public string? LastError { get; private set; }
 
@@ -127,6 +138,12 @@ public sealed class GmWmi : IDisposable
 
     public EcStats Stats => new(Interlocked.Read(ref _opsCount), Volatile.Read(ref _opsSeconds));
 
+    /// <summary>断路器快照。对外只给这个 —— 时钟由本类自己算，外面不需要知道基准。</summary>
+    public EcLinkState BreakerState() => Breaker.State(NowSec);
+
+    /// <summary>现在允许写吗（断开期间一律不允许，界面据此说"已暂停写入"）。</summary>
+    public bool WritesBlocked => Breaker.IsOpen;
+
     /// <summary>能不能拿到实例（拿不到 = 这台机器没有 RW_GMWMI，或 WMI 服务异常）。</summary>
     public (bool Ok, string? Detail) Available()
     {
@@ -170,6 +187,11 @@ public sealed class GmWmi : IDisposable
 
         lock (_lock)
         {
+            // 断路器先于节流：断开时不光是"别发"，连那 0.45 s 的等待也不该白等 ——
+            // 采样线程每秒撞一次，等满就是每秒多睡半秒。
+            if (!Breaker.Allow(NowSec, isWrite))
+                throw new EcTransportException(Breaker.BlockMessage(NowSec));
+
             for (var i = 0; i < tries; i++)
             {
                 Throttle(gap, isWrite, sub);
@@ -195,6 +217,7 @@ public sealed class GmWmi : IDisposable
                     }
 
                     LastError = null;
+                    Breaker.Success();
                     return resp;
                 }
                 catch (Exception e)
@@ -204,14 +227,20 @@ public sealed class GmWmi : IDisposable
                     Interlocked.Exchange(ref _opsSeconds, Math.Round(
                         Volatile.Read(ref _opsSeconds) + sw.Elapsed.TotalSeconds, 6));
                     lastReason = $"{e.GetType().Name}: {e.Message}";
-                    // WMI 层异常（COM 已死等）重试也没意义，直接抛
+                    // WMI 层异常（COM 已死等）重试也没意义，直接抛。
+                    // ⚠️ 也要记进断路器：COM 死了 = 后面几条一条都发不出去，
+                    //    不记的话每条命令都要各自走完 15 秒超时才回到这里。
                     if (e is ManagementException or InvalidOperationException)
+                    {
+                        Breaker.Fail(NowSec, lastReason);
                         throw new EcTransportException(lastReason, e);
+                    }
                 }
             }
         }
 
         LastError = lastReason;
+        Breaker.Fail(NowSec, lastReason);
         throw new EcTransportException($"EC 往返失败（试了 {tries} 次）：{lastReason}");
     }
 

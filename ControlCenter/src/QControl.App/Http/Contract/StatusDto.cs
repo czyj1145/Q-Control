@@ -149,6 +149,17 @@ public sealed class StatusEcDto
     // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住
     [JsonPropertyName("fan3_rpm")] public JsonElement? Fan3Rpm { get; init; }
     [JsonPropertyName("gpu_temp")] public long? GpuTemp { get; init; }
+    // ---- EC 链路（断路器）----
+    // 生成器跑不出来的四个键：`link_state` 有三个取值（ok / retrying / open），
+    // 样本里只有一种，所以手写并在这里说明语义（fixture 已同步，selftest 逐字段比对）。
+    //   ok       这一段没失败过
+    //   retrying 失败过但还在发，下一发成功就回 ok
+    //   open     连续失败到阈值，**已暂停写入**，link_retry_in_s 秒后放探针
+    [JsonPropertyName("link_state")] public string? LinkState { get; init; }
+    [JsonPropertyName("link_fails")] public long? LinkFails { get; init; }
+    [JsonPropertyName("link_retry_in_s")] public long? LinkRetryInS { get; init; }
+    // 空串 = 没有错误（不是 null：null 在 DTO 里意味着"类型未知"）
+    [JsonPropertyName("link_last_error")] public string? LinkLastError { get; init; }
     [JsonPropertyName("raw")] public string? Raw { get; init; }
 }
 

@@ -62,7 +62,11 @@
     "fan1_rpm": 2855,
     "fan2_rpm": 2840,
     "fan3_rpm": null,
-    "backlight_level": 2
+    "backlight_level": 2,
+    "link_state": "ok",
+    "link_fails": 0,
+    "link_retry_in_s": 0,
+    "link_last_error": ""
   },
   "perf": {
     "mode": "beast",

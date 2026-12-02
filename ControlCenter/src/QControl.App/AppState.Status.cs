@@ -478,10 +478,23 @@ public sealed partial class AppState
                 var ec = new JsonObject { ["error"] = e.Message };
                 EcStaleFallback.Merge(ec, _ec.CachedStatus(EcStaleMaxAge));
                 snap["ec"] = ec;
-                var (probe, _) = _ec.Transport.Available();
-                _ecAvailable = probe;
+                // ⚠️ 断路器断开时**不再**探 Available()：那本身是一次完整的 WMI 枚举，
+                //    每秒探一次等于把"停手"又还回去了一半。断开期间按"不可用"报，
+                //    恢复与否由断路器自己的探针决定（探针一通，下一拍就读到了）。
+                if (_ec.Transport.Breaker.IsOpen)
+                {
+                    _ecAvailable = false;
+                }
+                else
+                {
+                    var (probe, _) = _ec.Transport.Available();
+                    _ecAvailable = probe;
+                }
             }
         }
+        // EC 链路状态（断路器）跟着 ec 段走：界面靠它说"EC 无响应，已暂停写入"。
+        // 放在两条路径之外，成功帧与失败帧都带 —— 少了它界面就会把"暂停"显示成"正常"。
+        if (snap["ec"] is JsonObject ecNode) AttachEcLink(ecNode);
         snap["ec_available"] = _ecAvailable ?? false;
 
         // ---- EC 读不到的温度：原生通道兜底（2026-11-02 起，2026-11-28 去掉 HWiNFO）----
@@ -656,5 +669,30 @@ public sealed partial class AppState
         if (vm.Count > 0) outObj["vmem"] = vm;
 
         return outObj;
+    }
+
+    /// <summary>
+    /// 把 EC 链路状态挂进快照的 `ec` 段（断路器）。
+    ///
+    /// <para>
+    /// 三个状态，界面各说一句话，**互不冒充**：
+    /// <list type="bullet">
+    /// <item><c>ok</c>：这一段没失败过；</item>
+    /// <item><c>retrying</c>：失败过但还在发（下一发成功就自动回 <c>ok</c>）；</item>
+    /// <item><c>open</c>：连续失败到阈值，**已暂停写入**，<c>link_retry_in_s</c> 秒后放探针。</item>
+    /// </list>
+    /// </para>
+    /// <para>
+    /// ⚠️ 用空串而不是 null 表示"没有错误"：DTO 生成器把 null 当"类型未知"塞成
+    ///    <c>JsonElement?</c>，界面那边要多写一层没用的大小写判定。
+    /// </para>
+    /// </summary>
+    private void AttachEcLink(JsonObject ec)
+    {
+        var link = _ec.Transport.BreakerState();
+        ec["link_state"] = link.Open ? "open" : link.Fails > 0 ? "retrying" : "ok";
+        ec["link_fails"] = link.Fails;
+        ec["link_retry_in_s"] = link.RetryInSeconds;
+        ec["link_last_error"] = link.LastError ?? "";
     }
 }
