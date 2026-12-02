@@ -1456,7 +1456,11 @@ public sealed class EcHal : IDisposable
     /// <para>
     /// 字段含义（两次原厂抓包 + DSDT 实证）：
     /// <c>d0 = LED 地址（分区）</c>、<c>d(offset 11) = (effect&lt;&lt;4) | level</c>、
-    /// <c>a/b/c = B/G/R</c>。⚠️ 地址不要写 0（会让灯灭），255 也不是有效分区。
+    /// <c>a/b/c = B/G/R</c>。⚠️ 地址 0 = **整条灯带**：2026-12-02 真机实测（三区先逐条涂红，
+    /// 再一条命令写 `addr=0` 纯绿，三区同时变绿）。旧注释里「写 0 会灭灯」不成立 ——
+    /// 灭灯是**参数全 0**（地址 0 + 亮度 0 + 全黑）的结果，不是地址 0 本身。
+    /// 它是否连带 Logo/尾灯**未验证**（本机没有独立灯珠），业务路径仍只放 1~255。
+    /// 255 也不是有效分区。
     /// </para>
     /// </summary>
     public JsonObject SetBacklight(int level, int r = 255, int g = 255, int b = 255,
