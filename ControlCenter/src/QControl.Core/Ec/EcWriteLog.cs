@@ -95,12 +95,14 @@ public sealed class EcWriteLog
     private readonly object _lock = new();
     private long _dropped;
     private long _total;
+    private long _denied;
 
     public void Add(EcWriteAttempt attempt)
     {
         lock (_lock)
         {
             _total++;
+            if (attempt.Outcome == EcWriteOutcome.Denied) _denied++;
             _items.Enqueue(attempt);
             while (_items.Count > Capacity)
             {
@@ -135,6 +137,18 @@ public sealed class EcWriteLog
         get { lock (_lock) return _total; }
     }
 
+    /// <summary>
+    /// 本进程累计**被守卫拒绝**的写尝试次数（含被挤出队列的）。
+    ///
+    /// 为什么单拎一个计数：硬件防护要判"本该能写却被拒"（见 `GuardWatch`），
+    /// 而队列只有 40 条、会被风扇曲线的写入挤掉 —— 用 `Snapshot().Count(...)` 数出来的
+    /// 永远是"最近 40 条里被拒了几条"，不是"这段时间被拒了几次"。
+    /// </summary>
+    public long Denied
+    {
+        get { lock (_lock) return _denied; }
+    }
+
     public void Clear()
     {
         lock (_lock)
@@ -142,6 +156,7 @@ public sealed class EcWriteLog
             _items.Clear();
             _dropped = 0;
             _total = 0;
+            _denied = 0;
         }
     }
 

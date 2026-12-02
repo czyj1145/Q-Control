@@ -282,5 +282,24 @@
   "auto": false,
   "auto_temp": 90,
   "enabled": true
+ },
+ "guard": {
+  "enabled": true,
+  "cpu_warn_c": 95,
+  "cpu_crit_c": 100,
+  "gpu_warn_c": 85,
+  "gpu_crit_c": 90,
+  "warn_s": 12,
+  "crit_s": 4,
+  "clear_s": 8,
+  "hysteresis_c": 3,
+  "reraise_s": 120,
+  "denied_count": 3,
+  "denied_window_s": 60,
+  "write_max": 60,
+  "write_window_s": 10,
+  "write_cooldown_s": 3,
+  "write_enforce": true,
+  "ec_deny": []
  }
 }

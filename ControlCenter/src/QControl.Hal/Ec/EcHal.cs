@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using QControl.Core.Devices;
 using QControl.Core.Ec;
 using QControl.Core.Model;
+using QControl.Core.Safety;
 using QControl.Hal.Sys;
 using QControl.Hal.Wmi;
 
@@ -57,6 +58,18 @@ public sealed class EcHal : IDisposable
     /// </summary>
     private double _lastRealSysTs;
     private readonly EcWriteLog _writeLog = new();
+
+    /// <summary>
+    /// **禁写名单**（`0x0400` / `0x0204` 这类"没有写标定"的命令，见 <see cref="EcWriteShield"/>）。
+    /// 与"高危命令要 arm"是**两件事**：那类命令可以写、只是要多一次确认；这类是**不该写**。
+    /// </summary>
+    private readonly EcWriteShield _shield = new();
+
+    /// <summary>
+    /// **写入速率护栏**（见 <see cref="WriteStormGuard"/>）。正常使用离阈值有一个数量级，
+    /// 只在写命令失控循环时响；熔断期间写一律拒绝（如实报错，不假装成功）。
+    /// </summary>
+    private readonly WriteStormGuard _storm = new();
 
     /// <summary>型号 SKU 只在进程内探一次（见 <see cref="ProbeSkuOnce"/>）。</summary>
     private readonly object _skuLock = new();
@@ -147,6 +160,24 @@ public sealed class EcHal : IDisposable
     /// 读操作不留痕（每秒几十条，记了也没人看）。
     /// </summary>
     public EcWriteLog WriteLog => _writeLog;
+
+    /// <summary>禁写名单（只读视图 + 配置追加，见 <see cref="EcWriteShield"/>）。</summary>
+    public EcWriteShield Shield => _shield;
+
+    /// <summary>写入速率护栏（状态与阈值都在里面，见 <see cref="WriteStormGuard"/>）。</summary>
+    public WriteStormGuard Storm => _storm;
+
+    /// <summary>
+    /// 把 `presets.guard` 里的写入护栏参数套进本实例（由 App 层在启动与改配置后调）。
+    /// 只动阈值与开关，**不碰任何 EC 状态**。
+    /// </summary>
+    public static void ApplyStormPolicy(WriteStormGuard storm, GuardPolicy policy)
+    {
+        storm.MaxWrites = policy.StormMaxWrites;
+        storm.WindowSeconds = policy.StormWindowSeconds;
+        storm.CooldownSeconds = policy.StormCooldownSeconds;
+        storm.Enforce = policy.StormEnforce;
+    }
 
     // ================================================================ 权限
 
@@ -338,19 +369,25 @@ public sealed class EcHal : IDisposable
     // ================================================================ 守卫
 
     /// <summary>
-    /// 写命令的四道门。拒绝原因必须分开说，别都糊成"未验证"。
+    /// 写命令的**五道门**。拒绝原因必须分开说，别都糊成"未验证"。
     ///
-    /// 顺序：**机型/开关 → 管理员 → 内部总闸 → arm**。
+    /// 顺序：**禁写名单 → 机型/开关 → 管理员 → 内部总闸 → arm → 写入速率**。
+    /// 名单放最前：它和"有没有权限"无关，是"这道命令根本没有写标定"（见 <see cref="EcWriteShield"/>），
+    /// 也不该消耗 arm 配额。速率护栏放最后：它只记账放行，不该掩盖上面任何一条"确定性拒绝"。
     /// 管理员放在开关之后，是因为"用户自己把 EC 控制关了"比"没提权"更具体 ——
     /// 前者是他自己的选择（要给他出口），后者才是他需要去解决的事。
     ///
     /// 唯一的例外是**采集探针**（<see cref="OpenWriteProbe"/>）：它只替第一道门开一条缝
-    /// （白名单子命令 + TTL），其余三道一个字都不放宽。
+    /// （白名单子命令 + TTL），其余几道一个字都不放宽。
     /// </summary>
     private void RequireWrite(EcCommand cmd)
     {
         // ★ 判定依据是**命令方向**，不是子命令号（见类注释第 1 条）
         if (!cmd.IsWrite) return;
+
+        // ① 禁写名单：不管谁调、有没有 arm，一律不发
+        if (_shield.DenyReason(cmd.Sub) is { } deny)
+            throw new WriteDeniedException(deny);
 
         var dev = _device();
         if (!dev.WritesAllowed && !ProbeAllows(cmd.Sub))
@@ -369,6 +406,10 @@ public sealed class EcHal : IDisposable
             throw new WriteDeniedException(
                 $"{CmdTable.Hex(cmd.Sub)} 属高危命令（{CmdTable.Risk(cmd.Sub)}），"
                 + "需要先二次确认授权（arm）；若刚刚确认过，可能是另一个操作同时用掉了那份授权，请重试。");
+
+        // ⑥ 写入速率：熔断期一律不发（到点自动恢复，不需要人工干预）
+        if (!_storm.Allow(Now()))
+            throw new WriteDeniedException(_storm.BlockMessage(Now()));
     }
 
     // ================================================================ Win 键锁

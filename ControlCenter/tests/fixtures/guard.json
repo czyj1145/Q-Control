@@ -1,0 +1,83 @@
+{
+ "ok": true,
+ "enabled": true,
+ "level": "ok",
+ "capabilities": {
+  "thermal": {
+   "available": true,
+   "detail": "可读温度（CPU 62 ℃ / GPU 48 ℃）"
+  },
+  "tacho": {
+   "available": true,
+   "detail": "可读风扇转速"
+  },
+  "ec_link": {
+   "available": true,
+   "detail": "EC 链路正常"
+  },
+  "write_guard": {
+   "available": true,
+   "detail": "可写（守卫链：名单 → 开关 → 权限 → arm → 速率）"
+  },
+  "write_shield": {
+   "available": true,
+   "detail": "禁写名单：0x0204 / 0x0400"
+  },
+  "write_rate": {
+   "available": true,
+   "detail": "60 次 / 10 秒，超限拦截"
+  }
+ },
+ "policy": {
+  "enabled": true,
+  "cpu_warn_c": 95.0,
+  "cpu_crit_c": 100.0,
+  "gpu_warn_c": 85.0,
+  "gpu_crit_c": 90.0,
+  "warn_s": 12.0,
+  "crit_s": 4.0,
+  "clear_s": 8.0,
+  "hysteresis_c": 3.0,
+  "reraise_s": 120.0,
+  "denied_count": 3,
+  "denied_window_s": 60.0,
+  "write_max": 60,
+  "write_window_s": 10.0,
+  "write_cooldown_s": 3.0,
+  "write_enforce": true
+ },
+ "active": [],
+ "alerts": {
+  "kept": 0,
+  "total": 0,
+  "unacked": 0,
+  "dropped": 0,
+  "items": []
+ },
+ "ec": {
+  "link_open": false,
+  "fails": 0,
+  "opens": 0,
+  "retry_in_s": 0.0,
+  "last_error": null
+ },
+ "write": {
+  "allowed": true,
+  "admin": true,
+  "duty_taken": false,
+  "storm_tripped": false,
+  "storm_blocks": 0,
+  "storm_retry_in_s": 0.0,
+  "in_window": 0,
+  "denied_total": 0,
+  "denied_subs": [
+   "0x0204",
+   "0x0400"
+  ]
+ },
+ "stats": {
+  "alerts_total": 0,
+  "active": 0,
+  "unacked": 0
+ }
+}

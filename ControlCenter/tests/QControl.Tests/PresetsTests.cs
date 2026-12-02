@@ -19,9 +19,10 @@ public class PresetsTests
         // 清单来自导出的 presets.default.json（不是我凭印象列的 —— 第一版就列错了
         // osd/app/hwmon/gpu/power，实际这五项都不在 DEFAULT_PRESETS 里）。
         // 2026-11-28 去掉 HWiNFO 之后不再有 `hwinfo` 节（数据源三档已删除）。
+        // 2026-12-02 加 `guard`（硬件防护：阈值 / 开关 / 禁写名单 / 写入护栏）。
         var expected = new[]
         {
-            "version", "fan", "perf", "backlight", "gfx", "ec", "ui", "vendor", "log", "light",
+            "version", "fan", "perf", "backlight", "gfx", "ec", "ui", "vendor", "log", "light", "guard",
         };
         foreach (var s in expected)
             Assert.True(PresetDefaults.HasSection(s), $"默认配置缺配置节 {s}");

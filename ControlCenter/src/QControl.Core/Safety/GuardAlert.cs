@@ -1,0 +1,118 @@
+namespace QControl.Core.Safety;
+
+/// <summary>告警代码。**字符串是契约**（接口 / 日志 / 界面都用它做键），别随便改名。</summary>
+public static class GuardCodes
+{
+    /// <summary>温度越过告警线并持续成立。</summary>
+    public const string ThermalHigh = "thermal_high";
+
+    /// <summary>温度越过危险线（同样要求持续，只是秒数更短）。</summary>
+    public const string ThermalCritical = "thermal_critical";
+
+    /// <summary>风扇卡死（判据在 `FanStuckGuard`，这里只负责抬成一条告警）。</summary>
+    public const string FanStuck = "fan_stuck";
+
+    /// <summary>EC 链路被断路器断开（连续往返失败，写已停）。</summary>
+    public const string EcLinkLost = "ec_link_lost";
+
+    /// <summary>本该能写的场景下，写命令被守卫连续拒绝。</summary>
+    public const string WriteDenied = "write_denied";
+
+    /// <summary>EC 写入速率超过护栏阈值（写命令可能失控循环）。</summary>
+    public const string WriteStorm = "write_storm";
+
+    public static string Title(string code) => code switch
+    {
+        ThermalHigh => "温度偏高",
+        ThermalCritical => "温度危险",
+        FanStuck => "风扇卡死",
+        EcLinkLost => "EC 无响应",
+        WriteDenied => "EC 写入被拒",
+        WriteStorm => "EC 写入速率超限",
+        _ => code,
+    };
+}
+
+/// <summary>告警级别。数值可直接比大小（谁更严重）。</summary>
+public enum GuardSeverity
+{
+    /// <summary>提示：不影响使用，但值得知道。</summary>
+    Info = 0,
+
+    /// <summary>告警：需要用户处理或留意（高温、写入被拒）。</summary>
+    Warn = 1,
+
+    /// <summary>危险：已经处在会伤硬件/丢数据的边缘（危险温度）。</summary>
+    Critical = 2,
+}
+
+public static class GuardSeverityText
+{
+    public static string Key(GuardSeverity s) => s switch
+    {
+        GuardSeverity.Critical => "critical",
+        GuardSeverity.Warn => "warn",
+        _ => "info",
+    };
+
+    public static string Chinese(GuardSeverity s) => s switch
+    {
+        GuardSeverity.Critical => "危险",
+        GuardSeverity.Warn => "告警",
+        _ => "提示",
+    };
+}
+
+/// <summary>
+/// 一条告警（不含墙钟时间：判定器只认"传进来的秒"，时间戳由 App 层落库时打）。
+/// </summary>
+/// <param name="Code">见 <see cref="GuardCodes"/>。</param>
+/// <param name="Severity">级别（可能随条件变化上调）。</param>
+/// <param name="Title">一句话标题（给界面/日志）。</param>
+/// <param name="Detail">具体数值与判据（复盘时看这个）。</param>
+/// <param name="HeldSeconds">这一条的条件已经持续了多久。</param>
+public readonly record struct GuardAlert(
+    string Code,
+    GuardSeverity Severity,
+    string Title,
+    string Detail,
+    double HeldSeconds);
+
+/// <summary>
+/// 一拍读数（判定器的唯一输入）。**全部允许 null**：读不到就不参与判据，
+/// 绝不拿 0 或上一次的值冒充。
+/// </summary>
+public readonly record struct GuardSample(
+    double? CpuTempC,
+    double? GpuTempC,
+    int? CpuRpm,
+    int? GpuRpm,
+    bool EcLinkOpen,
+    string? EcLinkError,
+    bool FanStuck,
+    string? FanStuckReason,
+    int? FanStuckFan,
+    bool WritesAllowed,
+    bool Admin,
+    int DeniedWritesTotal,
+    bool StormTripped,
+    int StormBlocks);
+
+/// <summary>
+/// 一拍判定的结果。
+/// <para>
+/// <see cref="Active"/> = 现在仍然成立的告警（界面画这个）；
+/// <see cref="Raised"/> = **这一拍新产生或升级**的（App 只把这一部分写进日志/告警库，
+/// 否则每秒一条会立刻把日志刷满）；<see cref="Cleared"/> = 这一拍恢复的代码。
+/// </para>
+/// </summary>
+public readonly record struct GuardSnapshot(
+    IReadOnlyList<GuardAlert> Active,
+    IReadOnlyList<GuardAlert> Raised,
+    IReadOnlyList<string> Cleared,
+    GuardSeverity? Highest)
+{
+    public bool Ok => Active.Count == 0;
+
+    public static GuardSnapshot Empty { get; } = new([], [], [], null);
+}
