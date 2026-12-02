@@ -494,6 +494,9 @@ internal static class Program
                     // 诊断口：导出 ACPI 表（DSDT / SSDT）到 logs\acpi-<时间戳>\
                     "/api/debug/acpi" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.DebugAcpi(), ApiResponse.JsonOptions),
+                    // 诊断口：EC 的 256 字节 RAM 原样读回（只读，PawnIO LpcACPIEC）
+                    "/api/debug/ecram" => System.Text.Json.JsonSerializer
+                        .SerializeToUtf8Bytes(s.DebugEcRam(), ApiResponse.JsonOptions),
                     "/api/hardware" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.HardwareInfo(), ApiResponse.JsonOptions),
                     _ => null,

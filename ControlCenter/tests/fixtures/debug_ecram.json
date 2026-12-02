@@ -1,0 +1,4 @@
+{
+  "ok": false,
+  "error": "纯桩模式：没有 EC（真机走 PawnIO 的 LpcACPIEC 端口通道，需要管理员）"
+}

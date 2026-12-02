@@ -42,6 +42,8 @@ internal static class Router
         // 诊断口：导出 ACPI 表（DSDT / SSDT）到 logs\acpi-<时间戳>\。
         // 用来回答「这台机器到底有几档显卡模式」—— 看固件里 GFXT 的分支数，不靠 EC 读数猜。
         ["/api/debug/acpi"] = "debug_acpi",
+        // 诊断口：EC 的 256 字节 RAM 原样读回（只读，走 PawnIO 的 LpcACPIEC 端口通道）。
+        ["/api/debug/ecram"] = "debug_ecram",
     };
 
     /// <summary>POST 端点全集。**路径必须存在**，否则界面会当 404 处理。</summary>

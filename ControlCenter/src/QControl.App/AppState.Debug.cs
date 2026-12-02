@@ -275,5 +275,38 @@ public sealed partial class AppState
         return result;
     }
 
+    /// <summary>
+    /// `GET /api/debug/ecram`：把 EC 的 256 字节 RAM 原样读回来（只读，走 PawnIO 的 LpcACPIEC）。
+    ///
+    /// 用来看 WMI 命令口拿不到的东西：DSDT 的 `ERAM` 字段表里有一批 ACPI 从不引用的字节
+    /// （电池容量区、面板参数、固件私有标志）。排查「某功能固件到底支不支持」时，
+    /// 这是唯一不写硬件的证据来源。
+    ///
+    /// ⚠️ 只读；读不到时 `ok:false` + 原因，**不回全 0 冒充数据**。
+    /// </summary>
+    public JsonObject DebugEcRam()
+    {
+        var bytes = QControl.Hal.PawnIo.EcRamPort.Read(0, 0x100);
+        if (bytes is null)
+        {
+            return new JsonObject
+            {
+                ["ok"] = false,
+                ["error"] = QControl.Hal.PawnIo.EcRamPort.LastError ?? "读不到 EC RAM",
+                ["probe"] = QControl.Hal.PawnIo.EcRamPort.Probe(),
+            };
+        }
+
+        var arr = new JsonArray();
+        foreach (var b in bytes) arr.Add(b);
+
+        return new JsonObject
+        {
+            ["ok"] = true,
+            ["hex"] = Convert.ToHexString(bytes),
+            ["bytes"] = arr,
+        };
+    }
+
     private static bool Truthy(JsonNode? n) => Device.Truthy(n);
 }
