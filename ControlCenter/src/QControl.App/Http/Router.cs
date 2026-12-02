@@ -75,6 +75,8 @@ internal static class Router
         // ---- GPU 超频（NVML）----
         ["/api/gpu/oc"] = "应用显存 / 核心超频",
         ["/api/gpu/oc/reset"] = "超频复位",
+        // 驱动不保存 offset ⇒ 用户显式开启后，开机 / 唤醒自动写回（默认关）
+        ["/api/gpu/oc/auto"] = "「重启后自动应用」开关（enabled；只写配置，不写硬件）",
         // ---- 应用设置 ----
         ["/api/app/settings"] = "开机自启 / 启动方式 / 主题 / OSD",
         // 键盘：低级键盘钩子吞掉左右 Win 键（进程内；控制中心退出即自动恢复）

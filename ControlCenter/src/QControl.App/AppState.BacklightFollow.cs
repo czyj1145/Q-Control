@@ -340,6 +340,10 @@ public sealed partial class AppState
         // 唤醒同样会把 `0x0205` 钉的转速清掉、可能连 `0x0206` 的接管标志一起清，
         // 所以风扇侧的进程内状态必须跟着作废（只清内存，不写 EC；见 EcHal.OnSystemResume）。
         _ec.OnSystemResume();
+
+        // 显卡超频：NVML 的时钟偏移是驱动运行时状态，S3 醒来大概率也归零。
+        // 只有用户显式开了「重启后自动应用」才写（见 AppState.GpuOc.cs 的铁律①）。
+        ScheduleResumeGpuOcReplay();
         // 先记时刻再置位：读的一方看到 1 时，时刻一定已经写好了
         Interlocked.Exchange(ref _blResumeReplayAtMs, Environment.TickCount64);
         Interlocked.Exchange(ref _blResumeReplayPending, 1);

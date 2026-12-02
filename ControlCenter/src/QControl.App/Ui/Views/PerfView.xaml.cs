@@ -2141,6 +2141,7 @@ public partial class PerfView : UserControl
             // 连 DTO 都没拿到（这一拍读取失败 / 后端线路断了）：卡片留着，但一个能点的都没有
             OcNameBox.Visibility = Visibility.Collapsed;
             OcNow.Text = "--";
+            OcAutoSwitch.IsOn = false;
             SyncOcEnabled();
             return;
         }
@@ -2187,6 +2188,18 @@ public partial class PerfView : UserControl
 
         _ocNvml = dto.Status;
         UpdateOcLive();
+
+        // 「重启后自动应用」只认后端真值（与其它开关同一条规矩：点击不改状态，
+        // 写完/读回才渲染）。它记的值在 ToolTip 里说清楚 —— 开关本身只有一个布尔。
+        OcAutoSwitch.IsOn = dto.Auto?.Enabled == true;
+        var autoCore = dto.Auto?.Core ?? 0;
+        var autoMem = dto.Auto?.Mem ?? 0;
+        OcAutoSwitch.ToolTip = dto.Auto?.Enabled == true
+            ? $"已开启：开机与睡眠唤醒时自动写回 核心 {Signed(autoCore)} / 显存 {Signed(autoMem)} MHz"
+              + "（驱动本身不保存超频值，重启必归零）"
+            : "打开后，开机和睡眠唤醒时自动把当前这组核心 / 显存偏移写回驱动"
+              + "（驱动本身不保存超频值，重启必归零）。默认关闭：不打开就只在本次开机内有效。";
+
         SyncOcEnabled();
     }
 
@@ -2218,6 +2231,8 @@ public partial class PerfView : UserControl
         //    ② _ocBusy（请求进行中防重入，Click 里也有 if 兜底）。
         OcApplyButton.IsEnabled = live && !_ocBusy;
         OcResetButton.IsEnabled = live && !_ocBusy;
+        // 「重启后自动应用」也要 live：读不到显卡就没法记录"当前生效值"（后端会拒绝）。
+        OcAutoSwitch.IsEnabled = live && !_ocBusy;
 
         string text;
         string? tip;
@@ -2392,6 +2407,48 @@ public partial class PerfView : UserControl
             // ⚠️ 别写死成 IsEnabled = true：显卡读不到时这两颗按钮本来就该是灰的
             SyncOcEnabled();
             RefreshOc();
+        }
+    }
+
+    /// <summary>
+    /// 「重启后自动应用」开关（2026-12-02）。点一次只改配置，**不写硬件** ——
+    /// 真正写入发生在下次开机 / 唤醒（后端 `ReplayGpuOc`）。
+    ///
+    /// ⚠️ 同其它开关：点击不改 <c>IsOn</c>，成败都回来后端真值。
+    /// ⚠️ 打开时后端记的是**驱动里此刻生效**的值；滑块上拖了没点应用的改动不会被记住
+    ///    （否则会凭空多出一档没人确认过的偏移）。所以这里要明确告诉用户"先点应用"。
+    /// </summary>
+    private async void OcAuto_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ocBusy) return;
+        var want = !OcAutoSwitch.IsOn;
+
+        _ocBusy = true;
+        SyncOcEnabled();
+        try
+        {
+            var result = await Task.Run(() => _api.Post("/api/gpu/oc/auto",
+                new JsonObject { ["enabled"] = want }));
+
+            if (!result.Ok)
+            {
+                Toast(result.Why("保存失败"), false);
+                return;
+            }
+
+            var noop = result.Raw?["noop"] is JsonValue nv && nv.TryGetValue<bool>(out var b) && b;
+            Toast(want
+                    ? noop
+                        ? "已开启：但当前偏移是 0，把滑块拖到想要的值点「应用」后才会被记住"
+                        : "已开启：开机与睡眠唤醒时自动写回这组超频值"
+                    : "已关闭：开机不再自动应用超频",
+                true);
+        }
+        finally
+        {
+            _ocBusy = false;
+            SyncOcEnabled();
+            RefreshOc();        // 回读真值（含后端记下的 core/mem，ToolTip 要用）
         }
     }
 

@@ -410,6 +410,19 @@
                       ToolTip="把核心/显存频率偏移归零（不清温度与功耗读数）"/>
               <TextBlock x:Name="OcNow" Text="读取中…" Style="{StaticResource RowLabel}"/>
             </StackPanel>
+
+            <!-- 「重启后自动应用」（2026-12-02 用户报「重启后超频恢复为 0」）：
+                 NVML 的时钟偏移是**驱动运行时状态**，重启 / 驱动重载即归零，官方没有任何
+                 持久化接口 —— 只能我们自己记下来再写一遍。默认关（缺键即关），
+                 打开后开机与睡眠唤醒各重放一次，写的是配置里记着的那组值。 -->
+            <DockPanel Margin="0,10,0,0" LastChildFill="True">
+              <ctrl:SwitchButton x:Name="OcAutoSwitch" DockPanel.Dock="Right"
+                                 Style="{StaticResource SwitchButton}"
+                                 VerticalAlignment="Center" Click="OcAuto_Click"
+                                 ToolTip="打开后，开机和睡眠唤醒时自动把当前这组核心 / 显存偏移写回驱动（驱动本身不保存超频值，重启必归零）。&#10;默认关闭：不打开就只在本次开机内有效。"/>
+              <TextBlock Text="重启后自动应用" Style="{StaticResource RowLabel}"
+                         VerticalAlignment="Center"/>
+            </DockPanel>
           </StackPanel>
 
           <!-- 实时值：温度 / 功耗 / 核心频率 / 显存频率 / 电源状态 / PCIe 带宽

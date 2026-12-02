@@ -854,6 +854,8 @@ public sealed partial class AppState
             ["cap"] = cap,
             ["status"] = Nvml.Status(),
             ["limits"] = limits,
+            // 「重启后自动应用」的现状（见 AppState.GpuOc.cs）：界面那颗开关只认这里
+            ["auto"] = GpuOcAutoState(),
         };
     }
 
@@ -862,8 +864,10 @@ public sealed partial class AppState
     ///
     /// ⚠️ 入参是**有效 MHz**，先过安全边界（`gpu_oc_core` / `gpu_oc_mem`），
     ///    再换算成驱动原值（显存 ×2）。
-    /// ⚠️ **不落 model.json**：驱动每次重启都会把 offset 归零，存了反而会让界面显示一个
-    ///    "其实没生效"的值 —— 滑块只如实反映驱动里的当前值。
+    /// ⚠️ 驱动不保存 offset（重启即归零），所以"记住"必须显式开启：
+    ///    只有 `presets.gpu_oc.enabled` 为 true 时，写成功后才把**回读的生效值**同步进
+    ///    `presets.gpu_oc`（见 <see cref="SyncGpuOcAutoAfterApply"/>）；关着时一个字节都不落盘，
+    ///    滑块只如实反映驱动里的当前值。
     /// </summary>
     public JsonObject ApplyGpuOc(JsonObject body)
     {
@@ -885,7 +889,13 @@ public sealed partial class AppState
             return new JsonObject { ["ok"] = false, ["error"] = "偏移值非法：" + e.Message };
         }
 
-        return Nvml.Apply(coreRaw, memRaw);
+        var res = Nvml.Apply(coreRaw, memRaw);
+        if (res["ok"] is JsonValue v && v.TryGetValue<bool>(out var ok) && ok)
+        {
+            try { SyncGpuOcAutoAfterApply(); }
+            catch (Exception e) { Console.Error.WriteLine("[gpu-oc] 同步记忆值失败：" + e.Message); }
+        }
+        return res;
     }
 
     /// <summary>`POST /api/gpu/oc/reset`：两个时钟域归零。</summary>

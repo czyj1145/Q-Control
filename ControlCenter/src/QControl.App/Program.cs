@@ -448,6 +448,11 @@ internal static class Program
                     Console.WriteLine("[cpu] 总开关关着：跳过开机重放（不写 MSR）");
                 }
 
+                // 显卡超频：NVML 的时钟偏移同样是易失的（驱动重载即归零），只能自己写回。
+                // ⚠️ 与 CPU 同一条规矩：**用户显式开了「重启后自动应用」才写**（默认关）。
+                // 延迟到 dGPU 就绪之后再动（服务常比显卡驱动早起来），失败只记日志。
+                state.ScheduleBootGpuOcReplay();
+
                 var s = state;
                 Router.UseRealData(path => path switch
                 {

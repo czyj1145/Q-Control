@@ -46,11 +46,23 @@ public sealed class GpuOcStateCapMemDto
 public sealed class GpuOcStateDto
 {
     [JsonPropertyName("admin_hint")] public bool? AdminHint { get; init; }
+    [JsonPropertyName("auto")] public GpuOcStateAutoDto? Auto { get; init; }
     [JsonPropertyName("available")] public bool? Available { get; init; }
     [JsonPropertyName("cap")] public GpuOcStateCapDto? Cap { get; init; }
     [JsonPropertyName("limits")] public GpuOcStateLimitsDto? Limits { get; init; }
     [JsonPropertyName("ok")] public bool? Ok { get; init; }
     [JsonPropertyName("status")] public GpuOcStateStatusDto? Status { get; init; }
+}
+
+/// <summary>
+/// 「重启后自动应用」的记忆（`presets.gpu_oc`）。`enabled=false` 时开机 / 唤醒一个字节都不写；
+/// `core` / `mem` 是上次记住的有效 MHz（关掉后仍保留，便于重新打开时拿回原值）。
+/// </summary>
+public sealed class GpuOcStateAutoDto
+{
+    [JsonPropertyName("core")] public long? Core { get; init; }
+    [JsonPropertyName("enabled")] public bool? Enabled { get; init; }
+    [JsonPropertyName("mem")] public long? Mem { get; init; }
 }
 
 public sealed class GpuOcStateLimitsDto

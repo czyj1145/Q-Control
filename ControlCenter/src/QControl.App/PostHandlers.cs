@@ -108,6 +108,8 @@ internal static class PostHandlers
             // ---- GPU 超频（NVML 时钟偏移；写需要管理员，没权限时如实报 4）----
             "/api/gpu/oc" => GpuOc(req, st),
             "/api/gpu/oc/reset" => Ok(st.ResetGpuOc()),
+            // 「重启后自动应用」：只改记忆（presets.gpu_oc），一次硬件都不写
+            "/api/gpu/oc/auto" => GpuOcAuto(req, st),
             // 诊断：当场 GC + 归还工作集（关窗 / 空闲会自动做，这条只用于实测与排障）
             "/api/debug/mem/trim" => Ok(st.TrimWorkingSetNow()),
 
@@ -1404,6 +1406,22 @@ internal static class PostHandlers
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
         return Ok(st.ApplyGpuOc(body));
+    }
+
+    /// <summary>
+    /// `body: {"enabled": true|false}` —— 「重启后自动应用」开关。
+    ///
+    /// 只写 `presets.gpu_oc`，**不碰硬件**：打开时记下的是驱动里此刻生效的值，
+    /// 真正的写入发生在下次开机 / 唤醒（`AppState.GpuOc.cs` 的 `ReplayGpuOc`）。
+    /// 读不到显卡时开不起来（没有值可记）—— 回 `ok:false` + 原因，界面把开关拨回去。
+    /// </summary>
+    private static ApiResponse GpuOcAuto(ApiRequest req, AppState st)
+    {
+        if (!TryBody(req, out var body, out var bad)) return bad!;
+        if (body["enabled"] is not JsonValue v || !v.TryGetValue<bool>(out var on))
+            return ApiResponse.Json(
+                """{"ok":false,"error":"缺少 enabled（true / false）"}""", 400);
+        return Ok(st.SetGpuOcAuto(on));
     }
 
     // ================================================================ OSD
