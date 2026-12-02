@@ -169,6 +169,16 @@ public class Nl5FamilyMatchTests
     }
 
     [Fact]
+    public void ZERO不会被SKU升级成猎刃16()
+    {
+        // ZERO 是 NLZD 那块板、不是 NL5 模具（2026-12-02 用户指正）。`BetterBySku` 的第三道门
+        // 是「同模具家族」—— 这里必须拦住，否则一台 SKU 报 0x33 的 ZERO 会被换成
+        // 三风扇 + Logo 的猎刃16 档案，又回到"多画一路风扇"那条老路上。
+        Assert.Null(DeviceResolver.BetterBySku(DeviceOf("thunderobot-zero"), 0x33));
+        Assert.Null(DeviceResolver.BetterBySku(DeviceOf("thunderobot-zero"), 0x35));
+    }
+
+    [Fact]
     public void 雷神ZERO的型号名不能被别家厂商捡走()
     {
         // 「ZERO」是个通用词（微星 / 机械革命都有同名系列），必须连厂商和板号一起对上。

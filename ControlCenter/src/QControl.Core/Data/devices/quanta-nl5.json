@@ -2,7 +2,7 @@
   "id": "quanta-nl5",
   "name": "广达 NL5",
   "vendor": "COLORFUL / 雷神（同模具）",
-  "mold": "Quanta NL5（NLXB / NLZD / NLZE / NLY）",
+  "mold": "Quanta NL5（NLXB / NLZE / NLY）",
   "verified": true,
   "priority": 100,
   "match_codes": ["NL5", "NLXB", "NLZD", "NLZE", "NLY"],
