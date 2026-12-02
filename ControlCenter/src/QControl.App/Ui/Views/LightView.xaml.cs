@@ -306,6 +306,10 @@ public partial class LightView : UserControl
             return;
         }
 
+        // 列数 = 本机灯效数：只有三种时按四列排会挤在左边、右边空一格
+        // （用户 2026-12-03："三种背光模式调整下间距，改成左中右"）。
+        EffHost.Columns = Math.Max(1, _effects.Length);
+
         foreach (var (code, name, icon) in _effects)
         {
             var stack = new StackPanel { Orientation = Orientation.Vertical };
