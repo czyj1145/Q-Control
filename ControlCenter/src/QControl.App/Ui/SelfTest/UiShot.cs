@@ -191,7 +191,7 @@ internal static class UiShot
             "即将切换到「狂暴模式」\n\n"
             + "这会向 EC 的 APMD 寄存器下发 0x00，并同步切换 Windows 电源计划「高性能」。",
             "切换", "取消"),
-        // 显卡模式**写入前**的确认框：正文 + 尾部块，换行挤不挤只能看图判断。
+        // 已验证机型的确认框：只有正文（不带免责声明、不勾选），换行挤不挤只能看图判断。
         // 文案直接取 GfxPrompt 那份（同一个方法），别在这里抄第二遍。
         "gfx-confirm" => GfxPrompt.ConfirmAsync(window, "集显输出", "独显直连",
             verified: true, deviceName: "隐星 G16 Pro", acknowledged: false),

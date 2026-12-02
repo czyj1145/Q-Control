@@ -648,6 +648,7 @@ public partial class PerfView : UserControl
 
         // 确认框的文案 / 警告 / 勾选门全在 GfxPrompt（`--ui-dialog gfx-*` 拍的是同一份），
         // 这里只把"切哪一档、当前哪一档、这台验没验过 / 认没认过"递进去。
+        // 已验证机型那一版**只有正文**（不带免责声明、不勾选），未适配机型才有警告 + 勾选门。
         var go = await GfxPrompt.ConfirmAsync(this, _api.GfxName(code),
             _status?.GfxMode is { } cur ? _api.GfxName(cur) : null,
             verified, _status?.Device?.Name,
