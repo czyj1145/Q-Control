@@ -151,8 +151,8 @@ public class Nl5FamilyMatchTests
     [Fact]
     public void 雷神ZERO但板号不是NLZD不套这份档案()
     {
-        // 2023 与 2024 款模具基本没变（同一块板），2025 款大改（2026-12-02 用户说明）。
-        // 所以识别必须带板号：只认型号名 ZERO 会把 2025 也拉进来，按错的偏移读温度。
+        // 2023 与 2024 款是同一块板（2026-12-02 用户说明）。型号名 ZERO 本身不足以认机型：
+        // 同名 / 同系列还有别的平台，只认名字就会拿错偏移读温度。
         var ident = new JsonObject
         {
             ["system_vendor"] = "THUNDEROBOT",
