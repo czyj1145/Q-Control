@@ -178,6 +178,12 @@ public partial class MainWindow : Window
     private Border? _chipFanHost;
     private Border? _warnAdmin;
     private Border? _warnDevice;
+
+    /// <summary>
+    /// 「采样停止」胶囊：后端采样线程卡住时，界面上的温度/转速会停在最后一帧 ——
+    /// 那串数字看着完全正常，实际已经不动了。没有这颗胶囊，用户会拿旧数据判断机器状态。
+    /// </summary>
+    private Border? _warnStale;
     private Button? _themeButton;
 
     // 提示条（toast）：整窗只有一个，新的覆盖旧的
@@ -479,6 +485,9 @@ public partial class MainWindow : Window
         _warnDevice = WarnChip("⚠ 写入未验证 · 只读",
             "这台机型的写入没有经过作者复核，或「EC 控制」被关掉：写操作一律 403。"
             + "\n文案与提示按 status.device 现算（见 UpdateChips），这里只是初始值。");
+        _warnStale = WarnChip("⚠ 采样停止",
+            "后端的采样线程卡住了（通常是在等 EC 返回）：这些数字停在最后一帧，不是实时值。"
+            + "\n采样恢复后这颗胶囊会自动消失；持续不恢复可以退出重开控制中心。");
     }
 
     private Border WarnChip(string text, string tip)
@@ -778,6 +787,7 @@ public partial class MainWindow : Window
             ShowChip(_chipFanHost, true);
             if (_warnAdmin is not null) _warnAdmin.Visibility = Visibility.Collapsed;
             if (_warnDevice is not null) _warnDevice.Visibility = Visibility.Collapsed;
+            if (_warnStale is not null) _warnStale.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -836,7 +846,45 @@ public partial class MainWindow : Window
             }
             _warnDevice.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         }
+
+        UpdateStaleChip(status);
     }
+
+    /// <summary>
+    /// 采样心跳：拿快照里的 `ts`（UTC 秒）跟现在比。超过 <see cref="StaleAfterSeconds"/> 就说明
+    /// 后端这一拍已经很久没出来了 —— 采样间隔是 0.5 秒（插电）/ 2 秒（电池），6 秒足够排除偶然。
+    ///
+    /// <para>
+    /// 为什么按 `ts` 而不是"界面有没有收到响应"：后端可能还在应答（返回的是**旧的**那一帧），
+    /// 响应正常但数据是死的 —— 那种情况只有看时间戳才认得出来。
+    /// </para>
+    /// <para>
+    /// ⚠️ 墙钟被对时后会跳，`age` 可能是负数或离谱的大数：负数 / 超过一小时都不显示，
+    ///    宁可漏报一次，也不要挂一颗"采样停止 3600 秒"的假警报。
+    /// </para>
+    /// </summary>
+    private void UpdateStaleChip(StatusDto status)
+    {
+        if (_warnStale is null) return;
+
+        var age = status.Ts is { } ts
+            ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0 - ts
+            : double.NaN;
+
+        if (double.IsNaN(age) || age < 0 || age > 3600)
+        {
+            _warnStale.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var stale = age >= StaleAfterSeconds;
+        _warnStale.Visibility = stale ? Visibility.Visible : Visibility.Collapsed;
+        if (stale && _warnStale.Child is TextBlock tb)
+            tb.Text = $"⚠ 采样停止 {age:0} 秒";
+    }
+
+    /// <summary>快照超过这么久没更新就挂「采样停止」胶囊（秒）。见 <see cref="UpdateStaleChip"/>。</summary>
+    private const int StaleAfterSeconds = 6;
 
     private static void ShowChip(FrameworkElement? chip, bool show)
     {
