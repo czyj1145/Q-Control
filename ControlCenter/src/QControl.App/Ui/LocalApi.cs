@@ -336,6 +336,15 @@ internal sealed class LocalApi
     public JsonObject? Guard() => _state?.GuardState();
 
     /// <summary>
+    /// 本次开机因崩溃自动关闭超频 / 降压的说明；null = 没有降级。
+    ///
+    /// ⚠️ 纯内存读取（不碰 NVML / EC），可以在每秒 tick 里调 —— 见面窗口进场时弹一次提示。
+    /// 为什么要弹：开关被自动关掉后，用户只看到它变灰，会以为"设置丢了"；
+    /// 告警虽然记在关于页，但没人会主动去翻。
+    /// </summary>
+    public string? CrashDemoteNote => _state?.CrashDemoteNote;
+
+    /// <summary>
     /// 区间记录的现状（手动 / 自动那两格）—— 关于页在**可见时每 2 秒**对齐一次。
     ///
     /// 为什么需要：自动档什么时候开一段、什么时候收，都不是用户点的；页面只在切进来时

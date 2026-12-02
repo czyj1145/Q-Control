@@ -41,6 +41,10 @@ public sealed partial class AppState
             ["enabled"] = cfg.Enabled,
             ["core"] = cfg.Core,
             ["mem"] = cfg.Mem,
+            // 本次开机是否因崩溃被自动关掉（note 非空 = 界面要说明原因，
+            // 否则用户只看到开关自己变灰，会以为设置丢了）
+            ["demoted"] = _skipReplayForCrash,
+            ["note"] = _crashDemoteNote,
         };
     }
 
@@ -59,6 +63,11 @@ public sealed partial class AppState
             Console.WriteLine("[gpu-oc] 已关闭「重启后自动应用」：开机 / 唤醒不再写驱动");
             return new JsonObject { ["ok"] = true, ["enabled"] = false, ["applied"] = false };
         }
+
+        // 用户明确重新打开 ⇒ 本次的"崩溃降级"标记与提示一起作废：
+        // 之后唤醒重放照常走，界面也不会再弹"已自动关闭"。
+        _skipReplayForCrash = false;
+        _crashDemoteNote = null;
 
         var cap = Nvml.Capability(refresh: true);
         if (cap["ok"] is not JsonValue okv || !okv.TryGetValue<bool>(out var ok) || !ok)

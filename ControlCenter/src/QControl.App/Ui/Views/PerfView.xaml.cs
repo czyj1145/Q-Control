@@ -2195,17 +2195,27 @@ public partial class PerfView : UserControl
         var autoOn = dto.Auto?.Enabled == true;
         var autoCore = dto.Auto?.Core ?? 0;
         var autoMem = dto.Auto?.Mem ?? 0;
+        var demoted = dto.Auto?.Demoted == true;
+        var autoNote = dto.Auto?.Note;
         OcAutoSwitch.IsOn = autoOn;
-        OcAutoSwitch.ToolTip = !autoOn
-            ? "打开后，开机和睡眠唤醒时自动把已经生效的超频写回驱动"
-              + "（驱动本身不保存超频值，重启必会归零）。\n"
-              + "只记录已经生效的值：拖了滑块请先点「应用」，再打开这个开关。"
-            : autoCore == 0 && autoMem == 0
-                ? "已开启，但记住的是 0 / 0：先把滑块拖到想要的值点「应用」，"
-                  + "之后开机与睡眠唤醒才会写回。"
-                : $"已开启：开机与睡眠唤醒时自动写回 核心 {Signed(autoCore)} / 显存 {Signed(autoMem)} MHz"
-                  + "（驱动本身不保存超频值，重启必会归零）。\n"
-                  + "改完点「应用」会自动更新记录；点「复位」会把记录清成 0，开机不再写回。";
+        OcAutoSwitch.ToolTip =
+            // 被硬件防护自动关掉的（上次蓝屏 / 显卡驱动反复重置）：先说清为什么，
+            // 否则用户只会看到开关自己变灰、以为设置丢了。
+            demoted && !autoOn
+                ? (string.IsNullOrWhiteSpace(autoNote)
+                       ? "上次崩溃后已被自动关闭。确认机器稳定后可以重新打开。"
+                       : autoNote)
+                  + "\n不是故障：这是硬件防护在拦「重启后照旧写回可疑值」造成的连环崩溃。"
+                : !autoOn
+                    ? "打开后，开机和睡眠唤醒时自动把已经生效的超频写回驱动"
+                      + "（驱动本身不保存超频值，重启必会归零）。\n"
+                      + "只记录已经生效的值：拖了滑块请先点「应用」，再打开这个开关。"
+                    : autoCore == 0 && autoMem == 0
+                        ? "已开启，但记住的是 0 / 0：先把滑块拖到想要的值点「应用」，"
+                          + "之后开机与睡眠唤醒才会写回。"
+                        : $"已开启：开机与睡眠唤醒时自动写回 核心 {Signed(autoCore)} / 显存 {Signed(autoMem)} MHz"
+                          + "（驱动本身不保存超频值，重启必会归零）。\n"
+                          + "改完点「应用」会自动更新记录；点「复位」会把记录清成 0，开机不再写回。";
 
         SyncOcEnabled();
     }

@@ -66,6 +66,8 @@ public partial class MainWindow : Window
 
     private readonly LocalApi _api;
     private readonly DispatcherTimer _timer;
+    /// <summary>「上次崩溃已自动关闭超频 / 降压」的提示只弹一次（每个界面会话）。</summary>
+    private bool _crashNoteShown;
     private readonly Dictionary<string, ToggleButton> _nav = new();
 
     /// <summary>
@@ -667,6 +669,15 @@ public partial class MainWindow : Window
         // 后端那份快照是内存拼的、不发请求，但也没必要半秒解析一次 JSON ——
         // 自动检查一天一次，手动检查几秒出结果，2 秒的滞后用户看不出来。
         if (++_badgeTicks % 4 == 0) SyncUpdateBadge();
+
+        // 上次崩溃（蓝屏 / 显卡驱动反复重置）导致超频 / 降压被自动关闭：进场弹一次。
+        // ⚠️ 不弹的话用户只会看到开关自己变灰 —— 会以为"设置丢了"，而告警躺在关于页没人翻。
+        // 只弹一次：这是"解释一件事"，不是持续告警（持续的那条在关于页「硬件防护」里）。
+        if (!_crashNoteShown && _api.CrashDemoteNote is { Length: > 0 } crashNote)
+        {
+            _crashNoteShown = true;
+            Toast(crashNote, ok: false, ms: 8000);
+        }
     }
 
     /// <summary>

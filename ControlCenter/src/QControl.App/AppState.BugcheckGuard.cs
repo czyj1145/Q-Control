@@ -37,8 +37,20 @@ public sealed partial class AppState
     /// <summary>本次开机是否因为上次崩溃而跳过了重放。重放路径据此直接跳过（第二道闸）。</summary>
     private bool _skipReplayForCrash;
 
+    /// <summary>
+    /// 本次开机因崩溃降级的**一句人话**（给界面弹一次提示用）；null = 没有降级。
+    /// 只在真的关掉了东西时才设 —— 否则"已关闭"会变成一句假话。
+    /// </summary>
+    private string? _crashDemoteNote;
+
     /// <summary>给诊断口 / 测试看：这次开机有没有因为上次崩溃而降级。</summary>
     public bool CrashOnLastRun => _skipReplayForCrash;
+
+    /// <summary>
+    /// 降级说明（界面启动后弹一次 Toast；`/api/gpu/oc` 的 `auto.note` 也用它）。
+    /// null = 本次开机没有因为崩溃关掉任何东西。
+    /// </summary>
+    public string? CrashDemoteNote => _crashDemoteNote;
 
     /// <summary>
     /// 启动时调一次（**只在服务路径**，见 Program.cs 的 ephemeral 判定）：
@@ -141,20 +153,25 @@ public sealed partial class AppState
     private void DemoteAfterBugcheck(BugcheckHit hit, int tdrCount)
     {
         var turned = new List<string>();
+        var names = new List<string>();
 
         var gpu = GpuOcAutoPref;
-        if (gpu.Enabled)
+        var gpuWasOn = gpu.Enabled;
+        if (gpuWasOn)
         {
             SaveGpuOcPreset(false, gpu.Core, gpu.Mem);
             turned.Add($"超频自动应用（核心 {Signed(gpu.Core)} / 显存 {Signed(gpu.Mem)} MHz）");
+            names.Add("「重启后自动应用」");
         }
 
-        if (CpuConfigEnabled)
+        var cpuWasOn = CpuConfigEnabled;
+        if (cpuWasOn)
         {
             // 走配置而不是 SetCpuConfigEnabled(false)：后者会立刻写 MSR，而这里可能连 PawnIO
             // 都还没就绪；本进程不再重放，重启后 MSR 本来就是固件值。
             _model.Set(["cpu", "enabled"], JsonValue.Create(false));
             turned.Add("CPU 调校（功耗墙与欠压）");
+            names.Add("CPU 调校");
         }
 
         var what = turned.Count > 0
@@ -162,6 +179,11 @@ public sealed partial class AppState
             : "当时没有开启的项目，本次也没有重放";
         var when = hit.At.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
         var tdrNote = tdrCount > 0 ? $"，另有 {tdrCount} 次显卡驱动重置" : "";
+
+        // 给界面的那句提示：只在真关了东西时说，否则"已关闭"是假话
+        if (names.Count > 0)
+            _crashDemoteNote = $"上次蓝屏（{when}），已自动关闭{string.Join("和", names)}。"
+                               + "详情见「关于 → 硬件防护」，确认稳定后可重新打开。";
 
         Console.Error.WriteLine(
             $"[guard] 上次运行以蓝屏结束（{hit.Detail}，系统记录于 {when}{tdrNote}）：{what}。"
@@ -192,6 +214,10 @@ public sealed partial class AppState
         var what = turned
             ? $"已关闭超频自动应用（核心 {Signed(gpu.Core)} / 显存 {Signed(gpu.Mem)} MHz），本次开机没有重放"
             : "当时「重启后自动应用」没开，本次开机也没有重放";
+
+        if (turned)
+            _crashDemoteNote = $"显卡驱动上次反复重置（{tdr.Count} 次），已自动关闭「重启后自动应用」。"
+                               + "详情见「关于 → 硬件防护」，把偏移降一档、稳定后可重新打开。";
 
         Console.Error.WriteLine(
             $"[guard] 上次运行期间显卡驱动被重置 {tdr.Count} 次（TDR 4101，最近 {last}）：{what}。"

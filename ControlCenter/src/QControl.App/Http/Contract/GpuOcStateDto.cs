@@ -61,8 +61,12 @@ public sealed class GpuOcStateDto
 public sealed class GpuOcStateAutoDto
 {
     [JsonPropertyName("core")] public long? Core { get; init; }
+    /// <summary>本次开机是否因上次崩溃被自动关掉（界面要说明原因，别让人以为设置丢了）。</summary>
+    [JsonPropertyName("demoted")] public bool? Demoted { get; init; }
     [JsonPropertyName("enabled")] public bool? Enabled { get; init; }
     [JsonPropertyName("mem")] public long? Mem { get; init; }
+    /// <summary>降级原因（一句人话）；null = 没有降级。</summary>
+    [JsonPropertyName("note")] public string? Note { get; init; }
 }
 
 public sealed class GpuOcStateLimitsDto
