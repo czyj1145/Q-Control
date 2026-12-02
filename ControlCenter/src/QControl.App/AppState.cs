@@ -69,6 +69,19 @@ public sealed partial class AppState : IDisposable
     private readonly GfxModeMemo? _gfxMemo;
 
     /// <summary>
+    /// 「这台机器档案标定时的 BIOS 版本」备忘（`state\firmware.json`）。BIOS 变了就把写入口
+    /// 关掉（<see cref="Device.WithReadOnly"/>）并抬告警 —— 偏移可能整体位移，继续写是拿硬件试错。
+    /// null = 配置目录拿不到，不做核对（只影响保护，不影响功能）。
+    /// </summary>
+    private readonly FirmwareMemo? _fwMemo;
+
+    /// <summary>这次读到的 BIOS 版本（重新采集后要用它更新基线）。</summary>
+    private readonly string? _biosVersion;
+
+    /// <summary>非 null = 固件漂移，内容给界面/告警用。</summary>
+    private string? _firmwareDriftReason;
+
+    /// <summary>
     /// 曲线引擎的硬件适配层（把 EcHal 的 JsonObject 快照翻成强类型读数）。
     /// 单独留一份引用，方便以后在这里挂诊断；引擎本身只认 IFanHardware。
     /// </summary>
@@ -281,6 +294,12 @@ public sealed partial class AppState : IDisposable
             ? new GfxModeMemo(Path.Combine(cfgDir, "state", "gfx-modes.json"))
             : null;
 
+        // 固件指纹：与风扇那份同一个键（厂商|型号|主板），同一个 state 目录
+        _fwMemo = cfgDir is { Length: > 0 }
+            ? new FirmwareMemo(Path.Combine(cfgDir, "state", "firmware.json"))
+            : null;
+        _biosVersion = Str(ident["bios_version"]);
+
         // SKU 认家族 / 升级：名字没认出来的机器按 EC 自报 SKU 认；已经被家族档案认出的机器，
         // 如果 SKU 说它是三风扇、而更专用的档案写了 `sku_claim_fans`，也在这里升级过去
         // （雷神猎刃16 就是这种情况：SMBIOS 可能是营销名，但 SYS 风扇不会骗人）。
@@ -291,6 +310,16 @@ public sealed partial class AppState : IDisposable
             _device = family;
             Console.WriteLine($"[device] EC SKU 认领到专用档案：{family.Id}"
                               + $"（依据 {string.Join(" / ", family.MatchedBy)}）");
+        }
+
+        // 固件指纹核对（必须在造 EcHal 之前定下来：写入口是跟着 Device 走的）
+        if (_fwMemo?.Check(_fanMemoKey, _biosVersion) is { Drift: true } drift)
+        {
+            _firmwareDriftReason =
+                $"BIOS 已更新（档案标定于 {drift.Known}，现在是 {drift.Current}）："
+                + "EC 偏移可能随之位移，写入已自动关闭。重新跑一次「一键采集」生成本机档案后会自动恢复。";
+            _device = _device.WithReadOnly(_firmwareDriftReason);
+            Console.Error.WriteLine("[device] " + _firmwareDriftReason);
         }
 
         var io = new GmWmi(_device.Ec);

@@ -96,12 +96,23 @@ public sealed class Device
     /// <summary>档案声明了灯珠、但这次没给 —— 诊断用（"不是没做，是没敢给"）。</summary>
     public bool ExtraLightsGated => _extraLightsDeclared.Count > 0 && !ExtraLightsAllowed;
 
+    /// <summary>
+    /// 只读原因（null = 正常）。非 null 时 <see cref="WritesAllowed"/> 恒为 false，
+    /// 且 <see cref="DenyHint"/> 优先返回这句话。
+    ///
+    /// 现在的唯一来源是**固件指纹漂移**（BIOS 升级后档案偏移可能失效，见
+    /// <see cref="FirmwareMemo"/>）：这时关掉写入口是保护，不是故障，所以要能说清
+    /// "为什么关"—— 不能和"用户自己在设置页关了 EC"混成同一句话。
+    /// </summary>
+    public string? ReadOnlyReason { get; }
+
     public Device(JsonObject raw, MatchResult? reason = null, bool? ecOverride = null,
-                  bool extraLightsByProfile = true)
+                  bool extraLightsByProfile = true, string? readOnlyReason = null)
     {
         Raw = raw ?? new JsonObject();
         Reason = reason;
         EcOverride = ecOverride;
+        ReadOnlyReason = readOnlyReason;
 
         Id = Str(Raw["id"]) ?? "unsupported";
         Name = Str(Raw["name"]) ?? Id;
@@ -124,7 +135,11 @@ public sealed class Device
 
     /// <summary>换一个用户总闸值，返回新实例（当前实例不变）。</summary>
     public Device WithEcOverride(bool? value)
-        => new(Raw, Reason, value, ExtraLightsByProfile);
+        => new(Raw, Reason, value, ExtraLightsByProfile, ReadOnlyReason);
+
+    /// <summary>换一个"只读原因"，返回新实例（当前实例不变）。传 null = 解除只读。</summary>
+    public Device WithReadOnly(string? reason)
+        => new(Raw, Reason, EcOverride, ExtraLightsByProfile, reason);
 
     /// <summary>这颗开关有没有意义：档案里得有命令表，没有就写不出去。</summary>
     public bool EcCapable => Ec.Has;
@@ -140,6 +155,7 @@ public sealed class Device
         get
         {
             if (!Ec.Has) return false;          // 没有命令表：开关也救不了
+            if (ReadOnlyReason is not null) return false;   // 固件漂移等保护性只读
             return EcOverride ?? ProfileWrites;
         }
     }
@@ -147,6 +163,7 @@ public sealed class Device
     /// <summary>被拦时给用户看的一句话（三种原因必须能分清，别糊成"未验证"）。</summary>
     public string DenyHint()
     {
+        if (ReadOnlyReason is { Length: > 0 } ro) return ro;
         if (!Ec.Has)
             return $"本机没有可用的 EC 命令表（识别为「{Name}」），"
                  + "控制中心不会向 EC 写入任何东西。";

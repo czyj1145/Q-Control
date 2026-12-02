@@ -70,6 +70,7 @@ public partial class AboutView : UserControl
     private readonly TextBlock _guardCapValue;
     private readonly TextBlock _guardActiveValue;
     private readonly TextBlock _guardLastValue;
+    private readonly TextBlock _guardWriteValue;
 
     private AboutDto? _about;
     private bool _capActive;
@@ -107,6 +108,9 @@ public partial class AboutView : UserControl
         _guardCapValue = MakeInfoRow("防护能力", GuardKv);
         _guardActiveValue = MakeInfoRow("活动告警", GuardKv);
         _guardLastValue = MakeInfoRow("最近告警", GuardKv);
+        // 「程序在等什么、还剩多久」必须写出来：MSR 写入后要稳定 60 秒才确认，
+        // 这段时间里崩溃会自动回退 —— 用户得看得见这个窗口。
+        _guardWriteValue = MakeInfoRow("写入确认", GuardKv);
         UiKit.EnableSpaceEvenly(GuardKv, minGap: 8, maxGap: 26);
 
         // 区间计时：记录中每秒刷一次「正在记录 mm:ss」
@@ -1413,6 +1417,7 @@ public partial class AboutView : UserControl
             _guardCapValue.Text = "后端未就绪";
             _guardActiveValue.Text = "--";
             _guardLastValue.Text = "--";
+            _guardWriteValue.Text = "--";
             GuardSwitch.IsOn = false;
             GuardSwitch.IsEnabled = false;
             GuardSwitchHint.Text = "读不到防护状态（后端可能还没就绪，重启控制中心后再看）";
@@ -1489,6 +1494,28 @@ public partial class AboutView : UserControl
             var title = first["title"]?.GetValue<string>() ?? "";
             _guardLastValue.Text = $"{at}  {title}{(first["acked"]?.GetValue<bool>() == true ? "（已读）" : "")}";
             _guardLastValue.ToolTip = $"{first["detail"]?.GetValue<string>()}";
+        }
+
+        // ---- 写入确认（两阶段提交的等待窗口）----
+        var rec = g["recovery"] as JsonObject;
+        var pending = rec?["cpu_pending"]?.GetValue<bool>() == true;
+        var rollback = rec?["cpu_rollback"] as JsonObject;
+        if (pending)
+        {
+            _guardWriteValue.Text = $"已写 MSR，{NumText(rec?["cpu_commit_in_s"])} 秒后确认";
+            _guardWriteValue.ToolTip = "这段时间里如果蓝屏/断电，下次启动会自动回退到上一份已确认的设定，"
+                                       + "不会照着可疑的值再写一遍。";
+        }
+        else if (rollback is not null)
+        {
+            _guardWriteValue.Text = "上次写入已回退";
+            _guardWriteValue.ToolTip = "上次写入后没能确认（蓝屏 / 断电 / 强杀）：已放弃那份设定，"
+                                       + "CPU 调校总开关被自动关掉。查看「最近告警」里的详情。";
+        }
+        else
+        {
+            _guardWriteValue.Text = "无待确认写入";
+            _guardWriteValue.ToolTip = "MSR 写入会在稳定运行 60 秒后自动确认。";
         }
 
         // ---- 总开关 ----

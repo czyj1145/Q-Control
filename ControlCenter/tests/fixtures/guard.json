@@ -79,5 +79,18 @@
   "alerts_total": 0,
   "active": 0,
   "unacked": 0
+ },
+ "recovery": {
+  "cpu_pending": false,
+  "cpu_commit_in_s": 0.0,
+  "cpu_rollback": null,
+  "firmware": {
+   "bios": "NL5V10",
+   "drift": null
+  },
+  "last_rollback": {
+   "at": "2026-12-02 19:06:35",
+   "count": 1
+  }
  }
 }

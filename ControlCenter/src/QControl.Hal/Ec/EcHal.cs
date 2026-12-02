@@ -281,6 +281,13 @@ public sealed class EcHal : IDisposable
     }
 
     /// <summary>高危命令的一次性授权。UI 二次确认后调它，<paramref name="ttl"/> 秒内允许发一次。</summary>
+    /// <summary>
+    /// 最近一次**我们写成功**的 APMD（值 + 时刻，墙钟秒）。null = 本次进程没写过。
+    /// 供"EC 设定被改写"检测用：读回来的 APMD 与它对不上、且这次写已经过去几秒，
+    /// 就说明是别人（Fn+3 / 原厂服务）改的。
+    /// </summary>
+    public (uint Apmd, double At)? LastPerfApmd { get; private set; }
+
     public JsonObject Arm(ushort cmd, double ttl = 30)
     {
         lock (_armLock)
@@ -1409,6 +1416,9 @@ public sealed class EcHal : IDisposable
     {
         var sub = Sub("perf");
         Exchange(EcCommand.Write(sub, EcArgs.FromD0(apmd)));
+        // 记下"我们要的值 + 时刻"：硬件防护用它判"EC 里的档位被别的程序改掉了"
+        // （只在写成功之后记 —— 失败时 EC 里是什么我们并不知道）。
+        LastPerfApmd = (apmd, Now());
         // 授权已由 RequireWrite → Armed() 命中即消耗；这里不能再整键清空，
         // 否则会把同时在跑的另一方（FN+3 / 拔插电自动切档）的配额一起顶掉。
         return new JsonObject { ["ok"] = true, ["apmd"] = apmd };

@@ -147,6 +147,15 @@ public sealed class GuardWatch
                   + (Policy.StormEnforce ? "，多余写命令已拦下" : "，当前只告警未拦截"),
             raised, cleared);
 
+        // ---------------- 固件指纹 / EC 设定漂移 ----------------
+        // 这两条不是"读数异常"，是"前提变了"：前者说明档案不再是这台机器的验证状态，
+        // 后者说明 EC 里有别人在动 —— 都要让人知道，但都不该按"硬件出事"处理。
+        Evaluate(GuardCodes.FirmwareDrift, s.FirmwareDrift is not null, GuardSeverity.Warn, now, 0,
+            () => s.FirmwareDrift ?? "固件版本与档案标定时的版本不一致", raised, cleared);
+
+        Evaluate(GuardCodes.EcDrift, s.EcDrift is not null, GuardSeverity.Info, now, 0,
+            () => s.EcDrift ?? "EC 设定被外部改写", raised, cleared);
+
         // 新产生的告警：把"持续了多久"补上（Raised 时 LastMet 就是 now）
         var activeList = Active;
         var highest = activeList.Count == 0 ? (GuardSeverity?)null : activeList[0].Severity;

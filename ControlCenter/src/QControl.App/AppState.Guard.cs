@@ -111,6 +111,8 @@ public sealed partial class AppState
             return;
         }
 
+        CheckEcDrift(snap);
+
         var ec = snap?["ec"] as JsonObject;
         var breaker = _ec.Transport.Breaker;
         var swNow = SwSec;          // 断路器用单调钟（与 GmWmi 同源）
@@ -130,7 +132,9 @@ public sealed partial class AppState
             Admin: _ec.IsAdmin(),
             DeniedWritesTotal: (int)Math.Min(int.MaxValue, _ec.WriteLog.Denied),
             StormTripped: _ec.Storm.Tripped(clockNow),
-            StormBlocks: _ec.Storm.Blocks);
+            StormBlocks: _ec.Storm.Blocks,
+            FirmwareDrift: _firmwareDriftReason,
+            EcDrift: _ecDriftReason);
 
         var res = _guardWatch.Update(NowSec, sample);
         _guardSnap = res;
@@ -146,6 +150,38 @@ public sealed partial class AppState
 
         foreach (var code in res.Cleared)
             Console.WriteLine($"[guard] 恢复：{GuardCodes.Title(code)}");
+    }
+
+    /// <summary>EC 设定被外部改写的说明（null = 没有 / 已经恢复）。</summary>
+    private string? _ecDriftReason;
+    private int _ecDriftTick;
+
+    /// <summary>
+    /// 检测"我们写的值被别的程序改掉了"（open-revo 的 `raw_ec_diff` 在这里的对位）。
+    ///
+    /// <para>
+    /// 只看**性能模式 APMD**：它是快照里现成的字段（零额外 EC 读），而且外部改动有明确来源 ——
+    /// 原厂服务会跟着 Fn+3 把 APMD 刷一遍。判据三条缺一不可：
+    /// ① 本次进程确实写成功过（<see cref="EcHal.LastPerfApmd"/> 非空，否则"对不上"无从谈起）；
+    /// ② 那次写已经过去 8 秒（快照本来就滞后一两拍，太近会误判成漂移）；
+    /// ③ 现在读到的值与我们要的不一样。
+    /// </para>
+    /// <para>
+    /// ⚠️ 只报事实，不指控是谁改的：用户自己按 Fn+3 也会命中，所以级别是「提示」而不是「告警」。
+    /// </para>
+    /// </summary>
+    private void CheckEcDrift(JsonObject? snap)
+    {
+        if (++_ecDriftTick % 10 != 0) return;      // 约 5 秒一次
+        if (_ec.LastPerfApmd is not { } w) { _ecDriftReason = null; return; }
+        if (NowSec - w.At < 8) return;
+
+        if (Num(snap?["perf"]?["apmd"]) is not { } cur) return;
+        var nowApmd = (uint)Math.Round(cur);
+        if (nowApmd == w.Apmd) { _ecDriftReason = null; return; }
+
+        _ecDriftReason = $"EC 里的性能模式从 {w.Apmd} 变成 {nowApmd}，不是本程序这次写的"
+                         + "（可能是按了 Fn+3，或原厂服务在同步）";
     }
 
     /// <summary>断路器/熔断器用的单调时钟（秒）。</summary>
@@ -165,6 +201,8 @@ public sealed partial class AppState
     public JsonObject GuardState()
     {
         var snap = _cache;                          // 采样线程刷出来的那一帧（只读）
+        CheckEcDrift(snap);
+
         var ec = snap?["ec"] as JsonObject;
         var breaker = _ec.Transport.Breaker;
         var swNow = SwSec;          // 断路器用单调钟（与 GmWmi 同源）
@@ -243,6 +281,26 @@ public sealed partial class AppState
                 ["in_window"] = _ec.Storm.CountInWindow(clockNow),
                 ["denied_total"] = _ec.WriteLog.Denied,
                 ["denied_subs"] = new JsonArray(_ec.Shield.All.Select(s => (JsonNode?)CmdTable.Hex(s)).ToArray()),
+            },
+            ["recovery"] = new JsonObject
+            {
+                // MSR 两阶段提交：pending = 有一笔写入还在等"稳定 60 秒"的确认
+                ["cpu_pending"] = QControl.Hal.Msr.CpuPowerBoot.Pending,
+                ["cpu_commit_in_s"] = QControl.Hal.Msr.CpuPowerBoot.CommitInSeconds,
+                // 上次开机回退掉的那一份（历史事件，不进 active 列表）
+                ["cpu_rollback"] = _cpuRollback is { } rb ? new JsonObject
+                {
+                    ["abandoned"] = rb.Abandoned.ToJson(),
+                    ["restored"] = rb.Restored.ToJson(),
+                } : null,
+                // 跨重启保留的回退记录（内存那份只覆盖本次进程）
+                ["last_rollback"] = QControl.Hal.Msr.CpuPowerBoot.RollbackHistory,
+                // BIOS 指纹：变了就把写入口关掉，重新采集后自动恢复
+                ["firmware"] = new JsonObject
+                {
+                    ["bios"] = _biosVersion,
+                    ["drift"] = _firmwareDriftReason,
+                },
             },
             ["stats"] = new JsonObject
             {
@@ -326,6 +384,20 @@ public sealed partial class AppState
             ["unacked"] = _guardLog.Unacked,
             ["code"] = string.IsNullOrWhiteSpace(code) ? null : code,
         };
+    }
+
+    /// <summary>
+    /// 重新采集并写成本机档案后调用：把当前 BIOS 记成新基线，解除"固件漂移只读"。
+    /// **只动备忘，不改 Device** —— 写入口要到下次启动才真正放开，那时档案也确实换过了。
+    /// </summary>
+    public void RememberFirmwareBaseline()
+    {
+        if (_fwMemo is null) return;
+        if (!_fwMemo.Remember(_fanMemoKey, _biosVersion)) return;
+
+        Console.WriteLine($"[device] 本机档案已按当前固件重新标定（BIOS {_biosVersion}）："
+                          + "下一次启动起恢复正常写入");
+        _firmwareDriftReason = null;
     }
 
     private static JsonObject Capability(bool available, string detail) => new()

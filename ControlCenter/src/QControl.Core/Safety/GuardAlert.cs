@@ -21,6 +21,15 @@ public static class GuardCodes
     /// <summary>EC 写入速率超过护栏阈值（写命令可能失控循环）。</summary>
     public const string WriteStorm = "write_storm";
 
+    /// <summary>上次 MSR 写入后机器没能确认（蓝屏 / 断电 / 强杀），已自动回退并关掉 CPU 调校。</summary>
+    public const string CpuRollback = "cpu_rollback";
+
+    /// <summary>BIOS / EC 固件换代后，机型档案的偏移不再是"已验证"状态（写入已自动关闭）。</summary>
+    public const string FirmwareDrift = "firmware_drift";
+
+    /// <summary>我们写进 EC 的值被别的程序改掉了（原厂服务在抢 EC）。</summary>
+    public const string EcDrift = "ec_drift";
+
     public static string Title(string code) => code switch
     {
         ThermalHigh => "温度偏高",
@@ -29,6 +38,9 @@ public static class GuardCodes
         EcLinkLost => "EC 无响应",
         WriteDenied => "EC 写入被拒",
         WriteStorm => "EC 写入速率超限",
+        CpuRollback => "CPU 调校已回退",
+        FirmwareDrift => "固件已更新",
+        EcDrift => "EC 设定被改写",
         _ => code,
     };
 }
@@ -96,7 +108,9 @@ public readonly record struct GuardSample(
     bool Admin,
     int DeniedWritesTotal,
     bool StormTripped,
-    int StormBlocks);
+    int StormBlocks,
+    string? FirmwareDrift = null,
+    string? EcDrift = null);
 
 /// <summary>
 /// 一拍判定的结果。
