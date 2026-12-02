@@ -419,7 +419,7 @@
               <ctrl:SwitchButton x:Name="OcAutoSwitch" DockPanel.Dock="Right"
                                  Style="{StaticResource SwitchButton}"
                                  VerticalAlignment="Center" Click="OcAuto_Click"
-                                 ToolTip="打开后，开机和睡眠唤醒时自动把当前这组核心 / 显存偏移写回驱动（驱动本身不保存超频值，重启必归零）。&#10;默认关闭：不打开就只在本次开机内有效。"/>
+                                 ToolTip="打开后，开机和睡眠唤醒时自动把已经生效的超频写回驱动（驱动本身不保存超频值，重启必会归零）。&#10;只记录已经生效的值：拖了滑块请先点「应用」，再打开这个开关。"/>
               <TextBlock Text="重启后自动应用" Style="{StaticResource RowLabel}"
                          VerticalAlignment="Center"/>
             </DockPanel>

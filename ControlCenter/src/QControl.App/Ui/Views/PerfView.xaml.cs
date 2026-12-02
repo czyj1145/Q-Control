@@ -2190,15 +2190,22 @@ public partial class PerfView : UserControl
         UpdateOcLive();
 
         // 「重启后自动应用」只认后端真值（与其它开关同一条规矩：点击不改状态，
-        // 写完/读回才渲染）。它记的值在 ToolTip 里说清楚 —— 开关本身只有一个布尔。
-        OcAutoSwitch.IsOn = dto.Auto?.Enabled == true;
+        // 写完/读回才渲染）。ToolTip 分三支：关着说什么、开着但没值（0/0）怎么办、
+        // 开着且有值时怎么改怎么清 —— 用户最常问的就是这三个。
+        var autoOn = dto.Auto?.Enabled == true;
         var autoCore = dto.Auto?.Core ?? 0;
         var autoMem = dto.Auto?.Mem ?? 0;
-        OcAutoSwitch.ToolTip = dto.Auto?.Enabled == true
-            ? $"已开启：开机与睡眠唤醒时自动写回 核心 {Signed(autoCore)} / 显存 {Signed(autoMem)} MHz"
-              + "（驱动本身不保存超频值，重启必归零）"
-            : "打开后，开机和睡眠唤醒时自动把当前这组核心 / 显存偏移写回驱动"
-              + "（驱动本身不保存超频值，重启必归零）。默认关闭：不打开就只在本次开机内有效。";
+        OcAutoSwitch.IsOn = autoOn;
+        OcAutoSwitch.ToolTip = !autoOn
+            ? "打开后，开机和睡眠唤醒时自动把已经生效的超频写回驱动"
+              + "（驱动本身不保存超频值，重启必会归零）。\n"
+              + "只记录已经生效的值：拖了滑块请先点「应用」，再打开这个开关。"
+            : autoCore == 0 && autoMem == 0
+                ? "已开启，但记住的是 0 / 0：先把滑块拖到想要的值点「应用」，"
+                  + "之后开机与睡眠唤醒才会写回。"
+                : $"已开启：开机与睡眠唤醒时自动写回 核心 {Signed(autoCore)} / 显存 {Signed(autoMem)} MHz"
+                  + "（驱动本身不保存超频值，重启必会归零）。\n"
+                  + "改完点「应用」会自动更新记录；点「复位」会把记录清成 0，开机不再写回。";
 
         SyncOcEnabled();
     }
