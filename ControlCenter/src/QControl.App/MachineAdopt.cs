@@ -197,10 +197,22 @@ internal static class MachineAdopt
         // 草案就会把三路写成两路（2026-11-30 查证：草案的 `ec.fans` 恒取 generic 的 2）。
         // 判据与运行期同一套（ThirdFanProbe：连续两次 300~8000 RPM），不另发明规则。
         var declaredFans = st.Ec.Spec.Fans;
+
+        // 按**身份**再解一次机型（不带强制档案、不带用户总闸）：这是"这台机器按 SMBIOS
+        // 应该落哪份档案"的独立答案。运行期那份可能是 SKU 认领 / 备忘 / 用户档案给的，
+        // 一旦两者不一致，所有"继承来的"结论（风扇路数、灯珠、布局）都得打问号。
+        var identDevice = DeviceResolver.Resolve(identity, null, null);
+
         var sysReadable = st.Ec.Spec.SysSub >= 0 && st.Ec.Spec.SysLayout.Count > 0;
         var sysSamples = new JsonArray();
         var sysVerdict = ThirdFanVerdict.Waiting;
-        if (sysReadable && st.Ec.Spec.Fans < 3)
+        var sysTicks = 0;
+        // ⚠️ 2026-12-02：**不再因为"运行档案已经判三路"就跳过这一段**。
+        // 旧条件是 `st.Ec.Spec.Fans < 3`，于是一台被错判成三风扇的机器（雷神 ZERO 2023：
+        // 板号 NLZD 命中猎刃16）会让这条唯一能证伪它的实测整段不跑 —— 包里写着
+        // `sys_fan.sampled=false`、草案的 `ec.fans` 直接抄了运行值 3，作者拿着包也无法否掉。
+        // 这条命令纯读、三拍约 2.4 秒，代价远低于把错判抄进档案。
+        if (sysReadable)
         {
             // 前面几段（引导写转速 / 加负载）会把 UFA 钉住，EC 拿到非零 UFA 就一直照它转 ——
             // 这时读 0x0207 得到的是**我们自己写出来的转速**：既可能把停着的 SYS 判成"有"，
@@ -216,11 +228,29 @@ internal static class MachineAdopt
                 if (i > 0) Thread.Sleep(1200);
                 if (st.Ec.ReadSysOneShot() is not { } one) break;
                 probe3Clock += 1.2;
+                sysTicks++;
                 sysVerdict = probe3.Observe(probe3Clock, one.TempC, one.Rpm);
                 sysSamples.Add(new JsonObject { ["temp_c"] = one.TempC, ["rpm"] = one.Rpm });
             }
             // 判出第三路就抬到三路：路数是"结论"不是"猜"，实测/固件自报都算证据。
             if (sysVerdict == ThirdFanVerdict.HasThirdFan) declaredFans = Math.Max(declaredFans, 3);
+        }
+
+        // 反向证据（2026-12-02）：这条命令连续几拍**温度与转速都是 0**，说明固件在这台机器上
+        // 压根没有 SYS 语义（有独立 SYS 温度传感器的机器不会读到 0 ℃，两风扇 NL5/ZERO 实测
+        // 是"整帧全零"）。此时若运行档案却声明了三路，那个 3 是**认错机型**留下的：
+        // 草案按身份判定的路数写，并把这句留在自检里，作者不用再猜"为什么包里是 3"。
+        var sysFlat = sysTicks >= 2 && sysSamples.All(x => x is JsonObject o
+                                                          && Num(o["temp_c"]) == 0
+                                                          && Num(o["rpm"]) == 0);
+        var fanCountConflict = false;
+        if (sysFlat && declaredFans >= 3 && identDevice.Ec.Fans < 3)
+        {
+            fanCountConflict = true;
+            declaredFans = Math.Max(2, identDevice.Ec.Fans);
+            selfCheck.Add($"运行中的档案声明 {st.Ec.Spec.Fans} 路风扇，但 0x0207 连续 {sysTicks} 拍"
+                          + $"温度与转速全 0（按身份应落 {identDevice.Id}，{identDevice.Ec.Fans} 路）"
+                          + $"⇒ 草案按 {declaredFans} 路写。这通常是「档案认错了机型」，见 report.fan_count。");
         }
 
         stage("生成档案…");
@@ -367,21 +397,81 @@ internal static class MachineAdopt
             ["series"] = FanSeriesJson(fanSamples, fanAdvice),
         };
 
+        // 风扇路数这一次**是谁说的**：运行档案 / 身份判定各一份。两者不一致时，
+        // 包里所有"继承自运行档案"的结论都要重新看 —— 2026-12-02 雷神 ZERO 2023 就是
+        // 运行档案（猎刃16）说三路、身份（ZERO）只有两路，而旧版采集把 3 抄进了草案。
+        report["fan_count"] = new JsonObject
+        {
+            ["running_profile"] = st.Current.Id,
+            ["running_fans"] = st.Ec.Spec.Fans,
+            ["running_fans_source"] = st.Ec.Spec.FansSource ?? "profile",
+            ["identity_profile"] = identDevice.Id,
+            ["identity_fans"] = identDevice.Ec.Fans,
+            ["agree"] = !fanCountConflict && st.Ec.Spec.Fans == identDevice.Ec.Fans,
+            ["draft_fans"] = declaredFans,
+            ["note"] = fanCountConflict
+                ? "运行中的档案和按身份判定的档案对不上（风扇路数不同）："
+                  + $"运行 {st.Current.Id} 判 {st.Ec.Spec.Fans} 路，身份 {identDevice.Id} 判 "
+                  + $"{identDevice.Ec.Fans} 路，0x0207 也读不到任何 SYS 读数 ⇒ 草案按 {declaredFans} 路写。"
+                  + "这条正是「档案认错机型」的现场：不要照运行期界面上的路数写档案。"
+                : "运行档案与身份判定一致。",
+        };
+
         // SYS 第三路单独一块：它不在 0x0200 帧里，采样那一套**结构上看不到它**，
         // 所以必须单独把「读到了什么、按什么判」写进包里，作者复核时才对得上账。
         report["sys_fan"] = new JsonObject
         {
             ["readable"] = sysReadable,
-            ["sampled"] = sysReadable && st.Ec.Spec.Fans < 3,
+            // 2026-12-02 起恒为真：不再因为"运行档案已判三路"就跳过这段（那是唯一能证伪它的实测）
+            ["sampled"] = sysReadable,
             ["verdict"] = sysVerdict == ThirdFanVerdict.HasThirdFan ? "has_third_fan" : "no_evidence",
             ["ticks"] = sysSamples.Count,
+            ["flat"] = sysFlat,
+            ["declared_by_running"] = st.Ec.Spec.Fans,
             ["samples"] = sysSamples.DeepClone(),
             ["note"] = !sysReadable
                 ? "档案没声明 ec.cmd.sys_info / sys_layout ⇒ 这台读不出第三路，只能按转速采样数到的路数走。"
-                : st.Ec.Spec.Fans >= 3
-                    ? "运行期已经按三路在跑（档案 / SKU / 备忘判出来的），这次没有再采。"
-                    : "0x0207 的 a3 要连续两次落在 300~8000 RPM 才算有第三路；"
-                      + "风扇当时没转就判不出来 —— 这是「不猜硬件」的代价。",
+                : sysVerdict == ThirdFanVerdict.HasThirdFan
+                    ? "0x0207 的 a3 连续读到可信 SYS 转速 ⇒ 这台确实有第三路。"
+                    : sysFlat
+                        ? "0x0207 连续几拍温度与转速全 0 ⇒ 这台固件没有 SYS 语义（不是「风扇没转」："
+                          + "有独立 SYS 温度传感器的机器不会读到 0 ℃）。运行档案若声明三路，是认错机型。"
+                        : "0x0207 的 a3 要连续两次落在 300~8000 RPM 才算有第三路；"
+                          + "风扇当时没转就判不出来 —— 这是「不猜硬件」的代价。",
+        };
+
+        // 独立灯珠（Logo / 尾灯）单独一块：采集**只能**证明"这些 0x0100 地址被原厂写过"，
+        // 证明不了机器上那颗灯真的亮。2026-12-02 雷神 ZERO 2023 就是这种情况：包里 7/8 跟着
+        // 键盘一起变色，但用户说机器上没有尾灯/Logo —— 地址写得再对也说明不了灯存在。
+        // 所以这里把"档案声明了什么"和"观察里写过哪些地址"并排摆出来，并明说结论要人眼确认，
+        // 省得下一轮又靠猜（宁可没有，也不摆一个点了没反应的色块）。
+        var declaredLights = new JsonObject();
+        foreach (var (name, addr) in st.Current.ExtraLightAddrs.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            declaredLights[name] = addr;
+
+        var observedLightAddrs = new SortedSet<int>();
+        if (guide?.Evidence["keyboard"] is JsonArray kbFrames)
+            foreach (var f in kbFrames)
+                if (f is JsonObject fo && Num(fo["addr"]) is { } a && a >= 1 && a <= 255)
+                    observedLightAddrs.Add((int)a);
+
+        report["lights"] = new JsonObject
+        {
+            ["declared"] = declaredLights,
+            ["gated"] = st.Current.ExtraLightsGated,
+            ["observed_addrs"] = new JsonArray(observedLightAddrs
+                .Select(a => (JsonNode?)JsonValue.Create(a)).ToArray()),
+            // 采集侧的结论恒为"没验过"：这一项没有第二种证据来源，只有人眼。
+            ["verified_by_eye"] = false,
+            ["note"] = st.Current.ExtraLightAddrs.Count == 0
+                ? "档案没声明独立灯珠（Logo / 尾灯）⇒ 界面不摆这两行。"
+                  + (observedLightAddrs.Count > 0
+                      ? $"观察里确实写到过 0x0100 地址 {string.Join("/", observedLightAddrs)}："
+                        + "如果这台机器上真有独立灯，把对应地址写进档案 ec.kb_extra_lights 就能控制它。"
+                      : "")
+                : $"档案声明了 {string.Join(" / ", st.Current.ExtraLightAddrs.Select(kv => $"{kv.Key}={kv.Value}"))}；"
+                  + "采集只能证明这些地址被写过，证明不了那颗灯在机器上真的亮。"
+                  + "要确认就看一眼：在灯效页逐个改颜色，看机器上哪块跟着变；都不亮就把这几个键删掉。",
         };
 
         // 「加 CPU 负载看哪路起来」单独一块：它是因果证据，和"形状/相关性"都不是一回事。
