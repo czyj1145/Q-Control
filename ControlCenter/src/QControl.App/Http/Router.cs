@@ -31,6 +31,9 @@ internal static class Router
         ["/api/app/update"] = "app_update",
         ["/api/vendor/state"] = "vendor_state",
         ["/api/osd"] = "osd",
+        // 摄像头开关的**只读**现状（与 POST /api/camera 配成一对）：on = 有没有可用的摄像头，
+        // found = 认到的摄像头节点数（含被禁用的），用来区分"关掉了"和"这台没摄像头"。
+        ["/api/camera"] = "camera",
         ["/api/device"] = "device",
         ["/api/model"] = "model",
         // 诊断口：ring0 读数通道（驱动 / 模块 / PCH 路线 / 各项读数是否命中）；

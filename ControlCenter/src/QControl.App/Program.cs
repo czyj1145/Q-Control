@@ -508,6 +508,10 @@ internal static class Program
                         .SerializeToUtf8Bytes(s.FanState(), ApiResponse.JsonOptions),
                     "/api/osd" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.OsdState(), ApiResponse.JsonOptions),
+                    // 摄像头现状（设备节点状态，不是 EC）。禁用的设备仍在 present 列表里，
+                    // 所以这条真的去读设备节点，而不是"枚举里有就当作开着"。
+                    "/api/camera" => System.Text.Json.JsonSerializer
+                        .SerializeToUtf8Bytes(QControl.Hal.Sys.CameraSwitch.State(), ApiResponse.JsonOptions),
                     "/api/gpu/oc" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.GpuOcState(), ApiResponse.JsonOptions),
                     // GPU 静态信息（驱动 / PCIe 代数与宽度）。⚠️ 必须先接真数据：

@@ -45,23 +45,34 @@ public static class CameraSwitch
     ///
     /// ⚠️ 不能用"枚举里有它"来判：`DIGCF_PRESENT` **包含被禁用的设备**（只是 problem 码变成
     /// `CM_PROB_DISABLED`），所以必须读设备节点状态，否则禁用后状态永远显示"开着"。
+    ///
+    /// <c>found</c> = 这台机器上认到的摄像头节点总数（**含被禁用的**），
+    /// 用来区分"关掉了"和"根本没有摄像头"——只看 `devices` 的话两者都是空数组，
+    /// 界面就会在没有摄像头的机器上摆一个永远打不开的开关。
     /// </summary>
     public static JsonObject State()
     {
         var set = Open(present: true);
         if (set == IntPtr.Zero)
-            return new JsonObject { ["on"] = false, ["devices"] = new JsonArray(), ["error"] = LastWin32() };
+            return new JsonObject { ["ok"] = false, ["on"] = false, ["found"] = 0, ["devices"] = new JsonArray(), ["error"] = LastWin32() };
 
         try
         {
+            var all = Enumerate(set);
             var names = new List<string>();
-            foreach (var d in Enumerate(set))
+            foreach (var d in all)
             {
                 if (IsDisabled(d.DevInst)) continue;
                 var data = d;
                 names.Add(RegProp(set, ref data, SPDRP_FRIENDLYNAME) ?? "摄像头");
             }
-            return new JsonObject { ["on"] = names.Count > 0, ["devices"] = ToArray(names) };
+            return new JsonObject
+            {
+                ["ok"] = true,
+                ["on"] = names.Count > 0,
+                ["found"] = all.Length,
+                ["devices"] = ToArray(names),
+            };
         }
         finally
         {
@@ -107,19 +118,25 @@ public static class CameraSwitch
 
         var after = State();
         var isOn = after["on"]?.GetValue<bool>() == true;
+        var found = after["found"]?.GetValue<int>() ?? 0;
         // 想开却一个设备都没有：这不是"幂等成功"，而是这次什么都没做到。
         // 以前 ok 只看 failed.Count，error 里写了"没有找到摄像头设备"却仍回 ok:true，
         // 调用方（FN 键 OSD / POST /api/camera）只判 ok ⇒ 误报"已开启"。
-        var noDevice = on && !isOn && changed == 0;
+        // 现在按 found（含被禁用的节点）判：一台都认不到才算"没有摄像头"，
+        // 认到了却没开成属于另一种失败，得说另一种话。
+        var noDevice = found == 0;
+        var stillOff = on && !isOn;
         return new JsonObject
         {
-            ["ok"] = failed.Count == 0 && !noDevice,
+            ["ok"] = failed.Count == 0 && !noDevice && !stillOff,
             ["on"] = isOn,
+            ["found"] = found,
             ["changed"] = changed,
             ["devices"] = after["devices"]?.DeepClone(),
             ["error"] = failed.Count > 0
                 ? string.Join("；", failed.Take(3))
-                : (noDevice ? "没有找到摄像头设备" : null),
+                : (noDevice ? "没有找到摄像头设备"
+                            : (stillOff ? "设备认到了，但没能启用（可能需要管理员权限）" : null)),
         };
     }
 
