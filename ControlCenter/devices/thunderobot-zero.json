@@ -1,0 +1,136 @@
+{
+  "id": "thunderobot-zero",
+  "name": "雷神 ZERO（NLZD · 双风扇）",
+  "vendor": "THUNDEROBOT / 雷神",
+  "mold": "Quanta NL5（NLXB / NLZD / NLZE / NLY）",
+  "verified": true,
+  "priority": 140,
+  "match_codes": [
+    "NLZD"
+  ],
+  "match": {
+    "any": [
+      {
+        "system_vendor": [
+          "雷神|THUNDEROBOT"
+        ],
+        "system_product": [
+          "^ZERO$"
+        ],
+        "board_product": [
+          "^NLZD$"
+        ]
+      }
+    ]
+  },
+  "ec": {
+    "wmi_namespace": "root\\WMI",
+    "wmi_class": "RW_GMWMI",
+    "wmi_instance": "ACPI\\PNP0C14\\0x1_0",
+    "read_group": "0xFA00",
+    "write_group": "0xFB00",
+    "min_gap": 0.2,
+    "read_gap": 0.01,
+    "burst_gap": 0.012,
+    "fans": 2,
+    "sys_probe": true,
+    "layout_verified": true,
+    "layout": {
+      "cpu_temp": [
+        4,
+        4
+      ],
+      "gpu_temp": [
+        8,
+        4
+      ],
+      "fan1_rpm": [
+        12,
+        4
+      ],
+      "fan2_rpm": [
+        16,
+        4
+      ],
+      "backlight_level": [
+        20,
+        4
+      ]
+    },
+    "sys_layout": {
+      "sys_temp": [
+        4,
+        1
+      ],
+      "fan3_rpm": [
+        8,
+        2
+      ]
+    },
+    "cmd": {
+      "status": "0x0200",
+      "sku": "0x0201",
+      "fan": "0x0205",
+      "perf": "0x0300",
+      "gfx": "0x0203",
+      "backlight": "0x0100",
+      "omcc": "0x0206",
+      "hsre": "0x0204",
+      "read_perf": "0x0202",
+      "gpu_info": "0x0207",
+      "sys_info": "0x0207"
+    },
+    "fan_slots": [
+      "d0",
+      "a",
+      "d2"
+    ],
+    "read_only": [
+      "0x0200",
+      "0x0201",
+      "0x0202",
+      "0x0203",
+      "0x0207",
+      "0x0400"
+    ],
+    "echo_verified": [
+      "0x0200",
+      "0x0207"
+    ],
+    "dangerous": {
+      "0x0300": "性能模式：该分支无条件执行 ECWT(APMD)，发一次就把模式改掉",
+      "0x0206": "写 OMCC（原厂标志位，影响官方控制台行为）",
+      "0x0100": "键盘背光：写 LKBA/LKBB/LKBG/LKBR/LKBL/WKCL",
+      "0x0204": "HSRE（原厂证据指向屏幕高刷 120/240Hz 开关，非散热策略；未实测，勿用）",
+      "0x0205": "手动风扇转速 UFA1/UFA2/UFA3",
+      "0x0203": "显卡模式 GFXT（写组 0xFB00 才生效；重启后生效）"
+    },
+    "confirm_required": [
+      "0x0300",
+      "0x0206",
+      "0x0203"
+    ]
+  },
+  "caps": {
+    "fan_manual": true,
+    "fan_curve": true,
+    "perf_modes": [
+      "office",
+      "game",
+      "beast"
+    ],
+    "keyboard_rgb": true,
+    "kb_zones": 3
+  },
+  "notes": [
+    "档案来源：2026-12-02 的雷神 ZERO 2023 用户采集包（adopt-ZERO-20261202-123815）。机型 = THUNDEROBOT ZERO / 板号 NLZD / BIOS TP186 / i9-13900HX + RTX 4080 Laptop / 32 GB。",
+    "**双风扇**：负载段里 `status@12`（1855~6250 转）与 `status@16`（1679~6039 转）各自平滑变化，而 `0x0207` 的 a3（SYS 转速）连续多拍恒 0 ⇒ 只有 CPU / GPU 两路。`ec.fans` 直接写 2（这台 SKU = 50 = 0x32，不在任何三风扇判据里）。",
+    "为什么要单独一份、不并进 `thunderobot-leiren16`：同模具（NL5）四种板号上既有三风扇也有两风扇（猎刃16 三路 + Logo 灯；隐星 G16 Pro、ZERO 两路）。板号只证明「是这条模具」，**判不出路数** —— 拿板号认三风扇已经误伤过这台（2026-12-02 报障：被认成猎刃16、多画一路恒 0 的 SYS）。",
+    "显卡模式**一个都不声明**（缺 `ec.gfx_modes` ⇒ 界面整块不画、后端也不放行）：采集读到 `0x0203` = 2，但核显与独显都在、与「独显直连」对不上（可能没有 MUX，也可能刚写过还没重启），未逐档验证前不给写入口 —— 往 EC 写一个不存在的档，重启后可能黑屏。",
+    "背光分区 3 个（地址 3/4/5，与家族口径一致）。本次按 3/4/5/7/8 都点过，7/8 跟着变色 ⇒ 按 Logo 灯 / 灯条处理、**不计分区**（与「本机 7/8 是 logo + 灯条」的旧记录同形）。`ec.kb_trunk_addr` 未实测（整条地址必须肉眼确认），先按逐区连发。",
+    "写验证是采集自己做的（采完已恢复原值）：`0x0300` 三档各写一次、读回一致 3/3；`0x0100` 写 0/2 档后 `status@20` 读回一致 ⇒ 三档性能模式与键盘背光可写。**风扇写入未验证**（采集不写 `0x0205`，写进去要重启才能交回固件），曲线沿用家族口径。",
+    "时序实测：读接读 0 ms 不失败 ⇒ `read_gap: 0.01`（留 10 ms 余量）；三区连发建议 12 ms ⇒ `burst_gap: 0.012`；`0x0200` 与 `0x0207` 的回帧前 4 字节带命令号（`00 FA 00 02` / `00 FA 07 02`）⇒ 两条都进 `echo_verified`，被原厂抢占时重试而不是把脏帧当读数。",
+    "`ec.sys_probe` 保持开：这台实测两路（a3 恒 0 永不成立），留着只防「某个 SKU 真的带第三路」时不用改档案；判出后写 `state\\fan-count.json`。",
+    "同模具的其它机型各有自己的档案（猎刃16 三风扇带 Logo、隐星 G16 Pro 两风扇、本份 ZERO 两风扇），不要互相顶：识别只认「厂商 + 型号名 + 板号」三条同时命中。"
+  ]
+}

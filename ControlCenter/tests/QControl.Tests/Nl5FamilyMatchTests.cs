@@ -108,11 +108,53 @@ public class Nl5FamilyMatchTests
     [InlineData("NLZD")]
     [InlineData("NLZE")]
     [InlineData("NLY")]
-    public void 雷神板号是这条模具的任一板号都能认(string board)
+    public void 雷神板号只说明是这条模具_不等于三风扇(string board)
     {
-        // 板号优先于营销名：四种板号都是 NL5 这条模具，猎刃16 的 40 系 / 50 系版本都是三风扇。
+        // 2026-12-02 报障：雷神 ZERO 2023（板号 NLZD、EC 实测两风扇、SKU 0x32）被
+        // 「厂商=雷神 + 板号 ∈ 四种板号」这条规则认成猎刃16，界面多画一路恒 0 的 SYS。
+        // 同一条模具的四种板号里既有三风扇（猎刃16）也有两风扇（隐星 G16 Pro、ZERO），
+        // 所以板号只能落到家族档案（fans: 2），三路要么靠型号名、要么靠 SKU 认领。
         var ident = new JsonObject { ["system_vendor"] = "THUNDEROBOT", ["board_product"] = board };
-        Assert.Equal("thunderobot-leiren16", DeviceResolver.Resolve(ident, null, null).Id);
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("quanta-nl5", dev.Id);
+        Assert.Equal(2, dev.Ec.Fans);
+    }
+
+    [Fact]
+    public void 雷神ZERO2023落到自己的档案_两风扇()
+    {
+        // 采集包 adopt-ZERO-20261202-123815 的 identity 原样：板号 NLZD、型号名 ZERO。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "THUNDEROBOT",
+            ["system_product"] = "ZERO",
+            ["board_product"] = "NLZD",
+            ["bios_version"] = "TP186",
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("thunderobot-zero", dev.Id);
+        Assert.Equal(2, dev.Ec.Fans);
+        Assert.Equal(2, dev.Caps()["fan_count"]!.GetValue<int>());
+        // 没逐档验证过显卡模式 ⇒ 一张卡都不许画（写错档会黑屏）
+        Assert.Empty(dev.Caps()["gfx_modes"]!.AsArray());
+    }
+
+    [Fact]
+    public void 雷神ZERO的型号名不能被别家厂商捡走()
+    {
+        // 「ZERO」是个通用词（微星 / 机械革命都有同名系列），必须连厂商和板号一起对上。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "MSI",
+            ["system_product"] = "ZERO",
+            ["board_product"] = "NLZD",
+        };
+
+        Assert.NotEqual("thunderobot-zero", DeviceResolver.Resolve(ident, null, null).Id);
     }
 
     [Fact]
