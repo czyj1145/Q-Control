@@ -139,8 +139,13 @@ public class Nl5FamilyMatchTests
         Assert.Equal("thunderobot-zero", dev.Id);
         Assert.Equal(2, dev.Ec.Fans);
         Assert.Equal(2, dev.Caps()["fan_count"]!.GetValue<int>());
-        // 没逐档验证过显卡模式 ⇒ 一张卡都不许画（写错档会黑屏）
-        Assert.Empty(dev.Caps()["gfx_modes"]!.AsArray());
+        // 原厂控制台三档齐全（2026-12-02 确认）⇒ 三张卡都摆，照档案白名单画
+        Assert.Equal([1, 2, 3], dev.Caps()["gfx_modes"]!.AsArray()
+                                      .Select(x => x!.GetValue<int>()).ToArray());
+        // 键盘 3 区 + 两颗独立灯珠（Logo / 尾灯），7/8 不是键盘分区
+        Assert.Equal(3, dev.Caps()["kb_zones"]!.GetValue<int>());
+        Assert.Equal(8, dev.ExtraLightAddrs["logo"]);
+        Assert.Equal(7, dev.ExtraLightAddrs["tail"]);
     }
 
     [Fact]

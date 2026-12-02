@@ -4,9 +4,9 @@ using QControl.Core.Devices;
 namespace QControl.Tests;
 
 /// <summary>
-/// 猎刃 16 的 Logo 灯是**独立灯珠**，不是键盘分区；尾灯不存在。
-/// 这两条规矩护的是 2026-11-17 那次事故：探针往 8 / 7 试色，分区表从 5/4/3 涨成五条，
-/// 界面冒出 A~E 五个 tab、键盘按五等分画。现在只有档案明确声明的机型才认它们。
+/// 独立灯珠（Logo / 尾灯）不是键盘分区，只有档案明确声明的机型才认它们。
+/// 这护的是 2026-11-17 那次事故：探针往 8 / 7 试色，分区表从 5/4/3 涨成五条，
+/// 界面冒出 A~E 五个 tab、键盘按五等分画。目前：猎刃16 = Logo(8)；雷神 ZERO = Logo(8) + 尾灯(7)。
 /// </summary>
 public class ExtraLightsTests
 {
@@ -32,10 +32,17 @@ public class ExtraLightsTests
     }
 
     [Fact]
-    public void 内置档案里没有任何机型声明尾灯()
+    public void 尾灯只有雷神ZERO声明()
     {
-        foreach (var p in DeviceResolver.AllProfiles)
-            Assert.False(new Device(p.Raw).ExtraLightAddrs.ContainsKey("tail"), p.Id);
+        // 2026-12-02：雷神 ZERO 2023 的用户确认这台既有 Logo 灯也有尾灯（EC 7/8 两颗，
+        // 采集里总是跟着键盘一起被原厂写）。其它档案不许凭空多出尾灯 —— 那等于在
+        // 别人机器的背光页上摆一个点了没反应的色块。
+        var withTail = DeviceResolver.AllProfiles
+            .Where(p => new Device(p.Raw).ExtraLightAddrs.ContainsKey("tail"))
+            .Select(p => p.Id)
+            .ToArray();
+
+        Assert.Equal(["thunderobot-zero"], withTail);
     }
 
     [Fact]
