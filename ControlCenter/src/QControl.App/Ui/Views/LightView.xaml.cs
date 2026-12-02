@@ -321,8 +321,7 @@ public partial class LightView : UserControl
         // 用 12 列、每颗占 3 列、起点 0 / 4 / 8 ⇒ 每颗仍是整行的 1/4（与四码时一样宽），
         // 左右间隔也均等。四码时退回原来的 4 列各占 1 列。
         EffHost.ColumnDefinitions.Clear();
-        var columns = _effects.Length == 3 ? 12 : Math.Max(1, _effects.Length);
-        for (var i = 0; i < columns; i++)
+        for (var i = 0; i < 12; i++)
             EffHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         for (var index = 0; index < _effects.Length; index++)
@@ -348,15 +347,6 @@ public partial class LightView : UserControl
                 Tag = code,
             };
             button.Click += Effect_Click;
-            if (_effects.Length == 3)
-            {
-                Grid.SetColumn(button, index * 4);
-                Grid.SetColumnSpan(button, 3);
-            }
-            else
-            {
-                Grid.SetColumn(button, index);
-            }
             _effButtons[code] = button;
             EffHost.Children.Add(button);
         }
@@ -364,6 +354,34 @@ public partial class LightView : UserControl
         // 最后一颗不要再留右边距，否则整排看起来右缩了 8px
         if (EffHost.Children.Count > 0)
             ((FrameworkElement)EffHost.Children[^1]).Margin = new Thickness(0);
+
+        LayoutEffects();
+    }
+
+    /// <summary>
+    /// 灯效按钮的排布：键盘上有四码；**独立灯珠（Logo / 尾灯）没有流光溢彩**，那一颗收掉。
+    /// 用 12 列固定网格：四颗各占 3 列（0/3/6/9），三颗各占 3 列（0/4/8）——
+    /// 按钮宽度始终是整行的 1/4，"左中右"也是均分的（用户 2026-12-03 要求）。
+    /// </summary>
+    private void LayoutEffects()
+    {
+        var showFlow = _activeExtra is null;
+        var visible = _effects.Where(e => showFlow || e.Code != BacklightModes.EffectAmbilight).ToArray();
+
+        foreach (var (code, _, _) in _effects)
+        {
+            var button = _effButtons[code];
+            var slot = Array.FindIndex(visible, v => v.Code == code);
+            button.Visibility = slot < 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (slot < 0) continue;
+
+            Grid.SetColumn(button, slot * (visible.Length == 3 ? 4 : 3));
+            Grid.SetColumnSpan(button, 3);
+        }
+
+        // 最后一颗不留右边距（否则整排看着右缩 8px）
+        if (visible.Length > 0)
+            _effButtons[visible[^1].Code].Margin = new Thickness(0);
     }
 
     /// <summary>
@@ -487,9 +505,6 @@ public partial class LightView : UserControl
             // 只留一句话（否则左边空着一大片，像页面加载失败）。
             TabsHost.Visibility = Visibility.Collapsed;
             Preview.Visibility = Visibility.Collapsed;
-            PreviewHint.Visibility = Visibility.Visible;
-            PreviewHint.VerticalAlignment = VerticalAlignment.Center;
-            PreviewHint.Text = "本机键盘背光只有三档亮度，没有分区，也没有可调颜色的灯。";
             Wheel.Visibility = Visibility.Collapsed;
             PuresHost.Visibility = Visibility.Collapsed;
             if (_effects.Length > 0) EffHost.Visibility = Visibility.Collapsed;
@@ -517,7 +532,7 @@ public partial class LightView : UserControl
         var light = _activeExtra is not null;
         Keyboard.Visibility = light ? Visibility.Collapsed : Visibility.Visible;
         Preview.Visibility = light ? Visibility.Visible : Visibility.Collapsed;
-        if (!light) PreviewHint.Visibility = Visibility.Collapsed;
+        LayoutEffects();
     }
 
     private void RenderPreview(int[] rgb)
@@ -527,12 +542,6 @@ public partial class LightView : UserControl
         var kind = _activeExtra == "tail" ? LightPreview.Kind.Tail : LightPreview.Kind.Logo;
         Preview.Show(kind, rgb);
 
-        if (_api.ExtraLightAddrs.Count == 0) return;
-        var known = _activeExtra is not null && _extraKnown.Contains(_activeExtra);
-        PreviewHint.Visibility = known ? Visibility.Collapsed : Visibility.Visible;
-        if (!known)
-            PreviewHint.Text = "软件读不到这盏灯当前的颜色（EC 不提供）。先在色盘上选一次："
-                               + "之后调亮度、换灯效它才会跟着一起下发。";
     }
 
     /// <summary>灯珠集合的指纹：只用来判断"要不要重建"，顺序无关。</summary>
@@ -730,13 +739,13 @@ public partial class LightView : UserControl
             RenderLevel(_level);
         }
 
-        // 独立灯珠：档案里没记过就先用当前键盘色做预览（不写 EC）；用户一改色就落盘。
-        // 键盘没有分区时没有"当前键盘色"可借，退回白色（EC 上电默认也是白）。
-        var fallback = _zones.Length > 0 ? _zones[0].ToArray() : new[] { 255, 255, 255 };
+        // 独立灯珠：档案里没记过就摆白色**占位** —— EC 读不回它现在的颜色。
+        // ⚠️ 不能借键盘当前色：那样预览会把键盘的青色画到 Logo 灯上，
+        //    和下面那句"软件读不到这盏灯当前的颜色"自相矛盾（2026-12-03 截图发现）。
         foreach (var name in _api.ExtraLightAddrs.Keys)
         {
             var rgb = name == "logo" ? saved.Logo : saved.Tail;
-            _extraColors[name] = rgb?.ToArray() ?? fallback.ToArray();
+            _extraColors[name] = rgb?.ToArray() ?? [255, 255, 255];
             // 只有配置里真记过的才算"知道现在的颜色"（见 _extraKnown 的说明）
             if (rgb is not null) _extraKnown.Add(name); else _extraKnown.Remove(name);
         }
@@ -928,6 +937,13 @@ public partial class LightView : UserControl
         if (sender is CardButton { Tag: string name } && _extraColors.ContainsKey(name))
         {
             _activeExtra = name;
+            // 流光溢彩只作用于键盘（原厂边界）：选灯珠时这一档没有可给的灯效，
+            // 先回到常亮，免得隐藏了按钮却仍然拿 7 去写、点了没反应。
+            if (_effect == BacklightModes.EffectAmbilight)
+            {
+                _effect = 1;
+                RenderEffectTag();
+            }
             RenderZones();
             RenderExtras();
             return;

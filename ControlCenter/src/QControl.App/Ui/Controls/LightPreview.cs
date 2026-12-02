@@ -169,10 +169,10 @@ internal sealed class LightPreview : Grid
         // 坐标按机身块（250..370 × 96..264，中心 310/180）居中排：
         // 第一版是随手写的偏移量，整组端口偏左 13px，看着就像"接口没对准机身"。
         var g = new GeometryGroup();
-        g.Children.Add(new RectangleGeometry(new Rect(279, 142, 28, 16), 2, 2));   // 左
-        g.Children.Add(new RectangleGeometry(new Rect(313, 142, 28, 16), 2, 2));   // 右
-        g.Children.Add(new RectangleGeometry(new Rect(279, 170, 62, 14), 2, 2));   // 横排
-        g.Children.Add(new RectangleGeometry(new Rect(293, 196, 34, 22), 2, 2));   // 竖排
+        // 原厂后侧就一排接口，别画成三排（用户 2026-12-03 指出）
+        g.Children.Add(new RectangleGeometry(new Rect(265, 171, 26, 18), 2, 2));
+        g.Children.Add(new RectangleGeometry(new Rect(297, 171, 26, 18), 2, 2));
+        g.Children.Add(new RectangleGeometry(new Rect(329, 171, 26, 18), 2, 2));
         return g;
     }
 

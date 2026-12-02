@@ -95,12 +95,6 @@
                        分区 tab 那排改成 LOGO / 尾灯 两颗，见 LightView.BuildTabs。 -->
                   <ctrl:LightPreview x:Name="Preview" Visibility="Collapsed"/>
 
-                  <!-- 只在这盏灯的颜色还没记过时出现一句话：EC 读不回灯色，硬发会把它改成预览色 -->
-                  <TextBlock x:Name="PreviewHint" Visibility="Collapsed"
-                             VerticalAlignment="Bottom" HorizontalAlignment="Center"
-                             Margin="0,0,0,10" FontSize="11" LineHeight="18"
-                             TextAlignment="Center" TextWrapping="Wrap" MaxWidth="440"
-                             Foreground="{DynamicResource DimBrush}"/>
                 </Grid>
               </Border>
             </DockPanel>
