@@ -373,6 +373,11 @@ public static partial class PowerPlans
                 };
         }
 
+        // ---- 0c. 写之前先落一笔"待确认"日志（2026-12-02）----
+        // 顺序必须是「先记账、后写 MSR」：欠压压过头会当场蓝屏，那时已经没有机会再记账了。
+        // 记不上（盘满）也照写 —— 失去的只是"下次开机自动回退"这一层，不该因此拒绝用户的调整。
+        QControl.Hal.Msr.CpuPowerBoot.BeginChange();
+
         // ---- 1. 电压偏移 ----
         var wroteAnyVolt = false;
         foreach (var (plane, want) in new[]

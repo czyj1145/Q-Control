@@ -395,6 +395,12 @@ internal static class Program
             {
                 state = new AppState(modelPath, port);
 
+                // 上一笔 MSR 写入有没有确认过（两阶段提交，见 CpuPowerBoot）：没确认 ⇒ 回退并关掉
+                // CPU 调校总开关。**必须在 state.Start() 之前** —— 采样线程第一拍就会按
+                // presets.cpu 套用配置，晚一步等于先把那套可疑的值又写了一遍。
+                // 只在服务路径调用：截图/自检实例与常驻实例同进程共存，在那里跑会误伤。
+                state.RecoverUnconfirmedCpuWrite();
+
                 // 档位档案归位（2026-11-17）：老配置的 `fan.mode_curves*` / `backlight.mode_profiles`
                 // 在载入时被搬进 `perf.modes[档].{fan,light}` 并删掉老键。用户会发现自己的
                 // model.json 里那几个键不见了 —— 日志里必须有这一行，否则就是"配置被吃了"。

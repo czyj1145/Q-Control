@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using QControl.Core.Power;
+using QControl.Core.Safety;
 using QControl.Hal.Sensors;
 
 namespace QControl.App;
@@ -350,7 +351,65 @@ public sealed partial class AppState
     }
 
     /// <summary>采样每拍调一次（选中的套没变就直接返回）。</summary>
-    private void WatchCpuConfig() => ApplyActiveCpuConfig();
+    private void WatchCpuConfig()
+    {
+        // 两阶段提交：写完后稳定 60 秒才算确认（不 pending 时这里只是一个标志位判断）
+        try { QControl.Hal.Msr.CpuPowerBoot.TryCommitIfStable(); } catch { /* 记账不许影响采样 */ }
+
+        ApplyActiveCpuConfig();
+    }
+
+    // ================================================================ 崩溃回退
+
+    /// <summary>上次开机发现"写入没确认"时的记录（给 `/api/guard` 与告警用）。</summary>
+    private (CpuPowerValues Abandoned, CpuPowerValues Restored)? _cpuRollback;
+
+    /// <summary>
+    /// **进程启动时**（服务路径，不是截图/自检路径）检查上一笔 MSR 写入有没有确认过。
+    ///
+    /// <para>
+    /// 没确认 = 上次写完 MSR 后机器没撑过 60 秒就蓝屏/断电/被强杀。这时**绝不能照旧重放**：
+    /// 欠压压过头的话，重启后把同样的值再写一遍就是连环蓝屏，用户连打开界面的时间都没有。
+    /// 所以这里做三件事：回退到上一份已确认的值、**关掉 CPU 调校总开关**、记一条告警。
+    /// </para>
+    /// <para>
+    /// ⚠️ 必须排在 `Start()` 之前：采样线程第一拍就会按 `presets.cpu` 套用配置，
+    /// 晚一步就等于"先把坏值又写了一遍，再来谈回退"。
+    /// ⚠️ 只在服务启动路径调用。`--ui-shot` / `--selftest` 与常驻实例同进程共存，
+    /// 在那里跑会把常驻实例刚写下的一笔（还在 60 秒等待期里）误判成崩溃。
+    /// </para>
+    /// </summary>
+    public void RecoverUnconfirmedCpuWrite()
+    {
+        (CpuPowerValues Abandoned, CpuPowerValues Restored)? rb;
+        try { rb = QControl.Hal.Msr.CpuPowerBoot.RollbackUnconfirmed(); }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine("[cpu] 检查未确认写入时出错（跳过回退）：" + e.Message);
+            return;
+        }
+        if (rb is not { } r) return;
+
+        _cpuRollback = r;
+
+        // 关键：关掉总开关。用户的配置（profiles）一个字都不改 —— 那是他自己调的，
+        // 回退的是"这一笔没确认的写入"，不是"删掉他的配置"。
+        _model.Set(["cpu", "enabled"], System.Text.Json.Nodes.JsonValue.Create(false));
+
+        Console.Error.WriteLine("[cpu] CPU 调校已自动关闭（交回固件）：上次写入后机器没能确认，"
+                                + "先确认欠压与功耗墙没问题，再在性能页重新打开");
+
+        _guardLog.Add(new GuardAlert(
+            GuardCodes.CpuRollback,
+            GuardSeverity.Critical,
+            "CPU 调校已自动回退",
+            $"上次写入后没能确认（蓝屏 / 断电 / 强杀），已放弃那份设定并关掉 CPU 调校总开关；"
+            + $"现在按上一份已确认的值重放（{Describe(r.Restored)}）",
+            0), DateTimeOffset.Now);
+    }
+
+    private static string Describe(CpuPowerValues v)
+        => v.IsEmpty ? "固件默认" : v.ToJson().ToJsonString();
 
     /// <summary>
     /// 「CPU 功耗」整块状态 = MSR `0x610` 真值 + 当前系统模式下固件给的上限（MCHBAR 那份）
