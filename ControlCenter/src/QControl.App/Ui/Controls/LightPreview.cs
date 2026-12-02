@@ -62,11 +62,11 @@ internal sealed class LightPreview : Grid
 
         _rear = Theme(new RectangleGeometry(new Rect(34, 112, 552, 136), 10, 10), "KbPadBrush", "LineBrush");
         // 后侧中间那一块机身（原厂图上灯带在它两边断开的那个"脊"）
-        _rearBlock = Theme(new RectangleGeometry(new Rect(250, 96, 120, 168), 8, 8), "KbDeckBrush", "LineBrush");
+        _rearBlock = Theme(new RectangleGeometry(new Rect(250, 96, 120, 168), 8, 8), "Panel2Brush", "LineBrush");
         // 端口只是示意（这台的实物是 USB / HDMI 一排），不标型号
-        _ports = Theme(Ports(), null, "LineBrush");
-        _ports.StrokeThickness = 1;
-        _ports.Opacity = 0.5;
+        _ports = Theme(Ports(), null, "DimBrush");
+        _ports.StrokeThickness = 1.5;
+        _ports.Opacity = 0.9;
 
         // 光晕在下面、实心在上面：同一份几何画两遍，只差一个模糊与透明度。
         // 不用 OpacityMask（键盘那边踩过：软件光栅下每帧都要建中间表面）。
@@ -77,8 +77,9 @@ internal sealed class LightPreview : Grid
         _canvas.Children.Add(_lid);
         _canvas.Children.Add(_lidEdge);
         _canvas.Children.Add(_rear);
-        _canvas.Children.Add(_ports);
         _canvas.Children.Add(_rearBlock);
+        // 端口画在机身块**之后**：块的填充会盖住先加进去的东西（第一版就是这样端口的轮廓全没了）
+        _canvas.Children.Add(_ports);
         _canvas.Children.Add(_glow);
         _canvas.Children.Add(_core);
 
