@@ -529,6 +529,16 @@ internal static class PostHandlers
         if (BacklightModes.Key(Str(body["mode"])) is { } editMode && !st.IsLiveBacklightMode(editMode))
             return Ok(StoreBacklightForModeOnly(st, body, editMode, effect));
 
+        // 键盘没有分区、只有独立灯珠的机型（`ec.backlight_mode: brightness`，例：ZERO NLZE）：
+        // 请求里不会带 `zones`（界面没有分区可发），能写的只有 logo / 尾灯两路。
+        // 亮度 / 灯效随这两条写下去（0x0100 的 level 与 effect 是 LED 引擎的全局参数）。
+        // ⚠️ 必须排在老形态之前：老形态要求 body 里带 addr/r/g/b，界面根本不会给。
+        if (body["zones"] is not JsonArray givenZones || givenZones.Count == 0)
+        {
+            if (st.Current.BacklightBrightnessOnly && st.Current.ExtraLightAddrs.Count > 0)
+                return EcBacklightLightsOnly(st, body, level, effect);
+        }
+
         if (body["zones"] is JsonArray zarr && zarr.Count > 0)
         {
             var zones = new List<(int Addr, int[] Rgb)>();
@@ -626,6 +636,75 @@ internal static class PostHandlers
     }
 
     /// <summary>
+    /// 无键盘分区机型的背光下发：只写独立灯珠（Logo / 尾灯）。
+    ///
+    /// 背景：雷神 ZERO NLZE 那类机器 `caps.kb_zones = 0`、`ec.backlight_mode = brightness`
+    /// —— 键盘只有一条白光灯带（只有亮度三档），能调颜色的只有 Logo 灯与尾灯。
+    /// 界面在这种机型上不发 `zones`（没有分区可发），所以走这条支路：
+    /// 亮度 / 灯效随两路灯珠的命令一起带下去（EC 的 level 与 effect 是 LED 引擎的全局参数，
+    /// 采集实证过：写 addr 5 的 0→2 档、status@20 跟着变）。
+    ///
+    /// ⚠️ 不要退化成"发一条默认地址的整条写"：`addr 6` 只在 NL5 上标定过是整条，
+    ///    在别的板子上写它等于赌固件怎么解释。
+    /// </summary>
+    private static ApiResponse EcBacklightLightsOnly(AppState st, JsonObject body, int level, int? effect)
+    {
+        // 这台机器没有的灯效不要发：界面上不会摆，脚本可能硬塞，
+        // 发下去就是"点了没反应"（例如本机没有流光溢彩 7）。
+        if (effect is { } wantEff && !st.Current.KbEffects.Contains(wantEff))
+            return Ok(new JsonObject
+            {
+                ["ok"] = false,
+                ["error"] = $"本机没有灯效 {wantEff}（支持：{string.Join(" / ", st.Current.KbEffects)}）",
+            });
+
+        var extras = new JsonObject();
+        foreach (var name in st.Current.ExtraLightAddrs.Keys)
+        {
+            if (body[name] is JsonArray given) extras[name] = given.DeepClone();
+            else if (st.Model.Get("backlight", name) is JsonArray saved) extras[name] = saved.DeepClone();
+        }
+        if (extras.Count == 0)
+            return Ok(new JsonObject
+            {
+                ["ok"] = false,
+                // 不是"配置坏了"，而是 EC 读不回灯的颜色：这一笔要是硬发，
+                // 就会拿界面上的预览色（白）改掉用户那颗灯现在的颜色。
+                ["error"] = "软件还不知道 Logo / 尾灯现在的颜色（EC 读不回来）："
+                            + "先在色盘上给它们各选一次颜色，之后亮度与灯效就能直接下发",
+            });
+
+        var res = Guarded(() =>
+        {
+            st.ApplyExtraLights(extras, level, effect);
+            st.MarkBacklightEcWrite();
+            return new JsonObject
+            {
+                ["ok"] = true,
+                ["level"] = level,
+                ["effect"] = effect,
+                ["lights"] = new JsonArray(extras.Select(kv => (JsonNode?)JsonValue.Create(kv.Key)).ToArray()),
+            };
+        }, out var lout);
+
+        if (OkOf(lout))
+        {
+            // 与分区路径同一套落盘口径：颜色写进 `presets.backlight`，灯效也记上，
+            // 否则下次进背光页显示的是旧色 / 旧灯效（EC 读不回颜色）。
+            foreach (var (name, node) in extras)
+                st.Model.Set(["backlight", name], node?.DeepClone());
+            if (effect is not null) st.Model.Set(["backlight", "effect"], JsonValue.Create(effect.Value));
+            st.Model.Save();
+            st.NotifyBacklightUserWrite();
+            MirrorBacklightProfile(st, body, level);
+            // ⚠️ 无分区机型内部会直接返回（见 AppState.BacklightFollow.MirrorOemLedAll）：
+            //    那套注册表键是 NL5 那代原厂程序的存档格式，不替别的板子猜。
+            st.MirrorOemLedAll(st.LiveBacklightKey());
+        }
+        return res;
+    }
+
+    /// <summary>
     /// 只把这一笔改动记进「某一档」的档案 —— **不写 EC、不碰 `presets.backlight`**。
     ///
     /// 键盘上现在是别的档，当场下发就是"改了 A 档却动了当前这盏灯"；这一步只落盘，
@@ -695,7 +774,8 @@ internal static class PostHandlers
             {
                 ["ok"] = false,
                 ["mode"] = mode,
-                ["error"] = "这一档还没有分区信息，先在键盘上标一次色再存",
+                // 三区机型是"还没有分区地址"，无分区机型是"还没有灯的颜色" —— 一句话覆盖两种
+                ["error"] = "这一档还没有配色信息，先在色盘上给它选一次颜色再存",
             };
 
         st.WriteProfileForMode(mode, profile);

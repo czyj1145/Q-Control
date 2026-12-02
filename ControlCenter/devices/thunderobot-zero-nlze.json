@@ -1,0 +1,148 @@
+{
+  "id": "thunderobot-zero-nlze",
+  "name": "雷神 ZERO（NLZE · 键盘仅亮度）",
+  "vendor": "THUNDEROBOT / 雷神",
+  "mold": "Quanta NLZE（雷神 ZERO 2023 · RTX 4060）",
+  "verified": true,
+  "writes_allowed": true,
+  "priority": 145,
+  "match_codes": [
+    "NLZE"
+  ],
+  "match": {
+    "any": [
+      {
+        "system_vendor": [
+          "雷神|THUNDEROBOT"
+        ],
+        "system_product": [
+          "^ZERO$"
+        ],
+        "board_product": [
+          "^NLZE$"
+        ]
+      }
+    ]
+  },
+  "ec": {
+    "wmi_namespace": "root\\WMI",
+    "wmi_class": "RW_GMWMI",
+    "wmi_instance": "ACPI\\PNP0C14\\0x1_0",
+    "read_group": "0xFA00",
+    "write_group": "0xFB00",
+    "min_gap": 0.2,
+    "read_gap": 0.01,
+    "burst_gap": 0.012,
+    "fans": 2,
+    "sys_probe": true,
+    "layout_verified": true,
+    "backlight_mode": "brightness",
+    "kb_effects": [
+      1,
+      3,
+      6
+    ],
+    "kb_extra_lights": {
+      "logo": 8,
+      "tail": 7
+    },
+    "layout": {
+      "cpu_temp": [
+        4,
+        4
+      ],
+      "gpu_temp": [
+        8,
+        4
+      ],
+      "fan1_rpm": [
+        12,
+        4
+      ],
+      "fan2_rpm": [
+        16,
+        4
+      ],
+      "backlight_level": [
+        20,
+        4
+      ]
+    },
+    "sys_layout": {
+      "sys_temp": [
+        4,
+        1
+      ],
+      "fan3_rpm": [
+        8,
+        2
+      ]
+    },
+    "cmd": {
+      "status": "0x0200",
+      "sku": "0x0201",
+      "fan": "0x0205",
+      "perf": "0x0300",
+      "gfx": "0x0203",
+      "backlight": "0x0100",
+      "omcc": "0x0206",
+      "hsre": "0x0204",
+      "read_perf": "0x0202",
+      "gpu_info": "0x0207",
+      "sys_info": "0x0207"
+    },
+    "fan_slots": [
+      "d0",
+      "a",
+      "d2"
+    ],
+    "read_only": [
+      "0x0200",
+      "0x0201",
+      "0x0202",
+      "0x0203",
+      "0x0207",
+      "0x0400"
+    ],
+    "echo_verified": [
+      "0x0200",
+      "0x0207"
+    ],
+    "confirm_required": [
+      "0x0300",
+      "0x0206",
+      "0x0203"
+    ],
+    "dangerous": {
+      "0x0300": "性能模式：该分支无条件执行 ECWT(APMD)，发一次就把模式改掉（本机产品层面没有档位，界面不开放）",
+      "0x0206": "写 OMCC（原厂标志位，影响官方控制台行为）",
+      "0x0100": "背光：d0 = LED 地址（本机只有 Logo 8 / 尾灯 7 两路可调颜色，键盘那条白光没有分区），写错地址会点亮或改色别的灯",
+      "0x0204": "HSRE 屏幕高刷开关（未在本机实测，勿用）",
+      "0x0205": "手动风扇转速 UFA1/UFA2/UFA3（本机未验证，界面不开放）",
+      "0x0203": "显卡模式 GFXT（本机未确认档位，写了要重启才看得出后果）"
+    }
+  },
+  "caps": {
+    "kb_zones": 0,
+    "keyboard_rgb": false,
+    "fan_manual": false,
+    "fan_curve": false,
+    "perf_modes": [],
+    "gfx_switch": false
+  },
+  "notes": [
+    "档案来源：2026-12-02 的雷神 ZERO 2023（RTX 4060）用户采集包 adopt-ZERO-20261202-232415。机型 = THUNDEROBOT ZERO / 板号 NLZE / BIOS TP185 / i9-13900HX + RTX 4060 Laptop / 16 GB / 2560×1600 257 Hz。用户这次**只做了背光采集**，其余能力按下面的口径保守处理。",
+    "识别必须带 `board_product ^NLZE$`：同名的 ZERO 还有板号 NLZD 那台（thunderobot-zero，三区键盘 + 性能三档 + 4080），两份档案的攻击面完全不同，只按型号名认就会拿错能力表。",
+    "**键盘没有分区背光**（用户 2026-12-02 明确：不是三区，也不是单区，原厂只能调三档亮度）。所以 `caps.kb_zones = 0` + `ec.backlight_mode = brightness`：背光页不画分区 tab、不画键盘图、不给键盘调色，只留「灯光开关 + 三档亮度」；独立灯珠照常可调。",
+    "能调颜色的只有两颗独立灯珠：`ec.kb_extra_lights` = Logo 8 / 尾灯 7。采集里原厂写 0x0100 的地址就是这两个（`08 … 00 FF FB 11` = Logo 常亮低亮黄、`07 … EF D7 FF 11` = 尾灯被用户拖成浅粉），颜色逐帧跟着用户操作变；`addr 0` 是原厂最后一步「全部灯一起刷成同一灯效」，不是分区。",
+    "**没有「流光溢彩」**：原厂只下发过 D 字节 `0x11 / 0x31 / 0x61`（高半字节 = 灯效，低半字节 = 档位），即 常亮 1 / 呼吸 3 / 多彩循环 6，从来没有 7。`ec.kb_effects = [1,3,6]` —— 界面上不摆那颗点了没反应的按钮；后端也拒收本机没有的灯效码。",
+    "**两路风扇**：`status@12 / @16` 有转速（空闲约 2400 转，加负载后各自升到 ~2800），`0x0207` 全 0 ⇒ 没有第三路。⚠️ 本机 SKU = 51 = 0x33，家族那条 `(sku-52)<=1` 的判据会把它当三风扇 —— 这份档案把 `ec.fans` 写 2 且**不声明** `fans_by_sku`，别改回去。`ec.sys_probe` 留着只防真有第三路的 SKU。",
+    "性能档 / 手动风扇 / 显卡模式：采集引导里用户把这三项都标成「这台没有这项」（原厂控制台里确实没有），所以 `perf_modes: []`、`fan_manual/fan_curve: false`、`gfx_switch: false`，界面一个控制项都不摆。注意 `0x0300` 三档写入在 EC 层是生效的（采集写入验证 3/3 读回一致）—— 但「EC 能写」不等于「这台产品有这一档」，要开得先有原厂界面确认。",
+    "温转速偏移与 NLZD 那台逐项一致（cpu@4 / gpu@8 / fan1@12 / fan2@16 / 亮度@20），命令表同一套 —— 这是两份档案能共用的部分；分区、灯效、风扇路数都不一样，所以各自一份。",
+    "亮度档在 `status@20`：采集写 0 → 读 0、写 2 → 读 2，已实测标定（不是按值域猜的）。本机没有分区，亮度只能靠写 Logo / 尾灯那两条命令带下去（0x0100 的 level 是 LED 引擎的全局档位），所以自动熄灯恢复也走这条路。",
+    "`0x0203` 读回 2 而核显与独显同时在 —— 与 NLZD 那台同一个成因（写 GFXT 重启才生效、读 SAPD 是上次开机档），不代表本机有 MUX。档位没经原厂确认之前 `gfx_modes` 一个都不声明。",
+    "时序：读接读 0 ms 不失败 ⇒ `read_gap: 0.01`；连发实测单条 123 ms、三条 714 ms ⇒ `burst_gap: 0.012`（那次连发用的是 5/4/3 地址，本机没有分区，只用来量命令耗时；灯珠连发同样按它）。`0x0200` 与 `0x0207` 回帧前 4 字节带命令号 ⇒ 进 `echo_verified`。",
+    "`ec.backlight_mode` 是 2026-12-02 新增的档案键：`brightness` = 键盘只有亮度、没有分区彩色。它和 `kb_zones = 0` 不是一回事 —— 后者在别处表示「没声明 / 未知」，不能拿来当「已知没有分区」，所以要用一个显式的位。",
+    "没做过的事：风扇写入、性能档、显卡切换、屏幕高刷、EC 漂移基线都没在本机验证；这份档案只保证「温度 / 转速读得对、两路灯的颜色与三档亮度写得动」。"
+  ]
+}

@@ -149,6 +149,55 @@ public class Nl5FamilyMatchTests
     }
 
     [Fact]
+    public void 雷神ZERO_NLZE_没有键盘分区_只有亮度与两路灯()
+    {
+        // 采集包 adopt-ZERO-20261202-232415 的 identity 原样：板号 NLZE、型号名 ZERO、BIOS TP185。
+        // 用户 2026-12-02 明确：这台的键盘没有分区背光（连单区都没有），原厂只能调三档亮度，
+        // 能调颜色的只有 Logo 灯与尾灯，而且没有「流光溢彩」。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "THUNDEROBOT",
+            ["system_product"] = "ZERO",
+            ["board_product"] = "NLZE",
+            ["bios_version"] = "TP185",
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("thunderobot-zero-nlze", dev.Id);
+        // 两路风扇：0x0207 全 0，SKU 0x33 那条三风扇判据不许把第三路带进来
+        Assert.Equal(2, dev.Ec.Fans);
+        Assert.Equal(0, dev.Caps()["kb_zones"]!.GetValue<int>());
+        Assert.False(dev.Caps()["keyboard_rgb"]!.GetValue<bool>());
+        Assert.True(dev.BacklightBrightnessOnly);
+        // 灯效白名单里没有流光溢彩（7）
+        Assert.Equal([1, 3, 6], dev.KbEffects.ToArray());
+        Assert.Equal(8, dev.ExtraLightAddrs["logo"]);
+        Assert.Equal(7, dev.ExtraLightAddrs["tail"]);
+        // 产品层面没确认的东西一个都不开放
+        Assert.Empty(dev.Caps()["perf_modes"]!.AsArray());
+        Assert.False(dev.Caps()["fan_manual"]!.GetValue<bool>());
+        Assert.False(dev.Caps()["gfx_switch"]!.GetValue<bool>());
+        // `/api/device` 的形态也一起钉住：界面 / 排障都读这一段
+        var view = dev.View();
+        Assert.Equal("brightness", view["backlight"]!["mode"]!.GetValue<string>());
+        Assert.Equal([1, 3, 6], view["backlight"]!["effects"]!.AsArray()
+                                     .Select(x => x!.GetValue<int>()).ToArray());
+        Assert.True(view["lights"]!["logo"]!.GetValue<bool>());
+        Assert.True(view["lights"]!["tail"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void 三区键盘的机型不是只有亮度()
+    {
+        // 反向护栏：`kb_zones = 0` 在别处表示"没声明"，别让普通三区机型的背光页被误判成无分区。
+        var dev = new Device(DeviceResolver.AllProfiles.First(p => p.Id == "thunderobot-zero").Raw);
+
+        Assert.False(dev.BacklightBrightnessOnly);
+        Assert.Equal(4, dev.KbEffects.Count);
+    }
+
+    [Fact]
     public void 雷神ZERO但板号不是NLZD不套这份档案()
     {
         // 2023 与 2024 款是同一块板（2026-12-02 用户说明）。型号名 ZERO 本身不足以认机型：

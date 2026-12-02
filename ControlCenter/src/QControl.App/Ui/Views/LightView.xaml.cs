@@ -42,13 +42,21 @@ namespace QControl.App.Ui.Views;
 public partial class LightView : UserControl
 {
     /// <summary>灯效码 → 名字。码来自原厂抓包（DT3D 高半字节），不要列 0~15。</summary>
-    private static readonly (long Code, string Name, Geometry Icon)[] Effects =
+    private static readonly (long Code, string Name, Geometry Icon)[] AllEffects =
     [
         (1, "常亮", Icons.EffSteady),
         (3, "呼吸", Icons.EffBreath),
         (6, "多彩循环", Icons.EffCycle),
         (7, "流光溢彩", Icons.EffWave),
     ];
+
+    /// <summary>
+    /// 这台机器允许的灯效（机型档案 `ec.kb_effects`，缺省 = 上面四种）。
+    ///
+    /// 有的 SKU 原厂就没有「流光溢彩」（雷神 ZERO NLZE 只有常亮 / 呼吸 / 多彩循环），
+    /// 摆一颗点了没反应的按钮比不摆更糟 —— 所以清单跟着机型走，构造时定一次。
+    /// </summary>
+    private readonly (long Code, string Name, Geometry Icon)[] _effects;
 
     /// <summary>亮度档位 → 卡头/提示文案（与后端 server.BRI_SUBTITLE 一致）。</summary>
     private static readonly string[] LevelNames = ["关闭", "低亮", "高亮"];
@@ -104,6 +112,16 @@ public partial class LightView : UserControl
     /// </summary>
     private readonly Dictionary<string, int[]> _extraColors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Button> _extraButtons = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 哪几路独立灯珠的颜色是**我们记过的**（`presets.backlight.logo / tail` 存在）。
+    ///
+    /// 为什么需要：EC 读不回灯的颜色。没记过的机型（第一次运行）界面上只能先摆白色做预览，
+    /// 但那不是"它现在的颜色"。调亮度 / 换灯效时如果把预览色一起写下去，等于用户只点了亮度、
+    /// 灯却被改成了白色。所以**没记过颜色的那一路不跟着这些批量下发**，
+    /// 等用户真的在色盘上给它选一次色再开始写。
+    /// </summary>
+    private readonly HashSet<string> _extraKnown = new(StringComparer.Ordinal);
     private string? _activeExtra;   // null = 色盘正在改键盘分区；否则是 Logo / 尾灯
     /// <summary>上一次摆出来的灯珠集合指纹（见 <see cref="RefreshExtraLights"/>）。</summary>
     private string _extraSig = "";
@@ -142,6 +160,10 @@ public partial class LightView : UserControl
         _api = api;
         InitializeComponent();
 
+        // 本机没有的灯效一颗都不摆（清单来自机型档案）
+        var allowed = api.EffectCodes;
+        _effects = AllEffects.Where(e => allowed.Contains((int)e.Code)).ToArray();
+
         BuildTabs();
         BuildEffects();
         BuildPures();
@@ -149,6 +171,7 @@ public partial class LightView : UserControl
         BuildSync();
         BuildModes();
         BuildExtraLights();
+        ApplyBrightnessOnlyLayout();
 
         Wheel.Picked += OnWheelPicked;
         BrightSlider.ValueChanged += Bright_ValueChanged;
@@ -213,8 +236,11 @@ public partial class LightView : UserControl
     /// 右栏里"除了色盘以外"那几段的近似总高：三格 56 + 灯效 80 + 纯色 38 + 亮度 76 + 底行 36 +
     /// 段间距 ~50。只用于给色盘留出空间，**估大一点**没关系（顶多色盘小一档），
     /// 估小了色盘会顶破面板、整页多出一条滚动条。
+    ///
+    /// 键盘没有分区的机型多两行（Logo 灯 / 尾灯色块），而且它们就是这页的主控件，
+    /// 不能像三区机型那样被挤到看不见 —— 所以那边按多 ~130px 算，色盘相应小一档。
     /// </summary>
-    private const double RestHeight = 340;
+    private double RestHeight => _api.BacklightBrightnessOnly ? 470 : 340;
 
     private void BuildTabs()
     {
@@ -247,7 +273,14 @@ public partial class LightView : UserControl
 
     private void BuildEffects()
     {
-        foreach (var (code, name, icon) in Effects)
+        // 机型声明"一种灯效都没有"（`ec.kb_effects: []`）⇒ 整排收掉，不留一颗假按钮
+        if (_effects.Length == 0)
+        {
+            EffHost.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        foreach (var (code, name, icon) in _effects)
         {
             var stack = new StackPanel { Orientation = Orientation.Vertical };
             stack.Children.Add(new ShapePath
@@ -366,6 +399,39 @@ public partial class LightView : UserControl
             _activeExtra = addrs.ContainsKey("logo") ? "logo" : addrs.ContainsKey("tail") ? "tail" : null;
 
         SecExtraLights.Visibility = addrs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // 没有键盘分区时，色盘没有"键盘区"可指 —— 默认落在第一颗独立灯珠上，
+        // 否则整页的色盘 / 纯色板点了都没反应（它们都要求先有一个目标）。
+        // ⚠️ 必须带 `BacklightBrightnessOnly`：构造时 `_zones` 还没读配置（LoadFromPresets
+        //    在后面），光看 `_zones.Length == 0` 会给三区机型的色盘也指到 Logo 上。
+        if (_api.BacklightBrightnessOnly && _zones.Length == 0 && _activeExtra is null && addrs.Count > 0)
+            _activeExtra = addrs.ContainsKey("logo") ? "logo" : "tail";
+    }
+
+    /// <summary>
+    /// 键盘**只有亮度、没有分区**的机型（机型档案 `ec.backlight_mode: "brightness"`，
+    /// 例：雷神 ZERO 2023 NLZE）的版式：
+    /// 收掉分区 tab、键盘示意图与「分区联动」，左栏换成一句说明。
+    ///
+    /// 为什么不是"画一个整键盘分区"：那台机器的键盘只有一条白光灯带，原厂控制台也只能调
+    /// 三档亮度（用户 2026-12-02 确认：连单区都没有）。画一个能点能调色的键盘 =
+    /// 让用户对着一个不会变的色块调色。
+    /// </summary>
+    private void ApplyBrightnessOnlyLayout()
+    {
+        if (!_api.BacklightBrightnessOnly) return;
+
+        TabsHost.Visibility = Visibility.Collapsed;
+        Keyboard.Visibility = Visibility.Collapsed;
+        NoKbRgbNote.Visibility = Visibility.Visible;
+
+        // 连独立灯珠都没有的机器就只剩亮度：色盘 / 纯色 / 灯效都无从下手，一起收掉
+        if (_api.ExtraLightAddrs.Count == 0)
+        {
+            Wheel.Visibility = Visibility.Collapsed;
+            PuresHost.Visibility = Visibility.Collapsed;
+            if (_effects.Length > 0) EffHost.Visibility = Visibility.Collapsed;
+        }
     }
 
     /// <summary>灯珠集合的指纹：只用来判断"要不要重建"，顺序无关。</summary>
@@ -393,6 +459,14 @@ public partial class LightView : UserControl
     /// </summary>
     private void BuildModes()
     {
+        // 本机连系统性能档都没有（ZERO NLZE 那种原厂只给背光的机器）⇒ 整排收掉。
+        // 那四颗是"每档各一套配色"的编辑目标，机器没有档位时它们纯属虚构。
+        if (!_api.HasPerfModes)
+        {
+            ModeHost.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         foreach (var key in BacklightModes.Keys)
         {
             var name = new TextBlock
@@ -541,7 +615,7 @@ public partial class LightView : UserControl
         var saved = _api.SavedModeProfile(_editMode) ?? _api.SavedBacklight();
 
         _zones = saved.Zones.Select(x => x.ToArray()).ToArray();
-        if (saved.Effect is { } eff && Effects.Any(e => e.Code == eff)) _effect = eff;
+        if (saved.Effect is { } eff && _effects.Any(e => e.Code == eff)) _effect = eff;
         _sync = saved.Sync;
 
         // 亮度：**这一档档案里记住的那一档**。
@@ -556,11 +630,14 @@ public partial class LightView : UserControl
         }
 
         // 独立灯珠：档案里没记过就先用当前键盘色做预览（不写 EC）；用户一改色就落盘。
+        // 键盘没有分区时没有"当前键盘色"可借，退回白色（EC 上电默认也是白）。
         var fallback = _zones.Length > 0 ? _zones[0].ToArray() : new[] { 255, 255, 255 };
         foreach (var name in _api.ExtraLightAddrs.Keys)
         {
             var rgb = name == "logo" ? saved.Logo : saved.Tail;
             _extraColors[name] = rgb?.ToArray() ?? fallback.ToArray();
+            // 只有配置里真记过的才算"知道现在的颜色"（见 _extraKnown 的说明）
+            if (rgb is not null) _extraKnown.Add(name); else _extraKnown.Remove(name);
         }
 
         _suppress = true;
@@ -579,17 +656,23 @@ public partial class LightView : UserControl
 
     private void RenderZones()
     {
-        if (_zones.Length == 0) return;
-        _active = Math.Clamp(_active, 0, _zones.Length - 1);
+        // 有分区才画分区；没有分区（只有亮度的机型）时只要有一个独立灯珠就继续往下画色值
+        if (_zones.Length == 0 && _activeExtra is null) return;
 
-        Keyboard.SetZones(_zones, _active);
-        for (var i = 0; i < _tabs.Count; i++)
-            _tabs[i].IsOn = _activeExtra is null && i == _active;
+        if (_zones.Length > 0)
+        {
+            _active = Math.Clamp(_active, 0, _zones.Length - 1);
+            Keyboard.SetZones(_zones, _active);
+            for (var i = 0; i < _tabs.Count; i++)
+                _tabs[i].IsOn = _activeExtra is null && i == _active;
+        }
 
         // 色盘/色值跟着"当前在编辑谁"走：键盘分区，或者独立灯珠（Logo / 尾灯）
-        var rgb = _activeExtra is not null && _extraColors.TryGetValue(_activeExtra, out var extra)
+        int[]? rgb = _activeExtra is not null && _extraColors.TryGetValue(_activeExtra, out var extra)
             ? extra
-            : _zones[_active];
+            : _zones.Length > 0 ? _zones[_active] : null;
+        if (rgb is null) return;
+
         HexText.Text = "#" + rgb[0].ToString("X2") + rgb[1].ToString("X2") + rgb[2].ToString("X2");
         Wheel.SetColor(Color.FromRgb((byte)rgb[0], (byte)rgb[1], (byte)rgb[2]));
 
@@ -623,8 +706,8 @@ public partial class LightView : UserControl
 
     private void RenderEffectTag()
     {
-        var name = Effects.FirstOrDefault(e => e.Code == _effect).Name ?? _effect.ToString();
-        EffectTag.Text = "灯效 " + name;
+        var name = _effects.FirstOrDefault(e => e.Code == _effect).Name;
+        EffectTag.Text = name is null ? "无灯效" : "灯效 " + name;
     }
 
     /// <summary>联动开关的显示。真值只来自 `presets.backlight.sync`（写失败会拨回去）。</summary>
@@ -778,7 +861,7 @@ public partial class LightView : UserControl
             RenderZones();
         }
         RenderExtras();
-        _ = ApplyAsync($"灯效「{Effects.FirstOrDefault(x => x.Code == code).Name}」已下发", force: true);
+        _ = ApplyAsync($"灯效「{_effects.FirstOrDefault(x => x.Code == code).Name}」已下发", force: true);
     }
 
     private void Pure_Click(object sender, RoutedEventArgs e)
@@ -795,7 +878,8 @@ public partial class LightView : UserControl
     /// <summary>改「当前区」的颜色。commit=false 只改本地预览（拖动中），true 才写 EC。</summary>
     private void SetZoneColor(int[] rgb, bool commit)
     {
-        if (_zones.Length == 0) return;
+        // 没有分区、也没有独立灯珠 ⇒ 这台机器根本没有可调的颜色
+        if (_zones.Length == 0 && _activeExtra is null) return;
 
         // 色盘正在改独立灯珠：只动那一路，键盘三区表一个字节都不碰
         if (_activeExtra is { } extra)
@@ -804,6 +888,9 @@ public partial class LightView : UserControl
             RenderZones();
             RenderExtras();
             if (!commit || _busy) return;
+            // 用户亲手给这一路选过色 ⇒ 从此它就是"我们知道的那个颜色"，
+            // 后面的亮度 / 灯效批量下发可以带着它一起走（见 _extraKnown）。
+            _extraKnown.Add(extra);
             _ = ApplyAsync($"{(extra == "logo" ? "Logo 灯" : "尾灯")}颜色 {HexText.Text}");
             return;
         }
@@ -1134,8 +1221,12 @@ public partial class LightView : UserControl
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        _zones = Enumerable.Repeat(new[] { 255, 255, 255 }, Math.Max(1, _zones.Length)).ToArray();
+        // 没有分区的机型（只有亮度）别凭空造一条分区出来
+        if (_zones.Length > 0)
+            _zones = Enumerable.Repeat(new[] { 255, 255, 255 }, _zones.Length).ToArray();
         foreach (var name in _extraColors.Keys.ToList()) _extraColors[name] = [255, 255, 255];
+        // 「恢复默认」= 用户明确要求把这盏灯变白 ⇒ 从此算"知道颜色"，可以跟着批量下发
+        foreach (var name in _extraColors.Keys.ToList()) _extraKnown.Add(name);
         _effect = 1;
         _level = 2;
         _lastLevel = 2;
@@ -1177,29 +1268,36 @@ public partial class LightView : UserControl
 
             // 有几个分区就发几个：后端按这份 zones 重建 presets，少发一个就会把那个区的
             // 颜色丢掉（以前固定发三个，1/2 区机型的地址会越界）。
-            var addrs = _api.KbZoneAddrs;
+            // 没有分区的机型（只有亮度 + Logo/尾灯）一个都不发 —— 后端按"无 zones"走独立灯珠支路。
             var zones = new JsonArray();
-            for (var i = 0; i < _zones.Length; i++)
+            if (_zones.Length > 0)
             {
-                var rgb = _zones[i];
-                zones.Add(new JsonObject
+                var addrs = _api.KbZoneAddrs;
+                for (var i = 0; i < _zones.Length; i++)
                 {
-                    ["addr"] = i < addrs.Length ? addrs[i] : addrs[^1],
-                    ["rgb"] = new JsonArray(rgb[0], rgb[1], rgb[2]),
-                });
+                    var rgb = _zones[i];
+                    zones.Add(new JsonObject
+                    {
+                        ["addr"] = i < addrs.Length ? addrs[i] : addrs[^1],
+                        ["rgb"] = new JsonArray(rgb[0], rgb[1], rgb[2]),
+                    });
+                }
             }
 
             var body = new JsonObject
             {
                 ["level"] = _level,
                 ["effect"] = _effect,
-                ["zones"] = zones,
             };
+            if (zones.Count > 0) body["zones"] = zones;
             // 独立灯珠：改它自己时必带；灯效/亮度/恢复默认这类 force 操作也要带上，
             // 否则键盘换灯效了、独立灯珠还停在旧灯效上。
-            if (_extraColors.Count > 0 && (force || _activeExtra is not null))
+            // ⚠️ 但**没记过颜色的那一路不带**：色块上那个白色只是预览，不是它现在的颜色，
+            //    跟着亮度一起写下去等于"只点了亮度，灯却变白"（EC 读不回颜色，见 _extraKnown）。
+            if (_extraColors.Count > 0)
                 foreach (var (name, rgb) in _extraColors)
-                    body[name] = new JsonArray(rgb[0], rgb[1], rgb[2]);
+                    if (_activeExtra == name || _extraKnown.Contains(name))
+                        body[name] = new JsonArray(rgb[0], rgb[1], rgb[2]);
             // 告诉后端这一笔算**哪一档**的改动：
             // 用户在办公档页面里调色、而系统正跑游戏档时，这笔要记进办公档的档案。
             if (_editMode is not null) body["mode"] = _editMode;

@@ -713,6 +713,57 @@ public class ModeBundleTests
         Assert.True(BacklightModes.AppliesToExtraLights(6));
     }
 
+    /// <summary>
+    /// 键盘没有分区、只有独立灯珠的机型（`ec.backlight_mode: brightness`，例：雷神 ZERO NLZE）
+    /// 也要能存下一份"配色档案"。以前 `zones` 为空就判整份无效 ⇒ 那台机器连 Logo / 尾灯
+    /// 的颜色都记不住（改完关窗就回默认）。
+    /// </summary>
+    [Fact]
+    public void 没有分区但有两路灯_档案仍然有效()
+    {
+        var withLights = new JsonObject
+        {
+            ["level"] = 1,
+            ["effect"] = 6,
+            ["zones"] = new JsonArray(),
+            ["logo"] = new JsonArray(255, 0, 0),
+            ["tail"] = new JsonArray(0, 0, 255),
+        };
+
+        var p = BacklightModes.Parse(withLights);
+
+        Assert.NotNull(p);
+        Assert.Empty(p!.Zones);
+        Assert.Equal([255, 0, 0], p.Logo ?? []);
+        Assert.Equal([0, 0, 255], p.Tail ?? []);
+        Assert.Equal(6, p.Effect);
+
+        // 反向：分区与两路灯都没有 ⇒ 这不是一份配色档案（缺档不凑）
+        Assert.Null(BacklightModes.Parse(new JsonObject
+        {
+            ["level"] = 1,
+            ["effect"] = 1,
+            ["zones"] = new JsonArray(),
+        }));
+    }
+
+    /// <summary>`presets.backlight` 形态同理：没有 zones 但有 logo / tail 也要读得出来。</summary>
+    [Fact]
+    public void 当前生效的背光_没有分区但有两路灯也读得出来()
+    {
+        var snapshot = BacklightModes.Snapshot(new JsonObject
+        {
+            ["effect"] = 3,
+            ["zones"] = new JsonArray(),
+            ["logo"] = new JsonArray(1, 2, 3),
+        }, level: 2);
+
+        Assert.NotNull(snapshot);
+        Assert.Empty(snapshot!.Zones);
+        Assert.Equal([1, 2, 3], snapshot.Logo ?? []);
+        Assert.Null(snapshot.Tail);
+    }
+
     private static int FirstDuty(JsonNode? curve)
     {
         Assert.NotNull(curve);

@@ -650,7 +650,11 @@ public sealed partial class AppState
 
         try
         {
-            _ec.SetBacklightZones(profile.Level, profile.Zones, profile.Effect);
+            // 键盘没有分区（`ec.backlight_mode: brightness` 的机型，如 ZERO NLZE）⇒ 一条都不发。
+            // SetBacklightZones 对空表会回 ok:false，那会被这里当成"重放失败"，可实际上
+            // 这台机器该写的只有下面那两路独立灯珠。
+            if (profile.Zones.Length > 0)
+                _ec.SetBacklightZones(profile.Level, profile.Zones, profile.Effect);
             // 写完 EC 就进静默期：接下来一两拍里读到的亮度变化是我们自己写的回响，
             // 不是用户按了 FN 亮度键（切自定义 ↔ 狂暴的跳动就是从这来的）。
             MarkBacklightEcWrite();
@@ -734,6 +738,12 @@ public sealed partial class AppState
             profile = BacklightModes.ForMode(_model.Presets, key, BacklightZones.Sanitize(Current.KbZones));
         if (profile is null) return;
 
+        // 没有键盘分区 ⇒ 不碰原厂注册表。
+        // 那套键（LEDModule / HighPerformance / LED_Custom…）是 NL5 那代原厂 ControlCenter 的
+        // 存档格式，ZERO NLZE 上跑的是另一套原厂程序：往里写空分区表既不一定被读，
+        // 又可能覆盖掉它自己的键。宁可"我们这边记住"，也不去猜别人的存储格式。
+        if (profile.Zones.Length == 0) return;
+
         OemLedRegistry.Mirror(key, profile, setModule);
     }
 
@@ -747,6 +757,8 @@ public sealed partial class AppState
     /// </summary>
     internal void MirrorOemLedAll(string? liveKey)
     {
+        // 无键盘分区的机型连 LEDModule 都不动（见 MirrorOemLed 里的说明）
+        if (Current.BacklightBrightnessOnly) return;
         foreach (var k in BacklightModes.Keys) MirrorOemLed(k, setModule: false);
         OemLedRegistry.SetModule(BacklightModes.Key(liveKey));
     }

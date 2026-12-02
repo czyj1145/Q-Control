@@ -171,9 +171,16 @@ public static class BacklightModes
         var effect = Math.Clamp((int)Math.Round(NumOf(o["effect"]) ?? 1), 0, 15);
 
         var zones = ParseZones(o["zones"], maxZones);
-        if (zones.Count == 0) return null;
+        var logo = Rgb(o["logo"]);
+        var tail = Rgb(o["tail"]);
 
-        return new BacklightProfile(level, effect, zones.ToArray(), Rgb(o["logo"]), Rgb(o["tail"]));
+        // 一台灯都没有 ⇒ 这份不是配色档案。
+        // ⚠️ 但**键盘没有分区**不等于没有可写的东西：雷神 ZERO NLZE 那种机器
+        //    （`ec.backlight_mode: brightness`）只有 Logo / 尾灯两路彩色，分区表恒为空 ——
+        //    以前这里 `zones.Count == 0` 直接判整份不可用，于是那台机器连灯色都存不下来。
+        if (zones.Count == 0 && logo is null && tail is null) return null;
+
+        return new BacklightProfile(level, effect, zones.ToArray(), logo, tail);
     }
 
     /// <summary>
@@ -195,10 +202,12 @@ public static class BacklightModes
                 && Rgb(backlight["rgb"]) is { } legacy)
                 zones.Add(((int)addr, legacy));
         }
-        if (zones.Count == 0) return null;
+        var logo = Rgb(backlight["logo"]);
+        var tail = Rgb(backlight["tail"]);
+        // 分区为空但独立灯珠有颜色 ⇒ 仍是有效档案（见 Parse 的说明：NLZE 那类无分区机身）
+        if (zones.Count == 0 && logo is null && tail is null) return null;
 
-        return new BacklightProfile(lvl, effect, zones.ToArray(),
-            Rgb(backlight["logo"]), Rgb(backlight["tail"]));
+        return new BacklightProfile(lvl, effect, zones.ToArray(), logo, tail);
     }
 
     /// <summary>
@@ -328,7 +337,8 @@ public static class BacklightModes
             if (z is not JsonObject zo) continue;
             if (NumOf(zo["addr"]) is not { } rawAddr) continue;
 
-            // 地址 0 在 EC 上是"全部灯"（会连带 logo/灯条），单分区档案里不允许出现
+            // 地址 0 = 整条灯带（2026-12-02 真机实测：一条命令三区同帧），不属于"某个分区"，
+            // 档案里的分区表一律不收它 —— 否则界面上会冒出一个"改它等于改全部"的假分区。
             if (rawAddr < 1) continue;
             var addr = Bounds.Clamp("backlight_alpha", (int)Math.Round(rawAddr));
             if (!seen.Add(addr)) continue;

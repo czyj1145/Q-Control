@@ -526,6 +526,26 @@ internal sealed class LocalApi
         => _state?.Current.ExtraLightAddrs ?? new Dictionary<string, int>();
 
     /// <summary>
+    /// 键盘是不是**只有亮度、没有分区彩色**（机型档案 `ec.backlight_mode: "brightness"`）。
+    /// 为 true 时背光页不画分区 tab / 键盘图，色盘只对 Logo / 尾灯生效。
+    /// </summary>
+    public bool BacklightBrightnessOnly => _state?.Current.BacklightBrightnessOnly == true;
+
+    /// <summary>
+    /// 界面该摆哪几种灯效（机型档案 `ec.kb_effects`，缺省 = 原厂四码）。
+    /// 本机没有的灯效一个都不摆 —— 摆出来点了没反应比不摆更糟。
+    /// </summary>
+    public IReadOnlyList<int> EffectCodes => _state?.Current.KbEffects ?? [1, 3, 6, 7];
+
+    /// <summary>
+    /// 本机有没有系统性能档（`caps.perf_modes` 非空）。
+    /// 没有就**不摆**背光页底部那排「办公 / 游戏 / 狂暴」按钮 —— 那排是"每档各一套配色"的
+    /// 编辑目标，机器连系统档都没有的时候摆出来只会让人以为有。
+    /// </summary>
+    public bool HasPerfModes
+        => _state?.Current.Caps()["perf_modes"] is JsonArray arr && arr.Count > 0;
+
+    /// <summary>
     /// 某一档的灯效档案（`presets.perf.modes[档].light`，含第四套 custom）。**没有就返回 null** ——
     /// 调用方要退回"当前生效的那套"，而不是自己编一套（见 BacklightModes 的规矩②）。
     /// </summary>
@@ -583,6 +603,11 @@ internal sealed class LocalApi
     {
         get
         {
+            // 已知没有键盘分区的机型（ZERO NLZE：只有亮度）⇒ 一个分区都不摆。
+            // ⚠️ 这一条必须排在最前：下面在"配置里没有可用条目"时会退回 NL5 的 5/4/3，
+            //    对这类机器等于凭空画三条不存在的分区。
+            if (BacklightBrightnessOnly) return [];
+
             int[] fallback = [5, 4, 3];
             try
             {

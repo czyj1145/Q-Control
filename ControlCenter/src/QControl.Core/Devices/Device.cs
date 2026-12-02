@@ -184,6 +184,46 @@ public sealed class Device
     public int KbZones => IntOf((Raw["caps"] as JsonObject)?["kb_zones"]);
 
     /// <summary>
+    /// 键盘是不是**只有亮度、没有分区彩色**（`ec.backlight_mode: "brightness"`）。
+    ///
+    /// 代表机型：雷神 ZERO 2023（板号 NLZE，SKU 0x33）。那台的 EC 键盘灯只有一条白光灯带，
+    /// 原厂控制台也只能调三档亮度，**一个分区都没有**（用户 2026-12-02 确认：连单区都没有）；
+    /// 真正能调颜色的只有 Logo 灯 / 尾灯（`ec.kb_extra_lights`），且没有「流光溢彩」。
+    ///
+    /// ⚠️ 为什么要单独一个位、不靠 `kb_zones == 0` 判：`kb_zones = 0` 在别处的语义是
+    ///    「这台机器没声明 / 未知」（<see cref="BacklightZones.Sanitize"/> 据此不裁表）。
+    ///    把"已知没有分区"与"不知道有几个分区"混成一个 0，就会把未适配机型的
+    ///    默认分区表当成本机分区画出来。所以"没有分区"必须有显式来源。
+    /// </summary>
+    public bool BacklightBrightnessOnly
+        => Str((Raw["ec"] as JsonObject)?["backlight_mode"]) == "brightness";
+
+    /// <summary>
+    /// 界面该摆哪几种灯效（`ec.kb_effects`，EC 灯效码）。缺省 = 原厂四码 1/3/6/7。
+    ///
+    /// 显式声明时**只认里面的**（钳到 0~15、去重、保序）；空数组 = 一种都不摆。
+    /// 用途：有的 SKU 原厂就没有「流光溢彩」（ZERO NLZE 只有常亮 / 呼吸 / 多彩循环），
+    /// 摆一个点了没反应的按钮比不摆更糟。
+    /// </summary>
+    public IReadOnlyList<int> KbEffects
+    {
+        get
+        {
+            if ((Raw["ec"] as JsonObject)?["kb_effects"] is not JsonArray arr) return DefaultKbEffects;
+            var list = new List<int>(arr.Count);
+            foreach (var node in arr)
+            {
+                var code = IntOf(node);
+                if (code is < 0 or > 15 || list.Contains(code)) continue;
+                list.Add(code);
+            }
+            return list;
+        }
+    }
+
+    private static readonly int[] DefaultKbEffects = [1, 3, 6, 7];
+
+    /// <summary>
     /// 对外能力表：只表达"这台机器能不能做这件事"，不含任何机型私有数值。
     /// 界面按它做减法。
     /// </summary>
@@ -271,6 +311,14 @@ public sealed class Device
             ["tail"] = ExtraLightAddrs.ContainsKey("tail"),
             ["gated"] = ExtraLightsGated,
             ["by_profile"] = ExtraLightsByProfile,
+        },
+        // 背光页的形态与灯效清单。**同样不放进 caps**（理由同上：caps 与旧版逐条对齐）。
+        //   mode = "brightness" ⇒ 键盘只有亮度（不画分区、不给键盘调色），颜色只给独立灯珠；
+        //   effects ⇒ 界面该摆哪几个灯效按钮（缺省就是原厂四码）。
+        ["backlight"] = new JsonObject
+        {
+            ["mode"] = BacklightBrightnessOnly ? "brightness" : "rgb",
+            ["effects"] = new JsonArray(KbEffects.Select(c => (JsonNode?)JsonValue.Create(c)).ToArray()),
         },
     };
 

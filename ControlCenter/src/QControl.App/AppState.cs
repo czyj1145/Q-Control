@@ -489,6 +489,19 @@ public sealed partial class AppState : IDisposable
     private void PurgeExtraKbZones()
     {
         if (_model.Get("backlight", "zones") is not JsonArray zones || zones.Count == 0) return;
+
+        // 已知没有键盘分区的机型（ZERO NLZE）：整张表都不属于它。
+        // 这台机器以前会被 NL5 家族档案认走，`presets.backlight.zones` 里留下了 5/4/3 ——
+        // 不清掉的话背光页照样按三条画 A/B/C，而那把键盘只有一条白光。
+        if (Current.BacklightBrightnessOnly)
+        {
+            _model.Set(["backlight", "zones"], new JsonArray());
+            _model.Save();
+            Console.WriteLine($"[backlight] 本机键盘没有分区（只有亮度），已清掉配置里多余的"
+                              + $" {zones.Count} 条分区");
+            return;
+        }
+
         var max = BacklightZones.Sanitize(Current.KbZones);
         var (kept, removed) = BacklightZones.Limit(zones, max);
         if (removed <= 0) return;

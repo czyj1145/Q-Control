@@ -85,9 +85,31 @@
                    看着像"页面没排满"。 -->
               <Border Background="Transparent" BorderThickness="0" Padding="0"
                       VerticalAlignment="Stretch">
-                <!-- 点图上任一分区 = 点上方对应的 tab（切"色盘改哪一区"，不写 EC） -->
-                <ctrl:KeyboardView x:Name="Keyboard" VerticalAlignment="Center"
-                                   ToolTip="点键盘图上的任一分区，切到该分区调色（与上方分区按钮同一件事）"/>
+                <Grid>
+                  <!-- 点图上任一分区 = 点上方对应的 tab（切"色盘改哪一区"，不写 EC） -->
+                  <ctrl:KeyboardView x:Name="Keyboard" VerticalAlignment="Center"
+                                     ToolTip="点键盘图上的任一分区，切到该分区调色（与上方分区按钮同一件事）"/>
+
+                  <!-- 键盘没有分区、只有亮度的机型（`ec.backlight_mode: brightness`，例：ZERO NLZE）：
+                       键盘图与 tab 全部收掉，换成这句说明 —— 原厂那台机器也只能调三档亮度，
+                       能调颜色的只有右上/下方的 Logo 灯与尾灯。见 LightView.ApplyBrightnessOnlyLayout。 -->
+                  <StackPanel x:Name="NoKbRgbNote" Visibility="Collapsed" MaxWidth="430"
+                              HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <TextBlock Text="本机键盘没有分区背光" FontSize="15" FontWeight="SemiBold"
+                               TextAlignment="Center"
+                               Foreground="{DynamicResource TxtBrush}"/>
+                    <TextBlock TextWrapping="Wrap" TextAlignment="Center" Margin="0,10,0,0"
+                               FontSize="12" LineHeight="20"
+                               Foreground="{DynamicResource DimBrush}"
+                               Text="原厂只能调三档亮度（右侧滑块），没有颜色与分区。能调颜色的只有 Logo 灯和尾灯，在右侧点色块后再用色盘改。"/>
+                    <!-- 第一次进来时 EC 里那两颗灯的颜色是读不回来的，界面上摆的白色只是预览。
+                         先说清楚要怎么做，免得用户拖着亮度、灯却变成白色（见 _extraKnown）。 -->
+                    <TextBlock TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,0"
+                               FontSize="11" LineHeight="18"
+                               Foreground="{DynamicResource DimBrush}"
+                               Text="这一页第一次给灯选色后，软件才会接管亮度与灯效（EC 读不回灯当前的颜色，直接发会把颜色改掉）。"/>
+                  </StackPanel>
+                </Grid>
               </Border>
             </DockPanel>
 

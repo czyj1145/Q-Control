@@ -32,17 +32,20 @@ public class ExtraLightsTests
     }
 
     [Fact]
-    public void 尾灯只有雷神ZERO声明()
+    public void 尾灯只在雷神ZERO的两份档案里()
     {
         // 2026-12-02：雷神 ZERO 2023 的用户确认这台既有 Logo 灯也有尾灯（EC 7/8 两颗，
         // 采集里总是跟着键盘一起被原厂写）。其它档案不许凭空多出尾灯 —— 那等于在
         // 别人机器的背光页上摆一个点了没反应的色块。
+        // 2026-12-02 追加：NLZE 那台是同一产品的另一块板（键盘没有分区，只有这两颗灯可调），
+        // 单独一份档案，所以尾灯现在有两份档案声明。
         var withTail = DeviceResolver.AllProfiles
             .Where(p => new Device(p.Raw).ExtraLightAddrs.ContainsKey("tail"))
             .Select(p => p.Id)
+            .OrderBy(id => id, StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(["thunderobot-zero"], withTail);
+        Assert.Equal(["thunderobot-zero", "thunderobot-zero-nlze"], withTail);
     }
 
     [Fact]
