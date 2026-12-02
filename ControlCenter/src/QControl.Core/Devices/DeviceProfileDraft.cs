@@ -133,11 +133,21 @@ public static class DeviceProfileDraft
     /// <summary>
     /// 从盲扫结果里挑模具项目号。
     ///
-    /// 判据（按可靠度）：子键里有 `ControlCenter`（原厂控制中心必然落的那个）> 有任何子键 > 值名里带 EC/BIOS。
+    /// 判据（按可靠度）：子键里有 `ControlCenter`（原厂控制中心必然落的那个）> 键名带数字 > 有子键。
     /// 只认短键名（≤8 个字符、全大写字母数字）—— `Microsoft` / `Intel` 这种长名字不是项目号。
+    ///
+    /// ⚠️ 第二档（没有 ControlCenter 时）按"带数字"排（2026-12-02）：
+    ///    `HKLM\SOFTWARE` 里一堆装软件留下的短键名（`DAUM`＝PotPlayer、`MSI`＝Afterburner、
+    ///    `PWRD`＝Pgp），它们的子键也是子键。原样取第一个命中的，一台雷神 ZERO 2023 的草案
+    ///    被命名成 `quanta-daum`、`mold: "Quanta DAUM"` —— 项目号错了，草案就永远升不到
+    ///    同一模具的正式档案（`BetterBySku` 比的是模具家族键）。广达模具号（`NL5` / `GM6PQ` /
+    ///    `DP241`）都带数字，软件目录名通常不带，所以"带数字"这一刀先切噪音、不误伤。
+    ///    一个带数字的都没有（例如只扫到 `NLZD`）就退回"第一个有子键的"，两者都没有才放弃。
     /// </summary>
     private static (string? Code, string Why) DetectProject(JsonObject candidates)
     {
+        string? digit = null;
+        var digitWhy = "";
         string? loose = null;
         var looseWhy = "";
 
@@ -152,10 +162,20 @@ public static class DeviceProfileDraft
                                    || s.Contains("control center", StringComparison.OrdinalIgnoreCase));
             if (hasCc) return (code, "子键里有 ControlCenter —— 原厂控制中心落的那个键，最可靠的一条");
 
-            if (loose is null && IsProjectCode(code) && subs.Count > 0)
-                (loose, looseWhy) = (code, $"短键名 + 有子键（{string.Join("/", subs.Take(3))}），但没有 ControlCenter 子键，需复核");
+            if (!IsProjectCode(code)) continue;
+
+            var hasDigit = code.Any(char.IsAsciiDigit);
+            var tail = subs.Count > 0 ? $"有子键（{string.Join("/", subs.Take(3))}）" : "没有子键";
+
+            // 带数字优先：广达模具号都带（`NL5` / `GM6PQ` / `DP241`），软件目录名通常不带。
+            if (digit is null && hasDigit)
+                (digit, digitWhy) = (code, $"短键名 + {tail} + 带数字（更像模具号），但没有 ControlCenter 子键，需复核");
+
+            if (loose is null && subs.Count > 0)
+                (loose, looseWhy) = (code, $"短键名 + {tail}，但没有 ControlCenter 子键，需复核");
         }
 
+        if (digit is not null) return (digit, digitWhy);
         return loose is not null ? (loose, looseWhy) : (null, "没有扫到像模具项目号的注册表键");
     }
 

@@ -410,6 +410,32 @@ public class MachineAdoptTests
         selfCheck: []);
 
     [Fact]
+    public void 草案的项目号不被装软件的注册表键抢走()
+    {
+        // 2026-12-02 真机（雷神 ZERO 2023）：HKLM\SOFTWARE 盲扫同时有 DAUM（PotPlayer64）、
+        // MSI（Afterburner）、IPS、PWRD（Pgp）、NL5。原来是"第一个有子键的短键名"，
+        // 结果草案叫 quanta-daum、mold 写 "Quanta DAUM" —— 项目号错了，草案永远升不到
+        // 同模具的正式档案（BetterBySku 比的是模具家族键）。
+        var candidates = new JsonObject
+        {
+            ["DAUM"] = new JsonObject { ["bits"] = "x64", ["sub"] = new JsonArray("PotPlayer64") },
+            ["IPS"] = new JsonObject { ["bits"] = "x64", ["val"] = new JsonArray("NeedConfigure") },
+            ["MSI"] = new JsonObject { ["bits"] = "x86", ["sub"] = new JsonArray("Afterburner") },
+            ["NL5"] = new JsonObject { ["bits"] = "x86" },
+            ["PWRD"] = new JsonObject { ["bits"] = "x64", ["sub"] = new JsonArray("Pgp") },
+        };
+
+        var draft = DeviceProfileDraft.Build(
+            Identity(), candidates,
+            EmbeddedData.ReadObject("devices/quanta-gmwmi-generic.json"),
+            EcLayoutAdvisor.Advise(CpuLoadSamples()), "0.1.0", samples: 10,
+            refs: new JsonObject { ["cpu_power"] = true }, selfCheck: []);
+
+        Assert.Equal("quanta-nl5", draft["id"]!.GetValue<string>());
+        Assert.Equal("Quanta NL5", draft["mold"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void 草案的风扇路数跟着采集时的结论走()
     {
         // 2026-11-30：以前 `ec.fans` 恒取 generic 的 2 —— 三风扇机采一遍，草案写 2，
