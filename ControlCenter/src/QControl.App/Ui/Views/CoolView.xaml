@@ -90,12 +90,25 @@
             <StackPanel x:Name="LeftBlock" Grid.Column="0" VerticalAlignment="Center"
                         HorizontalAlignment="Center">
               <StackPanel x:Name="FansHost" Orientation="Horizontal" HorizontalAlignment="Center"/>
-              <!-- PCH 温度：由 PawnIO 读 PCH 热敏（PWRM 窗口），取不到整行隐藏（不留占位横线） -->
+              <!-- 一行两项：PCH 温度 + 保护状态（2026-12-02 合成一行）。
+                   ⚠️ **必须共用一行**：散热页在 1280×800 下只剩几个像素余量
+                      （一屏自检实测内容区 794 / 视口 800），再加一行就出滚动条。
+                   · PCH 取不到（没管理员 / 没 PawnIO）⇒ 只藏 PCH 这一截，行本身留着；
+                   · 保护那一截**常驻**：用户看不到"它在守着什么"时，会以为程序除了写 EC
+                     什么都不管；而保护动作（风扇自救 / EC 停写）恰恰不该让人去猜。
+                   文案在 RenderProtection：正常说「已启用」，异常说清在做什么。 -->
               <StackPanel x:Name="CoolKv" Orientation="Horizontal" HorizontalAlignment="Center"
-                          Margin="0,10,0,0" Visibility="Collapsed">
-                <TextBlock Text="PCH 温度" Style="{StaticResource RowLabel}"/>
-                <TextBlock x:Name="PchText" Text="读取中…" Style="{StaticResource KvValue}"
-                           FontSize="12.5" FontWeight="SemiBold" Margin="7,0,0,0"/>
+                          Margin="0,10,0,0">
+                <StackPanel x:Name="PchBlock" Orientation="Horizontal" Visibility="Collapsed">
+                  <TextBlock Text="PCH 温度" Style="{StaticResource RowLabel}"/>
+                  <TextBlock x:Name="PchText" Text="读取中…" Style="{StaticResource KvValue}"
+                             FontSize="12.5" FontWeight="SemiBold" Margin="7,0,0,0"/>
+                  <Border Width="1" Height="11" Margin="12,0" Opacity="0.45"
+                          VerticalAlignment="Center" Background="{DynamicResource LineBrush}"/>
+                </StackPanel>
+                <TextBlock Text="保护" Style="{StaticResource RowLabel}"/>
+                <TextBlock x:Name="GuardText" Text="读取中…" FontSize="12.5" FontWeight="SemiBold"
+                           Margin="7,0,0,0" Foreground="{DynamicResource DimBrush}"/>
               </StackPanel>
             </StackPanel>
 

@@ -102,6 +102,9 @@ public partial class CoolView : UserControl
     private bool _protectWas;
     private string? _switchAcked;
     private string? _lastBindText;
+    /// <summary>「保护」那一行上一次的文案与色号（只在变了才重设，避免每秒刷控件属性）。</summary>
+    private string _guardText = "";
+    private string _guardTone = "";
     /// <summary>三档行的统一高度（首次布局后量一次）。旗标行比按钮行矮 1.3px，
     /// 选中一条曲线时那一行从按钮换成旗标 ⇒ 行变矮、下面画布跟着变高。</summary>
     private double? _rowH;
@@ -193,6 +196,7 @@ public partial class CoolView : UserControl
 
         if (_fan is not null) Merge();
         RenderFans(status);
+        RenderProtection(status);
         RenderTags();
         RenderCaps(status);
         RenderCurveEnabled();     // 总开关的视觉态：曲线编辑区 / 手动面板置灰
@@ -251,6 +255,112 @@ public partial class CoolView : UserControl
         if (CurveOf(_curveKind) is { Count: > 0 } pts) _curve = pts;
     }
 
+    /// <summary>
+    /// 「保护」那一行（常驻，见 XAML 注释）。
+    ///
+    /// <para>
+    /// 只回答一件事：**程序现在在替你守着什么、有没有真的在守**。
+    /// 数据来自两个后端事实，界面不自己推算：
+    /// <list type="bullet">
+    /// <item><c>/api/status</c> 的 <c>ec.link_state</c>（断路器：ok / retrying / open）；</item>
+    /// <item><c>/api/fancurve</c> 的 <c>guard</c>（风扇卡死自救：enabled / stuck / forced / attempts）。</item>
+    /// </list>
+    /// </para>
+    /// <para>
+    /// ⚠️ 优先级 = 危险程度：EC 停写 &gt; 软件接管 &gt; 正在卡死 &gt; 偶发失败 &gt; 救过但已恢复 &gt; 正常。
+    ///    「正常」必须说清守的是什么（风扇自救 + EC 看门狗），否则这一行就只是个装饰。
+    /// ⚠️ 不看 `_fan == null` 就当正常：还没拿到快照时说「读取中…」，不猜。
+    /// </para>
+    /// </summary>
+    private void RenderProtection(StatusDto? status)
+    {
+        var ec = status?.Ec;
+        var guard = _fan?.Guard;
+        var link = ec?.LinkState;
+
+        string text, tone;
+        string? tip = null;
+
+        if (link == "open")
+        {
+            var retry = ec?.LinkRetryInS ?? 0;
+            text = "EC 无响应 · 已暂停写入"
+                 + (retry > 0 ? "（" + retry.ToString(CultureInfo.InvariantCulture) + " 秒后重试）" : "");
+            tone = "HotBrush";
+            tip = "EC 连续 " + (ec?.LinkFails ?? 0) + " 次没有应答，控制中心已**停止发写入命令**。"
+                + "这是主动保护，不是报错：继续硬写只会让固件更忙、回得更慢。"
+                + "\n冷却到点后会自动发一条只读命令探一下，通了就恢复正常。"
+                + (string.IsNullOrWhiteSpace(ec?.LinkLastError)
+                    ? ""
+                    : "\n最近一次失败：" + ec!.LinkLastError);
+        }
+        else if (guard?.Forced == true)
+        {
+            text = "固件调速失效 · 已由软件接管";
+            tone = "WarnBrush";
+            tip = "风扇转速长时间不跟温度走，控制中心判定 EC 固件调速失效，已按曲线接管调速。"
+                + "\n你的「自定义风扇」开关没有被改动；开一次或关一次它就回到你自己的选择。";
+        }
+        else if (guard?.Stuck == true)
+        {
+            text = "风扇卡住 · 自救 " + (guard.Attempts ?? 0) + "/" + (guard.MaxAttempts ?? 0) + " 次";
+            tone = "HotBrush";
+            tip = "某一路上报的温度在变、转速不动（温度 " + Dump(guard.Temp)
+                + " °C / " + Dump(guard.Rpm) + " RPM）。自救动作是"
+                + "「先交回固件、再不行就由软件按曲线接管」，不会去写一个猜的转速。";
+        }
+        else if (link == "retrying")
+        {
+            text = "EC 偶发失败 " + (ec?.LinkFails ?? 0) + " 次 · 仍在重试";
+            tone = "WarnBrush";
+            tip = "有命令没拿到应答（多为另一个进程抢了 EC 的共享缓冲区），下一次成功就自动回正常。"
+                + "连续几次都不成才算「真的不通」，那时会暂停写入 —— 现在还没到那一步。";
+        }
+        else if (guard?.Attempts is > 0)
+        {
+            text = "风扇已自救 " + (guard!.Attempts ?? 0) + "/" + (guard.MaxAttempts ?? 0)
+                 + " 次 · 转速已恢复";
+            tone = "WarnBrush";
+            tip = "之前判过风扇卡住并处理过，现在转速重新跟随温度。"
+                + "\n同一段卡死最多救 " + (guard.MaxAttempts ?? 0) + " 次（间隔递增），"
+                + "反复无效说明是真故障 —— 那时会停下来报，不会一直折腾风扇。";
+        }
+        else if (guard?.Enabled == false)
+        {
+            text = "已关闭（风扇卡死自救）";
+            tone = "DimBrush";
+            tip = "`presets.fan.guard.enabled` 被关掉了：风扇卡死时不再自动处理。"
+                + "\nEC 停写保护（断路器）与这个开关无关，仍然生效。";
+        }
+        else if (guard is null && link is null)
+        {
+            text = "读取中…";
+            tone = "DimBrush";
+        }
+        else
+        {
+            text = "已启用 · 风扇卡死自救 + EC 看门狗";
+            tone = "DimBrush";
+            tip = "两件事一直在跑，不需要你操作："
+                + "\n· 风扇卡死自救 —— 温度在变、转速不动时先交回固件，无效再由软件按曲线接管；"
+                + "\n· EC 看门狗 —— 连续几次读写不到应答就暂停写入、冷却后自己探回来，"
+                + "不会对着一个不说话的 EC 一直硬写。";
+        }
+
+        if (text != _guardText)
+        {
+            _guardText = text;
+            GuardText.Text = text;
+        }
+        GuardText.ToolTip = tip;
+        // 主题切换不用自己重设：SetResourceReference 跟着资源走
+        if (tone != _guardTone)
+        {
+            _guardTone = tone;
+            GuardText.SetResourceReference(TextBlock.ForegroundProperty, tone);
+        }
+    }
+
     private void RenderFans(StatusDto? status)
     {
         var ec = status?.Ec;
@@ -258,17 +368,17 @@ public partial class CoolView : UserControl
         _fan2.SetRpm(ec?.Fan2Rpm);
         _fan3.SetRpm(LongOf(ec?.Fan3Rpm));
 
-        // PCH 走 PawnIO 的 IntelPCHThermal；取不到整行隐藏（项目铁律：不留占位横线、不补 0）
+        // PCH 走 PawnIO 的 IntelPCHThermal；取不到只藏这一截（同一行里还有「保护」，
+        // 行本身必须留着，见 XAML 注释：这两项共一行是为了不把散热页顶出滚动条）。
         if (status?.Pch is { } pch)
         {
             PchText.Text = Fmt(pch) + " °C";
             PchText.ToolTip = "PCH（南桥）温度 · 与 HWiNFO 显示的 PCH 一致（共享内存）";
-            CoolKv.Visibility = Visibility.Visible;
+            PchBlock.Visibility = Visibility.Visible;
         }
-        else CoolKv.Visibility = Visibility.Collapsed;
+        else PchBlock.Visibility = Visibility.Collapsed;
 
-        // ⚠️ 卡头不再显示 FN+1 的「飓风 Max / 固件自动」标签（2026-11-25 用户让删）：
-        //    FMAX 镜像只说"FN+1 按过"，实测镜像=1 时转速仍可能只有 3252/3511，
+        // ⚠️ 卡头不再显示 FN+1 的「飓风 Max / 固件自动」标签（2026-11-25 用户让删）：        //    FMAX 镜像只说"FN+1 按过"，实测镜像=1 时转速仍可能只有 3252/3511，
         //    挂着"飓风"就是在说假话。满转与否直接看下面两个风扇图案的数字。
         //    `fan_hw_max` 本身还要留着 —— 曲线的 `ApplyHwMax` / OSD 都靠它。
 

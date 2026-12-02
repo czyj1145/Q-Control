@@ -53,6 +53,7 @@ public sealed class FanCurveStateDto
     [JsonPropertyName("enabled")] public bool? Enabled { get; init; }
     // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住
     [JsonPropertyName("fixed_mode")] public JsonElement? FixedMode { get; init; }
+    [JsonPropertyName("guard")] public FanCurveStateGuardDto? Guard { get; init; }
     [JsonPropertyName("hysteresis")] public double? Hysteresis { get; init; }
     // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住
     [JsonPropertyName("last_error")] public JsonElement? LastError { get; init; }
@@ -79,6 +80,28 @@ public sealed class FanCurveStateDto
     [JsonPropertyName("temp_sys")] public long? TempSys { get; init; }
     [JsonPropertyName("temp_wall")] public double? TempWall { get; init; }
     [JsonPropertyName("yielded")] public bool? Yielded { get; init; }
+}
+
+public sealed class FanCurveStateGuardDto
+{
+    [JsonPropertyName("attempts")] public long? Attempts { get; init; }
+    [JsonPropertyName("enabled")] public bool? Enabled { get; init; }
+    [JsonPropertyName("fan")] public long? Fan { get; init; }
+    [JsonPropertyName("forced")] public bool? Forced { get; init; }
+    [JsonPropertyName("frozen_s")] public double? FrozenS { get; init; }
+    [JsonPropertyName("last_error")] public string? LastError { get; init; }
+    [JsonPropertyName("last_rescue")] public string? LastRescue { get; init; }
+    [JsonPropertyName("last_rescue_at")] public double? LastRescueAt { get; init; }
+    [JsonPropertyName("last_rescue_ok")] public bool? LastRescueOk { get; init; }
+    [JsonPropertyName("max_attempts")] public long? MaxAttempts { get; init; }
+    [JsonPropertyName("need_s")] public long? NeedS { get; init; }
+    [JsonPropertyName("reason")] public string? Reason { get; init; }
+    [JsonPropertyName("retry_in_s")] public long? RetryInS { get; init; }
+    [JsonPropertyName("rise_per_min")] public double? RisePerMin { get; init; }
+    [JsonPropertyName("risk")] public string? Risk { get; init; }
+    [JsonPropertyName("rpm")] public long? Rpm { get; init; }
+    [JsonPropertyName("stuck")] public bool? Stuck { get; init; }
+    [JsonPropertyName("temp")] public double? Temp { get; init; }
 }
 
 public sealed class FanCurveStateModeCurvesBeastItemDto
