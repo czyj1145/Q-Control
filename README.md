@@ -8,9 +8,9 @@
 [![.NET](https://img.shields.io/badge/.NET-10-512bd4)](#下载)
 [![Gitee](https://img.shields.io/badge/Gitee-镜像-c71d23?logo=gitee&logoColor=white)](https://gitee.com/czyj1145/Q-Control)
 
-> **English:** An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the vendor's `NL5\ControlCenter`. Validated on the Colorful 隐星 G16 Pro (NL5); the Thunderobot 猎刃 16 (same chassis, plus a third SYS fan and a logo light) and the Hasee 战神 T8/T10/T11/T12 Pro share the same EC layout. Read-only elsewhere. Protocol reverse-engineered from stock firmware. Use at your own risk.
+> **English:** An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the vendor's `NL5\ControlCenter`. Validated on the Colorful 隐星 G16 Pro (NL5); the Thunderobot 猎刃 16 (same chassis, plus a third SYS fan and a logo light), the Thunderobot ZERO 2023/2024 (same chassis, two fans) and the Hasee 战神 T8/T10/T11/T12 Pro share the same EC layout. Read-only elsewhere. Protocol reverse-engineered from stock firmware. Use at your own risk.
 
-面向广达 `RW_GMWMI` 机型的自研控制中心，替代原厂 `NL5\ControlCenter`。真机标定机型为七彩虹 **隐星 G16 Pro**（NL5 模具，i9-13900HX / RTX 5070 Ti）；**雷神 猎刃 16、神舟 战神 T8 Pro / T10 Pro / T11 Pro / T12 Pro 与它是同一套模具**，EC 布局与热键一致，配置通用（猎刃 16 多一路 SYS 风扇和一颗独立 Logo 灯，程序自动识别）；其余 GMWMI 机型默认仅连接、只读。界面为本地 **WPF 窗口**，直接读取后端状态快照，不经 HTTP。
+面向广达 `RW_GMWMI` 机型的自研控制中心，替代原厂 `NL5\ControlCenter`。真机标定机型为七彩虹 **隐星 G16 Pro**（NL5 模具，i9-13900HX / RTX 5070 Ti）；**雷神 猎刃 16、雷神 ZERO（2023 / 2024）、神舟 战神 T8 Pro / T10 Pro / T11 Pro / T12 Pro 与它是同一套模具**，EC 布局与热键一致，配置通用（猎刃 16 多一路 SYS 风扇和一颗独立 Logo 灯，ZERO 是两路风扇 + Logo 灯与尾灯，程序自动识别）；其余 GMWMI 机型默认仅连接、只读。界面为本地 **WPF 窗口**，直接读取后端状态快照，不经 HTTP。
 
 > ⚠️ 非官方第三方工具，与七彩虹、广达无关；协议逆向自出厂固件。写入 EC 会真实改变硬件行为，**风险自负**。
 
@@ -20,6 +20,7 @@
 |---|---|---|
 | 七彩虹 隐星 G16 Pro（NL5） | ✅ 已验证 | 全功能：EC 读写、风扇、背光、性能 / 显卡模式 |
 | 雷神 猎刃 16 | ✅ 同模具 | 与隐星 G16 Pro 同一模具，但**多一路 SYS 风扇和一颗独立 Logo 灯**（三风扇机型）；程序自动识别，风扇曲线多一条 SYS、背光多一个 Logo 分区 |
+| 雷神 ZERO 2023 / 2024（NLZD） | ✅ 同模具 | 同一模具的**两风扇**机型，三区背光之外还有 Logo 灯与尾灯；三档性能、三档显卡模式。2025 款模具大改，不适用这份配置，仍按「仅连接」处理 |
 | 神舟 战神 T8 Pro / T10 Pro / T11 Pro / T12 Pro | ✅ 同模具 | 广达模具，EC 布局与热键同 NL5，按同一套配置处理 |
 | 其它广达 `RW_GMWMI` | 🔌 仅连接 | 通用档案的命令表、温转速偏移与背光分区按 NL5 预置；开启「EC 控制」可读写，读数越界或读不到时由 CPU 内部传感器与显卡驱动兜底。执行「一键采集」可按证据适配本机能力 |
 
