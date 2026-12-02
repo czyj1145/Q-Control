@@ -53,6 +53,23 @@ public static class BacklightModes
     /// <summary>灯效档案键归一：前三档 + `custom`；野值一律 null。</summary>
     public static string? Key(string? perfKey) => ModeBundle.IsLightKey(perfKey) ? perfKey : null;
 
+    /// <summary>「流光溢彩」的灯效码 —— 唯一一种**只能走键盘**的灯效（见 <see cref="AppliesToExtraLights"/>）。</summary>
+    public const int EffectAmbilight = 7;
+
+    /// <summary>
+    /// 这个灯效要不要下发到独立灯珠（Logo / 尾灯）。
+    ///
+    /// 为什么流光溢彩要排除（2026-12-02 反编译原厂 ControlCenter 3.0.0.12 实证）：
+    /// 它切灯效时对键盘三区照发，但 `LEDCtrl.REG_LED.LOGO/TRUNK` 那两路被一句
+    /// `if (LEDMode != 7)` 挡掉了 —— 屏幕取色只有键盘参与。原厂这么做的原因不言自明
+    /// （EC 的取色引擎只挂在键盘那一路），我们照抄这个边界：独立灯珠保持上一次的颜色，
+    /// 而不是把一个它不实现的灯效码写进去赌固件怎么解释。
+    ///
+    /// ⚠️ 其余四码（0 关 / 1 常亮 / 3 呼吸 / 6 多彩循环）原厂对独立灯珠是**照发**的，
+    ///    所以这里只排除 7，不要顺手把 6 也挡了 —— 那会让尾灯不跟键盘一起转色。
+    /// </summary>
+    public static bool AppliesToExtraLights(int effect) => effect != EffectAmbilight;
+
     /// <summary>
     /// 切系统档时真正该重放哪一套：自定义接管开着且系统档有效 ⇒ `custom`，否则原系统档。
     /// 系统档读不到时返回 null（什么都不写）—— 接管不是"随便拿个档重放"的借口。

@@ -697,6 +697,22 @@ public class ModeBundleTests
         Assert.Equal(2, BacklightModes.DraftLevel(false, null, hasExisting: false, ecLevel: 7));
     }
 
+    /// <summary>
+    /// 独立灯珠（Logo / 尾灯）要不要跟着这个灯效一起写。
+    /// 2026-12-02 反编译原厂 ControlCenter 3.0.0.12：切到流光溢彩时它对
+    /// `REG_LED.LOGO/TRUNK` 一个字节都不发（`if (LEDMode != 7)`），其余四码照发。
+    /// 这条边界要是松了，尾灯会被塞进一个 EC 不实现的灯效码 —— 后果不可预知。
+    /// </summary>
+    [Fact]
+    public void 流光溢彩不写独立灯珠_其余灯效照发()
+    {
+        Assert.False(BacklightModes.AppliesToExtraLights(7));
+        foreach (var eff in new[] { 0, 1, 3, 6 })
+            Assert.True(BacklightModes.AppliesToExtraLights(eff));
+        // 6（多彩循环）**必须**照发：原厂没挡它，挡了尾灯就不跟键盘一起转色
+        Assert.True(BacklightModes.AppliesToExtraLights(6));
+    }
+
     private static int FirstDuty(JsonNode? curve)
     {
         Assert.NotNull(curve);

@@ -367,6 +367,17 @@ public sealed partial class AppState
         {
             if (zones.Count > 0) _ec.SetBacklightZones(level, zones, effect);
             else _ec.SetBacklight(level, effect: effect);
+
+            // 独立灯珠（Logo / 尾灯）必须**跟着同一次**熄 / 亮：以前只写键盘三区，
+            // 锁屏或闲置熄灯后尾灯还亮着一条（ZERO 的尾灯在机身后侧，夜里很显眼）。
+            // 颜色取 `presets.backlight` 里当前生效的那份 —— 与界面 force 全写同一来源；
+            // 没记过颜色的机型自动跳过（ApplyExtraLights 只认 body 里出现的键）。
+            // ⚠️ 流光溢彩时它会自己跳过（只走键盘），这里不用再判一次。
+            var extras = new JsonObject();
+            foreach (var name in Current.ExtraLightAddrs.Keys)
+                if (_model.Get("backlight", name) is JsonArray saved) extras[name] = saved.DeepClone();
+            if (extras.Count > 0) ApplyExtraLights(extras, level, effect);
+
             // 恢复亮灯也是我们自己写的 EC ⇒ 下一拍读到的亮度变化不认成 FN 键
             MarkBacklightEcWrite();
             return null;

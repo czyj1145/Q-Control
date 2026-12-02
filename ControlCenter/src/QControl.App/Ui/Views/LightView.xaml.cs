@@ -633,13 +633,20 @@ public partial class LightView : UserControl
     /// <summary>独立灯珠色块：颜色是真值，边框表示色盘当前在改哪一路。</summary>
     private void RenderExtras()
     {
+        // 流光溢彩只作用于键盘（原厂同样的边界，见 BacklightModes.AppliesToExtraLights）：
+        // 这种灯效下独立灯珠**不会被写**，色块必须看起来是"现在不能动"的，
+        // 否则用户点了配色、颜色也变了，灯却不跟 —— 那正是最招人烦的"点了没反应"。
+        var kbOnly = !BacklightModes.AppliesToExtraLights((int)_effect);
         foreach (var (name, button) in _extraButtons)
         {
+            button.IsEnabled = !kbOnly;
+            button.Opacity = kbOnly ? 0.45 : 1;
             if (!_extraColors.TryGetValue(name, out var rgb) || rgb.Length < 3) continue;
             button.Background = Frozen(Color.FromRgb((byte)rgb[0], (byte)rgb[1], (byte)rgb[2]));
             button.BorderBrush = (Brush)FindResource(name == _activeExtra ? "AccBrush" : "LineBrush");
             button.ToolTip = $"{(name == "logo" ? "Logo 灯" : "尾灯")} #{rgb[0]:X2}{rgb[1]:X2}{rgb[2]:X2}"
-                             + " · 点这里再用下方色盘改色";
+                             + " · 点这里再用下方色盘改色"
+                             + (kbOnly ? "（流光溢彩只作用于键盘，这一路此时不改）" : "");
         }
     }
 
@@ -749,6 +756,8 @@ public partial class LightView : UserControl
     private void Extra_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string name } || !_extraColors.ContainsKey(name)) return;
+        // 按钮已被 ×0.45 且 IsEnabled=false，这里再挡一次：键盘快捷键/自动化点到也算数
+        if (!BacklightModes.AppliesToExtraLights((int)_effect)) return;
         _activeExtra = name;
         RenderZones();
         RenderExtras();
@@ -761,6 +770,14 @@ public partial class LightView : UserControl
         _effect = code;
         foreach (var (key, button) in _effButtons) button.IsOn = key == _effect;
         RenderEffectTag();
+        // 切到流光溢彩时如果色盘正指着 Logo / 尾灯，把它收回键盘：那两路这一档不写，
+        // 让色盘继续"对着一个不会变的色块"调色，等于骗用户。
+        if (!BacklightModes.AppliesToExtraLights((int)code) && _activeExtra is not null)
+        {
+            _activeExtra = null;
+            RenderZones();
+        }
+        RenderExtras();
         _ = ApplyAsync($"灯效「{Effects.FirstOrDefault(x => x.Code == code).Name}」已下发", force: true);
     }
 

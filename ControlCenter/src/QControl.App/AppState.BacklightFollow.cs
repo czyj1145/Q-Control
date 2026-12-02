@@ -544,12 +544,40 @@ public sealed partial class AppState
         var addrs = Current.ExtraLightAddrs;
         if (addrs.Count == 0 || body is null) return;
 
+        // 流光溢彩只走键盘：原厂切到它时对 Logo / 尾灯**一个字节都不发**（3.0.0.12 里是
+        // `if (LEDMode != 7)` 那一句），独立灯珠停在上一帧的颜色。照抄这个边界，
+        // 比把 EC 不实现的码写进去赌它的解释更稳。其余四码照发 —— 别顺手把 6 也挡了。
+        var eff = effect ?? LiveEffect();
+        if (!BacklightModes.AppliesToExtraLights(eff))
+        {
+            if (!_blExtraSkipLogged)
+            {
+                _blExtraSkipLogged = true;
+                Console.WriteLine($"[light] 灯效「流光溢彩」只作用于键盘：{string.Join("/", addrs.Keys)} "
+                                  + "保持上一次的颜色（原厂同样的边界）");
+            }
+            return;
+        }
+        _blExtraSkipLogged = false;
+
         foreach (var (name, addr) in addrs)
         {
             if (RgbOf(body[name]) is not { } rgb) continue;
-            _ec.SetBacklight(level, rgb[0], rgb[1], rgb[2], addr, effect);
+            _ec.SetBacklight(level, rgb[0], rgb[1], rgb[2], addr, eff);
         }
     }
+
+    /// <summary>
+    /// 没显式给灯效时，EC 会按 `presets.backlight.effect` 补 —— 这里必须用**同一个**口径，
+    /// 否则"跳过流光溢彩"的判断会跟真正下发的灯效对不上（<see cref="EcHal.ResolveEffect"/>）。
+    /// </summary>
+    private int LiveEffect()
+    {
+        var n = _model.Get("backlight", "effect");
+        return n is not null && Bounds.TryToDouble(n, out var v) ? (int)v : 1;
+    }
+
+    private bool _blExtraSkipLogged;
 
     /// <summary>从 `[r,g,b]` 读一个钳制后的颜色；手改成 300 / 字符串都不许原样下发。</summary>
     private static int[]? RgbOf(JsonNode? node)
