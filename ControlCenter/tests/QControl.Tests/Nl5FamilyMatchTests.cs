@@ -193,6 +193,22 @@ public class Nl5FamilyMatchTests
     }
 
     [Fact]
+    public void NLZE档案说明不残留旧版无分区结论()
+    {
+        // 12-02 的旧结论（键盘只有亮度 / 没有流光溢彩 / 界面不开放）会经 /api/device 与
+        // 采集报告显示给用户，和能力表互相打脸。改完 caps 后必须连说明一起改，两份档案副本同理。
+        var raw = DeviceResolver.AllProfiles.First(p => p.Id == "thunderobot-zero-nlze").Raw;
+        var text = raw.ToJsonString();
+
+        // 历史那条会提到旧键名，不在这里挡；只挡仍被当成"当前结论"的说法。
+        Assert.DoesNotContain("本机没有分区", text);
+        Assert.DoesNotContain("本机没有键盘分区", text);
+        Assert.DoesNotContain("本机没有流光溢彩", text);
+        Assert.DoesNotContain("界面不开放", text);
+        Assert.DoesNotContain("那三段不动", text);
+    }
+
+    [Fact]
     public void 三区键盘的机型不是只有亮度()
     {
         // 反向护栏：`kb_zones = 0` 在别处表示"没声明"，别让普通三区机型的背光页被误判成无分区。
