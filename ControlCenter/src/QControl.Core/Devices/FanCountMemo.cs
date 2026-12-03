@@ -107,6 +107,12 @@ public sealed class FanCountMemo
     /// <summary>
     /// 记下这台机器的实测路数。与上次相同就不写盘（每秒都可能被调用的路径）。
     /// 返回真的写了才 true。
+    ///
+    /// <para>
+    /// ⚠️ SKU 认领（<c>source=sku</c>）是权威证据，sys_probe 顺带记下的 SKU 可能来自串帧：
+    ///    后到的探测<b>不许</b>把 source / sku 覆盖掉。否则下次开机 0x0201 读空时
+    ///    <see cref="GetSku"/> 恒为 null，Logo 灯与背光分区又退回家族档案（2026-12-03 实测）。
+    /// </para>
     /// </summary>
     public bool Set(string? key, int fans, string source, uint? sku = null)
     {
@@ -114,20 +120,29 @@ public sealed class FanCountMemo
 
         lock (_lock)
         {
-            if (_machines[key] is JsonObject old
-                && old["fans"] is JsonValue ov && ov.TryGetValue<int>(out var was)
+            var old = _machines[key] as JsonObject;
+            var oldSource = old is null ? "" : Str(old["source"]);
+            var keepSku = old is not null
+                          && string.Equals(oldSource, "sku", StringComparison.Ordinal)
+                          && !string.Equals(source, "sku", StringComparison.Ordinal);
+
+            if (old?["fans"] is JsonValue ov && ov.TryGetValue<int>(out var was)
                 && was == fans
-                && (source.Length == 0 || Str(old["source"]) == source))
+                && (source.Length == 0 || oldSource == source || keepSku))
                 return false;
 
             var row = new JsonObject
             {
                 ["fans"] = fans,
-                ["source"] = source,
+                ["source"] = keepSku ? "sku" : source,
                 // 本地时间（项目口径：落盘的诊断时间一律本地时间，别写 UTC 让人读错）
                 ["at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
             };
-            if (sku is { } s) row["sku"] = $"0x{s:X}";
+            if (keepSku)
+            {
+                if (old!["sku"] is { } saved) row["sku"] = saved.DeepClone();
+            }
+            else if (sku is { } s) row["sku"] = $"0x{s:X}";
 
             _machines[key] = row;
             Trim();

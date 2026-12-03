@@ -130,6 +130,27 @@ public class FanCountMemoTests
     }
 
     [Fact]
+    public void 运行时探测不抹掉SKU认领的证据()
+    {
+        // SKU 认领是权威来源；sys_probe 顺手记的 SKU 可能来自串帧，不能把 source/sku 顶掉。
+        // 否则下次开机 0x0201 读空时 GetSku 恒为 null，Logo 灯与背光分区又退回家族档案。
+        var path = TempFile();
+        try
+        {
+            var memo = new FanCountMemo(path);
+            Assert.True(memo.Set("a|b|c", 3, "sku", 0x33));
+            memo.Set("a|b|c", 3, "sys_probe", 0x38);
+
+            Assert.Equal(0x33u, new FanCountMemo(path).GetSku("a|b|c"));
+            Assert.Equal(3, new FanCountMemo(path).Get("a|b|c"));
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(path))!, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void 备忘里有非对象条目时不炸()
     {
         // 与 fan-rpm-peak 同一类坑：Trim 直接对 machines 的每个值取 at，
