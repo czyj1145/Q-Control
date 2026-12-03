@@ -179,7 +179,7 @@ internal sealed class FanDial : StackPanel
     }
 
     /// <summary>
-    /// 叶轮转动。CSS 是 <c>animation-duration: max(.55s, 2.6s - rpm/4845*2s)</c> + play-state 切换。
+    /// 叶轮转动。CSS 是 <c>animation-duration: max(.9s, 2.6s - rpm/满量程*1.7s)</c> + play-state 切换。
     ///
     /// ⚠️ 2026-10-28 深夜第三改（用户报「还是一卡一卡」）：**不再重建动画，只改速度**。
     ///    前两版（30fps → 60fps 限帧、满转放慢到 0.9s/圈）治的是"每帧步进太大"，

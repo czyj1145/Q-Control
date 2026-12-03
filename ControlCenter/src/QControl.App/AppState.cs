@@ -286,7 +286,7 @@ public sealed partial class AppState : IDisposable
             Str(ident["system_product"]),
             Str(ident["board_product"]));
         // 转速环满量程的备忘：EC 没有"最大转速"字段，只能记日常采样里见过的峰值
-        // （一次没超过 5000 就按 5000 画；改装过更大风扇的机器会自动跟上去）。
+        // （没明显超过 5000 就按 5000 画；改装过更大风扇的机器会自动跟上去）。
         _rpmScale = cfgDir is { Length: > 0 }
             ? new FanRpmScaleMemo(Path.Combine(cfgDir, "state", "fan-rpm-peak.json"))
             : null;

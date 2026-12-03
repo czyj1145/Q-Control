@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using QControl.Core.Devices;
 
 namespace QControl.Tests;
@@ -121,6 +122,29 @@ public class FanCountMemoTests
             // 坏文件不影响后续写入
             Assert.True(memo.Set("a|b|c", 3, "sys_probe"));
             Assert.Equal(3, new FanCountMemo(path).Get("a|b|c"));
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(path))!, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void 备忘里有非对象条目时不炸()
+    {
+        // 与 fan-rpm-peak 同一类坑：Trim 直接对 machines 的每个值取 at，
+        // 标量条目会让 JsonNode 的索引器抛 InvalidOperationException。
+        var path = TempFile();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var rows = new JsonObject();
+            for (var i = 0; i < 40; i++) rows[$"bad{i}"] = 1;
+            File.WriteAllText(path, new JsonObject { ["machines"] = rows }.ToJsonString());
+
+            var memo = new FanCountMemo(path);
+            Assert.True(memo.Set("a|b|c", 3, "sys_probe"));
+            Assert.Equal(3, memo.Get("a|b|c"));
         }
         finally
         {

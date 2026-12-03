@@ -144,7 +144,8 @@ public sealed class GfxSwitchJournal
             var dir = System.IO.Path.GetDirectoryName(_path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
-            var tmp = _path + ".tmp";
+            // 名字带 GUID：多个实例同时切换时不能共用同一个临时文件。
+            var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(tmp, n.ToJsonString(new System.Text.Json.JsonSerializerOptions
             {
                 WriteIndented = true,

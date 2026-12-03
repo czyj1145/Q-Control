@@ -9,8 +9,11 @@ namespace QControl.App.Ui.Controls;
 /// <summary>
 /// 历史曲线：折线 + 悬停提示。
 ///
-/// 六条线共用一张图，各自有满量程（温度 100°C / 风扇 6000RPM / 功耗 180W），
-/// 所以**不能**用统一坐标轴 —— 每条的取值都先除自己的 max，再映射到同一块画布高度。
+/// 六条线共用一张图，各自有满量程（温度 100°C / 风扇由 <see cref="SetRpmScale"/> 传入 /
+/// 功耗 180W），所以**不能**用统一坐标轴 —— 每条的取值都先除自己的 max，再映射到同一块画布高度。
+///
+/// ⚠️ 风扇刻度必须与散热页的 <see cref="FanDial"/> 同源（`/api/status.fan_rpm_scale`），
+///    否则同一路转速在圈上按 5000 画、在曲线上按写死的 6000 画，图例还明写着 6000RPM。
 ///
 /// ⚠️ 六条 = CPU 温度 / GPU 温度 / **CPU 风扇 / GPU 风扇** / CPU 功耗 / GPU 功耗。
 ///    风扇是两条：`fan` = fan1 = CPU 风扇、`fan2` = GPU 风扇 —— 只画一条的话
@@ -57,9 +60,9 @@ internal sealed class HistoryChart : FrameworkElement
         // ⚠️ 「风扇」改叫「CPU 风扇」：散热页两个图案、曲线编辑器两条曲线都按
         //    CPU/GPU 分路（UFA1/UFA2），这里写「风扇」是唯一没跟上的一处。
         //    色号与 UiPalette.Ok / 图例 OkBrush 同源（暗 #39d98a / 亮 #12a05c）。
-        new("fan", 6000, Hex("#39d98a"), Hex("#12a05c"), "CPU 风扇",
+        new("fan", 5000, Hex("#39d98a"), Hex("#12a05c"), "CPU 风扇",
             v => Math.Round(v) + " RPM", p => p.Fan),
-        new("fan2", 6000, Hex("#2dd4bf"), Hex("#0f8f86"), "GPU 风扇",
+        new("fan2", 5000, Hex("#2dd4bf"), Hex("#0f8f86"), "GPU 风扇",
             v => Math.Round(v) + " RPM", p => p.Fan2, Dash: [4, 3]),
         new("cpu_p", 180, Hex("#ff5c6c"), Hex("#d63a4c"), "CPU 功耗",
             v => v.ToString("F1", CultureInfo.InvariantCulture) + " W", p => p.CpuP),
@@ -75,6 +78,7 @@ internal sealed class HistoryChart : FrameworkElement
     private int? _hover;                 // 距最新点的偏移（0 = 最新）
     private Point _hoverAt;
     private bool _light;
+    private int _rpmMax = 5000;          // 与 FanDial / fan_rpm_scale 同源；默认 5000
 
     /// <summary>
     /// 被用户点掉的线（图例里点一下隐藏，再点显示）。
@@ -108,6 +112,15 @@ internal sealed class HistoryChart : FrameworkElement
         InvalidateVisual();
     }
 
+    /// <summary>风扇曲线的满量程，随 `/api/status.fan_rpm_scale` 更新（与散热页圆环同一把尺）。</summary>
+    public void SetRpmScale(int scale)
+    {
+        var v = Math.Clamp(scale, 3000, 9000);
+        if (v == _rpmMax) return;
+        _rpmMax = v;
+        InvalidateVisual();
+    }
+
     // ---------------------------------------------------------------- 绘制
 
     protected override void OnRender(DrawingContext dc)
@@ -131,7 +144,7 @@ internal sealed class HistoryChart : FrameworkElement
             var y = 10 + i * (h - 30) / rows;
             dc.DrawLine(gridPen, new Point(pad, y), new Point(w - 10, y));
 
-            // 温度刻度：这张图六条线各按自己的满量程归一（100°C / 6000RPM / 180W），
+            // 温度刻度：这张图六条线各按自己的满量程归一（100°C / 观察到的转速峰值 / 180W），
             // 一根轴标不了三个量纲 —— 温度是主线（也正好是满量程 100），标它。
             // 只有顶格带单位，其余只写数字：五格都写 °C 是纯噪音。
             // ⚠️ 转速与功耗仍然只能靠悬停读数，别以为这里标了温度就"整张图能读数了"。
@@ -163,7 +176,7 @@ internal sealed class HistoryChart : FrameworkElement
                 {
                     var v = s.Pick(points[i]);
                     if (v is null) { started = false; continue; }        // 缺数据 ⇒ 断线
-                    var pt = new Point(XAt(i, points, ax, w, pad), YAt(h, v.Value, s.Max));
+                    var pt = new Point(XAt(i, points, ax, w, pad), YAt(h, v.Value, MaxFor(s)));
                     if (!started)
                     {
                         ctx.BeginFigure(pt, isFilled: false, isClosed: false);
@@ -185,7 +198,7 @@ internal sealed class HistoryChart : FrameworkElement
     }
 
     /// <summary>
-    /// 满量程说明（原本是左上角一行灰字「100°C / 6000RPM / 180W」）。
+    /// 满量程说明（原本是左上角一行灰字「100°C / 6000RPM / 180W」，转速现已跟随观察刻度）。
     ///
     /// 2026-11-03 改：① 挪到**右上角**，把左上角让给温度刻度；② 三段各用自己那条线的颜色
     /// —— 灰字读不出"哪个量程属于哪条线"，而这正是六线同图最需要说清的一件事。
@@ -197,7 +210,7 @@ internal sealed class HistoryChart : FrameworkElement
         var parts = new[]
         {
             ("100°C", SeriesColor(SeriesList[0])),
-            ("6000RPM", SeriesColor(SeriesList[2])),
+            (_rpmMax + "RPM", SeriesColor(SeriesList[2])),
             ("180W", SeriesColor(SeriesList[4])),
         };
 
@@ -238,7 +251,7 @@ internal sealed class HistoryChart : FrameworkElement
             if (_hidden.Contains(s.Key)) continue;      // 关掉的线：点上也不画
             var v = s.Pick(point);
             if (v is null) continue;
-            dc.DrawEllipse(MakeSolid(SeriesColor(s)), edge, new Point(x, YAt(h, v.Value, s.Max)), 3, 3);
+            dc.DrawEllipse(MakeSolid(SeriesColor(s)), edge, new Point(x, YAt(h, v.Value, MaxFor(s))), 3, 3);
         }
 
         var age = (int)Math.Max(0, Math.Round((points[n - 1].T ?? 0) - (point.T ?? 0)));
@@ -352,6 +365,9 @@ internal sealed class HistoryChart : FrameworkElement
         // 钳 0..1：墙钟回拨会让 T 比前一点还小，不钳曲线就会往回折出一段竖线
         return pad + Math.Clamp(ratio, 0, 1) * (w - pad - 10);
     }
+
+    /// <summary>两路风扇共用观察出来的刻度，其余线用各自写死的满量程。</summary>
+    private double MaxFor(Series s) => s.Key is "fan" or "fan2" ? _rpmMax : s.Max;
 
     /// <summary>与 JS 的 histY 同一份映射：v/max 夹到 0..1，10px 是顶、H-20 是底。</summary>
     private static double YAt(double h, double v, double max)

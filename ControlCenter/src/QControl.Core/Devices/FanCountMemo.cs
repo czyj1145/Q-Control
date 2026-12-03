@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -155,7 +156,12 @@ public sealed class FanCountMemo
             if (!File.Exists(_path)) return;
             if (JsonNode.Parse(File.ReadAllText(_path)) is JsonObject root
                 && root["machines"] is JsonObject m)
+            {
                 _machines = (JsonObject)m.DeepClone();
+                foreach (var k in _machines.Where(kv => kv.Value is not JsonObject)
+                                           .Select(kv => kv.Key).ToList())
+                    _machines.Remove(k);
+            }
         }
         catch
         {
@@ -178,14 +184,25 @@ public sealed class FanCountMemo
                 ["machines"] = _machines.DeepClone(),
             };
 
-            // 先写临时文件再替换：写一半掉电别把旧记录毁掉
-            var tmp = _path + ".tmp";
-            File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
+            // 跨进程串行化：两个实例同时写同一份备忘时，固定 `.tmp` 会被写花。
+            var muxName = "QControl-FanMemo-"
+                          + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(_path)))[..16];
+            using var mux = new Mutex(false, muxName);
+            try { mux.WaitOne(); }
+            catch (AbandonedMutexException) { /* 上个进程崩了，接管即可 */ }
+
+            try
             {
-                WriteIndented = true,
-                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            }), new UTF8Encoding(false));
-            File.Move(tmp, _path, overwrite: true);
+                // 先写临时文件再替换：写一半掉电别把旧记录毁掉；名字带 GUID 防并发撞车。
+                var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
+                {
+                    WriteIndented = true,
+                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+                }), new UTF8Encoding(false));
+                File.Move(tmp, _path, overwrite: true);
+            }
+            finally { mux.ReleaseMutex(); }
         }
         catch
         {
@@ -199,11 +216,19 @@ public sealed class FanCountMemo
         if (_machines.Count <= MaxMachines) return;
 
         var stale = _machines
-            .OrderBy(kv => Str(kv.Value?["at"]), StringComparer.Ordinal)
+            .OrderBy(kv => At(kv.Value), StringComparer.Ordinal)
             .Take(_machines.Count - MaxMachines)
             .Select(kv => kv.Key)
             .ToList();
         foreach (var k in stale) _machines.Remove(k);
+    }
+
+    /// <summary>只从对象行里取 at；标量 / 数组行返回空串（不抛）。</summary>
+    private static string At(JsonNode? node)
+    {
+        if (node is not JsonObject row) return "";
+        try { return row["at"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : ""; }
+        catch { return ""; }
     }
 
     private static string Str(JsonNode? n)

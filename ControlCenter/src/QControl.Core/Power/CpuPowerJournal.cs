@@ -279,7 +279,8 @@ public sealed class CpuPowerJournal
         {
             var dir = System.IO.Path.GetDirectoryName(_path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            var tmp = _path + ".tmp";
+            // 名字带 GUID：自检 / 截图实例与主实例可能同时写这份日志，固定 .tmp 会被互相写花。
+            var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(tmp, n.ToJsonString());
             File.Move(tmp, _path, overwrite: true);
             return true;

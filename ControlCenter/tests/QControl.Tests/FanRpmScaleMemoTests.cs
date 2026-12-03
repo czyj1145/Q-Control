@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using QControl.Core.Devices;
 
 namespace QControl.Tests;
@@ -78,6 +79,36 @@ public sealed class FanRpmScaleMemoTests : IDisposable
         var m = new FanRpmScaleMemo(_path);
         m.Observe(Key, 5200, 6100);
         Assert.Equal(6100, m.ScaleFor(Key));
+    }
+
+    [Fact]
+    public void 三路取大()
+    {
+        // 三风扇机型第三个圈与另两个共用刻度：SYS 那路先到 6100 时也得跟上。
+        var m = new FanRpmScaleMemo(_path);
+        Assert.True(m.Observe(Key, 5014, 4856, 6100));
+        Assert.Equal(6100, m.ScaleFor(Key));
+    }
+
+    [Fact]
+    public void 脏的第三路被忽略()
+    {
+        var m = new FanRpmScaleMemo(_path);
+        Assert.False(m.Observe(Key, 5014, 4856, 99999));
+        Assert.Equal(5000, m.ScaleFor(Key));
+    }
+
+    [Fact]
+    public void 备忘里有非对象条目时不炸()
+    {
+        // 文件被手工改坏 / 旧版本写过标量：Trim 取 at 时不能把读状态这条路带崩。
+        var rows = new JsonObject();
+        for (var i = 0; i < 40; i++) rows[$"bad{i}"] = 1;
+        File.WriteAllText(_path, new JsonObject { ["machines"] = rows }.ToJsonString());
+
+        var m = new FanRpmScaleMemo(_path);
+        Assert.True(m.Observe(Key, 6040, null));
+        Assert.Equal(6040, m.ScaleFor(Key));
     }
 
     [Theory]

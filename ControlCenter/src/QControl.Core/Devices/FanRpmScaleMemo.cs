@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 
@@ -79,11 +80,15 @@ public sealed class FanRpmScaleMemo
 
     /// <summary>
     /// 喂一拍转速。返回 true = 峰值被刷新且已落盘。
-    /// 两路取较大者；任一路越界（&lt; <see cref="MinPeak"/> 或 &gt; <see cref="MaxPeak"/>）就忽略那一路。
+    /// 三路取较大者；任一路越界（&lt; <see cref="MinPeak"/> 或 &gt; <see cref="MaxPeak"/>）就忽略那一路。
+    /// <para>
+    /// ⚠️ 第三路不能漏：三风扇机型的 SYS 圈与另两个共用同一个刻度，
+    ///    只按 fan1/fan2 记会让先转起来的 SYS 顶格，环画成"假的满转"。
+    /// </para>
     /// </summary>
-    public bool Observe(string? key, int? fan1, int? fan2)
+    public bool Observe(string? key, int? fan1, int? fan2, int? fan3 = null)
     {
-        var v = Math.Max(Sane(fan1), Sane(fan2));
+        var v = Math.Max(Math.Max(Sane(fan1), Sane(fan2)), Sane(fan3));
         if (v <= 0) return false;
 
         lock (_lock)
@@ -144,7 +149,14 @@ public sealed class FanRpmScaleMemo
             if (!File.Exists(_path)) return;
             if (JsonNode.Parse(File.ReadAllText(_path)) is JsonObject root
                 && root["machines"] is JsonObject m)
+            {
                 _machines = (JsonObject)m.DeepClone();
+                // 手工改坏 / 旧版本写过的标量条目直接丢掉：留着既读不出峰值，
+                // 还会在 Trim 里被当成 JsonObject 取 at 而抛异常。
+                foreach (var k in _machines.Where(kv => kv.Value is not JsonObject)
+                                           .Select(kv => kv.Key).ToList())
+                    _machines.Remove(k);
+            }
         }
         catch
         {
@@ -166,13 +178,25 @@ public sealed class FanRpmScaleMemo
                 ["machines"] = _machines.DeepClone(),
             };
 
-            var tmp = _path + ".tmp";
-            File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
+            // 跨进程串行化：绿色版拷成两份 / 自检实例同时跑时都会写这份备忘。
+            // 临时名带 GUID —— 固定 `.tmp` 会被两个实例同时写花（与 GfxModeMemo 同一条规矩）。
+            var muxName = "QControl-RpmMemo-"
+                          + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(_path)))[..16];
+            using var mux = new Mutex(false, muxName);
+            try { mux.WaitOne(); }
+            catch (AbandonedMutexException) { /* 上个进程崩了，接管即可 */ }
+
+            try
             {
-                WriteIndented = true,
-                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            }), new UTF8Encoding(false));
-            File.Move(tmp, _path, overwrite: true);
+                var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
+                {
+                    WriteIndented = true,
+                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+                }), new UTF8Encoding(false));
+                File.Move(tmp, _path, overwrite: true);
+            }
+            finally { mux.ReleaseMutex(); }
         }
         catch
         {
@@ -185,16 +209,18 @@ public sealed class FanRpmScaleMemo
         if (_machines.Count <= MaxMachines) return;
 
         var stale = _machines
-            .OrderBy(kv => Str(kv.Value?["at"]), StringComparer.Ordinal)
+            .OrderBy(kv => At(kv.Value), StringComparer.Ordinal)
             .Take(_machines.Count - MaxMachines)
             .Select(kv => kv.Key)
             .ToList();
         foreach (var k in stale) _machines.Remove(k);
     }
 
-    private static string Str(JsonNode? n)
+    /// <summary>只从对象行里取 at；标量 / 数组行返回空串（不抛）。</summary>
+    private static string At(JsonNode? node)
     {
-        try { return n is JsonValue v && v.TryGetValue<string>(out var s) ? s : ""; }
+        if (node is not JsonObject row) return "";
+        try { return row["at"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : ""; }
         catch { return ""; }
     }
 }

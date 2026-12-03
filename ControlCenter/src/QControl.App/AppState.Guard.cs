@@ -199,7 +199,10 @@ public sealed partial class AppState
 
         var cpuTemp = ValidTemp(I0(ec?["cpu_temp"]));
         var gpuTemp = ValidTemp(I0(ec?["gpu_temp"])) ?? ValidTemp(Num(snap?["gpu"]?["temp"]));
-        var hasTacho = I0(ec?["fan1_rpm"]) is not null || I0(ec?["fan2_rpm"]) is not null;
+        // 三路都算：三风扇机型冷机时可能只有 SYS 那路有转速，漏掉它会把
+        // 「可读转速」误报成不可用（风扇卡死判据其实一直在跑）。
+        var hasTacho = I0(ec?["fan1_rpm"]) is not null || I0(ec?["fan2_rpm"]) is not null
+                       || I0(ec?["fan3_rpm"]) is not null;
 
         var capabilities = new JsonObject
         {

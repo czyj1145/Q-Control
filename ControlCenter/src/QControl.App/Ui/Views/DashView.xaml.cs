@@ -91,6 +91,8 @@ public partial class DashView : UserControl
     public void Update(StatusDto? status, HistoryDto? history)
     {
         Chart.SetData(history?.Points);
+        // 风扇曲线与散热页圆环共用同一把尺；status 这一拍没来时保留上次的刻度，别把图跳回 5000。
+        if (status?.FanRpmScale is { } rpmScale) Chart.SetRpmScale(rpmScale);
         if (status is null)
         {
             NoData();

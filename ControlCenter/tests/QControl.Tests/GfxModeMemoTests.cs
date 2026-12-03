@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using QControl.Core.Devices;
 
 namespace QControl.Tests;
@@ -132,6 +133,24 @@ public class GfxModeMemoTests
             Assert.False(memo.Record("a|b|c", 9, accepted: true));
             Assert.False(memo.Record(null, 2, accepted: true));
             Assert.Empty(memo.Accepted("a|b|c"));
+        }
+        finally { Cleanup(path); }
+    }
+
+    [Fact]
+    public void 备忘里有非对象条目时不炸()
+    {
+        var path = TempFile();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var rows = new JsonObject();
+            for (var i = 0; i < 40; i++) rows[$"bad{i}"] = 1;
+            File.WriteAllText(path, new JsonObject { ["machines"] = rows }.ToJsonString());
+
+            var memo = new GfxModeMemo(path);
+            Assert.True(memo.Acknowledge("a|b|c"));   // 触发 Trim
+            Assert.True(memo.IsAcknowledged("a|b|c"));
         }
         finally { Cleanup(path); }
     }

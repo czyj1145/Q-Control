@@ -172,7 +172,12 @@ public sealed class GfxModeMemo
             if (!File.Exists(_path)) return;
             if (JsonNode.Parse(File.ReadAllText(_path)) is JsonObject root
                 && root["machines"] is JsonObject m)
+            {
                 _machines = (JsonObject)m.DeepClone();
+                foreach (var k in _machines.Where(kv => kv.Value is not JsonObject)
+                                           .Select(kv => kv.Key).ToList())
+                    _machines.Remove(k);
+            }
         }
         catch
         {
@@ -230,11 +235,18 @@ public sealed class GfxModeMemo
         if (_machines.Count <= MaxMachines) return;
 
         var stale = _machines
-            .OrderBy(kv => kv.Value?["at"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "",
-                     StringComparer.Ordinal)
+            .OrderBy(kv => At(kv.Value), StringComparer.Ordinal)
             .Take(_machines.Count - MaxMachines)
             .Select(kv => kv.Key)
             .ToList();
         foreach (var k in stale) _machines.Remove(k);
+    }
+
+    /// <summary>只从对象行里取 at；标量 / 数组行返回空串（不抛）。</summary>
+    private static string At(JsonNode? node)
+    {
+        if (node is not JsonObject row) return "";
+        try { return row["at"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : ""; }
+        catch { return ""; }
     }
 }
