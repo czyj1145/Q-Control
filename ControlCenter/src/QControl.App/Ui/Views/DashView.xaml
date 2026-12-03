@@ -209,6 +209,14 @@
                 <TextBlock Text="GPU 功耗" Style="{StaticResource LegendText}"/>
               </StackPanel>
 
+              <!-- 两行的行首标签：上面「图例」、下面「平均」。
+                   上面那格不能空着 —— 只给第二行写标签，图例整体会被推右，
+                   左上角留一块空白，看着像少画了东西。
+                   两字同宽，所以这两行严格同起点，数值仍逐列落在图例正下方。 -->
+              <TextBlock Grid.Row="0" Grid.Column="0" Text="图例"
+                         FontSize="11" FontWeight="Medium" Margin="0,0,10,0"
+                         HorizontalAlignment="Right" VerticalAlignment="Center"
+                         Foreground="{DynamicResource DimBrush}"/>
               <!-- 第二行：窗口内平均。色条与上面那一列同源同色，逐列对齐；
                    文字比图例小半档、颜色更暗（它是读数，不该和图例抢注意力）。
                    行首那个「平均」是必需的标注 —— 只有六个数和上方图例同色，
