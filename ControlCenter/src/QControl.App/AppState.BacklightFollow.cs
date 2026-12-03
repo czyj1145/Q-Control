@@ -829,11 +829,20 @@ public sealed partial class AppState
         for (var i = 0; i < table.Count; i++)
             zones[i] = (table[i].Addr, byAddr.TryGetValue(table[i].Addr, out var rgb) ? rgb : table[i].Rgb);
 
-        var profile = new BacklightProfile(seeded.Level, seeded.Effect, zones);
+        // 独立灯珠也跟着这一档播：段 1 = LOGO；段 2 = TRUNK 只有**机型声明了尾灯**时才当尾灯
+        // （三区机型上这一段是原厂的"整条灯带"，跟键盘主色走，不是独立灯珠 —— 照搬会把
+        // 键盘色写成尾灯色）。不播的话这一档的独立灯珠没有颜色 ⇒ 重放时被跳过 ⇒ 灯停在
+        // 上一档，看起来像"Logo / 尾灯不跟档位走，只有自定义那一套有"。
+        var oemLights = extras.Count > 0 ? OemLedRegistry.ReadLights(key) : null;
+        var profile = new BacklightProfile(seeded.Level, seeded.Effect, zones,
+            extras.ContainsKey("logo") ? oemLights?.Logo : null,
+            extras.ContainsKey("tail") ? oemLights?.Tail : null);
 
         Console.WriteLine($"[light/oem] 「{BacklightModes.Label(key)}」档我们这边没有档案，"
                           + $"用原厂注册表里的配色补上（灯效 {profile.Effect} / 档位 {profile.Level} / "
-                          + $"{profile.Zones.Length} 个分区）");
+                          + $"{profile.Zones.Length} 个分区"
+                          + (profile.Logo is not null ? " + Logo" : "")
+                          + (profile.Tail is not null ? " + 尾灯" : "") + "）");
         WriteProfileForMode(key, profile);
         return profile;
     }
