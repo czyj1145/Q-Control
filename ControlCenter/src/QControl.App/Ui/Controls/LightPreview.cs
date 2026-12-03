@@ -62,7 +62,9 @@ internal sealed class LightPreview : Grid
 
         _rear = Theme(new RectangleGeometry(new Rect(34, 112, 552, 136), 10, 10), "KbPadBrush", "LineBrush");
         // 后侧中间那一块机身（原厂图上灯带在它两边断开的那个"脊"）
-        _rearBlock = Theme(new RectangleGeometry(new Rect(250, 96, 120, 168), 8, 8), "Panel2Brush", "LineBrush");
+        // 中间机身块只包住那一排接口：原先上下各多伸出一截，把左右 C 形灯带遮住太多。
+        // 高度从 168 收到 96（y 132..228），C 形灯的上下横边都完整露出来。
+        _rearBlock = Theme(new RectangleGeometry(new Rect(250, 132, 120, 96), 6, 6), "Panel2Brush", "LineBrush");
         // 端口只是示意（这台的实物是 USB / HDMI 一排），不标型号
         _ports = Theme(Ports(), null, "DimBrush");
         _ports.StrokeThickness = 1.5;
