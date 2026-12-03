@@ -31,6 +31,10 @@ ControlCenter/history/
 #    都是"这台机器"的运行时结论，含主机标识，不入库；删掉只会让程序重新判定一次。
 ControlCenter/state/
 
+# ── 本机观测到的固件功耗墙（2026-12-03）：与 model.json 同级生成，
+#    记的是这台机器开机时的 PL1/PL2 与开机时间，换机就失效，不入库。
+ControlCenter/stock-pl.json
+
 # ── 脚本缓存（recon/ 下的 .py 工具会生成）──
 __pycache__/
 *.py[cod]
