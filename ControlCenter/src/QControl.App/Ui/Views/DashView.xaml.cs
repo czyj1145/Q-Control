@@ -91,6 +91,7 @@ public partial class DashView : UserControl
     public void Update(StatusDto? status, HistoryDto? history)
     {
         Chart.SetData(history?.Points);
+        RenderAvg(history?.Points);
         // 风扇曲线与散热页圆环共用同一把尺；status 这一拍没来时保留上次的刻度，别把图跳回 5000。
         if (status?.FanRpmScale is { } rpmScale) Chart.SetRpmScale(rpmScale);
         if (status is null)
@@ -159,6 +160,59 @@ public partial class DashView : UserControl
             _gpuClock.Set(null);
             _gpuVram.Set(null);
         }
+    }
+
+    /// <summary>
+    /// 图例下面那行「窗口内平均」。
+    ///
+    /// 为什么要有：曲线只回答形状，回头想问"刚才这十分钟到底烫不烫、风扇吵不吵"，
+    /// 得有一句话能读。取的就是图上这个窗口（与卡头「最近 N 秒」同一个缓冲），
+    /// 所以它跟悬停读数不会打架。
+    ///
+    /// ⚠️ 与图例的隐藏**无关**：关掉一条线只是不想看那条折线，统计口径不该跟着变。
+    /// ⚠️ 缺数据的项直接不出现；四项全缺（刚开机 / 独显直连且 EC 也没数）⇒ 整行隐藏，
+    ///    不留「平均 --」（本类开头第 14 行那条约定）。
+    /// </summary>
+    private void RenderAvg(List<HistoryPointsItemDto>? points)
+    {
+        var parts = new List<string>(4);
+        if (Mean(points, p => p.CpuT) is double cpuT)
+            parts.Add("CPU " + cpuT.ToString("F0", CultureInfo.InvariantCulture) + " °C");
+        if (Mean(points, p => p.GpuT) is double gpuT)
+            parts.Add("GPU " + gpuT.ToString("F0", CultureInfo.InvariantCulture) + " °C");
+        if (Mean(points, p => p.Fan) is double fan)
+            parts.Add("CPU 风扇 " + fan.ToString("F0", CultureInfo.InvariantCulture) + " RPM");
+        if (Mean(points, p => p.Fan2) is double fan2)
+            parts.Add("GPU 风扇 " + fan2.ToString("F0", CultureInfo.InvariantCulture) + " RPM");
+
+        if (parts.Count == 0)
+        {
+            AvgText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        AvgText.Text = "窗口内平均  " + string.Join("  ·  ", parts);
+        AvgText.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>窗口内平均值；一个有效点都没有 ⇒ null（调用方据此整项不显示）。</summary>
+    private static double? Mean(List<HistoryPointsItemDto>? points, Func<HistoryPointsItemDto, long?> pick)
+        => points is null ? null : Average(points.Select(p => (double?)pick(p)));
+
+    private static double? Mean(List<HistoryPointsItemDto>? points, Func<HistoryPointsItemDto, double?> pick)
+        => points is null ? null : Average(points.Select(pick));
+
+    private static double? Average(IEnumerable<double?> values)
+    {
+        var sum = 0.0;
+        var n = 0;
+        foreach (var v in values)
+        {
+            if (v is not double d) continue;
+            sum += d;
+            n++;
+        }
+        return n == 0 ? null : sum / n;
     }
 
     /// <summary>
