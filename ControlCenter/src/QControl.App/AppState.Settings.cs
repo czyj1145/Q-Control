@@ -916,7 +916,7 @@ public sealed partial class AppState
             {
                 try
                 {
-                    SaveGpuOcPreset(true, 0, 0);
+                    SaveGpuOcPreset(true, 0, 0, 0, 0);
                     Console.WriteLine("[gpu-oc] 已复位：记住的超频值同步清零（开关保持开启，开机不再写回旧值）");
                 }
                 catch (Exception e) { Console.Error.WriteLine("[gpu-oc] 复位后清记忆失败：" + e.Message); }

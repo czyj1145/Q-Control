@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using QControl.Core.Display;
 using QControl.Hal.Nvml;
@@ -69,8 +70,26 @@ public sealed partial class AppState
         _skipReplayForCrash = false;
         _crashDemoteNote = null;
 
+        var cfg = GpuOcAutoPref;
         var cap = Nvml.Capability(refresh: true);
-        if (cap["ok"] is not JsonValue okv || !okv.TryGetValue<bool>(out var ok) || !ok)
+        var live = cap["ok"] is JsonValue okv && okv.TryGetValue<bool>(out var ok) && ok;
+
+        var core = live && Num(cap["core"]?["eff"]) is { } c ? (int)Math.Round(c) : 0;
+        var mem = live && Num(cap["mem"]?["eff"]) is { } m ? (int)Math.Round(m) : 0;
+
+        // ⚠️ 驱动里读到 0 / 0 不等于"用户没超频"，最常见的两种情形就是：
+        //    ① 刚重启，偏移已归零、还没到重放时间；② 切过显卡模式，驱动把 offset 清了。
+        //    这时候如果照 0/0 记，等于把用户上次记住的超频**悄悄抹掉**（开关还亮着，
+        //    下次开机什么都不写）。所以读不到 / 读到 0 时一律回退到"最后一次写成功的值"。
+        var reused = false;
+        if (core == 0 && mem == 0 && cfg.HasLast)
+        {
+            core = cfg.LastCore;
+            mem = cfg.LastMem;
+            reused = true;
+        }
+
+        if (!live && !cfg.HasLast)
         {
             var why = Str(cap["error"]) ?? "未知原因";
             Console.WriteLine("[gpu-oc] 开启「重启后自动应用」失败：读不到显卡（" + why + "）");
@@ -78,18 +97,18 @@ public sealed partial class AppState
             {
                 ["ok"] = false,
                 ["enabled"] = false,
-                ["error"] = "读不到 NVIDIA 显卡，无法记录当前超频值：" + why,
+                ["error"] = "读不到 NVIDIA 显卡，也没有可沿用的上次超频值：" + why,
             };
         }
 
-        var core = Num(cap["core"]?["eff"]) is { } c ? (int)Math.Round(c) : 0;
-        var mem = Num(cap["mem"]?["eff"]) is { } m ? (int)Math.Round(m) : 0;
         SaveGpuOcPreset(true, core, mem);
 
         var noop = core == 0 && mem == 0;
         Console.WriteLine(noop
             ? "[gpu-oc] 已开启「重启后自动应用」，但当前偏移是 0 / 0（先把滑块拖到想要的值并点「应用」）"
-            : $"[gpu-oc] 已开启「重启后自动应用」：记住核心 {Signed(core)} / 显存 {Signed(mem)} MHz");
+            : $"[gpu-oc] 已开启「重启后自动应用」："
+              + (reused ? "沿用上次生效值" : "记下当前生效值")
+              + $" 核心 {Signed(core)} / 显存 {Signed(mem)} MHz");
 
         return new JsonObject
         {
@@ -99,21 +118,24 @@ public sealed partial class AppState
             ["mem"] = mem,
             // 记下的是 0/0 ⇒ 开关虽然开着，开机其实什么都不会发生。界面要说出来。
             ["noop"] = noop,
+            // 这个值不是从驱动现读的，而是沿用了上次写成功的记录
+            ["reused"] = reused,
             ["applied"] = false,
         };
     }
 
     /// <summary>
-    /// `POST /api/gpu/oc` 写成功后调用：**已开启**时把驱动回读的生效值同步进记忆。
+    /// `POST /api/gpu/oc` 写成功后调用：**不管开关开没开**，都把驱动回读的生效值记成
+    /// "最后一次写成功的值"（`last_core` / `last_mem`）；开关开着时再把它同步成要重放的目标。
     ///
-    /// 不这么做的话：用户开着自动应用、把 +100 改成 +150 并点应用 ⇒ 记忆里还是 +100，
-    /// 下次开机把旧值写回去（用户看到的就是"我的改动过一夜自己变回去了"）。
-    /// 写失败 / 开关关着时一个字节都不动配置。
+    /// 为什么连开关关着也记：用户合理的操作顺序是「拖滑块 → 应用 → 再打开开关」，
+    /// 也可能「先开开关再去调」。前一种如果只在开关开着时才记，就会在开启那一刻读到
+    /// 一个恰好为 0 的驱动值，把记忆抹成 0/0（开关亮着、开机却没动作）。
+    /// 写失败 / 读不到时不改任何配置。
     /// </summary>
     internal void SyncGpuOcAutoAfterApply()
     {
         var cfg = GpuOcAutoPref;
-        if (!cfg.Enabled) return;
 
         // 必须重新读：Apply 内部已经把 capability 缓存打掉了，这次拿到的是写后的真值
         var cap = Nvml.Capability(refresh: true);
@@ -121,10 +143,20 @@ public sealed partial class AppState
 
         var core = Num(cap["core"]?["eff"]) is { } c ? (int)Math.Round(c) : cfg.Core;
         var mem = Num(cap["mem"]?["eff"]) is { } m ? (int)Math.Round(m) : cfg.Mem;
-        if (core == cfg.Core && mem == cfg.Mem) return;
 
-        SaveGpuOcPreset(true, core, mem);
-        Console.WriteLine($"[gpu-oc] 记住的超频值已跟着更新：核心 {Signed(core)} / 显存 {Signed(mem)} MHz");
+        var targetChanged = cfg.Enabled && (core != cfg.Core || mem != cfg.Mem);
+        var lastChanged = core != cfg.LastCore || mem != cfg.LastMem;
+        if (!targetChanged && !lastChanged) return;
+
+        SaveGpuOcPreset(cfg.Enabled,
+            targetChanged ? core : cfg.Core,
+            targetChanged ? mem : cfg.Mem,
+            core, mem);
+
+        Console.WriteLine(targetChanged
+            ? $"[gpu-oc] 记住的超频值已跟着更新：核心 {Signed(core)} / 显存 {Signed(mem)} MHz"
+            : $"[gpu-oc] 已记下最后生效值：核心 {Signed(core)} / 显存 {Signed(mem)} MHz"
+              + "（「重启后自动应用」关着，开机不会写）");
     }
 
     /// <summary>
@@ -169,8 +201,11 @@ public sealed partial class AppState
     /// <summary>
     /// 把记得的超频值写回驱动（同步、幂等）。返回 `{ok, applied, why, …}`；
     /// `applied=false` 时 `why` 一定说明原因 —— 日志与诊断口共用这一份措辞。
+    ///
+    /// <paramref name="quiet"/> = 看护线程用：幂等跳过与"开关没开"这类**每拍都会发生的常态**
+    /// 不写日志（否则一分钟一行废话），真写入 / 真失败照常留痕。
     /// </summary>
-    public JsonObject ReplayGpuOc(string why)
+    public JsonObject ReplayGpuOc(string why, bool quiet = false)
     {
         if (Interlocked.Exchange(ref _gpuOcReplayBusy, 1) == 1)
             return new JsonObject { ["ok"] = true, ["applied"] = false, ["why"] = "另一次重放正在进行" };
@@ -182,7 +217,8 @@ public sealed partial class AppState
             // 宁可这次少一个超频，也别连环崩。
             if (_skipReplayForCrash)
             {
-                Console.WriteLine($"[gpu-oc] {why}跳过：上次运行以崩溃结束，已关闭「重启后自动应用」");
+                if (!quiet)
+                    Console.WriteLine($"[gpu-oc] {why}跳过：上次运行以崩溃结束，已关闭「重启后自动应用」");
                 return new JsonObject
                 {
                     ["ok"] = true,
@@ -201,8 +237,9 @@ public sealed partial class AppState
             var plan = GpuOcReplay.Plan(cfg, available, liveCore, liveMem);
             if (!plan.Write)
             {
-                // 没开启这条不该刷日志（每台机器每次开机一行废话）；其余跳过原因值得留痕
-                if (cfg.Enabled) Console.WriteLine($"[gpu-oc] {why}跳过：{plan.Why}");
+                // 没开启这条不该刷日志（每台机器每次开机一行废话）；其余跳过原因值得留痕。
+                // 看护线程（quiet）连"已经是这组值"也不打 —— 那是它的常态。
+                if (cfg.Enabled && !quiet) Console.WriteLine($"[gpu-oc] {why}跳过：{plan.Why}");
                 return new JsonObject { ["ok"] = true, ["applied"] = false, ["why"] = plan.Why };
             }
 
@@ -228,8 +265,13 @@ public sealed partial class AppState
         }
     }
 
-    /// <summary>整节落盘（持 SyncRoot；写坏不影响内存里的树，失败的调用方自己看日志）。</summary>
-    private void SaveGpuOcPreset(bool enabled, int core, int mem)
+    /// <summary>
+    /// 整节落盘（持 SyncRoot；写坏不影响内存里的树，失败的调用方自己看日志）。
+    /// `lastCore/lastMem` 传 null = 保留原值（关开关、崩溃降级都走这条：用户重新打开时
+    /// 还能拿回上一次生效的那组值）。
+    /// </summary>
+    private void SaveGpuOcPreset(bool enabled, int core, int mem,
+        int? lastCore = null, int? lastMem = null)
     {
         lock (_model.SyncRoot)
         {
@@ -241,6 +283,33 @@ public sealed partial class AppState
             sec["enabled"] = enabled;
             sec["core"] = core;
             sec["mem"] = mem;
+            if (lastCore is { } lc) sec["last_core"] = lc;
+            if (lastMem is { } lm) sec["last_mem"] = lm;
+            // 用户自己重新打开 ⇒ 上一次"被防护关掉"的痕迹作废（见 MarkGpuOcDemoted）
+            if (enabled)
+            {
+                sec.Remove("demoted_at");
+                sec.Remove("demote_reason");
+            }
+            _model.Save();
+        }
+    }
+
+    /// <summary>
+    /// 记下"这颗开关是被硬件防护关掉的"以及关的时刻 / 原因。
+    ///
+    /// 为什么要落盘：`_crashDemoteNote` 只在本次进程内存里，日志又会轮转 / 被清
+    /// （2026-12-03 就遇到过"开关自己关了但日志已经没了"，只能靠猜）。写进配置后，
+    /// 下次再出现"重启后开关变灰"，直接看 model.json 就知道是不是降级、哪一天、因为什么。
+    /// 用户重新打开开关时由 <see cref="SaveGpuOcPreset"/> 一并抹掉。
+    /// </summary>
+    private void MarkGpuOcDemoted(string reason)
+    {
+        lock (_model.SyncRoot)
+        {
+            if (_model.Presets[GpuOcPresetKey] is not JsonObject sec) return;
+            sec["demoted_at"] = DateTimeOffset.Now.ToString("O", CultureInfo.InvariantCulture);
+            sec["demote_reason"] = reason;
             _model.Save();
         }
     }

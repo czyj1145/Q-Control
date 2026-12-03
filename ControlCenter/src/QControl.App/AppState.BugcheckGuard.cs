@@ -160,6 +160,7 @@ public sealed partial class AppState
         if (gpuWasOn)
         {
             SaveGpuOcPreset(false, gpu.Core, gpu.Mem);
+            MarkGpuOcDemoted("bugcheck:" + hit.Code);
             turned.Add($"超频自动应用（核心 {Signed(gpu.Core)} / 显存 {Signed(gpu.Mem)} MHz）");
             names.Add("「重启后自动应用」");
         }
@@ -207,6 +208,7 @@ public sealed partial class AppState
         if (gpu.Enabled)
         {
             SaveGpuOcPreset(false, gpu.Core, gpu.Mem);
+            MarkGpuOcDemoted("tdr:" + tdr.Count);
             turned = true;
         }
 

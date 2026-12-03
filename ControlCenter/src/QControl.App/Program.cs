@@ -470,6 +470,11 @@ internal static class Program
                 // 延迟到 dGPU 就绪之后再动（服务常比显卡驱动早起来），失败只记日志。
                 state.ScheduleBootGpuOcReplay();
 
+                // 持续看护（2026-12-03）：驱动重置 / 切显卡模式 / dGPU 从深度省电回来都会把
+                // 偏移清掉，光靠开机那两枪补不回来。只在服务路径起 —— 截图 / 自检实例和
+                // 常驻实例同进程共存，让它也写就是把同一组值来回抢。
+                if (!ephemeralInstance) state.StartGpuOcKeeper();
+
                 var s = state;
                 Router.UseRealData(path => path switch
                 {

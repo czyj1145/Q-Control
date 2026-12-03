@@ -71,6 +71,37 @@ public class GpuOcAutoTests
         Assert.True(cfg.Enabled);
     }
 
+    // ---------------------------------------------------------------- 最后生效值
+
+    [Fact]
+    public void 最后一次写成功的值单独记()
+    {
+        var cfg = GpuOcAuto.Read(Presets(
+            """{"gpu_oc":{"enabled":true,"core":0,"mem":0,"last_core":150,"last_mem":400}}"""));
+        Assert.True(cfg.Enabled);
+        Assert.True(cfg.IsNoop);          // 目标是空的（刚重启还没重放）
+        Assert.True(cfg.HasLast);         // 但记得上次真正写进去的是什么
+        Assert.Equal(150, cfg.LastCore);
+        Assert.Equal(400, cfg.LastMem);
+    }
+
+    [Fact]
+    public void 老配置没有last时退回core和mem()
+    {
+        var cfg = GpuOcAuto.Read(Presets("""{"gpu_oc":{"enabled":true,"core":150,"mem":400}}"""));
+        Assert.Equal(150, cfg.LastCore);
+        Assert.Equal(400, cfg.LastMem);
+    }
+
+    [Fact]
+    public void last越界同样钳回边界()
+    {
+        var cfg = GpuOcAuto.Read(Presets(
+            """{"gpu_oc":{"enabled":true,"core":100,"mem":200,"last_core":99999,"last_mem":-99999}}"""));
+        Assert.Equal(1000, cfg.LastCore);
+        Assert.Equal(-1000, cfg.LastMem);
+    }
+
     // ---------------------------------------------------------------- 重放决策
 
     private static readonly GpuOcAuto On = new(true, 150, 400);

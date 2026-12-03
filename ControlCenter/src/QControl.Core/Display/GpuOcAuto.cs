@@ -17,10 +17,24 @@ namespace QControl.Core.Display;
 /// ⚠️ 这里只负责**读配置、定计划**，一次硬件都不碰 —— 真正的写在 App 层
 ///    （`AppState.GpuOc.cs`），这样纯逻辑能离线单测。
 /// </summary>
-public readonly record struct GpuOcAuto(bool Enabled, int Core, int Mem)
+/// <param name="Core">「重启后自动应用」要写回的核心偏移（有效 MHz）。</param>
+/// <param name="Mem">要写回的显存偏移（有效 MHz）。</param>
+/// <param name="LastCore">
+/// **最后一次真正写进驱动成功**的核心偏移，与开关无关。
+///
+/// 为什么要单独留一份：开关打开那一刻如果驱动里的偏移恰好是 0（刚重启还没重放、核显模式读不到、
+/// 用户拖了滑块没点应用），只按"此刻的驱动值"记就会记成 0 / 0 —— 开关亮着、记忆是空的，
+/// 下次开机什么都不会发生，用户看到的就是"设置了等于没设"。这份值只由写入成功来更新。
+/// </param>
+/// <param name="LastMem">同上，显存。</param>
+public readonly record struct GpuOcAuto(bool Enabled, int Core, int Mem,
+    int LastCore = 0, int LastMem = 0)
 {
     /// <summary>两个域都是 0 = 记了等于没记（复位后的状态），开机不必白写一次驱动。</summary>
     public bool IsNoop => Core == 0 && Mem == 0;
+
+    /// <summary>有没有"最后一次成功写入"可用（老配置没有这条时会退回 core/mem）。</summary>
+    public bool HasLast => LastCore != 0 || LastMem != 0;
 
     /// <summary>
     /// 从 `presets` 根读出这一节。缺节 / 缺键 / 类型不对一律当"没开启"，
@@ -33,7 +47,17 @@ public readonly record struct GpuOcAuto(bool Enabled, int Core, int Mem)
         var enabled = Truthy(node["enabled"]);
         var core = ReadClamped(node["core"], "gpu_oc_core");
         var mem = ReadClamped(node["mem"], "gpu_oc_mem");
-        return new GpuOcAuto(enabled, core, mem);
+        var lastCore = ReadClamped(node["last_core"], "gpu_oc_core");
+        var lastMem = ReadClamped(node["last_mem"], "gpu_oc_mem");
+
+        // 老配置（升级当天）没有 last_*：退回 core/mem —— 那一刻 core/mem 就是最后写进去的值
+        if (lastCore == 0 && lastMem == 0)
+        {
+            lastCore = core;
+            lastMem = mem;
+        }
+
+        return new GpuOcAuto(enabled, core, mem, lastCore, lastMem);
     }
 
     private static int ReadClamped(JsonNode? n, string boundKey)
