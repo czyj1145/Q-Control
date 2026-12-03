@@ -362,6 +362,16 @@ internal partial class CpuTuningPanel : UserControl
         _pl1 = Int(mine, "pl1_w");
         _pl2 = Int(mine, "pl2_w");
 
+        // 这套还没存过墙（新机型没观测到固件墙）时，滑块不能停在控件下限当起点 ——
+        // 用**这一拍 MSR 里的真值**做起点与基线：用户拖了才提交，不动就一个字节都不写。
+        // 这不是把别人的设定抄进配置（TS 的值不会被存），只是让"当前墙"有个可调的出发点。
+        var shownPl1 = _pl1 ?? p.Pl1;
+        var shownPl2 = _pl2 ?? p.Pl2;
+
+        // 上限跟着起点放大：别的机型原厂墙可能高于本机默认量程（如 PL2 200 W）。
+        Pl1Slider.Maximum = Math.Max(CpuPowerLimit.Pl1Max, shownPl1 ?? 0);
+        Pl2Slider.Maximum = Math.Max(CpuPowerLimit.Pl2Max, shownPl2 ?? 0);
+
         foreach (var key in AppState.CpuConfigKeys)
         {
             if (!_rows.TryGetValue(key, out var btn)) continue;
@@ -385,13 +395,15 @@ internal partial class CpuTuningPanel : UserControl
         }
 
         _syncing = true;
-        if (_pl1 is { } raw1) Pl1Slider.Value = raw1;
-        if (_pl2 is { } raw2) Pl2Slider.Value = raw2;
-        Pl1Value.Text = _pl1 is { } s1 ? CpuPowerLimit.Label(s1) : "—";
-        Pl2Value.Text = _pl2 is { } s2 ? CpuPowerLimit.Label(s2) : "—";
+        if (shownPl1 is { } raw1) Pl1Slider.Value = raw1;
+        if (shownPl2 is { } raw2) Pl2Slider.Value = raw2;
+        Pl1Value.Text = shownPl1 is { } s1 ? CpuPowerLimit.Label(s1) : "—";
+        Pl2Value.Text = shownPl2 is { } s2 ? CpuPowerLimit.Label(s2) : "—";
 
-        _basePl1 = _pl1;
-        _basePl2 = _pl2;
+        // 基线 = 滑块这一刻显示的值（配置值优先，没存过就用 MSR 真值）。
+        // 「应用」只提交偏离基线的字段，所以"没存过"不会再变成"把默认值写进去"。
+        _basePl1 = shownPl1;
+        _basePl2 = shownPl2;
 
         _voltMv["core"] = Int(mine, "core_mv") ?? 0;
         _voltMv["cache"] = Int(mine, "cache_mv") ?? 0;
@@ -425,11 +437,11 @@ internal partial class CpuTuningPanel : UserControl
         var key2 = AppState.CpuConfigKeys.Contains(_active) ? _active : "c1";
         var name2 = (p.Configs?[key2] is JsonObject co ? Str(co, "name") : null)
                     ?? AppState.CpuConfigLabel(key2);
-        // 这套还没存过墙（新机型没观测到固件墙）= 墙跟随固件。滑块停在 Minimum=15 只是控件默认值，
-        // 不是设定值 ⇒ 墙那两 rows 不许编辑，「应用」也不会把它当改动发出去（见 Apply_Click）。
-        var hasSavedWalls = _pl1 is not null && _pl2 is not null;
-        Pl1Slider.IsEnabled = _canEdit && hasSavedWalls;
-        Pl2Slider.IsEnabled = _canEdit && hasSavedWalls;
+        // 起点来自基线（这套存的墙，没存过就是这一拍 MSR 的真值）。两条都拿不到才真的没法调。
+        var hasWallBase = _basePl1 is not null && _basePl2 is not null;
+        var wallSaved = _pl1 is not null && _pl2 is not null;
+        Pl1Slider.IsEnabled = _canEdit && hasWallBase;
+        Pl2Slider.IsEnabled = _canEdit && hasWallBase;
 
         var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
         // ⚠️ TS 在跑 ⇒ 整块灰掉（2026-11-29 用户要求「TS 接管时变灰」）：
@@ -440,15 +452,18 @@ internal partial class CpuTuningPanel : UserControl
         ResetButton.IsEnabled = _canEdit && !_busy;
 
         // 常态不占地方；只有"这条通道现在不按你的安排走"时才占一行说明
-        StateLine.Visibility = p.TsRunning || !p.CpuEnabled || !hasSavedWalls
+        StateLine.Visibility = p.TsRunning || !p.CpuEnabled || !hasWallBase || !wallSaved
             ? Visibility.Visible : Visibility.Collapsed;
         if (p.TsRunning)
             StateLine.Text = "ThrottleStop 正在运行：功耗墙与欠压由它接管 —— 下面显示的是你这一套配置自己存的值，"
                              + "不是它此刻的设定。想在这里调，先退出它。";
         else if (!p.CpuEnabled)
             StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
-        else if (!hasSavedWalls)
-            StateLine.Text = $"当前在用「{name2}」。这套还没有功耗墙记录，墙跟随固件；这里只能调欠压。";
+        else if (!hasWallBase)
+            StateLine.Text = $"当前在用「{name2}」。这套还没有功耗墙记录，也读不到 CPU 当前墙；这里只能调欠压。";
+        else if (!wallSaved)
+            StateLine.Text = $"当前在用「{name2}」。这套还没存过功耗墙，滑块上是 CPU 当前值 "
+                             + $"{_basePl1} / {_basePl2} W；拖动后点「应用」才会写进这套。";
         else
             StateLine.Text = p.DptfPl1 is { } cap
                 ? $"当前在用「{name2}」。固件按系统模式给出的上限是 {cap} W —— "
@@ -466,8 +481,8 @@ internal partial class CpuTuningPanel : UserControl
     /// 先过一遍带当前值的钳制，免得滑块还停在 Minimum 时误报。
     /// </summary>
     private (int Pl1, int Pl2) ShownWalls()
-        => (CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), _pl1 ?? 0),
-            CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), _pl2 ?? 0));
+        => (CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), _basePl1 ?? _pl1 ?? 0),
+            CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), _basePl2 ?? _pl2 ?? 0));
 
     /// <summary>非法配对：显示 PL2 下方那行警告，并把「应用」置灰（复位仍可用作逃生口）。</summary>
     private void RefreshPlPairState()
