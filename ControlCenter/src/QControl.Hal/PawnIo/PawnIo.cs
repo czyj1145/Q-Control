@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace QControl.Hal.PawnIo;
 
@@ -99,6 +100,8 @@ public static class PawnIo
                 if (!EnsureLib()) { _avail = -1; _availAt = now; return false; }
 
                 var hr = _open!(out var h);
+                if (hr == HrFileNotFound && TryRebuildDevice())
+                    hr = _open!(out h);          // 节点刚建好，立刻再开一次
                 if (hr != 0)
                 {
                     LastHr = hr;
@@ -122,14 +125,96 @@ public static class PawnIo
     /// <summary>上一次打开失败的 HRESULT（成功为 0）。调用方据此分批处理，比抠字符串稳。</summary>
     public static int LastHr { get; private set; }
 
-    /// <summary>失败后的探测冷却：设备节点不在 ⇒ 3 秒（会自己回来）；其它 ⇒ 60 秒。</summary>
-    private static int Cooldown(int hr) => hr == HrFileNotFound ? 3_000 : 60_000;
+    /// <summary>
+    /// 失败后的探测冷却：设备节点不在 ⇒ 3 秒（可能正被重枚举 / 或已被重建，值得快试）；
+    /// 其它，以及重建次数用完之后 ⇒ 60 秒。
+    /// </summary>
+    private static int Cooldown(int hr)
+        => hr == HrFileNotFound && _rebuilds < MaxRebuilds ? 3_000 : 60_000;
 
     internal static string DescribeOpenFail(int hr)
         => $"打开 PawnIO 设备失败 HR=0x{hr:X8}"
            + (hr == HrAccessDenied ? "（需要管理员）"
               : hr == HrFileNotFound ? "（设备节点不在：驱动没加载，或正被重新枚举）"
               : "");
+
+    // ---------------------------------------------------------------- 设备节点重建
+    //
+    // ERROR_FILE_NOT_FOUND 的含义是"设备对象不存在"。最常见的两种来源都不在服务层：
+    //   ① 驱动服务在、INF 也在 DriverStore，但 Root\PawnIO 这个 PnP 设备被卸掉了
+    //      （设备管理器里"卸载设备"、驱动升级中断、清理工具删节点）；
+    //   ② 当初装驱动时 AddService 成功、建设备节点那一步失败。
+    // 这两种情况 StartService 一点用都没有（没有设备对象可起），只能用 INF 再装一次。
+    // 重建只用**随包分发在安装目录里的官方 INF**：不联网、不建服务、不改配置。
+    //
+    // ⚠️ 只在 0x80070002 时走这条路；每个进程最多 3 次（防止在真没法的机器上空转）。
+
+    private const string HardwareId = @"Root\PawnIO";
+    private const int InstallFlagForce = 0x00000001;
+    private const int MaxRebuilds = 3;
+
+    private static int _rebuilds;
+
+    private static bool TryRebuildDevice()
+    {
+        if (_rebuilds >= MaxRebuilds) return false;
+        _rebuilds++;
+
+        var inf = Path.Combine(AppContext.BaseDirectory, "PawnIO", "pawnio.inf");
+        if (!File.Exists(inf))
+        {
+            Console.WriteLine("[pawnio] 设备节点不在，且没有驱动包可重建：" + inf);
+            return false;
+        }
+
+        try
+        {
+            // 必须先把 INF 收进 DriverStore。重装系统后 DriverStore 是空的，
+            // 而 UpdateDriverForPlugAndPlayDevices 认的是 Windows INF 目录里的 oemXX.inf，
+            // 不是安装目录里这份 —— 少这一步，重建会在"干净系统 + 老程序目录"上失败。
+            var storeInf = inf;
+            var buf = new StringBuilder(520);
+            if (SetupCopyOEMInf(inf, null, SpostPath, 0, buf, buf.Capacity, out _, out _)
+                && buf.Length > 0)
+                storeInf = buf.ToString();
+
+            var ok = UpdateDriverForPlugAndPlayDevices(
+                IntPtr.Zero, HardwareId, storeInf, InstallFlagForce, out _);
+            Console.WriteLine(ok
+                ? "[pawnio] 设备节点已重建（Root\\PawnIO），重试打开设备"
+                : $"[pawnio] 重建设备节点失败 err={Marshal.GetLastWin32Error()}"
+                  + "（非管理员会被拒；装不上只是少几项读数）");
+            return ok;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[pawnio] 重建设备节点异常：" + e.Message);
+            return false;
+        }
+    }
+
+    [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UpdateDriverForPlugAndPlayDevices(
+        IntPtr hwndParent,
+        string hardwareId,
+        string fullInfPath,
+        int installFlags,
+        [MarshalAs(UnmanagedType.Bool)] out bool rebootRequired);
+
+    private const int SpostPath = 1;
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetupCopyOEMInf(
+        string sourceInfFileName,
+        string? oemSourceMediaLocation,
+        int oemSourceMediaType,
+        int copyStyle,
+        StringBuilder? destinationInfFileName,
+        int destinationInfFileNameSize,
+        out int requiredSize,
+        out IntPtr destinationInfFileNameComponent);
 
     private static bool EnsureLib()
     {
@@ -182,6 +267,8 @@ public static class PawnIo
             if (!EnsureLib()) return null;
 
             var hr = _open!(out var h);
+            if (hr == HrFileNotFound && TryRebuildDevice())
+                hr = _open!(out h);
             if (hr != 0)
             {
                 LastHr = hr;

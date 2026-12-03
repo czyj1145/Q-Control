@@ -48,14 +48,27 @@ internal static class PawnIoSetup
         "https://github.com/namazso/PawnIO.Setup/releases/latest/download/PawnIO_setup.exe";
 
     /// <summary>
-    /// 驱动是否已经可用。判据只有两条：**服务表里有 PawnIO**，或**官方安装目录**里有
+    /// 驱动是否已经可用。
+    ///
+    /// 判据三条（缺一不可）：**`Root\PawnIO` 设备节点在**、服务在或官方目录里有
     /// PawnIOLib.dll。
+    ///
+    /// ⚠️ 必须先看设备节点：服务在、INF 在库、但那个 PnP 设备被卸掉时（设备管理器里
+    ///    "卸载设备"、驱动升级中断），每次 open 都是 `0x80070002`，
+    ///    而 StartService 救不了 —— 没有设备对象可起。这种情况只有重装驱动能修，
+    ///    所以这里必须当成"没装好"，不能因为服务在就跳过。
     ///
     /// ⚠️ 绝不能把绿色版包里的 `PawnIO\PawnIOLib.dll` 当证据 —— 那个文件每个包都带
     ///    （主程序要从它加载），拿它判"已装"会让驱动永远装不上，而读数一直空着。
     /// </summary>
     public static bool IsInstalled()
     {
+        if (DeviceNodeExists() == false)
+        {
+            Log.Info("PawnIO：没有 Root\\PawnIO 设备节点，按未装处理（会重建）");
+            return false;
+        }
+
         try
         {
             using var sc = new ServiceController(ServiceName);
@@ -74,6 +87,21 @@ internal static class PawnIoSetup
             catch { /* 目录不可访问就当没有 */ }
         }
         return false;
+    }
+
+    /// <summary>
+    /// `Root\PawnIO` 这个 PnP 设备实例在不在（注册表 Enum 下有子键）。
+    /// `null` = 读不出来（权限/异常），此时不下结论、退回按服务判断。
+    /// </summary>
+    private static bool? DeviceNodeExists()
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"SYSTEM\CurrentControlSet\Enum\ROOT\PAWNIO");
+            return k is not null && k.SubKeyCount > 0;
+        }
+        catch { return null; }
     }
 
     private static string[] ProbeDirs()

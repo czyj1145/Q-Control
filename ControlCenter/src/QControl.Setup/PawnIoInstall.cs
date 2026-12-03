@@ -117,6 +117,15 @@ internal static class PawnIoInstall
     /// <summary>已安装的 `PawnIOLib.dll` 路径；没有返回 null。</summary>
     private static string? FindInstalledLib()
     {
+        // ⚠️ 先看设备节点：服务在、INF 在库、但 Root\PawnIO 被卸掉时，每次 open 都是
+        // 0x80070002，StartService 救不了（没有设备对象可起）。这种机器只有重装能修，
+        // 所以必须在 dll / 服务两个判据**之前**把它判成"没装好"。
+        if (DeviceNodeExists() == false)
+        {
+            Log.Info("PawnIO：没有 Root\\PawnIO 设备节点，按未装处理（本次会重建）");
+            return null;
+        }
+
         foreach (var dir in ProbeDirs)
         {
             var p = Path.Combine(dir, LibName);
@@ -134,6 +143,21 @@ internal static class PawnIoInstall
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// `Root\PawnIO` 这个 PnP 设备实例在不在（注册表 Enum 下有子键）。
+    /// `null` = 读不出来（权限/异常），此时不下结论、退回按服务判断。
+    /// </summary>
+    private static bool? DeviceNodeExists()
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"SYSTEM\CurrentControlSet\Enum\ROOT\PAWNIO");
+            return k is not null && k.SubKeyCount > 0;
+        }
+        catch { return null; }
     }
 
     private static void TryStartService()
