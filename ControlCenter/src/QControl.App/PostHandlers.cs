@@ -997,6 +997,25 @@ internal static class PostHandlers
             return BadRequest(e.Message);
         }
 
+        // 0x0205 的每个 UFA 槽是**百分比**（1~100），255 = 忽略该路。
+        // 越界值必须挡在调试口：2026-12-03 真机实测写 200/200 时，EC 把第二路
+        // 截断成 0，那一路风扇直接停转（另一路仍满转），而回包 DAT3 只是安静地
+        // 变成 0，看不出「这是被截断的」。业务口（SetFans）本来就有 100 钳制，
+        // 这条闸只补调试口。
+        // 另外强制三槽都写全：省略的槽等于 0，也就是停转，不该被当成「不动它」。
+        if (!isRead && sub == 0x0205)
+        {
+            foreach (var slot in st.Ec.Spec.FanSlots.Take(3))
+            {
+                var v = parsed.Get(slot);
+                if (v != 0xFF && (v == 0 || v > 100))
+                    return BadRequest(
+                        $"0x0205 的 {slot} 槽是百分比：只接受 1~100，或 255 = 忽略该路，收到 {v}。"
+                        + "越界值会被 EC 截断成 0（实测 200 会让那一路风扇停转），"
+                        + "省略的槽同样是 0；要改一路就把其余几路显式写 255。");
+            }
+        }
+
         var command = new EcCommand(
             (ushort)sub,
             isRead ? EcDirection.Read : EcDirection.Write,
