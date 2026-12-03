@@ -154,6 +154,9 @@
                  ⚠️ 别加过渡动画（10-28 定：界面一律瞬时反馈）。 -->
             <Grid>
               <Grid.ColumnDefinitions>
+                <!-- 第 0 列只放第二行的「平均」两个字：它必须占一列，否则图例与数值两行的
+                     起点会差这么多、逐列对齐就废了。 -->
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
@@ -166,13 +169,13 @@
                 <RowDefinition Height="Auto"/>
               </Grid.RowDefinitions>
 
-              <StackPanel x:Name="LegCpuT" Grid.Row="0" Grid.Column="0"
+              <StackPanel x:Name="LegCpuT" Grid.Row="0" Grid.Column="1"
                           Orientation="Horizontal" Background="Transparent" Cursor="Hand"
                           ToolTip="点一下隐藏这条曲线，再点回来">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource AccBrush}"/>
                 <TextBlock Text="CPU 温度" Style="{StaticResource LegendText}"/>
               </StackPanel>
-              <StackPanel x:Name="LegGpuT" Grid.Row="0" Grid.Column="1"
+              <StackPanel x:Name="LegGpuT" Grid.Row="0" Grid.Column="2"
                           Orientation="Horizontal" Background="Transparent" Cursor="Hand"
                           ToolTip="点一下隐藏这条曲线，再点回来">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource Acc2Brush}"/>
@@ -181,25 +184,25 @@
               <!-- 风扇两路：绿=CPU 风扇（实线）、青=GPU 风扇（虚线）。
                    两条曲线的转速常年只差几十 RPM，靠颜色+虚实才分得开 —— 只写「风扇转速」
                    会让人以为图上那一条就是全部（2026-10-23 用户问的就是这个）。 -->
-              <StackPanel x:Name="LegFan" Grid.Row="0" Grid.Column="2"
+              <StackPanel x:Name="LegFan" Grid.Row="0" Grid.Column="3"
                           Orientation="Horizontal" Background="Transparent" Cursor="Hand"
                           ToolTip="点一下隐藏这条曲线，再点回来">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource OkBrush}"/>
                 <TextBlock Text="CPU 风扇" Style="{StaticResource LegendText}"/>
               </StackPanel>
-              <StackPanel x:Name="LegFan2" Grid.Row="0" Grid.Column="3"
+              <StackPanel x:Name="LegFan2" Grid.Row="0" Grid.Column="4"
                           Orientation="Horizontal" Background="Transparent" Cursor="Hand"
                           ToolTip="点一下隐藏这条曲线，再点回来">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource Ok2Brush}"/>
                 <TextBlock Text="GPU 风扇" Style="{StaticResource LegendText}"/>
               </StackPanel>
-              <StackPanel x:Name="LegCpuP" Grid.Row="0" Grid.Column="4"
+              <StackPanel x:Name="LegCpuP" Grid.Row="0" Grid.Column="5"
                           Orientation="Horizontal" Background="Transparent" Cursor="Hand"
                           ToolTip="点一下隐藏这条曲线，再点回来">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource HotBrush}"/>
                 <TextBlock Text="CPU 功耗" Style="{StaticResource LegendText}"/>
               </StackPanel>
-              <StackPanel x:Name="LegGpuP" Grid.Row="0" Grid.Column="5"
+              <StackPanel x:Name="LegGpuP" Grid.Row="0" Grid.Column="6"
                           Orientation="Horizontal" Background="Transparent" Cursor="Hand"
                           ToolTip="点一下隐藏这条曲线，再点回来">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource WarnBrush}"/>
@@ -207,33 +210,39 @@
               </StackPanel>
 
               <!-- 第二行：窗口内平均。色条与上面那一列同源同色，逐列对齐；
-                   文字比图例小半档、颜色更暗（它是读数，不该和图例抢注意力）。 -->
-              <StackPanel x:Name="AvgCpuT" Grid.Row="1" Grid.Column="0"
+                   文字比图例小半档、颜色更暗（它是读数，不该和图例抢注意力）。
+                   行首那个「平均」是必需的标注 —— 只有六个数和上方图例同色，
+                   容易被读成"当前值"（悬停才有当前值，这行是整段时间的平均）。 -->
+              <TextBlock Grid.Row="1" Grid.Column="0" Text="平均"
+                         FontSize="11" FontWeight="Medium" Margin="0,4,10,0"
+                         HorizontalAlignment="Right" VerticalAlignment="Center"
+                         Foreground="{DynamicResource DimBrush}"/>
+              <StackPanel x:Name="AvgCpuT" Grid.Row="1" Grid.Column="1"
                           Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource AccBrush}"/>
                 <TextBlock x:Name="AvgCpuTv" Style="{StaticResource LegendText}"/>
               </StackPanel>
-              <StackPanel x:Name="AvgGpuT" Grid.Row="1" Grid.Column="1"
+              <StackPanel x:Name="AvgGpuT" Grid.Row="1" Grid.Column="2"
                           Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource Acc2Brush}"/>
                 <TextBlock x:Name="AvgGpuTv" Style="{StaticResource LegendText}"/>
               </StackPanel>
-              <StackPanel x:Name="AvgFan" Grid.Row="1" Grid.Column="2"
+              <StackPanel x:Name="AvgFan" Grid.Row="1" Grid.Column="3"
                           Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource OkBrush}"/>
                 <TextBlock x:Name="AvgFanv" Style="{StaticResource LegendText}"/>
               </StackPanel>
-              <StackPanel x:Name="AvgFan2" Grid.Row="1" Grid.Column="3"
+              <StackPanel x:Name="AvgFan2" Grid.Row="1" Grid.Column="4"
                           Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource Ok2Brush}"/>
                 <TextBlock x:Name="AvgFan2v" Style="{StaticResource LegendText}"/>
               </StackPanel>
-              <StackPanel x:Name="AvgCpuP" Grid.Row="1" Grid.Column="4"
+              <StackPanel x:Name="AvgCpuP" Grid.Row="1" Grid.Column="5"
                           Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource HotBrush}"/>
                 <TextBlock x:Name="AvgCpuPv" Style="{StaticResource LegendText}"/>
               </StackPanel>
-              <StackPanel x:Name="AvgGpuP" Grid.Row="1" Grid.Column="5"
+              <StackPanel x:Name="AvgGpuP" Grid.Row="1" Grid.Column="6"
                           Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource WarnBrush}"/>
                 <TextBlock x:Name="AvgGpuPv" Style="{StaticResource LegendText}"/>
