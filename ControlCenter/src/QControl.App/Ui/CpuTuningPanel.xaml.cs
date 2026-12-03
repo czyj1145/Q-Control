@@ -462,8 +462,8 @@ internal partial class CpuTuningPanel : UserControl
         else if (!hasWallBase)
             StateLine.Text = $"当前在用「{name2}」。这套还没有功耗墙记录，也读不到 CPU 当前墙；这里只能调欠压。";
         else if (!wallSaved)
-            StateLine.Text = $"当前在用「{name2}」。这套还没存过功耗墙，滑块上是 CPU 当前值 "
-                             + $"{_basePl1} / {_basePl2} W；拖动后点「应用」才会写进这套。";
+            StateLine.Text = $"当前在用「{name2}」。这套的功耗墙还没存完整，滑块上是 CPU 当前值 "
+                             + $"{_basePl1} / {_basePl2} W；成对调好再点「应用」才会写进这套。";
         else
             StateLine.Text = p.DptfPl1 is { } cap
                 ? $"当前在用「{name2}」。固件按系统模式给出的上限是 {cap} W —— "

@@ -305,7 +305,13 @@ public sealed partial class AppState
                 return;
             }
 
-            var r = PowerPlans.SetCpuLimit(p.Pl1W, p.Pl2W,
+            // 墙必须**成对**写：只存了一头时，另一头会被写入通道拿当前 MSR 值补齐，
+            // 补出来的那对可能不合法（这套存 110 W、当前 PL2 只有 80 W）⇒ 整对都被拒，
+            // 连这套的欠压也白写。缺一头就只写电压，功耗墙保持当前值（没存过就不猜）。
+            var wallsComplete = p.Pl1W is not null && p.Pl2W is not null;
+            var r = PowerPlans.SetCpuLimit(
+                wallsComplete ? p.Pl1W : null,
+                wallsComplete ? p.Pl2W : null,
                 p.CoreMv, p.CacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv, p.ECacheMv);
 
             var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
@@ -313,7 +319,9 @@ public sealed partial class AppState
             {
                 _cpuApplied = key;
                 _cpuLastError = null;
-                Console.WriteLine($"[cpu] 已套用「{CpuConfigLabel(key)}」：{p.Summary()}");
+                Console.WriteLine(wallsComplete
+                    ? $"[cpu] 已套用「{CpuConfigLabel(key)}」：{p.Summary()}"
+                    : $"[cpu] 已套用「{CpuConfigLabel(key)}」的欠压：这套的功耗墙只存了一头，墙保持当前值（{p.Summary()}）");
                 return;
             }
 
