@@ -74,6 +74,7 @@
   },
   "fan_hw_max": null,
   "fan_oem_max": false,
+  "fan_rpm_scale": 5000,
   "gfx_mode": 2,
   "display": {
     "ok": true,

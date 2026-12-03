@@ -113,6 +113,11 @@ public sealed class StatusDto
     [JsonPropertyName("fan_hw_max")] public JsonElement? FanHwMax { get; init; }
     /// <summary>未开自定义风扇时点了「最大转速」的临时满转态（界面据此把按钮切成「恢复自动」）。</summary>
     [JsonPropertyName("fan_oem_max")] public bool? FanOemMax { get; init; }
+    /// <summary>
+    /// 转速环满量程。EC 没有"最大转速"字段，这个数是**观察出来的**：
+    /// 日常采样里见过的最高转速，一次没超过 5000 就是 5000（改装过更大风扇的机器会自动涨上去）。
+    /// </summary>
+    [JsonPropertyName("fan_rpm_scale")] public int? FanRpmScale { get; init; }
     [JsonPropertyName("gfx_mode")] public long? GfxMode { get; init; }
     [JsonPropertyName("gpu")] public StatusGpuDto? Gpu { get; init; }
     [JsonPropertyName("hwmon")] public StatusHwmonDto? Hwmon { get; init; }

@@ -61,6 +61,15 @@ public sealed partial class AppState : IDisposable
     private readonly string? _fanMemoKey;
 
     /// <summary>
+    /// 「这台机器风扇满转能到多少转」的跨重启备忘（`&lt;配置目录&gt;\state\fan-rpm-peak.json`）。
+    /// 转速环的满量程用它 —— EC 没有"最大转速"这个字段，只能记日常采样里见过的峰值。
+    /// </summary>
+    private readonly FanRpmScaleMemo? _rpmScale;
+
+    /// <summary>转速环当前该用的满量程（≥ 5000；观察到过更高就用更高）。</summary>
+    public int FanRpmScale => _rpmScale?.ScaleFor(_fanMemoKey) ?? FanRpmScaleMemo.DefaultScale;
+
+    /// <summary>
     /// 「这台机器哪些显卡模式被固件接受过」的跨重启备忘（`&lt;配置目录&gt;\state\gfx-modes.json`）。
     /// 未适配机型放开三档之后，勾选门按机器只问一次（Acknowledge）；accepted/rejected
     /// 是兼容既有备忘的字段，没有运行时写入方（0x0203 回读是上次开机的 SAPD，不能当证据）。
@@ -276,6 +285,11 @@ public sealed partial class AppState : IDisposable
             Str(ident["system_vendor"]),
             Str(ident["system_product"]),
             Str(ident["board_product"]));
+        // 转速环满量程的备忘：EC 没有"最大转速"字段，只能记日常采样里见过的峰值
+        // （一次没超过 5000 就按 5000 画；改装过更大风扇的机器会自动跟上去）。
+        _rpmScale = cfgDir is { Length: > 0 }
+            ? new FanRpmScaleMemo(Path.Combine(cfgDir, "state", "fan-rpm-peak.json"))
+            : null;
         // 显卡模式的"固件接受过哪几档"：与风扇那份同一个键、同一个目录，重启不丢
         _gfxMemo = cfgDir is { Length: > 0 }
             ? new GfxModeMemo(Path.Combine(cfgDir, "state", "gfx-modes.json"))

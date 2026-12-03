@@ -497,6 +497,13 @@ public sealed partial class AppState
         if (snap["ec"] is JsonObject ecNode) AttachEcLink(ecNode);
         snap["ec_available"] = _ecAvailable ?? false;
 
+        // 转速环满量程：EC 没有"最大转速"这个字段（tach 只报当前转速，固件表运行时读不到），
+        // 所以刻度只能来自观察 —— 把这一拍两路转速喂给备忘，峰值刷新时才落盘。
+        // 一次都没超过 5000 就按 5000 画；改装了更大风扇的机器会自动跟上（不主动拉满标定）。
+        if (snap["ec"] is JsonObject ecRpm)
+            _rpmScale?.Observe(_fanMemoKey, I0(ecRpm["fan1_rpm"]), I0(ecRpm["fan2_rpm"]));
+        snap["fan_rpm_scale"] = FanRpmScale;
+
         // ---- EC 读不到的温度：原生通道兜底（2026-11-02 起，2026-11-28 去掉 HWiNFO）----
         // 未标定 layout 的机型（其他广达模具）EC 只回原始字节 ⇒ 这里把 CPU 温度（DTS）
         // 与显卡温度（NVML）补上，界面与历史曲线才有东西画。

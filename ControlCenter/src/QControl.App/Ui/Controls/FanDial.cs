@@ -12,15 +12,16 @@ namespace QControl.App.Ui.Controls;
 /// 结构：竖 StackPanel = [ 圆盘 Grid + 名字 ]。
 /// 圆盘 Grid 从下往上：<see cref="RingGauge"/>（轨道 + 内盘 + 进度弧）→ 叶轮 → 读数。
 ///
-/// ⚠️ 满量程 <see cref="RpmMax"/> = 4845 是**实测刻度**，不是估算：本机 100% 占空比两路峰值
-///    5026 / 4845，取较低那一路 ⇒ 满转时两个环都画满。换机型要跟着实测改。
+/// ⚠️ 满量程**不再写死**（2026-12-03）：EC 没有"最大转速"字段，刻度只能靠观察 ——
+///    由 <see cref="SetScale"/> 传入（App 层记日常采样里见过的峰值，没超过 5000 就是 5000）。
+///    以前写死 4845（本机 100% 占空比两路峰值 5026/4845 取较低那路），改装更大风扇时会顶格。
 /// ⚠️ 转速为 0 / 读不到时**停转**并把弧归零 —— 让它空转就是"显示错的"。
 /// ⚠️ 叶轮要挖空中间（CSS 用 radial-gradient 做 mask），否则叶片线条压在数字上互相干扰。
 /// </summary>
 internal sealed class FanDial : StackPanel
 {
-    /// <summary>满量程刻度（见类注释里的实测依据）。</summary>
-    private const double RpmMax = 4845;
+    /// <summary>满量程刻度（见类注释；由 <see cref="SetScale"/> 更新，默认 5000）。</summary>
+    private double _rpmMax = 5000;
 
     private readonly RingGauge _ring;
     private readonly ShapePath _blades;
@@ -157,8 +158,23 @@ internal sealed class FanDial : StackPanel
     {
         var ok = rpm is { } v && v > 0;
         _value.Text = rpm?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "--";
-        _ring.Value = ok ? Math.Min(100, rpm!.Value / RpmMax * 100) : 0;
+        _ring.Value = ok ? Math.Min(100, rpm!.Value / _rpmMax * 100) : 0;
         _rpm = ok ? rpm!.Value : 0;
+        Spin(_rpm);
+    }
+
+    /// <summary>
+    /// 更新满量程刻度。App 层每秒随状态送来（观察到的峰值，默认 5000），
+    /// 变了就按当前转速立刻重画，不必等下一拍。
+    /// </summary>
+    public void SetScale(double scale)
+    {
+        // 下限 3000 防"读到的峰值恰好很低"把环放得过满；上限 9000 与
+        // FanRpmScaleMemo.MaxPeak 对齐（再高的值当脏数据，刻度也别跟着跑）。
+        var v = Math.Clamp(scale, 3000, 9000);
+        if (Math.Abs(v - _rpmMax) < 1) return;
+        _rpmMax = v;
+        _ring.Value = _rpm > 0 ? Math.Min(100, _rpm / _rpmMax * 100) : 0;
         Spin(_rpm);
     }
 
@@ -188,7 +204,7 @@ internal sealed class FanDial : StackPanel
         }
 
         // 满转 0.9s/圈（400°/s），慢转 2.6s/圈
-        var rate = rpm > 0 ? 1.0 / Math.Max(0.9, 2.6 - rpm / RpmMax * 1.7) : 0;
+        var rate = rpm > 0 ? 1.0 / Math.Max(0.9, 2.6 - rpm / _rpmMax * 1.7) : 0;
 
         if (_clock is null)
         {

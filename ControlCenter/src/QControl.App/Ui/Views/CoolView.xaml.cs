@@ -364,6 +364,12 @@ public partial class CoolView : UserControl
     private void RenderFans(StatusDto? status)
     {
         var ec = status?.Ec;
+        // 满量程刻度：观察到的峰值（默认 5000），三个环共用一套，左右才对称。
+        // 先设刻度再写转速，免得这一拍先按旧刻度画一次。
+        var scale = status?.FanRpmScale ?? 5000;
+        _fan1.SetScale(scale);
+        _fan2.SetScale(scale);
+        _fan3.SetScale(scale);
         _fan1.SetRpm(ec?.Fan1Rpm);
         _fan2.SetRpm(ec?.Fan2Rpm);
         _fan3.SetRpm(LongOf(ec?.Fan3Rpm));
