@@ -123,7 +123,6 @@ public sealed partial class AppState
             DeniedWritesTotal: (int)Math.Min(int.MaxValue, _ec.WriteLog.Denied),
             StormTripped: _ec.Storm.Tripped(clockNow),
             StormBlocks: _ec.Storm.Blocks,
-            FirmwareDrift: _firmwareDriftReason,
             EcDrift: _ecDriftReason);
 
         var res = _guardWatch.Update(NowSec, sample);
@@ -303,12 +302,6 @@ public sealed partial class AppState
                         ["at"] = l.At,
                     } : null,
                 },
-                // BIOS 指纹：变了就把写入口关掉，重新采集后自动恢复
-                ["firmware"] = new JsonObject
-                {
-                    ["bios"] = _biosVersion,
-                    ["drift"] = _firmwareDriftReason,
-                },
             },
             // 采样心跳：快照里的 ts 是 UTC 秒（与 /api/status 同源），这里换算成"多少秒前"
             ["watchdog"] = new JsonObject
@@ -408,20 +401,6 @@ public sealed partial class AppState
             ["unacked"] = _guardLog.Unacked,
             ["code"] = string.IsNullOrWhiteSpace(code) ? null : code,
         };
-    }
-
-    /// <summary>
-    /// 重新采集并写成本机档案后调用：把当前 BIOS 记成新基线，解除"固件漂移只读"。
-    /// **只动备忘，不改 Device** —— 写入口要到下次启动才真正放开，那时档案也确实换过了。
-    /// </summary>
-    public void RememberFirmwareBaseline()
-    {
-        if (_fwMemo is null) return;
-        if (!_fwMemo.Remember(_fanMemoKey, _biosVersion)) return;
-
-        Console.WriteLine($"[device] 本机档案已按当前固件重新标定（BIOS {_biosVersion}）："
-                          + "下一次启动起恢复正常写入");
-        _firmwareDriftReason = null;
     }
 
     private static JsonObject Capability(bool available, string detail) => new()

@@ -33,9 +33,6 @@ public static class GuardCodes
     /// <summary>上次运行期间显卡驱动反复重置（≥2 次 TDR）：已关掉超频自动应用。</summary>
     public const string TdrRepeat = "tdr_repeat";
 
-    /// <summary>BIOS / EC 固件换代后，机型档案的偏移不再是"已验证"状态（写入已自动关闭）。</summary>
-    public const string FirmwareDrift = "firmware_drift";
-
     /// <summary>我们写进 EC 的值被别的程序改掉了（原厂服务在抢 EC）。</summary>
     public const string EcDrift = "ec_drift";
 
@@ -54,7 +51,6 @@ public static class GuardCodes
         BugcheckRollback => "蓝屏后已降级",
         TdrOnce => "显卡驱动重置过一次",
         TdrRepeat => "显卡驱动反复重置",
-        FirmwareDrift => "固件已更新",
         EcDrift => "EC 设定被改写",
         GfxSwitchFailed => "显卡模式没切成功",
         _ => code,
@@ -125,7 +121,6 @@ public readonly record struct GuardSample(
     int DeniedWritesTotal,
     bool StormTripped,
     int StormBlocks,
-    string? FirmwareDrift = null,
     string? EcDrift = null);
 
 /// <summary>

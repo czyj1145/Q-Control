@@ -1242,15 +1242,7 @@ internal static class PostHandlers
             return Conflict("已经在采集了：等这一轮跑完（约 40 秒；带引导时更久）再来");
         try
         {
-            return Report(() =>
-            {
-                var r = st.ExportMachineProfile(seconds, probe, observe);
-                // 写成本机档案 = 档案已按当前固件重新标定 ⇒ 固件基线跟着走，固件漂移的只读自动解除。
-                // 没写档案（只读采集 / 源码树拒写）就不动基线：那时档案还是旧的，解除只读没有依据。
-                if (r["profile_written"] is JsonValue pv && pv.TryGetValue<bool>(out var wrote) && wrote)
-                    st.RememberFirmwareBaseline();
-                return r;
-            }, save);
+            return Report(() => st.ExportMachineProfile(seconds, probe, observe), save);
         }
         finally
         {
