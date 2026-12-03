@@ -426,6 +426,27 @@ public static partial class PowerPlans
             };
             if (!wroteAnyVolt) result["error"] = "读不到 MSR 0x610";
         }
+        else if (pl1Watts is null && pl2Watts is null)
+        {
+            // 只改电压：功耗墙一个字节都不动。
+            // ⚠️ 不能走下面"用当前值补齐"的分支 —— 那会把寄存器里的现值（很可能是
+            //    ThrottleStop 或别的工具留下的）原样写回，还记成"Q-Control 设的墙"，
+            //    下次开机就按这份值重放（2026-12-03 把 TS 的 80 W 写进了 cpu-power.json）。
+            //    "没传墙"≠"把当前墙写一遍"，这两件事必须分开。
+            result = new JsonObject
+            {
+                ["ok"] = wroteAnyVolt,
+                ["pl_available"] = true,
+                ["pl1_w"] = now.Pl1Watts,
+                ["pl2_w"] = now.Pl2Watts,
+                ["pl1_enabled"] = now.Pl1Enabled,
+                ["pl2_enabled"] = now.Pl2Enabled,
+                ["locked"] = now.Locked,
+                ["source"] = "pawnio",
+                ["walls_untouched"] = true,
+            };
+            if (!wroteAnyVolt) result["error"] = "没有可写的项";
+        }
         else if (now.Locked)
         {
             result = new JsonObject
