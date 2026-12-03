@@ -47,6 +47,13 @@ public sealed partial class AppState
     /// <summary>上一次报给界面的"为什么不可用"（只在变化时写一行日志，避免每秒刷屏）。</summary>
     private string? _msrReasonLogged;
 
+    /// <summary>
+    /// MCHBAR 那份 PL2 的最近一次读数（W；0 = 还没读到）。
+    /// 给 <see cref="InitialCpuConfig"/> 兜底：档案没有 `power.firmware_pl` 的机型，
+    /// "恢复默认"也要能回到固件那份墙，而不是只归零欠压。由 <see cref="CpuLimitState"/> 每拍刷新。
+    /// </summary>
+    private int _mmioPl2;
+
     /// <summary>上一次失败的原因 —— 同一条原因只打一行日志。</summary>
     private string? _cpuLastError;
 
@@ -160,9 +167,13 @@ public sealed partial class AppState
         var mode = index switch { 0 => "beast", 1 => "game", 2 => "office", _ => null };
         var fw = FirmwarePl();
 
+        // PL2 兜底：档案/开机观测 → MCHBAR 那份（BIOS/DPTF 的固件副本，TS 不改它）。
+        // 两边都没有才是 null（这时"恢复默认"只归零欠压，不猜墙）。
+        var pl2 = fw?.Pl2 ?? (_mmioPl2 > 0 ? _mmioPl2 : null);
+
         if (mode is not null && Current.DptfPl1For(mode) is { } pl1)
-            return new CpuProfile(pl1, fw?.Pl2, 0, 0, 0, 0, 0, 0);
-        return fw is { } w ? new CpuProfile(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0) : null;
+            return new CpuProfile(pl1, pl2, 0, 0, 0, 0, 0, 0);
+        return fw is { } w ? new CpuProfile(w.Pl1, pl2, 0, 0, 0, 0, 0, 0) : null;
     }
 
     /// <summary>
@@ -460,6 +471,9 @@ public sealed partial class AppState
 
         var live = QControl.Hal.Msr.MchBarPowerLimit.Read();
         PkgPowerLimitState? liveOn = live is { Pl1Enabled: true } l ? l : null;
+
+        // 记住固件那份 PL2，给"配置没存墙"时的初始值兜底（见 InitialCpuConfig）。
+        if (live?.Pl2Watts is > 0 and var mmioP2) _mmioPl2 = mmioP2;
 
         o["dptf_pl1_w"] = liveOn?.Pl1Watts;
         o["dptf_source"] = liveOn is not null ? "mmio" : null;
