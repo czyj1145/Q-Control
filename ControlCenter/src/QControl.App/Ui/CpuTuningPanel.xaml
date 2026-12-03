@@ -102,6 +102,10 @@
         <DockPanel LastChildFill="True" Margin="0,10,0,0">
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
                       Margin="10,0,0,0">
+            <!-- 通道读不到时的手动恢复入口（驱动重装 / 唤醒后失效）：平时收起，不占位置 -->
+            <Button x:Name="RetryButton" Content="重读通道" Style="{StaticResource MiniButton}"
+                    Margin="0,0,8,0" Visibility="Collapsed" Click="Retry_Click"
+                    ToolTip="重新打开 MSR / MCHBAR 通道（驱动重装、睡眠唤醒后读不到时用）"/>
             <Button x:Name="ApplyButton" Content="应用" Style="{StaticResource MiniButton}"
                     Margin="0,0,8,0" Click="Apply_Click"
                     ToolTip="把滑块上的改动写进 CPU（MSR 0x610 / 0x150），并记进当前这套配置"/>

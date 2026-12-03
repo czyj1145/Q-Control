@@ -362,19 +362,20 @@ internal partial class CpuTuningPanel : UserControl
         _pl1 = Int(mine, "pl1_w");
         _pl2 = Int(mine, "pl2_w");
 
-        // 配置里存的墙优先；某头没存过时用**固件那份**补起点：
-        //   PL1 ← 本档 DPTF 上限（BIOS 按系统模式维护），PL2 ← MCHBAR 那份（本机 157 W）。
+        // 起点顺序：配置 → 固件副本（DPTF / MCHBAR）→ MSR 实读 → 档案给的默认值。
+        // 最后那层是给"通道暂时读不到"兜底的：只影响滑块起点，不点应用不写盘；
+        // 通道恢复（自动重试 / 唤醒 / 点「重读通道」）后照常按配置生效。
         // ⚠️ 不能拿 MSR 现值当默认：ThrottleStop 只改 MSR，它留下的 80 W 会被摆成
-        //    "这套的墙" —— 那正是要避免的。两份都读不到才退回 MSR。
-        var shownPl1 = _pl1 ?? p.DptfPl1 ?? p.Pl1;
-        var shownPl2 = _pl2 ?? p.MmioPl2 ?? p.Pl2;
+        //    "这套的墙" —— 那正是要避免的。
+        var shownPl1 = _pl1 ?? p.DptfPl1 ?? p.Pl1 ?? p.DefaultPl1;
+        var shownPl2 = _pl2 ?? p.MmioPl2 ?? p.Pl2 ?? p.DefaultPl2;
 
-        // 拼出来不合法（PL2 < PL1）⇒ 两头都退回 MSR 实读值，免得配对校验把「应用」锁死。
+        // 仍没有 PL2 ⇒ 用 PL1 保底，保证是一对合法值（别把「应用」锁死）。
+        if (shownPl2 is null && shownPl1 is { } onlyPl1) shownPl2 = onlyPl1;
+
+        // 拼出来不合法（PL2 < PL1）⇒ 先退回 MSR；MSR 也不行就抬到 PL1。
         if (shownPl1 is { } w1 && shownPl2 is { } w2 && w2 < w1)
-        {
-            shownPl1 = p.Pl1 ?? shownPl1;
-            shownPl2 = p.Pl2 ?? shownPl2;
-        }
+            shownPl2 = p.Pl2 is { } m2 && m2 >= w1 ? m2 : w1;
 
         // 上限跟着起点放大：别的机型原厂墙可能高于本机默认量程（如 PL2 200 W）。
         Pl1Slider.Maximum = Math.Max(CpuPowerLimit.Pl1Max, shownPl1 ?? 0);
@@ -451,22 +452,31 @@ internal partial class CpuTuningPanel : UserControl
         Pl1Slider.IsEnabled = _canEdit && hasWallBase;
         Pl2Slider.IsEnabled = _canEdit && hasWallBase;
 
-        var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
-        // ⚠️ TS 在跑 ⇒ 整块灰掉（2026-11-29 用户要求「TS 接管时变灰」）：
-        //    它的 profile 守着同一批 MSR，这里改什么都会被改回。颜色比解释更直接；
-        //    状态行仍把原因写清楚，免得"灰了不知道为什么"。
-        _canEdit = p.CpuEnabled && !tsOn && (hasPl || p.VoltAvailable);
+        // 通道暂时读不到也**不锁死编辑区**：配置可以先改，通道恢复后再写入
+        // （2026-12-03 用户：「不要让用户调不了 PL1/PL2，又没办法手动恢复」）。
+        // 只有 TS 接管 / 总开关关着才禁用 —— 那两种是明确的"现在别动"。
+        _canEdit = p.CpuEnabled && !tsOn;
         EditBlock.IsEnabled = _canEdit;
         ResetButton.IsEnabled = _canEdit && !_busy;
 
+        // 通道完全可读（MSR 有值 + MCHBAR 的 PL2 也读到）时不显示重试；否则给一个手动入口。
+        var msrOk = p.PlAvailable || p.VoltAvailable;
+        var channelReadable = msrOk && p.MmioPl2 is not null;
+        RetryButton.Visibility = channelReadable ? Visibility.Collapsed : Visibility.Visible;
+        RetryButton.IsEnabled = !_busy;
+
         // 常态不占地方；只有"这条通道现在不按你的安排走"时才占一行说明
-        StateLine.Visibility = p.TsRunning || !p.CpuEnabled || !hasWallBase || !wallSaved
+        StateLine.Visibility = p.TsRunning || !p.CpuEnabled || !hasWallBase || !wallSaved || !msrOk
             ? Visibility.Visible : Visibility.Collapsed;
         if (p.TsRunning)
             StateLine.Text = "ThrottleStop 正在运行：功耗墙与欠压由它接管 —— 下面显示的是你这一套配置自己存的值，"
                              + "不是它此刻的设定。想在这里调，先退出它。";
         else if (!p.CpuEnabled)
             StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
+        else if (!msrOk)
+            StateLine.Text = $"当前在用「{name2}」。MSR 通道现在不可用"
+                             + (p.TuneReason is { Length: > 0 } why ? $"（{why}）" : "")
+                             + "；下面可以先改配置，点「重读通道」或等它自动恢复后再应用。";
         else if (!hasWallBase)
             StateLine.Text = $"当前在用「{name2}」。这套还没有功耗墙记录，也读不到 CPU 当前墙；这里只能调欠压。";
         else if (!wallSaved)
@@ -583,6 +593,30 @@ internal partial class CpuTuningPanel : UserControl
         label.Text = name;
         ConfigRenamed?.Invoke(key, name);
         Notice?.Invoke($"已改名为「{name}」", true);
+    }
+
+    /// <summary>
+    /// 「重读通道」：丢掉 MSR / MCHBAR 的模块缓存，重新打开并读一次。
+    /// 用于驱动重装、睡眠唤醒后句柄失效、或 60 秒自动退避还没到点时的强制恢复。
+    /// </summary>
+    private void Retry_Click(object sender, RoutedEventArgs e)
+    {
+        if (_api is null || _busy) return;
+        _busy = true;
+        RetryButton.IsEnabled = false;
+        try
+        {
+            var p = _api.RecoverCpuChannel();
+            var ok = p.PlAvailable || p.VoltAvailable || p.MmioPl2 is not null;
+            Notice?.Invoke(ok
+                ? "通道已重新打开。"
+                : "通道仍不可用：" + (p.TuneReason ?? "原因未知") + "（驱动没装或不是管理员时只能重装 PawnIO）。", ok);
+        }
+        finally
+        {
+            _busy = false;
+            Reload();
+        }
     }
 
     /// <summary>点行 = 切到那一套（立即写 MSR）。</summary>

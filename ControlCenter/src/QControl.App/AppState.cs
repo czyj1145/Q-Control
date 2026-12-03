@@ -857,6 +857,11 @@ public sealed partial class AppState : IDisposable
         {
             try
             {
+                // 睡眠 / 休眠回来，设备句柄与 MCHBAR 映射都可能失效：先丢掉缓存的模块再重读，
+                // 否则唤醒后会一直读不到 PL / 欠压，只能重启程序（2026-12-03）。
+                QControl.Hal.Msr.MsrAccess.Reset();
+                QControl.Hal.Msr.MchBarPowerLimit.Reset();
+
                 var (driver, applied) = QControl.Hal.Msr.CpuPowerBoot.ApplySaved();
                 Console.WriteLine(driver
                     ? applied

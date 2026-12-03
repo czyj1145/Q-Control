@@ -96,6 +96,10 @@ public static class MchBarPowerLimit
             if (!_mod.TryExecute("ioctl_read_qword", [Offset], 1, out var o, out _))
             {
                 _detail = "读 MCHBAR 0x59A0 被拒（模块不放行这个偏移）";
+                // 驱动重装 / 睡眠唤醒后句柄与 MCHBAR 映射都可能失效：丢掉缓存的模块，
+                // 60 秒后重新加载。以前这里只记一句原因、把模块钉死到进程退出 ——
+                // 那种情况下界面会一直读不到 PL2，只能重启程序（2026-12-03）。
+                DropLocked();
                 return null;
             }
 
@@ -116,5 +120,30 @@ public static class MchBarPowerLimit
                            && st.Pl2Watts >= st.Pl1Watts;
             return okPl1 && okPl2 ? st : null;
         }
+    }
+
+    /// <summary>
+    /// 丢掉缓存的模块并立即允许重试（唤醒 / 驱动重装 / 用户点「重读通道」时用）。
+    /// 正常情况下 Read 失败已经会自动丢弃 + 60 秒退避，这里只是把退避清零。
+    /// </summary>
+    public static void Reset()
+    {
+        lock (Gate)
+        {
+            try { _mod?.Dispose(); } catch { /* 设备已经没了，关不掉也无所谓 */ }
+            _mod = null;
+            _tried = false;
+            _retryAt = 0;
+            _detail = null;
+        }
+    }
+
+    /// <summary>丢弃失效的模块，60 秒后重新加载（调用方已持锁）。</summary>
+    private static void DropLocked()
+    {
+        try { _mod?.Dispose(); } catch { }
+        _mod = null;
+        _tried = true;
+        _retryAt = Environment.TickCount64 + 60_000;
     }
 }

@@ -305,6 +305,17 @@ internal sealed class LocalApi
         }
     }
 
+    /// <summary>
+    /// 丢掉 MSR / MCHBAR 的模块缓存再重读（界面「重读通道」用）。
+    /// 驱动重装 / 睡眠唤醒后句柄失效时，不重启程序也能恢复。
+    /// </summary>
+    public CpuPowerInfo RecoverCpuChannel()
+    {
+        QControl.Hal.Msr.MsrAccess.Reset();
+        QControl.Hal.Msr.MchBarPowerLimit.Reset();
+        return CpuPower();
+    }
+
     /// <summary>`GET /api/gpu/oc`：超频能力（当前偏移 + 驱动允许范围）+ 实时状态 + 边界表。</summary>
     public GpuOcStateDto? GpuOc() => Read<GpuOcStateDto>(() => _state!.GpuOcState());
 

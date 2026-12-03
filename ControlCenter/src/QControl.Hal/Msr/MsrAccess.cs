@@ -113,7 +113,12 @@ public static class MsrAccess
         lock (Gate)
         {
             if (_mod is null && !TryLoadLocked()) return null;
-            return _mod!.TryReadMsr(msr, out var v) ? v : null;
+            if (_mod!.TryReadMsr(msr, out var v)) return v;
+
+            // 句柄失效（驱动重装 / 休眠唤醒 / 设备被拆过）：丢掉缓存，60 秒后重新加载。
+            // 以前失败只返回 null、模块一直挂着 —— 那种情况只能重启程序才恢复（2026-12-03）。
+            DropLocked();
+            return null;
         }
     }
 
@@ -123,8 +128,37 @@ public static class MsrAccess
         lock (Gate)
         {
             if (_mod is null && !TryLoadLocked()) return false;
-            return _mod!.TryWriteMsr(msr, value);
+            if (_mod!.TryWriteMsr(msr, value)) return true;
+
+            DropLocked();
+            return false;
         }
+    }
+
+    /// <summary>
+    /// 丢掉缓存的模块并立即允许重试（唤醒 / 驱动重装 / 用户点「重读通道」时用）。
+    /// 正常情况下读写失败已经会自动丢弃 + 60 秒退避，这里只是把退避清零。
+    /// </summary>
+    public static void Reset()
+    {
+        lock (Gate)
+        {
+            try { _mod?.Dispose(); } catch { /* 设备已经没了，关不掉也无所谓 */ }
+            _mod = null;
+            _tried = false;
+            _retryAt = 0;
+            _detail = null;
+        }
+    }
+
+    /// <summary>丢弃失效的模块，60 秒后重新加载（调用方已持锁）。</summary>
+    private static void DropLocked()
+    {
+        try { _mod?.Dispose(); } catch { }
+        _mod = null;
+        _tried = true;
+        _retryAt = Environment.TickCount64 + 60_000;
+        _detail = "MSR 句柄失效，已丢弃缓存（60 秒后自动重载）";
     }
 
     // ---- SCM：只"启动"已存在的服务，不创建、不改配置 ----
