@@ -406,6 +406,7 @@ internal partial class CpuTuningPanel : UserControl
         _syncing = true;
         if (shownPl1 is { } raw1) Pl1Slider.Value = raw1;
         if (shownPl2 is { } raw2) Pl2Slider.Value = raw2;
+        // 数值就显示数值，不加「固件」之类的后缀（PL2 上那句尤其多余）。
         Pl1Value.Text = shownPl1 is { } s1 ? CpuPowerLimit.Label(s1) : "—";
         Pl2Value.Text = shownPl2 is { } s2 ? CpuPowerLimit.Label(s2) : "—";
 
@@ -448,7 +449,7 @@ internal partial class CpuTuningPanel : UserControl
                     ?? AppState.CpuConfigLabel(key2);
         // 起点来自基线（这套存的墙，没存过就是这一拍 MSR 的真值）。两条都拿不到才真的没法调。
         var hasWallBase = _basePl1 is not null && _basePl2 is not null;
-        var wallSaved = _pl1 is not null && _pl2 is not null;
+        var wallSaved = _pl1 is not null && _pl2 is not null;   // 只影响下面那句文案
         Pl1Slider.IsEnabled = _canEdit && hasWallBase;
         Pl2Slider.IsEnabled = _canEdit && hasWallBase;
 
@@ -466,7 +467,9 @@ internal partial class CpuTuningPanel : UserControl
         RetryButton.IsEnabled = !_busy;
 
         // 常态不占地方；只有"这条通道现在不按你的安排走"时才占一行说明
-        StateLine.Visibility = p.TsRunning || !p.CpuEnabled || !hasWallBase || !wallSaved || !msrOk
+        // 配置没存过墙不再占这一行：数值旁已经标了「固件」，那是一句信息、不是故障。
+        // 只有"现在这条通道不按你的安排走"（TS 接管 / 总开关关 / 读不到）才露脸。
+        StateLine.Visibility = p.TsRunning || !p.CpuEnabled || !hasWallBase || !msrOk
             ? Visibility.Visible : Visibility.Collapsed;
         if (p.TsRunning)
             StateLine.Text = "ThrottleStop 正在运行：功耗墙与欠压由它接管 —— 下面显示的是你这一套配置自己存的值，"
@@ -480,10 +483,15 @@ internal partial class CpuTuningPanel : UserControl
         else if (!hasWallBase)
             StateLine.Text = $"当前在用「{name2}」。这套还没有功耗墙记录，也读不到 CPU 当前墙；这里只能调欠压。";
         else if (!wallSaved)
-            StateLine.Text = $"当前在用「{name2}」。这套的功耗墙还没存完整"
-                             + (_pl1 is { } only ? $"（存了 PL1 {only} W）" : "")
-                             + $"，滑块上是固件那份的起点 {_basePl1} / {_basePl2} W；"
-                             + "调好后点「应用」会成对写进这套。";
+        {
+            // 这不是"读取出错"，是这套配置还没存过完整的墙：滑块上摆的是固件那份
+            // （DPTF / MCHBAR），点「应用」之前 CPU 实际还是原来的墙 —— 必须说清，
+            // 否则界面写 110 / 157、CPU 跑 80 / 80，就成了骗人。
+            var what = _pl1 is null && _pl2 is null ? "还没设过功耗墙" : "的 PL2 还没设";
+            StateLine.Text = $"当前在用「{name2}」。这套{what}，滑块上是固件默认 "
+                             + $"{_basePl1} / {_basePl2} W；点「应用」会成对写入并存进这套"
+                             + "（在那之前 CPU 仍按原来的墙跑）。";
+        }
         else
             StateLine.Text = p.DptfPl1 is { } cap
                 ? $"当前在用「{name2}」。固件按系统模式给出的上限是 {cap} W —— "
