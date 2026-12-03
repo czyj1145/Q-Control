@@ -362,12 +362,19 @@ internal partial class CpuTuningPanel : UserControl
         _pl1 = Int(mine, "pl1_w");
         _pl2 = Int(mine, "pl2_w");
 
-        // 这套的墙要么**成对**来自配置，要么**成对**用当前 MSR 真值 —— 不能一头配置、
-        // 一头硬件：那会拼出一对 PL2 < PL1 的假墙，配对校验直接把「应用」置灰。
-        // 用户拖动后成对提交，第一次应用就把这套补完整；不动就一个字节都不写。
-        var wallsComplete = _pl1 is not null && _pl2 is not null;
-        var shownPl1 = wallsComplete ? _pl1 : (p.Pl1 ?? _pl1);
-        var shownPl2 = wallsComplete ? _pl2 : (p.Pl2 ?? _pl2);
+        // 配置里存的墙优先；某头没存过时用**固件那份**补起点：
+        //   PL1 ← 本档 DPTF 上限（BIOS 按系统模式维护），PL2 ← MCHBAR 那份（本机 157 W）。
+        // ⚠️ 不能拿 MSR 现值当默认：ThrottleStop 只改 MSR，它留下的 80 W 会被摆成
+        //    "这套的墙" —— 那正是要避免的。两份都读不到才退回 MSR。
+        var shownPl1 = _pl1 ?? p.DptfPl1 ?? p.Pl1;
+        var shownPl2 = _pl2 ?? p.MmioPl2 ?? p.Pl2;
+
+        // 拼出来不合法（PL2 < PL1）⇒ 两头都退回 MSR 实读值，免得配对校验把「应用」锁死。
+        if (shownPl1 is { } w1 && shownPl2 is { } w2 && w2 < w1)
+        {
+            shownPl1 = p.Pl1 ?? shownPl1;
+            shownPl2 = p.Pl2 ?? shownPl2;
+        }
 
         // 上限跟着起点放大：别的机型原厂墙可能高于本机默认量程（如 PL2 200 W）。
         Pl1Slider.Maximum = Math.Max(CpuPowerLimit.Pl1Max, shownPl1 ?? 0);
@@ -465,7 +472,7 @@ internal partial class CpuTuningPanel : UserControl
         else if (!wallSaved)
             StateLine.Text = $"当前在用「{name2}」。这套的功耗墙还没存完整"
                              + (_pl1 is { } only ? $"（存了 PL1 {only} W）" : "")
-                             + $"，滑块上是 CPU 当前值 {_basePl1} / {_basePl2} W；"
+                             + $"，滑块上是固件那份的起点 {_basePl1} / {_basePl2} W；"
                              + "调好后点「应用」会成对写进这套。";
         else
             StateLine.Text = p.DptfPl1 is { } cap
@@ -614,8 +621,11 @@ internal partial class CpuTuningPanel : UserControl
         var (pl1, pl2) = ShownWalls();
 
         // 按钮灰着仍挡不住「回车 / 连点」这类路径，这里再拦一次。只提示、不替用户改数。
-        // 没存过墙时墙不参与这次提交，自然也不该拿滑块的假值拦住欠压。
-        var wallsChanged = CpuPowerLimit.WallsChanged(_basePl1, _basePl2, pl1, pl2);
+        // 这套配置还没存完整墙时，滑块上是固件那份的起点（110/157），点「应用」就把它
+        // 成对存进这套 —— 否则用户"什么都不改"就永远补不全，只能一直看着未存完整。
+        var wallsSaved = _pl1 is not null && _pl2 is not null;
+        var wallsChanged = CpuPowerLimit.WallsChanged(_basePl1, _basePl2, pl1, pl2)
+                           || (!wallsSaved && _basePl1 is not null && _basePl2 is not null);
         if (wallsChanged && CpuPowerLimit.PairError(pl1, pl2) is { } pairError)
         {
             Notice?.Invoke(pairError, false);

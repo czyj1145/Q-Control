@@ -252,7 +252,11 @@ internal sealed class LocalApi
         // 当前选中的那套 CPU 配置（c1/c2/c3）+ 三套一览（每套 pl1_w / pl2_w / saved / summary）。
         string? ActiveConfig = null, JsonObject? Configs = null,
         // CPU 配置总开关：**默认关**（2026-11-29 用户定），关着时界面置灰、后端也不写 MSR。
-        bool CpuEnabled = false);
+        bool CpuEnabled = false,
+        // MCHBAR（BIOS/DPTF 维护的那份 PL）的 PL2，W。null = 读不到。
+        // 与 Pl2（MSR 0x610 的现值）是两份：ThrottleStop 只改 MSR，不改这份 ⇒
+        // 配置里没存 PL2 时，界面用这一份当起点，不要拿 MSR 里别人留下的值冒充固件墙。
+        int? MmioPl2 = null);
 
     /// <summary>
     /// 这台机器的**固件功耗墙**（机器级一对）。null = 档案没记、也还没观测到。
@@ -291,7 +295,8 @@ internal sealed class LocalApi
                 Int("dptf_pl1_w"), Int("default_pl1_w"), Int("default_pl2_w"),
                 n["active"] is JsonValue av2 && av2.TryGetValue<string>(out var ac2) ? ac2 : null,
                 n["configs"] as JsonObject,
-                Bool("cpu_enabled") ?? false);
+                Bool("cpu_enabled") ?? false,
+                Int("mmio_pl2_w"));
         }
         catch
         {
