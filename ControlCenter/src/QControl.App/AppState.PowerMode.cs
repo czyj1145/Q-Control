@@ -227,7 +227,12 @@ public sealed partial class AppState
         // 门挡着就**说清是哪一道**（只在真的发生插拔时打一行，不是每秒刷）：
         // 否则用户打开开关拔了电，什么都看不到，只能猜"是不是没生效"。
         // 唯一的例外是防抖：那是"等一拍还会再来"的瞬时原因，日志只打头一次。
-        if (Environment.TickCount64 - _lastAutoSwitchAt < AutoSwitchMinGapMs)
+        //
+        // ⚠️ 这道防抖**只挡拔电方向**（2026-12-04）：插电恢复是在撤销我们自己刚才那次
+        //    自动切档，排进 5 秒队里毫无道理 —— 表现就是"插上电了还挂着办公档，
+        //    过几秒才跳回狂暴"，用户看到的是插电后又切了一次档。
+        //    真正抖动（插头反复通断）由上游 2.5 秒确认门挡。
+        if (toBattery && Environment.TickCount64 - _lastAutoSwitchAt < AutoSwitchMinGapMs)
         {
             if (!_gapLogged)
             {
