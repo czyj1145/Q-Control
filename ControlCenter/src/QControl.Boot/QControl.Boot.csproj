@@ -54,6 +54,11 @@
       下绿色版下不了，这种不一致最难查。
     -->
     <Compile Include="..\Shared\RuntimeDownload.cs" Link="Shared\RuntimeDownload.cs" />
+    <!--
+      PawnIO 驱动的注册/校验：与安装器、主程序自愈共用同一份
+      （见 src\Shared\PawnIoDriver.cs）。以前三处各写一份，修了一处漏两处。
+    -->
+    <Compile Include="..\Shared\PawnIoDriver.cs" Link="Shared\PawnIoDriver.cs" />
   </ItemGroup>
 
   <ItemGroup>

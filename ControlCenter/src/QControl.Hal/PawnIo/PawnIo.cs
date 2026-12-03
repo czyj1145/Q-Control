@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using QControl.Shared;
 
 namespace QControl.Hal.PawnIo;
 
@@ -17,9 +18,11 @@ namespace QControl.Hal.PawnIo;
 /// 本项目**不自己写模块**，只用官方 <c>IntelMSR</c> / <c>IntelPCHThermal</c>
 /// （LGPL-2.1-or-later，见 <c>third_party/pawnio/COPYING</c>）。
 ///
-/// **它必须已经装好**：本类只负责"打开设备"，不负责安装（安装由安装器的
-/// <c>PawnIoInstall</c> 负责：随包分发官方 inf/sys/cat，装的时候注册）。
-/// 设备打不开时所有读取一律返回 null，上层据此退回 EC / 原生读数 —— 绝不假装有数。
+/// **它必须已经装好**：正常由安装器 / 绿色版引导器注册（`src\Shared\PawnIoDriver.cs`，
+/// 三处共用同一份）。运行期如果发现设备对象不见了（`ERROR_FILE_NOT_FOUND`），
+/// 本类会用安装目录里的官方 INF 自愈一次 —— 但把驱动装到一台机器上终究是管理员的活，
+/// 非管理员只能如实失败。设备打不开时所有读取一律返回 null，上层据此退回 EC / 原生读数
+/// —— 绝不假装有数。
 ///
 /// ⚠️ 打开设备需要管理员（ACL 只给 Administrators / SYSTEM）。Q-Control 平时就是
 ///    提权跑的（计划任务 Highest），所以正常路径没问题；用源码副本以普通权限调试时
@@ -140,17 +143,21 @@ public static class PawnIo
 
     // ---------------------------------------------------------------- 设备节点重建
     //
-    // ERROR_FILE_NOT_FOUND 的含义是"设备对象不存在"。最常见的两种来源都不在服务层：
-    //   ① 驱动服务在、INF 也在 DriverStore，但 Root\PawnIO 这个 PnP 设备被卸掉了
-    //      （设备管理器里"卸载设备"、驱动升级中断、清理工具删节点）；
-    //   ② 当初装驱动时 AddService 成功、建设备节点那一步失败。
-    // 这两种情况 StartService 一点用都没有（没有设备对象可起），只能用 INF 再装一次。
-    // 重建只用**随包分发在安装目录里的官方 INF**：不联网、不建服务、不改配置。
+    // ERROR_FILE_NOT_FOUND 的含义是"设备对象不存在"。来源有三种：
+    //   ① 驱动根本没装（干净系统 / 重装系统后第一次跑，`Root\PawnIO` 节点从未被创建）；
+    //   ② 服务在、INF 也在 DriverStore，但那个 PnP 设备被卸掉了（设备管理器里
+    //      "卸载设备"、驱动升级中断、清理工具删节点）；
+    //   ③ 当初装驱动时 AddService 成功、建设备节点那一步失败。
+    // 这三种 StartService 都救不了（没有设备对象可起），只能用 INF 装一次。
     //
-    // ⚠️ 只在 0x80070002 时走这条路；每个进程最多 3 次（防止在真没法的机器上空转）。
+    // ⚠️ 2026-12-03 报障「重装系统后自带 PawnIO 不可用、自己装一个官方 PawnIO 就好了」：
+    //    根因就在这里 —— 以前这段只调 UpdateDriverForPlugAndPlayDevices，而那个 API
+    //    **不会创建设备节点**（硬件 ID 匹配不到设备就直接 ERROR_NO_SUCH_DEVINST）。
+    //    现在的实现（src\Shared\PawnIoDriver.cs）先建节点再装驱动，与安装器/引导器同一个函数。
+    //
+    // ⚠️ 只用**随包分发在安装目录里的官方 INF**：不联网、不改配置。
+    //    每个进程最多 3 次（防止在真没法的机器上空转）。
 
-    private const string HardwareId = @"Root\PawnIO";
-    private const int InstallFlagForce = 0x00000001;
     private const int MaxRebuilds = 3;
 
     private static int _rebuilds;
@@ -160,61 +167,19 @@ public static class PawnIo
         if (_rebuilds >= MaxRebuilds) return false;
         _rebuilds++;
 
-        var inf = Path.Combine(AppContext.BaseDirectory, "PawnIO", "pawnio.inf");
-        if (!File.Exists(inf))
+        var pack = Path.Combine(AppContext.BaseDirectory, PawnIoDriver.PackDirName);
+        if (!File.Exists(Path.Combine(pack, "pawnio.inf")))
         {
-            Console.WriteLine("[pawnio] 设备节点不在，且没有驱动包可重建：" + inf);
+            Console.WriteLine("[pawnio] 设备节点不在，且没有驱动包可重建：" + pack);
             return false;
         }
 
-        try
-        {
-            // 必须先把 INF 收进 DriverStore。重装系统后 DriverStore 是空的，
-            // 而 UpdateDriverForPlugAndPlayDevices 认的是 Windows INF 目录里的 oemXX.inf，
-            // 不是安装目录里这份 —— 少这一步，重建会在"干净系统 + 老程序目录"上失败。
-            var storeInf = inf;
-            var buf = new StringBuilder(520);
-            if (SetupCopyOEMInf(inf, null, SpostPath, 0, buf, buf.Capacity, out _, out _)
-                && buf.Length > 0)
-                storeInf = buf.ToString();
-
-            var ok = UpdateDriverForPlugAndPlayDevices(
-                IntPtr.Zero, HardwareId, storeInf, InstallFlagForce, out _);
-            Console.WriteLine(ok
-                ? "[pawnio] 设备节点已重建（Root\\PawnIO），重试打开设备"
-                : $"[pawnio] 重建设备节点失败 err={Marshal.GetLastWin32Error()}"
-                  + "（非管理员会被拒；装不上只是少几项读数）");
-            return ok;
-        }
-        catch (Exception e)
-        {
-            Console.WriteLine("[pawnio] 重建设备节点异常：" + e.Message);
-            return false;
-        }
+        var ok = PawnIoDriver.Ensure(pack, m => Console.WriteLine("[pawnio] " + m));
+        Console.WriteLine(ok
+            ? "[pawnio] 驱动已就位（Root\\PawnIO），重试打开设备"
+            : "[pawnio] 驱动仍不可用（装不上只是少几项读数）");
+        return ok;
     }
-
-    [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool UpdateDriverForPlugAndPlayDevices(
-        IntPtr hwndParent,
-        string hardwareId,
-        string fullInfPath,
-        int installFlags,
-        [MarshalAs(UnmanagedType.Bool)] out bool rebootRequired);
-
-    private const int SpostPath = 1;
-
-    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetupCopyOEMInf(
-        string sourceInfFileName,
-        string? oemSourceMediaLocation,
-        int oemSourceMediaType,
-        int copyStyle,
-        StringBuilder? destinationInfFileName,
-        int destinationInfFileNameSize,
-        out int requiredSize,
-        out IntPtr destinationInfFileNameComponent);
 
     private static bool EnsureLib()
     {

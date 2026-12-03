@@ -83,6 +83,12 @@
     <Compile Include="..\Shared\RuntimeDownload.cs" Link="Shared\RuntimeDownload.cs" />
     <!-- 软件内自动更新的交接文件：主程序写标记，安装器写结果并拉起控制中心。 -->
     <Compile Include="..\Shared\UpdateHandoff.cs" Link="Shared\UpdateHandoff.cs" />
+    <!--
+      PawnIO 驱动的注册/校验：与绿色版引导器、主程序自愈共用同一份
+      （见 src\Shared\PawnIoDriver.cs）。设备节点必须由我们建，抄三份就会
+      "一处修好、另外两处还是坏的"。
+    -->
+    <Compile Include="..\Shared\PawnIoDriver.cs" Link="Shared\PawnIoDriver.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -32,4 +32,13 @@
     <ProjectReference Include="..\QControl.Core\QControl.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!--
+      PawnIO 驱动的注册/校验：与安装器、绿色版引导器共用同一份源码
+      （见 src\Shared\PawnIoDriver.cs）。设备节点必须由我们建，三个入口抄三份的话，
+      修一次漏两处 —— 2026-12-03 就是这么漏的。
+    -->
+    <Compile Include="..\Shared\PawnIoDriver.cs" Link="Shared\PawnIoDriver.cs" />
+  </ItemGroup>
+
 </Project>

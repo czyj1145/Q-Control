@@ -2,13 +2,11 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
-using System.ServiceProcess;
-using System.Text;
 using System.Threading;
+using QControl.Shared;
 
 namespace QControl.Boot;
 
@@ -31,87 +29,40 @@ namespace QControl.Boot;
 /// </list>
 ///
 /// ⚠️ 安装驱动要管理员。引导器自己**不带** requireAdministrator 清单（绿色版双击不该先弹
-///    UAC），所以走 `runas` 把自己重新拉起一次、只做安装这一段（<see cref="InstallFlag"/>），
+///   UAC），所以走 `runas` 把自己重新拉起一次、只做安装这一段（<see cref="InstallFlag"/>），
 ///   装完退出，原进程继续启动主程序。与装 .NET 运行时同一个思路。
-/// ⚠️ 已装（服务在 / 官方目录有 PawnIOLib.dll）时 **一个字节都不写**，只花一次服务查询。
+/// ⚠️ 真正的注册逻辑在 `src\Shared\PawnIoDriver.cs`（安装器 / 主程序自愈共用同一份）：
+///   顺序是**先建 `Root\PawnIO` 设备节点、再装驱动**。只调装驱动的 API 装不上 ——
+///   干净系统上那个节点不存在，API 直接返回 ERROR_NO_SUCH_DEVINST。
 /// </summary>
 internal static class PawnIoSetup
 {
     /// <summary>提权子进程的开关：带上它就只装驱动、不启动主程序。</summary>
     public const string InstallFlag = "--install-pawnio";
 
-    private const string ServiceName = "PawnIO";
-    private const string HardwareId = @"Root\PawnIO";
-    private const string LibName = "PawnIOLib.dll";
-
     private const string DownloadUrl =
         "https://github.com/namazso/PawnIO.Setup/releases/latest/download/PawnIO_setup.exe";
 
     /// <summary>
-    /// 驱动是否已经可用。
+    /// 驱动是否已经可用 —— 判据是"设备节点在、且没有配置问题码"（见 <see cref="PawnIoDriver.Problem"/>）。
     ///
-    /// 判据三条（缺一不可）：**`Root\PawnIO` 设备节点在**、服务在或官方目录里有
-    /// PawnIOLib.dll。
-    ///
-    /// ⚠️ 必须先看设备节点：服务在、INF 在库、但那个 PnP 设备被卸掉时（设备管理器里
-    ///    "卸载设备"、驱动升级中断），每次 open 都是 `0x80070002`，
-    ///    而 StartService 救不了 —— 没有设备对象可起。这种情况只有重装驱动能修，
-    ///    所以这里必须当成"没装好"，不能因为服务在就跳过。
-    ///
-    /// ⚠️ 绝不能把绿色版包里的 `PawnIO\PawnIOLib.dll` 当证据 —— 那个文件每个包都带
+    /// ⚠️ 不能拿绿色版包里的 `PawnIO\PawnIOLib.dll` 当证据：那个文件每个包都带
     ///    （主程序要从它加载），拿它判"已装"会让驱动永远装不上，而读数一直空着。
     /// </summary>
     public static bool IsInstalled()
     {
-        if (DeviceNodeExists() == false)
-        {
-            Log.Info("PawnIO：没有 Root\\PawnIO 设备节点，按未装处理（会重建）");
-            return false;
-        }
-
-        try
-        {
-            using var sc = new ServiceController(ServiceName);
-            _ = sc.Status;              // 不存在会抛 InvalidOperationException
-            return true;
-        }
-        catch { /* 继续看官方目录 */ }
-
-        foreach (var dir in new[]
-                 {
-                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PawnIO"),
-                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "PawnIO"),
-                 })
-        {
-            try { if (File.Exists(Path.Combine(dir, LibName))) return true; }
-            catch { /* 目录不可访问就当没有 */ }
-        }
+        var problem = PawnIoDriver.Problem();
+        if (problem == 0) return true;
+        Log.Info("PawnIO：" + PawnIoDriver.DescribeProblem(problem));
         return false;
-    }
-
-    /// <summary>
-    /// `Root\PawnIO` 这个 PnP 设备实例在不在（注册表 Enum 下有子键）。
-    /// `null` = 读不出来（权限/异常），此时不下结论、退回按服务判断。
-    /// </summary>
-    private static bool? DeviceNodeExists()
-    {
-        try
-        {
-            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
-                @"SYSTEM\CurrentControlSet\Enum\ROOT\PAWNIO");
-            return k is not null && k.SubKeyCount > 0;
-        }
-        catch { return null; }
     }
 
     private static string[] ProbeDirs()
     {
         var list = new System.Collections.Generic.List<string>();
         var layout = AppLayout.Detect();
-        list.Add(Path.Combine(layout.RootDir, "PawnIO"));
-        list.Add(Path.Combine(layout.AppDir, "PawnIO"));
-        list.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PawnIO"));
-        list.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "PawnIO"));
+        list.Add(Path.Combine(layout.RootDir, PawnIoDriver.PackDirName));
+        list.Add(Path.Combine(layout.AppDir, PawnIoDriver.PackDirName));
         return list.ToArray();
     }
 
@@ -127,7 +78,7 @@ internal static class PawnIoSetup
             return true;
         }
 
-        Log.Info("PawnIO：未安装，开始补装（绿色版首次运行）");
+        Log.Info("PawnIO：未就绪，开始补装（绿色版首次运行）");
 
         // 已提权（比如用户自己用管理员开的）：直接装
         if (IsElevated()) return DoInstall();
@@ -232,49 +183,9 @@ internal static class PawnIoSetup
         return null;
     }
 
-    /// <summary>
-    /// 用 Windows 自己的驱动安装接口注册：`SetupCopyOEMInf` 收进 DriverStore，
-    /// `UpdateDriverForPlugAndPlayDevices` 为 `Root\PawnIO` 建设备节点并装驱动。
-    /// （与安装器 `PawnIoInstall` 同一套做法，那边是 net48 的安装器、这里是引导器。）
-    /// </summary>
+    /// <summary>用随包分发的官方 inf/sys/cat 注册驱动（见 <see cref="PawnIoDriver.Ensure"/>）。</summary>
     private static bool InstallFromPack(string packDir)
-    {
-        string temp = Path.Combine(Path.GetTempPath(), "qcontrol-pawnio-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            Directory.CreateDirectory(temp);
-            foreach (var name in new[] { "pawnio.inf", "PawnIO.sys", "PawnIO.cat" })
-            {
-                var src = Path.Combine(packDir, name);
-                if (File.Exists(src)) File.Copy(src, Path.Combine(temp, name), overwrite: true);
-            }
-
-            string inf = Path.Combine(temp, "pawnio.inf");
-            SetupCopyOEMInf(inf, null, SpostPath, 0, null, 0, out _, out _);
-            // 收编失败也可能是"已经在库里"（ERROR_FILE_EXISTS），继续往下试
-
-            if (!UpdateDriverForPlugAndPlayDevices(IntPtr.Zero, HardwareId, inf,
-                                                   InstallFlagForce, out var reboot))
-            {
-                int err = Marshal.GetLastWin32Error();
-                Log.Error($"PawnIO：装驱动失败 err={err}（{new Win32Exception(err).Message}）");
-                return false;
-            }
-
-            if (reboot) Log.Info("PawnIO：驱动已安装，需要重启才生效");
-            StartService();
-            return true;
-        }
-        catch (Exception e)
-        {
-            Log.Error("PawnIO：本地安装异常：" + e.Message);
-            return false;
-        }
-        finally
-        {
-            try { Directory.Delete(temp, recursive: true); } catch { /* 临时目录无所谓 */ }
-        }
-    }
+        => PawnIoDriver.Ensure(packDir, Log.Info);
 
     /// <summary>
     /// 下载官方安装包并运行它。**这是唯一带交互的路径**（它没有静默开关，会弹自己的窗口），
@@ -322,21 +233,6 @@ internal static class PawnIoSetup
         }
     }
 
-    private static void StartService()
-    {
-        try
-        {
-            using var sc = new ServiceController(ServiceName);
-            if (sc.Status != ServiceControllerStatus.Running) sc.Start();
-            Log.Info("PawnIO：服务已启动");
-        }
-        catch (Exception e)
-        {
-            // 服务是 DEMAND_START：没启动也不致命，主程序打开设备时系统会自己起
-            Log.Info("PawnIO：启动服务失败（" + e.Message + "），交给按需启动");
-        }
-    }
-
     private static bool IsElevated()
     {
         try
@@ -346,30 +242,4 @@ internal static class PawnIoSetup
         }
         catch { return false; }
     }
-
-    // ---------------------------------------------------------------- P/Invoke
-
-    private const int SpostPath = 1;
-    private const int InstallFlagForce = 0x00000001;
-
-    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetupCopyOEMInf(
-        string sourceInfFileName,
-        string? oemSourceMediaLocation,
-        int oemSourceMediaType,
-        int copyStyle,
-        StringBuilder? destinationInfFileName,
-        int destinationInfFileNameSize,
-        out int requiredSize,
-        out IntPtr destinationInfFileNameComponent);
-
-    [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool UpdateDriverForPlugAndPlayDevices(
-        IntPtr hwndParent,
-        string hardwareId,
-        string fullInfPath,
-        int installFlags,
-        [MarshalAs(UnmanagedType.Bool)] out bool rebootRequired);
 }
