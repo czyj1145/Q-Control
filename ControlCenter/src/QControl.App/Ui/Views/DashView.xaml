@@ -137,8 +137,12 @@
         </Grid>
 
         <!-- 图例贴底；右边那句提示是**必需的**：悬停取数不是自解释的功能。
-             图例下面再加一行「窗口内平均」：曲线只能看形状，想回答"这十分钟机器热不热、
-             风扇吵不吵"得有一句话。⚠️ 数值由 DashView.RenderAvg 写，缺数据的项不出现。 -->
+             图例下面一行是窗口内平均值，两行放进**同一张 Grid 的六列**：
+             每个数值都落在它那条线的色条正下方。六个数排成一句话再让人去数第几个是谁，
+             等于没写 —— 对齐是这一行的全部价值。
+             ⚠️ 六列一律 Auto（由图例文字撑开）：以后改名 / 加线，数值列自动跟着走；
+                别为了"整齐"写死宽度，那是两处真源。
+             ⚠️ 数值由 DashView.RenderAvg 写，缺数据的格连色条整块隐藏。 -->
         <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
           <DockPanel>
             <TextBlock DockPanel.Dock="Right" Text="鼠标移到图上查看某一刻的数值" FontSize="11"
@@ -148,13 +152,28 @@
                  ⚠️ Background="Transparent" 是为了让整块（含文字与色条之间）都吃得到点击 ——
                     没有背景的 StackPanel 只有子元素那几个像素能点，手感像坏了。
                  ⚠️ 别加过渡动画（10-28 定：界面一律瞬时反馈）。 -->
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <StackPanel x:Name="LegCpuT" Orientation="Horizontal" Background="Transparent" Cursor="Hand"
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+              </Grid.RowDefinitions>
+
+              <StackPanel x:Name="LegCpuT" Grid.Row="0" Grid.Column="0"
+                          Orientation="Horizontal" Background="Transparent" Cursor="Hand"
                           ToolTip="点一下隐藏这条曲线，再点回来">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource AccBrush}"/>
                 <TextBlock Text="CPU 温度" Style="{StaticResource LegendText}"/>
               </StackPanel>
-              <StackPanel x:Name="LegGpuT" Orientation="Horizontal" Background="Transparent" Cursor="Hand"
+              <StackPanel x:Name="LegGpuT" Grid.Row="0" Grid.Column="1"
+                          Orientation="Horizontal" Background="Transparent" Cursor="Hand"
                           ToolTip="点一下隐藏这条曲线，再点回来">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource Acc2Brush}"/>
                 <TextBlock Text="GPU 温度" Style="{StaticResource LegendText}"/>
@@ -162,34 +181,65 @@
               <!-- 风扇两路：绿=CPU 风扇（实线）、青=GPU 风扇（虚线）。
                    两条曲线的转速常年只差几十 RPM，靠颜色+虚实才分得开 —— 只写「风扇转速」
                    会让人以为图上那一条就是全部（2026-10-23 用户问的就是这个）。 -->
-              <StackPanel x:Name="LegFan" Orientation="Horizontal" Background="Transparent" Cursor="Hand"
+              <StackPanel x:Name="LegFan" Grid.Row="0" Grid.Column="2"
+                          Orientation="Horizontal" Background="Transparent" Cursor="Hand"
                           ToolTip="点一下隐藏这条曲线，再点回来">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource OkBrush}"/>
                 <TextBlock Text="CPU 风扇" Style="{StaticResource LegendText}"/>
               </StackPanel>
-              <StackPanel x:Name="LegFan2" Orientation="Horizontal" Background="Transparent" Cursor="Hand"
+              <StackPanel x:Name="LegFan2" Grid.Row="0" Grid.Column="3"
+                          Orientation="Horizontal" Background="Transparent" Cursor="Hand"
                           ToolTip="点一下隐藏这条曲线，再点回来">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource Ok2Brush}"/>
                 <TextBlock Text="GPU 风扇" Style="{StaticResource LegendText}"/>
               </StackPanel>
-              <StackPanel x:Name="LegCpuP" Orientation="Horizontal" Background="Transparent" Cursor="Hand"
+              <StackPanel x:Name="LegCpuP" Grid.Row="0" Grid.Column="4"
+                          Orientation="Horizontal" Background="Transparent" Cursor="Hand"
                           ToolTip="点一下隐藏这条曲线，再点回来">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource HotBrush}"/>
                 <TextBlock Text="CPU 功耗" Style="{StaticResource LegendText}"/>
               </StackPanel>
-              <StackPanel x:Name="LegGpuP" Orientation="Horizontal" Background="Transparent" Cursor="Hand"
+              <StackPanel x:Name="LegGpuP" Grid.Row="0" Grid.Column="5"
+                          Orientation="Horizontal" Background="Transparent" Cursor="Hand"
                           ToolTip="点一下隐藏这条曲线，再点回来">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource WarnBrush}"/>
                 <TextBlock Text="GPU 功耗" Style="{StaticResource LegendText}"/>
               </StackPanel>
-            </StackPanel>
-          </DockPanel>
 
-          <!-- 窗口内平均温度 / 转速：字号与图例提示同档，颜色 dim（它是结论不是主数据）。
-               NoWrap + 尾部省略：窗口很窄时宁可截断，也不许折成两行把卡片撑高。 -->
-          <TextBlock x:Name="AvgText" FontSize="11" FontWeight="Medium" LineHeight="14"
-                     Margin="0,4,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                     Foreground="{DynamicResource DimBrush}" Visibility="Collapsed"/>
+              <!-- 第二行：窗口内平均。色条与上面那一列同源同色，逐列对齐；
+                   文字比图例小半档、颜色更暗（它是读数，不该和图例抢注意力）。 -->
+              <StackPanel x:Name="AvgCpuT" Grid.Row="1" Grid.Column="0"
+                          Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
+                <Border Style="{StaticResource LegendBar}" Background="{DynamicResource AccBrush}"/>
+                <TextBlock x:Name="AvgCpuTv" Style="{StaticResource LegendText}"/>
+              </StackPanel>
+              <StackPanel x:Name="AvgGpuT" Grid.Row="1" Grid.Column="1"
+                          Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
+                <Border Style="{StaticResource LegendBar}" Background="{DynamicResource Acc2Brush}"/>
+                <TextBlock x:Name="AvgGpuTv" Style="{StaticResource LegendText}"/>
+              </StackPanel>
+              <StackPanel x:Name="AvgFan" Grid.Row="1" Grid.Column="2"
+                          Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
+                <Border Style="{StaticResource LegendBar}" Background="{DynamicResource OkBrush}"/>
+                <TextBlock x:Name="AvgFanv" Style="{StaticResource LegendText}"/>
+              </StackPanel>
+              <StackPanel x:Name="AvgFan2" Grid.Row="1" Grid.Column="3"
+                          Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
+                <Border Style="{StaticResource LegendBar}" Background="{DynamicResource Ok2Brush}"/>
+                <TextBlock x:Name="AvgFan2v" Style="{StaticResource LegendText}"/>
+              </StackPanel>
+              <StackPanel x:Name="AvgCpuP" Grid.Row="1" Grid.Column="4"
+                          Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
+                <Border Style="{StaticResource LegendBar}" Background="{DynamicResource HotBrush}"/>
+                <TextBlock x:Name="AvgCpuPv" Style="{StaticResource LegendText}"/>
+              </StackPanel>
+              <StackPanel x:Name="AvgGpuP" Grid.Row="1" Grid.Column="5"
+                          Orientation="Horizontal" Margin="0,4,0,0" Visibility="Collapsed">
+                <Border Style="{StaticResource LegendBar}" Background="{DynamicResource WarnBrush}"/>
+                <TextBlock x:Name="AvgGpuPv" Style="{StaticResource LegendText}"/>
+              </StackPanel>
+            </Grid>
+          </DockPanel>
         </StackPanel>
 
         <!-- 固定 272：画布高宽比是 620×200，撑满整卡会让六条线显得稀薄。

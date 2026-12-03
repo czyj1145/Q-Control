@@ -163,36 +163,36 @@ public partial class DashView : UserControl
     }
 
     /// <summary>
-    /// 图例下面那行「窗口内平均」。
+    /// 图例下面那行「窗口内平均」——六格，与图例逐列对齐、色条同源。
     ///
-    /// 为什么要有：曲线只回答形状，回头想问"刚才这十分钟到底烫不烫、风扇吵不吵"，
-    /// 得有一句话能读。取的就是图上这个窗口（与卡头「最近 N 秒」同一个缓冲），
+    /// 为什么要有：曲线只回答形状，回头想问"刚才这十分钟到底烫不烫、风扇吵不吵、
+    /// 功耗多少"，得能直接读出来。取的就是图上这个窗口（与卡头「最近 N 秒」同一个缓冲），
     /// 所以它跟悬停读数不会打架。
     ///
     /// ⚠️ 与图例的隐藏**无关**：关掉一条线只是不想看那条折线，统计口径不该跟着变。
-    /// ⚠️ 缺数据的项直接不出现；四项全缺（刚开机 / 独显直连且 EC 也没数）⇒ 整行隐藏，
-    ///    不留「平均 --」（本类开头第 14 行那条约定）。
+    /// ⚠️ 缺数据的格连色条整块隐藏，不留「--」（本类开头第 14 行那条约定）；
+    ///    独显直连时 GPU 温度/功耗/转速都会走这条分支，属正常。
     /// </summary>
     private void RenderAvg(List<HistoryPointsItemDto>? points)
     {
-        var parts = new List<string>(4);
-        if (Mean(points, p => p.CpuT) is double cpuT)
-            parts.Add("CPU " + cpuT.ToString("F0", CultureInfo.InvariantCulture) + " °C");
-        if (Mean(points, p => p.GpuT) is double gpuT)
-            parts.Add("GPU " + gpuT.ToString("F0", CultureInfo.InvariantCulture) + " °C");
-        if (Mean(points, p => p.Fan) is double fan)
-            parts.Add("CPU 风扇 " + fan.ToString("F0", CultureInfo.InvariantCulture) + " RPM");
-        if (Mean(points, p => p.Fan2) is double fan2)
-            parts.Add("GPU 风扇 " + fan2.ToString("F0", CultureInfo.InvariantCulture) + " RPM");
+        Avg(AvgCpuT, AvgCpuTv, Mean(points, p => p.CpuT), "F0", " °C");
+        Avg(AvgGpuT, AvgGpuTv, Mean(points, p => p.GpuT), "F0", " °C");
+        Avg(AvgFan, AvgFanv, Mean(points, p => p.Fan), "F0", " RPM");
+        Avg(AvgFan2, AvgFan2v, Mean(points, p => p.Fan2), "F0", " RPM");
+        Avg(AvgCpuP, AvgCpuPv, Mean(points, p => p.CpuP), "F1", " W");
+        Avg(AvgGpuP, AvgGpuPv, Mean(points, p => p.GpuP), "F1", " W");
+    }
 
-        if (parts.Count == 0)
+    /// <summary>写一格平均值：没有数就整块（含色条）收起，而不是显示一个空的色条。</summary>
+    private static void Avg(FrameworkElement cell, TextBlock text, double? value, string format, string unit)
+    {
+        if (value is not double v)
         {
-            AvgText.Visibility = Visibility.Collapsed;
+            cell.Visibility = Visibility.Collapsed;
             return;
         }
-
-        AvgText.Text = "窗口内平均  " + string.Join("  ·  ", parts);
-        AvgText.Visibility = Visibility.Visible;
+        text.Text = v.ToString(format, CultureInfo.InvariantCulture) + unit;
+        cell.Visibility = Visibility.Visible;
     }
 
     /// <summary>窗口内平均值；一个有效点都没有 ⇒ null（调用方据此整项不显示）。</summary>
