@@ -242,6 +242,15 @@ public partial class MainWindow : Window
             PrewarmBacklight();
             if (themeOverride is null) ShowSilentUpdateResult();
         };
+        // 上屏后按真实工作区夹一次：窗口要是比屏幕还大、顶边跑到屏幕上方，
+        // 顶栏就点不到了 —— 而拖动只认顶栏，用户等于被锁死在坏状态里。
+        // ⚠️ 必须等 ContentRendered：Loaded 那一刻窗口还没被系统定位（坐标是 -20000 哨兵），
+        //    在那之前夹一次会把居中显示的窗口直接推到左上角。
+        ContentRendered += (_, _) => ClampToWorkArea();
+        // 缩放比例一改（100% ↔ 150%），WPF 会按新比例重排窗口，很容易整窗越界。
+        // 等它排完再夹（Loaded 优先级），当场改会在这一步被它覆盖回去。
+        DpiChanged += (_, _) =>
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(ClampToWorkArea));
         Closed += (_, _) =>
         {
             _timer.Stop();
@@ -352,6 +361,70 @@ public partial class MainWindow : Window
         Height = Math.Max(MinHeight, Math.Round(area.Height * 0.84));
         Left = area.Left + (area.Width - Width) / 2;
         Top = area.Top + (area.Height - Height) / 2;
+        Console.WriteLine($"[win] FitToScreen area=({area.X:0},{area.Y:0},{area.Width:0}x{area.Height:0}) "
+                          + $"→ {Width:0}x{Height:0} @({Left:0},{Top:0})");
+    }
+
+    /// <summary>
+    /// 把窗口夹回它所在那块显示器的工作区：尺寸封顶、左上角夹进来。
+    ///
+    /// 为什么需要（2026-12-03 现场）：窗口一次变成了 1587×1080（工作区只有 1707×1019），
+    /// 顶边还跑到了工作区上方 133 —— 顶栏整体在屏幕外。而拖动只认顶栏，抓不到顶栏就
+    /// **再也没有任何手段把窗口弄回来**，用户看到的就是"窗口异常变大、顶栏消失、拖不动"。
+    /// 来源可能是缩放比例变化、Aero Snap、多屏拔插或拖拽本身，逐条堵不如把结果兜住。
+    ///
+    /// 只做两件事：比工作区大就收到工作区；越界就夹回来。用户自己拉大的窗口只要不越界
+    /// 就原样保留 —— 这不是"重置窗口大小"。
+    ///
+    /// ⚠️ 必须上屏后调用（Loaded / DpiChanged）：构造期窗口还没绑定 DPI，
+    ///    那会儿算出来的工作区口径跟最终显示的不是同一把尺。
+    /// ⚠️ 位置一律用**真实矩形**推（PointToScreen 反算），不读 Left/Top 属性：
+    ///    WindowStartupLocation=CenterScreen 时，窗口首次显示前这两个属性是 WPF 的
+    ///    哨兵值（-20000），拿它去夹会把居中显示的窗口一把推到左上角。
+    /// ⚠️ 按"窗口中心落在哪块屏"取工作区，不能用 SystemParameters.WorkArea ——
+    ///    后者永远给主屏，副屏上的窗口会被一把拽回主屏（见 WorkAreaUnder）。
+    /// </summary>
+    private void ClampToWorkArea()
+    {
+        if (!IsLoaded || ActualWidth <= 0 || ActualHeight <= 0) return;
+        // 最大化 / 最小化态没有"自己的矩形"可夹（改 Width 还会把它拽回 Normal），直接放过。
+        if (WindowState != WindowState.Normal) return;
+
+        var toDip = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice
+                    ?? Matrix.Identity;
+        var origin = toDip.Transform(PointToScreen(new Point(0, 0)));          // 窗口左上（DIP，真值）
+        // WPF 在窗口显示前把位置记成哨兵值（-20000）：这时还没定位，夹了只会把它推走。
+        if (Math.Abs(origin.X) > 10000 || Math.Abs(origin.Y) > 10000) return;
+        var work = WorkAreaDip(PointToScreen(new Point(ActualWidth / 2, 20))); // 窗口中心在哪块屏
+        if (work.Width < 200 || work.Height < 200) return;                     // 拿不到就什么都不做
+
+        var width = Math.Min(ActualWidth, work.Width);
+        var height = Math.Min(ActualHeight, work.Height);
+        var left = Math.Clamp(origin.X, work.Left, Math.Max(work.Left, work.Right - width));
+        var top = Math.Clamp(origin.Y, work.Top, Math.Max(work.Top, work.Bottom - height));
+
+        // 只在真的越界时才写回：改 Width/Height 会重排整页，没必要每拍都动。
+        var moved = false;
+        if (Math.Abs(width - ActualWidth) > 0.5) { Width = width; moved = true; }
+        if (Math.Abs(height - ActualHeight) > 0.5) { Height = height; moved = true; }
+        if (Math.Abs(left - origin.X) > 0.5) { Left = left; moved = true; }
+        if (Math.Abs(top - origin.Y) > 0.5) { Top = top; moved = true; }
+
+        // 只有动手了才记一行：正常启动不该在日志里刷噪音。
+        if (moved)
+            Console.WriteLine($"[win] 窗口越界已夹回：{ActualWidth:0}x{ActualHeight:0} @({origin.X:0},{origin.Y:0})"
+                              + $" → work({work.Left:0},{work.Top:0},{work.Width:0}x{work.Height:0})");
+    }
+
+    /// <summary>设备像素点落在哪块显示器上，把那块的工作区换算成 DIP（拿不到就退回主屏）。</summary>
+    private Rect WorkAreaDip(Point devicePoint)
+    {
+        if (!WorkAreaUnder(devicePoint, out var dev)) return SystemParameters.WorkArea;
+        var toDip = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice
+                    ?? Matrix.Identity;
+        var tl = toDip.Transform(dev.TopLeft);
+        var br = toDip.Transform(dev.BottomRight);
+        return new Rect(tl, br);
     }
 
     private void BuildNav()
