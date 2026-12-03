@@ -52,13 +52,28 @@ public static class MsrAccess
     private static bool TryLoadLocked()
     {
         _tried = true;
-        _retryAt = Environment.TickCount64 + 60_000;
 
         if (!PawnIoApi.Available)
         {
-            _detail = PawnIoApi.LastError ?? "PawnIO 设备打不开（没安装，或当前不是管理员）";
-            return false;
+            // 设备节点不在（ERROR_FILE_NOT_FOUND）不是"没装"：驱动服务可能刚被停、或 PnP 正在
+            // 重新枚举驱动（装/更新驱动时会短暂拆掉设备对象，实测几秒内自己回来）。
+            // 这时只"启动已存在的服务"再试一次，别让界面把几秒的重建当成分钟级硬故障。
+            if (PawnIoApi.LastHr == PawnIoApi.HrFileNotFound)
+            {
+                StartExistingService();
+                System.Threading.Thread.Sleep(300);
+            }
+
+            if (!PawnIoApi.Available)
+            {
+                _detail = PawnIoApi.LastError ?? "PawnIO 设备打不开（没安装，或当前不是管理员）";
+                _retryAt = Environment.TickCount64
+                           + (PawnIoApi.LastHr == PawnIoApi.HrFileNotFound ? 5_000 : 60_000);
+                return false;
+            }
         }
+
+        _retryAt = Environment.TickCount64 + 60_000;   // 模块装不上就别每拍重试
 
         _mod = PawnIoApi.LoadModule("IntelMSR");
         if (_mod is null)

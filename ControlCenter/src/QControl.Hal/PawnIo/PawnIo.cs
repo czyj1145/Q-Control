@@ -59,9 +59,17 @@ public static class PawnIo
     private static ExecFn? _exec;
     private static CloseFn? _close;
 
-    // 可用性缓存：0 = 没试过，1 = 可用，-1 = 不可用（每次探测失败后 60 秒再试）
+    // 可用性缓存：0 = 没试过，1 = 可用，-1 = 不可用。冷却按原因分：
+    // 设备节点不在（ERROR_FILE_NOT_FOUND）多半是驱动正在重装 / 刚被重新枚举，几秒就回来；
+    // 其它（没装、没提权）没必要每拍去撞，按分钟退避。
     private static int _avail;
     private static long _availAt;
+
+    /// <summary>`ERROR_FILE_NOT_FOUND`：设备对象不存在（驱动没加载 / PnP 正在重建节点）。</summary>
+    public const int HrFileNotFound = unchecked((int)0x80070002);
+
+    /// <summary>`E_ACCESSDENIED`：设备在，但这个进程不是管理员。</summary>
+    public const int HrAccessDenied = unchecked((int)0x80070005);
 
     internal delegate int OpenFn(out IntPtr handle);
     internal delegate int LoadFn(IntPtr handle, byte[] blob, UIntPtr size);
@@ -87,20 +95,41 @@ public static class PawnIo
             {
                 var now = Environment.TickCount64;
                 if (_avail == 1) return true;
-                if (_avail == -1 && now - _availAt < 60_000) return false;
+                if (_avail == -1 && now - _availAt < Cooldown(LastHr)) return false;
                 if (!EnsureLib()) { _avail = -1; _availAt = now; return false; }
 
                 var hr = _open!(out var h);
-                if (hr != 0) { _avail = -1; _availAt = now; return false; }
+                if (hr != 0)
+                {
+                    LastHr = hr;
+                    LastError = DescribeOpenFail(hr);
+                    _avail = -1;
+                    _availAt = now;
+                    return false;
+                }
                 _close!(h);
+                LastHr = 0;
+                LastError = null;       // 成功了就把旧错误清掉：别让界面拿着上一次的码当现状
                 _avail = 1;
                 return true;
             }
         }
     }
 
-    /// <summary>上一次打开失败的原因（人话，诊断口/日志用）。</summary>
+    /// <summary>上一次打开失败的原因（人话，诊断口/日志用）；成功后清空。</summary>
     public static string? LastError { get; private set; }
+
+    /// <summary>上一次打开失败的 HRESULT（成功为 0）。调用方据此分批处理，比抠字符串稳。</summary>
+    public static int LastHr { get; private set; }
+
+    /// <summary>失败后的探测冷却：设备节点不在 ⇒ 3 秒（会自己回来）；其它 ⇒ 60 秒。</summary>
+    private static int Cooldown(int hr) => hr == HrFileNotFound ? 3_000 : 60_000;
+
+    internal static string DescribeOpenFail(int hr)
+        => $"打开 PawnIO 设备失败 HR=0x{hr:X8}"
+           + (hr == HrAccessDenied ? "（需要管理员）"
+              : hr == HrFileNotFound ? "（设备节点不在：驱动没加载，或正被重新枚举）"
+              : "");
 
     private static bool EnsureLib()
     {
@@ -155,8 +184,8 @@ public static class PawnIo
             var hr = _open!(out var h);
             if (hr != 0)
             {
-                LastError = $"打开 PawnIO 设备失败 HR=0x{hr:X8}"
-                            + (hr == unchecked((int)0x80070005) ? "（需要管理员）" : "");
+                LastHr = hr;
+                LastError = DescribeOpenFail(hr);
                 _avail = -1;
                 _availAt = Environment.TickCount64;
                 return null;
@@ -170,6 +199,8 @@ public static class PawnIo
                 return null;
             }
 
+            LastHr = 0;
+            LastError = null;
             _avail = 1;
             return new PawnIoModule(h, name, _exec!, _close!);
         }

@@ -44,6 +44,9 @@ public sealed partial class AppState
     /// <summary>下次允许重试的时刻（`Environment.TickCount64`）。失败一次退 30 秒。</summary>
     private long _cpuRetryAt;
 
+    /// <summary>上一次报给界面的"为什么不可用"（只在变化时写一行日志，避免每秒刷屏）。</summary>
+    private string? _msrReasonLogged;
+
     /// <summary>上一次失败的原因 —— 同一条原因只打一行日志。</summary>
     private string? _cpuLastError;
 
@@ -424,6 +427,17 @@ public sealed partial class AppState
     {
         var o = PowerPlans.CpuLimitState();
         var mode = Str((_cache?["perf"] as JsonObject)?["mode"]);
+
+        // MSR 通道"不可用 → 可用 / 原因变了"各留一行：界面提示只活在 tooltip 里，
+        // 事后查故障时日志若一个字都没有，就只能靠猜（2026-12-03 少了一条证据链）。
+        var reason = Str(o["tune_reason"]);
+        if (reason != _msrReasonLogged)
+        {
+            _msrReasonLogged = reason;
+            Console.WriteLine(reason is null
+                ? "[msr] 通道恢复：功耗墙与六路欠压可读"
+                : "[msr] 不可用：" + reason);
+        }
 
         var live = QControl.Hal.Msr.MchBarPowerLimit.Read();
         PkgPowerLimitState? liveOn = live is { Pl1Enabled: true } l ? l : null;
