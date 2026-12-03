@@ -30,6 +30,11 @@
 # 驱动与目录签名（PawnIO 随包分发，2026-11-28）：被当文本转换会直接毁掉签名
 *.sys  binary
 *.cat  binary
+# ⚠️ 驱动 INF 也是签名的一部分（2026-12-03 踩到）：cat 里存的是 inf 的**逐字节**哈希，
+#    官方原件是 CRLF，被 eol 规范成 LF 后 SetupCopyOEMInf 直接返回
+#    ERROR_FILE_HASH_NOT_IN_CATALOG(0xE000024B) —— 表现是"重装系统后自带驱动装不上，
+#    自己另装一个官方 PawnIO 就好了"。这里必须 -text：既不改行尾也不做任何转换。
+*.inf  -text
 # PawnIO 模块（2026-11-29 补 IntelMCHBAR 时顺手加）：同样是签名过的字节码，
 # 一旦被 eol 规范化就加载不了 —— 明确声明 binary，别指望 auto 猜
 *.bin  binary

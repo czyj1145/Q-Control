@@ -35,4 +35,15 @@
           LinkBase="golden" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 随包分发的 PawnIO 驱动包：签名哈希与 cat 绑定，字节被动一个就装不上
+         （见 PawnIoPackTests）。按原样复制到输出目录，测的就是**要发出去的字节**。 -->
+    <None Include="..\..\src\QControl.Setup\Deps\pawnio\pawnio.inf"
+          CopyToOutputDirectory="PreserveNewest" LinkBase="pawnio" />
+    <None Include="..\..\src\QControl.Setup\Deps\pawnio\PawnIO.sys"
+          CopyToOutputDirectory="PreserveNewest" LinkBase="pawnio" />
+    <None Include="..\..\src\QControl.Setup\Deps\pawnio\PawnIO.cat"
+          CopyToOutputDirectory="PreserveNewest" LinkBase="pawnio" />
+  </ItemGroup>
+
 </Project>

@@ -3,8 +3,9 @@
  install-local.ps1 —— 把当前源码**覆盖安装**到本机已装的那份 Q-Control
 
   用途：改完代码不用重新出安装包，直接 publish + 覆盖 + 重启，闭环验真机。
-  默认安装目录 D:\Program Files\Q-Control（原来是安装器装的，这里只换程序文件，
-  PawnIO\ 与 tests\ 一个字都不动）。
+  默认安装目录 D:\Program Files\Q-Control（原来是安装器装的，这里只换程序文件；
+  tests\ 一个字都不动；PawnIO\ 只覆盖驱动的四个文件 —— 驱动包是字节级资产，
+  必须跟着源码走，否则程序自愈时拿的还是旧的坏包）。
 
   ⚠️ 为什么不是"自己弹 UAC 然后 -Wait 等它"：
     那条路会卡死 —— 调用方（编辑器 / 自动化 / 终端）等的是提权进程退出，
@@ -331,7 +332,24 @@ function Invoke-Worker {
             Copy-Item $_.FullName $dst -Force
             $copied = $copied + 1
         }
-        Log "已覆盖 $copied 个文件（PawnIO\ 与 tests\ 未动）" 'DarkGray'
+        Log "已覆盖 $copied 个文件（tests\ 未动）" 'DarkGray'
+
+        # ---------------- 3a. 同步 PawnIO 驱动包
+        # ⚠️ 2026-12-03 改：以前这里"PawnIO\ 一个字都不动"，结果程序自己的自愈路径
+        #    永远拿着旧包重装 —— 驱动包是**字节级资产**（cat 里存着 inf / sys 的哈希），
+        #    仓库里那份被修好、安装目录那份还是坏的，就永远装不上（0xE000024B）。
+        #    驱动包随源码走：四个文件从 src\QControl.Setup\Deps\pawnio 原样覆盖，
+        #    说明.txt 之类的东西不动。
+        $srcPawn = Join-Path $root 'src\QControl.Setup\Deps\pawnio'
+        if (Test-Path $srcPawn) {
+            $dstPawn = Join-Path $dir 'PawnIO'
+            if (-not (Test-Path $dstPawn)) { New-Item -ItemType Directory -Force -Path $dstPawn | Out-Null }
+            foreach ($f in @('pawnio.inf', 'PawnIO.sys', 'PawnIO.cat', 'PawnIOLib.dll')) {
+                $s = Join-Path $srcPawn $f
+                if (Test-Path $s) { Copy-Item $s (Join-Path $dstPawn $f) -Force }
+            }
+            Log '已同步 PawnIO 驱动包（inf / sys / cat / 用户态库）' 'DarkGray'
+        }
 
         # ---------------- 3a. 同步契约样本 tests\fixtures
         # 为什么必须同步（2026-11-25）：`--selftest` 的 DTO 往返比对读的就是这份样本。

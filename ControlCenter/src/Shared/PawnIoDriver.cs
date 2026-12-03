@@ -25,11 +25,22 @@ namespace QControl.Shared;
 ///    再装驱动），所以"另外装一个 PawnIO 就正常了"。
 ///    结论：本文件必须自己建设备节点，顺序不能反 —— 先建节点，再装驱动。
 ///
+/// ⚠️ 第二个坑（同一天查出来）：**驱动包的字节不能被动**。cat 里存的是
+///    inf / sys 的逐字节哈希，装之前 Windows 会重新算一遍。仓库里 `pawnio.inf`
+///    曾被 .gitattributes 的 `text=auto eol=lf` 规范成 LF（官方原件是 CRLF，
+///    1214 → 1163 字节），装驱动恒失败于
+///    `ERROR_FILE_HASH_NOT_IN_CATALOG (0xE000024B)`，一个字节都装不进去。
+///    这类失败在"早就装过官方 PawnIO"的机器上看不出来（节点在、驱动在），
+///    只有干净系统才暴露 —— 所以两个坑都得填。
+///
 /// ⚠️ 「装好了没有」不能看注册表里有没有 Enum 键、也不能看服务在不在：节点建好后
 ///    驱动可能因为签名 / 文件缺失根本没起来（设备管理器里一个黄色感叹号），
 ///    这两种判据都会说"已装"，于是永远不重试、读数永远空着。
-///    这里用 `CM_Get_DevNode_Status`：有配置问题码（28 没驱动 / 39 驱动损坏 /
-///    52 签名验证失败 …）就不算装好。
+///    这里用 `CM_Get_DevNode_Status` **加** 节点上的 `Service` 值：有配置问题码
+///    （28 没驱动 / 39 驱动损坏 / 52 签名验证失败 …），或者节点根本没绑驱动服务，
+///    都不算装好。
+///    ⚠️ 只看 `CM_Get_DevNode_Status` 不够：自己建出来的空节点（没有 Service、
+///    没有驱动）在 CM 眼里**没有** DN_HAS_PROBLEM，会被误判成"就绪"、永不重试。
 ///
 /// ⚠️ 装驱动要管理员。非管理员调用会失败在 `SetupDiCallClassInstaller` /
 ///    `SetupCopyOEMInf` 上，错误码照实写进日志。
@@ -53,18 +64,50 @@ internal static class PawnIoDriver
 
     /// <summary>
     /// 设备当前的问题码：**0 = 正常可用**；大于 0 = 有配置问题（见 <see cref="DescribeProblem"/>）；
-    /// `-1` = 连设备节点都没有（干净系统 / 被卸载过）。
+    /// `-1` = 没有可用的设备节点（干净系统 / 被卸载过 / 只有幽灵节点）。
     /// </summary>
     public static int Problem()
     {
+        var present = 0;
+        var worst = 0;
+
         foreach (var id in EnumerateInstances())
         {
-            if (!CmLocateDevNode(out var dn, id, CmLocateNormal)) continue;
+            if (!CmLocateDevNode(out var dn, id, CmLocateNormal)) continue;   // 幽灵节点不算
+            present++;
+
+            // 节点在但没绑驱动服务 = 我们建设备节点那一步成功了、装驱动那一步没成功。
+            // 这种空节点在 CM 眼里没有 DN_HAS_PROBLEM，只看状态会误判成"就绪"。
+            if (!HasDriverBound(id))
+            {
+                if (worst == 0) worst = ProblemNoDriver;
+                continue;
+            }
+
             if (!CmGetDevNodeStatus(out var status, out var problem, dn)) continue;
-            if ((status & DnHasProblem) == 0) return 0;   // 找到可用的那个就够
-            if (problem != 0) return (int)problem;
+            if ((status & DnHasProblem) == 0) return 0;      // 找到一个真正能用的就够
+            if (worst == 0) worst = (int)problem;
         }
-        return -1;
+
+        return present == 0 ? NoNode : worst;
+    }
+
+    /// <summary><see cref="Problem"/> 的"没有节点"。</summary>
+    private const int NoNode = -1;
+
+    /// <summary>`CM_PROB_FAILED_INSTALL`：节点在、驱动没装上。</summary>
+    private const int ProblemNoDriver = 28;
+
+    /// <summary>节点上有没有绑定驱动服务（`Enum\ROOT\PAWNIO\&lt;实例&gt;\Service` 非空）。</summary>
+    private static bool HasDriverBound(string instanceId)
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"SYSTEM\CurrentControlSet\Enum\" + instanceId);
+            return k?.GetValue("Service") is string s && s.Length > 0;
+        }
+        catch { return false; }
     }
 
     /// <summary>节点在、驱动也起来了（没有配置问题码）。</summary>
@@ -73,7 +116,7 @@ internal static class PawnIoDriver
     /// <summary>问题码 → 人话（日志与界面提示用）。</summary>
     public static string DescribeProblem(int problem) => problem switch
     {
-        -1 => "系统里没有 Root\\PawnIO 设备节点（驱动没装，或节点被删过）",
+        -1 => "没有可用的 Root\\PawnIO 设备节点（驱动没装、节点被删过，或只剩幽灵节点）",
         0 => "就绪",
         28 => "设备在，但没有安装驱动（配置问题码 28）",
         39 => "驱动文件损坏或被系统阻止加载（配置问题码 39）",
@@ -179,8 +222,30 @@ internal static class PawnIoDriver
             return null;
         }
         // 不致命：下一步还会用驱动包里的 INF 直接装；这里只记账
-        log?.Invoke($"PawnIO：INF 收进 DriverStore 失败 err={err}（{new Win32Exception(err).Message}）");
+        log?.Invoke("PawnIO：INF 收进 DriverStore 失败 " + DescribeError(err));
         return null;
+    }
+
+    /// <summary>
+    /// Win32 / SetupAPI 错误码 → 日志文本。**一定要带十六进制**：SETUPAPI 的
+    /// 0xE0xxxxxx 在十进制下是一串看不懂的负数，翻文档全靠这个十六进制值。
+    /// </summary>
+    private static string DescribeError(int err)
+    {
+        var hint = (uint)err switch
+        {
+            // 驱动包被改过：cat 里的哈希与实际文件对不上
+            0xE000024Bu => "（文件哈希不在 cat 目录里：驱动包被改过，最常见的是 inf 的行尾被换行规范化动过）",
+            0xE0000247u => "（INF 没有配套的 cat）",
+            0xE0000248u => "（cat 的签名被系统策略拒绝）",
+            0xE000020Bu => "（没有匹配的设备实例：设备节点还没建）",
+            _ => "",
+        };
+        var text = "";
+        try { text = new Win32Exception(err).Message; } catch { /* 忽略 */ }
+        if (string.IsNullOrWhiteSpace(text) || text.StartsWith("Unknown", StringComparison.OrdinalIgnoreCase))
+            text = "";
+        return $"err=0x{err:X8}" + (text.Length > 0 ? "（" + text + "）" : "") + hint;
     }
 
     /// <summary>
@@ -194,7 +259,7 @@ internal static class PawnIoDriver
         var set = SetupDiCreateDeviceInfoList(ref guid, IntPtr.Zero);
         if (set == IntPtr.Zero || set == InvalidHandle)
         {
-            log?.Invoke("PawnIO：建设备节点失败（CreateDeviceInfoList）err=" + Marshal.GetLastWin32Error());
+            log?.Invoke("PawnIO：建设备节点失败（CreateDeviceInfoList）" + DescribeError(Marshal.GetLastWin32Error()));
             return false;
         }
 
@@ -204,7 +269,7 @@ internal static class PawnIoDriver
             if (!SetupDiCreateDeviceInfo(set, "PawnIO", ref guid, "PawnIO",
                                         IntPtr.Zero, DicdGenerateId, ref data))
             {
-                log?.Invoke("PawnIO：建设备节点失败（CreateDeviceInfo）err=" + Marshal.GetLastWin32Error());
+                log?.Invoke("PawnIO：建设备节点失败（CreateDeviceInfo）" + DescribeError(Marshal.GetLastWin32Error()));
                 return false;
             }
 
@@ -212,16 +277,14 @@ internal static class PawnIoDriver
             var id = Encoding.Unicode.GetBytes(HardwareId + "\0\0");
             if (!SetupDiSetDeviceRegistryProperty(set, ref data, SpdrpHardwareId, id, id.Length))
             {
-                log?.Invoke("PawnIO：建设备节点失败（写硬件 ID）err=" + Marshal.GetLastWin32Error());
+                log?.Invoke("PawnIO：建设备节点失败（写硬件 ID）" + DescribeError(Marshal.GetLastWin32Error()));
                 return false;
             }
 
             if (!SetupDiCallClassInstaller(DifRegisterDevice, set, ref data))
             {
-                var err = Marshal.GetLastWin32Error();
-                // 0xE0000203 / ERROR_DEVINST_ALREADY_EXISTS：节点已经在了（多实例编号冲突），
-                // 不是我们的错，接着装驱动即可。
-                log?.Invoke($"PawnIO：注册设备节点失败 err={err}（{new Win32Exception(err).Message}）");
+                log?.Invoke("PawnIO：注册设备节点失败" + DescribeError(Marshal.GetLastWin32Error())
+                            + "（非管理员会在这里被拒）");
                 return false;
             }
 
@@ -237,19 +300,32 @@ internal static class PawnIoDriver
     /// <summary>装不上时撤掉刚建的节点，别在设备管理器里留一个黄色感叹号。</summary>
     private static void RemoveDeviceNode(Action<string>? log)
     {
+        // 空的设备信息集（不绑类）才能装任意类的实例：SetupDiCreateDeviceInfoList
+        // 的第一个参数传 NULL。以前用 SetupDiGetClassDevs + DIGCF_ALLCLASSES，
+        // 在"设备刚建、还没绑驱动"的实例上打不开，于是删除静默失败。
         foreach (var id in EnumerateInstances())
         {
-            if (!CmLocateDevNode(out var dn, id, 0)) continue;
-            if (CmGetDevNodeStatus(out var status, out _, dn) && (status & DnHasProblem) == 0) continue;
+            if (!CmLocateDevNode(out _, id, CmLocateNormal)) continue;
 
-            var guid = DeviceClassGuid();
-            var set = SetupDiGetClassDevs(ref guid, null, IntPtr.Zero, DigcfAllClasses);
-            if (set == IntPtr.Zero || set == InvalidHandle) return;
+            var set = SetupDiCreateEmptyDeviceInfoList(IntPtr.Zero, IntPtr.Zero);
+            if (set == IntPtr.Zero || set == InvalidHandle)
+            {
+                log?.Invoke("PawnIO：撤节点失败（建设备信息集）" + DescribeError(Marshal.GetLastWin32Error()));
+                return;
+            }
             try
             {
                 var data = new SpDevInfoData { cbSize = Marshal.SizeOf<SpDevInfoData>() };
-                if (SetupDiOpenDeviceInfo(set, id, IntPtr.Zero, 0, ref data))
-                    SetupDiCallClassInstaller(DifRemove, set, ref data);
+                if (!SetupDiOpenDeviceInfo(set, id, IntPtr.Zero, 0, ref data))
+                {
+                    log?.Invoke("PawnIO：撤节点失败（打开实例）" + DescribeError(Marshal.GetLastWin32Error()));
+                    return;
+                }
+                if (!SetupDiCallClassInstaller(DifRemove, set, ref data))
+                {
+                    log?.Invoke("PawnIO：撤节点失败（DIF_REMOVE）" + DescribeError(Marshal.GetLastWin32Error()));
+                    return;
+                }
             }
             finally { SetupDiDestroyDeviceInfoList(set); }
 
@@ -273,8 +349,7 @@ internal static class PawnIoDriver
             if (string.IsNullOrEmpty(inf)) continue;
             if (!UpdateDriverForPlugAndPlayDevices(IntPtr.Zero, HardwareId, inf!, InstallFlagForce, out var reboot))
             {
-                var err = Marshal.GetLastWin32Error();
-                log?.Invoke($"PawnIO：装驱动失败 err={err}（{new Win32Exception(err).Message}）·INF={inf}");
+                log?.Invoke("PawnIO：装驱动失败 " + DescribeError(Marshal.GetLastWin32Error()) + " ·INF=" + inf);
                 continue;
             }
             if (reboot) log?.Invoke("PawnIO：驱动已装好，系统要求重启才生效");
@@ -346,7 +421,6 @@ internal static class PawnIoDriver
     private const int SpostPath = 1;
     private const int ErrorFileExists = 183;
     private const int InstallFlagForce = 0x00000001;
-    private const int DigcfAllClasses = 0x00000004;
     private const int DicdGenerateId = 0x00000001;
     private const int DifRegisterDevice = 0x00000019;   // 25
     private const int DifRemove = 0x00000005;
@@ -367,6 +441,13 @@ internal static class PawnIoDriver
         public IntPtr Reserved;
     }
 
+    [DllImport("setupapi.dll", SetLastError = true)]
+    private static extern IntPtr SetupDiCreateDeviceInfoList(IntPtr classGuid, IntPtr hwndParent);
+
+    /// <summary>同上，但第一个参数可能为 NULL（空设备信息集，不绑类）。</summary>
+    [DllImport("setupapi.dll", EntryPoint = "SetupDiCreateDeviceInfoList", SetLastError = true)]
+    private static extern IntPtr SetupDiCreateEmptyDeviceInfoList(IntPtr classGuid, IntPtr hwndParent);
+
     [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr SetupDiCreateDeviceInfoList(ref Guid classGuid, IntPtr hwndParent);
 
@@ -386,9 +467,6 @@ internal static class PawnIoDriver
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetupDiCallClassInstaller(
         int installFunction, IntPtr deviceInfoSet, ref SpDevInfoData deviceInfoData);
-
-    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr SetupDiGetClassDevs(ref Guid classGuid, string? enumerator, IntPtr hwndParent, int flags);
 
     [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
