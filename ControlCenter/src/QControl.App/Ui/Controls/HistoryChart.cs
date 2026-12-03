@@ -24,7 +24,8 @@ namespace QControl.App.Ui.Controls;
 ///   · X 按**真实时间戳**映射（见 <see cref="Axis"/>），不再是 i/(N-1) 均匀铺开；
 ///     只有 ts 全缺/全相同时才退回索引轴；
 ///   · 缺数据的点 **断开**（独显直连时没有 GPU 温度，连线跨过去就是假数据）；
-///   · 悬停钉的是"距最新点第 N 个"（相对偏移），不是绝对下标 —— 滑动窗口里下标会平移；
+///   · 悬停钉的是采样点的**绝对时间戳**，不是下标也不是相对偏移 —— 窗口按时间裁剪、
+///     点数随采样间隔（1.0~1.9 秒）变，两种下标每帧都会指向别的采样点；
 ///   · 提示框默认放右、放不下翻左、再夹进画布。
 ///
 /// ⚠️ 为什么不用 LiveCharts/ScottPlot：一个折线图不值得再进一个 NuGet 依赖（项目零依赖），
@@ -75,7 +76,10 @@ internal sealed class HistoryChart : FrameworkElement
             FontWeights.Medium, FontStretches.Normal);
 
     private IReadOnlyList<HistoryPointsItemDto>? _points;
-    private int? _hover;                 // 距最新点的偏移（0 = 最新）
+    // 悬停锚点 = 采样点的绝对时间戳（秒）。不能用「距最新点第 N 个」：缓冲按时间裁剪、
+    // 点数随采样间隔抖动，偏移不变时每帧指向的是不同的采样点 —— 表现为白线往右爬、
+    // 「N 秒前」却不动、读数乱跳（2026-12-03 实机复现）。
+    private double? _hoverT;
     private Point _hoverAt;
     private bool _light;
     private int _rpmMax = 5000;          // 与 FanDial / fan_rpm_scale 同源；默认 5000
@@ -101,7 +105,12 @@ internal sealed class HistoryChart : FrameworkElement
     public void SetData(IReadOnlyList<HistoryPointsItemDto>? points)
     {
         _points = points;
-        if (points is null) _hover = null;
+        // 锚点被 150 秒窗口挤出去 ⇒ 不再画。留着它会让提示框永远指着图上最左边那个点，
+        // 却拿着窗口外的旧读数。
+        if (points is null || points.Count == 0)
+            _hoverT = null;
+        else if (_hoverT is double t && points[0].T is double t0 && t < t0)
+            _hoverT = null;
         InvalidateVisual();
     }
 
@@ -239,9 +248,19 @@ internal sealed class HistoryChart : FrameworkElement
     private void DrawHover(DrawingContext dc, UiPalette pal, double dpi, double w, double h,
                            double pad, IReadOnlyList<HistoryPointsItemDto> points)
     {
-        if (_hover is not int back) return;
+        if (_hoverT is not double anchor) return;
         var n = points.Count;
-        var index = Math.Clamp(n - 1 - back, 0, n - 1);
+        // 按绝对时间戳找回那一个采样点（墙钟回拨让 T 不单调时取最接近的）。
+        // 这里必须按 T、不能按偏移或下标：数据每秒换一份，后两者都会指向别的时刻。
+        var index = -1;
+        var bestD = double.MaxValue;
+        for (var i = 0; i < n; i++)
+        {
+            if (points[i].T is not double t) continue;
+            var d = Math.Abs(t - anchor);
+            if (d < bestD) { bestD = d; index = i; }
+        }
+        if (index < 0) return;
         var point = points[index];
         var x = XAt(index, points, BuildAxis(points), w, pad);
 
@@ -317,7 +336,16 @@ internal sealed class HistoryChart : FrameworkElement
 
         var pos = e.GetPosition(this);
         var w = ActualWidth;
+        var h = ActualHeight;
         var pad = PlotPad(w);       // ⚠️ 必须与 OnRender 同一份（见 PlotPad 的说明）
+
+        // 绘图区之外（刻度留白 / 上下边）不算悬停：鼠标已经离开曲线，
+        // 提示框就不该留在图上跟着数据滚动。
+        if (pos.X < pad || pos.X > w - pad || pos.Y < 8 || pos.Y > h - 20)
+        {
+            ClearHover();
+            return;
+        }
 
         // 反查：找横坐标离鼠标最近的那个点。
         // 按时间映射之后 i 与 x 不再等比（间隔在 1.0~1.9 秒之间抖），
@@ -332,17 +360,24 @@ internal sealed class HistoryChart : FrameworkElement
             if (dx < bestDx) { bestDx = dx; best = i; }
         }
 
-        _hover = points.Count - 1 - best;
+        // 钉绝对时间戳，而不是「距最新第 N 个」：后者在缓冲增长/裁剪时每帧换点，
+        // 白线会往右爬、秒数却不动（见字段说明）。
+        _hoverT = points[best].T;
         _hoverAt = pos;
+        InvalidateVisual();
+    }
+
+    private void ClearHover()
+    {
+        if (_hoverT is null) return;
+        _hoverT = null;
         InvalidateVisual();
     }
 
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
-        if (_hover is null) return;
-        _hover = null;
-        InvalidateVisual();
+        ClearHover();
     }
 
     // ---------------------------------------------------------------- 小工具
