@@ -361,7 +361,7 @@ public sealed partial class AppState : IDisposable
             Truthy(_model.Get(JsonValue.Create(false), "log", "auto")),
             (int)(Num(_model.Get(JsonValue.Create(90), "log", "auto_temp")) ?? 90));
 
-        // 硬件防护策略（presets.guard：阈值 / 开关 / 禁写名单追加项 / 写入护栏参数）。
+        // 硬件防护策略（presets.guard：阈值 / 禁写名单追加项 / 写入护栏参数；总开关常开）。
         // 只读配置、不碰硬件；判定要到采样循环第一拍才开始（见 TickGuard）。
         ApplyGuardPolicy(verbose: true);
     }

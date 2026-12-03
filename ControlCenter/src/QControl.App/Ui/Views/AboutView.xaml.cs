@@ -1418,24 +1418,17 @@ public partial class AboutView : UserControl
             _guardActiveValue.Text = "--";
             _guardLastValue.Text = "--";
             _guardWriteValue.Text = "--";
-            GuardSwitch.IsOn = false;
-            GuardSwitch.IsEnabled = false;
-            GuardSwitchHint.Text = "读不到防护状态（后端可能还没就绪，重启控制中心后再看）";
             return;
         }
 
-        var enabled = g["enabled"]?.GetValue<bool>() == true;
         var level = g["level"]?.GetValue<string>() ?? "ok";
         var unacked = IntOf(g["alerts"]?["unacked"]);
 
-        GuardTagBox.Style = (Style)FindResource(!enabled ? "CardTag"
-            : level == "critical" ? "CardTagHot"
+        GuardTagBox.Style = (Style)FindResource(level == "critical" ? "CardTagHot"
             : level == "warn" ? "CardTagWarn" : "CardTagOk");
-        GuardTag.Style = (Style)FindResource(!enabled ? "CardTagText"
-            : level == "critical" ? "CardTagTextHot"
+        GuardTag.Style = (Style)FindResource(level == "critical" ? "CardTagTextHot"
             : level == "warn" ? "CardTagTextWarn" : "CardTagTextOk");
-        GuardTag.Text = !enabled ? "已关闭"
-            : level == "critical" ? "危险"
+        GuardTag.Text = level == "critical" ? "危险"
             : level == "warn" ? (unacked > 0 ? $"告警 · {unacked}" : "告警")
             : "正常";
 
@@ -1465,7 +1458,7 @@ public partial class AboutView : UserControl
         var active = g["active"] as JsonArray;
         if (active is null || active.Count == 0)
         {
-            _guardActiveValue.Text = enabled ? "无" : "未判定（总开关关着）";
+            _guardActiveValue.Text = "无";
             _guardActiveValue.ToolTip = null;
         }
         else
@@ -1517,15 +1510,6 @@ public partial class AboutView : UserControl
             _guardWriteValue.Text = "无待确认写入";
             _guardWriteValue.ToolTip = "MSR 写入会在稳定运行 60 秒后自动确认。";
         }
-
-        // ---- 总开关 ----
-        var pol = g["policy"] as JsonObject;
-        GuardSwitch.IsOn = enabled;
-        GuardSwitch.IsEnabled = true;
-        GuardSwitchHint.Text = enabled
-            ? $"CPU ≥ {NumText(pol?["cpu_warn_c"])} ℃ 持续 {NumText(pol?["warn_s"])} 秒起报；"
-              + $"写命令 {NumText(pol?["write_max"])} 次 / {NumText(pol?["write_window_s"])} 秒超限即拦"
-            : "已关闭：不判定、不告警，写入护栏也一起停";
     }
 
     private static string CapName(string key) => key switch
@@ -1547,30 +1531,6 @@ public partial class AboutView : UserControl
             if (v.TryGetValue<int>(out var i)) return i.ToString(CultureInfo.InvariantCulture);
         }
         return "--";
-    }
-
-    /// <summary>
-    /// 防护总开关。关掉 = 连写入护栏一起停，所以后端要求管理员；
-    /// 非管理员会被 403 挡住 —— 这里如实报出来，并把开关拨回真值（不假装关掉了）。
-    /// </summary>
-    private async void GuardSwitch_Click(object sender, RoutedEventArgs e)
-    {
-        if (_busy) return;
-        var want = !GuardSwitch.IsOn;
-        _busy = true;
-        try
-        {
-            var r = await Task.Run(() => _api.Post("/api/guard/config",
-                new JsonObject { ["enabled"] = want }));
-            Toast(r.Ok
-                ? (want ? "硬件防护已开启" : "硬件防护已关闭（写入护栏一起停）")
-                : r.Why("切换防护开关失败"), r.Ok);
-        }
-        finally
-        {
-            _busy = false;
-            LoadGuard();      // 无论成败都回到真值
-        }
     }
 
     /// <summary>把告警标为已读。只改未读标记，不删记录、不影响正在生效的判定。</summary>

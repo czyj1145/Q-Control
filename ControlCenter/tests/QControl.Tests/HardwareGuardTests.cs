@@ -237,21 +237,19 @@ public sealed class HardwareGuardTests
         Assert.Contains(GuardCodes.WriteStorm, after.Cleared);
     }
 
-    // ================================================================ 开关
+    // ================================================================ 总开关（常开）
 
     [Fact]
-    public void 总开关关掉就不判定_开了重新开始()
+    public void 配置写关总开关也拦不住_并留说明()
     {
-        var w = Make(out var p);
-        w.Update(0, S(cpu: 101));
+        var p = GuardPolicy.FromJson(new JsonObject { ["enabled"] = false }, out var notes);
+        Assert.True(p.Enabled);                    // 恒真：谁都关不掉
+        Assert.Contains(notes, n => n.Contains("enabled"));
 
-        p.Enabled = false;
-        var off = w.Update(1, S(cpu: 101));
-        Assert.Empty(off.Active);
-
-        p.Enabled = true;
-        var on = Feed(w, 2, 5, S(cpu: 101));
-        Assert.Contains(on.Active, a => a.Code == GuardCodes.ThermalCritical);
+        // 老配置里那句 false 不能让判定器停摆
+        var w = new GuardWatch { Policy = p };
+        var r = Feed(w, 0, 6, S(cpu: 101));
+        Assert.Contains(r.Active, a => a.Code == GuardCodes.ThermalCritical);
     }
 
     // ================================================================ 写入护栏

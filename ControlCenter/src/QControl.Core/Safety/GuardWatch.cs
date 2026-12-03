@@ -73,7 +73,7 @@ public sealed class GuardWatch
         }
     }
 
-    /// <summary>清空全部状态（关开关 / 采集期间 / 用户手动复位时用）。</summary>
+    /// <summary>清空全部状态（采集期间 / 用户手动复位时用）。</summary>
     public void Reset()
     {
         _active.Clear();
@@ -86,13 +86,6 @@ public sealed class GuardWatch
     /// </summary>
     public GuardSnapshot Update(double now, GuardSample s)
     {
-        if (!Policy.Enabled)
-        {
-            var had = _active.Count > 0;
-            Reset();
-            return had ? new GuardSnapshot([], [], [], null) : GuardSnapshot.Empty;
-        }
-
         var raised = new List<GuardAlert>();
         var cleared = new List<string>();
 

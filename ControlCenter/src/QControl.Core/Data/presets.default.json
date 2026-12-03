@@ -284,7 +284,6 @@
   "enabled": true
  },
  "guard": {
-  "enabled": true,
   "cpu_warn_c": 95,
   "cpu_crit_c": 100,
   "gpu_warn_c": 85,

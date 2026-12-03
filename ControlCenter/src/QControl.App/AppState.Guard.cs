@@ -72,7 +72,7 @@ public sealed partial class AppState
         if (verbose)
         {
             foreach (var n in notes) Console.WriteLine("[guard] 配置：" + n);
-            Console.WriteLine($"[guard] 策略已套用：{(p.Enabled ? "开启" : "**关闭**")}"
+            Console.WriteLine($"[guard] 策略已套用（总开关常开）"
                               + $"，高温 {p.CpuWarnC:0.#}/{p.CpuCritC:0.#} ℃（CPU）"
                               + $"、{p.GpuWarnC:0.#}/{p.GpuCritC:0.#} ℃（GPU）"
                               + $"，写入护栏 {(p.StormEnforce ? "拦截" : "只告警")}"
@@ -91,16 +91,6 @@ public sealed partial class AppState
         if (++_guardCfgTick % 20 == 0)
         {
             try { ApplyGuardPolicy(); } catch { /* 配置读不出来就继续用上一份 */ }
-        }
-
-        if (!_guardPolicy.Enabled)
-        {
-            if (_guardSnap.Active.Count > 0)
-            {
-                _guardWatch.Reset();
-                _guardSnap = GuardSnapshot.Empty;
-            }
-            return;
         }
 
         // 采集期间不判定：那段时间的温度/转速是我们故意造出来的
@@ -255,6 +245,7 @@ public sealed partial class AppState
         return new JsonObject
         {
             ["ok"] = true,
+            // 只读真值，恒 true：旧客户端仍读这个字段，但它已经不是开关了
             ["enabled"] = _guardPolicy.Enabled,
             // ok / warn / critical —— 界面右上角那颗点用它
             ["level"] = _guardSnap.Highest is { } h ? GuardSeverityText.Key(h) : "ok",
@@ -340,29 +331,28 @@ public sealed partial class AppState
     /// 改防护策略（`POST /api/guard/config`）。**只写配置，不碰硬件**。
     ///
     /// <para>
-    /// 权限：关掉总开关 / 放开写入拦截（`write_enforce=false`）**需要管理员** ——
-    /// 防护是"默认就该在"的那一层，把它拆掉不该由一个普通调用者决定。
+    /// 总开关固定开启：`enabled` 不在可写白名单里，传进来只会进 `ignored`。
+    /// 放开写入拦截（`write_enforce=false`）**需要管理员** —— 那道护栏不该由普通调用者拆掉；
     /// 收紧（调低阈值、开拦截）不需要权限。
     /// </para>
     /// </summary>
     public JsonObject SetGuardConfig(JsonObject body)
     {
-        var relax = (body["enabled"] is { } en && !Truthy(en))
-                    || (body["write_enforce"] is { } we && !Truthy(we));
+        var relax = body["write_enforce"] is { } we && !Truthy(we);
 
         if (relax && !_ec.IsAdmin())
         {
             return new JsonObject
             {
                 ["ok"] = false,
-                ["error"] = "关闭硬件防护需要管理员权限（防护默认开启，不能由一个普通调用者拆掉）",
+                ["error"] = "放开写入拦截需要管理员权限（防护总开关常开，写入护栏不能由普通调用者拆掉）",
             };
         }
 
         // 只认白名单里的键：别的键一律不写进配置（避免把 typo 变成"看起来配了、其实没生效"）
         var allowed = new HashSet<string>(StringComparer.Ordinal)
         {
-            "enabled", "cpu_warn_c", "cpu_crit_c", "gpu_warn_c", "gpu_crit_c",
+            "cpu_warn_c", "cpu_crit_c", "gpu_warn_c", "gpu_crit_c",
             "warn_s", "crit_s", "clear_s", "hysteresis_c", "reraise_s",
             "denied_count", "denied_window_s",
             "write_max", "write_window_s", "write_cooldown_s", "write_enforce",
@@ -377,13 +367,22 @@ public sealed partial class AppState
             patch[k] = v?.DeepClone();
         }
         if (patch.Count == 0)
-            return new JsonObject { ["ok"] = false, ["error"] = "没有可写的键（见 GET /api/guard 的 policy 段）" };
+            return new JsonObject
+            {
+                ["ok"] = false,
+                ["error"] = body.ContainsKey("enabled")
+                    ? "防护总开关固定开启，不可关闭（enabled 已忽略）"
+                    : "没有可写的键（见 GET /api/guard 的 policy 段）",
+            };
 
         var set = _model.Set(["guard"], patch);
         if (!set.Ok)
             return new JsonObject { ["ok"] = false, ["error"] = set.Error };
 
-        var notes = ApplyGuardPolicy(verbose: true);
+        var notes = new List<string>();
+        if (body.ContainsKey("enabled"))
+            notes.Add("防护总开关固定开启，enabled 已忽略（这一项不用再传）");
+        notes.AddRange(ApplyGuardPolicy(verbose: true));
 
         return new JsonObject
         {

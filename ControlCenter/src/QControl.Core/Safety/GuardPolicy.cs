@@ -13,6 +13,12 @@ namespace QControl.Core.Safety;
 /// </para>
 ///
 /// <para>
+/// ⚠️ 总开关**常开、不可关**：配置与接口里的 `enabled` 都不再参与判定，只读回执里仍保留
+/// 这个字段（恒 true）给旧客户端看。防护是"默认就该在"的一层，关掉它连写入护栏一起停，
+/// 代价远大于误报一次；要调行为请改下面的阈值，不要试图拆掉整个开关。
+/// </para>
+///
+/// <para>
 /// ⚠️ 默认值的原则：**只在"真的不对"时才报警**。
 /// <list type="bullet">
 /// <item>CPU 95 ℃ 起报（与风扇曲线的 `temp_wall` 同一个口径），100 ℃ 才算危险；</item>
@@ -30,8 +36,10 @@ namespace QControl.Core.Safety;
 /// </summary>
 public sealed class GuardPolicy
 {
-    /// <summary>总开关。关掉 = 不判定、不告警（写入护栏也一起停）。默认开。</summary>
-    public bool Enabled { get; set; } = true;
+    /// <summary>
+    /// 总开关（只读，恒 true）。配置里的 `enabled` 已被忽略；保留字段只为兼容只读回执。
+    /// </summary>
+    public bool Enabled => true;
 
     /// <summary>CPU 高温告警线（℃）。</summary>
     public double CpuWarnC { get; set; } = 95;
@@ -95,7 +103,10 @@ public sealed class GuardPolicy
         notes = [];
         if (cfg is null) return p;
 
-        if (cfg["enabled"] is { } en) p.Enabled = Devices.Device.Truthy(en);
+        // 总开关常开：老配置里可能还留着 enabled=false，不能让它把防护关掉。
+        // 只在用户真的写了"关"的时候留一条说明，免得他以为配置生效了。
+        if (cfg["enabled"] is { } en && !Devices.Device.Truthy(en))
+            notes.Add("enabled（防护总开关）已固定开启，配置里的 false 不再生效（这一项可以删掉）");
 
         p.CpuWarnC = ClampD(cfg["cpu_warn_c"], p.CpuWarnC, 60, 110, "cpu_warn_c", notes);
         p.CpuCritC = ClampD(cfg["cpu_crit_c"], p.CpuCritC, 61, 115, "cpu_crit_c", notes);
@@ -133,7 +144,10 @@ public sealed class GuardPolicy
         return p;
     }
 
-    /// <summary>回执里的策略段（字段名与 `presets.guard` 一致，改完立刻能对表）。</summary>
+    /// <summary>
+    /// 回执里的策略段（字段名与 `presets.guard` 一致，改完立刻能对表）。
+    /// `enabled` 恒为 true：它是只读真值，不是可写开关。
+    /// </summary>
     public JsonObject ToJson() => new()
     {
         ["enabled"] = Enabled,

@@ -74,8 +74,8 @@ internal static class PostHandlers
             "/api/app/update/install" => Ok(st.InstallUpdate()),
 
             // ---- 硬件防护（2026-12-02）----
-            // 只写 presets.guard：阈值 / 开关 / 禁写名单追加项 / 写入护栏参数。
-            // 不写 EC、不写 MSR；关总开关与放开写入拦截要管理员（见 AppState.SetGuardConfig）。
+            // 只写 presets.guard：阈值 / 禁写名单追加项 / 写入护栏参数。
+            // 不写 EC、不写 MSR；总开关常开不可改，放开写入拦截要管理员（见 AppState.SetGuardConfig）。
             "/api/guard/config" => GuardConfig(req, st),
             // 告警已读（只改内存标记，不删记录）
             "/api/guard/ack" => GuardAck(req, st),
@@ -1596,8 +1596,8 @@ internal static class PostHandlers
     /// 两类请求分开处理：
     /// <list type="bullet">
     /// <item><b>收紧</b>（调低阈值、开拦截、追加禁写项）—— 谁都允许，那是加保险；</item>
-    /// <item><b>放开</b>（关总开关、`write_enforce:false`）—— 需要管理员，返回 403。
-    ///   理由见 `AppState.SetGuardConfig`：防护默认就该在，拆掉它不该由普通调用者决定。</item>
+    /// <item><b>放开</b>（`write_enforce:false`）—— 需要管理员，返回 403。
+    ///   总开关固定开启，`enabled` 传进来只会进 `ignored`，谁都关不掉。</item>
     /// </list>
     /// </para>
     /// <para>
