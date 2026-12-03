@@ -362,11 +362,12 @@ internal partial class CpuTuningPanel : UserControl
         _pl1 = Int(mine, "pl1_w");
         _pl2 = Int(mine, "pl2_w");
 
-        // 这套还没存过墙（新机型没观测到固件墙）时，滑块不能停在控件下限当起点 ——
-        // 用**这一拍 MSR 里的真值**做起点与基线：用户拖了才提交，不动就一个字节都不写。
-        // 这不是把别人的设定抄进配置（TS 的值不会被存），只是让"当前墙"有个可调的出发点。
-        var shownPl1 = _pl1 ?? p.Pl1;
-        var shownPl2 = _pl2 ?? p.Pl2;
+        // 这套的墙要么**成对**来自配置，要么**成对**用当前 MSR 真值 —— 不能一头配置、
+        // 一头硬件：那会拼出一对 PL2 < PL1 的假墙，配对校验直接把「应用」置灰。
+        // 用户拖动后成对提交，第一次应用就把这套补完整；不动就一个字节都不写。
+        var wallsComplete = _pl1 is not null && _pl2 is not null;
+        var shownPl1 = wallsComplete ? _pl1 : (p.Pl1 ?? _pl1);
+        var shownPl2 = wallsComplete ? _pl2 : (p.Pl2 ?? _pl2);
 
         // 上限跟着起点放大：别的机型原厂墙可能高于本机默认量程（如 PL2 200 W）。
         Pl1Slider.Maximum = Math.Max(CpuPowerLimit.Pl1Max, shownPl1 ?? 0);
@@ -462,12 +463,14 @@ internal partial class CpuTuningPanel : UserControl
         else if (!hasWallBase)
             StateLine.Text = $"当前在用「{name2}」。这套还没有功耗墙记录，也读不到 CPU 当前墙；这里只能调欠压。";
         else if (!wallSaved)
-            StateLine.Text = $"当前在用「{name2}」。这套的功耗墙还没存完整，滑块上是 CPU 当前值 "
-                             + $"{_basePl1} / {_basePl2} W；成对调好再点「应用」才会写进这套。";
+            StateLine.Text = $"当前在用「{name2}」。这套的功耗墙还没存完整"
+                             + (_pl1 is { } only ? $"（存了 PL1 {only} W）" : "")
+                             + $"，滑块上是 CPU 当前值 {_basePl1} / {_basePl2} W；"
+                             + "调好后点「应用」会成对写进这套。";
         else
             StateLine.Text = p.DptfPl1 is { } cap
                 ? $"当前在用「{name2}」。固件按系统模式给出的上限是 {cap} W —— "
-                  + (_pl1 is { } minePl && minePl > cap
+                  + (_basePl1 is { } minePl && minePl > cap
                         ? $"这套设的 {minePl} W 高于它，实际仍只有 {cap} W。"
                         : "这套设的值更严，实际按这套跑。")
                 : $"当前在用「{name2}」。读不到固件那份上限（实际值以 CPU 里的 MSR 为准）。";
