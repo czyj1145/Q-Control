@@ -127,7 +127,8 @@ public static class CpuPowerBoot
         LastRollback = (bad, restored);
 
         Console.Error.WriteLine("[cpu] 上次写入后没能确认（蓝屏 / 断电 / 强杀）："
-                                + $"已放弃 {Describe(bad)}，回退到 {Describe(restored)}");
+                                + $"已放弃 {Describe(bad)}，记录回退到 {Describe(restored)}"
+                                + "（总开关随之关闭，不往 MSR 写值）");
         return (bad, restored);
     }
 

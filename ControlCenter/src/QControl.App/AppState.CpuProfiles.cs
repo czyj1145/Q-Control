@@ -86,19 +86,26 @@ public sealed partial class AppState
         {
             // 交回固件：机器级墙来自档案或开机观测；没有就只归零电压，不猜墙。
             var fw = FirmwarePl();
-            if (fw is { } w)
-                PowerPlans.SetCpuLimit(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0);
-            else
-                PowerPlans.SetCpuLimit(null, null, 0, 0, 0, 0, 0, 0);
+            var r = fw is { } w
+                ? PowerPlans.SetCpuLimit(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0)
+                : PowerPlans.SetCpuLimit(null, null, 0, 0, 0, 0, 0, 0);
+            var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
             lock (_cpuGate)
             {
                 _cpuApplied = null;      // 下次再开时强制重放
                 _cpuLastError = null;
             }
-            Console.WriteLine(fw is { } done
-                ? $"[cpu] 总开关已关：交回固件墙 {done.Pl1} / {done.Pl2} W，欠压归零"
-                : "[cpu] 总开关已关：欠压归零（没有固件墙记录，墙保持当前值）");
+            // 写不进去就如实说：总开关已经关了（配置不再重放），但硬件这一刻还是旧值。
+            if (ok)
+                Console.WriteLine(fw is { } done
+                    ? $"[cpu] 总开关已关：交回固件墙 {done.Pl1} / {done.Pl2} W，欠压归零"
+                    : "[cpu] 总开关已关：欠压归零（没有固件墙记录，墙保持当前值）");
+            else
+                Console.Error.WriteLine("[cpu] 总开关已关，但交回固件失败："
+                    + (r["error"] is JsonValue ev && ev.TryGetValue<string>(out var s)
+                        ? s : r.ToJsonString())
+                    + "（硬件保持当前值；总开关关着，下次开机也不重放）");
         }
         return CpuLimitState();
     }
@@ -286,7 +293,10 @@ public sealed partial class AppState
             var key = ActiveCpuConfig;
             if (!CpuConfigEnabled) return;      // 总开关关着：一个字节都不写
             if (!force && key == _cpuApplied) return;
-            if (Environment.TickCount64 < _cpuRetryAt) return;
+            // 主动切套 / 开总开关是用户当下的决定，不该被上次失败的 30 秒冷却挡住
+            // （否则界面说切过去了、MSR 还是旧那套，界面显示的和真值对不上）；
+            // 自动重放照旧退避，失败时不反复写同一批 MSR。
+            if (!force && Environment.TickCount64 < _cpuRetryAt) return;
 
             if (CpuConfigFor(key) is not { } p)
             {
@@ -399,7 +409,8 @@ public sealed partial class AppState
         // 回退的是"这一笔没确认的写入"，不是"删掉他的配置"。
         _model.Set(["cpu", "enabled"], System.Text.Json.Nodes.JsonValue.Create(false));
 
-        Console.Error.WriteLine("[cpu] CPU 调校已自动关闭（交回固件）：上次写入后机器没能确认，"
+        Console.Error.WriteLine("[cpu] CPU 调校已自动关闭：上次写入后机器没能确认，"
+                                + "上一份已确认的值只回到记录里（总开关关着不写 MSR），当前按固件值运行；"
                                 + "先确认欠压与功耗墙没问题，再在性能页重新打开");
 
         _guardLog.Add(new GuardAlert(
@@ -407,7 +418,7 @@ public sealed partial class AppState
             GuardSeverity.Critical,
             "CPU 调校已自动回退",
             $"上次写入后没能确认（蓝屏 / 断电 / 强杀），已放弃那份设定并关掉 CPU 调校总开关；"
-            + $"现在按上一份已确认的值重放（{Describe(r.Restored)}）",
+            + $"上一份已确认的值已恢复到记录里（{Describe(r.Restored)}），当前硬件按固件值运行",
             0), DateTimeOffset.Now);
     }
 

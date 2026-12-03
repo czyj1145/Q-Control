@@ -86,6 +86,19 @@ public class CpuPowerLimitTests
     public void Pl2上限跟着当前值走(int input, int current, int expected)
         => Assert.Equal(expected, CpuPowerLimit.ClampPl2(input, current));
 
+    // ---- 界面「应用」只提交用户真改过的墙（2026-12-03）----
+
+    [Theory]
+    [InlineData(null, null, 15, 15, false)]   // 配置没存墙：滑块的 15 是控件下限，不是用户选的
+    [InlineData(null, 157, 15, 157, false)]   // 只存了一头：另一头的默认值也不能当改动
+    [InlineData(110, null, 110, 15, false)]
+    [InlineData(110, 157, 110, 157, false)]   // 没动就是没动
+    [InlineData(110, 157, 100, 157, true)]
+    [InlineData(110, 157, 110, 160, true)]
+    public void 基线缺墙值时不能把滑块默认值当改动(
+        int? basePl1, int? basePl2, int shownPl1, int shownPl2, bool expected)
+        => Assert.Equal(expected, CpuPowerLimit.WallsChanged(basePl1, basePl2, shownPl1, shownPl2));
+
     // 原厂墙整条去掉了（2026-11-29 用户定：0x610 里没有三档表，那几个数没有可信出处）。
     // 现在没有任何"该是多少"的默认值 —— 恢复默认只归零欠压，墙保持当前值。
 }

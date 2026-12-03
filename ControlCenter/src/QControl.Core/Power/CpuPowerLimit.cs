@@ -85,4 +85,16 @@ public static class CpuPowerLimit
         => Pl2BelowPl1(pl1Watts, pl2Watts)
             ? $"PL2（{pl2Watts} W）低于 PL1（{pl1Watts} W）：CPU 会按 PL1 跑，PL2 不会生效；请把 PL2 调到不低于 PL1。"
             : null;
+
+    /// <summary>
+    /// 界面「应用」时判断功耗墙这一对有没有被用户**真正改过**。
+    ///
+    /// 基线缺项（null = 这套配置还没存过那一头）= 跟随固件 ⇒ 不提交。
+    /// 配置没值时滑块停在它自己的 Minimum（15W），那是控件默认值，不是用户的选择；
+    /// 拿它当改动发出去，新机型上只是改个欠压就会把 CPU 功耗墙写成 15W（2026-12-03）。
+    /// 两头都得有基线才认这次改动 —— 只存了一头的配置同样不能把另一头的默认值写进去。
+    /// </summary>
+    public static bool WallsChanged(int? basePl1, int? basePl2, int shownPl1, int shownPl2)
+        => basePl1 is { } b1 && basePl2 is { } b2
+           && (b1 != shownPl1 || b2 != shownPl2);
 }

@@ -425,12 +425,11 @@ internal partial class CpuTuningPanel : UserControl
         var key2 = AppState.CpuConfigKeys.Contains(_active) ? _active : "c1";
         var name2 = (p.Configs?[key2] is JsonObject co ? Str(co, "name") : null)
                     ?? AppState.CpuConfigLabel(key2);
-        StateLine.Text = p.DptfPl1 is { } cap
-            ? $"当前在用「{name2}」。固件按系统模式给出的上限是 {cap} W —— "
-              + (_pl1 is { } minePl && minePl > cap
-                    ? $"这套设的 {minePl} W 高于它，实际仍只有 {cap} W。"
-                    : "这套设的值更严，实际按这套跑。")
-            : $"当前在用「{name2}」。读不到固件那份上限（实际值以 CPU 里的 MSR 为准）。";
+        // 这套还没存过墙（新机型没观测到固件墙）= 墙跟随固件。滑块停在 Minimum=15 只是控件默认值，
+        // 不是设定值 ⇒ 墙那两 rows 不许编辑，「应用」也不会把它当改动发出去（见 Apply_Click）。
+        var hasSavedWalls = _pl1 is not null && _pl2 is not null;
+        Pl1Slider.IsEnabled = _canEdit && hasSavedWalls;
+        Pl2Slider.IsEnabled = _canEdit && hasSavedWalls;
 
         var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
         // ⚠️ TS 在跑 ⇒ 整块灰掉（2026-11-29 用户要求「TS 接管时变灰」）：
@@ -441,12 +440,22 @@ internal partial class CpuTuningPanel : UserControl
         ResetButton.IsEnabled = _canEdit && !_busy;
 
         // 常态不占地方；只有"这条通道现在不按你的安排走"时才占一行说明
-        StateLine.Visibility = p.TsRunning || !p.CpuEnabled ? Visibility.Visible : Visibility.Collapsed;
+        StateLine.Visibility = p.TsRunning || !p.CpuEnabled || !hasSavedWalls
+            ? Visibility.Visible : Visibility.Collapsed;
         if (p.TsRunning)
             StateLine.Text = "ThrottleStop 正在运行：功耗墙与欠压由它接管 —— 下面显示的是你这一套配置自己存的值，"
                              + "不是它此刻的设定。想在这里调，先退出它。";
         else if (!p.CpuEnabled)
             StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
+        else if (!hasSavedWalls)
+            StateLine.Text = $"当前在用「{name2}」。这套还没有功耗墙记录，墙跟随固件；这里只能调欠压。";
+        else
+            StateLine.Text = p.DptfPl1 is { } cap
+                ? $"当前在用「{name2}」。固件按系统模式给出的上限是 {cap} W —— "
+                  + (_pl1 is { } minePl && minePl > cap
+                        ? $"这套设的 {minePl} W 高于它，实际仍只有 {cap} W。"
+                        : "这套设的值更严，实际按这套跑。")
+                : $"当前在用「{name2}」。读不到固件那份上限（实际值以 CPU 里的 MSR 为准）。";
 
         // ⚠️ ApplyButton 不在这里直给：PL2 低于 PL1 时即使通道可用也不能点「应用」
         RefreshPlPairState();
@@ -463,6 +472,16 @@ internal partial class CpuTuningPanel : UserControl
     /// <summary>非法配对：显示 PL2 下方那行警告，并把「应用」置灰（复位仍可用作逃生口）。</summary>
     private void RefreshPlPairState()
     {
+        // 这套没存过墙时墙那两行不参与提交，滑块上的 15W 只是控件下限。
+        // 拿它去判 PL2 < PL1 会把「应用」永久置灰 —— 连欠压都改不了。
+        if (_basePl1 is null || _basePl2 is null)
+        {
+            Pl2Warn.Text = "";
+            Pl2Warn.Visibility = Visibility.Collapsed;
+            ApplyButton.IsEnabled = _canEdit && !_busy;
+            return;
+        }
+
         var (pl1, pl2) = ShownWalls();
         var error = CpuPowerLimit.PairError(pl1, pl2);
         Pl2Warn.Text = error ?? "";
@@ -577,7 +596,9 @@ internal partial class CpuTuningPanel : UserControl
         var (pl1, pl2) = ShownWalls();
 
         // 按钮灰着仍挡不住「回车 / 连点」这类路径，这里再拦一次。只提示、不替用户改数。
-        if (CpuPowerLimit.PairError(pl1, pl2) is { } pairError)
+        // 没存过墙时墙不参与这次提交，自然也不该拿滑块的假值拦住欠压。
+        var wallsChanged = CpuPowerLimit.WallsChanged(_basePl1, _basePl2, pl1, pl2);
+        if (wallsChanged && CpuPowerLimit.PairError(pl1, pl2) is { } pairError)
         {
             Notice?.Invoke(pairError, false);
             RefreshPlPairState();
@@ -589,7 +610,9 @@ internal partial class CpuTuningPanel : UserControl
 
         // 功耗墙**成对**提交：写入通道按"只要动了一条就校验这一对"来拦，
         // 只发 pl1_w 会把 PL2 留在旧值上 —— 界面上看到的和真正写进 CPU 的对不上。
-        if (_basePl1 != pl1 || _basePl2 != pl2)
+        // ⚠️ 这套还没存过墙（新机型没观测到固件墙）时基线是 null，滑块停在 Minimum=15 ——
+        //    那不是用户选的 15W。就地改个欠压就把 15/15 发出去，CPU 会被限到几乎跑不动。
+        if (wallsChanged)
         {
             body["pl1_w"] = pl1;
             body["pl2_w"] = pl2;
