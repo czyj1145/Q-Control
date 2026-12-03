@@ -142,7 +142,9 @@ internal sealed class HistoryChart : FrameworkElement
         for (var i = 0; i <= rows; i++)
         {
             var y = 10 + i * (h - 30) / rows;
-            dc.DrawLine(gridPen, new Point(pad, y), new Point(w - 10, y));
+            // 右边也用 pad：原来右边只留 10，左边 40 全给刻度，曲线整体偏右、两边的
+            // 留白一眼就不一样宽。留白对称之后图才看着是"框在中间"的。
+            dc.DrawLine(gridPen, new Point(pad, y), new Point(w - pad, y));
 
             // 温度刻度：这张图六条线各按自己的满量程归一（100°C / 观察到的转速峰值 / 180W），
             // 一根轴标不了三个量纲 —— 温度是主线（也正好是满量程 100），标它。
@@ -219,7 +221,9 @@ internal sealed class HistoryChart : FrameworkElement
         var sep = MakeText(" / ", 10, MakeSolid(pal.Dim), dpi);
         var total = texts.Sum(t => t.Width) + sep.Width * (texts.Count - 1);
 
-        var x = Math.Max(4, w - 12 - total);
+        // 右端与绘图区右边界对齐（w - PlotPad），不贴卡片边：左边刻度是右对齐到 pad，
+        // 这边寄在 w-pad 收尾，整张图左右两条边才对得上。
+        var x = Math.Max(4, w - PlotPad(w) - total);
         for (var i = 0; i < texts.Count; i++)
         {
             if (i > 0)
@@ -283,15 +287,19 @@ internal sealed class HistoryChart : FrameworkElement
     }
 
     /// <summary>
-    /// 绘图区左内边距 —— 左边留给温度刻度（「100°C」这一格最宽）。
+    /// 绘图区左右内边距（两边同宽）—— 左边留给温度刻度（「100°C」这一格最宽），
+    /// 右边留同样的呼吸位，否则曲线会整块偏右：左边 40 塞刻度、右边只留 10，
+    /// 一眼就能看出两边不对称（2026-12-03 修的就是这个）。
     ///
     /// ⚠️ **绘制与命中测试必须同源**（2026-11-03 修）：加刻度那一次只改了 <see cref="OnRender"/>
     ///    里的 30/0.08 → 40/0.10，<see cref="OnMouseMove"/> 反查下标时还在用旧值 ⇒ 同一根横轴
     ///    在两处差 10px（≈ 两个采样点），鼠标指着某一点，高亮的却是它左边那一两个
     ///    （图上表现为「悬停读数比实际位置早几秒」，越靠左越明显）。
     ///    这类"画一遍、再反算一遍"的坐标常量只许有一个出口 —— 与 CurveEditor.Axes() 同规矩。
+    /// ⚠️ 36 是量出来的：9.5px 下「100°C」约 25 DIP，刻度右对齐在 pad-6，正好在 5 左右起笔。
+    ///    再小就压到卡片边上了。
     /// </summary>
-    private static double PlotPad(double w) => Math.Min(40, w * 0.10);
+    private static double PlotPad(double w) => Math.Min(36, w * 0.12);
 
     private static void DrawHint(DrawingContext dc, UiPalette pal, double dpi, double w, double h, string text)
     {
@@ -363,7 +371,8 @@ internal sealed class HistoryChart : FrameworkElement
     {
         var ratio = ax.UseTime ? ((p[i].T ?? ax.T0) - ax.T0) / ax.Span : (double)i / (p.Count - 1);
         // 钳 0..1：墙钟回拨会让 T 比前一点还小，不钳曲线就会往回折出一段竖线
-        return pad + Math.Clamp(ratio, 0, 1) * (w - pad - 10);
+        // 右端止于 w - pad（与左边同宽），曲线正中间，不再贴到卡片右边。
+        return pad + Math.Clamp(ratio, 0, 1) * (w - pad * 2);
     }
 
     /// <summary>两路风扇共用观察出来的刻度，其余线用各自写死的满量程。</summary>
