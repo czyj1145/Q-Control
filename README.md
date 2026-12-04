@@ -2,7 +2,7 @@
 
 <!-- 主仓 GitHub（公开），Gitee 为同步镜像；改版本号时同步 release 徽章与 ControlCenter/VERSION -->
 [![Build](https://github.com/czyj1145/Q-Control/actions/workflows/ci.yml/badge.svg)](https://github.com/czyj1145/Q-Control/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.2.6-2ea043)](https://github.com/czyj1145/Q-Control/releases)
+[![Release](https://img.shields.io/badge/release-v0.2.7-2ea043)](https://github.com/czyj1145/Q-Control/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078d4)](#下载)
 [![.NET](https://img.shields.io/badge/.NET-10-512bd4)](#下载)
