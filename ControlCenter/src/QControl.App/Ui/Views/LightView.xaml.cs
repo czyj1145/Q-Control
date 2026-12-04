@@ -114,6 +114,15 @@ public partial class LightView : UserControl
     private readonly Dictionary<string, Button> _extraButtons = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// 每颗独立灯珠**自己**的灯效（`presets.backlight.logo_effect / tail_effect`）。
+    /// 没记过 = 跟键盘那一档（老配置行为不变）。
+    ///
+    /// 为什么要分开记：`0x0100` 每条命令自带 `dt3d`（灯效&lt;&lt;4|亮度），EC 本来就按地址记灯效。
+    /// 共用键盘一份的后果就是"改 Logo 的灯效，尾灯跟着一起变"（2026-12-04 报的 bug）。
+    /// </summary>
+    private readonly Dictionary<string, long> _extraEffects = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// 无分区机型（只有亮度）把 Logo / 尾灯摆成左上方那排 tab —— 与三区机型的 A/B/C 同一个位置、
     /// 同一种样式（原厂界面也是这么排的，2026-12-02 用户给的原厂截图）。
     /// </summary>
@@ -752,10 +761,14 @@ public partial class LightView : UserControl
             _extraColors[name] = rgb?.ToArray() ?? [255, 255, 255];
             // 只有配置里真记过的才算"知道现在的颜色"（见 _extraKnown 的说明）
             if (rgb is not null) _extraKnown.Add(name); else _extraKnown.Remove(name);
+
+            // 这一路自己的灯效（没记过 ⇒ 移除条目，表示"跟键盘那一档"）
+            if ((name == "logo" ? saved.LogoEffect : saved.TailEffect) is { } ownEff) _extraEffects[name] = ownEff;
+            else _extraEffects.Remove(name);
         }
 
         _suppress = true;
-        foreach (var (code, button) in _effButtons) button.IsOn = code == _effect;
+        RenderEffectSelection();
         _suppress = false;
 
         RenderEffectTag();
@@ -824,35 +837,63 @@ public partial class LightView : UserControl
 
     private void RenderEffectTag()
     {
-        var name = _effects.FirstOrDefault(e => e.Code == _effect).Name;
+        var on = ActiveEffect;
+        var name = _effects.FirstOrDefault(e => e.Code == on).Name;
         EffectTag.Text = name is null ? "无灯效" : "灯效 " + name;
+    }
+
+    /// <summary>
+    /// 某颗独立灯珠此刻的灯效：自己设过就用自己那份；没设过跟键盘那一档 ——
+    /// 但键盘是「流光溢彩」时不能跟（这一档 EC 不对灯珠实现），退回常亮。
+    /// </summary>
+    private long EffectForLight(string name)
+    {
+        if (_extraEffects.TryGetValue(name, out var own)) return own;
+        return _effect == BacklightModes.EffectAmbilight ? 1 : _effect;
+    }
+
+    /// <summary>色盘现在改的那个目标用哪个灯效（键盘分区 tab = 键盘那一档的灯效）。</summary>
+    private long ActiveEffect => _activeExtra is { } target ? EffectForLight(target) : _effect;
+
+    /// <summary>
+    /// 三颗/四颗灯效按钮的选中态：跟着**当前编辑目标**走。
+    /// 选 Logo 时显示 Logo 自己的那档，选尾灯显示尾灯的，回键盘再显示键盘的 ——
+    /// 共用一份选中态的话，用户会以为"改了灯珠就是改了键盘"。
+    /// </summary>
+    private void RenderEffectSelection()
+    {
+        var on = ActiveEffect;
+        foreach (var (code, button) in _effButtons) button.IsOn = code == on;
     }
 
     /// <summary>联动开关的显示。真值只来自 `presets.backlight.sync`（写失败会拨回去）。</summary>
     private void RenderSync() => SyncSwitch.IsOn = _sync;
 
     /// <summary>独立灯珠色块：颜色是真值，边框表示色盘当前在改哪一路。</summary>
+    /// <remarks>
+    /// ⚠️ 不再因为"键盘选了流光溢彩"而把灯珠置灰：每颗灯有**自己的灯效**
+    /// （`logo_effect` / `tail_effect`），键盘那一档是什么都不影响这两颗能不能调。
+    /// 只有这一路自己的灯效恰好是 7（老配置直接跟键盘）时 EC 才收不到命令，
+    /// 那种情况由 <see cref="ApplyExtraLights"/> 那边跳过并记日志，不在界面上假装不能点。
+    /// </remarks>
     private void RenderExtras()
     {
-        // 流光溢彩只作用于键盘（原厂同样的边界，见 BacklightModes.AppliesToExtraLights）：
-        // 这种灯效下独立灯珠**不会被写**，色块必须看起来是"现在不能动"的，
-        // 否则用户点了配色、颜色也变了，灯却不跟 —— 那正是最招人烦的"点了没反应"。
-        var kbOnly = !BacklightModes.AppliesToExtraLights((int)_effect);
         foreach (var (name, tab) in _extraTabs)
         {
-            tab.IsEnabled = !kbOnly;
-            tab.Opacity = kbOnly ? 0.45 : 1;
+            tab.IsEnabled = true;
+            tab.Opacity = 1;
         }
         foreach (var (name, button) in _extraButtons)
         {
-            button.IsEnabled = !kbOnly;
-            button.Opacity = kbOnly ? 0.45 : 1;
+            button.IsEnabled = true;
+            button.Opacity = 1;
             if (!_extraColors.TryGetValue(name, out var rgb) || rgb.Length < 3) continue;
             button.Background = Frozen(Color.FromRgb((byte)rgb[0], (byte)rgb[1], (byte)rgb[2]));
             button.BorderBrush = (Brush)FindResource(name == _activeExtra ? "AccBrush" : "LineBrush");
+            var effectName = _effects.FirstOrDefault(e => e.Code == EffectForLight(name)).Name;
             button.ToolTip = $"{(name == "logo" ? "Logo 灯" : "尾灯")} #{rgb[0]:X2}{rgb[1]:X2}{rgb[2]:X2}"
-                             + " · 点这里再用下方色盘改色"
-                             + (kbOnly ? "（流光溢彩只作用于键盘，这一路此时不改）" : "");
+                             + (effectName is null ? "" : " · 灯效 " + effectName)
+                             + " · 点这里再用下方色盘改色";
         }
     }
 
@@ -941,14 +982,10 @@ public partial class LightView : UserControl
         if (sender is CardButton { Tag: string name } && _extraColors.ContainsKey(name))
         {
             _activeExtra = name;
-            // 流光溢彩只作用于键盘（原厂边界）：选灯珠时这一档没有可给的灯效，
-            // 先回到常亮，免得隐藏了按钮却仍然拿 7 去写、点了没反应。
-            if (_effect == BacklightModes.EffectAmbilight)
-            {
-                _effect = 1;
-                RenderEffectTag();
-            }
+            // 灯效行跟着这颗灯**自己**的灯效走（流光溢彩对灯珠不生效，这里只摆三颗）
             RenderZones();
+            RenderEffectTag();
+            RenderEffectSelection();
             RenderExtras();
             return;
         }
@@ -970,6 +1007,8 @@ public partial class LightView : UserControl
         _active = index;
         _activeExtra = null;
         RenderZones();
+        RenderEffectTag();
+        RenderEffectSelection();
         RenderExtras();
     }
 
@@ -977,10 +1016,10 @@ public partial class LightView : UserControl
     private void Extra_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string name } || !_extraColors.ContainsKey(name)) return;
-        // 按钮已被 ×0.45 且 IsEnabled=false，这里再挡一次：键盘快捷键/自动化点到也算数
-        if (!BacklightModes.AppliesToExtraLights((int)_effect)) return;
         _activeExtra = name;
         RenderZones();
+        RenderEffectTag();
+        RenderEffectSelection();
         RenderExtras();
     }
 
@@ -988,17 +1027,24 @@ public partial class LightView : UserControl
     {
         if (_busy) return;
         if (sender is not CardButton { Tag: long code }) return;
-        _effect = code;
-        foreach (var (key, button) in _effButtons) button.IsOn = key == _effect;
-        RenderEffectTag();
-        // 切到流光溢彩时如果色盘正指着 Logo / 尾灯，把它收回键盘：那两路这一档不写，
-        // 让色盘继续"对着一个不会变的色块"调色，等于骗用户。
-        if (!BacklightModes.AppliesToExtraLights((int)code) && _activeExtra is not null)
+
+        // 色盘指着某颗独立灯珠 ⇒ 这次只改**那一颗**的灯效：
+        // 键盘三区与另一颗灯一个字节都不碰（共用一份灯效就是"改 Logo 带动尾灯"）。
+        if (_activeExtra is { } extra)
         {
-            _activeExtra = null;
-            RenderZones();
+            _extraEffects[extra] = code;
+            RenderEffectTag();
+            RenderEffectSelection();
+            RenderExtras();
+            var label = extra == "logo" ? "Logo 灯" : "尾灯";
+            var name = _effects.FirstOrDefault(x => x.Code == code).Name ?? code.ToString();
+            _ = ApplyLightAsync(extra, $"{label}灯效「{name}」已下发");
+            return;
         }
-        RenderExtras();
+
+        _effect = code;
+        RenderEffectTag();
+        RenderEffectSelection();
         _ = ApplyAsync($"灯效「{_effects.FirstOrDefault(x => x.Code == code).Name}」已下发", force: true);
     }
 
@@ -1036,7 +1082,9 @@ public partial class LightView : UserControl
             // 用户亲手给这一路选过色 ⇒ 从此它就是"我们知道的那个颜色"，
             // 后面的亮度 / 灯效批量下发可以带着它一起走（见 _extraKnown）。
             _extraKnown.Add(extra);
-            _ = ApplyAsync($"{(extra == "logo" ? "Logo 灯" : "尾灯")}颜色 {HexText.Text}");
+            // ⚠️ 只写这一颗（连它自己的灯效一起带下去）：走键盘那条下发会把三区 + 另一颗灯
+            //    重新写一遍，而 `effect` 又是键盘那一档的 —— 那正是"改 Logo 带动尾灯"的来源。
+            _ = ApplyLightAsync(extra, $"{(extra == "logo" ? "Logo 灯" : "尾灯")}颜色 {HexText.Text}");
             return;
         }
 
@@ -1390,6 +1438,8 @@ public partial class LightView : UserControl
         foreach (var name in _extraColors.Keys.ToList()) _extraColors[name] = [255, 255, 255];
         // 「恢复默认」= 用户明确要求把这盏灯变白 ⇒ 从此算"知道颜色"，可以跟着批量下发
         foreach (var name in _extraColors.Keys.ToList()) _extraKnown.Add(name);
+        // 灯效也回常亮（每颗灯自己的那份一起清成 1，别留下别的档的呼吸/循环）
+        foreach (var name in _extraColors.Keys.ToList()) _extraEffects[name] = 1;
         _effect = 1;
         _level = 2;
         _lastLevel = 2;
@@ -1459,8 +1509,12 @@ public partial class LightView : UserControl
             //    跟着亮度一起写下去等于"只点了亮度，灯却变白"（EC 读不回颜色，见 _extraKnown）。
             if (_extraColors.Count > 0)
                 foreach (var (name, rgb) in _extraColors)
-                    if (_activeExtra == name || _extraKnown.Contains(name))
-                        body[name] = new JsonArray(rgb[0], rgb[1], rgb[2]);
+                {
+                    if (_activeExtra != name && !_extraKnown.Contains(name)) continue;
+                    body[name] = new JsonArray(rgb[0], rgb[1], rgb[2]);
+                    // 这一路自己设过灯效才带（没设过由后端沿用配置里的，仍是最初那份"跟键盘"）
+                    if (_extraEffects.TryGetValue(name, out var eff)) body[name + "_effect"] = eff;
+                }
             // 告诉后端这一笔算**哪一档**的改动：
             // 用户在办公档页面里调色、而系统正跑游戏档时，这笔要记进办公档的档案。
             if (_editMode is not null) body["mode"] = _editMode;
@@ -1494,6 +1548,60 @@ public partial class LightView : UserControl
 
             _levelWant = null;                       // 没写成功就别再护着这个值
             Toast(result.Why("背光写入失败"), false);
+            return false;
+        }
+        finally
+        {
+            _busy = false;
+            ResetButton.IsEnabled = true;
+        }
+    }
+
+    /// <summary>
+    /// 只下发**一颗独立灯珠**（颜色 + 它自己的灯效）。
+    ///
+    /// 为什么单开一条路：走 <see cref="ApplyAsync"/> 会连键盘三区一起发，而且带的是键盘那一档的
+    /// `effect` —— 用户只改了 Logo，尾灯和键盘却被重写一遍，这就是"改 Logo 带动尾灯"。
+    /// 后端对"没有 zones、点名了灯珠"的请求只写那一颗（`PostHandlers.EcBacklightLightsOnly`）。
+    /// </summary>
+    private async Task<bool> ApplyLightAsync(string name, string okMessage)
+    {
+        if (!_extraColors.TryGetValue(name, out var rgb)) return false;
+
+        _busy = true;
+        ResetButton.IsEnabled = false;
+        try
+        {
+            // 第一次改这颗灯时就把它的灯效定下来：此后切键盘的灯效不再带着它一起漂
+            var eff = EffectForLight(name);
+            _extraEffects[name] = eff;
+
+            var body = new JsonObject
+            {
+                ["level"] = _level,
+                [name] = new JsonArray(rgb[0], rgb[1], rgb[2]),
+                [name + "_effect"] = eff,
+            };
+            if (_editMode is not null) body["mode"] = _editMode;
+            if (!EditingLive) body["level_explicit"] = true;
+
+            var result = await Task.Run(() => _api.Post("/api/ec/backlight", body));
+            if (result.Ok)
+            {
+                // 编辑的不是键盘上这一档 ⇒ 后端只记档案（`deferred`），别装作灯已经变了
+                if (result.Raw?["deferred"] is JsonValue dfv && dfv.TryGetValue<bool>(out var deferred) && deferred)
+                {
+                    var stored = result.Raw?["stored"] is JsonValue sv && sv.TryGetValue<string>(out var sk)
+                        ? sk : _editMode;
+                    Toast($"{okMessage} · 已记进「{BacklightModes.Label(stored)}」档（切到该档才生效）", true);
+                    return true;
+                }
+
+                Toast(okMessage, true);
+                return true;
+            }
+
+            Toast(result.Why("灯珠写入失败"), false);
             return false;
         }
         finally

@@ -764,6 +764,38 @@ public class ModeBundleTests
         Assert.Null(snapshot.Tail);
     }
 
+    /// <summary>
+    /// 每颗独立灯珠有自己的灯效（`logo_effect` / `tail_effect`），没设过的才沿用键盘那一档。
+    /// 共用一份的后果就是"改 Logo 的灯效，尾灯跟着一起变"（2026-12-04 报的 bug）。
+    /// </summary>
+    [Fact]
+    public void 独立灯珠的灯效各自记一份_没设过才跟键盘()
+    {
+        var p = BacklightModes.Parse(new JsonObject
+        {
+            ["effect"] = 3,
+            ["zones"] = new JsonArray(),
+            ["logo"] = new JsonArray(255, 0, 0),
+            ["logo_effect"] = 1,
+            ["tail"] = new JsonArray(0, 0, 255),
+        });
+
+        Assert.NotNull(p);
+        Assert.Equal(1, p!.LogoEffect);
+        Assert.Null(p.TailEffect);                     // 没设过 ⇒ 不落键
+        Assert.Equal(1, BacklightModes.EffectOf(p, "logo"));
+        Assert.Equal(3, BacklightModes.EffectOf(p, "tail"));   // 跟键盘那一档
+        Assert.Equal(3, BacklightModes.EffectOf(p, null));
+
+        // 落盘再读回来一致
+        var back = BacklightModes.Parse(BacklightModes.ToJson(p));
+        Assert.Equal(1, back!.LogoEffect);
+        Assert.Null(back.TailEffect);
+
+        // 只差灯效也算不同（重放时不能因为"颜色一样"跳过）
+        Assert.False(BacklightModes.Same(p, p with { LogoEffect = 3 }));
+    }
+
     private static int FirstDuty(JsonNode? curve)
     {
         Assert.NotNull(curve);

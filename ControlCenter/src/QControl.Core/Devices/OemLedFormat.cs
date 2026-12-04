@@ -40,11 +40,13 @@ public static class OemLedFormat
     /// 档案 → 原厂 5 段值。
     ///
     /// <list type="bullet">
-    /// <item><b>TRUNK</b> 跟键盘主色走：原厂四个档的值里它本来就与键盘同色，
-    ///   而 daemon 在部分 SKU 上会单独重新写这条灯带 —— 保留旧值就等于让它把那条灯带留成旧颜色。</item>
+    /// <item><b>TRUNK</b>：**声明了独立尾灯**的机型（`profile.Tail` 有值）用它自己的颜色与灯效；
+    ///   没有尾灯的机型（NL5 那代段 2 是"整条灯带"）才跟键盘主色走 ——
+    ///   以前一律写键盘主色，在有尾灯的机器上等于"改键盘，尾灯跟着变色"（2026-12-04 报的 bug）。</item>
     /// <item><b>LOGO</b> 有档案色才覆盖，没有就保留 <paramref name="old"/> 里那一段
     ///   （没声明独立灯珠的机型不该被我们改）。</item>
-    /// <item>键盘三段按 <paramref name="profile"/> 里地址降序（本机 5/4/3 = A/B/C），
+    /// <item>每段自己的 <c>dt3d</c> 用那一路的灯效（<see cref="BacklightModes.EffectOf"/>）；
+    ///   键盘三段按 <paramref name="profile"/> 里地址降序（本机 5/4/3 = A/B/C），
     ///   不足三段就重复最后一段（单区机型原厂只读段 3）。</item>
     /// </list>
     /// </summary>
@@ -57,23 +59,28 @@ public static class OemLedFormat
 
         var zones = profile.Zones.OrderByDescending(z => z.Addr).ToList();
 
-        var dt3d = (byte)(((profile.Effect & 0x0F) << 4) | (profile.Level & 0x0F));
-        string Hex(int[] rgb) => $"{dt3d:X2}{rgb[0]:X2}{rgb[1]:X2}{rgb[2]:X2}";
+        // dt3d 是**每条命令自己的**：亮度全机共用，灯效按地址各记一份 ⇒ 逐段拼。
+        string Hex(int[] rgb, int effect)
+            => $"{(byte)(((effect & 0x0F) << 4) | (profile.Level & 0x0F)):X2}{rgb[0]:X2}{rgb[1]:X2}{rgb[2]:X2}";
+        string HexKb(int[] rgb) => Hex(rgb, profile.Effect);
 
-        // 键盘没有分区的机型（ZERO NLZE）：只有段 1（LOGO）与段 2（TRUNK/尾灯）可写，
+        // 键盘没有分区的机型（ZERO NLZE 退路）：只有段 1（LOGO）与段 2（TRUNK/尾灯）可写，
         // 键盘三段原样保留 —— 那三条在这台机器上没有对应的灯。
         if (zones.Count == 0)
         {
-            if (profile.Logo is { } onlyLogo) slot[LogoSlot] = Hex(onlyLogo);
-            if (profile.Tail is { } onlyTail) slot[TrunkSlot] = Hex(onlyTail);
+            if (profile.Logo is { } onlyLogo) slot[LogoSlot] = Hex(onlyLogo, BacklightModes.EffectOf(profile, "logo"));
+            if (profile.Tail is { } onlyTail) slot[TrunkSlot] = Hex(onlyTail, BacklightModes.EffectOf(profile, "tail"));
             return string.Join(';', slot);
         }
 
-        slot[1] = Hex(zones[0].Rgb);                       // TRUNK = 键盘主色
-        if (profile.Logo is { } logo) slot[0] = Hex(logo);  // 没有就保留原厂 LOGO 段
+        slot[1] = profile.Tail is { } tail
+            ? Hex(tail, BacklightModes.EffectOf(profile, "tail"))   // 真有尾灯：它自己的颜色，不跟键盘
+            : HexKb(zones[0].Rgb);                                  // 没有尾灯：段 2 = 整条灯带，跟主色
+        if (profile.Logo is { } logo)                           // 没有就保留原厂 LOGO 段
+            slot[0] = Hex(logo, BacklightModes.EffectOf(profile, "logo"));
 
         for (var i = 0; i < 3; i++)
-            slot[2 + i] = Hex(zones[Math.Min(i, zones.Count - 1)].Rgb);
+            slot[2 + i] = HexKb(zones[Math.Min(i, zones.Count - 1)].Rgb);
 
         return string.Join(';', slot);
     }

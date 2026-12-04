@@ -216,8 +216,21 @@ public sealed partial class AppState
 
             if (Environment.TickCount64 >= FreshBootMs)
             {
-                // 不是刚开机（托盘重启 / 覆盖安装，EC 没断过电）：首拍亮度可能还是旧的，
-                // 先挂起一拍，等可信读数判断用户是不是自己关着灯（见 TryBootApply）。
+                // 不是刚开机。这一类以前被当成一种情况处理，代价是**每次托盘重启 / 覆盖安装 /
+                // 被任务拉起都会把用户的灯改掉**（2026-12-04 用户报"游戏回来灯变回默认"）：
+                //   · 系统睡过（睡眠 / 休眠醒来后进程才起来）⇒ EC 被重新初始化，灯回到上电默认色，要补；
+                //   · **纯进程重启** ⇒ EC 一直没断电，键盘上是用户自己的灯效（可能是在原厂软件里
+                //     设的、我们档案里没有的那一种）⇒ **一个字节都不写**，档案不能反过来覆盖 EC。
+                // 区分靠「墙钟 − 醒着的时间」有没有跳（见 SleptSinceLastRun）。
+                if (SleptSinceLastRun == false)
+                {
+                    Console.WriteLine("[light] 启动恢复跳过：这是一次纯进程重启（EC 没断过电），"
+                                      + "键盘保持现状 —— 不拿这一档的档案去覆盖用户现在的灯");
+                    return;
+                }
+
+                // 睡过 / 读不到基线（老版本写的会话文件）：按老路子挂起一拍，
+                // 等可信读数判断用户是不是自己关着灯（见 TryBootApply）。
                 lock (_blFollowLock) { _blBootPending = bootTarget; _blBootWaits = 0; }
                 Console.WriteLine($"[light] 启动恢复：首拍 EC 亮度 = "
                                   + $"{(ecLevel?.ToString() ?? "读不到")}，下一拍确认后补"
@@ -395,7 +408,7 @@ public sealed partial class AppState
     /// 失败时退回 TickCount64 并抱怨一次：检测会退化（睡眠前后差值不变），但其它逻辑
     /// 不依赖它，不至于把灯写坏。
     /// </summary>
-    private static long AwakeMs()
+    internal static long AwakeMs()
     {
         if (QueryUnbiasedInterruptTime(out var ticks))
             return (long)(ticks / 10_000UL);       // 100ns → ms
@@ -535,37 +548,58 @@ public sealed partial class AppState
     }
 
     /// <summary>
-    /// 写键盘之外的独立灯珠（当前档案只有 Logo；`tail` 保留给将来真有尾灯的机型）。**只有机型档案声明了才写**，
+    /// 写键盘之外的独立灯珠（Logo / 尾灯）。**只有机型档案声明了才写**，
     /// 输入是 `{ "logo":[r,g,b], "tail":[r,g,b] }` 里实际出现的键；没出现的键一个字节都不发。
     /// 槽位来自 `ec.kb_extra_lights`，绝不把 7/8 当键盘分区猜。
     /// </summary>
+    /// <remarks>
+    /// ⚠️ **每颗灯各有自己的灯效**：`logo_effect` / `tail_effect`（没给才退回 <paramref name="effect"/>，
+    /// 即键盘那一档的）。EC 的 `dt3d` 是每条 `0x0100` 命令自带的，共用一份就是
+    /// "改 Logo 的灯效，尾灯跟着一起变"（2026-12-04 报的 bug）。
+    /// </remarks>
     internal void ApplyExtraLights(JsonObject? body, int level, int? effect)
     {
         var addrs = Current.ExtraLightAddrs;
         if (addrs.Count == 0 || body is null) return;
 
-        // 流光溢彩只走键盘：原厂切到它时对 Logo / 尾灯**一个字节都不发**（3.0.0.12 里是
-        // `if (LEDMode != 7)` 那一句），独立灯珠停在上一帧的颜色。照抄这个边界，
-        // 比把 EC 不实现的码写进去赌它的解释更稳。其余四码照发 —— 别顺手把 6 也挡了。
-        var eff = effect ?? LiveEffect();
-        if (!BacklightModes.AppliesToExtraLights(eff))
+        // 没显式给灯效时，EC 会按 `presets.backlight.effect` 补 —— 这里必须用**同一个**口径，
+        // 否则"跳过流光溢彩"的判断会跟真正下发的灯效对不上（<see cref="EcHal.ResolveEffect"/>）。
+        var kbEffect = effect ?? LiveEffect();
+        var skipped = new List<string>();
+
+        foreach (var (name, addr) in addrs)
+        {
+            if (RgbOf(body[name]) is not { } rgb) continue;
+            var eff = EffectIn(body[name + "_effect"]) ?? kbEffect;
+
+            // 流光溢彩只走键盘：原厂切到它时对 Logo / 尾灯**一个字节都不发**（3.0.0.12 里是
+            // `if (LEDMode != 7)` 那一句），独立灯珠停在上一帧的颜色。照抄这个边界，
+            // 比把 EC 不实现的码写进去赌它的解释更稳。其余四码照发 —— 别顺手把 6 也挡了。
+            if (!BacklightModes.AppliesToExtraLights(eff))
+            {
+                skipped.Add(name);
+                continue;
+            }
+
+            _ec.SetBacklight(level, rgb[0], rgb[1], rgb[2], addr, eff);
+        }
+
+        if (skipped.Count > 0)
         {
             if (!_blExtraSkipLogged)
             {
                 _blExtraSkipLogged = true;
-                Console.WriteLine($"[light] 灯效「流光溢彩」只作用于键盘：{string.Join("/", addrs.Keys)} "
+                Console.WriteLine($"[light] 灯效「流光溢彩」只作用于键盘：{string.Join("/", skipped)} "
                                   + "保持上一次的颜色（原厂同样的边界）");
             }
             return;
         }
         _blExtraSkipLogged = false;
-
-        foreach (var (name, addr) in addrs)
-        {
-            if (RgbOf(body[name]) is not { } rgb) continue;
-            _ec.SetBacklight(level, rgb[0], rgb[1], rgb[2], addr, eff);
-        }
     }
+
+    /// <summary>`logo_effect` / `tail_effect` → 钳到 0~15 的灯效码；不是数字 ⇒ null（跟键盘那一档）。</summary>
+    private static int? EffectIn(JsonNode? node)
+        => Bounds.TryToDouble(node, out var v) ? (int)Math.Clamp(Math.Round(v), 0, 15) : null;
 
     /// <summary>
     /// 没显式给灯效时，EC 会按 `presets.backlight.effect` 补 —— 这里必须用**同一个**口径，
@@ -659,10 +693,19 @@ public sealed partial class AppState
             // 不是用户按了 FN 亮度键（切自定义 ↔ 狂暴的跳动就是从这来的）。
             MarkBacklightEcWrite();
 
-            // 独立灯珠（当前只有 Logo）是档案里的另一路，不混进键盘分区表；有才写（没声明机型的 EC 一个字节都不发）
+            // 独立灯珠（Logo / 尾灯）是档案里的另外两路，不混进键盘分区表；有才写
+            // （没声明机型的 EC 一个字节都不发）。灯效逐路带：改哪一颗只动哪一颗。
             var extras = new JsonObject();
-            if (profile.Logo is { } logo) extras["logo"] = new JsonArray(logo[0], logo[1], logo[2]);
-            if (profile.Tail is { } tail) extras["tail"] = new JsonArray(tail[0], tail[1], tail[2]);
+            if (profile.Logo is { } logo)
+            {
+                extras["logo"] = new JsonArray(logo[0], logo[1], logo[2]);
+                extras["logo_effect"] = BacklightModes.EffectOf(profile, "logo");
+            }
+            if (profile.Tail is { } tail)
+            {
+                extras["tail"] = new JsonArray(tail[0], tail[1], tail[2]);
+                extras["tail_effect"] = BacklightModes.EffectOf(profile, "tail");
+            }
             ApplyExtraLights(extras, profile.Level, profile.Effect);
 
             // 落地"当前生效"：`presets.backlight` 的 effect/zones 语义就是"EC 里现在是这个"
@@ -829,14 +872,18 @@ public sealed partial class AppState
         for (var i = 0; i < table.Count; i++)
             zones[i] = (table[i].Addr, byAddr.TryGetValue(table[i].Addr, out var rgb) ? rgb : table[i].Rgb);
 
-        // 独立灯珠也跟着这一档播：段 1 = LOGO；段 2 = TRUNK 只有**机型声明了尾灯**时才当尾灯
-        // （三区机型上这一段是原厂的"整条灯带"，跟键盘主色走，不是独立灯珠 —— 照搬会把
-        // 键盘色写成尾灯色）。不播的话这一档的独立灯珠没有颜色 ⇒ 重放时被跳过 ⇒ 灯停在
-        // 上一档，看起来像"Logo / 尾灯不跟档位走，只有自定义那一套有"。
+        // 独立灯珠也跟着这一档播：段 1 = LOGO、段 2 = TRUNK（尾灯）。
+        // 颜色**优先用当前生效的那份**（`presets.backlight.logo / tail`）：那是用户在我们这边
+        // 亲手选过的颜色，比原厂存档可信 —— 原厂这套 5 段值里段 2 在有的机型上本来就是
+        // 键盘主色的副本，照它播种等于把"尾灯跟键盘同色"当事实固化下来（2026-12-04 的 bug）。
+        // 我们这边也还没记过时才退回原厂段；两处都没有就不播（灯停在上一档，缺档不凑）。
         var oemLights = extras.Count > 0 ? OemLedRegistry.ReadLights(key) : null;
+        var logo = extras.ContainsKey("logo") ? current.Logo ?? oemLights?.Logo : null;
+        var tail = extras.ContainsKey("tail") ? current.Tail ?? oemLights?.Tail : null;
         var profile = new BacklightProfile(seeded.Level, seeded.Effect, zones,
-            extras.ContainsKey("logo") ? oemLights?.Logo : null,
-            extras.ContainsKey("tail") ? oemLights?.Tail : null);
+            logo, tail,
+            logo is null ? null : current.LogoEffect,
+            tail is null ? null : current.TailEffect);
 
         Console.WriteLine($"[light/oem] 「{BacklightModes.Label(key)}」档我们这边没有档案，"
                           + $"用原厂注册表里的配色补上（灯效 {profile.Effect} / 档位 {profile.Level} / "

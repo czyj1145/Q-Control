@@ -529,14 +529,22 @@ internal static class PostHandlers
         if (BacklightModes.Key(Str(body["mode"])) is { } editMode && !st.IsLiveBacklightMode(editMode))
             return Ok(StoreBacklightForModeOnly(st, body, editMode, effect));
 
-        // 键盘没有分区、只有独立灯珠的机型（`ec.backlight_mode: brightness`，例：ZERO NLZE）：
+        // 键盘没有分区、只有独立灯珠的机型（`ec.backlight_mode: brightness`，例：ZERO NLZE 退路）：
         // 请求里不会带 `zones`（界面没有分区可发），能写的只有 logo / 尾灯两路。
         // 亮度 / 灯效随这两条写下去（0x0100 的 level 与 effect 是 LED 引擎的全局参数）。
         // ⚠️ 必须排在老形态之前：老形态要求 body 里带 addr/r/g/b，界面根本不会给。
+        // 三区机型在背光页点了 LOGO / 尾灯那颗 tab 调色也一样走这里：只写点名的那一颗，
+        // 键盘三区与另一颗灯一个字节都不碰（改 Logo 不该带跑尾灯，2026-12-04）。
         if (body["zones"] is not JsonArray givenZones || givenZones.Count == 0)
         {
-            if (st.Current.BacklightBrightnessOnly && st.Current.ExtraLightAddrs.Count > 0)
+            if (st.Current.ExtraLightAddrs.Count > 0
+                && (st.Current.BacklightBrightnessOnly || NamesExtraLight(body)))
                 return EcBacklightLightsOnly(st, body, level, effect);
+
+            // 点名了灯珠但这台机器没声明（别的机型的脚本 / 手搓请求）⇒ 明说一句。
+            // ⚠️ 不许掉进下面那条"整条灯带"老路径：那会拿 addr 6 去写，改的是键盘。
+            if (NamesExtraLight(body))
+                return BadRequest("这台机器没有声明 Logo / 尾灯（ec.kb_extra_lights）");
         }
 
         if (body["zones"] is JsonArray zarr && zarr.Count > 0)
@@ -558,15 +566,22 @@ internal static class PostHandlers
             // 以及在别的进程动过灯之后手动刷一遍。
             var force = body["force"] is JsonValue fv && fv.TryGetValue<bool>(out var fb) && fb;
 
-            // 独立灯珠（当前只有猎刃16 的 Logo；通用代码保留给将来真有尾灯的机型）：只有机型档案声明了才存在。
-            // 显式带了颜色就写；force（灯效/亮度变化、恢复默认）则用已存的颜色一起重写，
+            // 独立灯珠（Logo / 尾灯）：只有机型档案声明了才存在。显式带了颜色就写；
+            // force（灯效/亮度变化、恢复默认）则用已存的颜色一起重写，
             // 否则改了 effect/level 后只有键盘变、独立灯珠还停在旧灯效上。
+            // ⚠️ 每一路都带上**它自己的**灯效（`logo_effect` / `tail_effect`），
+            //    别拿键盘那一档的顶上去 —— 那正是"改 Logo 带动尾灯"的来源。
             var extraBody = new JsonObject();
             foreach (var name in st.Current.ExtraLightAddrs.Keys)
             {
                 if (body[name] is JsonArray given) extraBody[name] = given.DeepClone();
                 else if (force && st.Model.Get("backlight", name) is JsonArray saved)
                     extraBody[name] = saved.DeepClone();
+                if (extraBody[name] is null) continue;
+
+                if (body[name + "_effect"] is JsonNode reqEff) extraBody[name + "_effect"] = reqEff.DeepClone();
+                else if (st.Model.Get("backlight", name + "_effect") is JsonNode savedEff)
+                    extraBody[name + "_effect"] = savedEff.DeepClone();
             }
 
             var res2 = Guarded(() =>
@@ -636,19 +651,24 @@ internal static class PostHandlers
     }
 
     /// <summary>
-    /// 无键盘分区机型的背光下发：只写独立灯珠（Logo / 尾灯）。
+    /// 只写独立灯珠（Logo / 尾灯）的背光下发。
     ///
-    /// 背景：雷神 ZERO NLZE 那类机器 `caps.kb_zones = 0`、`ec.backlight_mode = brightness`
-    /// —— 键盘只有一条白光灯带（只有亮度三档），能调颜色的只有 Logo 灯与尾灯。
-    /// 界面在这种机型上不发 `zones`（没有分区可发），所以走这条支路：
-    /// 亮度 / 灯效随两路灯珠的命令一起带下去（EC 的 level 与 effect 是 LED 引擎的全局参数，
-    /// 采集实证过：写 addr 5 的 0→2 档、status@20 跟着变）。
+    /// 两种场景共用：
+    ///   · 键盘没有分区、只有灯珠的机型（`caps.kb_zones = 0` + `ec.backlight_mode = brightness`）——
+    ///     界面不发 `zones`，亮度只能跟着这两条命令带下去（EC 的 level 是 LED 引擎的全局档位，
+    ///     采集实证：写 addr 5 的 0→2 档、`status@20` 跟着变）；
+    ///   · 三区机型在背光页点了 LOGO / 尾灯 tab 调色 —— 只动点名的那一颗。
     ///
+    /// ⚠️ **点哪一颗只写哪一颗**：灯效是每条 `0x0100` 命令自带的（`dt3d`），以前共用键盘那一份，
+    ///    于是"改 Logo 的灯效，尾灯跟着一起变"（2026-12-04 报的 bug）。没点名 = 亮度 / 灯效这类
+    ///    全局动作，两颗都按各自的颜色与灯效重发一遍。
     /// ⚠️ 不要退化成"发一条默认地址的整条写"：`addr 6` 只在 NL5 上标定过是整条，
     ///    在别的板子上写它等于赌固件怎么解释。
     /// </summary>
     private static ApiResponse EcBacklightLightsOnly(AppState st, JsonObject body, int level, int? effect)
     {
+        var addrs = st.Current.ExtraLightAddrs;
+
         // 这台机器没有的灯效不要发：界面上不会摆，脚本可能硬塞，
         // 发下去就是"点了没反应"（例如本机没有流光溢彩 7）。
         if (effect is { } wantEff && !st.Current.KbEffects.Contains(wantEff))
@@ -657,12 +677,26 @@ internal static class PostHandlers
                 ["ok"] = false,
                 ["error"] = $"本机没有灯效 {wantEff}（支持：{string.Join(" / ", st.Current.KbEffects)}）",
             });
+        if (EffectOfLight(body, "logo") is { } le && !st.Current.KbEffects.Contains(le))
+            return Ok(new JsonObject { ["ok"] = false, ["error"] = $"Logo 灯没有灯效 {le}" });
+        if (EffectOfLight(body, "tail") is { } te && !st.Current.KbEffects.Contains(te))
+            return Ok(new JsonObject { ["ok"] = false, ["error"] = $"尾灯没有灯效 {te}" });
+
+        // 点名了哪一颗就只写哪一颗；一颗都没点名（亮度 / 灯效）才两颗都发
+        var named = addrs.Keys.Where(n => body[n] is JsonArray).ToList();
+        var targets = named.Count > 0 ? named : addrs.Keys.ToList();
 
         var extras = new JsonObject();
-        foreach (var name in st.Current.ExtraLightAddrs.Keys)
+        foreach (var name in targets)
         {
             if (body[name] is JsonArray given) extras[name] = given.DeepClone();
             else if (st.Model.Get("backlight", name) is JsonArray saved) extras[name] = saved.DeepClone();
+            else continue;
+
+            // 这一路自己的灯效：请求给了就用请求的，否则沿用配置里记着的
+            // （两处都没有 ⇒ 键不出现，`ApplyExtraLights` 退回键盘那一档，老配置行为不变）
+            if (body[name + "_effect"] is JsonNode reqEff) extras[name + "_effect"] = reqEff.DeepClone();
+            else if (st.Model.Get("backlight", name + "_effect") is JsonNode savedEff) extras[name + "_effect"] = savedEff.DeepClone();
         }
         if (extras.Count == 0)
             return Ok(new JsonObject
@@ -683,7 +717,9 @@ internal static class PostHandlers
                 ["ok"] = true,
                 ["level"] = level,
                 ["effect"] = effect,
-                ["lights"] = new JsonArray(extras.Select(kv => (JsonNode?)JsonValue.Create(kv.Key)).ToArray()),
+                ["lights"] = new JsonArray(extras
+                    .Where(kv => !kv.Key.EndsWith("_effect", StringComparison.Ordinal))
+                    .Select(kv => (JsonNode?)JsonValue.Create(kv.Key)).ToArray()),
             };
         }, out var lout);
 
@@ -691,6 +727,7 @@ internal static class PostHandlers
         {
             // 与分区路径同一套落盘口径：颜色写进 `presets.backlight`，灯效也记上，
             // 否则下次进背光页显示的是旧色 / 旧灯效（EC 读不回颜色）。
+            // `logo_effect` / `tail_effect` 也走这里（键名带后缀），只动被点名的那些。
             foreach (var (name, node) in extras)
                 st.Model.Set(["backlight", name], node?.DeepClone());
             if (effect is not null) st.Model.Set(["backlight", "effect"], JsonValue.Create(effect.Value));
@@ -703,6 +740,15 @@ internal static class PostHandlers
         }
         return res;
     }
+
+    /// <summary>请求里点名了哪颗独立灯珠（`logo` / `tail` 数组，或它们的灯效键）。</summary>
+    private static bool NamesExtraLight(JsonObject body)
+        => body["logo"] is JsonArray || body["tail"] is JsonArray
+           || body["logo_effect"] is not null || body["tail_effect"] is not null;
+
+    /// <summary>请求里某颗灯的灯效码（没有 / 不是数字 ⇒ null）。</summary>
+    private static int? EffectOfLight(JsonObject body, string name)
+        => Num(body[name + "_effect"]) is { } v ? (int)Math.Clamp(Math.Round(v), 0, 15) : null;
 
     /// <summary>
     /// 只把这一笔改动记进「某一档」的档案 —— **不写 EC、不碰 `presets.backlight`**。
@@ -765,8 +811,12 @@ internal static class PostHandlers
             });
 
         // 独立灯珠：带了就换，没带就保留这一档原来的（解析会沿用 draft 里的旧值）
+        // 灯效同理，`logo_effect` / `tail_effect` 各自独立
         foreach (var name in st.Current.ExtraLightAddrs.Keys)
+        {
             if (body[name] is JsonArray given) draft[name] = given.DeepClone();
+            if (body[name + "_effect"] is JsonNode givenEff) draft[name + "_effect"] = givenEff.DeepClone();
+        }
 
         var profile = BacklightModes.Parse(draft, maxZones);
         if (profile is null)

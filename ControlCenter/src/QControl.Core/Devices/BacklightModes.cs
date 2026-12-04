@@ -15,8 +15,17 @@ namespace QControl.Core.Devices;
 /// <param name="Zones">按 EC 地址排的各分区颜色（至少 1 条）。</param>
 /// <param name="Logo">Logo 灯颜色（EC 槽位由机型档案声明）；null = 这台机器没有 / 没记过。</param>
 /// <param name="Tail">尾灯颜色（同上；**当前已声明机型都没有尾灯**，这一项留给将来真有的档案）。这两路不属于键盘分区表。</param>
+/// <param name="LogoEffect">
+/// Logo 灯**自己**的灯效码；null = 没单独设过，沿用 <paramref name="Effect"/>（键盘那一档的）。
+///
+/// 为什么灯效要按灯分：`0x0100` 每条命令自带 `dt3d = 灯效&lt;&lt;4|亮度`，EC 本来就按地址记灯效 ——
+/// 共用一份就是"改 Logo 的灯效，尾灯跟着一起变"（2026-12-04 报的 bug）。单独记下来之后，
+/// 改哪一颗只动哪一颗，键盘那份也不再被灯珠的改动带走。
+/// </param>
+/// <param name="TailEffect">尾灯自己的灯效码；语义同上。</param>
 public sealed record BacklightProfile(int Level, int Effect, (int Addr, int[] Rgb)[] Zones,
-                                      int[]? Logo = null, int[]? Tail = null);
+                                      int[]? Logo = null, int[]? Tail = null,
+                                      int? LogoEffect = null, int? TailEffect = null);
 
 /// <summary>
 /// 「某档灯效档案」的解析 / 序列化 / 落地 —— **纯函数，不碰 EC、不碰文件**。
@@ -69,6 +78,17 @@ public static class BacklightModes
     ///    所以这里只排除 7，不要顺手把 6 也挡了 —— 那会让尾灯不跟键盘一起转色。
     /// </summary>
     public static bool AppliesToExtraLights(int effect) => effect != EffectAmbilight;
+
+    /// <summary>
+    /// 某一路独立灯珠此刻该用哪个灯效码（`logo` / `tail`）：自己设过就用自己那份，
+    /// 没设过才沿用键盘那一档的（老配置的行为不变）。其它键一律回键盘的。
+    /// </summary>
+    public static int EffectOf(BacklightProfile p, string? light) => light switch
+    {
+        "logo" => p.LogoEffect ?? p.Effect,
+        "tail" => p.TailEffect ?? p.Effect,
+        _ => p.Effect,
+    };
 
     /// <summary>
     /// 切系统档时真正该重放哪一套：自定义接管开着且系统档有效 ⇒ `custom`，否则原系统档。
@@ -173,6 +193,9 @@ public static class BacklightModes
         var zones = ParseZones(o["zones"], maxZones);
         var logo = Rgb(o["logo"]);
         var tail = Rgb(o["tail"]);
+        // 灯效只在**这一路真有颜色**时才收：没有灯的那台机器不该被写进一个假键。
+        var logoEffect = logo is null ? null : EffectNode(o["logo_effect"]);
+        var tailEffect = tail is null ? null : EffectNode(o["tail_effect"]);
 
         // 一台灯都没有 ⇒ 这份不是配色档案。
         // ⚠️ 但**键盘没有分区**不等于没有可写的东西：雷神 ZERO NLZE 那种机器
@@ -180,7 +203,7 @@ public static class BacklightModes
         //    以前这里 `zones.Count == 0` 直接判整份不可用，于是那台机器连灯色都存不下来。
         if (zones.Count == 0 && logo is null && tail is null) return null;
 
-        return new BacklightProfile(level, effect, zones.ToArray(), logo, tail);
+        return new BacklightProfile(level, effect, zones.ToArray(), logo, tail, logoEffect, tailEffect);
     }
 
     /// <summary>
@@ -204,10 +227,12 @@ public static class BacklightModes
         }
         var logo = Rgb(backlight["logo"]);
         var tail = Rgb(backlight["tail"]);
+        var logoEffect = logo is null ? null : EffectNode(backlight["logo_effect"]);
+        var tailEffect = tail is null ? null : EffectNode(backlight["tail_effect"]);
         // 分区为空但独立灯珠有颜色 ⇒ 仍是有效档案（见 Parse 的说明：NLZE 那类无分区机身）
         if (zones.Count == 0 && logo is null && tail is null) return null;
 
-        return new BacklightProfile(lvl, effect, zones.ToArray(), logo, tail);
+        return new BacklightProfile(lvl, effect, zones.ToArray(), logo, tail, logoEffect, tailEffect);
     }
 
     /// <summary>
@@ -228,6 +253,8 @@ public static class BacklightModes
             Zones = live.Zones.Select(z => (z.Addr, new[] { 255, 255, 255 })).ToArray(),
             Logo = hasLogo ? new[] { 255, 255, 255 } : null,
             Tail = hasTail ? new[] { 255, 255, 255 } : null,
+            LogoEffect = hasLogo ? 1 : null,
+            TailEffect = hasTail ? 1 : null,
         };
     }
 
@@ -252,6 +279,9 @@ public static class BacklightModes
         // 没记过独立灯珠的机型不要凭空造键（老机型配置保持逐字节不变）
         if (p.Logo is { } logo) root["logo"] = new JsonArray(logo[0], logo[1], logo[2]);
         if (p.Tail is { } tail) root["tail"] = new JsonArray(tail[0], tail[1], tail[2]);
+        // 灯效同理：只有用户单独给这一路设过才写这个键（没设过 = 跟键盘那一档）
+        if (p.Logo is not null && p.LogoEffect is { } le) root["logo_effect"] = le;
+        if (p.Tail is not null && p.TailEffect is { } te) root["tail_effect"] = te;
         return root;
     }
 
@@ -293,6 +323,9 @@ public static class BacklightModes
         // 有档案才写；没有的机型不碰这两个键（不替用户清空别人的灯）
         if (p.Logo is { } logo) backlight["logo"] = new JsonArray(logo[0], logo[1], logo[2]);
         if (p.Tail is { } tail) backlight["tail"] = new JsonArray(tail[0], tail[1], tail[2]);
+        // 每颗灯自己的灯效：设过才写（没设过 = 跟键盘那一档，别在这里把它钉死）
+        if (p.Logo is not null && p.LogoEffect is { } le) backlight["logo_effect"] = le;
+        if (p.Tail is not null && p.TailEffect is { } te) backlight["tail_effect"] = te;
         return zones.Count;
     }
 
@@ -302,6 +335,7 @@ public static class BacklightModes
         if (a is null || b is null) return a is null && b is null;
         if (a.Level != b.Level || a.Effect != b.Effect) return false;
         if (!SameRgb(a.Logo, b.Logo) || !SameRgb(a.Tail, b.Tail)) return false;
+        if (a.LogoEffect != b.LogoEffect || a.TailEffect != b.TailEffect) return false;
         if (a.Zones.Length != b.Zones.Length) return false;
 
         foreach (var (addr, rgb) in a.Zones)
@@ -362,6 +396,10 @@ public static class BacklightModes
             Bounds.Clamp("backlight_rgb", (int)Math.Round(NumOf(arr[2]) ?? 255)),
         ];
     }
+
+    /// <summary>`logo_effect` / `tail_effect` → 钳到 0~15 的灯效码；不是数字 ⇒ null（= 跟键盘那一档）。</summary>
+    private static int? EffectNode(JsonNode? node)
+        => NumOf(node) is { } v ? Math.Clamp((int)Math.Round(v), 0, 15) : null;
 
     /// <summary>
     /// 读一个数字节点。⚠️ 统一走 <see cref="Bounds.TryToDouble"/>（不用 `TryGetValue&lt;double&gt;`）：

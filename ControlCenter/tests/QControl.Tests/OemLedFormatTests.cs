@@ -92,6 +92,28 @@ public class OemLedFormatTests
         Assert.Equal("12FF8000", OemLedFormat.Build(null, withLogo).Split(';')[0]);
     }
 
+    /// <summary>
+    /// 声明了尾灯的机型：段 2 = **尾灯自己的颜色与灯效**，绝不跟键盘主色走 ——
+    /// 以前一律写主色，等于"改键盘，尾灯跟着变色"（2026-12-04 报的 bug）。
+    /// </summary>
+    [Fact]
+    public void Build_有尾灯时段2用尾灯自己的颜色与灯效()
+    {
+        var p = new BacklightProfile(2, 1,
+            [(5, [0, 255, 255]), (4, [0, 255, 255]), (3, [0, 255, 255])],
+            [255, 0, 0], [0, 0, 255], LogoEffect: 1, TailEffect: 3);
+
+        var s = OemLedFormat.Build("12000000;12000000;12000000;12000000;12000000", p).Split(';');
+
+        Assert.Equal("12FF0000", s[0]);   // LOGO：自己的颜色 + 自己的灯效（常亮 / 高亮）
+        Assert.Equal("320000FF", s[1]);   // TRUNK/尾灯：自己的灯效 3（呼吸），不是键盘的青色
+        Assert.Equal("1200FFFF", s[2]);   // 键盘三段仍按键盘那一档的灯效
+
+        // 尾灯没单独设过灯效 ⇒ 退回键盘那一档（老配置行为不变）
+        var fallback = OemLedFormat.Build(null, p with { TailEffect = null }).Split(';');
+        Assert.Equal("120000FF", fallback[1]);
+    }
+
     [Fact]
     public void Build_值比五段短或为空时补原厂默认白()
     {

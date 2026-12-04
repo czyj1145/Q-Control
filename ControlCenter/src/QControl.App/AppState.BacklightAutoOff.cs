@@ -370,7 +370,11 @@ public sealed partial class AppState
         // ⚠️ 流光溢彩时它会自己跳过（只走键盘），这里不用再判一次。
         var extras = new JsonObject();
         foreach (var name in Current.ExtraLightAddrs.Keys)
+        {
             if (_model.Get("backlight", name) is JsonArray saved) extras[name] = saved.DeepClone();
+            // 这一路自己的灯效也要带上：亮/灭只是档位变化，不该把它顺手改成键盘那一档的灯效
+            if (_model.Get("backlight", name + "_effect") is JsonNode eff) extras[name + "_effect"] = eff.DeepClone();
+        }
 
         try
         {
