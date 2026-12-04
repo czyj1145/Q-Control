@@ -85,3 +85,56 @@ public class PowerModePolicyTests
         => Assert.False(PowerModePolicy.FlipConfirmed(confirmed: null, plugged: true,
                                                       nowMs: 10_000, sinceMs: 9_900, confirmMs: 2500));
 }
+
+/// <summary>
+/// 250 ms 插电探测的锁存：连续两次才叫醒，叫醒过一次就不再重复 Set 唤醒事件。
+/// 采样线程可能还在读 EC、或者那一拍恰好读不到档位，叫醒之后电池态不会立刻翻转 ——
+/// 那段时间里重复唤醒会把电池档 2 秒一拍的节奏打乱（原写法每次读都用 Exchange 写成 1，
+/// 于是第 3 拍又变成"只看到一次"，第 4 拍再叫一次）。
+/// </summary>
+public class AcProbeLatchTests
+{
+    [Fact]
+    public void 连续两次插电只叫醒一次()
+    {
+        var latch = new AcProbeLatch();
+        Assert.False(latch.Observe(true));      // 第一次：再等一拍确认不是抖动
+        Assert.True(latch.Observe(true));       // 第二次：叫醒
+        for (var i = 0; i < 20; i++)
+            Assert.False(latch.Observe(true));  // 采样线程还没翻转电池态，不能重复叫
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public void 读到电池或未知就清零重来(bool? plugged)
+    {
+        var latch = new AcProbeLatch();
+        Assert.False(latch.Observe(true));
+        Assert.False(latch.Observe(plugged));
+        Assert.False(latch.Observe(true));
+        Assert.True(latch.Observe(true));
+    }
+
+    [Fact]
+    public void 叫醒后读到电池再回插仍只叫一次()
+    {
+        var latch = new AcProbeLatch();
+        Assert.False(latch.Observe(true));
+        Assert.True(latch.Observe(true));
+        Assert.False(latch.Observe(false));
+        Assert.False(latch.Observe(true));
+        Assert.True(latch.Observe(true));
+    }
+
+    [Fact]
+    public void 离开电池态后归零_下次回插重新确认两次()
+    {
+        var latch = new AcProbeLatch();
+        Assert.False(latch.Observe(true));
+        Assert.True(latch.Observe(true));
+        latch.Reset();
+        Assert.False(latch.Observe(true));
+        Assert.True(latch.Observe(true));
+    }
+}

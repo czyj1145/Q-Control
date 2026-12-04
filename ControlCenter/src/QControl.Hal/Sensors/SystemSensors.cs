@@ -94,6 +94,19 @@ public sealed class SystemSensors
     // ================================================================ 电池
 
     /// <summary>
+    /// 只读「有没有插适配器」：给插电恢复用的 250 ms 轮询。
+    ///
+    /// 为什么不复用 <see cref="Battery"/>：那个还会查 WMI 拿电压 / 容量，一次约 6 ms，
+    /// 4 次/秒地跑没必要；这里只有一次 <c>GetSystemPowerStatus</c>。
+    /// 255 = 未知 ⇒ 返回 null（上层保持上一拍判断，不当成拔电）。
+    /// </summary>
+    public static bool? AcPlugged()
+    {
+        if (!GetSystemPowerStatus(out var ps)) return null;
+        return ps.ACLineStatus is 0 or 1 ? ps.ACLineStatus == 1 : null;
+    }
+
+    /// <summary>
     /// 电池卡片。
     /// <para>
     /// `percent` / `plugged` 走 `GetSystemPowerStatus`（快）；
@@ -117,19 +130,6 @@ public sealed class SystemSensors
     /// —— 2026-10-31 用户当场就问了"怎么超过 100%"。所以这里就封顶，界面不二次处理。
     /// </para>
     /// </summary>
-    /// <summary>
-    /// 只读「有没有插适配器」：给插电恢复用的 250 ms 轮询。
-    ///
-    /// 为什么不复用 <see cref="Battery"/>：那个还会查 WMI 拿电压 / 容量，一次约 6 ms，
-    /// 4 次/秒地跑没必要；这里只有一次 <c>GetSystemPowerStatus</c>。
-    /// 255 = 未知 ⇒ 返回 null（上层保持上一拍判断，不当成拔电）。
-    /// </summary>
-    public static bool? AcPlugged()
-    {
-        if (!GetSystemPowerStatus(out var ps)) return null;
-        return ps.ACLineStatus is 0 or 1 ? ps.ACLineStatus == 1 : null;
-    }
-
     public JsonObject Battery()
     {
         // ⚠️ Win32 的 `SYSTEM_POWER_STATUS` 用 **255 = unknown**，不是 128。

@@ -207,7 +207,7 @@ internal sealed class UpdateChecker
         }
     }
 
-    /// <summary>`releases` 段：只放界面要画的四个字段（正文是里面最大的一块，别再多塞）。</summary>
+    /// <summary>`releases` 段：只放界面要画的字段（正文是里面最大的一块，别再多塞）。</summary>
     private JsonArray ReleasesJson()
     {
         var arr = new JsonArray();
@@ -415,7 +415,11 @@ internal sealed class UpdateChecker
             Log($"发布列表：{pending.Count} 个待更新版本（{string.Join(" / ", pending.Select(r => r.Version))}）");
             return pending;
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        // ⚠️ 不要过滤 OperationCanceledException：HttpClient 的 8 秒超时抛的就是
+        //    TaskCanceledException（它派生自 OperationCanceledException）。这里没有
+        //    任何取消令牌，放过它等于让"可选的第二份请求"超时把整次已经成功的
+        //    版本检查打成 error —— 界面从"有新版本"变成"检查失败"，用户连下载入口都看不到。
+        catch (Exception e)
         {
             Log("取发布列表出错：" + e.Message + "；更新说明只显示最新一版");
             return [latest];

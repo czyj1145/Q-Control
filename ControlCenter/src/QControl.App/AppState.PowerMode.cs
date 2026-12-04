@@ -89,8 +89,10 @@ public sealed partial class AppState
     /// </summary>
     private System.Threading.Timer? _acProbe;
 
-    /// <summary>这一轮电池态里是否已经为"看到插电"叫醒过采样线程（0/1，Interlocked）。</summary>
-    private int _acProbeSawPlugged;
+    /// <summary>
+    /// 这一轮电池态的插电锁存（没看到 / 看到一次 / 已叫醒）。判定逻辑在 Core，可单测。
+    /// </summary>
+    private readonly AcProbeLatch _acProbeLatch = new();
 
     /// <summary>自动写档的结果：决定调用方要不要在下一拍重试（见 <see cref="ApplyAutoMode"/>）。</summary>
     private enum AutoWrite
@@ -142,20 +144,16 @@ public sealed partial class AppState
     /// </summary>
     private void ProbeAcLine()
     {
-        if (!_running || !_onBattery) return;
-        if (SystemSensors.AcPlugged() != true)
+        if (!_running) return;
+        if (!_onBattery)
         {
-            Volatile.Write(ref _acProbeSawPlugged, 0);
+            // 插着电时归零：下次真拔电后再回插，仍要重新连续确认两次。
+            _acProbeLatch.Reset();
             return;
         }
-        var seen = Interlocked.Exchange(ref _acProbeSawPlugged, 1);
-        if (seen == 0) return;                       // 第一次看到：再等一拍确认不是抖动
-        if (seen == 1)
-        {
-            Console.WriteLine("[perf] 检测到适配器回插：立即唤醒采样，恢复原档");
-            _wake.Set();
-            Interlocked.Exchange(ref _acProbeSawPlugged, 2);
-        }
+        if (!_acProbeLatch.Observe(SystemSensors.AcPlugged())) return;
+        Console.WriteLine("[perf] 检测到适配器回插：立即唤醒采样，恢复原档");
+        _wake.Set();
     }
 
     /// <summary>
