@@ -139,6 +139,50 @@ public static class TaskScheduler
         }
     }
 
+    /// <summary>
+    /// 读任务的「系统不再空闲时停止」（`StopOnIdleEnd`）。读不到返回 `null`（= 不知道）。
+    ///
+    /// 为什么单独读它：任务的 `IdleSettings` 段**缺省时 Windows 的默认值是 true** ——
+    /// 注册出来的任务照样"存在、启用"，但用户在打游戏（有输入、有负载，系统不再空闲）
+    /// 或者任何让系统退出空闲判定的时候，任务调度器会直接 `TerminateProcess` 掉常驻进程：
+    /// 进程不跑 `on_quit`（日志里没有 `[quit]` 那一行）、托盘图标直接消失，
+    /// 而 `RestartOnFailure` 只对"失败"生效，被"停止"不算失败 ⇒ 不会自动回来。
+    /// 2026-12-04 用户报的"打着游戏 10 分钟左右软件后台消失、关掉游戏又出来、灯变回默认"
+    /// 就是这条（见 `Autostart.BuildTaskXml` 里显式的 `<IdleSettings>`）。
+    ///
+    /// 和 <see cref="RestartPolicy"/> 一样：`Definition` 可能要任务的安全描述符，
+    /// 普通权限可能被拒 —— 那种情况必须回 `null`，不能回 false。
+    /// </summary>
+    public static bool? StopOnIdleEnd(string folder, string name)
+    {
+        object? com = null;
+        try
+        {
+            var type = Type.GetTypeFromProgID("Schedule.Service");
+            if (type is null) return null;
+
+            dynamic svc = Activator.CreateInstance(type)!;
+            com = (object)svc;
+            svc.Connect();
+            dynamic settings = svc.GetFolder(folder).GetTask(name).Definition.Settings;
+            // ⚠️ `StopOnIdleEnd` 在 **`IdleSettings` 子对象**上，不是 Settings 的直接属性
+            //    （直接取会抛 RuntimeBinderException，被 catch 吞成 null —— 2026-12-04 踩过）
+            return (bool)settings.IdleSettings.StopOnIdleEnd;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (com is not null)
+            {
+                try { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(com); }
+                catch { /* 释放失败不影响结果 */ }
+            }
+        }
+    }
+
     // ------------------------------------------------------------ 启动（零 UAC 的入口）
 
     /// <summary>`TASK_STATE_RUNNING`（`IRegisteredTask.State` 的枚举值）。</summary>

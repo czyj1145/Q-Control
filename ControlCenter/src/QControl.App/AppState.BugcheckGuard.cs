@@ -47,6 +47,28 @@ public sealed partial class AppState
     public bool CrashOnLastRun => _skipReplayForCrash;
 
     /// <summary>
+    /// 上次运行到现在，系统中间**睡过**（或换过一次开机）吗？null = 读不到上次的锚点。
+    ///
+    /// 为什么要这个：进程重启有三种，处理必须分开 ——
+    ///   · 刚开机（`TickCount64 &lt; 180s`）：EC 上电，灯是上电默认色 ⇒ 必须补；
+    ///   · 睡眠 / 休眠醒来后进程才起来：EC 被重新初始化 ⇒ 必须补；
+    ///   · **纯进程重启**（托盘重启、覆盖安装、被任务调度器拉起）：EC 一直没断电，
+    ///     键盘上是用户自己的灯效（可能是在原厂软件里设的、我们档案里没有的那一种）
+    ///     ⇒ **一个字节都不能写**，否则就是"重启把用户的灯改回默认"。
+    ///
+    /// 判据是「墙钟 − 醒着的时间」（`QueryUnbiasedInterruptTime`）：睡过它会跳一大截，
+    /// 纯重启不跳。基线随 <c>state\session.json</c> 存，所以跨进程也能比
+    /// （同一 boot 内 `AwakeMs` 是连续的）。
+    /// </summary>
+    internal bool? SleptSinceLastRun => _sleptKnown ? _slept : null;
+
+    private bool _slept;
+    private bool _sleptKnown;
+
+    /// <summary>差值超过它就算"中间睡过"（普通校时是毫秒级，不会误判）。</summary>
+    private const long SleptJumpMs = 5_000;
+
+    /// <summary>
     /// 降级说明（界面启动后弹一次 Toast；`/api/gpu/oc` 的 `auto.note` 也用它）。
     /// null = 本次开机没有因为崩溃关掉任何东西。
     /// </summary>
@@ -67,7 +89,16 @@ public sealed partial class AppState
             var since = ReadSessionStart(path);
             var scan = since is { } s ? BugcheckProbe.Scan(s) : CrashScan.Empty;
 
-            WriteSessionStart(path, DateTimeOffset.Now);
+            // 睡眠判定要用**旧**锚点（下面写新锚点会把旧值盖掉）：
+            // 「墙钟 − 醒着的时间」在睡眠期间会跳，纯进程重启不会（见 SleptSinceLastRun）
+            var skewNow = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - AwakeMs();
+            if (ReadSessionSkew(path) is { } prevSkew)
+            {
+                _slept = Math.Abs(skewNow - prevSkew) > SleptJumpMs;
+                _sleptKnown = true;
+            }
+
+            WriteSessionStart(path, DateTimeOffset.Now, skewNow);
 
             if (scan.IsEmpty) return;
 
@@ -126,7 +157,7 @@ public sealed partial class AppState
         }
     }
 
-    private static void WriteSessionStart(string? path, DateTimeOffset now)
+    private static void WriteSessionStart(string? path, DateTimeOffset now, long awakeSkewMs)
     {
         if (path is null) return;
         try
@@ -136,6 +167,9 @@ public sealed partial class AppState
             File.WriteAllText(path, new JsonObject
             {
                 ["started_at"] = now.ToString("O", CultureInfo.InvariantCulture),
+                // 「墙钟 − 醒着的时间」的基线：下次启动靠它的跳变判断"中间睡过没"，
+                // 纯进程重启不该动 EC 的灯（见 BacklightFollow 的启动恢复）
+                ["awake_skew_ms"] = awakeSkewMs,
                 ["version"] = typeof(AppState).Assembly.GetName().Version?.ToString() ?? "",
             }.ToJsonString());
         }
@@ -143,6 +177,22 @@ public sealed partial class AppState
         {
             // 写不进去只影响"下次能不能判定"，不影响本次启动
             Console.Error.WriteLine("[guard] 写会话锚点失败：" + e.Message);
+        }
+    }
+
+    /// <summary>上次会话存下的「墙钟 − 醒着的时间」基线（null = 没有 / 老版本写的文件）。</summary>
+    private static long? ReadSessionSkew(string? path)
+    {
+        if (path is null) return null;
+        try
+        {
+            if (!File.Exists(path)) return null;
+            if (JsonNode.Parse(File.ReadAllText(path)) is not JsonObject o) return null;
+            return o["awake_skew_ms"] is JsonValue v && v.TryGetValue<long>(out var ms) ? ms : null;
+        }
+        catch
+        {
+            return null;    // 文件坏了就当不知道：宁可按老路子补一次，也不要卡住启动
         }
     }
 

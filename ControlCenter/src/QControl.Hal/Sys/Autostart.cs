@@ -346,9 +346,10 @@ public static class Autostart
             var repaired = RepairDeadEntry(cmd);
             if (repaired is not null) return (true, repaired);
 
-            // 老任务缺「崩溃后自动重启」（2026-11-02 加的设置）—— 补齐一次，之后幂等跳过
-            var restartFixed = RepairRestartPolicy(cmd);
-            if (restartFixed is not null) return (true, restartFixed);
+            // 老任务缺「崩溃后自动重启」/「不再空闲时不停止」（2026-11-02 / 2026-12-04 加的设置）
+            // —— 补齐一次，之后幂等跳过
+            var settingsFixed = RepairTaskSettings(cmd);
+            if (settingsFixed is not null) return (true, settingsFixed);
 
             if (ReadRun() is not null)
             {
@@ -415,36 +416,72 @@ public static class Autostart
     }
 
     /// <summary>
-    /// 给**已有的**自启任务补上「崩溃后自动重启」（2026-11-02）。
+    /// 给**已有的**自启任务补上「崩溃后自动重启」与「不再空闲时不停止」（2026-11-02 / 2026-12-04）。
     ///
-    /// 为什么需要单开一条：这次加的是 XML 里的 `<RestartOnFailure>`，而 <see cref="EnsureDefault"/>
-    /// 的原则是**不重写已有任务**（见上面 <see cref="RepairDeadEntry"/> 的注释）。10-31 之前
-    /// 注册过任务的机器（包括本机）永远拿不到这条设置，用户也看不到任何提示 ——
-    /// 只会觉得"崩了一次之后就再也没自启了"。
+    /// 为什么需要单开一条：这两条都在 XML 的 `<Settings>` 里，而 <see cref="EnsureDefault"/>
+    /// 的原则是**不重写已有任务**（见上面 <see cref="RepairDeadEntry"/> 的注释）。早先注册过
+    /// 任务的机器永远拿不到新设置，用户也看不到任何提示 —— 只会觉得"崩了一次之后就再也没自启了"，
+    /// 或者"打着游戏软件自己没了"。
+    ///
+    /// 两条各管一个坑：
+    ///   · `RestartOnFailure`：进程真的崩了（退出码非 0）由任务调度器拉起来；
+    ///   · `StopOnIdleEnd=false`：系统退出空闲判定（打游戏 / 看视频 / 重负载）时**不许**
+    ///     把常驻进程 TerminateProcess 掉。缺省值 true 是 Windows 的默认，不是我们写进去的。
     ///
     /// 判定边界：
     ///   · 只在**管理员**下动手 —— 重注册 HighestAvailable 任务只有管理员能成；
     ///   · 读不到设置的（普通权限拿不到 `Definition`）当作"不用管"，不猜、不整节重写；
-    ///   · 已达标（`RestartCount >= TaskRestartCount`）直接跳过，**幂等**，成功一次就不再碰；
+    ///   · 两项都达标直接跳过，**幂等**，成功一次就不再碰；
     ///   · 必须回读确认：COM 回 S_OK 但设置没变的情况本项目在 `RegisterTask` 上踩过。
     /// </summary>
-    internal static string? RepairRestartPolicy(AutostartCommand cmd)
+    internal static string? RepairTaskSettings(AutostartCommand cmd)
     {
         if (!IsAdmin()) return null;
 
         var (count, _) = TaskScheduler.RestartPolicy(@"\", TaskName);
-        if (count is null) return null;                    // 读不到 ≠ 需要修
-        if (count >= TaskRestartCount) return null;        // 已经是新策略
-
-        // 注册失败就静默放弃：下次以管理员启动会再试一次（这里的"静默"是有意的，
-        // 否则每次开机都要在日志里刷一行"补设置失败"，而它并不影响任何现有功能）。
-        if (!TaskScheduler.Register(@"\", TaskName, BuildTaskXml(cmd), Who(), out _))
+        if (count is null)
+        {
+            // 读不到 ≠ 需要修。但要留一行，否则"补设置没生效"永远查不出卡在哪一步
+            Console.Error.WriteLine("[autostart] 读不到任务设置（Definition 被拒？），本次跳过补设置");
             return null;
+        }
+
+        var needRestart = count < TaskRestartCount;
+        // 读不到（null）也当成"需要修"：修完有回读，读不到会如实报出来；
+        // 只认 false 才算达标 —— 宁可多注册一次，也不要让"打游戏进程被杀"留在机器上。
+        var idleNow = TaskScheduler.StopOnIdleEnd(@"\", TaskName);
+        var needIdle = idleNow != false;
+
+        if (!needRestart && !needIdle) return null;        // 已经是新策略
+
+        // 注册失败就放弃：下次以管理员启动会再试一次。
+        if (!TaskScheduler.Register(@"\", TaskName, BuildTaskXml(cmd), Who(), out var regErr))
+        {
+            Console.Error.WriteLine("[autostart] 重注册自启任务失败：" + regErr);
+            return null;
+        }
 
         var (now, _) = TaskScheduler.RestartPolicy(@"\", TaskName);
-        if (now is null || now < TaskRestartCount) return null;
+        if (now is null || now < TaskRestartCount)
+        {
+            Console.Error.WriteLine($"[autostart] 重注册后回读失败重启设置仍不对"
+                                    + $"（读到 {(now is null ? "读不到" : now.ToString())}）");
+            return null;
+        }
+        // 空闲段也要回读：元素名写错 / 位置不认，Windows 都是静默忽略，任务照样建得出来
+        if (TaskScheduler.StopOnIdleEnd(@"\", TaskName) is var idleBack && idleBack is not false)
+        {
+            Console.Error.WriteLine($"[autostart] 重注册后回读空闲设置仍不是关"
+                                    + $"（读到 {(idleBack is null ? "读不到" : idleBack.ToString())}）");
+            return null;
+        }
 
-        return $"自启任务补上「失败自动重启」（{TaskRestartCount} 次 / {TaskRestartIntervalMin} 分钟）";
+        var fixedWhat = new List<string>();
+        if (needRestart)
+            fixedWhat.Add($"「失败自动重启」（{TaskRestartCount} 次 / {TaskRestartIntervalMin} 分钟）");
+        if (needIdle)
+            fixedWhat.Add("「系统不再空闲时不停止」");
+        return "自启任务补上" + string.Join(" + ", fixedWhat);
     }
 
     // ------------------------------------------------------------ 计划任务 XML
@@ -490,6 +527,16 @@ public static class Autostart
     <Enabled>true</Enabled>
     <Hidden>false</Hidden>
     <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <!-- ⚠️ 这一段**必须显式写出来**（2026-12-04）：`IdleSettings` 缺省时 Windows 的
+         `StopOnIdleEnd` 默认是 **true**（`RunOnlyIfIdle` 是 false 也一样生效）。
+         后果是系统一"不再空闲"（打游戏、看视频、跑重负载）任务调度器就 TerminateProcess
+         掉常驻进程 —— 进程跑不到 on_quit（日志没有 [quit]）、托盘消失，而
+         RestartOnFailure 只管"失败"、被"停止"不算失败，所以不会自己回来。
+         用户看到的就是"打着游戏软件后台消失、关掉游戏又出来、灯变回默认"。 -->
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
     <WakeToRun>false</WakeToRun>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
     <Priority>7</Priority>

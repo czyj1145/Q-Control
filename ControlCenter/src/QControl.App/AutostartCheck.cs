@@ -93,6 +93,21 @@ internal static class AutostartCheck
                                       + $"应为 {Autostart.TaskRestartCount}）");
                     failed++;
                 }
+
+                // `StopOnIdleEnd` 默认值是 **true**：系统一"不再空闲"（打游戏 / 看视频 / 重负载）
+                // 任务调度器就 TerminateProcess 掉常驻进程，进程跑不到 on_quit、托盘直接消失
+                // （2026-12-04）。XML 里必须显式关掉，而且要回读确认 —— 元素名写错时 Windows 静默忽略。
+                var idle = Scheduler.StopOnIdleEnd(@"\", TempTask);
+                if (idle is false)
+                    Console.WriteLine("  [ OK ] 空闲停止：关（系统不再空闲时不会杀掉常驻进程）");
+                else if (idle is null)
+                    Console.WriteLine("  [ -- ] 空闲停止：读不到（非管理员下 Definition 可能被拒，不算失败）");
+                else
+                {
+                    Console.WriteLine("  [FAIL] 空闲停止仍是开：打游戏 / 重负载时任务会把常驻进程杀掉"
+                                      + "（<IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd> 没生效）");
+                    failed++;
+                }
             }
             else
             {
