@@ -170,7 +170,7 @@ if ($stageSize -gt 20MB) {
 }
 
 # pdb 不进分发包：对最终用户没有意义
-Get-ChildItem $stage -Filter *.pdb -File | Remove-Item -Force
+Get-ChildItem $stage -Filter *.pdb -File | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
 
 # ---------------------------------------------------------------- 1b. 运行时依赖
 Step '断言主程序是框架依赖'
@@ -322,7 +322,7 @@ Invoke-Dotnet @(
 
 $bootExe = Join-Path $bootOut 'QControl.Boot.exe'
 if (-not (Test-Path $bootExe)) { throw "没生成 $bootExe" }
-Get-ChildItem $bootOut -Filter *.pdb -File -ErrorAction SilentlyContinue | Remove-Item -Force
+Get-ChildItem $bootOut -Filter *.pdb -File -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
 # 安装版是 net48、引导器也是 net48，都不该带运行时：几百 KB 才对得上
 $bootSize = (Get-Item $bootExe).Length
 if ($bootSize -gt 1MB) {
@@ -498,7 +498,7 @@ Invoke-Dotnet @(
 
 $built = Join-Path $setupOut 'QControl.Setup.exe'
 if (-not (Test-Path $built)) { throw "没生成 $built" }
-Get-ChildItem $setupOut -Filter *.pdb -File -ErrorAction SilentlyContinue | Remove-Item -Force
+Get-ChildItem $setupOut -Filter *.pdb -File -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
 
 # 体积闸门：安装器只有几百 KB + 载荷。超过 10 MB 说明又有人把运行时打进去了
 # （net48 的 WPF 在系统里，不该出现在这里）。
