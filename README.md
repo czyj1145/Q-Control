@@ -1,16 +1,25 @@
+<!-- 主仓 GitHub（公开），Gitee 为同步镜像；改版本号时同步 release 徽章与 ControlCenter/VERSION -->
+<!-- 开头结构：div 后空一行再写 Markdown —— 图片/标题/徽章/简介都按 Markdown 解析，
+     又都落在 div 里，因此整块居中；131 个空格那套表格 hack 不再需要。
+     图标 128px 专用图在 docs/assets/，两端都会把仓库内相对路径重写到自己的 raw 端点。 -->
+<div align="center">
+
+![Q-Control](docs/assets/qcontrol-mark.png)
+
 # Q-Control — 广达（Quanta）笔记本控制中心
 
-<!-- 主仓 GitHub（公开），Gitee 为同步镜像；改版本号时同步 release 徽章与 ControlCenter/VERSION -->
-[![Build](https://github.com/czyj1145/Q-Control/actions/workflows/ci.yml/badge.svg)](https://github.com/czyj1145/Q-Control/actions/workflows/ci.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/czyj1145/Q-Control/ci.yml?label=build)](https://github.com/czyj1145/Q-Control/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/badge/release-v0.2.7-2ea043)](https://github.com/czyj1145/Q-Control/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078d4)](#下载)
 [![.NET](https://img.shields.io/badge/.NET-10-512bd4)](#下载)
 [![Gitee](https://img.shields.io/badge/Gitee-镜像-c71d23?logo=gitee&logoColor=white)](https://gitee.com/czyj1145/Q-Control)
 
-> **English:** An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the vendor's `NL5\ControlCenter`. Verified models are listed below; read-only elsewhere. Protocol reverse-engineered from stock firmware.
+**English:** An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the vendor's `NL5\ControlCenter`. Verified models are listed below; read-only elsewhere. Protocol reverse-engineered from stock firmware.
 
 面向广达 `RW_GMWMI` 机型的自研控制中心，替代原厂 `NL5\ControlCenter`。已验证的机型见下方「机型支持」表，其余默认只读。
+
+</div>
 
 > ⚠️ 非官方第三方工具，与七彩虹、广达无关；协议逆向自出厂固件。写入 EC 会真实改变硬件行为，**风险自负**。
 
