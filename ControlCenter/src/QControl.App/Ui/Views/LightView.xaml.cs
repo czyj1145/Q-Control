@@ -486,9 +486,9 @@ public partial class LightView : UserControl
     /// </summary>
     private void RenderSyncLayout()
     {
-        var light = _activeExtra is not null;
-        var showKb = !light && _api.KbZoneAddrs.Length > 1;
-        var showLight = light && _api.ExtraLightAddrs.Count > 1;
+        var target = BacklightLink.VisibleSwitch(_activeExtra, _api.KbZoneAddrs.Length, _api.ExtraLightAddrs.Count);
+        var showKb = target == LinkTarget.Keyboard;
+        var showLight = target == LinkTarget.ExtraLights;
 
         SecSync.Visibility = showKb ? Visibility.Visible : Visibility.Collapsed;
         SecLightSync.Visibility = showLight ? Visibility.Visible : Visibility.Collapsed;
@@ -686,6 +686,7 @@ public partial class LightView : UserControl
     /// </summary>
     public void Refresh()
     {
+        if (_syncBusy) return;
         // 灯珠集合只随「识别结果 / 换机」变（没有用户开关），
         // 指纹变了就重建控件，再把颜色补上 —— 顺序不能反。
         RefreshExtraLights();
@@ -697,6 +698,7 @@ public partial class LightView : UserControl
     public void Update(StatusDto? status)
     {
         _status = status;
+        if (_syncBusy) return;
 
         // ---- 系统模式：可能是我们在性能页切的，也可能是 Fn 键 / 原厂软件改的 ----
         // 只要它变了，**非自定义接管状态下**就把档案选中态自动带回当前系统档
@@ -891,14 +893,10 @@ public partial class LightView : UserControl
     /// 某颗独立灯珠此刻的灯效：自己设过就用自己那份；没设过跟键盘那一档 ——
     /// 但键盘是「流光溢彩」时不能跟（这一档 EC 不对灯珠实现），退回常亮。
     /// </summary>
-    private long EffectForLight(string name)
-    {
-        if (_extraEffects.TryGetValue(name, out var own)) return own;
-        return _effect == BacklightModes.EffectAmbilight ? 1 : _effect;
-    }
+    private long EffectForLight(string name) => BacklightLink.ActiveEffect(name, _effect, _extraEffects);
 
     /// <summary>色盘现在改的那个目标用哪个灯效（键盘分区 tab = 键盘那一档的灯效）。</summary>
-    private long ActiveEffect => _activeExtra is { } target ? EffectForLight(target) : _effect;
+    private long ActiveEffect => BacklightLink.ActiveEffect(_activeExtra, _effect, _extraEffects);
 
     /// <summary>
     /// 截图专用：`--ui-shot-target logo|tail` 让背光页开局就停在某颗独立灯珠上。
@@ -925,6 +923,7 @@ public partial class LightView : UserControl
     {
         SyncSwitch.IsOn = _sync;
         LightSyncSwitch.IsOn = _syncLights;
+        SyncSwitch.IsEnabled = LightSyncSwitch.IsEnabled = !_syncBusy;
     }
 
     /// <summary>独立灯珠色块：颜色是真值，边框表示色盘当前在改哪一路。</summary>
@@ -1083,7 +1082,7 @@ public partial class LightView : UserControl
 
     private void Effect_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
+        if (_busy || _syncBusy) return;
         if (sender is not CardButton { Tag: long code }) return;
 
         // 色盘指着某颗独立灯珠 ⇒ 这次只改**那一颗**的灯效：
@@ -1120,6 +1119,7 @@ public partial class LightView : UserControl
     /// <summary>改「当前区」的颜色。commit=false 只改本地预览（拖动中），true 才写 EC。</summary>
     private void SetZoneColor(int[] rgb, bool commit)
     {
+        if (_syncBusy) return;
         // 没有分区、也没有独立灯珠 ⇒ 这台机器根本没有可调的颜色
         if (_zones.Length == 0 && _activeExtra is null) return;
 
@@ -1178,7 +1178,7 @@ public partial class LightView : UserControl
     /// </summary>
     private void ModeChip_Click(object sender, RoutedEventArgs e)
     {
-        if (_customBusy || _busy) return;
+        if (_customBusy || _busy || _syncBusy) return;
         if (sender is not CardButton { Tag: string key }) return;
 
         if (key == "custom")
@@ -1271,7 +1271,7 @@ public partial class LightView : UserControl
 
     private void Light_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || _suppress) return;
+        if (_busy || _syncBusy || _suppress) return;
         var want = !LightSwitch.IsOn;
 
         if (want)
@@ -1331,7 +1331,7 @@ public partial class LightView : UserControl
     private void BrightTimer_Tick(object? sender, EventArgs e)
     {
         _brightTimer?.Stop();
-        if (_busy)
+        if (_busy || _syncBusy)
         {
             // 上一次写还没回来：别把这一格的拖动丢掉，忙完再提交一次
             //（与关于页触发温度滑块的 debounce 同一个处理）。
@@ -1352,23 +1352,11 @@ public partial class LightView : UserControl
     /// </summary>
     private void Sync_Click(object sender, RoutedEventArgs e)
     {
-        if (_syncBusy || _busy) return;
-
+        if (_syncBusy || _busy || _customBusy || _zones.Length < 2 || _activeExtra is not null) return;
         var want = !_sync;
-        _sync = want;
-        RenderSync();
-
-        if (!want || _zones.Length == 0)
+        if (!want)
         {
-            if (want && _zones.Length == 0)
-            {
-                // 开关可见但档案里没有分区：没有可联动的目标，别留下"界面开、配置关"的状态。
-                _sync = false;
-                RenderSync();
-                Toast("没有分区可联动", false);
-                return;
-            }
-            _ = SaveSyncAsync("sync", false, "已关闭分区联动：各分区颜色独立");
+            _ = ChangeSyncAsync("sync", false);
             return;
         }
 
@@ -1377,30 +1365,8 @@ public partial class LightView : UserControl
         var rgb = _zones[_active];
         for (var i = 0; i < _zones.Length; i++) _zones[i] = [rgb[0], rgb[1], rgb[2]];
         RenderZones();
-        _ = EnableSyncAsync(before);
-    }
-
-    private async Task EnableSyncAsync(int[][] before)
-    {
-        _syncBusy = true;
-        try
-        {
-            // 三区连发在 EC 层（SetBacklightZones 走写批），这里只是一次请求
-            if (!await ApplyAsync($"{_zones.Length} 个分区已联动 {HexText.Text}", force: true))
-            {
-                _sync = false;
-                _zones = before;
-                RenderZones();
-                RenderSync();
-                return;
-            }
-            await SaveSyncAsync("sync", true,
-                $"分区联动已开启：以后调任一键盘分区，{_zones.Length} 个区一起变（不影响 Logo / 尾灯）");
-        }
-        finally
-        {
-            _syncBusy = false;
-        }
+        _ = ChangeSyncAsync("sync", true, () => ApplyAsync(null, force: true, zonesOnly: true),
+            () => _zones = before);
     }
 
     /// <summary>
@@ -1412,21 +1378,18 @@ public partial class LightView : UserControl
     /// </summary>
     private void LightSync_Click(object sender, RoutedEventArgs e)
     {
-        if (_syncBusy || _busy) return;
-
+        if (_syncBusy || _busy || _customBusy || _extraColors.Count < 2 || _activeExtra is null) return;
         var want = !_syncLights;
-        _syncLights = want;
-        RenderSync();
-
-        if (!want || _extraColors.Count == 0)
+        if (!want)
         {
-            _ = SaveSyncAsync("sync_lights", false, "已关闭灯珠联动：Logo 与尾灯各自独立");
+            _ = ChangeSyncAsync("sync_lights", false);
             return;
         }
 
         // 同上：写失败时颜色 / "已知颜色"标记都要退回，不能只拨回开关。
         var before = _extraColors.ToDictionary(kv => kv.Key, kv => (int[])kv.Value.Clone(), StringComparer.Ordinal);
         var beforeKnown = new HashSet<string>(_extraKnown, StringComparer.Ordinal);
+        var beforeEffects = new Dictionary<string, long>(_extraEffects, StringComparer.Ordinal);
         var rgb = _activeExtra is { } cur && _extraColors.TryGetValue(cur, out var pick)
             ? pick
             : _extraColors.Values.First();
@@ -1437,57 +1400,68 @@ public partial class LightView : UserControl
         }
         RenderZones();
         RenderExtras();
-        _ = EnableLightSyncAsync(before, beforeKnown);
-    }
-
-    private async Task EnableLightSyncAsync(Dictionary<string, int[]> before, HashSet<string> beforeKnown)
-    {
-        _syncBusy = true;
-        try
-        {
-            if (!await ApplyLightsAsync($"{_extraColors.Count} 颗灯珠已联动 {HexText.Text}",
-                                        _extraColors.Keys.ToArray()))
+        _ = ChangeSyncAsync("sync_lights", true, () => ApplyLightsAsync(null, _extraColors.Keys.ToArray()),
+            () =>
             {
-                _syncLights = false;
                 foreach (var (name, color) in before) _extraColors[name] = color;
                 _extraKnown.Clear();
                 foreach (var name in beforeKnown) _extraKnown.Add(name);
-                RenderZones();
-                RenderExtras();
-                RenderSync();
-                return;
-            }
-            await SaveSyncAsync("sync_lights", true,
-                $"灯珠联动已开启：以后调任一颗灯，Logo 与尾灯一起变（键盘分区不受影响）");
-        }
-        finally
-        {
-            _syncBusy = false;
-        }
+                _extraEffects.Clear();
+                foreach (var (name, effect) in beforeEffects) _extraEffects[name] = effect;
+            });
     }
 
     /// <summary>
     /// 只把联动开关落盘（`presets.backlight.&lt;key&gt;`，按节合并写，不碰 zones / effect）。
     /// 失败一律把开关拨回真值 —— 停在用户点出来的样子等于告诉他"设置成功了"。
     /// </summary>
-    private async Task SaveSyncAsync(string key, bool on, string okMessage)
+    private async Task ChangeSyncAsync(string key, bool on, Func<Task<bool>>? applyColor = null,
+        Action? restorePreview = null)
     {
+        var extra = key == "sync_lights";
+        var label = extra ? "灯珠联动" : "分区联动";
         var body = new JsonObject
         {
-            ["path"] = new JsonArray("backlight"),
-            ["value"] = new JsonObject { [key] = on },
+            ["path"] = new JsonArray("backlight", key),
+            ["value"] = on,
         };
 
-        var result = await Task.Run(() => _api.Post("/api/model/preset", body));
-        if (result.Ok)
-        {
-            Toast(okMessage, true);
-            return;
-        }
-
-        if (key == "sync_lights") _syncLights = !on; else _sync = !on;
+        _syncBusy = true;
         RenderSync();
-        Toast(result.Why(key == "sync_lights" ? "灯珠联动没保存" : "分区联动没保存"), false);
+        try
+        {
+            ActResult saved = default;
+            var outcome = await BacklightLink.ChangeAsync(applyColor, async () =>
+            {
+                saved = await Task.Run(() => _api.Post("/api/model/preset", body));
+                return saved.Ok;
+            });
+            switch (outcome)
+            {
+                case LinkOutcome.Saved:
+                    if (extra) _syncLights = on; else _sync = on;
+                    Toast(label + (on ? "已开启" : "已关闭"), true);
+                    break;
+                case LinkOutcome.ColorFailed:
+                    restorePreview?.Invoke(); // 下发函数已经说明错误
+                    break;
+                case LinkOutcome.SettingFailed:
+                    var reason = saved.Why("联动开关保存失败");
+                    Toast(applyColor is null ? $"{label}设置未更改：{reason}"
+                        : $"本次配色已应用到所选档位，{label}未开启：{reason}", false);
+                    break;
+            }
+        }
+        finally
+        {
+            _syncBusy = false;
+            Update(_status);
+            RenderZones();
+            RenderExtras();
+            RenderEffectSelection();
+            RenderEffectTag();
+            RenderSync();
+        }
     }
 
     /// <summary>
@@ -1549,7 +1523,7 @@ public partial class LightView : UserControl
 
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
+        if (_busy || _syncBusy) return;
         // 没有分区的机型（只有亮度）别凭空造一条分区出来
         if (_zones.Length > 0)
             _zones = Enumerable.Repeat(new[] { 255, 255, 255 }, _zones.Length).ToArray();
@@ -1581,9 +1555,9 @@ public partial class LightView : UserControl
     /// 恢复默认、全部同色、开启联动这些"要绝对对齐"的动作上；日常调色保持 false，
     /// 那时只发真正变了的区 —— 单区调色就一条命令，灯直接变，不会闪。
     ///
-    /// 返回是否真的写成功 —— 「开启分区联动」要等它回来才落 sync（见 <see cref="EnableSyncAsync(int[][])"/>）。
+    /// 返回是否写成功；开启分区联动要等配色提交后才保存开关。
     /// </summary>
-    private async Task<bool> ApplyAsync(string okMessage, bool force = false)
+    private async Task<bool> ApplyAsync(string? okMessage, bool force = false, bool zonesOnly = false)
     {
         _busy = true;
         ResetButton.IsEnabled = false;
@@ -1621,11 +1595,12 @@ public partial class LightView : UserControl
                 ["effect"] = _effect,
             };
             if (zones.Count > 0) body["zones"] = zones;
+            if (zonesOnly) body["zones_only"] = true;
             // 独立灯珠：改它自己时必带；灯效/亮度/恢复默认这类 force 操作也要带上，
             // 否则键盘换灯效了、独立灯珠还停在旧灯效上。
             // ⚠️ 但**没记过颜色的那一路不带**：色块上那个白色只是预览，不是它现在的颜色，
             //    跟着亮度一起写下去等于"只点了亮度，灯却变白"（EC 读不回颜色，见 _extraKnown）。
-            if (_extraColors.Count > 0)
+            if (!zonesOnly && _extraColors.Count > 0)
                 foreach (var (name, rgb) in _extraColors)
                 {
                     if (_activeExtra != name && !_extraKnown.Contains(name)) continue;
@@ -1652,14 +1627,14 @@ public partial class LightView : UserControl
                     _levelWant = null;               // 没写 EC，别再护着这个档位
                     var stored = result.Raw?["stored"] is JsonValue sv && sv.TryGetValue<string>(out var sk)
                         ? sk : _editMode;
-                    Toast($"{okMessage} · 已记进「{BacklightModes.Label(stored)}」档"
+                    if (okMessage is not null) Toast($"{okMessage} · 已记进「{BacklightModes.Label(stored)}」档"
                           + "（切到该档才生效，键盘现在不变）", true);
                     RenderEffectTag();
                     return true;
                 }
 
                 var dt3d = result.Raw?["dt3d"] is JsonValue dv && dv.TryGetValue<long>(out var d) ? d : (long?)null;
-                Toast(dt3d is null ? okMessage : $"{okMessage}（DT3D={dt3d}）", true);
+                if (okMessage is not null) Toast(dt3d is null ? okMessage : $"{okMessage}（DT3D={dt3d}）", true);
                 RenderEffectTag();
                 return true;
             }
@@ -1683,7 +1658,7 @@ public partial class LightView : UserControl
     /// 后端对"没有 zones、点名了灯珠"的请求只写点名的那几颗（`PostHandlers.EcBacklightLightsOnly`）。
     /// </summary>
     /// <param name="names">要写哪几颗；灯珠联动开灯时一次给两颗。</param>
-    private async Task<bool> ApplyLightsAsync(string okMessage, params string[] names)
+    private async Task<bool> ApplyLightsAsync(string? okMessage, params string[] names)
     {
         var body = new JsonObject { ["level"] = _level };
         var count = 0;
@@ -1714,11 +1689,11 @@ public partial class LightView : UserControl
                 {
                     var stored = result.Raw?["stored"] is JsonValue sv && sv.TryGetValue<string>(out var sk)
                         ? sk : _editMode;
-                    Toast($"{okMessage} · 已记进「{BacklightModes.Label(stored)}」档（切到该档才生效）", true);
+                    if (okMessage is not null) Toast($"{okMessage} · 已记进「{BacklightModes.Label(stored)}」档（切到该档才生效）", true);
                     return true;
                 }
 
-                Toast(okMessage, true);
+                if (okMessage is not null) Toast(okMessage, true);
                 return true;
             }
 

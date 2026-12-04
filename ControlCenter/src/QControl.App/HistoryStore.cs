@@ -84,18 +84,18 @@ internal static class HistoryStore
     /// <see cref="SampleIntervalSec"/> 决定。值没变也照写 —— 导出的 CSV 要的是连续时间轴，
     /// 跳过"没变化"的拍子会在文件里留下大段空洞，看图的人会以为那段时间程序没跑。
     /// </summary>
-    public static void Append(HistorySample sample)
+    public static bool Append(HistorySample sample)
     {
         var tick = Environment.TickCount64;
         lock (_lock)
         {
-            if (_dead) return;
-            if (_writer is not null && tick - _lastTick < SampleIntervalSec * 1000L) return;
+            if (_dead) return false;
+            if (_writer is not null && tick - _lastTick < SampleIntervalSec * 1000L) return false;
 
             try
             {
                 EnsureWriterLocked();
-                if (_writer is null) return;
+                if (_writer is null) return false;
 
                 _writer.Write(HistoryCsv.Format(sample));
                 _writer.Write('\n');
@@ -106,6 +106,7 @@ internal static class HistoryStore
             {
                 FailLocked("写历史采样失败：" + e.Message);
             }
+            return true;
         }
     }
 

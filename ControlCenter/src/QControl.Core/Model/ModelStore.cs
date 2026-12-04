@@ -333,6 +333,31 @@ public sealed class ModelStore
 
     public JsonNode? Get(params string[] path) => Get(null, path);
 
+    /// <summary>保存联动标志。落盘失败时保留原值，刷新界面时不会读到未保存的开关。</summary>
+    public SetResult SetBacklightLink(string key, bool enabled)
+    {
+        if (key is not ("sync" or "sync_lights")) return SetResult.Fail("未知灯效联动开关");
+        lock (_lock)
+        {
+            var previous = _presets["backlight"]?.DeepClone();
+            var saved = false;
+            try
+            {
+                var result = Set(["backlight"], new JsonObject { [key] = enabled });
+                saved = result.Ok;
+                return result;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return SetResult.Fail("无法保存灯效联动：" + e.Message);
+            }
+            finally
+            {
+                if (!saved) _presets["backlight"] = previous;
+            }
+        }
+    }
+
     /// <summary>
     /// `Set(["fan","min_duty"], 35)` —— 中间层不存在就建，遇到非对象则报错。
     ///

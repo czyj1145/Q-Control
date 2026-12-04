@@ -572,7 +572,8 @@ internal static class PostHandlers
             // ⚠️ 每一路都带上**它自己的**灯效（`logo_effect` / `tail_effect`），
             //    别拿键盘那一档的顶上去 —— 那正是"改 Logo 带动尾灯"的来源。
             var extraBody = new JsonObject();
-            foreach (var name in st.Current.ExtraLightAddrs.Keys)
+            var zonesOnly = body["zones_only"] is JsonValue zv && zv.TryGetValue<bool>(out var only) && only;
+            foreach (var name in zonesOnly ? Enumerable.Empty<string>() : st.Current.ExtraLightAddrs.Keys)
             {
                 if (body[name] is JsonArray given) extraBody[name] = given.DeepClone();
                 else if (force && st.Model.Get("backlight", name) is JsonArray saved)
@@ -1420,7 +1421,10 @@ internal static class PostHandlers
         if (SwitchPathError(path, body["value"]) is { } switchErr)
             return BadRequest(switchErr);
 
-        var r = st.Model.Set(path, body["value"]);
+        var r = path.Count == 2 && path[0] == "backlight" && (path[1] is "sync" or "sync_lights")
+                && body["value"] is JsonValue link && link.TryGetValue<bool>(out var linked)
+            ? st.Model.SetBacklightLink(path[1], linked)
+            : st.Model.Set(path, body["value"]);
 
         // ⚠️ 改了 `light` 节（背光自动熄灭策略）⇒ 状态机里"熄灯前记下的档位"作废。
         //    不重置的话：灯正黑着时用户改了策略，下一拍看到的还是 0 档位 ——

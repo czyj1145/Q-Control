@@ -221,7 +221,14 @@ public sealed partial class AppState : IDisposable
     private JsonObject? _cache => _frame?.Node;
 
     /// <summary>一帧快照 + 它是按哪一档拼的。见 <see cref="AppState.Status"/> 的说明。</summary>
-    private sealed record SnapshotFrame(JsonObject Node, bool Full);
+    private sealed record SnapshotFrame(JsonObject Node, bool Full, long StartedAt, bool Failed = false);
+
+    internal (long AgeMs, bool Failed)? SnapshotFreshness
+        => _frame is { } frame ? (Environment.TickCount64 - frame.StartedAt, frame.Failed)
+            : _running ? (Environment.TickCount64 - _startedTick, false) : null;
+
+    private readonly SamplingTimings _fullTimings = new();
+    private readonly SamplingTimings _leanTimings = new();
 
 
     private Thread? _sampler;
@@ -695,6 +702,8 @@ public sealed partial class AppState : IDisposable
         while (_running)
         {
             var started = Environment.TickCount64;
+            var timingStart = Stopwatch.GetTimestamp();
+            double? historyMs = null;
 
             // 墙钟长空档 = 睡眠/休眠唤醒 ⇒ 把易失的 MSR 设定重放一遍（见 WatchWakeGap）
             try { WatchWakeGap(); } catch { /* 重放判定不许影响采样 */ }
@@ -703,9 +712,9 @@ public sealed partial class AppState : IDisposable
             try
             {
                 var snap = Status(full);      // 内部已加锁；托盘态走精简档，见 AppState.Status
-                _frame = new SnapshotFrame(snap, full);
+                _frame = new SnapshotFrame(snap, full, started);
                 if (full) _fullTicks++; else _leanTicks++;
-                AppendHistory(snap);
+                historyMs = AppendHistory(snap);
 
                 // 硬件档案预热（2026-11-08）：首个快照出来后静默采一次，用户点开硬件页
                 // 就是 0 毫秒。等快照就绪再采是硬要求 —— Collect 要读 status 里的
@@ -739,7 +748,7 @@ public sealed partial class AppState : IDisposable
                 // 出错时的语义（整帧换成一条 error）：
                 // 出错的这一帧**替换** cache 而不是保留旧值，否则界面会拿一帧多年前的数字
                 // 装作还在更新。界面看到 error 会显示断线。
-                _frame = new SnapshotFrame(new JsonObject { ["error"] = e.Message }, full);
+                _frame = new SnapshotFrame(new JsonObject { ["error"] = e.Message }, full, started, Failed: true);
             }
 
             // 曲线自愈：每 30 拍（≈30 秒）试一次，和采样同频，不另起线程
@@ -787,6 +796,8 @@ public sealed partial class AppState : IDisposable
 
             var interval = _onBattery ? SampleIntervalBattMs : SampleIntervalAcMs;
             var spent = Environment.TickCount64 - started;
+            (full ? _fullTimings : _leanTimings).Add(Stopwatch.GetElapsedTime(timingStart).TotalMilliseconds,
+                historyMs, interval);
 
             // 采样心跳：一拍花掉好几秒 = 卡在 EC 上（读超时 / 固件忙）。这期间界面上的
             // 温度转速会停在上一帧，而界面自身察觉不到"数据是死的" —— 日志里必须留痕，

@@ -309,7 +309,7 @@ public sealed partial class AppState
         return new JsonObject { ["points"] = arr };
     }
 
-    private void AppendHistory(JsonObject snap)
+    private double? AppendHistory(JsonObject snap)
     {
         var ec = snap["ec"] as JsonObject;
         var gpu = snap["gpu"] as JsonObject;
@@ -351,12 +351,15 @@ public sealed partial class AppState
         // ⚠️ 任何异常都不许影响采样：历史是附加物，不是采样的前提。
         try
         {
-            HistoryStore.Append(new HistorySample(pt.T, pt.CpuT, pt.GpuT, pt.CpuP, pt.GpuP, pt.Fan, pt.Fan2));
+            var start = Stopwatch.GetTimestamp();
+            if (HistoryStore.Append(new HistorySample(pt.T, pt.CpuT, pt.GpuT, pt.CpuP, pt.GpuP, pt.Fan, pt.Fan2)))
+                return Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         }
         catch
         {
             // 写历史失败已经由 HistoryStore 记过一次原因，这里不再刷屏
         }
+        return null;
     }
 
     /// <summary>取数值节点，取不到给 null。⚠️ 不能用 TryGetValue&lt;double&gt;（不跨数值类型）。</summary>

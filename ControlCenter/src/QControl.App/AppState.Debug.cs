@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using QControl.Core.Devices;
 using QControl.Core.FanCurve;
+using QControl.Core.History;
 using QControl.App.HotKey;
 using QControl.App.Mem;
 using QControl.App.Osd;
@@ -157,6 +158,8 @@ public sealed partial class AppState
                 ["lean_ticks"] = SnapshotTickCounts.Lean,
                 ["demand_in_s"] = Math.Round(
                     (Interlocked.Read(ref _fullUntil) - Environment.TickCount64) / 1000.0, 1),
+                ["recent_full"] = RecentTimings(_fullTimings.Read()),
+                ["recent_lean"] = RecentTimings(_leanTimings.Read()),
                 ["us"] = new JsonObject
                 {
                     ["total"] = UsTotal,
@@ -176,6 +179,21 @@ public sealed partial class AppState
             ["ts"] = DateTimeOffset.Now.ToUnixTimeSeconds(),
         };
     }
+
+    private static JsonObject RecentTimings(SamplingSummary sample) => new()
+    {
+        ["loop"] = Timing(sample.Loop),
+        ["history_write"] = Timing(sample.History),
+        ["over_budget"] = sample.OverBudget,
+        ["over_budget_with_history"] = sample.OverBudgetWithHistory,
+    };
+
+    private static JsonObject Timing(TimingSummary timing) => new()
+    {
+        ["count"] = timing.Count,
+        ["p95_ms"] = timing.Count > 0 ? Math.Round(timing.P95Ms, 2) : (double?)null,
+        ["max_ms"] = timing.Count > 0 ? Math.Round(timing.MaxMs, 2) : (double?)null,
+    };
 
     /// <summary>
     /// 进程里有没有加载那两块"大头"（WPF / 显卡用户态驱动），外加模块总数。

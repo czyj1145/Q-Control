@@ -116,6 +116,7 @@ internal sealed class LocalApi
 
     /// <summary>没有真数据源（没找到 model.json / 初始化失败）时界面要显示"读不到"，别装作有。</summary>
     public bool HasState => _state is not null;
+    public (long AgeMs, bool Failed)? SnapshotFreshness => _state?.SnapshotFreshness;
 
     /// <summary>
     /// 读当前一秒的快照。任何异常都返回 null —— 界面按"没有数据"处理，不抛进渲染循环。

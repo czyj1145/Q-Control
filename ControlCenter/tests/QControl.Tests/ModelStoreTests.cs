@@ -33,6 +33,22 @@ public sealed class ModelStoreTests : IDisposable
 
     private void WriteRaw(string content) => File.WriteAllText(ModelPath, content, Encoding.UTF8);
 
+    [Fact]
+    public void FailedBacklightLinkSaveDoesNotChangeColorsOrInMemorySwitch()
+    {
+        var m = NewStore();
+        m.Set(["backlight"], new JsonObject { ["sync"] = false, ["sync_lights"] = true, ["level"] = 2 });
+        using (var held = File.Open(ModelPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.False(m.SetBacklightLink("sync", true).Ok);
+            Assert.False(m.Get("backlight", "sync")!.GetValue<bool>());
+            Assert.True(m.Get("backlight", "sync_lights")!.GetValue<bool>());
+            Assert.Equal(2, m.Get("backlight", "level")!.GetValue<int>());
+        }
+        Assert.True(m.SetBacklightLink("sync", true).Ok);
+        Assert.True(NewStore().Get("backlight", "sync")!.GetValue<bool>());
+    }
+
     // ---------------------------------------------------------------- 首次运行
 
     [Fact]
