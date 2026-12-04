@@ -41,4 +41,29 @@ public class BacklightLinkTests
         Assert.Equal(target, BacklightLink.VisibleSwitch(extra, zones, lights));
         Assert.Equal(effect, BacklightLink.ActiveEffect(extra, BacklightModes.EffectAmbilight, effects));
     }
+
+    /// <summary>
+    /// 灯珠联动开着时调一颗，两颗都要下发：界面已把两颗都预览成新色，
+    /// 而后端"点哪颗只写哪颗"，漏发一颗就是开关说同色、灯却不同色。
+    /// </summary>
+    [Fact]
+    public void 联动开着时调一颗要写两颗()
+    {
+        Assert.Equal(["logo", "tail"],
+            BacklightLink.WriteTargets(true, "logo", new[] { "logo", "tail" }));
+        Assert.Equal(["logo", "tail"],
+            BacklightLink.WriteTargets(true, "tail", new[] { "logo", "tail" }));
+    }
+
+    [Fact]
+    public void 联动关着时只写点名那颗()
+        => Assert.Equal(["logo"],
+            BacklightLink.WriteTargets(false, "logo", new[] { "logo", "tail" }));
+
+    [Fact]
+    public void 只有一颗灯或名单漏了点名那颗时也不错写别的灯()
+    {
+        Assert.Equal(["logo"], BacklightLink.WriteTargets(true, "logo", new[] { "logo" }));
+        Assert.Equal(["logo"], BacklightLink.WriteTargets(true, "logo", new[] { "tail" }));
+    }
 }

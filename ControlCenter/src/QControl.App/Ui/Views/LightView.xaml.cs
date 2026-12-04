@@ -1141,9 +1141,12 @@ public partial class LightView : UserControl
             // 用户亲手给这一路选过色 ⇒ 从此它就是"我们知道的那个颜色"，
             // 后面的亮度 / 灯效批量下发可以带着它一起走（见 _extraKnown）。
             _extraKnown.Add(extra);
-            // ⚠️ 只写这一颗（连它自己的灯效一起带下去）：走键盘那条下发会把三区 + 另一颗灯
-            //    重新写一遍，而 `effect` 又是键盘那一档的 —— 那正是"改 Logo 带动尾灯"的来源。
-            _ = ApplyLightsAsync($"{(extra == "logo" ? "Logo 灯" : "尾灯")}颜色 {HexText.Text}", extra);
+            // ⚠️ 联动关着时只写这一颗（连它自己的灯效一起带下去）：走键盘那条下发会把
+            //    三区 + 另一颗灯重新写一遍，而 `effect` 又是键盘那一档的 —— 那正是
+            //    "改 Logo 带动尾灯"的来源。联动开着则两颗都要发：上面已把两颗都预览成新色，
+            //    后端"点哪颗只写哪颗"，漏发一颗就是"开关说同色、灯却不同色"。
+            var targets = BacklightLink.WriteTargets(_syncLights, extra, _extraColors.Keys);
+            _ = ApplyLightsAsync($"{(extra == "logo" ? "Logo 灯" : "尾灯")}颜色 {HexText.Text}", targets);
             return;
         }
 
