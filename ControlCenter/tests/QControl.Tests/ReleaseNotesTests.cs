@@ -169,6 +169,56 @@ public class ReleaseNotesTests
         Assert.DoesNotContain(b.Spans, s => s.Kind == NotesSpanKind.Link);
     }
 
+    // ---- Content：弹窗只画「更新内容」那一节 ----
+
+    [Fact]
+    public void 只取更新内容那一节_附件与完整变更不进弹窗()
+    {
+        var blocks = ReleaseNotes.Content(RealBody);
+
+        Assert.Equal(
+        [
+            (NotesBlockKind.Heading, 3, "新增"),
+            (NotesBlockKind.Paragraph, 1, "侧栏红点. 检测到新版本时，侧栏「关于」上挂一颗点。"),
+            (NotesBlockKind.Heading, 3, "修复"),
+            (NotesBlockKind.Paragraph, 1, "关于页. 长句不再折成两行。"),
+        ],
+            blocks.Select(b => (b.Kind, b.Level, Text(b))).ToList());
+    }
+
+    [Fact]
+    public void 没有更新内容小标题时整篇照原样()
+    {
+        const string md = "关于页可以在控制中心内下载并安装新版本；曲线接管更稳。\n\n- 顺手修了一处";
+        Assert.Equal(ReleaseNotes.Parse(md).Count, ReleaseNotes.Content(md).Count);
+    }
+
+    [Fact]
+    public void 只有标题没有正文时退回整篇()
+    {
+        // `## 更新内容` 下面直接就是 `## 下载`：这一节等于空的，不能因此把整篇吞掉
+        const string md = "## 更新内容\n\n## 下载\n- setup.exe";
+        var blocks = ReleaseNotes.Content(md);
+
+        Assert.NotEmpty(blocks);
+        Assert.Contains(blocks, b => Text(b) == "下载");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   \n\n")]
+    public void 空正文取不到任何一节(string? md) => Assert.Empty(ReleaseNotes.Content(md));
+
+    [Fact]
+    public void 三级小标题算这一节的内容_下一个二级标题才收住()
+    {
+        const string md = "## 更新内容\n改了 A。\n### 修复\n改了 B。\n## 其他\n不该出现。";
+        var blocks = ReleaseNotes.Content(md);
+
+        Assert.Equal(["改了 A。", "修复", "改了 B。"], blocks.Select(Text).ToList());
+    }
+
     // ---- 不抛异常（正文来自网络）----
 
     [Theory]

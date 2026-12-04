@@ -144,6 +144,61 @@ public static class ReleaseNotes
         return blocks;
     }
 
+    /// <summary>
+    /// 只取**这一版改了什么**（`## 更新内容` 那一节），把发布页上与之无关的段落挡在弹窗外：
+    /// 附件列表（`## 下载`）、`&lt;details&gt;` 折叠的首次启动说明、末尾那句「完整变更」链接。
+    ///
+    /// 为什么要在解析层做：弹窗是"更新说明"，不是发布页的第二份拷贝 —— 附件在关于页已经
+    /// 有「下载」按钮，再列一遍只会把真正的改动挤到滚动条下面。
+    ///
+    /// 三条退路（**宁可多显示，也不许显示成空的**）：
+    ///   · 正文没有 `## 更新内容` 这类小标题 ⇒ 整篇照原样返回（老发布/一句话公告）；
+    ///   · 那一节只有标题、下面没有正文 ⇒ 整篇返回；
+    ///   · 正文里根本没有标题（解析出 0 块）⇒ 空表，由界面写兜底文案。
+    /// </summary>
+    public static IReadOnlyList<NotesBlock> Content(string? markdown)
+    {
+        var all = Parse(markdown);
+        if (all.Count == 0) return all;
+
+        var start = -1;
+        var level = 2;
+        for (var i = 0; i < all.Count; i++)
+        {
+            if (all[i].Kind != NotesBlockKind.Heading) continue;
+            if (!IsUpdateHeading(Text(all[i]))) continue;
+            start = i + 1;
+            level = all[i].Level;
+            break;
+        }
+        if (start < 0) return all;
+
+        // 到下一个同级（或更高级）标题为止：`### 新增` 这些是这一节的内容，不能截断
+        var end = all.Count;
+        for (var i = start; i < all.Count; i++)
+        {
+            if (all[i].Kind == NotesBlockKind.Heading && all[i].Level <= level)
+            {
+                end = i;
+                break;
+            }
+        }
+        if (end <= start) return all;
+
+        return all.Skip(start).Take(end - start).ToList();
+    }
+
+    /// <summary>`## 更新内容` / `## 更新日志` / `## 更新说明` / `## Release Notes` / `## 变更`。</summary>
+    private static bool IsUpdateHeading(string text)
+    {
+        var t = text.Trim().TrimEnd('：', ':').Trim();
+        return t is "更新内容" or "更新日志" or "更新说明" or "Release Notes" or "release notes"
+            or "本次更新" or "变更内容" or "更新";
+    }
+
+    /// <summary>块里的可见文字（判定小标题用，界面不直接用）。</summary>
+    public static string Text(NotesBlock b) => string.Concat(b.Spans.Select(s => s.Text));
+
     private static void Add(List<NotesBlock> blocks, NotesBlockKind kind, int level, string text)
     {
         var spans = ParseInline(text);

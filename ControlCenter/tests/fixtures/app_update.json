@@ -32,6 +32,24 @@
       }
     ]
   },
+  "releases": [
+    {
+      "version": "0.2.0",
+      "tag": "v0.2.0",
+      "notes": "## 更新内容\n### 新增\n**软件内更新.** 关于页可以下载并安装新版本。\n## 下载\n- **Windows 安装版** — [QControl-0.2.0-setup-win-x64.exe](https://example.com/setup.exe)（推荐）\n**完整变更**：https://example.com/compare/v0.1.2...v0.2.0\n",
+      "url": "https://github.com/czyj1145/Q-Control/releases/tag/v0.2.0",
+      "published_at": "2026-11-14T09:00:00Z",
+      "prerelease": false
+    },
+    {
+      "version": "0.1.2",
+      "tag": "v0.1.2",
+      "notes": "## 更新内容\n### 修复\n**曲线接管.** 切回自动时不再沿用上一次的手动占空比。\n## 下载\n- **Windows 安装版** — [QControl-0.1.2-setup-win-x64.exe](https://example.com/setup-012.exe)（推荐）\n",
+      "url": "https://github.com/czyj1145/Q-Control/releases/tag/v0.1.2",
+      "published_at": "2026-11-02T09:00:00Z",
+      "prerelease": false
+    }
+  ],
   "download": {
     "state": "ready",
     "version": "v0.2.0",

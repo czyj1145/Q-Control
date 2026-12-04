@@ -40,6 +40,7 @@ public sealed class UpdateDto
     [JsonPropertyName("latest")] public UpdateLatestDto? Latest { get; init; }
     [JsonPropertyName("newer")] public bool? Newer { get; init; }
     [JsonPropertyName("ok")] public bool? Ok { get; init; }
+    [JsonPropertyName("releases")] public List<UpdateReleasesItemDto>? Releases { get; init; }
     [JsonPropertyName("source")] public string? Source { get; init; }
     [JsonPropertyName("state")] public string? State { get; init; }
 }
@@ -55,6 +56,16 @@ public sealed class UpdateLatestDto
 {
     [JsonPropertyName("assets")] public List<UpdateLatestAssetsItemDto>? Assets { get; init; }
     [JsonPropertyName("name")] public string? Name { get; init; }
+    [JsonPropertyName("notes")] public string? Notes { get; init; }
+    [JsonPropertyName("prerelease")] public bool? Prerelease { get; init; }
+    [JsonPropertyName("published_at")] public string? PublishedAt { get; init; }
+    [JsonPropertyName("tag")] public string? Tag { get; init; }
+    [JsonPropertyName("url")] public string? Url { get; init; }
+    [JsonPropertyName("version")] public string? Version { get; init; }
+}
+
+public sealed class UpdateReleasesItemDto
+{
     [JsonPropertyName("notes")] public string? Notes { get; init; }
     [JsonPropertyName("prerelease")] public bool? Prerelease { get; init; }
     [JsonPropertyName("published_at")] public string? PublishedAt { get; init; }

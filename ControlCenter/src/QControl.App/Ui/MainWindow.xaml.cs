@@ -262,8 +262,12 @@ public partial class MainWindow : Window
     /// <summary>
     /// 静默自动更新后第一次开窗：把安装器写回的结果说清楚。
     /// 版本号比不上就如实报"没装成"，不能拿标记里的目标版本当既成事实。
+    ///
+    /// ⚠️ 用弹窗而不是 toast：这一条是"你刚才点的安装到底成了没有"的唯一答复，
+    ///    而开窗这一下用户往往正在看别处 —— 一行 2.6 秒就消失的提示等于没提示。
+    ///    窗口本身由 Program 凭同一份交接结果自动打开（并落在「关于」页），见那边的注释。
     /// </summary>
-    private void ShowSilentUpdateResult()
+    private async void ShowSilentUpdateResult()
     {
         var result = UpdateHandoff.ConsumeResult();
         if (result is null) return;
@@ -271,9 +275,22 @@ public partial class MainWindow : Window
         var current = AppState.AppVersion;
         var target = result.Version.TrimStart('v', 'V');
         if (result.Ok && string.Equals(target, current, StringComparison.OrdinalIgnoreCase))
-            Toast("已更新到 " + current + "，控制中心已自动重启", true, ms: 5000);
-        else
-            Toast("自动更新未完成：" + (result.Error ?? ("当前仍是 " + current)), false, ms: 6000);
+        {
+            await UiDialog.ChooseAsync(
+                this,
+                "已更新到 " + current,
+                "新版本已经装好，控制中心自动重新启动了一次。\n"
+                + "功能与设置都在原处，不需要再做什么。",
+                [("ok", "知道了", true, false)]);
+            return;
+        }
+
+        await UiDialog.ChooseAsync(
+            this,
+            "自动更新没装成",
+            (string.IsNullOrEmpty(result.Error) ? "" : result.Error + "\n")
+            + "当前仍是 " + current + "，功能不受影响；可以稍后在「关于 › 检查更新」里重试。",
+            [("ok", "知道了", true, false)]);
     }
 
     // ---------------------------------------------------------------- 窗口外观

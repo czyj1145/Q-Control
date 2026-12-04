@@ -58,6 +58,44 @@ public static class UpdateCard
     }
 
     /// <summary>
+    /// 从发布列表里挑出「本机这一版之后的所有版本」，最新的排在最前 —— 更新说明要按它们分节显示。
+    ///
+    /// 为什么不是只显示 latest：用户可能跳过了好几个版本，中间那几版的改动同样是他要读的，
+    /// 只给最后一版等于让他自己去发布页翻历史。
+    ///
+    /// 规则：
+    ///   · 只留 **版本号比本机新** 的（版本号解析不了一律不留 —— 宁可少一节，也不能把旧版说成新的）；
+    ///   · **预发布**只在它就是这次要装的那一版时留下（别的 beta 用户不会装，列出来只会造成误解）；
+    ///   · 比 latest 还新的条目丢掉（那是列表和 latest 不一致，装不到就别在说明里出现）；
+    ///   · 按版本号**倒序**（不信任源的排序：GitHub 按创建时间、Gitee 按 id，都和版本号无关）；
+    ///   · 同一个版本号只留一条（两家镜像 / 重复发布），最多 <paramref name="max"/> 节。
+    /// </summary>
+    /// <param name="all">发布列表（可以来自任意一家，顺序不限）。</param>
+    /// <param name="current">本机版本（`0.2.0`）。</param>
+    /// <param name="settledTag">这次要装的 tag（`latest` 那一版）；null = 不限制预发布。</param>
+    public static IReadOnlyList<ReleaseInfo> Pending(
+        IReadOnlyList<ReleaseInfo>? all, string? current, string? settledTag, int max = 8)
+    {
+        if (all is not { Count: > 0 }) return [];
+        if (!SemVer.TryParse(current, out var cur)) return [];
+
+        SemVer? settled = SemVer.TryParse(settledTag, out var s) ? s : null;
+
+        return all
+            .Select(r => (Release: r, Ok: SemVer.TryParse(r.Version, out var v), Version: v))
+            .Where(x => x.Ok && x.Version.IsNewerThan(cur))
+            .Where(x => settled is not { } top || x.Version <= top)
+            .Where(x => !x.Release.Prerelease
+                        || string.Equals(x.Release.Tag, settledTag, StringComparison.OrdinalIgnoreCase))
+            .GroupBy(x => x.Release.Version, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .OrderByDescending(x => x.Version)
+            .Take(Math.Max(1, max))
+            .Select(x => x.Release)
+            .ToList();
+    }
+
+    /// <summary>
     /// 发布附件里该拿哪个 exe：**优先名字带 setup 的**（与后端选包规则一致），
     /// 否则取第一个 .exe；没有 .exe 返回 -1。非 exe（zip / SHA256.txt）一律跳过。
     /// </summary>

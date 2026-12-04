@@ -12,6 +12,7 @@ using QControl.App.Ui;
 using QControl.App.Ui.SelfTest;
 using QControl.Core.Startup;
 using QControl.Hal.Sys;
+using QControl.Shared;
 
 namespace QControl.App;
 
@@ -611,6 +612,16 @@ internal static class Program
         //    晚读就会留下"下次启动莫名开窗"。
         var hasOpenRequest = OpenRequest.TryTake(out var requestedPage);
         if (requestedPage is not null) uiPage = requestedPage;
+
+        // 软件内更新装完、由安装器拉起的这一次：安装器把结果写进了交接文件
+        // （src/Shared/UpdateHandoff.cs）。任务里写死的是 `--tray`，不认这张纸条就没人开窗 ——
+        // 用户看到的是"更新完了，窗口没出来"，也就永远看不到那句"已更新到 x.y.z"。
+        // **只看不取**：读走由主窗口 Loaded 里的 ConsumeResult 负责，一次结果只提示一次。
+        if (UpdateHandoff.ReadResult() is not null)
+        {
+            hasOpenRequest = true;
+            uiPage = "about";          // 版本号、"已是最新"和更新说明都在这一页
+        }
 
         // 界面要不要自动打开：命令行（--tray / --no-open）是显式意图，优先于配置。
         // 与早先实现同口径：配置文件里的 start_mode=tray 只在没被命令行覆盖时生效。

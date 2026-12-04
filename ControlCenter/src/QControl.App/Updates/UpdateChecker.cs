@@ -33,6 +33,14 @@ internal sealed class UpdateChecker
     private const string GiteeApi = "https://gitee.com/api/v5/repos/czyj1145/Q-Control/releases/latest";
 
     /// <summary>
+    /// 发布**列表**：只在确认"有新版本"之后再查一次，用来把中间跳过的几版一起拿回来
+    /// （更新说明要按版本分节显示，只有 latest 是凑不出来的）。
+    /// 30 条足够覆盖任何一次"隔几个版本没更新"；真要跳了 30 版，多出来的也无所谓。
+    /// </summary>
+    private const string GitHubListApi = "https://api.github.com/repos/czyj1145/Q-Control/releases?per_page=30";
+    private const string GiteeListApi = "https://gitee.com/api/v5/repos/czyj1145/Q-Control/releases?per_page=30&page=1";
+
+    /// <summary>
     /// 调试用的源地址覆盖（`--update-source &lt;url&gt;`）。非空时**两个源都指向它**，
     /// 于是本地起一个假 release 源就能把 latest / newer / empty / error 四种态
     /// 挨个渲染出来核对版式 —— 不用等真的发一版。
@@ -52,6 +60,12 @@ internal sealed class UpdateChecker
     /// <summary>idle / checking / latest / newer / empty / error</summary>
     private string _state = "idle";
     private ReleaseInfo? _latest;
+
+    /// <summary>
+    /// 本机这一版之后的所有版本（最新在前）—— 更新说明按它分节显示。
+    /// 列表接口取不到时退化成"只有 latest 一条"，界面的行为与以前完全一致。
+    /// </summary>
+    private IReadOnlyList<ReleaseInfo> _pending = [];
     private IReadOnlyList<(FeedKind Kind, ReleaseInfo Info)> _candidates = [];
     private string? _source;
     private string? _error;
@@ -186,10 +200,30 @@ internal sealed class UpdateChecker
                 ["source"] = _source,
                 ["error"] = _error,
                 ["latest"] = LatestJson(_latest),
+                ["releases"] = ReleasesJson(),
                 ["download"] = UpdateDownload.Instance.Snapshot(),
             };
             return outObj;
         }
+    }
+
+    /// <summary>`releases` 段：只放界面要画的四个字段（正文是里面最大的一块，别再多塞）。</summary>
+    private JsonArray ReleasesJson()
+    {
+        var arr = new JsonArray();
+        foreach (var r in _pending)
+        {
+            arr.Add(new JsonObject
+            {
+                ["version"] = r.Version,
+                ["tag"] = r.Tag,
+                ["notes"] = r.Notes,
+                ["url"] = r.Url,
+                ["published_at"] = r.PublishedAt,
+                ["prerelease"] = r.Prerelease,
+            });
+        }
+        return arr;
     }
 
     private static JsonNode? LatestJson(ReleaseInfo? r)
@@ -248,7 +282,12 @@ internal sealed class UpdateChecker
         if (found.Count > 0)
         {
             // GitHub 优先拿版本号（顺序固定，不靠谁先回）；另一家只作为下载通道留下。
-            Settle(found[0].Kind, found[0].Info, found);
+            var (kind, info) = (found[0].Kind, found[0].Info);
+            // 已经是最新就没必要为"更新说明"再问一次列表：那份额外的请求只在真要用时发
+            var pending = IsNewerThanCurrent(info)
+                ? await FetchPendingAsync(kind, info).ConfigureAwait(false)
+                : [];
+            Settle(kind, info, found, pending);
             return;
         }
 
@@ -256,6 +295,7 @@ internal sealed class UpdateChecker
         {
             _latest = null;
             _candidates = [];
+            _pending = [];
             _source = null;
 
             if (missing == 2)
@@ -294,7 +334,8 @@ internal sealed class UpdateChecker
     }
 
     private void Settle(FeedKind kind, ReleaseInfo info,
-                        IReadOnlyList<(FeedKind Kind, ReleaseInfo Info)> found)
+                        IReadOnlyList<(FeedKind Kind, ReleaseInfo Info)> found,
+                        IReadOnlyList<ReleaseInfo> pending)
     {
         var current = AppState.AppVersion;
 
@@ -311,6 +352,7 @@ internal sealed class UpdateChecker
                 _error = $"版本号无法比较（本机 {current} / 远端 {info.Tag}）";
                 _latest = info;
                 _candidates = sameTag;
+                _pending = [];
                 _source = Name(kind);
             }
             return;
@@ -326,6 +368,57 @@ internal sealed class UpdateChecker
             _checkedAt = DateTime.Now;
             _error = null;
             _state = lat.IsNewerThan(cur) ? "newer" : "latest";
+            // 已经是最新时列表没有意义（界面不显示更新说明入口），清干净别让它跟着旧状态留下去
+            _pending = _state == "newer" ? pending : [];
+        }
+    }
+
+    /// <summary>远端这一版是不是比本机新（版本号解析不了 ⇒ false，宁可不显示也不误报）。</summary>
+    private static bool IsNewerThanCurrent(ReleaseInfo info)
+        => SemVer.TryParse(AppState.AppVersion, out var cur)
+           && SemVer.TryParse(info.Tag, out var lat)
+           && lat.IsNewerThan(cur);
+
+    /// <summary>
+    /// 取发布列表，挑出"本机之后的所有版本"。**任何失败都退化成只有 latest 一条**：
+    /// 更新说明少一节是遗憾，把整次检查判成失败才是故障（版本号早就拿到了）。
+    /// </summary>
+    private static async Task<IReadOnlyList<ReleaseInfo>> FetchPendingAsync(FeedKind kind, ReleaseInfo latest)
+    {
+        // 调试源（--update-source）只有一个发布对象、没有列表接口：不猜，就用这一版。
+        if (SourceOverride is { Length: > 0 }) return [latest];
+
+        var url = kind == FeedKind.GitHub ? GitHubListApi : GiteeListApi;
+        var repo = kind == FeedKind.GitHub ? GitHubRepo : GiteeRepo;
+
+        try
+        {
+            using var resp = await Http.GetAsync(url).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                Log($"取发布列表失败（{Name(kind)} HTTP {(int)resp.StatusCode}），更新说明只显示最新一版");
+                return [latest];
+            }
+
+            var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (!ReleaseFeed.TryParseList(kind, body, repo, out var list, out var error))
+            {
+                Log($"发布列表没读出来（{error}），更新说明只显示最新一版");
+                return [latest];
+            }
+
+            var pending = UpdateCard.Pending(list, AppState.AppVersion, latest.Tag);
+            // 列表可能被 per_page 截断、也可能刚发布还没进列表：latest 这一版必须在里面。
+            if (!pending.Any(r => string.Equals(r.Tag, latest.Tag, StringComparison.OrdinalIgnoreCase)))
+                pending = [latest, .. pending];
+
+            Log($"发布列表：{pending.Count} 个待更新版本（{string.Join(" / ", pending.Select(r => r.Version))}）");
+            return pending;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            Log("取发布列表出错：" + e.Message + "；更新说明只显示最新一版");
+            return [latest];
         }
     }
 

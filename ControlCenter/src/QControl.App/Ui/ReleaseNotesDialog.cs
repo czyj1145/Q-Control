@@ -31,11 +31,20 @@ internal static class ReleaseNotesDialog
     private static readonly FontFamily MonoFont = new("Consolas, Cascadia Mono, Microsoft YaHei UI");
 
     /// <summary>
-    /// 显示一版公告。<paramref name="meta"/> 是标题下那行小字（发布时间 / 渠道），可空。
+    /// 弹窗里的一节 = 一个版本。<paramref name="Label"/> 是分节标题（`0.2.0 · 11-29 发布`），
+    /// 只有**多版**时才会画出来；单版时标题已经在弹窗顶上。
+    /// </summary>
+    internal sealed record NotesSection(string? Label, string? Notes, string? Url);
+
+    /// <summary>
+    /// 显示一版或多版公告。<paramref name="meta"/> 是标题下那行小字（发布时间 / 渠道 / 跨了几版），可空。
     /// 拿不到承载窗口时直接返回（截图 / 自检路径），不抛。
+    ///
+    /// ⚠️ 正文只画 `## 更新内容` 那一节（见 <see cref="ReleaseNotes.Content"/>）：
+    ///    附件列表与「完整变更」属于发布页，塞进这里会把真正的改动挤到滚动条底下。
     /// </summary>
     public static Task ShowAsync(
-        FrameworkElement ctx, string title, string? meta, string? notes, string? releaseUrl)
+        FrameworkElement ctx, string title, string? meta, IReadOnlyList<NotesSection> sections)
     {
         if (Window.GetWindow(ctx) is not MainWindow window) return Task.CompletedTask;
 
@@ -97,7 +106,7 @@ internal static class ReleaseNotesDialog
         };
 
         var body = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
-        var blocks = ReleaseNotes.Parse(notes);
+        var blocks = BuildBlocks(sections);
         // 发布正文的固定开头是「## 更新内容」，而弹窗标题已经写着「更新内容 · 0.2.0」——
         // 留着就是同一句话一上一下连着出现两次。只在**第一块**确实是这句时才吃掉它
         // （正文里别处的同名小标题照旧保留，那是结构）。
@@ -135,6 +144,8 @@ internal static class ReleaseNotesDialog
             completion.TrySetResult();
         }
 
+        // 发布页只开一处：多版时开最新那版的（用户点的就是"这一版"）
+        var releaseUrl = sections.Count > 0 ? sections[0].Url : null;
         if (IsHttps(releaseUrl))
         {
             var open = new Button
@@ -192,6 +203,28 @@ internal static class ReleaseNotesDialog
         if (b.Kind != NotesBlockKind.Heading || b.Level != 2) return false;
         var text = string.Concat(b.Spans.Select(s => s.Text)).Trim();
         return text is "更新内容" or "更新日志" or "更新说明" or "Release Notes";
+    }
+
+    /// <summary>
+    /// 把一到多节公告拼成一串块：每节只取「更新内容」那一段（见 <see cref="ReleaseNotes.Content"/>），
+    /// 多版时在每节前面插一行 `0.2.0 · 11-29 发布` 当分节标题。
+    ///
+    /// 某版没写正文就整节跳过 —— 只有一行版本号、底下空着，比不显示更让人困惑。
+    /// </summary>
+    private static IReadOnlyList<NotesBlock> BuildBlocks(IReadOnlyList<NotesSection> sections)
+    {
+        var all = new List<NotesBlock>();
+        var multi = sections.Count > 1;
+        foreach (var s in sections)
+        {
+            var blocks = ReleaseNotes.Content(s.Notes);
+            if (blocks.Count == 0) continue;
+            if (multi && !string.IsNullOrWhiteSpace(s.Label))
+                all.Add(new NotesBlock(NotesBlockKind.Heading, 2,
+                    [new NotesSpan(NotesSpanKind.Text, s.Label!)]));
+            all.AddRange(blocks);
+        }
+        return all;
     }
 
     private static void Fill(StackPanel host, IReadOnlyList<NotesBlock> blocks, MainWindow window)

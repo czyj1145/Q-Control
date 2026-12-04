@@ -162,4 +162,45 @@ public sealed class UpdateVersionTests
             Repo, out _, out var err));
         Assert.Contains("tag_name", err);
     }
+
+    // ---- 发布列表（一次拿回好几版，用来把跳过的版本写进更新说明）----
+
+    [Fact]
+    public void 发布列表_逐条解析并跳过缺版本号的条目()
+    {
+        var older = GitHubJson.Replace("0.2.0", "0.1.5");
+        var json = "[" + GitHubJson + ",{\"name\":\"草稿，没有 tag\"}," + older + "]";
+
+        Assert.True(ReleaseFeed.TryParseList(FeedKind.GitHub, json, Repo, out var list, out var err));
+        Assert.Null(err);
+        Assert.Equal(["v0.2.0", "v0.1.5"], list.Select(r => r.Tag));
+        Assert.Equal("0.1.5", list[1].Version);
+    }
+
+    [Fact]
+    public void 发布列表_空数组算失败()
+    {
+        Assert.False(ReleaseFeed.TryParseList(FeedKind.GitHub, "[]", Repo, out var list, out var err));
+        Assert.Empty(list);
+        Assert.Contains("没有带版本号", err);
+    }
+
+    [Fact]
+    public void 发布列表_单个发布对象也能吃下()
+    {
+        // 有的源在没有列表时回一个单条发布：能认就认（少一节好过整段报错）
+        Assert.True(ReleaseFeed.TryParseList(FeedKind.Gitee, GiteeJson,
+            "https://gitee.com/czyj1145/Q-Control", out var list, out var err));
+        Assert.Null(err);
+        Assert.Single(list);
+        Assert.Equal("v0.2.0", list[0].Tag);
+    }
+
+    [Fact]
+    public void 发布列表_被代理拦下时如实失败()
+    {
+        Assert.False(ReleaseFeed.TryParseList(FeedKind.GitHub,
+            "<html>请先登录</html>", Repo, out _, out var err));
+        Assert.Contains("不是 JSON", err);
+    }
 }

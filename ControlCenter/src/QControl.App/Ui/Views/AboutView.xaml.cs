@@ -1019,16 +1019,16 @@ public partial class AboutView : UserControl
             var installing = stage == UpdateCardStage.Installing;
             PaintUpdate(dot: "AccBrush", title: "AccBrush", border: "AccBrush", background: "AccSoftBrush",
                         accentButton: !installing);
-            UpdateTitle.Text = installing ? "安装程序已启动" : $"已下载 {lv}{pre}";
+            UpdateTitle.Text = installing ? "正在安装…" : $"已下载 {lv}{pre}";
             UpdateDesc.Text = installing
-                ? "向导里点「安装」，写文件前控制中心会自动退出"
+                ? "静默覆盖安装中，装完控制中心会自动重新打开"
                 : d.Verified == true
-                    ? "SHA256 校验通过 · 点「安装」启动安装向导"
+                    ? "SHA256 校验通过 · 点「安装」覆盖安装并自动重启"
                     : "发布未提供 SHA256，只核对了体积 · 点「安装」";
             UpdateDesc.ToolTip = UpdateCard.ReadyTip(
                 d.Target, d.Portable == true, d.File, d.ExpectedSha256, latest.Tag, latest.Version);
-            SetPrimary(installing ? "再次打开" : "安装", enabled: true,
-                       tip: installing ? "重新打开安装向导" : "校验过才允许安装；会弹管理员授权");
+            SetPrimary(installing ? "安装中…" : "安装", enabled: !installing,
+                       tip: installing ? "安装程序正在写文件" : "校验过才允许安装；会弹管理员授权");
             ShowRelease(latest);
             return false;
         }
@@ -1237,10 +1237,36 @@ public partial class AboutView : UserControl
         if (latest is not null && HasNotes(latest))
         {
             await ReleaseNotesDialog.ShowAsync(
-                this, NotesTitle(latest), NotesMeta(latest), latest.Notes, latest.Url);
+                this, NotesTitle(latest), NotesMeta(latest), NotesSections(latest));
             return;
         }
         OpenUrl(UpdateAltButton.Tag as string ?? latest?.Url, "发布页");
+    }
+
+    /// <summary>
+    /// 公告弹窗的每一节 = 一个版本。后端从本机版本起把**中间跳过的每一版**都列出来
+    /// （按版本号倒序），于是"隔了三个版本没更新"时能看到三段改动，而不是只有最后一版。
+    /// 列表没取到就退回只有 latest 一版 —— 与旧行为一致，不留白。
+    /// </summary>
+    private List<ReleaseNotesDialog.NotesSection> NotesSections(UpdateLatestDto latest)
+    {
+        var list = _update?.Releases;
+        if (list is not { Count: > 0 })
+            return [new ReleaseNotesDialog.NotesSection(null, latest.Notes, latest.Url)];
+
+        // 只有一版时不必画版本号分节标题：弹窗顶上已经写着这一版是哪个
+        var multi = list.Count > 1;
+        return list.Select(r => new ReleaseNotesDialog.NotesSection(
+            multi ? VersionLabel(r) : null, r.Notes, r.Url)).ToList();
+    }
+
+    /// <summary>多版时分节标题：`0.2.0 · 11-14 发布`。</summary>
+    private static string VersionLabel(UpdateReleasesItemDto r)
+    {
+        var ver = string.IsNullOrEmpty(r.Version) ? r.Tag : r.Version;
+        var pre = r.Prerelease == true ? "（预发布）" : "";
+        var day = Humanize.Day(r.PublishedAt);
+        return (string.IsNullOrEmpty(ver) ? "新版本" : ver) + pre + (day is null ? "" : " · " + day);
     }
 
     /// <summary>公告弹窗的标题：`更新内容 · 0.2.0（预发布）`。</summary>
@@ -1251,9 +1277,23 @@ public partial class AboutView : UserControl
         return string.IsNullOrEmpty(ver) ? "更新内容" : $"更新内容 · {ver}{pre}";
     }
 
-    /// <summary>标题下那行小字：发布日期（精确到秒没意义，见 <see cref="Humanize.Day"/>）。</summary>
-    private static string? NotesMeta(UpdateLatestDto latest)
-        => Humanize.Day(latest.PublishedAt) is { } day ? day + " 发布" : null;
+    /// <summary>
+    /// 标题下那行小字：多版时说明"从哪一版起一共几版"（这才是用户最想知道的信息），
+    /// 单版仍写发布日期（精确到秒没意义，见 <see cref="Humanize.Day"/>）。
+    /// </summary>
+    private string? NotesMeta(UpdateLatestDto latest)
+    {
+        if (_update?.Releases is { Count: > 1 } list)
+        {
+            var to = string.IsNullOrEmpty(latest.Version) ? latest.Tag : latest.Version;
+            var from = _update?.Current;
+            return string.IsNullOrEmpty(from)
+                ? $"共 {list.Count} 个版本的更新"
+                : $"从 {from} 到 {to}，共 {list.Count} 个版本的更新";
+        }
+
+        return Humanize.Day(latest.PublishedAt) is { } day ? day + " 发布" : null;
+    }
 
     /// <summary>
     /// 起下载 / 取消下载。两者都是"后端只置状态、活儿在后台"，所以发完请求立刻重画状态。
@@ -1276,16 +1316,16 @@ public partial class AboutView : UserControl
     /// <summary>
     /// 点「安装」：先确认，再交给后端提权起安装器。
     ///
-    /// 为什么要确认：这一步会弹 UAC，并在向导点「安装」后让控制中心退出
-    /// （风扇会交回 EC 固件，按固件自己的曲线调速）。一句话说清"会发生什么"比让人自己猜强。
+    /// 为什么要确认：这一步会弹 UAC，然后**静默覆盖安装**并自动重启控制中心
+    /// （安装期间风扇会交回 EC 固件，按它自己的曲线调速）。一句话说清"会发生什么"比让人自己猜强。
     /// </summary>
     private async Task InstallAsync(UpdateLatestDto latest, UpdateDownloadDto dl)
     {
         var ver = string.IsNullOrEmpty(latest.Version) ? "新版本" : latest.Version!;
         var lines = new List<string>
         {
-            "点「启动安装」会打开安装向导；向导一开始写文件，控制中心就会自动退出"
-            + "（风扇会交回 EC 固件按它自己的曲线调速，装完可从开始菜单再打开）。",
+            "点「安装」后会弹出管理员授权，随后静默覆盖安装；装完控制中心会自动重新打开，"
+            + "并提示更新结果。\n安装期间风扇交回 EC 固件按它自己的曲线调速，属正常现象。",
         };
         if (dl.Target is { Length: > 0 } target) lines.Insert(0, "安装到：" + target);
         if (dl.Portable == true)
@@ -1295,7 +1335,7 @@ public partial class AboutView : UserControl
             this,
             $"安装 {ver}？",
             string.Join("\n\n", lines),
-            okText: "启动安装");
+            okText: "安装");
         if (!ok) return;
 
         UpdateButton.IsEnabled = false;
@@ -1306,7 +1346,7 @@ public partial class AboutView : UserControl
         var why = DlError(now?.Download);
         if (why is { Length: > 0 }) Toast(why, false);
         else if (!r.Ok) Toast(r.Why("启动安装程序失败"), false);
-        else Toast("安装程序已启动：在向导里点「安装」", true);
+        else Toast("正在静默安装，装完会自动重开控制中心", true);
     }
 
     /// <summary>在浏览器里打开一个地址。非 https 一律拦下（更新源被劫持时这是第一道闸）。</summary>

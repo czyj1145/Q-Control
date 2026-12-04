@@ -241,7 +241,12 @@ internal static class UiShot
         "vendor-readonly" => VendorPrompt.ShowAsync(window, VendorUiState.WindowReady, writes: false),
         // 「更新说明」弹窗：正文取我们发版时真实会写的版式（分节 + 每条一行 + 附件列表 +
         // 折叠说明 + 末尾 compare 链接）。链接认不认、长句折得好不好看，只能靠这张图。
-        "notes" => ReleaseNotesDialog.ShowAsync(window, "更新内容 · 0.2.0", "2026-11-29 发布",
+        // 这一版演的是**隔了两个版本**的样子：两节各带一段 `## 下载`，用来核对附件列表
+        // 确实没进弹窗（只画 `## 更新内容` 那一节）。
+        "notes" => ReleaseNotesDialog.ShowAsync(window, "更新内容 · 0.3.0",
+            "从 0.1.0 到 0.3.0，共 2 个版本的更新",
+            [
+                new ReleaseNotesDialog.NotesSection("0.3.0 · 2026-11-29 发布",
             """
             ## 更新内容
 
@@ -255,14 +260,10 @@ internal static class UiShot
 
             **关于页.** 版本号与「检查更新」同一行；长说明只占一行，悬停看全文。
 
-            ### 修复
-
-            **日志清理.** 清理前先摆出「删几个文件、多大」，采集包与机型档案默认不动。
-
             ## 下载
 
-            - **Windows 安装版** — [QControl-0.2.0-setup-win-x64.exe](https://example.com/setup.exe)（推荐）
-            - **Windows 绿色版** — [QControl-0.2.0-portable-win-x64.zip](https://example.com/portable.zip)（免安装）
+            - **Windows 安装版** — [QControl-0.3.0-setup-win-x64.exe](https://example.com/setup.exe)（推荐）
+            - **Windows 绿色版** — [QControl-0.3.0-portable-win-x64.zip](https://example.com/portable.zip)（免安装）
 
             <details><summary><strong>首次启动与其他说明</strong></summary>
 
@@ -270,15 +271,24 @@ internal static class UiShot
 
             第一次打开会请求一次管理员权限（写 EC、读 MSR 都需要）。安装版会顺带装好 PawnIO 驱动。
 
-            ### 其他说明
-
-            自签证书只消掉「未知发布者」；带 MOTW 的下载仍会被 SmartScreen 拦，属证书类型限制。
-
             </details>
 
-            **完整变更**：https://github.com/czyj1145/Q-Control/compare/v0.1.0...v0.2.0
+            **完整变更**：https://github.com/czyj1145/Q-Control/compare/v0.2.0...v0.3.0
             """,
-            "https://github.com/czyj1145/Q-Control/releases/tag/v0.2.0"),
+                    "https://github.com/czyj1145/Q-Control/releases/tag/v0.3.0"),
+
+                new ReleaseNotesDialog.NotesSection("0.2.0 · 2026-11-14 发布",
+            """
+            ## 更新内容
+
+            ### 修复
+
+            **日志清理.** 清理前先摆出「删几个文件、多大」，采集包与机型档案默认不动。
+
+            **曲线接管.** 切回自动时不再沿用上一次的手动占空比。
+            """,
+                    "https://github.com/czyj1145/Q-Control/releases/tag/v0.2.0"),
+            ]),
         _ => null,
     };
 

@@ -142,4 +142,75 @@ public class UpdateCardTests
         Assert.Equal("发布 v0.2.0",
             UpdateCard.ReadyTip("", false, "", "", "v0.2.0", null));
     }
+
+    // ---- Pending：从本机版本起、所有还没装的版本（更新说明按它分节）----
+
+    private static ReleaseInfo Rel(string tag, bool pre = false)
+        => new(tag, tag, "正文", "https://example.com/" + tag, null, pre, []);
+
+    [Fact]
+    public void 隔了几个版本时每一版都留下且最新在前()
+    {
+        var all = new[] { Rel("v0.1.1"), Rel("v0.3.0"), Rel("v0.2.0"), Rel("v0.1.0") };
+
+        Assert.Equal(["0.3.0", "0.2.0", "0.1.1"],
+            UpdateCard.Pending(all, "0.1.0", "v0.3.0").Select(r => r.Version));
+    }
+
+    [Fact]
+    public void 本机这一版和更旧的都不进列表()
+    {
+        var all = new[] { Rel("v0.1.0"), Rel("v0.0.9") };
+        Assert.Empty(UpdateCard.Pending(all, "0.1.0", "v0.1.0"));
+    }
+
+    [Fact]
+    public void 别的预发布不混进来_要装的那一版除外()
+    {
+        var all = new[] { Rel("v0.4.0-beta.1", pre: true), Rel("v0.3.0") };
+
+        // 这次要装的是正式版 0.3.0：beta 的说明不该出现（用户根本装不到它）
+        Assert.Equal(["0.3.0"],
+            UpdateCard.Pending(all, "0.2.0", "v0.3.0").Select(r => r.Version));
+
+        // 这次要装的正是那个 beta：它就是"待更新"的那一版
+        Assert.Equal(["0.4.0-beta.1", "0.3.0"],
+            UpdateCard.Pending(all, "0.2.0", "v0.4.0-beta.1").Select(r => r.Version));
+    }
+
+    [Fact]
+    public void 比latest还新的条目丢掉()
+    {
+        // 列表与 latest 不一致（刚发了新版、latest 还是缓存的）：装不到的版本别在说明里承诺
+        var all = new[] { Rel("v0.5.0"), Rel("v0.4.0") };
+        Assert.Equal(["0.4.0"], UpdateCard.Pending(all, "0.3.0", "v0.4.0").Select(r => r.Version));
+    }
+
+    [Fact]
+    public void 重复版本只留一条_版本号认不出的丢掉()
+    {
+        var all = new[] { Rel("v0.2.0"), Rel("v0.2.0"), Rel("nightly") };
+        Assert.Equal(["0.2.0"], UpdateCard.Pending(all, "0.1.0", "v0.2.0").Select(r => r.Version));
+    }
+
+    [Fact]
+    public void 最多只留max节()
+    {
+        var all = new[] { Rel("v0.2.0"), Rel("v0.3.0"), Rel("v0.4.0"), Rel("v0.5.0") };
+        Assert.Equal(2, UpdateCard.Pending(all, "0.1.0", "v0.5.0", max: 2).Count);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("nightly")]
+    public void 本机版本号认不出时一律返回空(string? current)
+        => Assert.Empty(UpdateCard.Pending([Rel("v0.2.0")], current, "v0.2.0"));
+
+    [Fact]
+    public void 空列表或null都不抛()
+    {
+        Assert.Empty(UpdateCard.Pending(null, "0.1.0", "v0.2.0"));
+        Assert.Empty(UpdateCard.Pending([], "0.1.0", "v0.2.0"));
+    }
 }
