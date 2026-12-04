@@ -777,6 +777,8 @@ public sealed partial class AppState
             try { _ec.SetWinKeyLock(locked: false); }
             catch (Exception e) { Console.Error.WriteLine($"[winkey] 退出时解锁失败：{e.Message}"); }
         }
+        // 插电探测只是线程池定时器，先收掉；它不持有 EC / 传感器句柄。
+        try { _acProbe?.Dispose(); } catch { /* 退出路径不抛 */ }
         _fan.Dispose();
         _sensors.Dispose();
         _ec.Dispose();

@@ -80,6 +80,18 @@ public sealed partial class AppState
     /// <summary>防抖那一行日志是否已经打过（重试的这几拍不重复刷）。</summary>
     private bool _gapLogged;
 
+    /// <summary>
+    /// 插电探测：250 ms 一次只看 <c>ACLineStatus</c>，插上就 <see cref="_wake"/> 把采样线程叫醒。
+    ///
+    /// 为什么需要它：电池档采样间隔是 2 秒，而回插要连续保持 2.5 秒才认账 ——
+    /// 只靠采样拍去发现，插上电源后最坏要等 4~6 秒才恢复原档，用户看到的就是"没立即恢复"。
+    /// 电池上每秒 4 次 P/Invoke 的代价可以忽略；插着电时这个探测直接空转返回。
+    /// </summary>
+    private System.Threading.Timer? _acProbe;
+
+    /// <summary>这一轮电池态里是否已经为"看到插电"叫醒过采样线程（0/1，Interlocked）。</summary>
+    private int _acProbeSawPlugged;
+
     /// <summary>自动写档的结果：决定调用方要不要在下一拍重试（见 <see cref="ApplyAutoMode"/>）。</summary>
     private enum AutoWrite
     {
@@ -115,6 +127,38 @@ public sealed partial class AppState
            || (_acSeen == plugged && Environment.TickCount64 - _acFlippedAt >= PowerFlipConfirmMs);
 
     /// <summary>
+    /// 起插电探测定时器（<see cref="Start"/> 里调，只起一次）。
+    /// </summary>
+    private void StartPowerProbe()
+    {
+        _acProbe ??= new System.Threading.Timer(_ => ProbeAcLine(), null, 250, 250);
+    }
+
+    /// <summary>
+    /// 电池上每 250 ms 看一眼有没有回插：看到就立刻叫醒采样线程。
+    ///
+    /// 连续两次看到插电才叫（约 0.25~0.5 秒），避免把单次读数抖动当成真插电；
+    /// 叫醒后 <see cref="WatchPowerSource"/> 在同一拍里恢复原档，不再等 2.5 秒确认门。
+    /// </summary>
+    private void ProbeAcLine()
+    {
+        if (!_running || !_onBattery) return;
+        if (SystemSensors.AcPlugged() != true)
+        {
+            Volatile.Write(ref _acProbeSawPlugged, 0);
+            return;
+        }
+        var seen = Interlocked.Exchange(ref _acProbeSawPlugged, 1);
+        if (seen == 0) return;                       // 第一次看到：再等一拍确认不是抖动
+        if (seen == 1)
+        {
+            Console.WriteLine("[perf] 检测到适配器回插：立即唤醒采样，恢复原档");
+            _wake.Set();
+            Interlocked.Exchange(ref _acProbeSawPlugged, 2);
+        }
+    }
+
+    /// <summary>
     /// 每拍采样之后看一眼电源状态（<see cref="Loop"/> 里调）。
     /// 只在**状态翻转**那一拍动手，平时只做一次布尔比较。
     /// </summary>
@@ -138,7 +182,15 @@ public sealed partial class AppState
 
             _acSeen = plugged;      // 新读数：重新计时
             _acFlippedAt = now;
-            if (_acConfirmed != plugged) return;   // 与已确认值不同 ⇒ 进入观察
+            if (_acConfirmed != plugged)
+            {
+                // 回插方向不走 2.5 秒确认门。那 2.5 秒是为本机偶发的 ACLineStatus=0
+                // （插着电却报电池）准备的，只可能误判"拔掉"；误判"插上"没有观测到。
+                // 电池档一拍就是 2 秒，再等两拍确认，用户看到的就是"插上电好几秒才恢复"。
+                // 真抖动仍由上游 250 ms 插电探测的"连续两次"挡一道。
+                if (!plugged) return;               // 拔电方向：继续观察
+                _acConfirmed = true;
+            }
         }
         if (!PowerModePolicy.FlipConfirmed(_acConfirmed, plugged, now, _acFlippedAt, PowerFlipConfirmMs))
             return;                                                     // 还没看清，再等几拍
