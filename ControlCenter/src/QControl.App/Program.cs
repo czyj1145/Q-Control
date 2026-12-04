@@ -83,6 +83,9 @@ internal static class Program
         var uiPage = ArgValue(argv, "--page");
         var shotPath = ArgValue(argv, "--ui-shot");
         var shotTheme = ArgValue(argv, "--theme");
+        // 背光页的联动开关是"选键盘 → 分区联动 / 选灯珠 → 灯珠联动"二选一，
+        // 只拍键盘 tab 永远看不到灯珠那一格 ⇒ 截图时可以直接指定停在某一颗灯珠上。
+        Ui.Views.LightView.ShotTarget = ArgValue(argv, "--ui-shot-target");
         var (shotWidth, shotHeight) = ParseSize(ArgValue(argv, "--size"));
         var shotWait = int.TryParse(ArgValue(argv, "--wait"), out var waitMs) ? waitMs : 6000;
         // 截图时顺便把一个模态框拍进去（confirm / choose）：对话框也是界面，
@@ -124,6 +127,7 @@ internal static class Program
                   --show               只把已知实例的界面叫到前台，然后退出（不起后端、不提权）
                   --page <key>         打开时停在指定页：dash/perf/cool/light/sys/hw/about/set
                   --ui-shot <png>      渲染一张界面截图后退出（截图即冒烟，见 Ui/SelfTest/UiShot.cs）
+                  --ui-shot-target <n> 截图时让背光页停在某颗灯珠上：logo / tail（联动开关按选中切换）
                   --tray-menu-shot <png> 把托盘右键菜单渲成 <png>-dark / -light 两张后退出
                   --osd-shot <png>     把 OSD 卡片渲成 <png>-dark / -light 两张后退出
                   --theme <mode>       截图用：dark / light / auto（不影响用户偏好）

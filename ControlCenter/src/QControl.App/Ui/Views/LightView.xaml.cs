@@ -190,9 +190,10 @@ public partial class LightView : UserControl
         BuildEffects();
         BuildPures();
         BuildAutoOff();
-        BuildSync();
         BuildModes();
         BuildExtraLights();
+        // 联动开关的初始形态（它要看"默认选中的是谁"：无分区机型默认落在第一颗灯珠上）
+        RenderSyncLayout();
         ApplyBrightnessOnlyLayout();
 
         Wheel.Picked += OnWheelPicked;
@@ -218,6 +219,15 @@ public partial class LightView : UserControl
         // 档位是真状态，得等快照 —— 那个在 Update 里。先读配置也是为了别让首帧
         // 显示白色的假数据（用户在这 1 秒内点颜色会拿白色覆盖自己的配置）。
         LoadFromPresets();
+
+        // 截图专用：读完配置（`_extraColors` 这时才有内容）再落到指定那颗灯珠上
+        // （`--ui-shot-target logo|tail`）。只改渲染状态，截图实例的写入口本来就是关的。
+        if (ShotTarget is { } shot && _extraColors.ContainsKey(shot))
+        {
+            _activeExtra = shot;
+            RenderZones();
+            RenderExtras();
+        }
 
         // 构造函数可能跑在 Dispatcher 消息循环起来之前（--page light 截图路径），
         // 首帧快照放 Loaded 之后再取。
@@ -458,20 +468,26 @@ public partial class LightView : UserControl
     /// 单分区机型没有"联动"这回事（自己跟自己联动），整行收掉。
     /// </summary>
     /// <summary>
-    /// 顶栏那两颗联动开关：**各自按机型决定摆不摆**，列数跟着改（UniformGrid 会留空位）。
+    /// 顶栏那颗联动开关**跟着"现在在编辑谁"换**，不是两颗并排：
     ///
-    ///   · 分区联动：键盘有两个以上分区才有意义（单区机型自己跟自己联动）；
-    ///   · 灯珠联动：只有一颗灯珠（例如只有 Logo）时没有"同色"可言，整格收掉。
-    /// 两个都不适用（单区 + 一颗灯 / 没有灯）⇒ 顶栏只剩「灯光 / 恢复默认」两格。
+    ///   · 选键盘分区 ⇒ 只摆「分区联动」（键盘有两个以上分区才有意义）；
+    ///   · 选 Logo / 尾灯 ⇒ 只摆「灯珠联动」；机器**只有一颗灯珠**时什么都不摆
+    ///     （选中它也没有第二颗可以同色，摆出来就是一颗按了没用的开关）；
+    ///   · 两者都不适用 ⇒ 顶栏剩「灯光 / 恢复默认」两格。
+    ///
+    /// 为什么按选中换而不是并排：键盘有流光溢彩、灯珠没有，两条灯路的联动语义本来不同；
+    /// 同一行摆两颗，用户会以为它们是一回事（2026-12-04 明确要求按选中切换）。
     /// </summary>
-    private void BuildSync()
+    private void RenderSyncLayout()
     {
-        var kbSync = _api.KbZoneAddrs.Length > 1;
-        var lightSync = _api.ExtraLightAddrs.Count > 1;
+        var light = _activeExtra is not null;
+        var showKb = !light && _api.KbZoneAddrs.Length > 1;
+        var showLight = light && _api.ExtraLightAddrs.Count > 1;
 
-        SecSync.Visibility = kbSync ? Visibility.Visible : Visibility.Collapsed;
-        SecLightSync.Visibility = lightSync ? Visibility.Visible : Visibility.Collapsed;
-        TopGrid.Columns = 2 + (kbSync ? 1 : 0) + (lightSync ? 1 : 0);
+        SecSync.Visibility = showKb ? Visibility.Visible : Visibility.Collapsed;
+        SecLightSync.Visibility = showLight ? Visibility.Visible : Visibility.Collapsed;
+        // UniformGrid 会留空位 ⇒ 列数必须跟着实际摆出来的格子数改
+        TopGrid.Columns = 2 + (showKb || showLight ? 1 : 0);
     }
 
     /// <summary>
@@ -552,6 +568,9 @@ public partial class LightView : UserControl
     /// </summary>
     private void RenderMainView()
     {
+        // 顶栏那颗联动开关跟着当前编辑目标换（键盘 → 分区联动 / 灯珠 → 灯珠联动）
+        RenderSyncLayout();
+
         // 只有亮度的机型没有键盘分区，左栏固定是灯珠示意图（ApplyBrightnessOnlyLayout 定的）
         if (_api.BacklightBrightnessOnly) return;
 
@@ -868,6 +887,15 @@ public partial class LightView : UserControl
 
     /// <summary>色盘现在改的那个目标用哪个灯效（键盘分区 tab = 键盘那一档的灯效）。</summary>
     private long ActiveEffect => _activeExtra is { } target ? EffectForLight(target) : _effect;
+
+    /// <summary>
+    /// 截图专用：`--ui-shot-target logo|tail` 让背光页开局就停在某颗独立灯珠上。
+    ///
+    /// 为什么需要：顶栏那颗联动开关是"选键盘 → 分区联动 / 选灯珠 → 灯珠联动"二选一的，
+    /// 只拍键盘 tab 永远看不到灯珠那一格。截图实例本来就把写入口关着（`--device` 预览），
+    /// 这里只改渲染状态，不写 EC。
+    /// </summary>
+    internal static string? ShotTarget;
 
     /// <summary>
     /// 三颗/四颗灯效按钮的选中态：跟着**当前编辑目标**走。

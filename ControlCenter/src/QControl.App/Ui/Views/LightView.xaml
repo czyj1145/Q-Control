@@ -110,9 +110,10 @@
                       内容一超高就被裁剪（滑块、色值直接看不见）；现在超高就撑高卡片、出滚动条。 -->
               <StackPanel x:Name="Ctl" VerticalAlignment="Center">
 
-                <!-- ① 三格：控件在上、文字在下。分区联动 / 灯珠联动各自按机型收掉
-                     （code-behind 同时改列数，不留空位）。两个联动是**分开**的开关：
-                     键盘有流光溢彩、灯珠没有，语义不一样，不能用一个开关同时管。 -->
+                <!-- ① 三格：控件在上、文字在下。两颗联动**按当前选中目标二选一**（键盘 → 分区联动；
+                     选 Logo / 尾灯 → 灯珠联动），只有一颗灯珠的机器选中它时两个都不摆
+                     （code-behind 同时改列数，不留空位）。键盘有流光溢彩、灯珠没有，
+                     两条灯路的联动语义不一样，不能并排摆成两颗同级的开关。 -->
                 <UniformGrid x:Name="TopGrid" Columns="3" Height="56">
                   <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                     <ctrl:SwitchButton x:Name="LightSwitch" Style="{StaticResource SwitchButton}"
