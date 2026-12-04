@@ -110,8 +110,9 @@
                       内容一超高就被裁剪（滑块、色值直接看不见）；现在超高就撑高卡片、出滚动条。 -->
               <StackPanel x:Name="Ctl" VerticalAlignment="Center">
 
-                <!-- ① 三格：控件在上、文字在下。分区联动在单分区机型整格收掉
-                     （code-behind 同时把列数改成 2，不留空位）。 -->
+                <!-- ① 三格：控件在上、文字在下。分区联动 / 灯珠联动各自按机型收掉
+                     （code-behind 同时改列数，不留空位）。两个联动是**分开**的开关：
+                     键盘有流光溢彩、灯珠没有，语义不一样，不能用一个开关同时管。 -->
                 <UniformGrid x:Name="TopGrid" Columns="3" Height="56">
                   <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                     <ctrl:SwitchButton x:Name="LightSwitch" Style="{StaticResource SwitchButton}"
@@ -122,8 +123,14 @@
                   <StackPanel x:Name="SecSync" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <ctrl:SwitchButton x:Name="SyncSwitch" Style="{StaticResource SwitchButton}"
                                        HorizontalAlignment="Center" Click="Sync_Click"
-                                       ToolTip="开启后调任意一个分区的颜色，其余分区一起变（原厂叫「神光同步」）"/>
+                                       ToolTip="键盘分区联动（原厂叫「神光同步」）：开启后调任意一个分区的颜色，其余分区一起变；不影响 Logo / 尾灯"/>
                     <TextBlock Text="分区联动" Style="{StaticResource KbCellText}"/>
+                  </StackPanel>
+                  <StackPanel x:Name="SecLightSync" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <ctrl:SwitchButton x:Name="LightSyncSwitch" Style="{StaticResource SwitchButton}"
+                                       HorizontalAlignment="Center" Click="LightSync_Click"
+                                       ToolTip="灯珠联动：Logo 灯与尾灯同色（两颗灯没有流光溢彩，和键盘分区联动互相独立）"/>
+                    <TextBlock Text="灯珠联动" Style="{StaticResource KbCellText}"/>
                   </StackPanel>
                   <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                     <ctrl:CardButton x:Name="ResetButton" Style="{StaticResource KbGhost}"

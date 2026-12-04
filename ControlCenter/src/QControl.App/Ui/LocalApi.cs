@@ -14,7 +14,8 @@ namespace QControl.App.Ui;
 internal readonly record struct BacklightPreset(int[][] Zones, long? Effect, bool Sync,
                                                int[]? Logo = null, int[]? Tail = null,
                                                long? Level = null,
-                                               long? LogoEffect = null, long? TailEffect = null);
+                                               long? LogoEffect = null, long? TailEffect = null,
+                                               bool SyncLights = false);
 
 /// <summary>
 /// WPF 界面的数据入口 —— **进程内直读**，不走 HTTP。
@@ -536,7 +537,8 @@ internal sealed class LocalApi
         // 每颗灯自己的灯效（null = 没单独设过，跟键盘那一档）
         var logoEff = NumOf(model.Get("backlight", "logo_effect")) is { } le ? (long)Math.Round(le) : (long?)null;
         var tailEff = NumOf(model.Get("backlight", "tail_effect")) is { } te ? (long)Math.Round(te) : (long?)null;
-        return new BacklightPreset(zones, effect, sync, logo, tail, null, logoEff, tailEff);
+        return new BacklightPreset(zones, effect, sync, logo, tail, null, logoEff, tailEff,
+                                   SyncLightsOn(model));
     }
 
     /// <summary>
@@ -596,7 +598,8 @@ internal sealed class LocalApi
             if (slot >= 0) zones[slot] = rgb;
         }
         return new BacklightPreset(zones, profile.Effect, SyncOn(model), profile.Logo, profile.Tail,
-                                   profile.Level, profile.LogoEffect, profile.TailEffect);
+                                   profile.Level, profile.LogoEffect, profile.TailEffect,
+                                   SyncLightsOn(model));
     }
 
     /// <summary>
@@ -619,6 +622,15 @@ internal sealed class LocalApi
     /// <summary>分区联动（`presets.backlight.sync`）：缺省 false = 各区独立。</summary>
     private static bool SyncOn(QControl.Core.Model.ModelStore model)
         => model.Get("backlight", "sync") is JsonValue sv && sv.TryGetValue<bool>(out var b) && b;
+
+    /// <summary>
+    /// 灯珠联动（Logo / 尾灯同色，`presets.backlight.sync_lights`）。
+    ///
+    /// 与键盘的「分区联动」**分开两个键**：键盘有流光溢彩、灯珠没有，两条灯路的联动语义
+    /// 本来就不一样 —— 一个开关同时管两者，会出现"键盘转彩、Logo 被拖成单色"这种怪状态。
+    /// </summary>
+    private static bool SyncLightsOn(QControl.Core.Model.ModelStore model)
+        => model.Get("backlight", "sync_lights") is JsonValue sv && sv.TryGetValue<bool>(out var b) && b;
 
     /// <summary>
     /// 界面 tab 顺序对应的 EC 地址，**数量 = 配置里的分区数**（1~N，不再固定三区）。
