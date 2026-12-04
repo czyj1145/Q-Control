@@ -226,7 +226,13 @@ public partial class LightView : UserControl
         {
             _activeExtra = shot;
             RenderZones();
+            // 灯效按钮/标签也是按当前编辑目标算的：这段跑在 LoadFromPresets 之后，
+            // 不补这两句就会把键盘那一档的选中态画到灯珠页上（键盘流光溢彩时一颗都不亮）。
+            RenderEffectTag();
+            RenderEffectSelection();
             RenderExtras();
+            // 只服务这一张截图；同进程再开一页不该继续停在这颗灯珠上。
+            ShotTarget = null;
         }
 
         // 构造函数可能跑在 Dispatcher 消息循环起来之前（--page light 截图路径），
@@ -568,8 +574,10 @@ public partial class LightView : UserControl
     /// </summary>
     private void RenderMainView()
     {
-        // 顶栏那颗联动开关跟着当前编辑目标换（键盘 → 分区联动 / 灯珠 → 灯珠联动）
-        RenderSyncLayout();
+        // 灯效行按当前编辑目标摆：独立灯珠没有流光溢彩。
+        // 必须放在亮度机型的早退之前 —— 那类机型从构造起 _activeExtra 就指着灯珠，
+        // 而 BuildEffects 时的 null 只是初始状态，后面再也没有机会重摆。
+        LayoutEffects();
 
         // 只有亮度的机型没有键盘分区，左栏固定是灯珠示意图（ApplyBrightnessOnlyLayout 定的）
         if (_api.BacklightBrightnessOnly) return;
@@ -577,7 +585,6 @@ public partial class LightView : UserControl
         var light = _activeExtra is not null;
         Keyboard.Visibility = light ? Visibility.Collapsed : Visibility.Visible;
         Preview.Visibility = light ? Visibility.Visible : Visibility.Collapsed;
-        LayoutEffects();
     }
 
     private void RenderPreview(int[] rgb)
@@ -816,6 +823,11 @@ public partial class LightView : UserControl
 
     private void RenderZones()
     {
+        // 顶栏那颗联动开关跟着当前编辑目标换。放在两个提前返回之前：
+        // 识别变化把 _activeExtra 清空 / 当前目标还没色值时，布局也必须跟着换，
+        // 不能停留在上一次的目标上（挂在 RenderMainView 里会被那两个 return 跳过）。
+        RenderSyncLayout();
+
         // 有分区才画分区；没有分区（只有亮度的机型）时只要有一个独立灯珠就继续往下画色值
         if (_zones.Length == 0 && _activeExtra is null) return;
 
@@ -1348,17 +1360,27 @@ public partial class LightView : UserControl
 
         if (!want || _zones.Length == 0)
         {
+            if (want && _zones.Length == 0)
+            {
+                // 开关可见但档案里没有分区：没有可联动的目标，别留下"界面开、配置关"的状态。
+                _sync = false;
+                RenderSync();
+                Toast("没有分区可联动", false);
+                return;
+            }
             _ = SaveSyncAsync("sync", false, "已关闭分区联动：各分区颜色独立");
             return;
         }
 
+        // 写失败要把本地铺色退回去，否则开关关着、色盘却显示全体同色。
+        var before = _zones.Select(z => (int[])z.Clone()).ToArray();
         var rgb = _zones[_active];
         for (var i = 0; i < _zones.Length; i++) _zones[i] = [rgb[0], rgb[1], rgb[2]];
         RenderZones();
-        _ = EnableSyncAsync();
+        _ = EnableSyncAsync(before);
     }
 
-    private async Task EnableSyncAsync()
+    private async Task EnableSyncAsync(int[][] before)
     {
         _syncBusy = true;
         try
@@ -1367,6 +1389,8 @@ public partial class LightView : UserControl
             if (!await ApplyAsync($"{_zones.Length} 个分区已联动 {HexText.Text}", force: true))
             {
                 _sync = false;
+                _zones = before;
+                RenderZones();
                 RenderSync();
                 return;
             }
@@ -1400,6 +1424,9 @@ public partial class LightView : UserControl
             return;
         }
 
+        // 同上：写失败时颜色 / "已知颜色"标记都要退回，不能只拨回开关。
+        var before = _extraColors.ToDictionary(kv => kv.Key, kv => (int[])kv.Value.Clone(), StringComparer.Ordinal);
+        var beforeKnown = new HashSet<string>(_extraKnown, StringComparer.Ordinal);
         var rgb = _activeExtra is { } cur && _extraColors.TryGetValue(cur, out var pick)
             ? pick
             : _extraColors.Values.First();
@@ -1410,10 +1437,10 @@ public partial class LightView : UserControl
         }
         RenderZones();
         RenderExtras();
-        _ = EnableLightSyncAsync();
+        _ = EnableLightSyncAsync(before, beforeKnown);
     }
 
-    private async Task EnableLightSyncAsync()
+    private async Task EnableLightSyncAsync(Dictionary<string, int[]> before, HashSet<string> beforeKnown)
     {
         _syncBusy = true;
         try
@@ -1422,6 +1449,11 @@ public partial class LightView : UserControl
                                         _extraColors.Keys.ToArray()))
             {
                 _syncLights = false;
+                foreach (var (name, color) in before) _extraColors[name] = color;
+                _extraKnown.Clear();
+                foreach (var name in beforeKnown) _extraKnown.Add(name);
+                RenderZones();
+                RenderExtras();
                 RenderSync();
                 return;
             }
@@ -1549,7 +1581,7 @@ public partial class LightView : UserControl
     /// 恢复默认、全部同色、开启联动这些"要绝对对齐"的动作上；日常调色保持 false，
     /// 那时只发真正变了的区 —— 单区调色就一条命令，灯直接变，不会闪。
     ///
-    /// 返回是否真的写成功 —— 「开启分区联动」要等它回来才落 sync（见 <see cref="EnableSyncAsync"/>）。
+    /// 返回是否真的写成功 —— 「开启分区联动」要等它回来才落 sync（见 <see cref="EnableSyncAsync(int[][])"/>）。
     /// </summary>
     private async Task<bool> ApplyAsync(string okMessage, bool force = false)
     {
