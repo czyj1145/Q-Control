@@ -723,6 +723,62 @@ internal sealed class UpdateDownload
     }
 
     /// <summary>
+    /// 清掉 `%LocalAppData%\Q-Control\update\` 下的**全部**安装包（每个版本一个目录）。
+    ///
+    /// <para>
+    /// 时机：软件内更新装完，安装器把新程序拉起 —— 新进程启动时调一次。这时包已经进了安装目录，
+    /// 留着只占磁盘（一个 2.4 MB 的 setup 加一层目录）；而它不在安装目录里，用户自己找不到，
+    /// 卸载也不会带走。
+    /// </para>
+    /// <para>
+    /// ⚠️ 安装器自己就是从那个目录里运行的：刚拉起主程序时它可能还在收尾，exe 被占用 ⇒
+    ///    删不掉就**跳过**，下次启动再清 —— 不能为了删文件卡住启动。
+    /// ⚠️ 只清这一个目录：用户从浏览器下载的安装包在「下载」文件夹，不归我们管。
+    /// </para>
+    /// </summary>
+    public static void CleanupLeftoverPackages()
+    {
+        try
+        {
+            if (!Directory.Exists(Root)) return;
+
+            var stuck = new List<string>();
+            foreach (var dir in Directory.EnumerateDirectories(Root))
+                if (!TryDeletePackageDir(dir)) stuck.Add(dir);
+
+            // 安装器刚把本进程拉起来时可能还在收尾、占着自己的 exe：8 秒后补一次。
+            // 只补这一轮 —— 不做成定时器，删不掉就等下次启动。
+            if (stuck.Count > 0)
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(8_000);
+                    foreach (var dir in stuck) TryDeletePackageDir(dir);
+                });
+        }
+        catch (Exception e)
+        {
+            Log("清理更新包残留失败（不影响使用）：" + e.Message);
+        }
+    }
+
+    /// <summary>删一个版本目录；返回 false = 这次删不掉（被占用），调用方决定要不要重试。</summary>
+    private static bool TryDeletePackageDir(string dir)
+    {
+        try
+        {
+            if (!Directory.Exists(dir)) return true;
+            Directory.Delete(dir, recursive: true);
+            Log("已清掉更新包残留：" + dir);
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log("更新包残留这次删不掉（稍后 / 下次启动再清）：" + e.Message);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 安装器会装到哪 —— 读卸载项的 `InstallLocation`（安装器自己写的），没装过就按默认路径。
     /// 顺带判断"当前这份是不是安装版"：不是的话安装会**在别处多出一份**，确认框要说清楚。
     /// </summary>

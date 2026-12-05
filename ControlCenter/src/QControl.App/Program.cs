@@ -419,6 +419,11 @@ internal static class Program
             {
                 state = new AppState(modelPath, port);
 
+                // 软件内更新装完：包已经进了安装目录，清掉 %LocalAppData%\Q-Control\update 的残留。
+                // 放在启动路径（而不是窗口里）：托盘态也会跑，且此刻安装器多半已退出、文件可删；
+                // 它若还在收尾占着自己的 exe，删不掉的留到下次启动（见 UpdateDownload 的注释）。
+                if (!ephemeralInstance) Updates.UpdateDownload.CleanupLeftoverPackages();
+
                 // 上次运行有没有崩溃（2026-12-02）：蓝屏 ⇒ 关「重启后自动应用」与 CPU 调校总开关；
                 // 显卡驱动反复重置（TDR ≥2）⇒ 只关超频；单次 TDR 只提示。两阶段提交只看得到
                 // "写入后 60 秒内崩溃"，跑一阵才崩的情况只能靠系统事件日志补（见 AppState.BugcheckGuard）。
