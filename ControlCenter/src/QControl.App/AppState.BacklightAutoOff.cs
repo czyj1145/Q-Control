@@ -273,9 +273,10 @@ public sealed partial class AppState
                 ClearAutoOffState();
                 Console.WriteLine($"[light] {why}：键盘背光已回到档位 {saved}");
 
-                // ⚠️ 唤醒后解锁（2026-11-21）：上面只写回了**亮度**，颜色仍停在 EC 上电默认色 ——
-                //    因为唤醒补写的 3s / 10s 两次都被「锁屏自动熄灭」挡掉了（合盖睡眠醒来就是锁屏态）。
-                //    解锁这一刻按档重放一次，颜色和档位一起回来。
+                // ⚠️ 灯亮回来时（2026-11-21）：上面只写回了**亮度**，颜色仍可能停在旧色 ——
+                //    唤醒补写的 3s / 10s 两次会被「锁屏自动熄灭」挡掉（合盖睡眠醒来就是锁屏态）；
+                //    自动熄灭期间切档的重放也会被挡掉（ApplyBacklightForMode 会挂同一份待办）。
+                //    这里有待办就按当前档重放一次，颜色和档位一起回来。
                 //    ⚠️ 重放写的是**档案里的** level（不是刚恢复的 `saved`）：两者正常是同一个值
                 //    （FN 改亮度会被 ObserveBacklightLevel 记进档案），只有在"外部改过但没记上"
                 //    的边缘情况才会差一档 —— 那种情况以档案为准是可接受的。
@@ -284,8 +285,8 @@ public sealed partial class AppState
                 if (ResumeReplayPending()
                     && BacklightModes.ReplayKey(CurrentPerfKey(), BacklightCustomOverride) is { } target)
                 {
-                    Console.WriteLine("[light] 唤醒后解锁：补一次本档灯效（唤醒那两次被锁屏熄灯挡掉了）");
-                    ScheduleBacklightApply(target, "唤醒后解锁");
+                    Console.WriteLine("[light] 背光恢复：补一次本档灯效（先前那次重放被自动熄灭挡掉了）");
+                    ScheduleBacklightApply(target, "恢复后补写");
                 }
             }
             catch (Exception e)

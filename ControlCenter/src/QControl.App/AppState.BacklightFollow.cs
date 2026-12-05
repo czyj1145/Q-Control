@@ -357,9 +357,7 @@ public sealed partial class AppState
         // 显卡超频：NVML 的时钟偏移是驱动运行时状态，S3 醒来大概率也归零。
         // 只有用户显式开了「重启后自动应用」才写（见 AppState.GpuOc.cs 的铁律①）。
         ScheduleResumeGpuOcReplay();
-        // 先记时刻再置位：读的一方看到 1 时，时刻一定已经写好了
-        Interlocked.Exchange(ref _blResumeReplayAtMs, Environment.TickCount64);
-        Interlocked.Exchange(ref _blResumeReplayPending, 1);
+        MarkResumeReplayPending();
 
         _ = Task.Run(async () =>
         {
@@ -377,6 +375,17 @@ public sealed partial class AppState
                 }
             }
         });
+    }
+
+    /// <summary>
+    /// 挂一个"等灯亮回来再补一次当前档档案"的待办。
+    /// 除了睡眠唤醒，自动熄灭期间的切档重放也会挂它（见 ApplyBacklightForMode）。
+    /// 先记时刻再置位：读的一方看到 1 时，时刻一定已经写好了。
+    /// </summary>
+    private void MarkResumeReplayPending()
+    {
+        Interlocked.Exchange(ref _blResumeReplayAtMs, Environment.TickCount64);
+        Interlocked.Exchange(ref _blResumeReplayPending, 1);
     }
 
     /// <summary>
@@ -677,8 +686,11 @@ public sealed partial class AppState
         // 那时候把键盘点亮是最不该干的事。用户一动键鼠，自动熄灯会自己恢复。
         if (_autoOffBy != 0)
         {
+            // 这次没写 EC ⇒ ScheduleBacklightApply 会把这一档当成"已应用"销账，
+            // 之后没有路径再补。挂个待办，让恢复亮度那一步按当前档重放颜色 / 灯效。
+            MarkResumeReplayPending();
             Console.WriteLine($"[light] {why}「{BacklightModes.Label(key)}」跳过："
-                              + "键盘背光正被「自动熄灭」关着，这次不点亮");
+                              + "键盘背光正被「自动熄灭」关着，等灯亮回来再补这一档");
             return Note(false, key, "键盘背光正被「自动熄灭」关着，这次不点亮");
         }
 
