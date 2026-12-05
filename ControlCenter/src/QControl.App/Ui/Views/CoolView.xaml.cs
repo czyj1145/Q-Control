@@ -202,7 +202,10 @@ public partial class CoolView : UserControl
         RenderCurveEnabled();     // 总开关的视觉态：曲线编辑区 / 手动面板置灰
         // ⚠️ 必须排在 RenderCurveEnabled **之后**：它每拍都会把 LockPanel.Opacity 设回 1.0，
         //    提前设的话置灰会被当场抹掉（只剩 IsEnabled 那道，视觉上看不出来）。
-        EcBlockUi.Apply(status?.Ec?.Contended == true, EcBlockNote, LockPanel, CurveBlock);
+        // ⚠️ CurveGate（卡头那颗「自定义风扇」）也要算进来：它在卡头、不在 CurveBlock 里，
+        //    漏掉它就会出现"下面全灰了、总闸还能点"（2026-12-06 报障）。
+        EcBlockUi.Apply(status?.Ec?.Contended == true, EcBlockNote,
+                        CurveGate, LockPanel, CurveBlock);
         RenderKindButtons();
         RenderCurve();
         RenderSwitchToast();
