@@ -115,6 +115,9 @@ public sealed class StatusSnapshot : IDisposable
     public string? CpuPowerSource => _cpu.PowerSource;
     public string? CpuPowerWhy => _cpu.PowerWhy;
 
+    /// <summary>诊断：频率的 PDH 计数器连上没有（`null` = 正常；有值 = 已在走兜底口径）。</summary>
+    public string? CpuClockWhy => _cpu.ClockWhy;
+
     public void Dispose()
     {
         _cpu.Dispose();

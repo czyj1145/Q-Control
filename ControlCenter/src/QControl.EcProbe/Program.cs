@@ -525,14 +525,16 @@ internal static class Program
         await Task.Delay(150);
 
         Say($"  CPU 功耗来源：{snap.CpuPowerSource ?? "（RAPL 不可用：" + (snap.CpuPowerWhy ?? "?") + "）"}");
+        Say($"  CPU 频率口径：{(snap.CpuClockWhy is { } cw ? "兜底 CurrentMhz（" + cw + "）" : "基频 × 性能百分比")}");
 
         var fields = new (string Path, double Tol, string Unit)[]
         {
             ("cpu.usage",        10, "%"),
             ("cpu.power",        12, "W"),
-            // 频率本身在 1466/2200 两档间跳，两个进程不可能同时刻读到同一个值；
-            // 容差按"相邻两档"给，否则每次都是假告警
-            ("cpu.freq_mhz",    800, "MHz"),
+            // 频率走「基频 × 性能百分比」（与任务管理器同源），它随负载实时变，
+            // 空载能到 800 MHz、单核睿频能到 5000+，两个进程不可能同时刻读到同一个值；
+            // 取 3 轮最小差后仍给 1500 的余量，否则每次都是假告警
+            ("cpu.freq_mhz",   1500, "MHz"),
             ("cpu.cores",         0, ""),
             ("cpu.threads",       0, ""),
             ("memory.percent",    3, "%"),

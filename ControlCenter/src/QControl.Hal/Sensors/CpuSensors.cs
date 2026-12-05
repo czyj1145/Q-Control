@@ -15,6 +15,7 @@ namespace QControl.Hal.Sensors;
 public sealed class CpuSensors : IDisposable
 {
     private readonly RaplPower _rapl = new();
+    private readonly CpuClock _clock = new();
     private readonly object _lock = new();
 
     private readonly string _name;
@@ -44,7 +45,7 @@ public sealed class CpuSensors : IDisposable
             // 读不到就是 **null**，不是 0：`0 MHz / 0%` 与"CPU 真的闲着"分不开，
             // 而历史曲线会把 0 当成真值画成一条平线（2026-11-23 审查）。
             ["usage"] = Usage() is { } u ? Math.Round(u, 1) : null,
-            ["freq_mhz"] = FreqMhz() is { } f ? Math.Round((double)f, 0) : null,
+            ["freq_mhz"] = Mhz() is { } f ? Math.Round((double)f, 0) : null,
             ["cores"] = _cores,
             ["threads"] = _threads,
             ["power"] = null,
@@ -103,7 +104,21 @@ public sealed class CpuSensors : IDisposable
     // ---------------------------------------------------------------- 频率
 
     /// <summary>
-    /// 当前主频（MHz）—— 取**第一个逻辑核**的 `CurrentMhz`。
+    /// 当前主频（MHz）。**首选 <see cref="CpuClock"/>**（基频 × 性能百分比，与任务管理器同源），
+    /// 这条路读不到时才退回 <see cref="FreqMhz"/>。
+    ///
+    /// ⚠️ 为什么要换源（2026-12-05）：`CallNtPowerInformation` 的 `CurrentMhz` 在 HWP /
+    ///   Speed Shift 机型上恒等于标称基频（本机 i9-13900HX 永远 2200），空载满载一个数，
+    ///   界面上就是「处理器频率一直不动」。旧口径留着只为别的平台兜底。
+    /// 值域校验在 <see cref="CpuClock"/> 里做，这里不再重复。
+    /// </summary>
+    private double? Mhz() => _clock.Mhz() ?? FreqMhz();
+
+    /// <summary>频率采集失败原因（诊断口用）。</summary>
+    public string? ClockWhy => _clock.Why;
+
+    /// <summary>
+    /// **兜底**口径：第一个逻辑核的 `CurrentMhz`（`CallNtPowerInformation`）。
     ///
     /// ⚠️ 这个口径是实测比出来的，不要"想当然改成平均值"：
     ///   2026-10-19 对账发现 C# 2200 / psutil 1466，第一反应是"应该取平均"，
@@ -116,9 +131,9 @@ public sealed class CpuSensors : IDisposable
     /// </code>
     ///   ⇒ **psutil 在 Windows 上返回的就是第一个核的值**（不是平均）。
     ///
-    /// ⚠️ 它本身抖动很大：同一台机器在 1466 与 2200 两档之间来回跳，
-    ///   两个进程不可能同时刻读到同一个值。所以对账容差必须放到 800 以上，
-    ///   否则每次都会误报"不一致"。这个字段的对账价值有限，别拿它当判据。
+    /// ⚠️ **它的适用面很窄**：在 HWP / Speed Shift 机型上这个字段被固件报成标称频率，
+    ///   不随负载变（2026-12-05 本机实测恒 2200，占用率 6%~57%、功耗 37~83 W 都不动）。
+    ///   所以它只当 <see cref="CpuClock"/> 不可用时的兜底，**不**作为本机的频率口径。
     /// </summary>
     private uint? FreqMhz()
     {
@@ -213,7 +228,11 @@ public sealed class CpuSensors : IDisposable
         return (cores, threads);
     }
 
-    public void Dispose() => _rapl.Dispose();
+    public void Dispose()
+    {
+        _rapl.Dispose();
+        _clock.Dispose();
+    }
 
     // ---------------------------------------------------------------- interop
 
