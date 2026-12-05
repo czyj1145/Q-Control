@@ -97,6 +97,26 @@ public sealed class GmWmi : IDisposable
     public string? LastError { get; private set; }
 
     /// <summary>
+    /// 发送前的**外部闸门**：返回非 null = 现在一条命令都不许发，值就是给用户看的理由。
+    ///
+    /// <para>
+    /// 目前只有一个用户 —— 「原厂控制中心正在跑」（见 <see cref="QControl.Core.Ec.EcContention"/>）。
+    /// 它和本类共用同一条 `RW_GMWMI` 单槽缓冲区，两边同时 Put 会把对方在途的命令顶掉，
+    /// 轻则回显不符、重则 EC 卡在半条命令上（关机卡住就是这么来的）。闸门落下时
+    /// **读也不发**：读同样是"写缓冲区 → Put → 读回"，一样会踩到对方。
+    /// </para>
+    /// <para>
+    /// ⚠️ 判在断路器**之前**：这不是链路故障，不该累加失败计数、也不该触发探针 ——
+    ///    原厂退出后应当立刻照常发，不需要等冷却。
+    /// </para>
+    /// <para>
+    /// ⚠️ 只挡 <see cref="Exchange"/>。<see cref="PeekBuffer"/> 不受影响：它只读共享缓冲区、
+    ///    一个字节都不写，而「观察原厂写命令」这个功能本来就要求原厂在跑。
+    /// </para>
+    /// </summary>
+    public Func<string?>? Gate { get; set; }
+
+    /// <summary>
     /// 上一条发出去的命令是不是写（决定这一条要等哪个间隔）。
     /// </summary>
     private bool _lastWasWrite;
@@ -187,6 +207,12 @@ public sealed class GmWmi : IDisposable
 
         lock (_lock)
         {
+            // 外部闸门（原厂占用 EC）先于断路器：它不是链路故障，不进失败计数、不触发探针。
+            // 抛 EcTransportException 是为了让所有调用方走同一条"EC 现在不可用"的路径 ——
+            // 读路径据此整行隐藏、写路径如实回失败，绝不假装成功。
+            if (Gate?.Invoke() is { } blocked)
+                throw new EcTransportException(blocked);
+
             // 断路器先于节流：断开时不光是"别发"，连那 0.45 s 的等待也不该白等 ——
             // 采样线程每秒撞一次，等满就是每秒多睡半秒。
             if (!Breaker.Allow(NowSec, isWrite))

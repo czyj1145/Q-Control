@@ -186,6 +186,15 @@ public partial class MainWindow : Window
     /// 那串数字看着完全正常，实际已经不动了。没有这颗胶囊，用户会拿旧数据判断机器状态。
     /// </summary>
     private Border? _warnStale;
+
+    /// <summary>
+    /// 「原厂占用 EC」胶囊：原厂控制中心（含后台 daemon）在跑时，它和我们共用
+    /// 同一条 `RW_GMWMI` 单槽缓冲区 —— 两边同时发命令会互相顶掉，严重时 EC 卡死、
+    /// 关机要长按电源键。后端此刻**一条 EC 命令都不发**（读也不发），这颗胶囊
+    /// 就是告诉用户"为什么风扇/温度不动了"，并且本身就是"退出原厂软件"的入口。
+    /// </summary>
+    private Border? _warnEcShare;
+    private bool _vendorStopBusy;
     private Button? _themeButton;
 
     // 提示条（toast）：整窗只有一个，新的覆盖旧的
@@ -579,6 +588,16 @@ public partial class MainWindow : Window
             + "\n文案与提示按 status.device 现算（见 UpdateChips），这里只是初始值。");
         _warnStale = WarnChip("⚠ 数据未更新",
             "硬件采样暂未更新，显示的读数可能来自上一帧。恢复采样后这条提示会自动消失。");
+
+        // 顺序放在最后：它比"数据未更新"更具体（不是采样坏了，是我们主动停手）。
+        _warnEcShare = WarnChip("⚠ 原厂占用 EC",
+            "原厂控制中心正在运行，它和本程序共用同一条 EC 通道（WMI 的单槽缓冲区，没有跨进程锁）："
+            + "两边同时发命令会互相顶掉 —— 轻则两边都读不到数，重则 EC 卡在半条命令上，"
+            + "关机/重启只能长按电源键。\n"
+            + "所以控制中心已**暂停全部 EC 通信**（读也不发），退出原厂软件后立刻自动恢复。\n"
+            + "点这里退出原厂软件（只结束它的进程与 OSD 服务，不动它的开机自启设置）。");
+        _warnEcShare.Cursor = Cursors.Hand;
+        _warnEcShare.MouseLeftButtonUp += (_, _) => StopVendorFromChip();
     }
 
     private Border WarnChip(string text, string tip)
@@ -888,6 +907,7 @@ public partial class MainWindow : Window
             ShowChip(_chipFanHost, true);
             if (_warnAdmin is not null) _warnAdmin.Visibility = Visibility.Collapsed;
             if (_warnDevice is not null) _warnDevice.Visibility = Visibility.Collapsed;
+            if (_warnEcShare is not null) _warnEcShare.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -912,7 +932,15 @@ public partial class MainWindow : Window
         _chipFan.Text = fanOk ? FanText(ec) : "";
         ShowChip(_chipFanHost, fanOk);
 
-        _chipEc.Text = status.EcAvailable == true ? "已连接" : "不可用";
+        // 「已连接 / 不可用」之外还要有第三种：**通道让给原厂了**。
+        // 写成"不可用"会让人以为 EC 坏了（那是要报障的事），实际是我们主动停手。
+        var contended = ec?.Contended == true;
+        _chipEc.Text = contended
+            ? "原厂占用"
+            : status.EcAvailable == true ? "已连接" : "不可用";
+
+        if (_warnEcShare is not null)
+            _warnEcShare.Visibility = contended ? Visibility.Visible : Visibility.Collapsed;
 
         if (_warnAdmin is not null)
             _warnAdmin.Visibility = status.Env?.Admin == false ? Visibility.Visible : Visibility.Collapsed;
@@ -947,6 +975,35 @@ public partial class MainWindow : Window
             _warnDevice.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         }
 
+    }
+
+    /// <summary>
+    /// 顶栏「⚠ 原厂占用 EC」点一下 = 退出原厂软件（走 <c>POST /api/vendor/stop</c>）。
+    ///
+    /// 与设置页那颗按钮**同一条后端路径**（同一份顺序：先停服务再收进程、再把 OSD 服务
+    /// 按当前提示条模式拉回来），这里只是把入口摆到用户眼前 —— 他正看着风扇/温度不动，
+    /// 不该还要去设置页找原因。
+    ///
+    /// ⚠️ 放后台线程：`VendorControl.Stop()` 里有 1 秒等待 + 逐个 Kill，在 UI 线程上跑
+    ///    会把窗口冻住。回来之后闸门由后端立刻抬起（见 `AppState.StopVendor`），
+    ///    下一帧胶囊自己就消失了。
+    /// </summary>
+    private async void StopVendorFromChip()
+    {
+        if (_vendorStopBusy) return;
+        _vendorStopBusy = true;
+        try
+        {
+            var result = await Task.Run(() => _api.Post("/api/vendor/stop", new JsonObject()));
+            Toast(result.Ok
+                    ? "已退出原厂软件，EC 通信恢复"
+                    : result.Why("退出原厂软件失败"),
+                result.Ok, ms: result.Ok ? 2600 : 7000);
+        }
+        finally
+        {
+            _vendorStopBusy = false;
+        }
     }
 
     /// <summary>采样新鲜度用单调时钟，系统对时不影响告警。</summary>

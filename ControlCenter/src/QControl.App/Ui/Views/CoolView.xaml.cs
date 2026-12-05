@@ -281,7 +281,20 @@ public partial class CoolView : UserControl
         string text, tone;
         string? tip = null;
 
-        if (link == "open")
+        if (ec?.Contended == true)
+        {
+            // 让给原厂**不是故障**：是我们主动停手（见 EcContention），所以排在 link=open 之前、
+            // 用 Warn 而不是 Hot。文案必须说清"退出原厂就好"，否则用户会以为机器坏了。
+            text = "EC 通信已暂停 · 原厂软件在跑";
+            tone = "WarnBrush";
+            tip = "原厂控制中心（含后台守护进程）正在运行，它和本程序共用同一条 EC 通道"
+                + "（WMI 的单槽缓冲区，没有跨进程锁）：两边同时发命令会互相顶掉，"
+                + "轻则都读不到数，重则 EC 卡住 —— 关机/重启要长按电源键。"
+                + "\n所以控制中心已暂停全部 EC 通信（读也不发），温度仍取自 CPU/显卡的原生传感器。"
+                + "\n退出原厂软件后立刻自动恢复（顶栏「⚠ 原厂占用 EC」可以一键退出）。"
+                + "\n若机器已经出现关机卡住 / 风扇失控：拔掉电源适配器，长按电源键 30 秒再开机。";
+        }
+        else if (link == "open")
         {
             var retry = ec?.LinkRetryInS ?? 0;
             text = "EC 无响应 · 已暂停写入"
@@ -677,8 +690,11 @@ public partial class CoolView : UserControl
         var temps = HasTemps(status);
         var fanCount = (int)(caps.FanCount ?? 0);
         var debugSys = _fan?.DebugSysCurve == true;
+        // 原厂占用 EC 时转速**必然**是空的（我们一条命令都不发），但「保护」那一行
+        // 正是解释"为什么这里没有转速"的唯一地方，不能被 `fans` 一起藏掉。
+        var contended = status?.Ec?.Contended == true;
         var sig = manual + "|" + curve + "|" + native + "|" + fans + "|" + temps + "|" + fanCount
-                  + "|" + debugSys;
+                  + "|" + debugSys + "|" + contended;
         if (sig == _capsSig) return;
         _capsSig = sig;
 
@@ -701,7 +717,10 @@ public partial class CoolView : UserControl
         CurveBlock.Visibility = curve ? Visibility.Visible : Visibility.Collapsed;
         // 这一块画的是**转速**（两个叶轮 + 一行 PCH）。转速没有就整块拿掉 ——
         // 摆两个「--」圆环等于放假数据（项目铁律），温度在总览页/曲线里照常显示。
-        LeftBlock.Visibility = fans ? Visibility.Visible : Visibility.Collapsed;
+        // ⚠️ 例外是"原厂占用 EC"：这一行就是那句"为什么没有转速"，必须留着；
+        //    但**叶轮要藏掉**（转速确实是空的），只留下面那一行说明。
+        FansHost.Visibility = fans ? Visibility.Visible : Visibility.Collapsed;
+        LeftBlock.Visibility = fans || contended ? Visibility.Visible : Visibility.Collapsed;
 
         // 没有任何写操作 ⇒ 得有一句话说明"为什么这里啥也没有"
         var noWrites = !manual && !curve;

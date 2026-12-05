@@ -66,7 +66,8 @@
     "link_state": "ok",
     "link_fails": 0,
     "link_retry_in_s": 0,
-    "link_last_error": ""
+    "link_last_error": "",
+    "contended": false
   },
   "perf": {
     "mode": "beast",

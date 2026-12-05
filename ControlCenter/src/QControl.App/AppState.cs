@@ -174,6 +174,15 @@ public sealed partial class AppState : IDisposable
     private JsonArray? _vendor;
 
     /// <summary>
+    /// EC 通道现在归不归我们：null = 归我们；非 null = 原厂控制中心在跑，**一条命令都不发**
+    /// （值就是给用户看的理由，见 <see cref="EcContention"/>）。
+    ///
+    /// 由采样循环每 10 拍重算一次（`_vendor` 同一次扫描），并交给 `GmWmi.Gate` 当闸门。
+    /// `volatile`：写线程（采样 / 退出原厂软件）改，采样线程和 HTTP 线程读。
+    /// </summary>
+    private volatile string? _ecBlock;
+
+    /// <summary>
     /// EC 在不在（`ec_available`）。null = 还没判过。由采样帧维护：
     /// 读成功置 true、读失败才回头探测 —— 别每帧调 `Available()`，那是一次完整 WMI 枚举。
     /// </summary>
@@ -321,6 +330,13 @@ public sealed partial class AppState : IDisposable
         }
 
         var io = new GmWmi(_device.Ec);
+
+        // 原厂控制中心（含后台 daemon）在跑 ⇒ 从**第一发**命令起就不许发。
+        // 必须在造 EcHal 之前判：开机自动接管风扇 / 读第一帧状态都会立刻发命令，
+        // 等采样循环第一拍再判，那几发已经踩进去了。
+        RefreshEcContention();
+        io.Gate = () => _ecBlock;
+
         _ec = new EcHal(io, () => Current, _model, _fanMemo, _fanMemoKey);
         _fanHw = new EcFanHardware(_ec);
         _fan = new FanCurveEngine(_fanHw, _model);

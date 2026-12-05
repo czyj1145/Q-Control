@@ -165,6 +165,12 @@ public sealed class StatusEcDto
     [JsonPropertyName("link_retry_in_s")] public long? LinkRetryInS { get; init; }
     // 空串 = 没有错误（不是 null：null 在 DTO 里意味着"类型未知"）
     [JsonPropertyName("link_last_error")] public string? LinkLastError { get; init; }
+    /// <summary>
+    /// 原厂控制中心（含后台 daemon）在跑 ⇒ 我们**主动停掉全部 EC 通信**（读也不发）。
+    /// 与 <see cref="LinkState"/> 是两件事：那个是"链路出故障"，这个是"我们把通道让出去"，
+    /// 界面必须分开说 —— 前者要等自愈，后者退出原厂软件就好。
+    /// </summary>
+    [JsonPropertyName("contended")] public bool? Contended { get; init; }
     [JsonPropertyName("raw")] public string? Raw { get; init; }
 }
 

@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using QControl.Core.Devices;
+using QControl.Core.Ec;
 using QControl.Core.FanCurve;
 using QControl.App.HotKey;
 using QControl.App.Mem;
@@ -1109,6 +1110,37 @@ public sealed partial class AppState
         r["osd_mode"] = mode;
         r["osd_service_kept"] = needsVendor && _osdModeError is null;
         if (_osdModeError is { Length: > 0 }) r["osd_mode_error"] = _osdModeError;
+
+        // 原厂进程刚被收掉 ⇒ 立刻把闸门抬起来，别等采样循环那 5 秒。
+        // 用户点了「退出原厂软件」却还要看几秒"EC 通信已暂停"，会以为没生效。
+        RefreshEcContention();
         return r;
+    }
+
+    /// <summary>
+    /// 重算「原厂占用 EC」这道闸门（见 <see cref="EcContention"/>）。
+    ///
+    /// <para>
+    /// 三个调用点：构造（造 EcHal 之前）、采样循环每 10 拍（与 `_vendor` 同一次扫描）、
+    /// 退出原厂软件之后（立刻抬起闸门）。**只在翻转时**打一行日志 —— 每 5 秒打一次
+    /// 就是刷屏，而这行恰恰是用户报障时最需要的那条证据。
+    /// </para>
+    /// <para>
+    /// ⚠️ 这里只改内存里的闸门，不碰硬件、不改配置：原厂退出后下一次 Exchange 自动照常发，
+    ///    风扇曲线自愈窗口（30 秒）会把它重新拉起来，不需要用户动手。
+    /// </para>
+    /// </summary>
+    /// <param name="running">已经在手上的原厂进程快照；null = 现扫一遍（要枚举进程，别在热路径调）。</param>
+    private void RefreshEcContention(JsonArray? running = null)
+    {
+        var names = (running ?? VendorRunning())
+            .Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null);
+        var reason = EcContention.Reason(names);
+
+        if (string.Equals(reason, _ecBlock, StringComparison.Ordinal)) return;
+        _ecBlock = reason;
+        Console.WriteLine(reason is null
+            ? "[ec] 原厂软件已退出，EC 通信恢复"
+            : "[ec] " + reason);
     }
 }

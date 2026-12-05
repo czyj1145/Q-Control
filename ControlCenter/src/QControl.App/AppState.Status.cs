@@ -624,15 +624,25 @@ public sealed partial class AppState
             snap["pch"] = _pch;
         }
 
+        // ---- 原厂软件扫描：**与全量/精简无关** ----
+        // ⚠️ 2026-12-06：这段原来只在 `if (full)` 里，于是"窗口关着、没人轮询"的精简档
+        //    永远不重算闸门 —— 而那正是最危险的时候：风扇曲线还在每秒写 EC，
+        //    用户中途打开原厂控制中心，我们却要等到有人开窗才发现冲突。
+        //    进程扫描约 10 ms、10 拍一次（≈5 s），精简档也承担得起。
+        //    原厂是否在跑仍然是"只有界面看得见"的展示字段，`snap["vendor"]` 留在 full 里。
+        if (_vendor is null || _tick % 10 == 5)
+        {
+            _vendor = VendorRunning();
+            // 同一次扫描顺带重算 EC 闸门（原厂碰 EC 的那几只一在跑，我们一条命令都不发）
+            RefreshEcContention(_vendor);
+        }
+
         // ---- 只给界面/诊断看的几段：精简档一个都不拼 ----
         if (full)
         {
             // 计划中的重启：有就报剩余秒数，没有就如实报 planned=false
             snap["reboot"] = RebootState();
 
-            // 原厂软件是否还在跑：遍历进程约 10 ms，10 轮一次
-            if (_vendor is null || _tick % 10 == 5)
-                _vendor = VendorRunning();
             snap["vendor"] = _vendor?.DeepClone();
 
             snap["device"] = dev.Summary();
@@ -723,5 +733,11 @@ public sealed partial class AppState
         ec["link_fails"] = link.Fails;
         ec["link_retry_in_s"] = link.RetryInSeconds;
         ec["link_last_error"] = link.LastError ?? "";
+
+        // 原厂占用 EC ⇒ 我们主动停手（不是链路坏了）。界面靠这个键区分
+        // 「EC 无响应」（故障，要等自愈）和「EC 让给原厂」（我们自己的选择，退出原厂就好）。
+        // ⚠️ 与 link_state 分开给：断路器此刻可能一条命令都还没失败过（ok），
+        //    但闸门已经落下了 —— 把两者混成一个字段，界面就会显示成"一切正常"。
+        ec["contended"] = _ecBlock is not null;
     }
 }
