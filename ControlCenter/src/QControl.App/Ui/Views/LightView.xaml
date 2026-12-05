@@ -1,4 +1,4 @@
-<UserControl x:Class="QControl.App.Ui.Views.LightView"
+﻿<UserControl x:Class="QControl.App.Ui.Views.LightView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:QControl.App.Ui"
@@ -54,6 +54,12 @@
               <TextBlock x:Name="LevelTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
             </Border>
           </Grid>
+
+          <!-- 原厂占用 EC：背光全部写入都走 0x0100，所以右栏控制面板与四颗灯效按钮整块置灰；
+               分区 tab（纯选择）留着，用户还能翻着看。文案见 EcBlockUi。 -->
+          <TextBlock x:Name="EcBlockNote" DockPanel.Dock="Top" Style="{StaticResource HintText}"
+                     Margin="0,2,0,6" Visibility="Collapsed"
+                     Foreground="{DynamicResource WarnBrush}"/>
 
           <!-- ==================== 两栏 ==================== -->
           <!-- 右栏**限宽**（320~440）：色盘、三格、灯效都是固定尺度的控件，跟着窗口一起长宽

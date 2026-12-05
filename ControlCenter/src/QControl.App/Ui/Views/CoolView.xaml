@@ -200,6 +200,12 @@
           <TextBlock x:Name="CoolNote" DockPanel.Dock="Top" Style="{StaticResource HintText}"
                      TextAlignment="Center" Margin="0,2,0,0" Visibility="Collapsed"/>
 
+          <!-- 原厂占用 EC 时的说明（独立一行，别并进 CoolNote：那条只在"没写权限"时出现，
+               而这里手动/曲线可能都开着，只是暂时不能写）。文案见 EcBlockUi。 -->
+          <TextBlock x:Name="EcBlockNote" DockPanel.Dock="Top" Style="{StaticResource HintText}"
+                     TextAlignment="Center" Margin="0,2,0,6" Visibility="Collapsed"
+                     Foreground="{DynamicResource WarnBrush}"/>
+
           <!-- ==================== ② 自动风扇曲线 ==================== -->
           <DockPanel x:Name="CurveBlock" Margin="0,10,0,0">
 

@@ -700,6 +700,10 @@ public partial class LightView : UserControl
         _status = status;
         if (_syncBusy) return;
 
+        // 原厂占用 EC：背光所有写入都是 0x0100，右栏控制面板与四颗灯效按钮整块置灰；
+        // 分区 tab 是纯选择（不写 EC），留着让用户还能翻着看。
+        EcBlockUi.Apply(status?.Ec?.Contended == true, EcBlockNote, Ctl, ModeHost);
+
         // ---- 系统模式：可能是我们在性能页切的，也可能是 Fn 键 / 原厂软件改的 ----
         // 只要它变了，**非自定义接管状态下**就把档案选中态自动带回当前系统档
         // （2026-11-18 用户要求：没有自定义接管时，"当前编辑哪一档"就该等于系统在哪一档；

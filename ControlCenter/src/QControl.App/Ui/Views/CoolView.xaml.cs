@@ -200,6 +200,9 @@ public partial class CoolView : UserControl
         RenderTags();
         RenderCaps(status);
         RenderCurveEnabled();     // 总开关的视觉态：曲线编辑区 / 手动面板置灰
+        // ⚠️ 必须排在 RenderCurveEnabled **之后**：它每拍都会把 LockPanel.Opacity 设回 1.0，
+        //    提前设的话置灰会被当场抹掉（只剩 IsEnabled 那道，视觉上看不出来）。
+        EcBlockUi.Apply(status?.Ec?.Contended == true, EcBlockNote, LockPanel, CurveBlock);
         RenderKindButtons();
         RenderCurve();
         RenderSwitchToast();

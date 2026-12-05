@@ -1,4 +1,4 @@
-<UserControl x:Class="QControl.App.Ui.Views.PerfView"
+﻿<UserControl x:Class="QControl.App.Ui.Views.PerfView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:QControl.App.Ui"
@@ -90,6 +90,12 @@
               </Border>
             </StackPanel>
           </Grid>
+
+          <!-- 原厂占用 EC：三档按钮整块置灰（它们写 0x0300），下面这句说明为什么点不动。
+               ⚠️ 只压三档这一块，CPU 调校（MSR）与电源计划（powercfg）不受影响。 -->
+          <TextBlock x:Name="EcBlockNote" DockPanel.Dock="Top" Style="{StaticResource HintText}"
+                     Margin="0,2,0,6" Visibility="Collapsed"
+                     Foreground="{DynamicResource WarnBrush}"/>
 
           <!-- 四块内容 + 三条星号间隔行 = **均匀分布**（等价 justify-content:space-between
                摊到每一段之间）。
