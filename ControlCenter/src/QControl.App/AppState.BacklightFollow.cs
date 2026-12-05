@@ -1035,11 +1035,16 @@ public sealed partial class AppState
         => BacklightModes.AppliesLive(BacklightModes.Key(editMode), LiveBacklightKey());
 
     /// <summary>灯效块里属于「配色档案」的键（`BacklightModes.ToJson` 会产出的那几个）。</summary>
-    private static readonly string[] ProfileKeys = ["effect", "level", "zones", "logo", "tail"];
+    /// <remarks>
+    /// 独立灯珠自己的灯效也在其中：ToJson 只在"设过"时写这两个键，
+    /// 所以重写档案时必须连旧键一起清掉，否则这一档会悄悄沿用上一档的灯效。
+    /// </remarks>
+    private static readonly string[] ProfileKeys =
+        ["effect", "level", "zones", "logo", "tail", "logo_effect", "tail_effect"];
 
     /// <summary>把一份档案整块写进 `perf.modes[档].light`，与风扇曲线同一个家；custom 不会创建风扇档。</summary>
     /// <remarks>
-    /// ⚠️ 只清**配色档案自己的键**（effect/level/zones/logo/tail），别整块清空：
+    /// ⚠️ 只清**配色档案自己的键**（上表），别整块清空：
     /// 同一个 `light` 块里还住着这一档的自动熄灯策略（`auto_off_min` / `auto_off_on_lock`），
     /// 整块重建会在用户调个颜色的时候把那个策略一起抹掉。
     /// </remarks>

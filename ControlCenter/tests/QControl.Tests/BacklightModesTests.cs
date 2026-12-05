@@ -796,6 +796,43 @@ public class ModeBundleTests
         Assert.False(BacklightModes.Same(p, p with { LogoEffect = 3 }));
     }
 
+    /// <summary>
+    /// 档案不记独立灯效时，写回生效配置必须把旧键清掉。
+    /// 只写不删会让上一档的灯效串到这一档：EC 已经按键盘灯效下发，
+    /// 配置却还留着旧值，下一次 MirrorBacklightProfile 又把它固化进新档。
+    /// </summary>
+    [Fact]
+    public void 写回生效配置时清掉档案里没记的独立灯效()
+    {
+        var section = new JsonObject
+        {
+            ["effect"] = 3,
+            ["logo"] = new JsonArray(1, 2, 3),
+            ["tail"] = new JsonArray(4, 5, 6),
+            ["logo_effect"] = 3,
+            ["tail_effect"] = 6,
+        };
+        var profile = BacklightModes.Parse(new JsonObject
+        {
+            ["level"] = 2,
+            ["effect"] = 1,
+            ["zones"] = new JsonArray(
+                new JsonObject { ["addr"] = 5, ["rgb"] = new JsonArray(9, 9, 9) }),
+        })!;
+
+        BacklightModes.WriteSection(section, profile);
+
+        Assert.False(section.ContainsKey("logo_effect"));
+        Assert.False(section.ContainsKey("tail_effect"));
+        Assert.Equal(1, (int)section["effect"]!);
+
+        // 设过的一路照旧写出，没设的另一路仍要清掉
+        section["logo_effect"] = 99;
+        BacklightModes.WriteSection(section, profile with { Logo = [1, 2, 3], LogoEffect = 3 });
+        Assert.Equal(3, (int)section["logo_effect"]!);
+        Assert.False(section.ContainsKey("tail_effect"));
+    }
+
     private static int FirstDuty(JsonNode? curve)
     {
         Assert.NotNull(curve);

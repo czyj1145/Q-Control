@@ -323,9 +323,13 @@ public static class BacklightModes
         // 有档案才写；没有的机型不碰这两个键（不替用户清空别人的灯）
         if (p.Logo is { } logo) backlight["logo"] = new JsonArray(logo[0], logo[1], logo[2]);
         if (p.Tail is { } tail) backlight["tail"] = new JsonArray(tail[0], tail[1], tail[2]);
-        // 每颗灯自己的灯效：设过才写（没设过 = 跟键盘那一档，别在这里把它钉死）
+        // 每颗灯自己的灯效：设过才写；没设过必须把旧键删掉。
+        // 只写不删会留下上一档的灯效：切到"跟键盘"那一档时 EC 已经按键盘灯效下发，
+        // 全局配置却还记着旧值，下一次 MirrorBacklightProfile 又把它固化进新档。
         if (p.Logo is not null && p.LogoEffect is { } le) backlight["logo_effect"] = le;
+        else backlight.Remove("logo_effect");
         if (p.Tail is not null && p.TailEffect is { } te) backlight["tail_effect"] = te;
+        else backlight.Remove("tail_effect");
         return zones.Count;
     }
 
