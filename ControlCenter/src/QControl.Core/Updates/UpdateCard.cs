@@ -38,6 +38,14 @@ public static class UpdateCard
            && string.Equals(downloadVersion, latestTag, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// 按钮摆成「取消」时，这一种下载状态该不该真的走取消接口。
+    /// 测速段也算：界面那几秒写着「取消」，后端同样支持取消 probing；
+    /// 漏掉它就会变成「点了没反应，测完照旧下载」。
+    /// </summary>
+    public static bool CancelApplies(string? downloadState)
+        => downloadState is "probing" or "downloading" or "verifying";
+
+    /// <summary>
     /// 子状态。`sameRelease` 为 false（下载记录属于别的版本）时一律回到「还没下」——
     /// 未知的 state 字符串同理（后端以后加了状态也不至于把卡片卡住）。
     /// </summary>

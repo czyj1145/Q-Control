@@ -1190,7 +1190,7 @@ public partial class AboutView : UserControl
             var same = dl is not null && latest.Tag is { Length: > 0 } tag
                        && string.Equals(dl.Version, tag, StringComparison.OrdinalIgnoreCase);
 
-            if (same && dl!.State is "downloading" or "verifying")
+            if (same && UpdateCard.CancelApplies(dl!.State))
             {
                 await PostUpdateAsync("/api/app/update/cancel", "取消下载失败");
                 return;

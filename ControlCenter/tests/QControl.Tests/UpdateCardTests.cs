@@ -53,6 +53,17 @@ public class UpdateCardTests
         Assert.Equal(UpdateCardStage.Newer, UpdateCard.Stage(false, "ready"));
     }
 
+    [Theory]
+    [InlineData("probing", true)]
+    [InlineData("downloading", true)]
+    [InlineData("verifying", true)]
+    [InlineData("cancelling", false)]
+    [InlineData("ready", false)]
+    [InlineData("idle", false)]
+    [InlineData(null, false)]
+    public void 取消按钮只在真能取消的状态生效(string? state, bool want)
+        => Assert.Equal(want, UpdateCard.CancelApplies(state));
+
     // ---- PickInstallerIndex：优先 setup，其次第一个 exe ----
 
     [Fact]
