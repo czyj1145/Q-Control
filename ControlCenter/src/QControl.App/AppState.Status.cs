@@ -200,6 +200,23 @@ public sealed partial class AppState
     /// <summary>全量快照的需求窗口（`TickCount64` 毫秒）。0 = 从没人要过。</summary>
     private long _fullUntil;
 
+    /// <summary>
+    /// 界面**是否开过至少一次**（`UiHost.Run` 建出窗口时置位，只置不清）。
+    ///
+    /// 用途只有一个：决定硬件档案要不要预热（见 `Loop` 里的 `WarmupHardware`）。
+    /// 为什么不在启动时就采（2026-12-05 改）：预热的目的纯粹是"用户点开硬件页时
+    /// 0 毫秒"，而它要的是一帧**全量**快照 —— 会把 SMART 库（DiskInfoToolkit /
+    /// BlackSharp）和存储 WMI 一起拉进进程，托盘常驻一整晚不开窗的用户白背。
+    /// 改成"开过窗才采"之后，最坏情况只是硬件页首开多一次 250 ms 轮询
+    /// （`HardwareInfo` 自己会起后台采集，界面显示「读取中…」），功能不受影响。
+    ///
+    /// ⚠️ 用 `volatile`：写发生在 cc-ui 线程，读发生在采样线程。
+    /// </summary>
+    private volatile bool _uiSeen;
+
+    /// <summary>界面第一次打开时由 <see cref="Ui.UiHost"/> 调一次。</summary>
+    public void NoteUiOpened() => _uiSeen = true;
+
     /// <summary>需求窗口长度。比界面刷新间隔长一个数量级，够容忍一次卡顿。</summary>
     private const int FullDemandSec = 5;
 

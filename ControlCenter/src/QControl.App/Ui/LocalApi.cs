@@ -334,7 +334,7 @@ internal sealed class LocalApi
     /// <summary>
     /// `GET /api/hardware`：硬件档案（8 组静态信息，开机采一次缓存）。
     /// ⚠️ **第一次调用会真起后台采集**（八组 WMI 并行，实测 ~120 ms，期间回 busy:true）。
-    ///    正常情况下后端在首个快照就绪后已经预采过（`AppState.WarmupHardware`），
+    ///    正常情况下后端在**界面开过一次之后**已经预采过（`AppState.WarmupHardware`），
     ///    这里的 busy 分支只是兜底；真拿到 busy 就隔 250 ms 再拉一次。
     /// </summary>
     public HardwareDto? Hardware() => Read<HardwareDto>(() => _state!.HardwareInfo());

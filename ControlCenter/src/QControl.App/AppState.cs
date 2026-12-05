@@ -720,11 +720,14 @@ public sealed partial class AppState : IDisposable
                 if (full) _fullTicks++; else _leanTicks++;
                 historyMs = AppendHistory(snap);
 
-                // 硬件档案预热（2026-11-08）：首个快照出来后静默采一次，用户点开硬件页
-                // 就是 0 毫秒。等快照就绪再采是硬要求 —— Collect 要读 status 里的
-                // power_plan / gpu_info / perf，拿 null 采下来的档案不会自愈。
+                // 硬件档案预热（2026-11-08，2026-12-05 改成"开过窗才采"）：静默采一次，
+                // 用户点开硬件页就是 0 毫秒。等快照就绪再采是硬要求 —— Collect 要读 status
+                // 里的 power_plan / gpu_info / perf，拿 null 采下来的档案不会自愈。
+                // ⚠️ 判 `_uiSeen` 而不是无条件采：预热要的是一帧**全量**快照，会把 SMART 库
+                //    （DiskInfoToolkit / BlackSharp）和存储 WMI 拉进进程 —— 一次窗口都不开的
+                //    托盘常驻用户白背这些。开过窗再采，最坏只是硬件页首开多一次 250 ms 轮询。
                 // 幂等：已有结果或正在采都直接返回，每拍只是一个字段读。
-                try { WarmupHardware(); } catch { /* 预热不许影响采样 */ }
+                try { if (_uiSeen) WarmupHardware(); } catch { /* 预热不许影响采样 */ }
 
                 // 插拔电源自动切档（presets.perf.auto_office_on_battery）：
                 // 挂在采样这一拍上 —— 它就是"每秒走一次的时钟"，且关着界面也照样走。

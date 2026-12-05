@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Management;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using QControl.Core.Devices;
@@ -66,10 +67,16 @@ public sealed partial class AppState
     /// 任何"还能省 X MB"的说法都是猜。
     ///
     /// 口径说明（别和任务管理器混着看）：
-    ///   · `process.ws_mb`      = 任务管理器「内存」那一列（含与其他进程共享的 dll 页）
-    ///   · `process.priv_mb`    = 提交（Private Bytes），含**已换出到页面文件**的部分
-    ///   · `gc.heap_mb`         = 托管堆实际存活对象；和 priv 的差就是运行时/原生/映射
-    ///   · `trim`               = 最近一次归还工作集的成效（before → after）
+    ///   · `process.ws_mb`        = 任务管理器「内存」那一列（含与其他进程共享的 dll 页）
+    ///   · `process.private_ws_mb`= **独占的常驻页**（真正的"这个进程占了多少 RAM"）
+    ///   · `process.shared_mb`    = ws − private_ws，即与其他进程共享的文件映射页
+    ///   · `process.priv_mb`      = 提交（Private Bytes），含**已换出到页面文件**的部分
+    ///   · `gc.heap_mb`           = 托管堆实际存活对象；和 priv 的差就是运行时/原生/映射
+    ///   · `trim`                 = 最近一次归还工作集的成效（before → after）
+    ///
+    /// ⚠️ 2026-12-05 补 `private_ws_mb`：只报 ws 会把"共享 dll 页"算进自己头上
+    ///    （本机托盘态实测 42 MB 里约 23 MB 是共享页），而只报 priv 又分不清
+    ///    "在 RAM 里"和"在页面文件里"。两列一起看才回答得了"到底占了多少"。
     /// </summary>
     public JsonObject DebugMem()
     {
@@ -89,6 +96,8 @@ public sealed partial class AppState
         catch { /* 取不到就如实回 -1 */ }
 
         var gi = GC.GetGCMemoryInfo();
+        // 私有工作集单独取（Process 没有这个属性，见 PrivateWorkingSetMb 的注释）。
+        var privWs = PrivateWorkingSetMb();
         // GenerationInfo 的顺序是固定的：Gen0 / Gen1 / Gen2 / LOH / POH。
         double Gen(int i) => i < gi.GenerationInfo.Length
             ? Math.Round(gi.GenerationInfo[i].SizeAfterBytes / 1048576.0, 2)
@@ -102,6 +111,10 @@ public sealed partial class AppState
             ["process"] = new JsonObject
             {
                 ["ws_mb"] = ws,
+                ["private_ws_mb"] = privWs < 0 ? null : privWs,
+                ["shared_mb"] = privWs < 0 || ws < 0
+                    ? null
+                    : Math.Round(Math.Max(0, ws - privWs), 1),
                 ["priv_mb"] = priv,
                 ["paged_mb"] = paged,
                 ["virtual_mb"] = virt,
@@ -195,6 +208,68 @@ public sealed partial class AppState
         ["max_ms"] = timing.Count > 0 ? Math.Round(timing.MaxMs, 2) : (double?)null,
     };
 
+    // ================================================================ 私有工作集
+
+    /// <summary>
+    /// `PROCESS_MEMORY_COUNTERS_EX2`（Win10 1809+）。比 `EX` 多两个 SIZE_T：
+    /// `PrivateWorkingSetSize` / `SharedCommitUsage`，正好是"独占常驻"和"共享"那两栏。
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessMemoryCountersEx2
+    {
+        public uint cb;
+        public uint PageFaultCount;
+        public UIntPtr PeakWorkingSetSize;
+        public UIntPtr WorkingSetSize;
+        public UIntPtr QuotaPeakPagedPoolUsage;
+        public UIntPtr QuotaPagedPoolUsage;
+        public UIntPtr QuotaPeakNonPagedPoolUsage;
+        public UIntPtr QuotaNonPagedPoolUsage;
+        public UIntPtr PagefileUsage;
+        public UIntPtr PeakPagefileUsage;
+        public UIntPtr PrivateUsage;
+        public UIntPtr PrivateWorkingSetSize;
+        public UIntPtr SharedCommitUsage;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessMemoryInfo(IntPtr hProcess,
+                                                    ref ProcessMemoryCountersEx2 counters,
+                                                    uint cb);
+
+    /// <summary>
+    /// 私有工作集（MB）—— **独占的常驻页**。取不到返回 -1，**不拿 ws 顶替**
+    /// （那会把共享 dll 页算成自己的，本机实测差 23 MB）。
+    ///
+    /// 为什么不用性能计数器 `\Process(x)\Working Set - Private`：那要按**实例名**取，
+    /// 多开（不同 `--port` 调试）时会张冠李戴；`GetProcessMemoryInfo` 拿的是本进程句柄，
+    /// 不会错。
+    /// ⚠️ 一次 syscall，不枚举模块、不碰页表 —— 开销可忽略。对比 <see cref="ModuleFlags"/>
+    ///    那次 147 个模块的枚举：实测能把工作集顶上去十几 MB（诊断本身会污染被测量）。
+    /// </summary>
+    private static double PrivateWorkingSetMb()
+    {
+        try
+        {
+            var c = new ProcessMemoryCountersEx2
+            {
+                cb = (uint)Marshal.SizeOf<ProcessMemoryCountersEx2>(),
+            };
+            if (!GetProcessMemoryInfo(GetCurrentProcess(), ref c, c.cb)) return -1;
+            var bytes = c.PrivateWorkingSetSize.ToUInt64();
+            // 0 = 老系统不认识 EX2（结构被截断）⇒ 如实说取不到
+            return bytes == 0 ? -1 : Math.Round(bytes / 1048576.0, 1);
+        }
+        catch
+        {
+            return -1;
+        }
+    }
+
     /// <summary>
     /// 进程里有没有加载那两块"大头"（WPF / 显卡用户态驱动），外加模块总数。
     ///
@@ -254,19 +329,30 @@ public sealed partial class AppState
     ///
     /// 手动口的意义：验证"这台机器上 trim 到底值几 MB、花多少毫秒"不用改配置重启；
     /// 平时由关窗 / 空闲两个时机自动触发（<see cref="MemTrim"/>），这个端点只做诊断。
-    /// ⚠️ 会阻塞这次 HTTP 几十到几百毫秒（两轮阻塞 GC），属预期 —— 它在独立连接线程上，
-    ///    不拖采样也不拖界面。
+    /// ⚠️ 会阻塞这次 HTTP 几十到几百毫秒（三轮阻塞 GC，最后一发是 Aggressive），属预期 ——
+    ///    它在独立连接线程上，不拖采样也不拖界面。
+    /// ⚠️ 2026-12-05：返回值里**工作集和提交分开给**。只看 `saved_mb` 会得出
+    ///    "省了 30 MB"的错误结论 —— 那是页被换进页面文件，提交一分没少。
     /// </summary>
     public JsonObject TrimWorkingSetNow()
     {
         var (before, after) = MemTrim.Run("手动");
+        var last = MemTrim.Last;
         return new JsonObject
         {
             ["ok"] = before > 0 && after > 0,
             ["before_mb"] = before < 0 ? null : Math.Round(before, 1),
             ["after_mb"] = after < 0 ? null : Math.Round(after, 1),
             ["saved_mb"] = before < 0 || after < 0 ? null : Math.Round(before - after, 1),
-            ["last"] = MemTrim.Last,
+            // 提交那一组：和 `saved_mb`（工作集）不是一回事。工作集降了、提交没降，
+            // 就是"页被换出去"而不是"内存变少了"——2026-12-05 起这两组一起回。
+            ["commit_before_mb"] = last["commit_before_mb"]?.DeepClone(),
+            ["commit_after_mb"] = last["commit_after_mb"]?.DeepClone(),
+            ["commit_saved_mb"] = last["commit_saved_mb"]?.DeepClone(),
+            ["gc_before_mb"] = last["gc_before_mb"]?.DeepClone(),
+            ["gc_after_mb"] = last["gc_after_mb"]?.DeepClone(),
+            ["gc_saved_mb"] = last["gc_saved_mb"]?.DeepClone(),
+            ["last"] = last,
         };
     }
 

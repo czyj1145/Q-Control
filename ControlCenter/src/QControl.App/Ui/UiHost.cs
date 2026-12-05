@@ -154,6 +154,9 @@ internal static class UiHost
             UiTheme.ResetPalette();
 
             window = new MainWindow(state, page);
+            // 通知后端"界面真的开过了"：硬件档案预热从"启动即采"改成"开窗才采"
+            // （见 AppState.NoteUiOpened）。放在窗口构造之后 —— 构造炸掉时不该算开过。
+            try { state?.NoteUiOpened(); } catch { /* 只是置个标志，不许拖垮开窗 */ }
             window.Closed += (_, _) =>
             {
                 lock (Gate)

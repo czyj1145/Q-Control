@@ -18,12 +18,21 @@ namespace QControl.App.Mem;
 /// ⚠️ **这不是"改数字"**：被换出的是真实物理页，系统确实拿回了内存；
 ///    数据没有丢，仍在提交（Private Bytes）里，只是不在 RAM 里。所以
 ///    "任务管理器内存列变小了但提交没变"是预期现象，不是骗人。
-/// ⚠️ **只在界面关闭时做**：窗口开着时 trim 会让下一次重建 UI 卡一下，
+///
+/// ⚠️ 2026-12-05 补一条**实测**（托盘态 `--tray`，日志证明从未开窗）：
+///    14:14 `68.7 → 1.7`、14:29 `39.6 → 5.5`、14:45 `43.0 → 6.9`、15:00 `41.1 → 10.2`，
+///    每轮之后 15 分钟内工作集**必然回到 40 MB 上下**；同期私有提交始终 89–95 MB，
+///    连一次 trim 的抖动都没有。也就是说：这一套在稳态下换来的不是"更省内存"，
+///    而是"每 15 分钟把 35–40 MB 页写进页面文件、再读回来"，外加每轮一次
+///    200 ms 左右的全进程停顿（三轮阻塞 GC + 修剪）。
+///    所以：**判据应该看提交，不该看工作集**。`Run` 现在两个都量、都记日志，
+///    就是为了让这件事在日志里能自己说话，而不是靠人回忆。
+/// ⚠️ 只在界面关闭时做**仍然成立**：窗口开着时 trim 会让下一次重建 UI 卡一下，
 ///    而用户正盯着界面 —— 那是"慢"换"数字"，不值。判据由
 ///    <see cref="NoteUiOpen"/> / <see cref="NoteUiClosed"/> 维护，
 ///    **故意不接受外部传参**：否则每次调用点都要自己判断窗口状态，
 ///    早晚有一处判断写反。
-/// ⚠️ 调用方**不要同步等**：一次 trim 含两轮阻塞 GC（几十毫秒 STW），
+/// ⚠️ 调用方**不要同步等**：一次 trim 含三轮阻塞 GC（几十~几百毫秒 STW），
 ///    采样线程上直接调会让那一拍明显拖长。一律走 <see cref="TrimAsync"/>。
 /// </summary>
 internal static class MemTrim
@@ -114,8 +123,22 @@ internal static class MemTrim
         => ThreadPool.QueueUserWorkItem(_ => Run(why));
 
     /// <summary>
-    /// 真正干活：GC(2) ×2 + LOH 压缩 + 归还工作集。返回 (before_mb, after_mb)；
+    /// 真正干活：GC + LOH 压缩 + 归还工作集。返回 (before_mb, after_mb)；
     /// 已经有一次在跑时返回 (-1,-1) —— 并发 trim 没有意义，只会互相把页换进换出。
+    ///
+    /// ⚠️ 2026-12-05：这里**同时量提交**（`PrivateMemorySize64`）和 **GC 堆提交**
+    ///    （`GC.GetGCMemoryInfo().TotalCommittedBytes`），不再只量工作集。
+    ///    为什么必须这样：`SetProcessWorkingSetSize` 只把页换出去，**一个字都不改提交**。
+    ///    本机实测（托盘态，--tray 从未开窗）：工作集 41.1 → 10.2 MB 的那一次，
+    ///    私有提交 90.3 → 89.9 MB、GC 提交纹丝不动；15 分钟后工作集又回到 41 MB。
+    ///    只记工作集等于只记"这一轮把多少页挪进了页面文件"，很容易被读成"省了 31 MB"。
+    ///
+    /// ⚠️ 最后一发改成 `GCCollectionMode.Aggressive`：`Forced` 只保证"现在就收"，
+    ///    不保证"把空段还给 OS"；`Aggressive` 是唯一明确要求**缩小堆**的档，
+    ///    也是这里唯一有可能真的把 GC 提交从 32 MB 压下去的手段（本机 32.3 MB 提交
+    ///    对应 10.2 MB 活堆 ⇒ 约 22 MB 是已提交的空闲空间）。
+    ///    代价是这一发更慢；所以它仍然只在"关窗 / 空闲"这两个时机跑，绝不在开窗时跑。
+    ///    如果实测证明它没让 GC 提交下降，把这一行换回 `Forced` 即可，别的不用动。
     /// </summary>
     public static (double Before, double After) Run(string why)
     {
@@ -127,11 +150,17 @@ internal static class MemTrim
 
         var before = -1.0;
         var after = -1.0;
+        var commitBefore = -1.0;
+        var commitAfter = -1.0;
+        var gcBefore = -1.0;
+        var gcAfter = -1.0;
         var ok = false;
         var sw = Stopwatch.StartNew();
         try
         {
             before = WorkingSetMb();
+            commitBefore = CommitMb();
+            gcBefore = GcCommittedMb();
 
             // 和 UiHost 关窗时那套一致：先常规回收两遍（第一遍清 finalizable 残留），
             // 再压缩 LOH。LOH 是反复开关窗口时最容易碎住的地方。
@@ -140,7 +169,8 @@ internal static class MemTrim
                 GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
                 GC.Collect(2, GCCollectionMode.Forced, blocking: true);
                 GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-                GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive,
+                           blocking: true, compacting: true);
             }
             catch
             {
@@ -158,6 +188,8 @@ internal static class MemTrim
             }
 
             after = WorkingSetMb();
+            commitAfter = CommitMb();
+            gcAfter = GcCommittedMb();
             return (before, after);
         }
         finally
@@ -174,16 +206,67 @@ internal static class MemTrim
                     ["before_mb"] = before < 0 ? null : Math.Round(before, 1),
                     ["after_mb"] = after < 0 ? null : Math.Round(after, 1),
                     ["saved_mb"] = before < 0 || after < 0 ? null : Math.Round(before - after, 1),
+                    // 提交那一组：**这才是"长期占用"**，工作集那组只是"在不在 RAM 里"。
+                    ["commit_before_mb"] = commitBefore < 0 ? null : Math.Round(commitBefore, 1),
+                    ["commit_after_mb"] = commitAfter < 0 ? null : Math.Round(commitAfter, 1),
+                    ["commit_saved_mb"] = commitBefore < 0 || commitAfter < 0
+                        ? null
+                        : Math.Round(commitBefore - commitAfter, 1),
+                    ["gc_before_mb"] = gcBefore < 0 ? null : Math.Round(gcBefore, 1),
+                    ["gc_after_mb"] = gcAfter < 0 ? null : Math.Round(gcAfter, 1),
+                    ["gc_saved_mb"] = gcBefore < 0 || gcAfter < 0
+                        ? null
+                        : Math.Round(gcBefore - gcAfter, 1),
                     ["ms"] = (int)sw.ElapsedMilliseconds,
                     ["at"] = DateTimeOffset.Now.ToUnixTimeSeconds(),
                     ["at_text"] = DateTime.Now.ToString("HH:mm:ss"),
                 };
             }
 
-            // 只在真降下来时才写一行：托盘常驻期间日志本来就该是安静的。
-            if (after > 0 && before > after)
+            // 只在"真降了东西"时才写一行：托盘常驻期间日志本来就该是安静的。
+            // 判据同时看工作集和提交 —— 只降工作集（提交没动）也值得记，
+            // 但那一行里的 `提交 x → x` 会明明白白告诉读日志的人：这不是省内存。
+            var wsSaved = after > 0 && before > after;
+            var commitSaved = commitBefore > 0 && commitAfter > 0 && commitBefore > commitAfter + 0.5;
+            if (wsSaved || commitSaved)
                 Console.WriteLine($"[mem] 归还工作集（{why}）：{before:0.0} → {after:0.0} MB，"
+                                  + $"提交 {commitBefore:0.0} → {commitAfter:0.0} MB，"
+                                  + $"GC 提交 {gcBefore:0.0} → {gcAfter:0.0} MB，"
                                   + $"耗时 {sw.ElapsedMilliseconds} ms");
+        }
+    }
+
+    /// <summary>
+    /// 私有提交（Private Bytes）—— 含**已换出到页面文件**的部分。
+    /// 这是"系统为这个进程承诺了多少内存"，`SetProcessWorkingSetSize` 动不了它。
+    /// </summary>
+    private static double CommitMb()
+    {
+        try
+        {
+            using var me = Process.GetCurrentProcess();
+            me.Refresh();
+            return me.PrivateMemorySize64 / 1048576.0;
+        }
+        catch
+        {
+            return -1;
+        }
+    }
+
+    /// <summary>
+    /// GC 堆的已提交字节（不是活堆）。和 <see cref="CommitMb"/> 的差就是运行时/原生/映射。
+    /// ⚠️ `GetGCMemoryInfo()` 不会触发回收，可以在 GC 前后各读一次。
+    /// </summary>
+    private static double GcCommittedMb()
+    {
+        try
+        {
+            return GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576.0;
+        }
+        catch
+        {
+            return -1;
         }
     }
 
@@ -208,6 +291,13 @@ internal static class MemTrim
         ["before_mb"] = null,
         ["after_mb"] = null,
         ["saved_mb"] = null,
+        // 提交那一组：工作集那三个键说"挪走了多少页"，这三个才说"真的少了多少"。
+        ["commit_before_mb"] = null,
+        ["commit_after_mb"] = null,
+        ["commit_saved_mb"] = null,
+        ["gc_before_mb"] = null,
+        ["gc_after_mb"] = null,
+        ["gc_saved_mb"] = null,
         ["ms"] = null,
         ["at"] = null,
         ["at_text"] = null,

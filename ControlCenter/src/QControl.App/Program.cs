@@ -86,7 +86,15 @@ internal static class Program
         var shotTheme = ArgValue(argv, "--theme");
         // 背光页的联动开关是"选键盘 → 分区联动 / 选灯珠 → 灯珠联动"二选一，
         // 只拍键盘 tab 永远看不到灯珠那一格 ⇒ 截图时可以直接指定停在某一颗灯珠上。
-        Ui.Views.LightView.ShotTarget = ArgValue(argv, "--ui-shot-target");
+        // ⚠️ 只在**真的带了**这个参数时才碰（2026-12-05）：`LightView` 是 UserControl，
+        //    哪怕只是给它的静态字段赋一个 null，JIT 编译 Main 时也会把该类型连同
+        //    PresentationFramework/Core/WindowsBase 一起解析进来 —— 托盘常驻一整晚、
+        //    一次窗口都没开过的用户也要白背这几份程序集。
+        //    实测（本机 `--tray` 启动、从未开窗）：`/api/debug/mem` 的 `wpf_loaded`
+        //    仍为 true，模块里躺着 PresentationFramework/Core/WindowsBase/Native。
+        //    跳过赋值对"没带参数"是**恒等**的（字段默认就是 null），行为一个字没变。
+        if (ArgValue(argv, "--ui-shot-target") is { } shotTargetArg)
+            UiEntry.SetShotTarget(shotTargetArg);
         var (shotWidth, shotHeight) = ParseSize(ArgValue(argv, "--size"));
         var shotWait = int.TryParse(ArgValue(argv, "--wait"), out var waitMs) ? waitMs : 6000;
         // 截图时顺便把一个模态框拍进去（confirm / choose）：对话框也是界面，

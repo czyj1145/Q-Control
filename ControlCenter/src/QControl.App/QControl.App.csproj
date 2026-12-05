@@ -53,6 +53,12 @@
          在启动那一刻就进了进程（实测 0.3 秒时四份都在，一次窗口都没开）。
          现在所有界面入口都走 `Ui/UiEntry.cs`（每个方法 `NoInlining`），
          Main 只解析到那一层的签名。新增界面入口必须加在 UiEntry，别在 Program 里直接调。
+      ⚠️ 2026-12-05 修：上面那条 11-02 的修法**漏了静态字段**。`Main` 里还有一句
+         `Ui.Views.LightView.ShotTarget = ArgValue(...)` —— 不带方法签名，`NoInlining`
+         挡不住，JIT 编译 Main 时照样把 `LightView`（UserControl）连同四个程序集解析进来。
+         实测：托盘方式启动、日志证明从未开窗，`/api/debug/mem` 的 `wpf_loaded` 仍为 true。
+         现在改成"参数在才赋值"，赋值走 `UiEntry.SetShotTarget`。结论仍然成立：
+         **界面类型的任何静态成员，调用点都必须先判条件**。
       别在这里改 UseWPF 之类；OutputType 现在是 **WinExe**（2026-10-29，见上面的注释块），
       文字输出由 ConsoleHost 按需接回控制台。
       开机自启也走这个 exe（WinExe，无控制台），见 Hal/Sys/Autostart.cs。
