@@ -73,6 +73,23 @@ public readonly record struct CpuPowerValues(
     }
 }
 
+/// <summary>启动时对"未确认写入"的处置结果。</summary>
+public enum PendingOutcome
+{
+    /// <summary>文件里本来就没有 pending。</summary>
+    None,
+
+    /// <summary>回退到 prev（同一次开机内被杀 / 有蓝屏证据）。</summary>
+    RolledBack,
+
+    /// <summary>跨重启且没有崩溃证据：视为正常关机，保留这笔设定。</summary>
+    Kept,
+}
+
+/// <summary>一次处置的结果：放弃了什么、最终留下来的是什么。</summary>
+public readonly record struct PendingSettlement(
+    PendingOutcome Outcome, CpuPowerValues Abandoned, CpuPowerValues Restored);
+
 /// <summary>
 /// CPU 功耗设定的**两阶段提交日志**（`%ProgramData%\Q-Control\cpu-power.json`）。
 ///
@@ -88,8 +105,9 @@ public readonly record struct CpuPowerValues(
 /// <item>写 MSR **之前**先落一份日志：把当前已确认的值抄进 <c>prev</c>，置 <c>pending</c>；</item>
 /// <item>写 MSR；</item>
 /// <item>稳定运行 <see cref="StableSeconds"/> 秒后 <b>提交</b>（清掉 pending 与 prev）；</item>
-/// <item>下次启动如果看到 <c>pending</c> 还在 ⇒ 上次那笔**没能确认**（蓝屏 / 断电 / 硬杀），
-///   **回退到 prev** 并清掉 pending，把这条写进日志与告警。</item>
+/// <item>下次启动如果看到 <c>pending</c> 还在 ⇒ 上次那笔**没能确认**：同一次开机内（进程被杀 /
+///   崩溃）**回退到 prev** 并清掉 pending，把这条写进日志与告警；跨过一次重启且系统事件日志里
+///   没有蓝屏证据 ⇒ 视为正常关机，**提交这笔设定**（见 <see cref="Settle"/>）。</item>
 /// </list>
 /// </para>
 ///
@@ -99,7 +117,9 @@ public readonly record struct CpuPowerValues(
 /// </para>
 /// <para>
 /// ⚠️ 正常退出（`/api/app/quit`）会主动提交，所以"关个程序"不会被误判成崩溃。
-/// 只有硬杀 / 断电 / 蓝屏才会留下 pending —— 那种情况本来就该保守。
+/// 只有硬杀 / 断电 / 蓝屏才会留下 pending —— 其中"关机 / 重启"这一类**不算崩溃**：
+/// 系统关机时进程被直接终止，`Dispose` 里的提交根本跑不到，一律按崩溃处理会变成
+/// "改完设置一分钟内重启就把 CPU 调校关掉"（2026-12-06 用户反馈）。
 /// </para>
 /// </summary>
 public sealed class CpuPowerJournal
@@ -126,7 +146,20 @@ public sealed class CpuPowerJournal
         get { lock (_lock) return Read()?["pending"] is JsonValue v && v.TryGetValue<bool>(out var b) && b; }
     }
 
-    /// <summary>距离提交还差几秒（没 pending = 0）。</summary>
+    /// <summary>这笔 pending 是在哪一次开机写下的（`墙钟 − TickCount64`；null = 老版本没记）。</summary>
+    public long? PendingBootSkew
+    {
+        get
+        {
+            lock (_lock)
+            {
+                var n = Read();
+                return n?["boot_skew_ms"] is JsonValue v && v.TryGetValue<long>(out var ms) ? ms : null;
+            }
+        }
+    }
+
+    /// <summary>现在这笔 pending 距离提交还差几秒（没 pending = 0）。</summary>
     public double RetryIn(double nowUnix)
     {
         lock (_lock)
@@ -143,7 +176,7 @@ public sealed class CpuPowerJournal
     /// 返回落盘后的 pending 标记（false = 写不进磁盘，这时调用方仍可继续写硬件，
     /// 只是失去了回滚能力 —— 不该因为日志写不了就拒绝用户的操作）。
     /// </summary>
-    public bool BeginChange(double nowUnix, DateTimeOffset wall)
+    public bool BeginChange(double nowUnix, DateTimeOffset wall, long bootSkewMs = 0)
     {
         lock (_lock)
         {
@@ -156,6 +189,10 @@ public sealed class CpuPowerJournal
                 n["pending"] = true;
                 n["pending_at"] = wall.ToString("yyyy-MM-dd HH:mm:ss");
                 n["pending_ts"] = nowUnix;
+                // 这次 pending 属于哪一次开机：`墙钟 − GetTickCount64`（含睡眠的 tick）。
+                // 同一个 boot 内它是常数，重启后一定变 —— 启动时靠它区分
+                // "同一次开机内进程被杀"（必须回退）和"正常关机/重启"（不该回退）。
+                n["boot_skew_ms"] = bootSkewMs;
             }
 
             if (!Write(n)) return false;
@@ -188,6 +225,7 @@ public sealed class CpuPowerJournal
             n.Remove("pending");
             n.Remove("pending_at");
             n.Remove("pending_ts");
+            n.Remove("boot_skew_ms");
             n.Remove("prev");
             Write(n);
             return was;
@@ -209,6 +247,7 @@ public sealed class CpuPowerJournal
             n.Remove("pending");
             n.Remove("pending_at");
             n.Remove("pending_ts");
+            n.Remove("boot_skew_ms");
             n.Remove("prev");
             Write(n);
         }
@@ -217,16 +256,61 @@ public sealed class CpuPowerJournal
     /// <summary>
     /// 开机检查：有一笔没确认的写入就回退到 `prev`（没有 prev = 清空，交回固件默认）。
     /// 返回被回退掉的那份"没确认的新值"（null = 本来就没有 pending，什么都没做）。
+    ///
+    /// <para>这是**无条件回退**的旧入口，只给单测与"确定崩过"的调用方用；
+    /// 真机启动路径请用 <see cref="Settle"/>，它会区分"同一次开机内被杀"和"正常重启"。</para>
     /// </summary>
     public CpuPowerValues? RollbackPending(DateTimeOffset wall)
+    {
+        var r = Settle(sameBoot: true, crashEvidence: true, wall);
+        return r.Outcome == PendingOutcome.RolledBack ? r.Abandoned : null;
+    }
+
+    /// <summary>
+    /// 启动时处置一笔未确认的写入 —— **区分"崩溃"与"正常关机"**。
+    ///
+    /// <para>
+    /// 为什么不能一律回退（2026-12-06 用户反馈"重启后 CPU 配置会被自动关掉"）：
+    /// 改完设置后 60 秒内重启，`pending` 还没提交；而关机时进程被系统直接终止，
+    /// `Dispose` 里的 <c>CommitNow</c> 根本没机会跑（界面刻意不创建 Application，
+    /// 托盘态也没有消息泵接 WM_QUERYENDSESSION）。于是每次"改完就重启"都会被下次启动
+    /// 当成崩溃 —— 回退并关掉 CPU 调校总开关。
+    /// </para>
+    ///
+    /// <para>
+    /// 判据：<paramref name="sameBoot"/> 为 false（`boot_skew_ms` 变了 = 中间重启/关机过）
+    /// 且 <paramref name="crashEvidence"/> 为 false（系统事件日志里没有蓝屏）⇒ 按正常关机处理：
+    /// **提交这笔设定**，开机照常重放。MSR 是易失的，重启后硬件本来就是固件值，
+    /// 真正的连环崩风险由 `BugcheckProbe` 的硬证据兜（见 AppState.BugcheckGuard）。
+    /// </para>
+    ///
+    /// <para>
+    /// ⚠️ 同一次开机内（进程被 taskkill / 崩溃，MSR 还带着可疑值）仍然无条件回退 ——
+    /// 那是两阶段提交要防的原始场景，不能放宽。
+    /// </para>
+    /// </summary>
+    public PendingSettlement Settle(bool sameBoot, bool crashEvidence, DateTimeOffset wall)
     {
         lock (_lock)
         {
             var n = Read();
-            if (n is null) return null;
-            if (n["pending"] is not JsonValue pv || !pv.TryGetValue<bool>(out var p) || !p) return null;
+            if (n is null || n["pending"] is not JsonValue pv || !pv.TryGetValue<bool>(out var p) || !p)
+                return new PendingSettlement(PendingOutcome.None, CpuPowerValues.Empty, CpuPowerValues.Empty);
 
             var abandoned = CpuPowerValues.From(n);
+
+            if (!sameBoot && !crashEvidence)
+            {
+                n.Remove("pending");
+                n.Remove("pending_at");
+                n.Remove("pending_ts");
+                n.Remove("prev");
+                n.Remove("boot_skew_ms");
+                n["kept_at"] = wall.ToString("yyyy-MM-dd HH:mm:ss");
+                Write(n);
+                return new PendingSettlement(PendingOutcome.Kept, abandoned, abandoned);
+            }
+
             var prev = CpuPowerValues.From(n["prev"] as JsonObject);
 
             prev.WriteTo(n);
@@ -234,10 +318,11 @@ public sealed class CpuPowerJournal
             n.Remove("pending_at");
             n.Remove("pending_ts");
             n.Remove("prev");
+            n.Remove("boot_skew_ms");
             n["rolled_back_at"] = wall.ToString("yyyy-MM-dd HH:mm:ss");
             n["rollback_count"] = (n["rollback_count"] is JsonValue rc && rc.TryGetValue<int>(out var c) ? c : 0) + 1;
             Write(n);
-            return abandoned;
+            return new PendingSettlement(PendingOutcome.RolledBack, abandoned, prev);
         }
     }
 

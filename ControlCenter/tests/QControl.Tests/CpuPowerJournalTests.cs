@@ -185,4 +185,111 @@ public sealed class CpuPowerJournalTests
         }
         finally { Cleanup(p); }
     }
+
+    // ---------------------------------------------------------------- 跨重启的判定
+    //
+    // 2026-12-06 用户反馈"重启后 CPU 配置会被自动关掉"：改完设置 60 秒内重启，
+    // pending 还没提交；关机时进程被系统直接终止，Dispose 里的提交跑不到。
+    // 一律按崩溃回退 ⇒ 每次"改完就重启"都会关掉 CPU 调校。
+
+    [Fact]
+    public void 跨重启且没有崩溃证据_按正常关机提交()
+    {
+        var p = TempPath();
+        try
+        {
+            var j = new CpuPowerJournal(p);
+            j.SetValues(new CpuPowerValues(55, 157, -100, null, null, null, null, null));
+
+            // 改到 110 W / -150 mV，还没到 60 秒就被关机
+            j.BeginChange(1000, T0, bootSkewMs: 111_000);
+            j.SetValues(new CpuPowerValues(110, 157, -150, null, null, null, null, null));
+
+            var r = j.Settle(sameBoot: false, crashEvidence: false, T0.AddSeconds(10));
+
+            Assert.Equal(PendingOutcome.Kept, r.Outcome);
+            Assert.Equal(110, j.Committed.Pl1W);              // 用户设的值留着
+            Assert.Equal(-150, j.Committed.CoreMv);
+            Assert.False(j.Pending);
+            Assert.Null(JsonNode.Parse(File.ReadAllText(p))!["prev"]);
+            Assert.Null(j.LastRollback);                      // 不算回退，不该留下回退记录
+        }
+        finally { Cleanup(p); }
+    }
+
+    [Fact]
+    public void 跨重启但有蓝屏证据_仍然回退()
+    {
+        var p = TempPath();
+        try
+        {
+            var j = new CpuPowerJournal(p);
+            j.SetValues(new CpuPowerValues(55, 157, -100, null, null, null, null, null));
+
+            j.BeginChange(1000, T0, bootSkewMs: 111_000);
+            j.SetValues(new CpuPowerValues(110, 157, -150, null, null, null, null, null));
+
+            var r = j.Settle(sameBoot: false, crashEvidence: true, T0.AddSeconds(10));
+
+            Assert.Equal(PendingOutcome.RolledBack, r.Outcome);
+            Assert.Equal(110, r.Abandoned.Pl1W);              // 放弃的是那笔新值
+            Assert.Equal(55, j.Committed.Pl1W);               // 回到已确认的那份
+            Assert.False(j.Pending);
+            Assert.NotNull(j.LastRollback);
+        }
+        finally { Cleanup(p); }
+    }
+
+    [Fact]
+    public void 同一次开机内被强杀_没有崩溃证据也回退()
+    {
+        var p = TempPath();
+        try
+        {
+            var j = new CpuPowerJournal(p);
+            j.SetValues(new CpuPowerValues(55, 157, -100, null, null, null, null, null));
+
+            j.BeginChange(1000, T0, bootSkewMs: 111_000);
+            j.SetValues(new CpuPowerValues(110, 157, -150, null, null, null, null, null));
+
+            // 系统没重启（boot 没变）却被 taskkill：MSR 还带着可疑值，必须回退
+            var r = j.Settle(sameBoot: true, crashEvidence: false, T0.AddSeconds(10));
+
+            Assert.Equal(PendingOutcome.RolledBack, r.Outcome);
+            Assert.Equal(55, j.Committed.Pl1W);
+            Assert.Equal(-100, j.Committed.CoreMv);
+        }
+        finally { Cleanup(p); }
+    }
+
+    [Fact]
+    public void pending记下这次开机的标识_提交后清掉()
+    {
+        var p = TempPath();
+        try
+        {
+            var j = new CpuPowerJournal(p);
+            j.BeginChange(1000, T0, bootSkewMs: 1_796_409_499_699);
+            Assert.Equal(1_796_409_499_699, j.PendingBootSkew);
+
+            j.Commit();
+            Assert.Null(j.PendingBootSkew);
+        }
+        finally { Cleanup(p); }
+    }
+
+    [Fact]
+    public void 老文件没有开机标识_读出来是null()
+    {
+        var p = TempPath();
+        try
+        {
+            File.WriteAllText(p, """{"pending":true,"pending_ts":1000,"pl1_w":110,"pl2_w":157}""");
+            var j = new CpuPowerJournal(p);
+
+            Assert.True(j.Pending);
+            Assert.Null(j.PendingBootSkew);                   // 老版本没记 ⇒ 调用方按"同一次开机"保守处理
+        }
+        finally { Cleanup(p); }
+    }
 }

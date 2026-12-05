@@ -419,17 +419,20 @@ internal static class Program
             {
                 state = new AppState(modelPath, port);
 
-                // 上一笔 MSR 写入有没有确认过（两阶段提交，见 CpuPowerBoot）：没确认 ⇒ 回退并关掉
-                // CPU 调校总开关。**必须在 state.Start() 之前** —— 采样线程第一拍就会按
-                // presets.cpu 套用配置，晚一步等于先把那套可疑的值又写了一遍。
-                // 只在服务路径调用：截图/自检实例与常驻实例同进程共存，在那里跑会误伤。
-                state.RecoverUnconfirmedCpuWrite();
-
                 // 上次运行有没有崩溃（2026-12-02）：蓝屏 ⇒ 关「重启后自动应用」与 CPU 调校总开关；
                 // 显卡驱动反复重置（TDR ≥2）⇒ 只关超频；单次 TDR 只提示。两阶段提交只看得到
                 // "写入后 60 秒内崩溃"，跑一阵才崩的情况只能靠系统事件日志补（见 AppState.BugcheckGuard）。
-                // ⚠️ 必须在下面按 presets.cpu / presets.gpu_oc 重放之前跑，否则等于先写一遍再关。
+                // ⚠️ 必须排在下面两件事之前：① 按 presets.cpu / presets.gpu_oc 重放之前，
+                //    否则等于先写一遍再关；② RecoverUnconfirmedCpuWrite 之前 —— 它要用
+                //    LastRunHadBugcheck 区分"真蓝屏"和"正常关机留下的 pending"。
                 if (!ephemeralInstance) state.CheckLastSessionCrash();
+
+                // 上一笔 MSR 写入有没有确认过（两阶段提交，见 CpuPowerBoot）：同一次开机内被强杀 /
+                // 崩溃 ⇒ 回退并关掉 CPU 调校总开关；跨重启的正常关机 ⇒ 提交、照常重放。
+                // **必须在 state.Start() 之前** —— 采样线程第一拍就会按 presets.cpu 套用配置，
+                // 晚一步等于先把那套可疑的值又写了一遍。
+                // 只在服务路径调用：截图/自检实例与常驻实例同进程共存，在那里跑会误伤。
+                state.RecoverUnconfirmedCpuWrite(state.LastRunHadBugcheck);
 
                 // 显卡模式：上次写过 GFXT 的话，这次开机读 SAPD 验证到底生效没有
                 // （写完立刻回读读到的必然是旧档，重启后的 SAPD 才是证据）。

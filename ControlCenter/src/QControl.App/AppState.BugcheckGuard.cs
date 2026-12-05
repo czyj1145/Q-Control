@@ -43,6 +43,15 @@ public sealed partial class AppState
     /// </summary>
     private string? _crashDemoteNote;
 
+    /// <summary>
+    /// 上次运行是否以**蓝屏**结束（系统事件日志的硬证据）。
+    ///
+    /// 给 <see cref="RecoverUnconfirmedCpuWrite"/> 用：它要在"跨过重启的 pending"上做判断 ——
+    /// 有蓝屏证据才回退并关掉 CPU 调校，没有就按正常关机处理（见 CpuPowerJournal.Settle）。
+    /// 必须在它之前调用 <see cref="CheckLastSessionCrash"/>，否则这里恒为 false。
+    /// </summary>
+    public bool LastRunHadBugcheck { get; private set; }
+
     /// <summary>给诊断口 / 测试看：这次开机有没有因为上次崩溃而降级。</summary>
     public bool CrashOnLastRun => _skipReplayForCrash;
 
@@ -105,6 +114,7 @@ public sealed partial class AppState
             // ① 蓝屏：硬证据，一次就降级，两条路一起收
             if (scan.Bugcheck is { } hit)
             {
+                LastRunHadBugcheck = true;
                 _skipReplayForCrash = true;
                 DemoteAfterBugcheck(hit, scan.TdrCount);
                 return;

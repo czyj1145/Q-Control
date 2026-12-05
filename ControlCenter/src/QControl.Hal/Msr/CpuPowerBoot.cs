@@ -93,7 +93,16 @@ public static class CpuPowerBoot
     /// 在**写 MSR 之前**调用：把当前已确认的值抄进 prev 并置 pending。
     /// 连续改多次只保留最初那份 prev（要回退的是"这串改动之前"的状态）。
     /// </summary>
-    public static bool BeginChange() => Journal.BeginChange(NowUnix, DateTimeOffset.Now);
+    public static bool BeginChange() => Journal.BeginChange(NowUnix, DateTimeOffset.Now, BootSkewMs);
+
+    /// <summary>
+    /// 本次开机的标识：`墙钟 − GetTickCount64`（含睡眠的 tick）。
+    ///
+    /// 同一个 boot 内它是常数（睡眠时 tick 与墙钟一起走），重启后一定变 ——
+    /// 启动时靠它区分"同一次开机内进程被杀"（要回退）和"正常关机 / 重启"（不该回退）。
+    /// 刻意不用 `AwakeMs`：那个不含睡眠，睡一觉就会被误判成换过一次开机。
+    /// </summary>
+    public static long BootSkewMs => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - Environment.TickCount64;
 
     /// <summary>稳定运行到点后提交（由采样线程每拍调，不 pending 时只是一个标志位判断）。</summary>
     public static void TryCommitIfStable()
@@ -116,20 +125,46 @@ public static class CpuPowerBoot
 
     /// <summary>
     /// 开机检查（**只由进程启动路径调用**，别在睡眠唤醒里调）：
-    /// 有未确认的写入就回退到 prev，返回"被放弃的值 / 恢复成的值"；null = 本来就没有 pending。
+    /// 有一笔未确认的写入时按"这次算不算崩溃"处置，返回"被放弃的值 / 恢复成的值"；
+    /// null = 没有 pending，或者这笔是正常关机留下的（已提交、什么都不关）。
+    ///
+    /// <para>
+    /// <paramref name="crashEvidence"/> = 系统事件日志里这次启动前有蓝屏证据
+    /// （Kernel-Power 41 且 BugcheckCode≠0 / WER 1001，见 AppState.BugcheckGuard）。
+    /// </para>
+    /// <para>
+    /// 判定顺序（2026-12-06 用户反馈"重启后 CPU 配置会被自动关掉"）：
+    /// ① 同一次开机内（`boot_skew_ms` 没变）= 进程被杀 / 崩溃，MSR 还带着可疑值 ⇒ 无条件回退；
+    /// ② 跨过重启但**有**蓝屏证据 ⇒ 回退（连环崩要防）；
+    /// ③ 跨过重启且**没有**蓝屏证据 ⇒ 正常关机，提交这笔设定，开机照常重放。
+    /// </para>
     /// </summary>
-    public static (CpuPowerValues Abandoned, CpuPowerValues Restored)? RollbackUnconfirmed()
+    public static (CpuPowerValues Abandoned, CpuPowerValues Restored)? RollbackUnconfirmed(bool crashEvidence)
     {
-        var abandoned = Journal.RollbackPending(DateTimeOffset.Now);
-        if (abandoned is not { } bad) return null;
+        if (!Journal.Pending) return null;
 
-        var restored = Journal.Committed;
-        LastRollback = (bad, restored);
+        var pendingBoot = Journal.PendingBootSkew;
+        // 老版本文件没有 boot_skew_ms：按"同一次开机"保守处理（宁可回退，也别把可疑值重放一遍）
+        var sameBoot = pendingBoot is not { } b || Math.Abs(b - BootSkewMs) < 5_000;
 
-        Console.Error.WriteLine("[cpu] 上次写入后没能确认（蓝屏 / 断电 / 强杀）："
-                                + $"已放弃 {Describe(bad)}，记录回退到 {Describe(restored)}"
-                                + "（总开关随之关闭，不往 MSR 写值）");
-        return (bad, restored);
+        var r = Journal.Settle(sameBoot, crashEvidence, DateTimeOffset.Now);
+        switch (r.Outcome)
+        {
+            case PendingOutcome.None:
+                return null;
+
+            case PendingOutcome.Kept:
+                Console.WriteLine("[cpu] 上次关机前改的设定还没到确认时间（不是崩溃，是正常关机）："
+                                  + $"照常保留 {Describe(r.Abandoned)}，开机继续重放");
+                return null;
+
+            default:
+                LastRollback = (r.Abandoned, r.Restored);
+                Console.Error.WriteLine("[cpu] 上次写入后没能确认（同一次开机内被强杀，或系统记录了蓝屏）："
+                                        + $"已放弃 {Describe(r.Abandoned)}，记录回退到 {Describe(r.Restored)}"
+                                        + "（总开关随之关闭，不往 MSR 写值）");
+                return (r.Abandoned, r.Restored);
+        }
     }
 
     private static string Describe(CpuPowerValues v)

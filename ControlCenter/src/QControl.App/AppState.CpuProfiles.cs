@@ -400,21 +400,28 @@ public sealed partial class AppState
     /// **进程启动时**（服务路径，不是截图/自检路径）检查上一笔 MSR 写入有没有确认过。
     ///
     /// <para>
-    /// 没确认 = 上次写完 MSR 后机器没撑过 60 秒就蓝屏/断电/被强杀。这时**绝不能照旧重放**：
-    /// 欠压压过头的话，重启后把同样的值再写一遍就是连环蓝屏，用户连打开界面的时间都没有。
-    /// 所以这里做三件事：回退到上一份已确认的值、**关掉 CPU 调校总开关**、记一条告警。
+    /// 没确认分两种，处置必须分开（2026-12-06 用户反馈"重启后 CPU 配置会被自动关掉"）：
+    /// <list type="bullet">
+    /// <item><b>同一次开机内</b>进程被杀 / 崩溃 ⇒ MSR 还带着那笔可疑值，照旧重放就是连环崩。
+    ///   回退到上一份已确认的值、**关掉 CPU 调校总开关**、记一条告警。</item>
+    /// <item><b>跨过一次重启</b>（`boot_skew_ms` 变了）：关机时进程被系统直接终止，
+    ///   `Dispose` 里的提交跑不到 —— 这是正常关机，不是崩溃。只有系统事件日志里**真有蓝屏**
+    ///   （<paramref name="crashEvidence"/>）才回退 + 关；否则提交这笔设定，开机照常重放。</item>
+    /// </list>
     /// </para>
     /// <para>
     /// ⚠️ 必须排在 `Start()` 之前：采样线程第一拍就会按 `presets.cpu` 套用配置，
     /// 晚一步就等于"先把坏值又写了一遍，再来谈回退"。
+    /// ⚠️ <paramref name="crashEvidence"/> 来自 <see cref="CheckLastSessionCrash"/>，
+    /// 所以那个**必须排在它前面**（否则恒为 false，蓝屏后的那笔会被当成正常关机保留下来）。
     /// ⚠️ 只在服务启动路径调用。`--ui-shot` / `--selftest` 与常驻实例同进程共存，
     /// 在那里跑会把常驻实例刚写下的一笔（还在 60 秒等待期里）误判成崩溃。
     /// </para>
     /// </summary>
-    public void RecoverUnconfirmedCpuWrite()
+    public void RecoverUnconfirmedCpuWrite(bool crashEvidence)
     {
         (CpuPowerValues Abandoned, CpuPowerValues Restored)? rb;
-        try { rb = QControl.Hal.Msr.CpuPowerBoot.RollbackUnconfirmed(); }
+        try { rb = QControl.Hal.Msr.CpuPowerBoot.RollbackUnconfirmed(crashEvidence); }
         catch (Exception e)
         {
             Console.Error.WriteLine("[cpu] 检查未确认写入时出错（跳过回退）：" + e.Message);
@@ -436,7 +443,10 @@ public sealed partial class AppState
             GuardCodes.CpuRollback,
             GuardSeverity.Critical,
             "CPU 调校已自动回退",
-            $"上次写入后没能确认（蓝屏 / 断电 / 强杀），已放弃那份设定并关掉 CPU 调校总开关；"
+            (crashEvidence
+                ? "系统事件日志显示上次运行以蓝屏结束，且有一笔 CPU 设定没来得及确认，"
+                : "同一次开机内有一笔 CPU 设定没来得及确认（进程被强杀 / 崩溃），")
+            + "已放弃那份设定并关掉 CPU 调校总开关；"
             + $"上一份已确认的值已恢复到记录里（{Describe(r.Restored)}），当前硬件按固件值运行",
             0), DateTimeOffset.Now);
     }

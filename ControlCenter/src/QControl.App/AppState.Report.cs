@@ -549,6 +549,12 @@ public sealed partial class AppState
         var s = seconds;
         var args = $"/r /t {s}";
 
+        // 自己发起的重启是**明确意图**：先把还没到确认时间的 CPU 写入提交掉。
+        // 不提交的话，系统关机时进程被直接终止（没有 Application、也没有消息泵接
+        // WM_QUERYENDSESSION），这笔 pending 会留到下次启动被当成"上次崩溃"——
+        // 用户看到的就是"重启完 CPU 调校自己关了"（2026-12-06 用户反馈）。
+        try { QControl.Hal.Msr.CpuPowerBoot.CommitNow(); } catch { /* 提交失败不影响重启 */ }
+
         if (!string.IsNullOrWhiteSpace(reason))
         {
             // /c 的注释上限 512 字符。去掉内层引号：这段要嵌进命令行，
