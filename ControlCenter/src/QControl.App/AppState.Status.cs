@@ -496,7 +496,10 @@ public sealed partial class AppState
                 // 下一拍读到真值又扫回来。gfx / pch / perf 读失败都沿用上次值，这里对齐。
                 // 用 CachedStatus(5s) 而不是上一帧快照：EC 真挂了不会一直显示旧温度。
                 var ec = new JsonObject { ["error"] = e.Message };
-                EcStaleFallback.Merge(ec, _ec.CachedStatus(EcStaleMaxAge));
+                // ⚠️ 让给原厂时**不回填**：那 5 秒的窗口里界面上会继续显示"最后读到的转速"，
+                //    而实际上我们一条命令都没发 —— 那就是在拿旧值冒充实时值。
+                //    让位是明确的、可见的状态（胶囊 + 说明行），不是"抖动"，不需要糊一下。
+                EcStaleFallback.Merge(ec, _ecBlock is not null ? null : _ec.CachedStatus(EcStaleMaxAge));
                 snap["ec"] = ec;
                 // ⚠️ 断路器断开时**不再**探 Available()：那本身是一次完整的 WMI 枚举，
                 //    每秒探一次等于把"停手"又还回去了一半。断开期间按"不可用"报，

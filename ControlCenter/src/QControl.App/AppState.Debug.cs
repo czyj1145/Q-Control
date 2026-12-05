@@ -390,6 +390,19 @@ public sealed partial class AppState
     /// </summary>
     public JsonObject DebugEcRam()
     {
+        // ⚠️ 这个口子**不走** GmWmi，而是 PawnIO 直连 0x62/0x66 —— 闸门管不到它，
+        //    所以必须在这里单独挡：原厂在跑时直读 EC RAM 同样是"抢同一条通道"，
+        //    而且失败分支里的 Probe() 还会往 0x66 写 0x83/0x84（比只读更危险）。
+        if (_ecBlock is not null)
+        {
+            return new JsonObject
+            {
+                ["ok"] = false,
+                ["error"] = "原厂控制中心正在运行：EC 通信已暂停（直读 RAM 的调试口也在内）。"
+                            + "退出原厂软件后再试。",
+            };
+        }
+
         var bytes = QControl.Hal.PawnIo.EcRamPort.Read(0, 0x100);
         if (bytes is null)
         {

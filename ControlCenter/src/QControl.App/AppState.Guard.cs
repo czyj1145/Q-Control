@@ -217,10 +217,15 @@ public sealed partial class AppState
             ["ec_link"] = Capability(_ecAvailable != false,
                 breaker.IsOpen
                     ? breaker.BlockMessage(swNow)
-                    : "EC 链路正常"),
+                    // 让给原厂 ≠ 链路正常：此刻我们一条命令都不发，说"正常"是假话。
+                    // 但也不是故障（断路器没断），所以 available 仍为 true，只说清状态。
+                    : _ecBlock is not null
+                        ? "EC 通道已让给原厂控制中心（本程序暂停全部 EC 通信）"
+                        : "EC 链路正常"),
 
             ["write_guard"] = Capability(Current.WritesAllowed && _ec.IsAdmin(),
-                !_ec.IsAdmin() ? "非管理员：写命令会被拒（属预期行为，不计入告警）"
+                _ecBlock is not null ? "已暂停：原厂控制中心占用 EC 通道"
+                : !_ec.IsAdmin() ? "非管理员：写命令会被拒（属预期行为，不计入告警）"
                 : !Current.WritesAllowed ? $"机型不允许写：{Current.DenyHint()}"
                 : "可写（守卫链：名单 → 开关 → 权限 → arm → 速率）"),
 
