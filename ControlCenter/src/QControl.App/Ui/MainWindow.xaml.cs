@@ -595,7 +595,9 @@ public partial class MainWindow : Window
             + "两边同时发命令会互相顶掉 —— 轻则两边都读不到数，重则 EC 卡在半条命令上，"
             + "关机/重启只能长按电源键。\n"
             + "所以控制中心已**暂停全部 EC 通信**（读也不发），退出原厂软件后立刻自动恢复。\n"
-            + "点这里退出原厂软件（只结束它的进程与 OSD 服务，不动它的开机自启设置）。");
+            + "点这里退出原厂软件（只结束它的进程与 OSD 服务，不动它的开机自启设置）。\n"
+            + "不想每次开机都再退一次：设置 ›「原厂软件」里有「抑制原厂开机自启」和"
+            + "「启动时自动退出原厂软件」两颗开关。");
         _warnEcShare.Cursor = Cursors.Hand;
         _warnEcShare.MouseLeftButtonUp += (_, _) => StopVendorFromChip();
     }
