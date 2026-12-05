@@ -347,7 +347,15 @@ public sealed partial class AppState
                 // 只能重启程序才恢复。用户刚明确把 EC 写权限打开，这里直接接管。
                 // 只在 auto 模式下接 —— manual 是用户自己钉的转速，抢了就是"手动自己变回曲线"。
                 // 曲线总开关关着时也不接：那是"默认交给固件"，接回来就成了关不掉的功能。
-                if (ecOn && !Fan.Running && Fan.FanMode == "auto" && Fan.CurveEnabled)
+                // 原厂占用 EC 时**只记权限、不动手**：这一刻发什么都会被闸门挡回去，
+                // 而 `Fan.Start()` 失败会把曲线引擎停在"启动中/失败"状态上。
+                // 真正的接管等原厂退出（闸门抬起）时由 RefreshEcContention 补做。
+                if (ecOn && _ecBlock is not null)
+                {
+                    outObj["note"] = "原厂控制中心正在运行：写入权限已打开，"
+                                     + "风扇曲线与背光会在它退出后自动接管";
+                }
+                else if (ecOn && !Fan.Running && Fan.FanMode == "auto" && Fan.CurveEnabled)
                 {
                     try
                     {
@@ -367,7 +375,7 @@ public sealed partial class AppState
                 // （那时保存成功、下发失败，见 SetBacklightCustomOverride 的 saved/applied）。
                 // 以前只有风扇有"重开总闸就重接"这条路，灯没人管 ⇒ 键盘一直停在旧配色，
                 // 直到下一次切档（2026-11-26 审查）。
-                if (ecOn &&
+                if (ecOn && _ecBlock is null &&
                     BacklightModes.ReplayKey(CurrentPerfKey(), BacklightCustomOverride) is { } liveKey)
                 {
                     ScheduleBacklightApply(liveKey, "EC 已重新打开");
@@ -1138,9 +1146,44 @@ public sealed partial class AppState
         var reason = EcContention.Reason(names);
 
         if (string.Equals(reason, _ecBlock, StringComparison.Ordinal)) return;
+
+        // 只在**原厂退出**（非 null → null）时补做被推迟的接管；
+        // 启动时那次调用是 null → 非 null 或 null → null，不会走到这里。
+        var lifted = _ecBlock is not null && reason is null;
         _ecBlock = reason;
         Console.WriteLine(reason is null
             ? "[ec] 原厂软件已退出，EC 通信恢复"
             : "[ec] " + reason);
+
+        if (!lifted) return;
+
+        // 用户在原厂占用期间打开过 EC 总闸（权限已记，但当时没敢动手）——
+        // 这里补做，否则风扇曲线要等到重启才回来（`HealFanCurve` 只在 LastError 非 null 时重试，
+        // 而"从来没启动过"的引擎 LastError 是 null）。
+        try
+        {
+            if (Fan.CurveEnabled && Fan.FanMode == "auto" && !Fan.Running)
+            {
+                var resumed = Fan.Start();
+                Console.WriteLine(resumed["ok"]?.GetValue<bool>() == true
+                    ? "[ec] 原厂已退出，自定义风扇曲线已接管"
+                    : "[ec] 原厂已退出，但曲线没接上：" + (resumed["error"]?.GetValue<string>() ?? "未知原因"));
+            }
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[ec] 原厂已退出，恢复曲线失败：" + e.Message);
+        }
+
+        // 背光同理：占用期间切过的档只存了配置、没下发。
+        try
+        {
+            if (BacklightModes.ReplayKey(CurrentPerfKey(), BacklightCustomOverride) is { } liveKey)
+                ScheduleBacklightApply(liveKey, "原厂已退出，EC 通信恢复");
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("[ec] 原厂已退出，补发背光失败：" + e.Message);
+        }
     }
 }
