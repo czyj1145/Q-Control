@@ -64,6 +64,11 @@ public sealed partial class AppState
     private void TryAutoOffBacklight(JsonObject? snap)
     {
         var (minutes, onLock) = EffectiveAutoOff();
+        var coolingDown = Environment.TickCount64 < _autoOffCooldownUntil;
+
+        // 恢复写失败时状态会留着等重试（见 RestoreBacklightAsync）：冷却期内别每拍再起一个任务。
+        // 熄灯写失败时状态已经回滚为 0，所以这里不会挡住正常的"到点再熄"。
+        if (_autoOffBy != 0 && coolingDown) return;
 
         // 功能被关掉：如果灯正黑着，先恢复（用户关开关不等于喜欢黑着键盘）
         if (minutes <= 0 && !onLock)
@@ -80,7 +85,7 @@ public sealed partial class AppState
                     offBy: _autoOffBy,
                     locked: locked,
                     idleMs: idle,
-                    coolingDown: Environment.TickCount64 < _autoOffCooldownUntil,
+                    coolingDown: coolingDown,
                     minutes: minutes,
                     onLock: onLock))
         {
@@ -228,11 +233,11 @@ public sealed partial class AppState
         var saved = _autoOffSavedLevel > 0 ? _autoOffSavedLevel : 2;
         var token = Volatile.Read(ref _autoOffUserToken);
 
-        // 写不了 EC（总闸 / 未提权）：留着状态也没用，清掉免得每拍重试
+        // 写不了 EC（总闸 / 未提权）：状态留着，冷却后若权限回来还能恢复。
+        // 直接销账的话，用户刚把 EC 控制打开，键盘却一直黑着，没有任何路径会再点亮它。
         if (!Current.WritesAllowed)
         {
-            _autoOffBy = 0;
-            _autoOffSavedLevel = -1;
+            _autoOffCooldownUntil = Environment.TickCount64 + AutoOffCooldownMs;
             return Task.CompletedTask;
         }
 
@@ -245,26 +250,27 @@ public sealed partial class AppState
 
         return RunAutoOffWrite(async () =>
         {
-            // 真正开跑才清状态：清早了就再也没人重试
-            _autoOffBy = 0;
-            _autoOffSavedLevel = -1;
-
             try
             {
-                // 熄灯期间灯被别的路径点亮了（FN+2 / 界面）⇒ 不覆盖用户的动作
+                // 熄灯期间灯被别的路径点亮了（FN+2 / 界面）⇒ 不覆盖用户的动作，
+                // 这次恢复也不用再记着（用户已经自己做完了）。
                 var now = CurrentBacklightLevel(_cache);
-                if (now is null or > 0) return;
+                if (now is null or > 0) { ClearAutoOffState(); return; }
 
-                if (Volatile.Read(ref _autoOffUserToken) != token) return;
+                if (Volatile.Read(ref _autoOffUserToken) != token) { ClearAutoOffState(); return; }
 
                 var error = await Task.Run(() => WriteBacklightLevel(saved)).ConfigureAwait(false);
                 if (error is not null)
                 {
+                    // ⚠️ 写失败时**保留**熄灯状态：一旦销账，采样线程再也看不到"需要恢复"，
+                    //    键盘就会一直黑着（用户只会以为背光坏了）。冷却交给 TryAutoOffBacklight，
+                    //    30 秒后自动重试；这期间不重复写 EC。
                     _autoOffCooldownUntil = Environment.TickCount64 + AutoOffCooldownMs;
                     Console.Error.WriteLine("[light] 自动熄灯后恢复失败：" + error);
                     return;
                 }
 
+                ClearAutoOffState();
                 Console.WriteLine($"[light] {why}：键盘背光已回到档位 {saved}");
 
                 // ⚠️ 唤醒后解锁（2026-11-21）：上面只写回了**亮度**，颜色仍停在 EC 上电默认色 ——
@@ -284,9 +290,18 @@ public sealed partial class AppState
             }
             catch (Exception e)
             {
+                // 异常与写失败同样处理：保留状态，冷却后下一拍再试
+                _autoOffCooldownUntil = Environment.TickCount64 + AutoOffCooldownMs;
                 Console.Error.WriteLine("[light] 恢复背光异常：" + e.Message);
             }
         });
+    }
+
+    /// <summary>这次熄灯已经收尾（恢复成功 / 用户自己点亮）：销账，状态机回到"灯亮着"。</summary>
+    private void ClearAutoOffState()
+    {
+        _autoOffBy = 0;
+        _autoOffSavedLevel = -1;
     }
 
     /// <summary>后台单飞执行（同一时刻只有一个自动熄灯/恢复动作）。</summary>
