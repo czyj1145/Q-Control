@@ -385,7 +385,19 @@ public static partial class PowerPlans
         if (recordWrites) QControl.Hal.Msr.CpuPowerBoot.BeginChange();
 
         // ---- 1. 电压偏移 ----
+        // ⚠️ 逐路记**实际写进去的钳制值**，而不是最后拿原始入参去落盘：
+        //    入参可能超出 [-150, 0] 被 Clamp 过，硬件里是钳制后的值；
+        //    拿原始值记账会让下次开机重放一个从没写过的数（2026-12-06 审查 B5）。
+        int? wroteCore = null, wroteCache = null, wroteGt = null,
+             wroteGtUnslice = null, wroteSa = null, wroteECache = null;
         var wroteAnyVolt = false;
+
+        // 某一路失败**不能**直接返回：前面已经写进硬件的平面必须照样记账，
+        // 否则持久化记录与硬件真实状态脱节（下次开机就按旧值重放）——
+        // 也不能对用户说"失败"就完事，得说清哪几路已经生效了。
+        string? voltError = null;
+        var voltFailed = false;
+
         foreach (var (plane, want) in new[]
                  {
                      (QControl.Hal.Msr.FivrPlane.Core, coreMv),
@@ -397,29 +409,59 @@ public static partial class PowerPlans
                  })
         {
             if (want is not { } mv) continue;
+            if (voltFailed) break;      // 已经失败过：后面的不再往下写，免得一路失败带走一片
 
             var v = QControl.Core.Power.CpuVoltageLimit.Clamp(mv);
-            var (okV, got, errV) = QControl.Hal.Msr.FivrOffset.Write(plane, v);
+            var (okV, _, errV) = QControl.Hal.Msr.FivrOffset.Write(plane, v);
             if (!okV)
             {
-                return new JsonObject
-                {
-                    ["ok"] = false,
-                    ["pl_available"] = cur is not null,
-                    ["source"] = "pawnio",
-                    ["volt_available"] = voltNow?.Complete ?? false,
-                    ["error"] = errV ?? "设置电压失败",
-                };
+                voltFailed = true;
+                voltError = errV ?? "设置电压失败";
+                break;
             }
-            _ = got;
+
             wroteAnyVolt = true;
+            switch (plane)
+            {
+                case QControl.Hal.Msr.FivrPlane.Core: wroteCore = v; break;
+                case QControl.Hal.Msr.FivrPlane.Cache: wroteCache = v; break;
+                case QControl.Hal.Msr.FivrPlane.Gt: wroteGt = v; break;
+                case QControl.Hal.Msr.FivrPlane.GtUnslice: wroteGtUnslice = v; break;
+                case QControl.Hal.Msr.FivrPlane.Sa: wroteSa = v; break;
+                case QControl.Hal.Msr.FivrPlane.ECache: wroteECache = v; break;
+            }
         }
 
-        // 写成功才记下来（MSR 易失，不记就等于每次重启/唤醒都回到固件默认）
+        // 写成功才记下来（MSR 易失，不记就等于每次重启/唤醒都回到固件默认）。
+        // 部分成功也记那几路 —— SaveVoltages 对 null 是"保持原记录"，正好对上"这一路没写"。
         if (wroteAnyVolt)
             QControl.Hal.Msr.CpuPowerBoot.SaveVoltages(
-                coreMv, cacheMv, gtMv, gtUnsliceMv, saMv, eCacheMv);
+                wroteCore, wroteCache, wroteGt, wroteGtUnslice, wroteSa, wroteECache);
 
+        if (voltFailed)
+        {
+            // 如实回报：哪几路已经在硬件里生效（值一并带回），哪一路失败。
+            var done = new List<string>();
+            if (wroteCore is { } v1) done.Add($"core {v1}");
+            if (wroteCache is { } v2) done.Add($"cache {v2}");
+            if (wroteGt is { } v3) done.Add($"gt {v3}");
+            if (wroteGtUnslice is { } v4) done.Add($"gt_unslice {v4}");
+            if (wroteSa is { } v5) done.Add($"sa {v5}");
+            if (wroteECache is { } v6) done.Add($"e_cache {v6}");
+
+            return new JsonObject
+            {
+                ["ok"] = false,
+                ["pl_available"] = cur is not null,
+                ["source"] = "pawnio",
+                ["volt_available"] = voltNow?.Complete ?? false,
+                // 这几路**已经写进硬件了**（不会因为整体报错而回滚），界面必须知道
+                ["volt_written"] = wroteAnyVolt,
+                ["volt_applied"] = done.Count > 0 ? string.Join(" / ", done) : null,
+                ["error"] = (wroteAnyVolt ? $"部分电压已生效（{string.Join(" / ", done)}），" : "")
+                            + voltError,
+            };
+        }
         // ---- 2. PL1 / PL2 ----
         JsonObject result;
         if (cur is not { } now)

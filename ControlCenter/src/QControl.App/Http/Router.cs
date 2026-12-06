@@ -72,6 +72,10 @@ internal static class Router
         ["/api/ec/perf"] = "性能模式 APMD（高危，需先 arm）",
         ["/api/ec/backlight"] = "键盘背光；带 zones 时走三分区染色",
         ["/api/backlight/custom-override"] = "自定义接管（开=始终用第四套 custom 灯效）",
+        // 某一档的自动熄灭策略（闲置分钟 / 锁屏熄灯）。只写 perf.modes[档].light，不写 EC。
+        // ⚠️ 这条以前只挂在 PostHandlers 里、Router 表里漏登 —— 于是 AllEndpoints /
+        //    Count 与实际能处理的端点对不上（契约清单少一条，2026-12-06 审查 B11）。
+        ["/api/backlight/auto-off"] = "自动熄灭策略（mode / minutes / on_lock；只写该档灯效档案）",
         ["/api/ec/gfx"] = "显卡模式 GFXT（双面命令，必须走写组；重启生效）",
         ["/api/ec/arm"] = "高危命令的二次确认授权",
         ["/api/ec/raw"] = "逆向调试：下发任意参数命令",

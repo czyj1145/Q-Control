@@ -37,6 +37,13 @@ internal sealed class WinKeyLock : IDisposable
     private const int VkLWin = 0x5B;
     private const int VkRWin = 0x5C;
 
+    /// <summary>
+    /// `KBDLLHOOKSTRUCT.flags` 的 LLKHF_EXTENDED（0x01，偏移 +8）。
+    /// 只有带这一位的 `0x5B` / `0x5C` 才是左右 Win 键 —— PC Set 1 里它们是 `E0 5B` / `E0 5C`；
+    /// 非扩展的同号扫描码在部分日文 / 宏 / OEM 键盘上是别的键（2026-12-06 审查 B12）。
+    /// </summary>
+    private const int LlkhfExtended = 0x01;
+
     private delegate IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam);
 
     /// <summary>Install / Uninstall 串行化：反复快速点开关不该同时起两条钩子线程。</summary>
@@ -110,6 +117,13 @@ internal sealed class WinKeyLock : IDisposable
                 _threadId = 0;
                 _hook = IntPtr.Zero;
             }
+        }
+
+        // 旧线程已经退出 ⇒ 它那个等待句柄没人再用了，先收掉再换新的。
+        // 不收的话每开一次锁就漏一个 ManualResetEventSlim 的内核事件（2026-12-06 审查 B12）。
+        if (_ready is { } stale)
+        {
+            try { stale.Dispose(); } catch { /* 已经处置过 */ }
         }
 
         _ready = new ManualResetEventSlim(false);
@@ -240,12 +254,14 @@ internal sealed class WinKeyLock : IDisposable
     /// 钩子回调。**必须极快**：系统给低级钩子的预算只有几百毫秒，
     /// 超时会被静默摘掉（之后 Win 键就"自己好了"，用户会以为功能失灵）。
     ///
-    /// <c>lParam</c> 是 KBDLLHOOKSTRUCT*：offset 0 = vkCode，offset 4 = scanCode。
+    /// <c>lParam</c> 是 KBDLLHOOKSTRUCT*：offset 0 = vkCode，offset 4 = scanCode，offset 8 = flags。
     /// 不区分 down / up 一律吞：只吞 down 的话 up 会漏给系统，某些程序会认为 Win 键卡住。
     ///
     /// ⚠️ vkCode 之外还看 scanCode：输入法把 vk 改写成 VK_PROCESSKEY(0xE5) 时（中文环境
     ///    实测会有），只认 vkCode 就会漏拦 —— 扫描码是硬件给的，不会被改写。
     ///    左 Win 的扫描码 0x5B、右 Win 0x5C，和它们的 vkCode 数值一样。
+    /// ⚠️ 但扫描码必须**带扩展标志**才算 Win 键：不带 E0 前缀的 0x5B / 0x5C 在部分键盘上
+    ///    是普通按键，只按数值判会把它们一起吞掉（2026-12-06 审查 B12）。
     /// </summary>
     private IntPtr OnHook(int nCode, IntPtr wParam, IntPtr lParam)
     {
@@ -256,7 +272,10 @@ internal sealed class WinKeyLock : IDisposable
             {
                 var vk = Marshal.ReadInt32(lParam);
                 var scan = Marshal.ReadInt32(lParam, 4) & 0xFFFF;
-                if (vk is VkLWin or VkRWin || scan is VkLWin or VkRWin)
+                var flags = Marshal.ReadInt32(lParam, 8);
+                var isWin = vk is VkLWin or VkRWin
+                            || (scan is VkLWin or VkRWin && (flags & LlkhfExtended) != 0);
+                if (isWin)
                 {
                     Interlocked.Increment(ref _blocked);
                     return (IntPtr)1;      // 非 0 = 吃掉，不再传给后面的钩子与窗口

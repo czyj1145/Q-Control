@@ -104,7 +104,17 @@ internal sealed class TrayMenu : IDisposable
     }
 
     private IntPtr _hwnd;
-    private WndProcDelegate? _wndProc;      // 必须存字段：委托被 GC 后窗口回调就野了
+
+    /// <summary>
+    /// 窗口句柄 → 实例的钥匙（存进 GWLP_USERDATA）。窗口类的回调是**静态**的
+    /// <see cref="Router"/>：类注册在进程级、Windows 一直回调同一个地址，
+    /// 用实例委托会在"类已注册（1410）复用 + 第一份实例被回收"之后错绑 / 崩进程。
+    /// </summary>
+    private GCHandle _self;
+
+    private static readonly WndProcDelegate Router = RouteMessage;
+
+    private const int GwlpUserData = -21;
 
     private readonly List<Row> _rows = new();
     private IReadOnlyList<TrayMenuItem> _items = Array.Empty<TrayMenuItem>();
@@ -207,11 +217,10 @@ internal sealed class TrayMenu : IDisposable
 
         if (!_classRegistered)
         {
-            _wndProc = WndProc;
             var wc = new WndClassEx
             {
                 cbSize = (uint)Marshal.SizeOf<WndClassEx>(),
-                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
+                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(Router),
                 hInstance = GetModuleHandle(null),
                 hCursor = Arrow(),
                 lpszClassName = ClassName,
@@ -229,7 +238,19 @@ internal sealed class TrayMenu : IDisposable
         _hwnd = CreateWindowEx(WsExLayered | WsExTopmost | WsExToolWindow,
                                ClassName, "menu", WsPopup,
                                0, 0, 0, 0, owner, IntPtr.Zero, GetModuleHandle(null), IntPtr.Zero);
-        return _hwnd != IntPtr.Zero;
+        if (_hwnd == IntPtr.Zero) return false;
+
+        _self = GCHandle.Alloc(this);
+        SetWindowLongPtr(_hwnd, GwlpUserData, GCHandle.ToIntPtr(_self));
+        return true;
+    }
+
+    private static IntPtr RouteMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        var raw = GetWindowLongPtr(hWnd, GwlpUserData);
+        if (raw != IntPtr.Zero && GCHandle.FromIntPtr(raw).Target is TrayMenu self)
+            return self.WndProc(hWnd, msg, wParam, lParam);
+        return DefWindowProc(hWnd, msg, wParam, lParam);
     }
 
     private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
@@ -291,6 +312,8 @@ internal sealed class TrayMenu : IDisposable
                 return new IntPtr(1);
 
             case WmDestroy:
+                // 窗口没了就松开实例引用：原生窗口句柄不该继续钉着托管对象
+                if (_self.IsAllocated) _self.Free();
                 _hwnd = IntPtr.Zero;
                 return IntPtr.Zero;
         }
@@ -696,6 +719,12 @@ internal sealed class TrayMenu : IDisposable
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value);
 
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(IntPtr hWnd, int cmd);

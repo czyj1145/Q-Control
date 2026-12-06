@@ -192,11 +192,17 @@ public sealed partial class AppState
         var level = CurrentBacklightLevel(snap);
         if (level is null or 0) return Task.CompletedTask;
 
+        // ⚠️ 顺序是「先抢单飞、再记状态」（2026-12-06 审查 B7）：`RunAutoOffWrite` 抢不到
+        //    单飞时会**什么都不做直接返回**，状态要是先记成了"已熄灯"，这台机器就卡在
+        //    `_autoOffBy != 0` 上 —— EC 一个字节都没写，界面/恢复逻辑都以为灯是黑的。
+        //    抢不到就原样退出，下一拍再来。
+        if (Interlocked.Exchange(ref _autoOffBusy, 1) == 1) return Task.CompletedTask;
+
         _autoOffSavedLevel = level.Value;
         _autoOffBy = kind;
 
         var token = Volatile.Read(ref _autoOffUserToken);
-        return RunAutoOffWrite(async () =>
+        return RunAutoOffWork(async () =>
         {
             var error = await Task.Run(() => WriteBacklightLevel(0)).ConfigureAwait(false);
 
@@ -205,8 +211,23 @@ public sealed partial class AppState
                 // 用户在写入期间动了背光 —— 但 **0 已经落地了**（这条 Task.Run 已完成），
                 // 用户的颜色被这一笔盖掉。旧写法只清记账、什么都不补 ⇒ 键盘黑着且
                 // 没有任何路径会再点亮它（用户看到"调色后灯自己灭了，还不回来"）。
-                // 这里按刚记下的亮度补回来；颜色走的是 presets 里用户刚更新的那份。
-                if (error is null) WriteBacklightLevel(_autoOffSavedLevel > 0 ? _autoOffSavedLevel : 2);
+                // 这里按用户**刚选的那一档**补回来；颜色走的是 presets 里用户刚更新的那份。
+                //
+                // ⚠️ 不能回落到硬编码的高亮档（老写法是 `_autoOffSavedLevel > 0 ? … : 2`）：
+                //    `NotifyBacklightUserWrite` 早把 `_autoOffSavedLevel` 清成 -1 了，
+                //    于是"用户刚把灯关掉（0）"也会被强行点亮到 2（2026-12-06 审查 B7）。
+                if (error is null)
+                {
+                    int? want = null;
+                    if (LiveBacklightKey() is { } key)
+                    {
+                        // 读配置要进锁：界面线程可能正在写同一棵树（同 B4 那类并发读）
+                        lock (_model.SyncRoot)
+                            want = BacklightModes.ForMode(_model.Presets, key)?.Level;
+                    }
+                    // want == 0 = 用户就是要关灯，别再写；读不到（null）才退回默认档 2。
+                    if (want is not 0) WriteBacklightLevel(want ?? 2);
+                }
                 _autoOffBy = 0;
                 _autoOffSavedLevel = -1;
                 return;
@@ -309,7 +330,15 @@ public sealed partial class AppState
     private Task RunAutoOffWrite(Func<Task> work)
     {
         if (Interlocked.Exchange(ref _autoOffBusy, 1) == 1) return Task.CompletedTask;
+        return RunAutoOffWork(work);
+    }
 
+    /// <summary>
+    /// 已经在 <see cref="_autoOffBusy"/> 上的那一半：只管跑、收尾时放开单飞。
+    /// 熄灯那条路要"先占位再记状态"，所以拆出这一层（见 <see cref="TurnOffBacklightAsync"/>）。
+    /// </summary>
+    private Task RunAutoOffWork(Func<Task> work)
+    {
         return Task.Run(async () =>
         {
             try { await work().ConfigureAwait(false); }

@@ -131,19 +131,28 @@ public sealed class FanCurveEngine : IDisposable
     /// 放在这里而不是启动时，是因为单测/`--ui-shot` 之类的路径会直接
     /// <see cref="Step"/> 而不走 <see cref="Start"/>，那些路径同样要能读到拆分后的配置。
     /// </para>
+    /// <para>
+    /// ⚠️ 返回的是**副本**，不是配置树里那个活对象（2026-12-06 审查 B4）：曲线线程每秒
+    /// 在锁外读它十几次，而 HTTP / 界面线程同时在锁内改它 —— `JsonObject` 并发读写会抛
+    /// `InvalidOperationException`（表现是曲线连续异常自停、风扇停在最后一个值）。
+    /// 深拷贝只动 `presets.fan` 这一小棵子树，代价远小于"界面保存一次就把曲线线程按下线"。
+    /// </para>
     /// </summary>
     private JsonObject Cfg
     {
         get
         {
-            var fan = _model.Presets["fan"] as JsonObject;
-            if (fan is null)
+            lock (_model.SyncRoot)
             {
-                fan = new JsonObject();
-                lock (_model.SyncRoot) _model.Presets["fan"] = fan;
+                var fan = _model.Presets["fan"] as JsonObject;
+                if (fan is null)
+                {
+                    fan = new JsonObject();
+                    _model.Presets["fan"] = fan;
+                }
+                if (fan["curve_cpu"] is null || fan["curve_gpu"] is null) MigrateSplitCurves(fan);
+                return (JsonObject)fan.DeepClone();
             }
-            if (fan["curve_cpu"] is null || fan["curve_gpu"] is null) MigrateSplitCurves(fan);
-            return fan;
         }
     }
 

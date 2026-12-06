@@ -68,7 +68,12 @@ internal sealed class OsdWindow : IDisposable
     private bool _available;
 
     // 窗口线程独占的状态
-    private WndProcDelegate? _wndProc;      // 必须存字段，否则委托被 GC 后窗口回调就野了
+    /// <summary>
+    /// 窗口句柄 → 实例的钥匙（存进 GWLP_USERDATA）。窗口类的回调是**静态**的
+    /// <see cref="Router"/>：类注册在进程级，Windows 一直回调同一个地址；
+    /// 用实例委托会在"第二次建 OSD（1410 复用类）+ 第一份实例被 GC"之后错绑 / 崩进程。
+    /// </summary>
+    private GCHandle _self;
     private CardBitmap? _bitmap;            // 已渲染的卡片（预乘 BGRA）
     private OsdPalette _lastPalette = OsdPalette.Dark;   // 上次成功解析到的配色（读配置翻车时沿用）
     private float _scale = 1f;
@@ -150,14 +155,13 @@ internal sealed class OsdWindow : IDisposable
         try
         {
             _scale = DpiScale();
-            _wndProc = WndProc;
 
             var hInstance = GetModuleHandle(null);
             var wc = new WNDCLASSEX
             {
                 cbSize = (uint)Marshal.SizeOf<WNDCLASSEX>(),
                 style = 0,
-                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
+                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(Router),
                 hInstance = hInstance,
                 lpszClassName = "QControlOsd",
             };
@@ -184,6 +188,9 @@ internal sealed class OsdWindow : IDisposable
                 _ready.Set();
                 return;
             }
+
+            _self = GCHandle.Alloc(this);
+            SetWindowLongPtr(_hwnd, GwlpUserData, GCHandle.ToIntPtr(_self));
 
             _available = true;
             _ready.Set();
@@ -262,6 +269,18 @@ internal sealed class OsdWindow : IDisposable
 
     // ---------------------------------------------------------------- 窗口过程
 
+    private static readonly WndProcDelegate Router = RouteMessage;
+
+    private const int GwlpUserData = -21;
+
+    private static IntPtr RouteMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        var raw = GetWindowLongPtr(hWnd, GwlpUserData);
+        if (raw != IntPtr.Zero && GCHandle.FromIntPtr(raw).Target is OsdWindow self)
+            return self.WndProc(hWnd, msg, wParam, lParam);
+        return DefWindowProc(hWnd, msg, wParam, lParam);
+    }
+
     private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         switch (msg)
@@ -280,6 +299,8 @@ internal sealed class OsdWindow : IDisposable
                 return IntPtr.Zero;
 
             case WmDestroy:
+                // 窗口没了就松开实例引用：原生窗口句柄不该继续钉着托管对象
+                if (_self.IsAllocated) _self.Free();
                 PostQuitMessage(0);
                 return IntPtr.Zero;
         }
@@ -564,6 +585,12 @@ internal sealed class OsdWindow : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value);
 
     [DllImport("user32.dll")]
     private static extern bool DestroyWindow(IntPtr hWnd);

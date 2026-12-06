@@ -104,6 +104,15 @@ internal static class GdiText
         public IntPtr Font;              // 非 readonly：SelectObject 失败时当场删掉并清零，避免 Dispose 再删一次
         public bool Ok;
 
+        /// <summary>
+        /// 选入字体之前 DC 里那个原对象（GDI 默认是系统字体）。Dispose 时必须**选回它**。
+        ///
+        /// ⚠️ 老写法是 `SelectObject(Dc, IntPtr.Zero)`：GDI 会直接失败（没有"空对象"这种东西），
+        ///    字体仍留在 DC 里 ⇒ 随后的 `DeleteObject` 对它无效 ⇒ 每次 OSD / 托盘菜单绘制都
+        ///    漏一个 HFONT，常驻几天就是几百上千个（2026-12-06 审查 B2）。
+        /// </summary>
+        private IntPtr _oldFont;
+
         public FontPen(string family, float px)
         {
             var screen = GetDC(IntPtr.Zero);
@@ -126,6 +135,7 @@ internal static class GdiText
                 DeleteObject(font);
                 return;
             }
+            _oldFont = old;
             Font = font;
             Ok = true;
         }
@@ -141,7 +151,14 @@ internal static class GdiText
         {
             if (Dc != IntPtr.Zero)
             {
-                if (Font != IntPtr.Zero) { SelectObject(Dc, IntPtr.Zero); DeleteObject(Font); }
+                if (Font != IntPtr.Zero)
+                {
+                    // 先把 DC 恢复原样，字体才真的"不在使用中"，DeleteObject 才会成功
+                    if (_oldFont != IntPtr.Zero) SelectObject(Dc, _oldFont);
+                    DeleteObject(Font);
+                    Font = IntPtr.Zero;
+                    _oldFont = IntPtr.Zero;
+                }
                 DeleteDC(Dc);
             }
         }

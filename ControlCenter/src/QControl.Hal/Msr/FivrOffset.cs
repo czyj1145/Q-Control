@@ -95,11 +95,25 @@ public static class FivrOffset
         return (int)Math.Round(field / 1.024, MidpointRounding.AwayFromZero);
     }
 
+    /// <summary>
+    /// 0x150 邮箱事务锁。
+    ///
+    /// 读一路电压是**两条** MSR 操作：先往邮箱写命令字、再回读同一个 MSR；写一路是三条
+    /// （写命令 → 写读命令 → 回读）。<see cref="MsrAccess"/> 只锁单次读写，两条之间被
+    /// 别的线程插进来就会串台 —— 读回的是另一个平面的值，或者读到刚被清空的邮箱 0，
+    /// 于是"写后校验"报出一个假的 Undervolt Protection（2026-12-06 审查 B3）。
+    /// 采样线程的轮询与界面上的调压本来就同时存在，这把锁必须有。
+    /// </summary>
+    private static readonly object MailboxLock = new();
+
     /// <summary>读一个平面。设备不在 / 命令被拒 / 回读失败 ⇒ null。</summary>
     public static int? Read(FivrPlane plane)
     {
-        if (!MsrAccess.Write(MsrOcMailbox, Command(plane, write: false, 0))) return null;
-        return MsrAccess.Read(MsrOcMailbox) is { } v ? Decode(v) : null;
+        lock (MailboxLock)
+        {
+            if (!MsrAccess.Write(MsrOcMailbox, Command(plane, write: false, 0))) return null;
+            return MsrAccess.Read(MsrOcMailbox) is { } v ? Decode(v) : null;
+        }
     }
 
     /// <summary>读六路。Core 与 Cache 都读不到就返回 null（整块不显示，而不是拿 0 顶替）。</summary>
@@ -107,12 +121,15 @@ public static class FivrOffset
     {
         if (!MsrAccess.Available) return null;
 
-        var values = new FivrOffsetValues(
-            Read(FivrPlane.Core), Read(FivrPlane.Gt), Read(FivrPlane.Cache),
-            Read(FivrPlane.GtUnslice), Read(FivrPlane.Sa), Read(FivrPlane.ECache));
+        lock (MailboxLock)
+        {
+            var values = new FivrOffsetValues(
+                Read(FivrPlane.Core), Read(FivrPlane.Gt), Read(FivrPlane.Cache),
+                Read(FivrPlane.GtUnslice), Read(FivrPlane.Sa), Read(FivrPlane.ECache));
 
-        // Core 与 Cache 读不到就没什么可调的（这两路是主力）；其余缺了只影响自己那一行
-        return values.Core is null && values.Cache is null ? null : values;
+            // Core 与 Cache 读不到就没什么可调的（这两路是主力）；其余缺了只影响自己那一行
+            return values.Core is null && values.Cache is null ? null : values;
+        }
     }
 
     /// <summary>
@@ -133,18 +150,22 @@ public static class FivrOffset
         var rows = new List<(int Domain, ulong Raw, int? Mv)>(maxDomain + 1);
         if (!MsrAccess.Available) return rows;
 
-        for (var domain = 0; domain <= maxDomain; domain++)
+        // 整段扫描当成一个事务：中途被别的平面读写插进来，回读值就不属于这个 domain 了
+        lock (MailboxLock)
         {
-            var cmd = (1UL << 63) | ((ulong)domain << PlaneShift) | (1UL << 36);
-            if (!MsrAccess.Write(MsrOcMailbox, cmd))
+            for (var domain = 0; domain <= maxDomain; domain++)
             {
-                rows.Add((domain, 0, null));
-                continue;
-            }
+                var cmd = (1UL << 63) | ((ulong)domain << PlaneShift) | (1UL << 36);
+                if (!MsrAccess.Write(MsrOcMailbox, cmd))
+                {
+                    rows.Add((domain, 0, null));
+                    continue;
+                }
 
-            var raw = MsrAccess.Read(MsrOcMailbox) ?? 0;
-            var hasValue = (raw & 0xFFFF_FFFF) != 0;
-            rows.Add((domain, raw, hasValue ? Decode(raw) : null));
+                var raw = MsrAccess.Read(MsrOcMailbox) ?? 0;
+                var hasValue = (raw & 0xFFFF_FFFF) != 0;
+                rows.Add((domain, raw, hasValue ? Decode(raw) : null));
+            }
         }
 
         return rows;
@@ -160,17 +181,21 @@ public static class FivrOffset
         if (!MsrAccess.Available)
             return (false, null, "PawnIO 通道不可用（MSR 模块装不上或设备打不开）");
 
-        if (!MsrAccess.Write(MsrOcMailbox, Command(plane, write: true, milliVolts)))
-            return (false, null, "写 MSR 0x150 被驱动拒绝");
+        // 写 + 写后读回必须是一个事务（Read 自己也会进这把锁，Monitor 可重入）
+        lock (MailboxLock)
+        {
+            if (!MsrAccess.Write(MsrOcMailbox, Command(plane, write: true, milliVolts)))
+                return (false, null, "写 MSR 0x150 被驱动拒绝");
 
-        // ⚠️ 必须是"重新发读命令"，不能直接读 —— 见类注释
-        var after = Read(plane);
-        if (after is not { } got) return (false, null, "写后读不回来");
+            // ⚠️ 必须是"重新发读命令"，不能直接读 —— 见类注释
+            var after = Read(plane);
+            if (after is not { } got) return (false, null, "写后读不回来");
 
-        // 1/1024 V 的量化：-125 会读回 -125；允许 1 mV 的量化误差
-        if (Math.Abs(got - milliVolts) > 1)
-            return (false, got, $"写后读回不一致（写 {milliVolts} mV，读回 {got} mV）—— 固件多半开了 Undervolt Protection");
+            // 1/1024 V 的量化：-125 会读回 -125；允许 1 mV 的量化误差
+            if (Math.Abs(got - milliVolts) > 1)
+                return (false, got, $"写后读回不一致（写 {milliVolts} mV，读回 {got} mV）—— 固件多半开了 Undervolt Protection");
 
-        return (true, got, null);
+            return (true, got, null);
+        }
     }
 }

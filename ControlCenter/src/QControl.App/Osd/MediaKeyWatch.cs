@@ -57,7 +57,13 @@ internal sealed class MediaKeyWatch : IDisposable
         lock (_gate) return on ? Install() : Uninstall();
     }
 
-    public void Dispose() => Set(false);
+    public void Dispose()
+    {
+        try { Set(false); } catch { /* 退出路径不抛 */ }
+        // 钩子线程已经收工，等待句柄可以放掉（旧实现从来没处置过它）
+        try { _ready?.Dispose(); } catch { /* 已经处置过 */ }
+        _ready = null;
+    }
 
     // ---------------------------------------------------------------- 线程
 
@@ -79,6 +85,12 @@ internal sealed class MediaKeyWatch : IDisposable
                 _threadId = 0;
                 _hook = IntPtr.Zero;
             }
+        }
+
+        // 旧线程已经退出 ⇒ 它那个等待句柄没人再用了，先收掉再换新的（否则每开关一次漏一个内核事件）
+        if (_ready is { } stale)
+        {
+            try { stale.Dispose(); } catch { /* 已经处置过 */ }
         }
 
         _ready = new ManualResetEventSlim(false);

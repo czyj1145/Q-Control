@@ -137,10 +137,22 @@ public sealed partial class AppState
             _guardEscalateNext = false;
             // 自救总开关关掉 = 用户不要这套兜底，强制接管也必须一起收
             // （否则那条引擎会一直按曲线跑，而用户以为自己关掉了自救）。
+            // ⚠️ 光清标记不够（2026-12-06 审查 B6）：`curve_enabled` 本来就没被改过，
+            //    界面与 `/api/fancurve` 都显示"没在接管"，而引擎线程还在后台按曲线写 UFA。
+            //    必须真的 Stop，并且 release:true 把风扇交回 EC 固件。
             if (_guardForced)
             {
                 _guardForced = false;
                 _forcedRestarts = 0;
+                if (_fan.Running)
+                {
+                    var r = _fan.Stop(release: true);
+                    Console.WriteLine("[fanguard] 自救总开关已关：强制接管结束，"
+                                      + (r["released"] == null ? "本次没写过 UFA，无需交回"
+                                         : r["stuck"]?.GetValue<bool>() == true
+                                             ? "交回固件失败（风扇停在原值）"
+                                             : "已交回 EC 固件"));
+                }
             }
             return;
         }

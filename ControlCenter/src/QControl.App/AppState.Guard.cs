@@ -101,7 +101,9 @@ public sealed partial class AppState
             return;
         }
 
-        CheckEcDrift(snap);
+        // 采样线程这一侧带节流（约 5 秒一次）；GuardState 那边直接调 CheckEcDrift，
+        // 不碰这个计数器（见 CheckEcDrift 的注释）。
+        TickEcDriftThrottled(snap);
 
         var ec = snap?["ec"] as JsonObject;
         var breaker = _ec.Transport.Breaker;
@@ -157,11 +159,15 @@ public sealed partial class AppState
     /// </para>
     /// <para>
     /// ⚠️ 只报事实，不指控是谁改的：用户自己按 Fn+3 也会命中，所以级别是「提示」而不是「告警」。
+    /// ⚠️ 本方法**不带节流**：采样线程（<see cref="TickGuard"/>）与 HTTP 线程
+    ///    （<see cref="GuardState"/>）都会调它。节流计数只放在采样线程那一侧
+    ///    （见 <see cref="TickEcDriftThrottled"/>）—— 两个线程共用一个 `int` 自增，
+    ///    既非线程安全、又会让 GET 请求把计数推着走，90% 的采样拍根本到不到检测
+    ///    （2026-12-06 审查 B11）。
     /// </para>
     /// </summary>
     private void CheckEcDrift(JsonObject? snap)
     {
-        if (++_ecDriftTick % 10 != 0) return;      // 约 5 秒一次
         if (_ec.LastPerfApmd is not { } w) { _ecDriftReason = null; return; }
         if (NowSec - w.At < 8) return;
 
@@ -171,6 +177,15 @@ public sealed partial class AppState
 
         _ecDriftReason = $"EC 里的性能模式从 {w.Apmd} 变成 {nowApmd}，不是本程序这次写的"
                          + "（可能是按了 Fn+3，或原厂服务在同步）";
+    }
+
+    /// <summary>
+    /// 采样线程专用的节流入口（约 5 秒判一次）。计数只在这里动，单一写者，无需加锁。
+    /// </summary>
+    private void TickEcDriftThrottled(JsonObject? snap)
+    {
+        if (++_ecDriftTick % 10 != 0) return;
+        CheckEcDrift(snap);
     }
 
     /// <summary>断路器/熔断器用的单调时钟（秒）。</summary>

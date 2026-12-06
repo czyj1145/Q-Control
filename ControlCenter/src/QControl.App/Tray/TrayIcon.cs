@@ -222,12 +222,16 @@ internal sealed class TrayIcon : IDisposable
     {
         var hInstance = GetModuleHandle(null);
 
-        _wndProc = WndProc;   // 必须存字段：委托被 GC 后窗口回调就野了
+        // 窗口类的回调必须是**静态**委托：类注册在进程级，Windows 会一直回调同一个地址。
+        // 用实例委托（老写法）在"同进程第二次建托盘"时有两条死路 —— 类复用（1410）后
+        // 新窗口的消息全被派给第一个实例；第一个实例被 GC 回收后那个地址就野了，
+        // 系统一回调就 `CallbackOnCollectedDelegate` / 访问违例（2026-12-06 审查 B1）。
+        // 实例归属靠 GWLP_USERDATA 传，见 RouteMessage。
         var wc = new WndClassEx
         {
             cbSize = (uint)Marshal.SizeOf<WndClassEx>(),
             style = 0,
-            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(Router),
             hInstance = hInstance,
             hCursor = LoadCursor(IntPtr.Zero, IdcArrow),
             lpszClassName = "QControlTray",
@@ -252,6 +256,7 @@ internal sealed class TrayIcon : IDisposable
             _error = "CreateWindowEx 失败：" + Marshal.GetLastWin32Error();
             return false;
         }
+        AttachSelf(_hwnd);
 
         _hicon = BuildGlyphIcon();
         if (_hicon == IntPtr.Zero)
@@ -318,7 +323,32 @@ internal sealed class TrayIcon : IDisposable
 
     // ---------------------------------------------------------------- 窗口过程
 
-    private WndProcDelegate? _wndProc;
+    /// <summary>窗口句柄 → 实例的钥匙（存进 GWLP_USERDATA 的那个 GCHandle）。</summary>
+    private GCHandle _self;
+
+    /// <summary>交给 Win32 的那一个回调（静态，进程生命周期内不变，不会被 GC）。</summary>
+    private static readonly WndProcDelegate Router = RouteMessage;
+
+    private const int GwlpUserData = -21;
+
+    private static IntPtr RouteMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        var raw = GetWindowLongPtr(hWnd, GwlpUserData);
+        if (raw != IntPtr.Zero && GCHandle.FromIntPtr(raw).Target is TrayIcon self)
+            return self.WndProc(hWnd, msg, wParam, lParam);
+        return DefWindowProc(hWnd, msg, wParam, lParam);
+    }
+
+    private void AttachSelf(IntPtr hwnd)
+    {
+        _self = GCHandle.Alloc(this);
+        SetWindowLongPtr(hwnd, GwlpUserData, GCHandle.ToIntPtr(_self));
+    }
+
+    private void DetachSelf()
+    {
+        if (_self.IsAllocated) _self.Free();
+    }
 
     private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
@@ -361,6 +391,7 @@ internal sealed class TrayIcon : IDisposable
                 return IntPtr.Zero;
 
             case WmDestroy:
+                DetachSelf();          // 窗口没了就松开实例引用，别让它挂在原生句柄表里
                 PostQuitMessage(0);
                 return IntPtr.Zero;
         }
@@ -652,6 +683,13 @@ internal sealed class TrayIcon : IDisposable
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    // 64 位下 GetWindowLongPtr / SetWindowLongPtr 才是真入口（32 位由 user32 别名转发）
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
