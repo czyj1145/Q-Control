@@ -125,6 +125,14 @@ internal static class MachineAdopt
                                           advice.Layout, TakenSlots(advice));
         advice = EcLayoutAdvisor.WithFanRoles(advice, roles);
 
+        // 3.51) 风扇扫速（2026-12-06）：自己把风扇拉满再降到 40%，采转速形状。
+        //       放在这里而不是引导那一段 —— 引导时原厂在跑、我们的 EC 读全停，
+        //       快照里没有转速字段（见 FanSweepProbe 的头注）。
+        //       ⚠️ 它要写风扇（0x0206 + UFA），所以必须排在时序自检之前：
+        //          那条自检测的是"读得多快"，前面写东西会让它测出的间隔不作数。
+        var sweepOut = FanSweepProbe.Run(st, probe, stage);
+        report["fan_sweep"] = sweepOut.Json.DeepClone();
+
         var generic = EmbeddedData.ReadObject("devices/quanta-gmwmi-generic.json");
 
         // 3.53) 时序与回显自检（纯读）：测出 `read_gap` 建议值与哪些读命令回显可校验。
@@ -268,13 +276,14 @@ internal static class MachineAdopt
             }
         }
 
-        // 3.95) 风扇转速：只有引导走到「风扇」那一步、用户真把风扇拉起来时才有数据。
+        // 3.95) 风扇转速：两段样本合在一起判 ——
+        //       · 阶段 A 的**扫速**（我们自己拉满→40%，原厂已退出，最干净）；
+        //       · 引导那一段（原厂在跑，只能靠快照，通常为空）。
         //       靠"变速的形状"认（不是相关性，也不是值域瞎猜）。认出来就补 fan1/fan2，
         //       连带把路数定下来 —— 这一步不写 EC，纯读。
-        //       ⚠️ 观察那一拍读的是快照（EcSampling.StatusFrame → CachedStatus）：
-        //          原厂在跑时快照里没有转速字段 ⇒ 这段样本会是空的，fan 偏移这一项
-        //          只能靠「加负载」那一段的归属判定（roles）兜底。
-        var fanAdvice = FanLayoutAdvisor.Advise(fanSamples, TakenSlots(advice), TempCmd(advice));
+        var fanAll = new List<LayoutSample>(sweepOut.Samples);
+        fanAll.AddRange(fanSamples);
+        var fanAdvice = FanLayoutAdvisor.Advise(fanAll, TakenSlots(advice), TempCmd(advice));
         if (fanAdvice.Layout.Count > 0) advice = EcLayoutAdvisor.WithFans(advice, fanAdvice);
 
         // 认出转速时它的 notes 已经并进 advice.Notes（会出现在报告的"还差什么/说明"里）；
@@ -338,15 +347,15 @@ internal static class MachineAdopt
             // 别让档案自己打架：上面 notes 写着"这一段没标定"，下面 layout 却列着 fan1/fan2。
             // 口径写清：偏移来自加负载那一段的归属判定，不是引导那一步标出来的。
             var fansInLayout = advice.Layout.Keys.Count(k => k is "fan1_rpm" or "fan2_rpm" or "fan3_rpm");
-            if (fanSamples.Count < FanLayoutAdvisor.MinSamples && fansInLayout > 0)
+            if (fanAll.Count < FanLayoutAdvisor.MinSamples && fansInLayout > 0)
                 fanNotes.Add("转速偏移不是引导「风扇」那一步标出来的（那一步只拿到 "
-                    + fanSamples.Count + " 个样本）：它来自加负载那一段的归属判定，见 roles。");
+                    + fanAll.Count + " 个样本）：它来自加负载那一段的归属判定，见 roles。");
 
             adoptFan["fan_rpm"] = new JsonObject
             {
                 ["count"] = fanCount,
                 ["declared"] = declaredFans,
-                ["samples"] = fanSamples.Count,
+                ["samples"] = fanAll.Count,
                 ["layout"] = FanLayoutJson(advice.Layout),
                 ["notes"] = ToArray(fanNotes),
                 // 归属证据：加 CPU 负载后哪一路起来了（decided=false 时只有原因）
@@ -420,12 +429,12 @@ internal static class MachineAdopt
             // 三风扇机上两者会不相等（SYS 在 0x0207），草案按 declared 保留，见 3.51。
             ["count"] = fanCount,
             ["declared"] = declaredFans,
-            ["samples"] = fanSamples.Count,
+            ["samples"] = fanAll.Count,
             ["layout"] = FanLayoutJson(advice.Layout),
             ["notes"] = ToArray(fanAdvice.Notes),
             // 认出来的那两路，把整段序列原样贴上：形状判定（而不是相关性）最容易出的错
             // 是"把温度×100 这类平滑字段当成转速"，作者扫一眼数字量级就能否掉。
-            ["series"] = FanSeriesJson(fanSamples, fanAdvice),
+            ["series"] = FanSeriesJson(fanAll, fanAdvice),
         };
 
         // 风扇路数这一次**是谁说的**：运行档案 / 身份判定各一份。两者不一致时，
