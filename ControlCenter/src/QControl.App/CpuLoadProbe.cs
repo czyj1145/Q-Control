@@ -211,17 +211,28 @@ internal static class CpuLoadProbe
         private static extern bool SetProcessInformation(IntPtr process, int infoClass,
                                                          ref State info, uint size);
 
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetProcessInformation(IntPtr process, int infoClass,
+                                                         ref State info, uint size);
+
         private static bool _wasThrottled;
+
+        /// <summary>进来时的执行速度限制状态（1 = 被限速）。取不到就按"不限速"还原。</summary>
+        private static uint _originalMask;
 
         /// <summary>关掉执行速度限制；返回 true 表示确实改过（需要 <see cref="Restore"/>）。</summary>
         public static bool Disable()
         {
             try
             {
+                var h = Process.GetCurrentProcess().Handle;
+                var cur = new State { Version = 1 };
+                if (GetProcessInformation(h, ProcessPowerThrottling, ref cur, (uint)Marshal.SizeOf<State>()))
+                    _originalMask = cur.StateMask & ExecutionSpeed;
+
                 var s = new State { Version = 1, ControlMask = ExecutionSpeed, StateMask = 0 };
-                var ok = SetProcessInformation(Process.GetCurrentProcess().Handle,
-                                               ProcessPowerThrottling, ref s, (uint)Marshal.SizeOf<State>());
-                if (!ok) return false;
+                if (!SetProcessInformation(h, ProcessPowerThrottling, ref s, (uint)Marshal.SizeOf<State>()))
+                    return false;
                 _wasThrottled = true;
                 return true;
             }
@@ -231,14 +242,18 @@ internal static class CpuLoadProbe
             }
         }
 
-        /// <summary>还原成"按系统策略"（不清空标记，交回系统判断）。</summary>
+        /// <summary>
+        /// 还原成**进来时的样子**。
+        /// ⚠️ 别图省事一律写回"限速"：那会让整个进程在采集结束后被系统只调度到 E 核上，
+        ///    界面与 EC 采样都跟着变慢，而且直到重启都恢复不了（2026-12-06 自查）。
+        /// </summary>
         public static void Restore()
         {
             if (!_wasThrottled) return;
             _wasThrottled = false;
             try
             {
-                var s = new State { Version = 1, ControlMask = ExecutionSpeed, StateMask = ExecutionSpeed };
+                var s = new State { Version = 1, ControlMask = ExecutionSpeed, StateMask = _originalMask };
                 SetProcessInformation(Process.GetCurrentProcess().Handle,
                                       ProcessPowerThrottling, ref s, (uint)Marshal.SizeOf<State>());
             }

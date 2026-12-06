@@ -1157,6 +1157,12 @@ public sealed partial class AppState
 
         if (!lifted) return;
 
+        // ⚠️ 采集/观察进行中**不许自动接管曲线**（2026-12-06）：
+        //    采集的前提是"我们不要自己在写"（见 CpuLoadProbe / MachineObserve 的说明），
+        //    曲线一起，每拍一条 UFA 会把转速与温度全带偏；观察那一段更是要求一个字节都不写。
+        //    原厂中途退出时这条闸门会抬起，别顺手把曲线接回来 —— 等采完由采集自己恢复。
+        if (AdoptStep > 0 || Observing) return;
+
         // 用户在原厂占用期间打开过 EC 总闸（权限已记，但当时没敢动手）——
         // 这里补做，否则风扇曲线要等到重启才回来（`HealFanCurve` 只在 LastError 非 null 时重试，
         // 而"从来没启动过"的引擎 LastError 是 null）。

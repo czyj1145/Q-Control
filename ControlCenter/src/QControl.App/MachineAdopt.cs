@@ -61,8 +61,21 @@ internal static class MachineAdopt
         stage("读机型信息…");
         var report = MachineReport.Collect(st, version);
 
+        // 采集途中原厂被计划任务/服务拉起来 ⇒ EC 通道被抢走，这一轮的帧已经不干净了。
+        // 直接作废并说清原因，别交一个"看起来有数据"的废包（2026-12-06 自查）。
+        // 判据与入口那道门同一个：`ec.contended`。
+        JsonObject? ContendedAbort() => st.EcContended
+            ? new JsonObject
+            {
+                ["ok"] = false,
+                ["error"] = "原厂控制中心在采集过程中启动了：它抢走了 EC 通道，这一轮的采样已经不干净，"
+                            + "本次作废。请到设置 ›「原厂软件」点「立即退出」后再采一次。",
+            }
+            : null;
+
         // 2) 多帧采样（唯一"慢"的部分，调用方必须放后台线程）
         var (samples, refs, sampleNotes) = Sample(st, span, stage);
+        if (ContendedAbort() is { } aborted) return aborted;
 
         // 3) 推断 + 草案
         var advice = EcLayoutAdvisor.Advise(samples);
@@ -132,6 +145,7 @@ internal static class MachineAdopt
         //          那条自检测的是"读得多快"，前面写东西会让它测出的间隔不作数。
         var sweepOut = FanSweepProbe.Run(st, probe, stage);
         report["fan_sweep"] = sweepOut.Json.DeepClone();
+        if (ContendedAbort() is { } aborted2) return aborted2;
 
         var generic = EmbeddedData.ReadObject("devices/quanta-gmwmi-generic.json");
 
@@ -242,33 +256,52 @@ internal static class MachineAdopt
                 try
                 {
                     var waitUntil = DateTime.UtcNow.AddSeconds(90);
-                    while (!st.VendorEcAlive && DateTime.UtcNow < waitUntil) Thread.Sleep(500);
+                    // 小窗那颗「停止」在这一段是可用的（GuideWindow 里专门放开），
+                    // 用户改主意要能当场退出，不能干等满 90 秒。
+                    while (!st.VendorEcAlive && !st.ObserveStopRequested
+                           && DateTime.UtcNow < waitUntil)
+                        Thread.Sleep(500);
                 }
                 finally
                 {
                     st.Guide.SetWaitingVendor(false);
                 }
+
+                if (st.ObserveStopRequested)
+                {
+                    stage("已取消等待，跳过引导…");
+                    st.ResetObserveStop();
+                    observeSeconds = 0;   // 下面整段观察都不跑了
+                }
             }
 
-            var obs = MachineObserve.Observe(st, observeSeconds, stage, () => st.ObserveStopRequested, st.Guide);
-            observation = obs.Json;
-            observedWrites = obs.Writes;
-            fanSamples = obs.FanSamples;
-            guideMarks = st.Guide.Marks;
-
-            // 引导标记是"用户照面板做的"这一事实的唯一记录。没有标记（观察跳过 / 用户没点）
-            // 就不做语义推断 —— 拿一堆无标签的帧硬猜，比不猜更危险。
-            if (guideMarks.Count > 0)
+            // 等待期被取消（或本来就没传观察时长）⇒ 整段观察都不跑。
+            if (observeSeconds <= 0)
             {
-                var markJson = new JsonArray();
-                foreach (var m in guideMarks)
-                    markJson.Add(new JsonObject
-                    {
-                        ["step"] = m.Step,
-                        ["at"] = m.At.ToString("yyyy-MM-dd HH:mm:ss.fff"),
-                        ["skipped"] = m.Skipped,
-                    });
-                observation["marks"] = markJson;
+                st.Guide.End();
+            }
+            else
+            {
+                var obs = MachineObserve.Observe(st, observeSeconds, stage, () => st.ObserveStopRequested, st.Guide);
+                observation = obs.Json;
+                observedWrites = obs.Writes;
+                fanSamples = obs.FanSamples;
+                guideMarks = st.Guide.Marks;
+
+                // 引导标记是"用户照面板做的"这一事实的唯一记录。没有标记（观察跳过 / 用户没点）
+                // 就不做语义推断 —— 拿一堆无标签的帧硬猜，比不猜更危险。
+                if (guideMarks.Count > 0)
+                {
+                    var markJson = new JsonArray();
+                    foreach (var m in guideMarks)
+                        markJson.Add(new JsonObject
+                        {
+                            ["step"] = m.Step,
+                            ["at"] = m.At.ToString("yyyy-MM-dd HH:mm:ss.fff"),
+                            ["skipped"] = m.Skipped,
+                        });
+                    observation["marks"] = markJson;
+            }
             }
         }
 
@@ -356,7 +389,15 @@ internal static class MachineAdopt
                 + "（SYS 路不在 0x0200 帧里，转速采样数不到它，只能单独读那条子命令）。");
         if (profile["adopt"] is JsonObject adoptFan)
         {
-            var fanNotes = new List<string>(fanAdvice.Notes);
+            // 只读采集本来就一个字节都不写：风扇扫速与引导两路样本都不会有，
+            // 这时候摆一句"只拿到 0 个样本，这一段没标定"会让人以为采坏了。
+            // 换成"为什么没有"（2026-12-06）。
+            var fanNotes = new List<string>();
+            if (!probe && fanAll.Count == 0)
+                fanNotes.Add("只读采集不写风扇，也没有引导样本：转速偏移按通用档案继承"
+                             + "（要在这台机器上标定，点「一键采集」）。");
+            else
+                fanNotes.AddRange(fanAdvice.Notes);
             // 引导「风扇」那一步没采到样本（samples=0）、但 layout 里确实有转速偏移时，
             // 别让档案自己打架：上面 notes 写着"这一段没标定"，下面 layout 却列着 fan1/fan2。
             // 口径写清：偏移来自加负载那一段的归属判定，不是引导那一步标出来的。
