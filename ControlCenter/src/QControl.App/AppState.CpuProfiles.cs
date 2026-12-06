@@ -92,10 +92,12 @@ public sealed partial class AppState
         else
         {
             // 交回固件：机器级墙来自档案或开机观测；没有就只归零电压，不猜墙。
+            // 写的是 0 电压 + 固件墙，不会把机器写崩 ⇒ 不落"待确认"日志（否则关个总开关
+            // 也留一个 pending，60 秒内重启又被当成崩溃）。
             var fw = FirmwarePl();
             var r = fw is { } w
-                ? PowerPlans.SetCpuLimit(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0)
-                : PowerPlans.SetCpuLimit(null, null, 0, 0, 0, 0, 0, 0);
+                ? PowerPlans.SetCpuLimit(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0, recordWrites: false)
+                : PowerPlans.SetCpuLimit(null, null, 0, 0, 0, 0, 0, 0, recordWrites: false);
             var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
             lock (_cpuGate)
@@ -319,11 +321,20 @@ public sealed partial class AppState
             // 墙必须**成对**写：只存了一头时，另一头会被写入通道拿当前 MSR 值补齐，
             // 补出来的那对可能不合法（这套存 110 W、当前 PL2 只有 80 W）⇒ 整对都被拒，
             // 连这套的欠压也白写。缺一头就只写电压，功耗墙保持当前值（没存过就不猜）。
+            //
+            // ⚠️ recordWrites: false —— 这里写的是**用户早就存好、已经确认过**的那套配置
+            //    （开机重放 / 唤醒后补回 / 切套 / 打开总开关）。记一笔 pending 会凭空造出一个
+            //    "60 秒可疑窗口"：那个窗口里任何一次进程重启（双击图标起第二个实例、覆盖安装、
+            //    自检实例、被强杀）都会在下次启动被判成"同一次开机内崩溃" ⇒ 回退 + 关掉总开关，
+            //    用户看到的就是"有时候开机 CPU 配置是关着的"（2026-12-06 反馈）。
+            //    新值是否需要记账由上层的 **用户动作** 决定：界面拖滑块「应用」走
+            //    PostHandlers → SetCpuLimit（默认 recordWrites: true），那条才是真冒险。
             var wallsComplete = p.Pl1W is not null && p.Pl2W is not null;
             var r = PowerPlans.SetCpuLimit(
                 wallsComplete ? p.Pl1W : null,
                 wallsComplete ? p.Pl2W : null,
-                p.CoreMv, p.CacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv, p.ECacheMv);
+                p.CoreMv, p.CacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv, p.ECacheMv,
+                recordWrites: false);
 
             var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
             if (ok)

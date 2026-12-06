@@ -409,6 +409,31 @@ internal static class Program
                                 || argv.Contains("--ui-refresh-selftest")
                                 || argv.Contains("--autostart-selftest");
         var modelPath = Paths.FindModel(ArgValue(argv, "--model"));
+
+        // ------------------------------------------------------------ 单实例守卫（2026-12-06）
+        // 端口上已经有**我们自己的**实例在跑 ⇒ 这一次只是"再开一次"（双击图标 / 计划任务
+        // 重复触发 / 自启项与快捷方式撞在一起），到 server.Start() 才发现端口被占就太晚了：
+        // 上面那些启动副作用已经跑完，而且它们都会动用户的配置 ——
+        //   · CheckLastSessionCrash 会把 state\session.json 的锚点改成"现在"，常驻实例的
+        //     崩溃判定基线被冲掉；
+        //   · RecoverUnconfirmedCpuWrite 会把常驻实例 60 秒确认期里那笔判成"同一次开机内
+        //     被强杀" ⇒ 回退 + 关掉 CPU 调校总开关。
+        // 用户看到的就是"有时候开个界面，CPU 配置自己变关了"（2026-12-06 反馈）。
+        // 所以必须排在构造 AppState **之前**；--takeover 是唯一例外（它就是要换代，
+        // 旧实例已在上面由 HandoverPort 请退）。
+        if (!ephemeralInstance && !argv.Contains(ElevationPlan.TakeoverFlag) && IsOurInstance(port))
+        {
+            // 「请把界面打开」的纸条要在这里消费掉：这一趟本来就是来开窗的，
+            // 留到下次启动就会变成"启动时莫名弹窗"（见下面 hasOpenRequest 的注释）。
+            var requested = OpenRequest.TryTake(out var reqPage);
+            if (reqPage is not null) uiPage = reqPage;
+
+            var quiet = (argv.Contains("--tray") || argv.Contains("--no-open")) && !requested;
+            Console.WriteLine($"[instance] 127.0.0.1:{port} 上已有实例在跑：本次只把界面叫出来，不初始化数据源");
+            if (!quiet) OpenUi(state: null, port, page: uiPage);
+            return 0;
+        }
+
         if (modelPath is null)
         {
             Console.Error.WriteLine("[WARN] 没找到 model.json —— 退回纯桩模式（GET 全是旧快照）。");
@@ -437,7 +462,9 @@ internal static class Program
                 // **必须在 state.Start() 之前** —— 采样线程第一拍就会按 presets.cpu 套用配置，
                 // 晚一步等于先把那套可疑的值又写了一遍。
                 // 只在服务路径调用：截图/自检实例与常驻实例同进程共存，在那里跑会误伤。
-                state.RecoverUnconfirmedCpuWrite(state.LastRunHadBugcheck);
+                // ⚠️ 这个闸必须真的加上（2026-12-06）：漏了它，开发者跑一次 `--selftest` /
+                //    截图，就会把常驻实例刚写下的那笔（还在 60 秒确认期里）判成"崩溃"⇒ 关掉总开关。
+                if (!ephemeralInstance) state.RecoverUnconfirmedCpuWrite(state.LastRunHadBugcheck);
 
                 // 显卡模式：上次写过 GFXT 的话，这次开机读 SAPD 验证到底生效没有
                 // （写完立刻回读读到的必然是旧档，重启后的 SAPD 才是证据）。
@@ -476,12 +503,14 @@ internal static class Program
                 // 通道是 PawnIO 的 IntelMSR 模块；模块不在 / MSR 被锁 ⇒ 静默跳过，界面走降级分支。
                 // ⚠️ **总开关关着就不重放**（2026-11-29 用户定「CPU 配置默认关闭」）：
                 //    `cpu-power.json` 里还留着上次的值，不拦的话"默认关"会变成"开机偷偷把旧值写进 MSR"。
-                if (state.CpuConfigEnabled)
+                // ⚠️ 临时实例（截图 / 自检）不重放：它跟常驻实例同进程共存，让它也写就是把
+                //    同一批 MSR 来回抢（2026-12-06 补的闸）。
+                if (!ephemeralInstance && state.CpuConfigEnabled)
                 {
                     _ = System.Threading.Tasks.Task.Run(
                         () => QControl.Hal.Msr.CpuPowerBoot.ApplySaved());
                 }
-                else
+                else if (!state.CpuConfigEnabled)
                 {
                     Console.WriteLine("[cpu] 总开关关着：跳过开机重放（不写 MSR）");
                 }

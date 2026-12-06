@@ -329,7 +329,7 @@ public static partial class PowerPlans
         int? pl1Watts, int? pl2Watts,
         int? coreMv = null, int? cacheMv = null, int? gtMv = null,
         int? gtUnsliceMv = null, int? saMv = null, int? eCacheMv = null,
-        bool? enableWalls = null)
+        bool? enableWalls = null, bool recordWrites = true)
     {
         // ---- 0. ThrottleStop 在跑就拒绝 ----
         // 它与 PawnIO 的驱动互不干扰，但写的是同一批 MSR（0x610 / 0x150）：TS 按自己的 profile
@@ -376,7 +376,13 @@ public static partial class PowerPlans
         // ---- 0c. 写之前先落一笔"待确认"日志（2026-12-02）----
         // 顺序必须是「先记账、后写 MSR」：欠压压过头会当场蓝屏，那时已经没有机会再记账了。
         // 记不上（盘满）也照写 —— 失去的只是"下次开机自动回退"这一层，不该因此拒绝用户的调整。
-        QControl.Hal.Msr.CpuPowerBoot.BeginChange();
+        //
+        // ⚠️ `recordWrites: false` 只给**重放**用（开机 / 唤醒把已确认的配置再写一遍）：
+        //    重放的值在 60 秒确认期里本来就不该被当成"一次新冒险" —— 记了会留下一个假 pending，
+        //    那个窗口内任何一次进程重启（双击图标起第二个实例、覆盖安装、自检实例）都会被
+        //    下次启动判成"同一次开机内被强杀"，把用户的总开关关掉（2026-12-06 反馈的
+        //    "开机后 CPU 配置有时候是关着的"）。真正的连环崩风险由 BugcheckProbe 的蓝屏硬证据兜。
+        if (recordWrites) QControl.Hal.Msr.CpuPowerBoot.BeginChange();
 
         // ---- 1. 电压偏移 ----
         var wroteAnyVolt = false;
