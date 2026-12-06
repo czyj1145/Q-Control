@@ -49,6 +49,7 @@ internal sealed class GuideSession
 
     /// <summary>采集前段的实时阶段（"采样 EC 帧 7/16…"），Warmup 段小窗照着念。</summary>
     private string _stage = "";
+    private bool _waitVendor;
 
     /// <summary>观察是否在跑（界面据此决定要不要显示引导面板）。</summary>
     public bool Active
@@ -116,6 +117,7 @@ internal sealed class GuideSession
             _started = at;
             _deadline = DateTimeOffset.MinValue;    // 由 SetDeadline 紧接着补上
             _phase = GuidePhase.Observing;
+            _waitVendor = false;
             _active = true;
         }
     }
@@ -143,6 +145,17 @@ internal sealed class GuideSession
     public void NoteStage(string? stage)
     {
         lock (_lock) _stage = stage ?? "";
+    }
+
+    /// <summary>
+    /// 「正在等用户打开原厂」这一小段。采集改成两阶段后，标定结束到观察开始之间
+    /// 有一段最长 90 秒的空等 —— 小窗此时仍停在 warmup，标题还写着"正在标定"，
+    /// 而用户该做的事其实是**打开原厂**（2026-12-06 报障：提示不显眼）。
+    /// 置位后小窗把标题换成这件事，观察真正开始（<see cref="Start"/>）时自动清掉。
+    /// </summary>
+    public void SetWaitingVendor(bool waiting)
+    {
+        lock (_lock) _waitVendor = waiting;
     }
 
     /// <summary>
@@ -250,6 +263,7 @@ internal sealed class GuideSession
                 ["active"] = _active,
                 ["phase"] = !_active ? "idle" : observing ? "observe" : "warmup",
                 ["stage"] = _active && !observing ? _stage : null,
+                ["waiting_vendor"] = _active && !observing && _waitVendor,
                 ["remaining"] = remaining,
                 ["index"] = _index,
                 ["total"] = AdoptGuide.Steps.Count,

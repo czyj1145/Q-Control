@@ -568,7 +568,12 @@ public class AdoptGuideTests
     {
         Assert.Equal(5, AdoptGuide.Steps.Count);
         Assert.DoesNotContain(AdoptGuide.Steps, x => x.Id == "graphics");
-        Assert.Contains("快捷键", AdoptGuide.Steps.Single(x => x.Id == "fan").Hint);
+        // 风扇那一步必须指向**原厂界面里的拉条**（2026-12-06 改）：
+        // Fn+1 飓风是固件自己做的，EC 里看不到任何写命令，抓不到；
+        // 而"形状"那一路已经改由采集自己的风扇扫速来采（见 FanSweepProbe）。
+        var fanHint = AdoptGuide.Steps.Single(x => x.Id == "fan").Hint;
+        Assert.Contains("拉条", fanHint);
+        Assert.Contains("Fn+1", fanHint);   // 明确写出来"快捷键抓不到"，别再被改回去
     }
 
     [Fact]

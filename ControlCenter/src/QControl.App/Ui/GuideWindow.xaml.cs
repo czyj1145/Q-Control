@@ -172,10 +172,15 @@ internal sealed partial class GuideWindow : Window
             StepNo.Text = "准备";
             // ⚠️ 2026-12-06：这一段现在原厂是**关着**的（采集要先独占 EC 标定，
             //    标定完才请用户打开原厂做引导），所以不能说"别动原厂"。
-            StepTitle.Text = "正在标定，暂时不用开原厂";
+            // 标定做完到观察开始之间有一段"等用户打开原厂"的空等：这时标题必须换，
+            // 不然界面一边等一边说"暂时不用开原厂"（2026-12-06 报障）。
+            var waitingVendor = Bool(g["waiting_vendor"]);
+            StepTitle.Text = waitingVendor ? "现在请打开原厂控制中心" : "正在标定，暂时不用开原厂";
             StepHint.Text = Text(g["stage"]) is { Length: > 0 } s0
                 ? s0
-                : "读机型、采样 EC 帧；标定完会提示你打开原厂做引导";
+                : waitingVendor
+                    ? "打开后自动继续（最多等 90 秒）；不想做了就点「停止」"
+                    : "读机型、采样 EC 帧；标定完会提示你打开原厂做引导";
             Frames.Text = "标定完会提示你打开原厂，按钮才会亮";
             SetForeground(Frames, "DimBrush");
             DoneButton.Content = "完成这步";

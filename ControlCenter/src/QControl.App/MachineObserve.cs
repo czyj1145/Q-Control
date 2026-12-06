@@ -88,7 +88,9 @@ internal static class MachineObserve
 
         // 原厂全没跑 ⇒ 一条写命令都抓不到（daemon 空闲时不写 EC）。
         // 别让用户守着 60 秒的白进度条，直接跳过并留下原因。
-        if (!st.VendorAlive)
+        // ⚠️ 只认会碰 EC 的那三只：提示条 OSD 是常驻服务，拿它当"原厂在跑"会让
+        //    这一段每次都白等满 150 秒（2026-12-06 报障）。
+        if (!st.VendorEcAlive)
         {
             guide?.End();
             stage("原厂控制中心没在运行，跳过观察（抓不到写命令）…");
@@ -134,7 +136,7 @@ internal static class MachineObserve
                 ? "照小窗里的步骤在原厂里做，每步点「完成这步」…"
                 : st.VendorHasUi
                     ? "到原厂里切换：性能三档 / 键盘灯 / 风扇模式…"
-                    : "原厂界面没开 —— 按 FN+3 切一次性能档，或打开原厂后再切…");
+                    : "原厂界面没开 —— 打开它的界面再操作（只按快捷键不一定有写命令可抓）…");
             var deadline = DateTimeOffset.UtcNow.AddSeconds(span);
             // 把**实际**截止时刻交给引导会话：小窗靠它显示"还剩 N 秒"。延长时会再交一次。
             guide?.SetDeadline(deadline);

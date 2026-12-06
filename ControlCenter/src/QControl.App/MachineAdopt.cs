@@ -229,11 +229,25 @@ internal static class MachineAdopt
             step(4);
             // 采集前那道门槛会先把原厂请出去（见 Ui/VendorPrompt）：这里等用户重新打开。
             // 最多等 90 秒；等不到就照旧跳过（MachineObserve 自己会留 skipped 原因）。
-            if (!st.VendorAlive)
+            // ⚠️ 判的是 **VendorEcAlive**（会碰 EC 的那三只），不是 VendorAlive：
+            //    提示条那两只（HkeyOSDSvis / HkeyUserPS）是常驻服务，几乎永远在跑，
+            //    用 VendorAlive 的话这里瞬间就通过了 —— 用户根本没看到"请打开原厂"，
+            //    小窗直接进第 1 步，他对着没打开的原厂点了 150 秒（2026-12-06 报障）。
+            if (!st.VendorEcAlive)
             {
                 stage("请现在打开原厂控制中心（最多等 90 秒，打开后自动继续）…");
-                var waitUntil = DateTime.UtcNow.AddSeconds(90);
-                while (!st.VendorAlive && DateTime.UtcNow < waitUntil) Thread.Sleep(500);
+                // 小窗此时还停在 warmup（标题写着"正在标定"），把它切成"等原厂"，
+                // 否则用户在等，界面却在说"暂时不用开原厂"（2026-12-06 报障）。
+                st.Guide.SetWaitingVendor(true);
+                try
+                {
+                    var waitUntil = DateTime.UtcNow.AddSeconds(90);
+                    while (!st.VendorEcAlive && DateTime.UtcNow < waitUntil) Thread.Sleep(500);
+                }
+                finally
+                {
+                    st.Guide.SetWaitingVendor(false);
+                }
             }
 
             var obs = MachineObserve.Observe(st, observeSeconds, stage, () => st.ObserveStopRequested, st.Guide);

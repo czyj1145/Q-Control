@@ -735,6 +735,35 @@ public partial class AboutView : UserControl
             ? head.Length > 0 ? head + " · " + stage : stage
             : head;
         AdoptProgressText.SetResourceReference(TextBlock.ForegroundProperty, warn ? "WarnBrush" : "DimBrush");
+
+        // 第 4 段在等用户打开原厂：那一步的提示必须显眼（2026-12-06）。
+        // 之前只写在进度行里，用户盯着进度条以为程序卡了 —— 而它正等着他去开原厂。
+        if (step == 4)
+        {
+            AdoptHint.Text = "现在请打开原厂控制中心，打开后自动继续";
+            AdoptHint.SetResourceReference(TextBlock.ForegroundProperty, "WarnBrush");
+        }
+
+        // 标定阶段（1~3 段）原厂本该是关的：被计划任务/服务拉回来就当场给一颗按钮退掉。
+        // 第 4 段反过来要它在跑，所以那时不显示。
+        AdoptVendorButton.Visibility = step is >= 1 and <= 3 && _api.VendorEcRunning
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    /// <summary>采集途中把原厂退掉（标定阶段它本不该在跑）。</summary>
+    private async void AdoptVendorButton_Click(object sender, RoutedEventArgs e)
+    {
+        AdoptVendorButton.IsEnabled = false;
+        try
+        {
+            var r = await Task.Run(() => _api.Post("/api/vendor/stop", new JsonObject()));
+            Toast(r.Ok ? "已退出原厂软件，采集继续" : r.Why("退出原厂软件失败"), r.Ok);
+        }
+        finally
+        {
+            AdoptVendorButton.IsEnabled = true;
+        }
     }
 
     /// <summary>采集结束（成功/失败）把进度区收掉：那些格子只属于"正在采"这一刻。</summary>
@@ -747,6 +776,10 @@ public partial class AboutView : UserControl
         }
         _pulseStep = -1;
         AdoptProgressBox.Visibility = Visibility.Collapsed;
+        AdoptVendorButton.Visibility = Visibility.Collapsed;
+        // 第 4 段把提示染成了警告色：收进度区时一并还原，否则下一次采集开始前
+        // 那行字一直是橙的（用户会以为又出事了）。
+        AdoptHint.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
     }
 
     private void StopAdoptPoll()

@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using QControl.Core.Devices;
+using QControl.Core.Ec;
 using QControl.Core.FanCurve;
 using QControl.App.HotKey;
 using QControl.App.Mem;
@@ -648,6 +649,26 @@ public sealed partial class AppState
     /// 原厂全没跑就一条写命令都抓不到，让用户干等是最差体验。
     /// </summary>
     public bool VendorAlive => VendorRunning().Count > 0;
+
+    /// <summary>
+    /// 原厂里**会碰 EC 的那几只**在不在（ControlCenter / daemon / CDSOSrv）。
+    ///
+    /// <para>
+    /// 与 <see cref="VendorAlive"/> 的区别就是提示条那两只（HkeyOSDSvis / HkeyUserPS）：
+    /// 它们几乎永远在跑（`hkosdservice` 是常驻服务），算进来的话"原厂在不在"永远是"在"。
+    /// </para>
+    /// <para>
+    /// ⚠️ 判断"原厂是否在跟我们抢 EC 通道 / 值不值得等它出写帧"时**必须用这个**，
+    ///    不能用 <see cref="VendorAlive"/>：采集里那个"等原厂出现"的循环曾经用错，
+    ///    结果本机 OSD 服务一直让它瞬间通过 —— 用户根本没看到"请打开原厂"这句提示，
+    ///    小窗直接进第 1 步，他对着一个没打开的原厂点了 150 秒（2026-12-06 报障）。
+    /// </para>
+    /// </summary>
+    public bool VendorEcAlive => EcContention.Reason(VendorRunning().Select(NameOf)) is not null;
+
+    /// <summary>把 <see cref="VendorRunning"/> 的字符串节点摊平；别的类型一律当"不认识"。</summary>
+    private static string? NameOf(JsonNode? n)
+        => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     /// <summary>
     /// 原厂**主界面**在不在（ControlCenter.exe）。只剩后台 daemon 时用户没有可点的界面，

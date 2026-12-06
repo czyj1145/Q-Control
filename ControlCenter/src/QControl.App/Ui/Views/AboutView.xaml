@@ -261,25 +261,31 @@
                     <ColumnDefinition Width="*"/>
                   </Grid.ColumnDefinitions>
                   <Border x:Name="AdoptSeg1" Grid.Column="0" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="1 读偏移：采样 EC 帧、认出温度/转速在哪"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="1 读偏移：采样 EC 帧、认出温度在哪"/>
                   <Border x:Name="AdoptSeg2" Grid.Column="1" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="2 引导原厂：照小窗做几步，抓原厂写命令"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="2 验证写入：切一圈性能档/背光，读回后恢复"/>
                   <Border x:Name="AdoptSeg3" Grid.Column="2" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="3 验证写入：切一圈性能档/背光，读回后恢复"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="3 风扇负载：CPU 满载 + 风扇扫速，认转速偏移"/>
                   <Border x:Name="AdoptSeg4" Grid.Column="3" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="4 风扇负载：CPU 满载看哪路风扇跟着转"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="4 引导原厂：打开原厂照小窗做几步，抓它的写命令"/>
                   <Border x:Name="AdoptSeg5" Grid.Column="4" CornerRadius="2"
                           Background="{DynamicResource LineBrush}" ToolTip="5 生成档案：写机型档案与采集包"/>
                 </Grid>
                 <TextBlock x:Name="AdoptProgressText" Style="{StaticResource SetDesc}"
                            TextWrapping="Wrap" Margin="0,7,0,0" Text="准备中…"/>
+                <!-- 标定阶段（1~3 段）原厂本该是关的：万一它被计划任务/服务拉回来，
+                     这里给一颗按钮直接退掉，省得用户自己去设置页找（2026-12-06）。 -->
+                <Button x:Name="AdoptVendorButton" Style="{StaticResource MiniButton}"
+                        Content="退出原厂" HorizontalAlignment="Left" Margin="0,8,0,0"
+                        Visibility="Collapsed" Click="AdoptVendorButton_Click"
+                        ToolTip="原厂控制中心正在运行，它和我们抢同一条 EC 通道：点这里退出它，采集继续"/>
               </StackPanel>
 
               <!-- 引导步骤不摆在这里，改成独立置顶小窗 Ui/GuideWindow.xaml：
                    用户要在原厂控制中心里操作，主窗口多半被压在后面，内嵌面板得来回 Alt-Tab。 -->
               <TextBlock x:Name="AdoptPrivacy" Style="{StaticResource SetDesc}" TextWrapping="Wrap"
                          Margin="0,8,0,0"
-                         Text="完整采集会写两次 EC（性能档、背光，约 15 秒，采完恢复）并让 CPU 满载 30 秒；报告不含序列号、UUID、MAC、IP、用户名与路径。只想读就点「只读采集」，它一个字节都不写。"/>
+                         Text="完整采集会写 EC（性能档 / 背光 / 风扇各一次，都恢复）并让 CPU 满载 30 秒；报告不含序列号、UUID、MAC、IP、用户名与路径。只读采集一个字节都不写。"/>
             </StackPanel>
           </DockPanel>
         </Border>

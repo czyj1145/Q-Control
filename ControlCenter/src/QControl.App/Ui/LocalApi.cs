@@ -71,6 +71,12 @@ internal sealed class LocalApi
     /// <summary>采集进行到第几段（1..5；0 = 没在采）。界面画分段进度用。</summary>
     public int AdoptStep => _state?.AdoptStep ?? 0;
 
+    /// <summary>
+    /// 原厂里**会碰 EC 的那几只**是否在跑（不含提示条 OSD）。
+    /// 采集页据此显示「退出原厂」：标定阶段它们本该是关的，被拉回来就得当场退掉。
+    /// </summary>
+    public bool VendorEcRunning => _state?.VendorEcAlive == true;
+
     /// <summary>「观察原厂」是否正在进行（界面据此显示「完成观察」按钮）。</summary>
     public bool Observing => _state?.Observing ?? false;
 
