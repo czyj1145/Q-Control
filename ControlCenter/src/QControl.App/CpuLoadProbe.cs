@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using QControl.Core.Devices;
 
@@ -60,16 +62,31 @@ internal static class CpuLoadProbe
         var sw = Stopwatch.StartNew();
         var stopBurnAt = BaseMs + LoadMs;
         var durationMs = TotalSeconds * 1000;
-        var threads = Math.Clamp(Environment.ProcessorCount - 1, 1, 8);
+        // ⚠️ 要**每个逻辑核一个线程**（2026-12-06 用户实测"满载还是太小"）：
+        //    以前是 ProcessorCount - 1 且**封顶 8** —— 这台 24 线程的机器只压到 1/3，
+        //    温度和功耗都拉不起来，风扇那一段自然看不出变化。
+        var threads = Math.Clamp(Environment.ProcessorCount, 1, 32);
 
         var burnStarted = false;
         var burnStopped = false;
         long lastSample = -SampleMs;
 
+        // 采样线程抬到 AboveNormal：负载线程是 Normal，系统会优先调度我们这一根，
+        // 保证"满载 30 秒"里每 250ms 那一帧照常采到（否则 load 段 0 帧）。
+        var prevPriority = Thread.CurrentThread.Priority;
+
+        // ⚠️ **必须退出 EcoQoS（能效模式）**（2026-12-06 实测定位）：
+        //    控制中心是后台进程，Windows 11 会把它的线程只调度到 E 核上 ——
+        //    这台机器 24 个逻辑核里 16 个是 E 核 ⇒ 满载时最多只能吃到 16/24 ≈ 66%，
+        //    实测进程 CPU 时间正好 15.9 核、封装功耗只涨 5W、温度涨 4℃，风扇纹丝不动。
+        //    关掉进程级的"执行速度限制"之后，P 核才参与进来。
+        var ecoqosOff = EcoQos.Disable();
+
         stage("空载记风扇基线…");
 
         try
         {
+            Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
             // ⚠️ 必须**交回固件**（release:true），不能只停写（release:false）。
             //    EC 拿到非零 UFA 就一直照它转：只停写的话，风扇会钉在我们最后写的那个 %上，
             //    加 30 秒满载转速纹丝不动 —— 于是「哪一路跟着 CPU 起来」永远判不出来，
@@ -84,7 +101,7 @@ internal static class CpuLoadProbe
                 if (!burnStarted && el >= BaseMs)
                 {
                     burnStarted = true;
-                    stage($"CPU 满载 {LoadMs / 1000} 秒（风扇会响，属正常）…");
+                    stage($"CPU 全核满载 {LoadMs / 1000} 秒（风扇会响，属正常）…");
                     Burn.Start(threads);
                 }
                 else if (burnStarted && !burnStopped && el >= stopBurnAt)
@@ -114,6 +131,8 @@ internal static class CpuLoadProbe
         finally
         {
             Burn.Stop();
+            if (ecoqosOff) EcoQos.Restore();
+            try { Thread.CurrentThread.Priority = prevPriority; } catch { /* 还原失败无所谓 */ }
             if (fanWasRunning)
             {
                 try { st.Fan.Start(); } catch { /* 恢复失败留在日志，别让采集白跑 */ }
@@ -165,6 +184,68 @@ internal static class CpuLoadProbe
     /// 优先级给 BelowNormal：采样本体和界面不能被它抢成幻灯片；
     /// 结果写进静态字段是**防优化**用的 —— 不留下副作用，JIT 有权把整个循环删掉。
     /// </summary>
+    /// <summary>
+    /// 进程级"执行速度限制"（Windows 11 的 EcoQoS / 能效模式）开关。
+    ///
+    /// <para>
+    /// 后台进程默认会被打上这个标记，调度器只把它放到 E 核上。采集要的是**真满载**：
+    /// 24 线程跑满时如果只有 16 个 E 核可用，功耗与温度都推不上去，风扇那一段就没有信号。
+    /// 这里在负载期间临时关掉、结束后还原（`SetProcessInformation` +
+    /// `ProcessPowerThrottling`，StateMask=0 = 不限制执行速度）。
+    /// </para>
+    /// </summary>
+    private static class EcoQos
+    {
+        private const int ProcessPowerThrottling = 4;
+        private const uint ExecutionSpeed = 0x1;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct State
+        {
+            public uint Version;
+            public uint ControlMask;
+            public uint StateMask;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetProcessInformation(IntPtr process, int infoClass,
+                                                         ref State info, uint size);
+
+        private static bool _wasThrottled;
+
+        /// <summary>关掉执行速度限制；返回 true 表示确实改过（需要 <see cref="Restore"/>）。</summary>
+        public static bool Disable()
+        {
+            try
+            {
+                var s = new State { Version = 1, ControlMask = ExecutionSpeed, StateMask = 0 };
+                var ok = SetProcessInformation(Process.GetCurrentProcess().Handle,
+                                               ProcessPowerThrottling, ref s, (uint)Marshal.SizeOf<State>());
+                if (!ok) return false;
+                _wasThrottled = true;
+                return true;
+            }
+            catch
+            {
+                return false;   // 老系统没有这个 API：照旧跑，只是可能只吃到 E 核
+            }
+        }
+
+        /// <summary>还原成"按系统策略"（不清空标记，交回系统判断）。</summary>
+        public static void Restore()
+        {
+            if (!_wasThrottled) return;
+            _wasThrottled = false;
+            try
+            {
+                var s = new State { Version = 1, ControlMask = ExecutionSpeed, StateMask = ExecutionSpeed };
+                SetProcessInformation(Process.GetCurrentProcess().Handle,
+                                      ProcessPowerThrottling, ref s, (uint)Marshal.SizeOf<State>());
+            }
+            catch { /* 还原失败最多是继续满载，不影响正确性 */ }
+        }
+    }
+
     private static class Burn
     {
         private static volatile bool _stop = true;
@@ -177,14 +258,33 @@ internal static class CpuLoadProbe
             {
                 var t = new Thread(() =>
                 {
-                    double x = 1.0;
+                    // ⚠️ 用**向量**而不是标量开方（2026-12-06 第二次改）：
+                    //    标量 sqrt 是串行依赖链（每次等 15~20 个周期），一根线程
+                    //    只占住一个执行端口 —— 实测 24 根线程只把封装功耗顶起 5W、
+                    //    温度涨 7℃，风扇根本不带动的。改成 Vector<float> 之后
+                    //    每条指令吃满 8 个通道（AVX2），才接近"真满载"的功耗。
+                    var x = Vector<float>.One;
+                    var seed = new Vector<float>(1.0000001f);
+                    var n = 0;
                     while (!_stop)
-                        for (var k = 0; k < 20000; k++) x = Math.Sqrt(x * 1.0000001 + k);
-                    Interlocked.Exchange(ref _sink, BitConverter.DoubleToInt64Bits(x));
+                    {
+                        for (var k = 0; k < 4096; k++)
+                        {
+                            x = Vector.SquareRoot(x * seed + new Vector<float>(k));
+                            n = (n + k) * 1103515245 + 12345;
+                        }
+                    }
+                    Interlocked.Exchange(ref _sink, (long)x[0] ^ n);
                 })
                 {
                     IsBackground = true,
-                    Priority = ThreadPriority.BelowNormal,
+                    // ⚠️ 别用 BelowNormal：系统里任何一点别的活都会把它压下去，
+                    //    实测那样"满载 30 秒"只把 CPU 拉到 30%，温度几乎不动。
+                    // ⚠️ 也别用 Highest（2026-12-06 踩过）：24 个 Highest 线程会把
+                    //    **采集自己的采样线程**饿死 —— 那一轮 load 段采到 0 帧，
+                    //    风扇归属直接判"样本不足"，等于把这段负载白烧了。
+                    //    用 Normal，把采样线程抬到 AboveNormal（见 Run 里的 try/finally）。
+                    Priority = ThreadPriority.Normal,
                 };
                 t.Start();
             }

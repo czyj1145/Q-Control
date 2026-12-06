@@ -24,7 +24,6 @@ internal sealed partial class GuideWindow : Window
     private int _index = -1;
     private int _frames;
     /// <summary>当前步骤 0 帧时已经点过一次「完成这步」：再点一次才真的提交。</summary>
-    private bool _emptyConfirm;
     /// <summary>刚点过「再等 60 秒」：在那之后的几秒里把这句留在提示行上，别让用户以为没点着。</summary>
     private DateTimeOffset _extendedUntil = DateTimeOffset.MinValue;
 
@@ -94,24 +93,14 @@ internal sealed partial class GuideWindow : Window
     {
         if (_api is null) return;       // 演示快照：没人收事件
 
-        // 这一步一条相关写命令都没抓到时，第一次点击只拦一下：最常见的原因是
-        // 用户点早了、或原厂那一下没走到 EC。直接放行会白白废掉这一档的证据，
-        // 只能整轮重采两分钟。给一次"再试一次 / 我再点一次"的机会。
-        //
-        // ⚠️ 2026-11-14 起这句话必须**留在原地且变色**：以前只换按钮文字，用户以为
-        //    按钮点坏了（真机就是这么被误会的 —— 他点了一次没反应，就去干别的了）。
-        if (!skip && _frames == 0 && !_emptyConfirm)
-        {
-            _emptyConfirm = true;
-            Frames.Text = "这一步没抓到写命令 —— 回原厂再切一次，或点「没有这项」。仍要跳过请再点一次「完成这步」。";
-            SetForeground(Frames, "WarnBrush");
-            DoneButton.Content = "没抓到，仍继续";
-            return;
-        }
+        // ⚠️ 抓没抓到写命令**不再拦人**（2026-12-06）：以前点一次只换按钮文字、
+        //    要再点一次才放行，等于"抓不到命令就不能往下走"。而抓不到的原因常常跟
+        //    用户无关 —— 原厂那一步本来就不写 EC（例如只有 Fn+1 的机型：固件自己调速，
+        //    EC 里一条命令都没有）。现在一次点击就过，包里按"做了但没证据"记
+        //    （`skipped=false, frames=0`），不会被写成"这台不支持"。
 
         try
         {
-            _emptyConfirm = false;
             DoneButton.Content = "完成这步";
             if (_api.GuideMark(skip))
             {
@@ -143,7 +132,6 @@ internal sealed partial class GuideWindow : Window
     {
         if (_api is null) return;
         // 退回重做时把"没抓到"的二次确认也清掉：新窗口应该从头数。
-        _emptyConfirm = false;
         DoneButton.Content = "完成这步";
         try { _api.GuideBack(); }
         catch (Exception ex) { Frames.Text = "退回失败：" + ex.Message; }
@@ -186,7 +174,6 @@ internal sealed partial class GuideWindow : Window
             DoneButton.Content = "完成这步";
             DoneButton.IsEnabled = SkipButton.IsEnabled = false;
             BackButton.IsEnabled = StopButton.IsEnabled = ExtendButton.IsEnabled = false;
-            _emptyConfirm = false;
             _index = -1;
             _frames = 0;
             PaintStepBar(0, AdoptGuide.Steps.Count, finished: false, steps: null);
@@ -210,7 +197,6 @@ internal sealed partial class GuideWindow : Window
         if (index != _index)
         {
             _index = index;
-            _emptyConfirm = false;
             DoneButton.Content = "完成这步";
         }
         _frames = frames;
@@ -218,24 +204,19 @@ internal sealed partial class GuideWindow : Window
         // 倒计时是**真事**（后端交过来的 deadline 现算），不是编的进度条。
         // 最后 15 秒必须把"到点怎么处理"说出来 —— 上次就是这么静默走完的。
         var countdown = remaining >= 0 ? $" · 还剩 {remaining} 秒" : "";
-        var warn = _emptyConfirm || (remaining >= 0 && remaining <= 15);
+        var warn = remaining >= 0 && remaining <= 15;
 
         if (finished)
         {
             Frames.Text = "";
             SetForeground(Frames, "DimBrush");
         }
-        else if (_emptyConfirm)
-        {
-            Frames.Text = "这一步没抓到写命令 —— 回原厂再切一次，或点「没有这项」。仍要跳过请再点一次「完成这步」。";
-            SetForeground(Frames, "WarnBrush");
-        }
         else
         {
             var head = extended ? "已延长 60 秒 —— " : "";
             Frames.Text = head
                 + (frames > 0 ? $"抓到 {frames} 条写命令{countdown}"
-                              : $"还没抓到写命令（真的切过去了吗）{countdown}")
+                              : $"还没抓到写命令 —— 可以直接点「完成这步」，包里会记成\u201c没证据\u201d{countdown}")
                 + (remaining is >= 0 and <= 15 ? "。到点没标的步骤按「没做到」处理，还没做完就点「再等 60 秒」" : "");
             SetForeground(Frames, remaining is >= 0 and <= 5 ? "HotBrush" : warn ? "WarnBrush" : "DimBrush");
         }

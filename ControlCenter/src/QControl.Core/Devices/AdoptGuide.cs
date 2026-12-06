@@ -125,8 +125,7 @@ public static class AdoptGuide
             "换个颜色；分区键盘把 A/B/C 各改一次",
             GuideStepKind.Keyboard, null),
         new("fan", "风扇",
-            "在原厂界面里把风扇拉到 40%，停五六秒再回自动（只有界面里的拉条会发 EC 命令；"
-            + "Fn+1 飓风是固件自己做的，抓不到写帧）",
+            "在原厂界面里把风扇拉到 40%，停五六秒再回自动（界面里没有拉条就点「没有这项」）",
             GuideStepKind.Fan, null),
     ];
 
