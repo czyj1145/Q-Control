@@ -43,7 +43,9 @@ internal static class MachineAdopt
     /// 采集分几段。界面上的进度条就按这个数画格子 —— 段与段之间是**真边界**
     /// （见下方每次 <c>step(n)</c> 的位置），不是把总时长平均切开凑出来的。
     /// </summary>
-    public static readonly string[] StepNames = ["读偏移", "引导原厂", "验证写入", "风扇负载", "生成档案"];
+    /// ⚠️ 顺序 = **实际执行顺序**（2026-12-06 起「引导原厂」在最后一段之前：
+    ///    原厂在跑就要让出 EC，所以只能等本机这一段全做完再请它出场）。
+    public static readonly string[] StepNames = ["读偏移", "验证写入", "风扇负载", "引导原厂", "生成档案"];
 
     public static JsonObject Collect(AppState st, string version, int seconds, bool probe,
                                      int observeSeconds = 0, Action<string>? stage = null,
@@ -83,58 +85,16 @@ internal static class MachineAdopt
         //    这行原先写在 Observe 之前，取到的永远是空表 —— 不管用户点得多认真，收尾时
         //    都按"一步没做"处理（包里有写帧、没有 marks，报告里连 guide 段都不出现）。
         IReadOnlyList<GuideMark> guideMarks = [];
-        if (observeSeconds > 0)
-        {
-            step(2);
-            var obs = MachineObserve.Observe(st, observeSeconds, stage, () => st.ObserveStopRequested, st.Guide);
-            observation = obs.Json;
-            observedWrites = obs.Writes;
-            fanSamples = obs.FanSamples;
-            guideMarks = st.Guide.Marks;
-
-            // 引导标记是"用户照面板做的"这一事实的唯一记录。没有标记（观察跳过 / 用户没点）
-            // 就不做语义推断 —— 拿一堆无标签的帧硬猜，比不猜更危险。
-            if (guideMarks.Count > 0)
-            {
-                var markJson = new JsonArray();
-                foreach (var m in guideMarks)
-                    markJson.Add(new JsonObject
-                    {
-                        ["step"] = m.Step,
-                        ["at"] = m.At.ToString("yyyy-MM-dd HH:mm:ss.fff"),
-                        ["skipped"] = m.Skipped,
-                    });
-                observation["marks"] = markJson;
-            }
-        }
-
-        // 3.42) 引导结论。
-        //       · 有标记 ⇒ 逐步切窗推断（性能 / 背光 / 风扇），显卡那条恒开、一并写进 findings；
-        //       · 没标记 ⇒ 不跑推断：那会把五步全写成"没走到"、caps 全部显式 false，
-        //         等于用"没观察"覆盖 OemObservation 已经认到的能力。
-        if (guideMarks.Count > 0)
-        {
-            guide = AdoptGuide.Analyze(observedWrites ?? [], guideMarks, st.Guide.Started,
-                                       GfxProbe.ToEvidence(gfxProbe), KnownZoneAddrs(st));
-            if (observation is not null)
-            {
-                observation["guide"] = guide.Findings.DeepClone();
-                // 每步的原始报文（0x0300 除 d0 还带什么、背光灯效位、风扇一帧写哪几路）：
-                // 作者要照着写的时候，结论不够用，原文才够。
-                observation["guide_evidence"] = guide.Evidence.DeepClone();
-                observation["gfx_probe"] = gfxProbe.DeepClone();
-            }
-        }
-
-        // 3.45) 风扇转速：只有引导走到「风扇」那一步、用户真把风扇拉起来时才有数据。
-        //       靠"变速的形状"认（不是相关性，也不是值域瞎猜）。认出来就补 fan1/fan2，
-        //       连带把路数定下来 —— 这一步不写 EC，纯读。
-        var fanAdvice = FanLayoutAdvisor.Advise(fanSamples, TakenSlots(advice), TempCmd(advice));
-        if (fanAdvice.Layout.Count > 0) advice = EcLayoutAdvisor.WithFans(advice, fanAdvice);
+        // 3.41) 「引导原厂」那一段**挪到了整条流水线的最后**（2026-12-06，见下方 3.9）。
+        //       原因：原厂一在跑，我们这条 EC 通道就要整个让出去（EcContention / GmWmi.Gate，
+        //       读也不发），而这一段之前的每一步（读机型信息 / 多帧采样 / 读显卡 / 写验证 /
+        //       加负载 / 时序自检）都要读写 EC。旧顺序把观察夹在采样与写验证之间，
+        //       于是"原厂在跑"和"我们要读 EC"只能二选一 —— 现场表现就是采集包空空。
+        //       现在的顺序：先独占 EC 把本机这一段做完，再请用户打开原厂，只抓它的帧。
 
         // 3.5) 写入验证 —— 放在采样之后：切档会改变功耗与温度，
         //      夹在采样里会污染"哪个偏移跟 CPU 功耗一起动"这件事。
-        step(3);
+        step(2);
         var probeOut = MachineProbe.Run(st, probe, stage);
 
         // 写探针如果**证实**了背光档位在哪个偏移（写进去、读回来），它比
@@ -146,7 +106,7 @@ internal static class MachineAdopt
         // 3.52) 加一段 CPU 负载：唯一能给出"哪一路风扇对 CPU"的**因果**证据。
         //       放在写验证之后 —— 它要独占负载，而探针自己会改档位、闪键盘灯。
         //       判不出归属时（两路一起升 / 负载没拉起来）只留 notes，不动布局。
-        step(4);
+        step(3);
         var loadOut = CpuLoadProbe.Run(st, stage);
 
         // 负载那一段的帧也参与温度推断：稳态采样的 20 秒常常是空载，温度不动 ⇒ 相关性算不出来。
@@ -170,7 +130,8 @@ internal static class MachineAdopt
         // 3.53) 时序与回显自检（纯读）：测出 `read_gap` 建议值与哪些读命令回显可校验。
         //       必须放在**最后** —— 前面几段会写 EC 或造负载，那时测出来的间隔不作数。
         //       这两项以前只能靠作者手工标（连发 48 次 / 逐条比对回帧），而它们只要求读。
-        step(5);
+        //       ⚠️ 不单独占一段（2026-12-06）：它排在引导之前，而引导才是第 4 段；
+        //          在这里 step 会让人看到进度条往回跳。
         var timing = EcTimingProbe.Run(st, Str(probeOut.WriteTest["mode"]) == "probe", stage);
         if (report["self_check"] is JsonArray scArr)
             foreach (var n in timing.Notes) scArr.Add(n);
@@ -180,11 +141,6 @@ internal static class MachineAdopt
             foreach (var n in notes) selfCheck.Add(Str(n));
         selfCheck.AddRange(sampleNotes);
         selfCheck.AddRange(probeOut.Notes);
-        // 认出转速时它的 notes 已经并进 advice.Notes（会出现在报告的"还差什么/说明"里）；
-        // 没认出来时那些话只能走自检，否则"为什么没有转速"在包里一个字都看不到。
-        // 只有真跑了引导（observeSeconds > 0）才谈得上"风扇那一步的样本不够"；
-        // 观察整个没开时加这条只会让人以为采坏了。
-        if (fanAdvice.Layout.Count == 0 && observeSeconds > 0) selfCheck.AddRange(fanAdvice.Notes);
         if (loadOut.Skip is { Length: > 0 } loadWhy) selfCheck.Add("加负载看风扇：没做成 —— " + loadWhy);
 
         var identity = report["identity"] as JsonObject ?? new JsonObject();
@@ -253,6 +209,81 @@ internal static class MachineAdopt
                           + $"⇒ 草案按 {declaredFans} 路写。这通常是「档案认错了机型」，见 report.fan_count。");
         }
 
+        // 3.9) 引导原厂（可选）：抓原厂真实下发的写命令，并按用户点的标记切段。
+        //
+        //      **为什么放在这里（2026-12-06）**：到这里本机该读的、该写的都做完了
+        //      （采样 / 显卡 / 写验证 / 加负载 / 时序自检），后面只剩纯计算的档案生成。
+        //      而原厂一在跑，EC 通道就得整个让出去（EcContention），所以顺序只能是
+        //      「先独占 EC 做完本机这一段 → 再请用户打开原厂 → 只抓它的帧」。
+        //      这一段只用 PeekBuffer 读共享缓冲区（不 Put），不受闸门影响。
+        if (observeSeconds > 0)
+        {
+            step(4);
+            // 采集前那道门槛会先把原厂请出去（见 Ui/VendorPrompt）：这里等用户重新打开。
+            // 最多等 90 秒；等不到就照旧跳过（MachineObserve 自己会留 skipped 原因）。
+            if (!st.VendorAlive)
+            {
+                stage("请现在打开原厂控制中心（最多等 90 秒，打开后自动继续）…");
+                var waitUntil = DateTime.UtcNow.AddSeconds(90);
+                while (!st.VendorAlive && DateTime.UtcNow < waitUntil) Thread.Sleep(500);
+            }
+
+            var obs = MachineObserve.Observe(st, observeSeconds, stage, () => st.ObserveStopRequested, st.Guide);
+            observation = obs.Json;
+            observedWrites = obs.Writes;
+            fanSamples = obs.FanSamples;
+            guideMarks = st.Guide.Marks;
+
+            // 引导标记是"用户照面板做的"这一事实的唯一记录。没有标记（观察跳过 / 用户没点）
+            // 就不做语义推断 —— 拿一堆无标签的帧硬猜，比不猜更危险。
+            if (guideMarks.Count > 0)
+            {
+                var markJson = new JsonArray();
+                foreach (var m in guideMarks)
+                    markJson.Add(new JsonObject
+                    {
+                        ["step"] = m.Step,
+                        ["at"] = m.At.ToString("yyyy-MM-dd HH:mm:ss.fff"),
+                        ["skipped"] = m.Skipped,
+                    });
+                observation["marks"] = markJson;
+            }
+        }
+
+        // 3.92) 引导结论。
+        //       · 有标记 ⇒ 逐步切窗推断（性能 / 背光 / 风扇），显卡那条恒开、一并写进 findings；
+        //       · 没标记 ⇒ 不跑推断：那会把五步全写成"没走到"、caps 全部显式 false，
+        //         等于用"没观察"覆盖 OemObservation 已经认到的能力。
+        if (guideMarks.Count > 0)
+        {
+            guide = AdoptGuide.Analyze(observedWrites ?? [], guideMarks, st.Guide.Started,
+                                       GfxProbe.ToEvidence(gfxProbe), KnownZoneAddrs(st));
+            if (observation is not null)
+            {
+                observation["guide"] = guide.Findings.DeepClone();
+                // 每步的原始报文（0x0300 除 d0 还带什么、背光灯效位、风扇一帧写哪几路）：
+                // 作者要照着写的时候，结论不够用，原文才够。
+                observation["guide_evidence"] = guide.Evidence.DeepClone();
+                observation["gfx_probe"] = gfxProbe.DeepClone();
+            }
+        }
+
+        // 3.95) 风扇转速：只有引导走到「风扇」那一步、用户真把风扇拉起来时才有数据。
+        //       靠"变速的形状"认（不是相关性，也不是值域瞎猜）。认出来就补 fan1/fan2，
+        //       连带把路数定下来 —— 这一步不写 EC，纯读。
+        //       ⚠️ 观察那一拍读的是快照（EcSampling.StatusFrame → CachedStatus）：
+        //          原厂在跑时快照里没有转速字段 ⇒ 这段样本会是空的，fan 偏移这一项
+        //          只能靠「加负载」那一段的归属判定（roles）兜底。
+        var fanAdvice = FanLayoutAdvisor.Advise(fanSamples, TakenSlots(advice), TempCmd(advice));
+        if (fanAdvice.Layout.Count > 0) advice = EcLayoutAdvisor.WithFans(advice, fanAdvice);
+
+        // 认出转速时它的 notes 已经并进 advice.Notes（会出现在报告的"还差什么/说明"里）；
+        // 没认出来时那些话只能走自检，否则"为什么没有转速"在包里一个字都看不到。
+        // 只有真跑了引导（observeSeconds > 0）才谈得上"风扇那一步的样本不够"；
+        // 观察整个没开时加这条只会让人以为采坏了。
+        if (fanAdvice.Layout.Count == 0 && observeSeconds > 0) selfCheck.AddRange(fanAdvice.Notes);
+
+        step(5);
         stage("生成档案…");
         var profile = DeviceProfileDraft.Build(
             identity, candidates, generic, advice, version, samples.Count, refs, selfCheck, declaredFans);

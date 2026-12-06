@@ -170,9 +170,13 @@ internal sealed partial class GuideWindow : Window
         if (phase == "warmup")
         {
             StepNo.Text = "准备";
-            StepTitle.Text = "正在采集，先别动原厂";
-            StepHint.Text = Text(g["stage"]) is { Length: > 0 } s0 ? s0 : "读机型、采样 EC 帧，跑完自动进第 1 步";
-            Frames.Text = "采样跑完自动进第 1 步，按钮才会亮";
+            // ⚠️ 2026-12-06：这一段现在原厂是**关着**的（采集要先独占 EC 标定，
+            //    标定完才请用户打开原厂做引导），所以不能说"别动原厂"。
+            StepTitle.Text = "正在标定，暂时不用开原厂";
+            StepHint.Text = Text(g["stage"]) is { Length: > 0 } s0
+                ? s0
+                : "读机型、采样 EC 帧；标定完会提示你打开原厂做引导";
+            Frames.Text = "标定完会提示你打开原厂，按钮才会亮";
             SetForeground(Frames, "DimBrush");
             DoneButton.Content = "完成这步";
             DoneButton.IsEnabled = SkipButton.IsEnabled = false;

@@ -463,11 +463,10 @@ public partial class AboutView : UserControl
         try
         {
             // ---- 采集前的那一道确认（2026-11-22 合并成一屏）----
-            // 原来这里是「写 EC」确认框，正文末尾捎带一句"要求原厂正在运行"等于没提醒；
-            // 现在原厂门槛与写 EC 合成同一屏（见 Ui/VendorPrompt）：没开就提醒先打开、
-            // 开着但界面关在托盘里就提醒打开界面。用户选「跳过引导」就把观察窗口传 0，
-            // 不让他对着一个关着的界面干等 150 秒。
-            var gate = await VendorPrompt.AskAsync(this, probe, () => _api.VendorUi);
+            // 2026-12-06 起语义反过来：**先退出原厂**（EC 通道只能有一个主人），
+            // 标定完再请用户打开它做引导。所以这里把"退出原厂"这个动作也交给它做。
+            var gate = await VendorPrompt.AskAsync(this, probe, () => _api.VendorUi,
+                () => Task.Run(() => _api.Post("/api/vendor/stop", new JsonObject())));
             if (gate == VendorGate.Cancel) return;
 
             SetAdoptBusy(true);
@@ -483,7 +482,7 @@ public partial class AboutView : UserControl
             AdoptState.Text = probe ? "采集中（会写两次 EC）" : "采集中（只读，不写 EC）";
             AdoptHint.Text = gate == VendorGate.SkipGuide
                 ? "全程约 1 分半（跳过引导，只采本机这一段）"
-                : "全程约 2 分钟，别关原厂控制中心";
+                : "全程约 2 分钟；中途会提示你打开原厂控制中心，照小窗点几步";
             AdoptProgressBox.Visibility = Visibility.Visible;
             RenderAdoptProgress(1, "读机型信息…");
             StartAdoptPoll();

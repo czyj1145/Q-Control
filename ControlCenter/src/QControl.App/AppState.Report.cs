@@ -323,6 +323,20 @@ public sealed partial class AppState
     /// </summary>
     public JsonObject ExportMachineProfile(int seconds, bool probe = false, int observeSeconds = 0)
     {
+        // 原厂在跑 ⇒ 采不了：这条流程的前半段（读机型 / 采样 / 写验证 / 加负载）全要读写 EC，
+        // 而闸门此刻把通道整个让给了原厂（见 EcContention）。界面会先弹「退出原厂」那道门，
+        // 这里是兜底 —— 直接跑接口（脚本 / 旧界面）也不能采出个空包。
+        if (EcContended)
+        {
+            return new JsonObject
+            {
+                ["ok"] = false,
+                ["error"] = "原厂控制中心正在运行：EC 通道已经让给它了，采集要先独占 EC 做偏移标定。"
+                            + "请先在设置 ›「原厂软件」点「立即退出」，再点采集"
+                            + "（标定完会提示你重新打开原厂，做引导那一段）。",
+            };
+        }
+
         // 引导小窗**从这一刻**就叫起来（2026-11-14）：点下按钮后还有 30 多秒在读机型 /
         // 采样 16 帧 / 读显卡模式，这段旧实现里什么都没有 —— 用户以为程序还没开始，
         // 去原厂里翻别的页面，等小窗冒出来时人已经不在状态了（真机复现：他把"打开原厂

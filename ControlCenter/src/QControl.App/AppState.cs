@@ -183,6 +183,13 @@ public sealed partial class AppState : IDisposable
     private volatile string? _ecBlock;
 
     /// <summary>
+    /// EC 通道现在是不是让给了原厂（见 <see cref="EcContention"/>）。
+    /// 给"必须独占 EC 才做得了"的流程用 —— 目前只有一键采集：它要先独占 EC 标定偏移，
+    /// 再请用户打开原厂抓写命令（见 MachineAdopt 的 3.9 段）。
+    /// </summary>
+    public bool EcContended => _ecBlock is not null;
+
+    /// <summary>
     /// EC 在不在（`ec_available`）。null = 还没判过。由采样帧维护：
     /// 读成功置 true、读失败才回头探测 —— 别每帧调 `Available()`，那是一次完整 WMI 枚举。
     /// </summary>
