@@ -30,12 +30,16 @@ internal sealed class MiniHttpServer
     private readonly TcpListener _listener;
     private readonly Func<ApiRequest, ApiResponse> _handler;
 
+    /// <summary>写入口的管理员凭据（null = 纯桩模式 / 自检，不做校验）。见 <see cref="ApiAuth"/>。</summary>
+    private readonly ApiAuth? _auth;
+
     public int Port { get; }
 
-    public MiniHttpServer(int port, Func<ApiRequest, ApiResponse> handler)
+    public MiniHttpServer(int port, Func<ApiRequest, ApiResponse> handler, ApiAuth? auth = null)
     {
         Port = port;
         _handler = handler;
+        _auth = auth;
         _listener = new TcpListener(IPAddress.Loopback, port);
     }
 
@@ -226,6 +230,7 @@ internal sealed class MiniHttpServer
         }
 
         GuardSource(headers, method, path, contentLength);
+        GuardAuth(headers, method, path);
 
         var body = "";
         if (contentLength > 0)
@@ -299,6 +304,25 @@ internal sealed class MiniHttpServer
                     $"{path} 的请求体必须是 JSON（Content-Type: application/json），"
                     + $"收到 {(media.Length == 0 ? "（未声明）" : media)}");
         }
+    }
+
+    /// <summary>
+    /// 写入口的管理员凭据校验（2026-12-06 审查 S2 的收尾）。
+    ///
+    /// 前面的来源校验只拦浏览器 —— 本机任意进程往 loopback 发 POST 时既没有 Origin，
+    /// 也可以自己把 Content-Type 写成 JSON。真正把这条门关上的是这里：写入口要求
+    /// 一个只有管理员读得到的随机令牌（见 <see cref="ApiAuth"/>）。接口清单与豁免
+    /// （退出、GET 排障口）都在 <see cref="ApiAuth.RequiresToken"/> 里，别在这里另立一套。
+    /// </summary>
+    private void GuardAuth(IReadOnlyDictionary<string, string> headers, string method, string path)
+    {
+        if (_auth is null) return;                                   // 纯桩 / 自检实例：不起服务也给不了硬件
+        if (!ApiAuth.RequiresToken(method, path)) return;
+
+        var given = ApiAuth.TokenOf(headers);
+        if (_auth.Matches(given)) return;
+
+        throw new ForbiddenException(_auth.RejectHint(path, given));
     }
 
     /// <summary>

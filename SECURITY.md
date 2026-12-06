@@ -22,6 +22,22 @@ Q-Control 以管理员权限运行、直接写入 EC，并在本机监听 HTTP �
 | **隐私泄漏** | 向外发送序列号、UUID、主机名、MAC 或用户名；日志未脱敏；更新检查除版本号外携带其他信息 |
 | **供应链** | 构建脚本、发布载荷或更新检查结果可被替换；签名校验可绕过 |
 
+### 本地 HTTP 面的边界（2026-12-06）
+
+本程序以管理员身份常驻，`127.0.0.1:8765` 对本机任何进程都可达，所以：
+
+- **写接口**（除 `POST /api/app/quit`）与 `GET /api/debug/ecram` 要求请求头带
+  `X-QC-Token`（或 `Authorization: Bearer`）。令牌在每次启动时随机生成，写在程序目录的
+  `.api-token-<端口>`，ACL 只给 SYSTEM 与 Administrators —— 普通权限进程读不到，也就调不动；
+- 所有请求还要求 `Host` 是回环名、`Origin` 是本服务自身（防 DNS rebinding 与浏览器跨站表单），
+  带请求体的 POST 只收 `application/json`；
+- 因此**普通权限进程无法借本程序写 EC / 写 MSR / 重启**；它最多能做的写操作是让本程序优雅退出
+  （`/api/app/quit`，风扇交回固件，没有提权收益）；
+- 只读接口保持开放：`/api/status` 等要能直接 `curl` / 浏览器打开排障。取令牌的方式见
+  [`docs/PROTOCOL.md`](docs/PROTOCOL.md) 第五节。
+- 绿色版（解压在用户可写目录）里，令牌文件与 exe 同属"用户可改"：能改令牌的进程本来就能换掉
+  exe，因此不构成新增的提权面。
+
 以下属既定设计，**不属于**安全问题：
 
 - 首次启动请求 UAC：EC 写入必须提权，零 UAC 由 HighestAvailable 计划任务实现。

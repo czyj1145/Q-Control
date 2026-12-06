@@ -676,7 +676,25 @@ internal static class Program
         var wantTray = !argv.Contains("--no-tray");
 
         var sw = Stopwatch.StartNew();
-        var server = new MiniHttpServer(port, req => Dispatch(req, fixtures));
+
+        // 写入口的管理员凭据（2026-12-06 审查 S2）：本机任意进程都能打 loopback，
+        // 只有"读得到令牌"（= 已提权）的调用方才能动写接口。界面走进程内、不受影响。
+        var auth = ApiAuth.Create(port);
+        if (auth.Ready)
+        {
+            Console.WriteLine($"  写凭据   : {Path.GetFileName(auth.FilePath)}（仅管理员可读；"
+                              + "外部脚本写接口需带 X-QC-Token）");
+        }
+        else
+        {
+            // 说清楚"哪一半不能用了"，别让用户以为只是某条命令坏了
+            Console.Error.WriteLine("[WARN] 写凭据不可用，HTTP 写接口将一律拒绝：" + auth.Error);
+            Console.Error.WriteLine("       界面内的所有操作不受影响；/api/status 等只读口照常。"
+                                    + "脚本里只调 quit 的（stop.cmd / 安装器）也照常。");
+            Logging.FileLog.Note("写凭据不可用（HTTP 写接口已拒绝）：" + auth.Error);
+        }
+
+        var server = new MiniHttpServer(port, req => Dispatch(req, fixtures), auth);
 
         // ⚠️ 退出信号必须在**开始接客之前**装好（2026-11-23 审查）。
         //    原来这两行写在 server.Start() 之后（横幅 / 托盘 / 自启任务注册之后），

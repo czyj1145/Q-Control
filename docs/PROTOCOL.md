@@ -116,6 +116,16 @@
 3. **`0x0206` 读回的 a2 不可作开关判据**：原厂 daemon 运行时恒为 1（每秒写回）。
 4. **「高温抢占 UFA」尚未定论**（2026-11-18）：现场现象与「daemon 与本程序同时在写」无法区分；停掉两方后 92~96 ℃ 下手动值仍立即生效。复现须在仅一方写入且 daemon 未运行的环境重做。排障：曲线显示「自动 · CPU 97%」而转速仅 3000 时，先查 ① daemon 是否在跑 ② 本进程曲线是否仍在写。
 5. 所有写操作默认关闭，需用户显式开启「实验性 EC 控制」。
+6. **HTTP 写接口要管理员凭据**（2026-12-06 起）：本机任意进程都能连 `127.0.0.1:8765`，所以写接口不只收 JSON，还要请求头带令牌。令牌是每次启动新生成的随机串，写在程序目录的 `.api-token-<端口>`，权限只给 SYSTEM 与 Administrators —— 普通权限进程连读都读不到。`POST /api/app/quit`（只让进程优雅退出）与全部 `GET` 不受影响；`/api/debug/ecram` 这个绕开 GMWMI 闸门的直读口同样要令牌。
+
+   ```powershell
+   # 管理员 PowerShell
+   $t = Get-Content 'D:\Program Files\Q-Control\.api-token-8765' -Raw
+   curl.exe --noproxy '*' -X POST -H "X-QC-Token: $t" -H "Content-Type: application/json" `
+            -d '{"sub":512,"read":true}' http://127.0.0.1:8765/api/ec/raw
+   ```
+
+   `Authorization: Bearer <令牌>` 等价。令牌每次启动都换，脚本每次现读文件即可；读不到 = 没提权，本来也不该动写接口。
 
 ## 六、不依赖 EC 的数据源
 
