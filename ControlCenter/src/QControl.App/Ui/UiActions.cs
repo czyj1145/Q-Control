@@ -40,7 +40,11 @@ internal static class UiActions
         try
         {
             var json = body?.ToJsonString(ApiResponse.JsonOptions) ?? "";
-            response = PostHandlers.TryHandle(new ApiRequest("POST", path, "", json), state, () => { });
+            // InProcess：这条请求是界面自己造的，不是从 TCP 口收来的。
+            // 少数端点（历史导出允许任意路径）靠它区分「用户在保存对话框里点的」与
+            // 「本机某个进程发来的」—— 见 PostHandlers.HistoryExport。
+            response = PostHandlers.TryHandle(
+                new ApiRequest("POST", path, "", json, InProcess: true), state, () => { });
         }
         catch (Exception e)
         {

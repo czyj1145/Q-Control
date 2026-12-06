@@ -4,8 +4,16 @@ using System.Text.Json;
 
 namespace QControl.App.Http;
 
-/// <summary>进来的一个请求（不含 header —— 路由与桩模式都用不上）。</summary>
-internal sealed record ApiRequest(string Method, string Path, string Query, string Body);
+/// <summary>
+/// 进来的一个请求。
+/// <param name="InProcess">
+/// 这个请求是**进程内**直接调 <c>PostHandlers</c> 造出来的（WPF 界面 / 自检），
+/// 不是从 127.0.0.1 的 socket 上收来的。差别只在"调用方身份可信不可信"：
+/// 界面已经握在用户手里、能自己做另存为对话框，而任何本机进程都能往 HTTP 口发同样的 JSON。
+/// 需要区分来源的端点（如历史导出允许任意路径）必须以它为准，别拿请求体来自证清白。
+/// </param>
+internal sealed record ApiRequest(string Method, string Path, string Query, string Body,
+                                 bool InProcess = false);
 
 /// <summary>要回出去的响应。Body 是已经编码好的字节，避免每处重复处理编码。</summary>
 /// <param name="IsStub">
@@ -75,6 +83,16 @@ internal sealed record ApiResponse(int Status, string ContentType, byte[] Body, 
 
     public static ApiResponse BadRequest(string error)
         => Json(JsonSerializer.Serialize(new { ok = false, error }, JsonOptions), 400);
+
+    /// <summary>
+    /// 请求来源不可信（跨站 `Origin` / 可疑 `Host` / 非 JSON 的 POST）。
+    ///
+    /// 用 403 而不是 400：这是「我不给这条请求办事」，不是「请求形状看不懂」。
+    /// 错误文案里**不复述**收到的 Origin / Host —— 那些是调用方给的字符串，
+    /// 只说明允许什么，别把不可信内容原样弹回去。
+    /// </summary>
+    public static ApiResponse Forbidden(string error)
+        => Json(JsonSerializer.Serialize(new { ok = false, error }, JsonOptions), 403);
 }
 
 /// <summary>一个被冻结的端点（用于自检与文档，不参与分发）。</summary>

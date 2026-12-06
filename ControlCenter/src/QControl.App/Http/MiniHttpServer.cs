@@ -67,6 +67,12 @@ internal sealed class MiniHttpServer
     /// </summary>
     private sealed class BadRequestException(string message) : Exception(message);
 
+    /// <summary>
+    /// 请求**来源**不可信（跨站 Origin / 可疑 Host / 非 JSON 的 POST）。回 403。
+    /// 与 400 分开是为了让"被拒的调用方是谁"一眼能看出来（浏览器页面 vs 写错脚本）。
+    /// </summary>
+    private sealed class ForbiddenException(string message) : Exception(message);
+
     private async Task HandleAsync(TcpClient client)
     {
         using (client)
@@ -96,6 +102,16 @@ internal sealed class MiniHttpServer
                     await WriteResponseAsync(stream, ApiResponse.BadRequest(ex.Message), "GET").ConfigureAwait(false);
                 }
                 catch { /* 连 400 都写不出去：对方已经走了 */ }
+                return;
+            }
+            catch (ForbiddenException ex)
+            {
+                // 跨站页面 / 可疑 Host / 非 JSON 的 POST：如实回 403，别让它看起来"服务挂了"。
+                try
+                {
+                    await WriteResponseAsync(stream, ApiResponse.Forbidden(ex.Message), "GET").ConfigureAwait(false);
+                }
+                catch { /* 同上 */ }
                 return;
             }
             catch (IOException) { return; }
@@ -150,7 +166,7 @@ internal sealed class MiniHttpServer
 
     // ---------------------------------------------------------------- 读请求
 
-    private static async Task<ApiRequest?> ReadRequestAsync(NetworkStream stream)
+    private async Task<ApiRequest?> ReadRequestAsync(NetworkStream stream)
     {
         var headBuf = new MemoryStream();
         var one = new byte[1];
@@ -161,9 +177,13 @@ internal sealed class MiniHttpServer
             var n = await stream.ReadAsync(one).ConfigureAwait(false);
             if (n == 0) return headBuf.Length == 0 ? null : throw new BadRequestException("请求头不完整");
             headBuf.WriteByte(one[0]);
+            // 标准 KMP 的四个状态：0 = 什么都没匹配上，1 = 见到 \r，2 = \r\n，3 = \r\n\r。
+            // ⚠️ 状态 1 / 3 再遇到 \r 必须**留在 1**（新的 \r 自己又是一个开头），
+            //    落回 0 的话 `\r\r\n\r\n` 这种（多打一个回车）就永远匹配不上，被误判 400。
             matched = one[0] switch
             {
                 (byte)'\r' when matched is 0 or 2 => matched + 1,
+                (byte)'\r' when matched is 1 or 3 => 1,
                 (byte)'\n' when matched is 1 => 2,
                 (byte)'\n' when matched is 3 => 4,
                 _ => 0,
@@ -186,15 +206,26 @@ internal sealed class MiniHttpServer
         var path = q < 0 ? target : target[..q];
         var query = q < 0 ? "" : target[(q + 1)..];
 
-        var contentLength = 0;
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var line in lines.Skip(1))
         {
             var c = line.IndexOf(':');
             if (c <= 0) continue;
-            if (!line[..c].Trim().Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
-                continue;
-            int.TryParse(line[(c + 1)..].Trim(), out contentLength);
+            // 同名头只留第一份：我们只用 Content-Length / Origin 这类单值头，
+            // 重复出现（请求走私的手法之一）没有合法用途。
+            headers.TryAdd(line[..c].Trim(), line[(c + 1)..].Trim());
         }
+
+        var contentLength = 0;
+        if (headers.TryGetValue("Content-Length", out var clText))
+        {
+            // ⚠️ 非法 / 负数一律拒绝，不能静默按 0 处理：那会把"声明了 500 字节"的请求
+            //    当成空体交给 handler —— 它按默认值执行硬件动作（2026-12-06 审查 B9）。
+            if (!int.TryParse(clText, out contentLength) || contentLength < 0)
+                throw new BadRequestException("Content-Length 非法");
+        }
+
+        GuardSource(headers, method, path, contentLength);
 
         var body = "";
         if (contentLength > 0)
@@ -208,10 +239,124 @@ internal sealed class MiniHttpServer
                 if (n == 0) break;
                 read += n;
             }
+            // 半截 body 绝不能交给 handler：缺的字段会被当成"没传"，
+            // 而这里的调用方（写 EC / 改配置）全都会按缺失值动手（2026-12-06 审查 B9）。
+            if (read < contentLength)
+                throw new BadRequestException($"请求体不完整（收到 {read} / {contentLength} 字节）");
             body = Encoding.UTF8.GetString(buf, 0, read);
         }
 
         return new ApiRequest(method, path, query, body);
+    }
+
+    /// <summary>
+    /// 来源校验（2026-12-06 审查 S2）。本服务以**管理员**身份常驻，而 127.0.0.1:8765
+    /// 对本机任何进程、以及用户在浏览器里打开的任何页面都是可达的 —— 没有这一层，
+    /// 一个第三方网页发个表单 POST 就能触发 <c>/api/ec/raw</c>、重启、装包。
+    ///
+    /// 挡的是**浏览器**（脚本 / 自家命令行工具本来就能以当前用户身份直接干这些事，
+    /// 拦在这里只是让排障更难，所以不做 token / 令牌）：
+    /// <list type="number">
+    /// <item><b>Host</b> 必须是回环名 —— 防 DNS rebinding（`evil.com` 解析到 127.0.0.1
+    ///   后浏览器仍会带 `Host: evil.com`）；</item>
+    /// <item><b>Origin</b> 必须是本服务自己的源；浏览器对跨站 POST 一定会带它，
+    ///   带 `null`（沙箱 iframe）同样拒；</item>
+    /// <item><b>Sec-Fetch-Site</b> 只放行 <c>none</c>（地址栏直开）/ <c>same-origin</c>；</item>
+    /// <item>带 body 的 POST 只收 <c>application/json</c>：HTML 表单只能发
+    ///   urlencoded / text/plain / multipart，改不成 JSON（不需要预检的"简单请求"就此断掉）。</item>
+    /// </list>
+    /// 不认到的头一律按"没带"处理 —— curl / PowerShell / 安装器发的请求本来就不带这些。
+    /// </summary>
+    private void GuardSource(IReadOnlyDictionary<string, string> headers, string method,
+                             string path, int contentLength)
+    {
+        // ① Host：HTTP/1.1 必带；缺了（HTTP/1.0 风格）就跳过这一条，不做硬性要求。
+        if (headers.TryGetValue("Host", out var host) && !IsLoopbackAuthority(host, allowAnyPort: true))
+            throw new ForbiddenException(
+                $"Host 只接受 127.0.0.1 / localhost / [::1]（当前端口 {Port}）。"
+                + "用网卡 IP 或域名访问一律拒绝：那是 DNS rebinding 的入口。");
+
+        // ② Origin：存在就必须是本服务自己的源（含端口）。
+        if (headers.TryGetValue("Origin", out var origin) && !IsOwnOrigin(origin))
+            throw new ForbiddenException(
+                $"拒绝跨站请求：Origin 不是本机控制中心（http://127.0.0.1:{Port}）。"
+                + "浏览器页面不得直接调用控制接口。");
+
+        // ③ Sec-Fetch-Site：现代浏览器会带；cross-site / same-site 都不该出现在合法调用里。
+        if (headers.TryGetValue("Sec-Fetch-Site", out var site)
+            && !site.Equals("none", StringComparison.OrdinalIgnoreCase)
+            && !site.Equals("same-origin", StringComparison.OrdinalIgnoreCase))
+            throw new ForbiddenException("拒绝跨站请求（Sec-Fetch-Site 不是 none / same-origin）");
+
+        // ④ 带体的 POST 必须是 JSON。
+        if (method == "POST" && contentLength > 0)
+        {
+            var ct = headers.TryGetValue("Content-Type", out var v) ? v : "";
+            var semi = ct.IndexOf(';');
+            var media = (semi < 0 ? ct : ct[..semi]).Trim();
+            if (!media.Equals("application/json", StringComparison.OrdinalIgnoreCase))
+                throw new ForbiddenException(
+                    $"{path} 的请求体必须是 JSON（Content-Type: application/json），"
+                    + $"收到 {(media.Length == 0 ? "（未声明）" : media)}");
+        }
+    }
+
+    /// <summary>
+    /// 这个 authority（`host[:port]`）是不是回环。`allowAnyPort` = 不关心端口
+    /// （Host 头允许省略端口；Origin 则必须与本机端口一致）。
+    /// </summary>
+    private bool IsLoopbackAuthority(string authority, bool allowAnyPort)
+    {
+        var a = authority.Trim();
+        if (a.Length == 0) return false;
+
+        string hostPart;
+        string? portPart = null;
+        if (a.StartsWith('['))                       // IPv6 字面量：[::1] 或 [::1]:8765
+        {
+            var end = a.IndexOf(']');
+            if (end < 0) return false;
+            hostPart = a[..(end + 1)];
+            var rest = a[(end + 1)..];
+            if (rest.StartsWith(':')) portPart = rest[1..];
+            else if (rest.Length > 0) return false;
+        }
+        else
+        {
+            var colon = a.LastIndexOf(':');
+            if (colon >= 0 && a.IndexOf(':') == colon)   // 只有一个冒号才算 host:port
+            {
+                hostPart = a[..colon];
+                portPart = a[(colon + 1)..];
+            }
+            else hostPart = a;
+        }
+
+        if (portPart is { Length: > 0 })
+        {
+            if (!int.TryParse(portPart, out var p) || p <= 0 || p > 65535) return false;
+            if (!allowAnyPort && p != Port) return false;
+        }
+
+        return hostPart.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+               || hostPart.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+               || hostPart.Equals("[::1]", StringComparison.OrdinalIgnoreCase)
+               || hostPart.Equals("::1", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Origin 是不是本服务自己的源（`http://127.0.0.1:8765` / `http://localhost:8765`）。</summary>
+    private bool IsOwnOrigin(string origin)
+    {
+        var o = origin.Trim();
+        const string http = "http://";
+        const string https = "https://";
+        string rest;
+        if (o.StartsWith(http, StringComparison.OrdinalIgnoreCase)) rest = o[http.Length..];
+        else if (o.StartsWith(https, StringComparison.OrdinalIgnoreCase)) rest = o[https.Length..];
+        else return false;                            // "null" 等一律拒
+
+        if (rest.Contains('/')) return false;         // 带路径的 Origin 不是合法 Origin
+        return IsLoopbackAuthority(rest, allowAnyPort: false);
     }
 
     // ---------------------------------------------------------------- 写响应
@@ -245,6 +390,9 @@ internal sealed class MiniHttpServer
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        // 409 是真实在用的（PostHandlers.Conflict：同一时刻只允许一个的动作），
+        // 漏了它状态行会输出 `HTTP/1.1 409 Status`（2026-12-06 审查 B9）。
+        409 => "Conflict",
         500 => "Internal Server Error",
         501 => "Not Implemented",
         _ => "Status",

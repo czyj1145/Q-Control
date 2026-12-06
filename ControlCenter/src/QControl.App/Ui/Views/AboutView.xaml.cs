@@ -1104,11 +1104,18 @@ public partial class AboutView : UserControl
                 ? "静默覆盖安装中，装完控制中心会自动重新打开"
                 : d.Verified == true
                     ? "SHA256 校验通过 · 点「安装」覆盖安装并自动重启"
-                    : "发布未提供 SHA256，只核对了体积 · 点「安装」";
+                    : "发布未提供 SHA256，无法自动安装 · 请到发布页手动下载";
             UpdateDesc.ToolTip = UpdateCard.ReadyTip(
                 d.Target, d.Portable == true, d.File, d.ExpectedSha256, latest.Tag, latest.Version);
-            SetPrimary(installing ? "安装中…" : "安装", enabled: !installing,
-                       tip: installing ? "安装程序正在写文件" : "校验过才允许安装；会弹管理员授权");
+
+            // 没有官方校验和的包**不提供**自动安装入口：那份文件从哪来无从判断，
+            // 而安装会提权执行（2026-12-06 审查 S4）。按钮改成"打开发布页"。
+            var installable = installing || d.Verified == true;
+            SetPrimary(installing ? "安装中…" : installable ? "安装" : "打开发布页",
+                       enabled: !installing,
+                       tip: installing ? "安装程序正在写文件"
+                           : installable ? "安装前会再核一遍 SHA256；会弹管理员授权"
+                                         : "发布未提供校验和，只能到发布页手动下载核对");
             ShowRelease(latest);
             return false;
         }
@@ -1278,6 +1285,12 @@ public partial class AboutView : UserControl
 
             if (same && dl!.State is "ready" or "installing")
             {
+                // 没有官方校验和的包不自动装（后端也会拒）：直接去发布页手动下载。
+                if (dl.State == "ready" && dl.Verified != true)
+                {
+                    OpenUrl(latest.Url, "发布页");
+                    return;
+                }
                 await InstallAsync(latest, dl);
                 return;
             }

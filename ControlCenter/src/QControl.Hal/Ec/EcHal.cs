@@ -395,8 +395,10 @@ public sealed class EcHal : IDisposable
     /// </summary>
     private void RequireWrite(EcCommand cmd)
     {
-        // ★ 判定依据是**命令方向**，不是子命令号（见类注释第 1 条）
-        if (!cmd.IsWrite) return;
+        // ★ 判定依据是**实际下发的组号**，不是子命令号，也不只是方向标记：
+        //   `/api/ec/raw` 允许覆盖组号，`Read` 方向 + 写组一样会发出真实写帧
+        //   （2026-12-06 审查 S1）。只要落到非读组，就必须走满这条守卫链。
+        if (!cmd.WritesTo(_ec)) return;
 
         // ① 禁写名单：不管谁调、有没有 arm，一律不发
         if (_shield.DenyReason(cmd.Sub) is { } deny)
@@ -504,6 +506,8 @@ public sealed class EcHal : IDisposable
     /// </summary>
     private EcFrame Exchange(EcCommand cmd, double? gap = null)
     {
+        // 「这条算不算写」与我们实际发出去的组号必须一致（见 RequireWrite 的注释）。
+        var isWrite = cmd.WritesTo(_ec);
         try
         {
             RequireWrite(cmd);
@@ -512,7 +516,7 @@ public sealed class EcHal : IDisposable
         {
             // 「点了但硬件没动」最常见的原因就是被守卫拦下，而界面上只留一句提示、关掉就没了。
             // 记一条 denied：采集包里能看出"用户试过，卡在哪一道门"，不用他复述。
-            if (cmd.IsWrite) Record(cmd, EcWriteOutcome.Denied, "", e.Message);
+            if (isWrite) Record(cmd, EcWriteOutcome.Denied, "", e.Message);
             throw;
         }
 
@@ -522,16 +526,16 @@ public sealed class EcHal : IDisposable
         // 回显校验只对**档案标定过会回显**的命令开（本机只有 0x0200）。
         // 写命令一律不校验：Put 期间缓冲区是我们独占的，写完就落盘了，
         // 之后的回读只是附带信息。
-        var verifyEcho = !cmd.IsWrite && _ec.EchoVerified.Contains(cmd.Sub);
+        var verifyEcho = !isWrite && _ec.EchoVerified.Contains(cmd.Sub);
 
         try
         {
             var frame = new EcFrame(_io.Exchange(req.ToArray(), group, cmd.Sub,
-                verifyEcho: verifyEcho, gap: gap, isWrite: cmd.IsWrite));
-            if (cmd.IsWrite) Record(cmd, EcWriteOutcome.Ok, frame.Hex, null);
+                verifyEcho: verifyEcho, gap: gap, isWrite: isWrite));
+            if (isWrite) Record(cmd, EcWriteOutcome.Ok, frame.Hex, null);
             return frame;
         }
-        catch (EcTransportException e) when (cmd.IsWrite)
+        catch (EcTransportException e) when (isWrite)
         {
             // 传输失败 = 这条写命令根本没落到 EC。如实往上抛，不谎报成功：
             // 各写方法的调用方都有兜底 —— 曲线循环 catch 后记 err、采集探针记 error、

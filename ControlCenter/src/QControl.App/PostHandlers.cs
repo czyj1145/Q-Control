@@ -1012,10 +1012,22 @@ internal static class PostHandlers
         var args = new uint[8];
         if (body["args"] is JsonArray arr)
             for (var i = 0; i < 8 && i < arr.Count; i++)
-                args[i] = (uint)(Num(arr[i]) ?? 0);
+            {
+                // ⚠️ 不校验范围就 `(uint)` 强转：-1 会静默变成 0xFFFFFFFF，2^32+5 变回 5 ——
+                //    下达的就不是请求里那个数（2026-12-06 审查 B10）。
+                if (Num(arr[i]) is not { } v)
+                    return BadRequest($"args[{i}] 不是数字");
+                if (v != Math.Floor(v) || v is < 0 or > uint.MaxValue)
+                    return BadRequest($"args[{i}] 必须是 0~{uint.MaxValue} 的整数，收到 {arr[i]?.ToJsonString()}");
+                args[i] = (uint)v;
+            }
 
         var group = OptInt(body["group"]);
         var gap = Num(body["gap"]);
+
+        // 组号同样是 `(ushort)` 强转：66053 会回绕成 0x0205 —— 与上面 sub 同一个坑。
+        if (group is { } gRaw && gRaw is < 0 or > 0xFFFF)
+            return BadRequest("非法 group（0~65535）");
 
         // 方向：**显式 `read: true|false` 优先**（2026-11-22 加），否则按组号 / 档案只读表推。
         //
@@ -1026,6 +1038,15 @@ internal static class PostHandlers
         var explicitRead = body["read"] is JsonValue rv && rv.TryGetValue<bool>(out var rb) ? rb : (bool?)null;
         var overrideGroup = group is null ? (ushort?)null : (ushort)group.Value;
         var readGroup = st.Ec.Spec.ReadGroup;
+
+        // ⚠️ `read:true` + 非读组 = "标着读、实际发写帧"：方向标记会骗过守卫，
+        //    组号却决定 EC 真干什么（2026-12-06 审查 S1）。这种自相矛盾的组合一律拒绝，
+        //    不要指望下游去猜调用方到底想读还是想写。
+        if (explicitRead == true && overrideGroup is { } og && og != readGroup)
+            return BadRequest(
+                $"read:true 与 group=0x{og:X4} 矛盾：读命令只能用读组 0x{readGroup:X4}。"
+                + "要发写帧请去掉 read:true（守卫会按写操作校验）。");
+
         var isRead = explicitRead
                      ?? (overrideGroup is { } g
                          ? g == readGroup
@@ -1368,7 +1389,16 @@ internal static class PostHandlers
         var to = Num(body["to"]);
         if (from is { } lo && to is { } hi && lo > hi) return BadRequest("from 必须早于 to");
 
-        var r = HistoryStore.Export(Str(body["path"]), from, to);
+        var path = Str(body["path"]);
+
+        // ⚠️ 「自由选路径」只在**界面进程内**放行（另存为对话框由用户自己点、他自己担责）。
+        //    HTTP 口本机任何进程都能打，而本进程是管理员 —— 拿它写任意路径等于
+        //    把"以管理员身份覆写任意文件"直接敞开（2026-12-06 审查 S3）。
+        //    命令行调用仍然可以导出，只是落点被限制在历史目录内。
+        if (path is { Length: > 0 } && !req.InProcess && !WithinHistoryDir(path, out var why))
+            return BadRequest(why);
+
+        var r = HistoryStore.Export(path, from, to);
 
         return Ok(new JsonObject
         {
@@ -1383,8 +1413,70 @@ internal static class PostHandlers
         });
     }
 
-    // ================================================================ 配置读写
     /// <summary>
+    /// HTTP 调用的导出落点白名单：历史目录内 + `.csv`。只服务于 <see cref="HistoryExport"/> 的
+    /// 非进程内分支 —— 界面的「另存为」走同一方法但带 <c>InProcess</c>，不受这条限制。
+    /// </summary>
+    private static bool WithinHistoryDir(string path, out string why)
+    {
+        why = "";
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path);
+        }
+        catch (Exception e)
+        {
+            why = "导出路径不合法：" + e.Message;
+            return false;
+        }
+
+        if (!full.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+        {
+            why = "HTTP 导出只接受 .csv 文件（界面「导出」可在保存对话框里选任意位置）";
+            return false;
+        }
+
+        string root;
+        try
+        {
+            root = Path.GetFullPath(HistoryStore.Dir).TrimEnd(Path.DirectorySeparatorChar)
+                   + Path.DirectorySeparatorChar;
+        }
+        catch (Exception e)
+        {
+            why = "历史目录解析失败：" + e.Message;
+            return false;
+        }
+
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+        {
+            why = $"HTTP 导出只能写到历史目录内（{HistoryStore.Dir}）。"
+                  + "要选别的落点请用界面上的「导出 CSV」；命令行可省略 path 用默认文件名。";
+            return false;
+        }
+
+        // 目录被换成 junction / 符号链接时，规范化后的路径仍"看起来在目录内"，
+        // 实际写入会被重定向到别处 —— 这类重定向点一律拒绝。
+        try
+        {
+            if (Path.GetDirectoryName(full) is { Length: > 0 } parent && Directory.Exists(parent)
+                && (File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0)
+            {
+                why = "历史目录是链接 / 联接点，拒绝按它导出";
+                return false;
+            }
+        }
+        catch (Exception e)
+        {
+            why = "检查导出目录失败：" + e.Message;
+            return false;
+        }
+
+        return true;
+    }
+
+    // ================================================================ 配置读写    /// <summary>
     /// `body: {"path": ["fan","min_duty"], "value": 35}`。
     ///
     /// `path` 只有一级时 = **按节合并**（`{"path":["light"],"value":{…}}` 一次写多个键，
@@ -1757,24 +1849,40 @@ internal static class PostHandlers
         }
     }
 
-    /// <summary>数值节点：数字或字符串（含 "0x0300"）。取不到给 null。</summary>
+    /// <summary>
+    /// 数值节点：数字或字符串（含 "0x0300"）。取不到给 null。
+    ///
+    /// ⚠️ **非有限数一律当取不到**：`NumberStyles.Float` 认 `NaN` / `Infinity` /
+    ///    `-Infinity`，而调用方普遍是 `(int)Math.Round(x)` —— 那两个值转 int 会静默
+    ///    溢出成 `int.MinValue`，等于把一个荒谬的数字当成"用户要的值"（2026-12-06 审查 B10）。
+    /// </summary>
     private static double? Num(JsonNode? n)
     {
         if (n is not JsonValue v) return null;
         var kind = v.GetValueKind();
         if (kind == JsonValueKind.Number)
-            return double.TryParse(v.ToJsonString(), NumberStyles.Float,
-                CultureInfo.InvariantCulture, out var d) ? d : null;
+        {
+            if (!double.TryParse(v.ToJsonString(), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var d)) return null;
+            return double.IsFinite(d) ? d : null;
+        }
         if (kind != JsonValueKind.String) return null;
 
         var s = v.GetValue<string>().Trim();
         if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
             return int.TryParse(s[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var h)
                 ? h : null;
-        return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var dd) ? dd : null;
+        return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var dd)
+               && double.IsFinite(dd)
+            ? dd : null;
     }
 
-    private static int? OptInt(JsonNode? n) => Num(n) is { } v ? (int)v : null;
+    /// <summary>
+    /// 整数节点：超出 int 范围当取不到（`(int)double` 越界是静默回绕，不是饱和）。
+    /// 调用方本来都要再钳一次，这里只保证"荒谬的数值不会被当成一个正常的小数字"。
+    /// </summary>
+    private static int? OptInt(JsonNode? n)
+        => Num(n) is { } v && v is >= int.MinValue and <= int.MaxValue ? (int)v : null;
 
     private static string? Str(JsonNode? n)
         => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;

@@ -30,8 +30,11 @@ namespace QControl.App.Updates;
 ///    向导里点「安装」之后安装器自己会请我们退出（它先 POST /api/app/quit 再写文件），
 ///    中途点了取消则控制中心原封不动 —— 这比自己算退出时机稳。
 /// ⚠️ 为什么必须校验：安装包是从**用户可写的目录**（%LocalAppData%）里提权执行的，
-///    不校验就等于"谁改了这个文件谁就拿到管理员"。发布带 `SHA256.txt` 时哈希不符**一律拒绝**；
-///    发布没带校验和时只核体积，并在界面上如实写"未校验"。
+///    不校验就等于"谁改了这个文件谁就拿到管理员"。哈希不符**一律拒绝**并删掉；
+///    发布没带校验和时下载仍可完成（只核体积、界面写"未校验"），但**不会自动提权安装**
+///    —— 那种情况下"文件是不是官方那份"无法判断，只能让用户去发布页手动核对。
+/// ⚠️ `Install()` 在启动安装器**之前**会当场重算一遍 SHA256：下载完到用户点安装之间，
+///    包一直躺在可写目录里，只信下载那一刻的结论等于留了个 TOCTOU 窗口（2026-12-06 审查 S4）。
 /// ⚠️ 下载目录用 %LocalAppData% 而不是 ProgramData：提权进程与普通进程写的是同一个用户目录，
 ///    不会被 ACL 绊住；装完的残留也只是几十 MB，重下会覆盖。
 /// </summary>
@@ -196,20 +199,63 @@ internal sealed class UpdateDownload
     {
         string file;
         string tag;
+        string? expected;
+        bool verified;
         lock (_gate)
         {
             if (_state is "probing" or "downloading" or "cancelling" or "verifying")
                 return Fail("还在下载，等下载完再安装");
-            if (_file is not { Length: > 0 } f || _state is not ("ready" or "installing"))
+            // 已经在装：**不要再起第二个安装器**（界面按钮会置灰，但脚本/重复点击可能绕过）。
+            // 更要紧的是别在这里去算它的哈希 —— 安装器此刻正把文件占着。
+            if (_state is "installing") return Reply();
+            if (_file is not { Length: > 0 } f || _state is not "ready")
                 return Fail("还没下好安装包，先点「下载」");
             file = f;
             tag = _tag ?? "";
+            expected = _expectedSha;
+            verified = _verified;
         }
 
         if (!File.Exists(file))
         {
             lock (_gate) { _state = "idle"; _file = null; }
             return Fail("安装包不在了（被清理或杀软隔离），请重新下载");
+        }
+
+        // ---- 提权前复核（2026-12-06 审查 S4）----
+        // 包躺在**用户可写**的 %LocalAppData% 里，从"下载完 hash 通过"到"用户点安装"
+        // 之间有一段谁都能改它的窗口。所以这里必须**当场重算**，不能信下载那一刻的结论；
+        // 没拿到官方校验和的一律拒绝自动提权 —— 那种情况下"文件是不是官方那份"根本无从判断。
+        if (!verified || expected is not { Length: 64 })
+            return Fail("发布没有提供 SHA256 校验和，已拒绝自动提权安装；"
+                        + "请到发布页手动下载并核对 SHA256");
+
+        string actual;
+        try
+        {
+            actual = Sha256Of(file);
+        }
+        catch (Exception e)
+        {
+            lock (_gate) { _state = "error"; _error = "安装前复核失败：" + e.Message; }
+            return Reply();
+        }
+
+        lock (_gate) { _actualSha = actual; }
+
+        if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+        {
+            // 下载后被改过（或被下了半截）：删掉，别留一个"看起来能装"的文件在这儿。
+            TryDelete(file);
+            lock (_gate)
+            {
+                _state = "error";
+                _file = null;
+                _verified = false;
+                _error = "安装前复核 SHA256 不一致（文件在下载后被改动过），已删除并中止安装";
+            }
+            Log("安装前复核失败：文件已被改动，已删除");
+            return Reply();
         }
 
         try
@@ -612,6 +658,13 @@ internal sealed class UpdateDownload
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
+    /// <summary>同步算 SHA256（`Install` 里用：提权启动前必须"此刻这份字节"的哈希）。</summary>
+    private static string Sha256Of(string path)
+    {
+        using var fs = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
+    }
+
     // ---------------------------------------------------------------- 选择 / 落点
 
     /// <summary>
@@ -833,12 +886,20 @@ internal sealed class UpdateDownload
         lock (_gate) { _state = state; }
     }
 
+    /// <summary>
+    /// `ok` 与 `error` 必须出自**同一帧**：以前先 `Snapshot()` 再在锁外读 `_error`，
+    /// 下载线程插在两步之间就会得到「ok:true 且带 error」的矛盾回包（2026-12-06 审查 B8）。
+    /// Snapshot 自己也进这把锁 —— Monitor 可重入，这里拿到的仍是同一份状态。
+    /// </summary>
     private JsonObject Reply()
     {
-        var o = Snapshot();
-        o["ok"] = _error is null;
-        if (_error is not null) o["error"] = _error;
-        return o;
+        lock (_gate)
+        {
+            var o = Snapshot();
+            o["ok"] = _error is null;
+            if (_error is not null) o["error"] = _error;
+            return o;
+        }
     }
 
     /// <summary>失败：把原因写进状态（界面靠它显示一行说明），回 ok:false。</summary>

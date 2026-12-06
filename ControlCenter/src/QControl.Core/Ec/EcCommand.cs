@@ -213,6 +213,17 @@ public readonly record struct EcCommand
     public ushort GroupFor(EcSpec spec)
         => GroupOverride ?? (IsWrite ? spec.WriteGroup : spec.ReadGroup);
 
+    /// <summary>
+    /// 这一条**实际下发**是否构成写操作 —— 方向为写，或组号被覆盖到了非读组。
+    ///
+    /// <para>
+    /// 守卫必须以它为准，不能只看 <see cref="IsWrite"/>：`/api/ec/raw` 允许显式覆盖组号，
+    /// 于是 `Direction = Read` + `GroupOverride = 0xFB00` 能构造出一条"标着读、实际是写"的命令，
+    /// 只看方向就会把六道写守卫全跳过（2026-12-06 审查）。组号才是真正决定 EC 干读还是干写的字段。
+    /// </para>
+    /// </summary>
+    public bool WritesTo(EcSpec spec) => IsWrite || GroupFor(spec) != spec.ReadGroup;
+
     /// <summary>日志/报错里的写法（`0x0300 write`）。</summary>
     public override string ToString()
         => $"{CmdTable.Hex(Sub)} {(IsWrite ? "write" : "read")}";

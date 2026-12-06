@@ -218,6 +218,25 @@ public class EcCommandTests
     }
 
     [Fact]
+    public void 标着读但组号覆盖到写组也算写()
+    {
+        // S1 回归：`read:true` + 写组 会绕过全部六道写守卫，因为守卫只看方向标记。
+        // 判据必须是"实际下发的组号"，不是 Direction（2026-12-06 审查）。
+        var spec = Spec();
+        var sneaky = new EcCommand(0x0205, EcDirection.Read, EcArgs.Empty, spec.WriteGroup);
+
+        Assert.False(sneaky.IsWrite);
+        Assert.True(sneaky.WritesTo(spec));           // ← 修好后守卫会拦它
+
+        // 正常读命令 / 覆盖到读组的读命令都不算写
+        Assert.False(new EcCommand(0x0200, EcDirection.Read, EcArgs.Empty, spec.ReadGroup).WritesTo(spec));
+        Assert.False(EcCommand.Read(0x0200).WritesTo(spec));
+
+        // 写方向的无论如何都算写
+        Assert.True(EcCommand.Write(0x0205).WritesTo(spec));
+    }
+
+    [Fact]
     public void 组号来自档案不是写死的()
     {
         var other = Spec("""{"read_group":"0xAA00","write_group":"0xBB00"}""");

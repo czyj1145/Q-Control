@@ -606,16 +606,18 @@ internal static class Installer
     /// </summary>
     private static void ScheduleDeleteDirectory(string dir)
     {
+        var q = Quote(dir);
         StartDetachedScript("qcontrol-uninstall-",
             "@echo off\r\n" +
             "for /l %%i in (1,1,60) do (\r\n" +
-            $"  if not exist \"{dir}\" goto qc_done\r\n" +
-            $"  rmdir /s /q \"{dir}\" 2>nul\r\n" +
-            $"  if not exist \"{dir}\" goto qc_done\r\n" +
+            $"  if not exist {q} goto qc_done\r\n" +
+            $"  rmdir /s /q {q} 2>nul\r\n" +
+            $"  if not exist {q} goto qc_done\r\n" +
             "  ping -n 2 127.0.0.1 >nul\r\n" +          // 等 1 秒再试（ping 比 timeout 可靠）
             ")\r\n" +
             ":qc_done\r\n" +
-            "del /f /q \"%~f0\"\r\n");
+            "del /f /q \"%~f0\"\r\n" +
+            "rd \"%~dp0\" 2>nul\r\n");
         Log.Info("已安排删除安装目录（整目录，每秒重试直到消失）：" + dir);
     }
 
@@ -628,15 +630,49 @@ internal static class Installer
     /// </summary>
     private static void ScheduleDeleteFiles(IReadOnlyCollection<string> files)
     {
-        var body = new System.Text.StringBuilder();
+        var body = new StringBuilder();
         body.Append("for /l %%i in (1,1,15) do (\r\n");
-        foreach (var f in files) body.Append($"  del /f /q \"{f}\" 2>nul\r\n");
+        foreach (var f in files) body.Append($"  del /f /q {Quote(f)} 2>nul\r\n");
         body.Append("  ping -n 2 127.0.0.1 >nul\r\n");
         body.Append(")\r\n");
         body.Append("del /f /q \"%~f0\"\r\n");
+        body.Append("rd \"%~dp0\" 2>nul\r\n");
 
         StartDetachedScript("qcontrol-cleanup-", "@echo off\r\n" + body);
         Log.Info($"已安排退出后删除 {files.Count} 个占用中的旧文件（每轮重试，最多约 15 秒）");
+    }
+
+    /// <summary>
+    /// 把路径包成批处理里的双引号参数，并**转义 `%`**。
+    ///
+    /// `cmd.exe` 在双引号内照样展开 `%VAR%`：安装目录 / 旧文件名里只要有一个 `%`，
+    /// 脚本执行的就是另一条命令（`%TEMP%` 会被替换成临时目录，`%"` 之类的组合还可能把
+    /// 引号提前闭合）。批处理里字面 `%` 的写法是 `%%` —— 这是唯一可靠的做法，
+    /// 别指望 `^` 或引号能挡住它（2026-12-06 审查 S5）。
+    /// </summary>
+    private static string Quote(string path) => "\"" + path.Replace("%", "%%") + "\"";
+
+    /// <summary>
+    /// 延迟清理脚本的落点：`%ProgramData%\Q-Control\setup-tmp\`，并且**只给管理员/SYSTEM 写权限**。
+    ///
+    /// 为什么不再用 `Path.GetTempPath()`（2026-12-06 审查 S5）：那个目录当前用户可写，
+    /// 而脚本最后由**管理员**的 cmd.exe 执行、且 cmd 是逐行重读磁盘的 ——
+    /// 低权限进程在轮询窗口里改一下文件，就等于拿到一段管理员执行的代码。
+    /// 这里先建目录、再用 icacls 断开继承并只授 SYSTEM + Administrators 完全控制，
+    /// 本机其他用户对脚本连写都写不进去。加固失败也继续（至少不在 %TEMP% 里）。
+    /// </summary>
+    private static string ScriptDir()
+    {
+        var root = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        if (string.IsNullOrEmpty(root)) root = Path.GetTempPath();     // 极端兜底
+        var dir = Path.Combine(root, "Q-Control", "setup-tmp");
+        Directory.CreateDirectory(dir);
+
+        // S-1-5-18 = SYSTEM，S-1-5-32-544 = Administrators（SID 不随系统语言变）
+        var rc = RunHidden("icacls.exe",
+            $"\"{dir}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F /C /Q", 15000);
+        if (rc != 0) Log.Warn($"清理脚本目录加固失败（icacls 返回 {rc}）：{dir}");
+        return dir;
     }
 
     /// <summary>写一个临时 .cmd 并在隐藏窗口里放它自己跑（脚本末尾会把自己也删掉）。</summary>
@@ -644,7 +680,8 @@ internal static class Installer
     {
         try
         {
-            var cmd = Path.Combine(Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N") + ".cmd");
+            var dir = ScriptDir();
+            var cmd = Path.Combine(dir, prefix + Guid.NewGuid().ToString("N") + ".cmd");
             File.WriteAllText(cmd, content, Encoding.Default);   // cmd.exe 认的是 OEM 代码页
 
             var psi = new ProcessStartInfo("cmd.exe")
@@ -655,8 +692,9 @@ internal static class Installer
                 // ⚠️ 工作目录必须挪出安装目录。卸载器是从安装目录里双击起来的，不指定的话
                 //    cmd 继承它的 CWD —— 而"当前目录落在某个目录里"会让该目录**无法删除**
                 //    （rmdir 报"另一个程序正在使用此文件"，哪怕里面一个文件都不剩）。
-                //    临时目录里起脚本，删安装目录时就没有这层隐形占用。
-                WorkingDirectory = Path.GetTempPath(),
+                //    取脚本目录的**上一级**：脚本末尾要 `rd` 掉自己那一层，
+                //    当前目录落在里面的话连空目录都收不掉。
+                WorkingDirectory = Path.GetDirectoryName(dir) ?? dir,
                 Arguments = $"/c \"{cmd}\"",
             };
             Process.Start(psi);
