@@ -11,10 +11,11 @@ namespace QControl.App;
 ///
 /// 为什么要自己造负载：温度偏移靠"跟谁一起动"能算，风扇归属却算不出来 ——
 /// 一台闲置的机器上两路转速都是常数，相关性没有意义；而用户自己也未必愿意开游戏。
-/// 这里在采集快结束时给 CPU 加 30 秒满载（几个普通线程，低于普通优先级），
+/// 这里在采集快结束时给 CPU 加 45 秒满载（按逻辑核数起线程，每小段让一次时间片），
 /// 期间按 250ms 采帧，于是"哪一路转速跟着起来"变成了实打实的观测。
-/// 30 秒是 2026-11-14 真机两版对比后定下来的：13 秒只把温度推了 2°C，够不到风扇拐点
-/// （63→65°C，而多数模具 70°C 以上才明显加速）；拉长到 30 秒才可能把温升做过拐点。
+/// 时长是两轮真机对比后定的：13 秒只推 2°C（2026-11-14），30 秒在这台机器上
+/// 也只能推 8°C（2026-12-06，功耗稳定在 79W —— 这是 beast 档下 DPTF/BIOS 的动态墙，
+/// 用户态再加线程也顶不上去）。所以拉到 45 秒，让热量有更多时间积累过风扇拐点。
 ///
 /// 边界（报里都写明，不装懂）：
 ///   · **只加 CPU，不加 GPU**：程序里没有可用的 GPU 计算/渲染通道（界面是软件渲染），
@@ -23,16 +24,16 @@ namespace QControl.App;
 ///     这个方法分不出来 —— 由 <see cref="FanRoleAdvisor"/> 判成"不判"，不硬给结论；
 ///   · 离电 / 限频的机器上负载可能拉不起功耗，这一轮同样只留下"没拉起来"的记录。
 ///
-/// 安全：只跑普通用户态线程，不加电压、不改频率、不写 EC；约 40 秒后一定停（finally 里停）。
+/// 安全：只跑普通用户态线程，不加电压、不改频率、不写 EC；约 53 秒后一定停（finally 里停）。
 /// 期间暂停自己的风扇曲线 —— 它每秒写一次 UFA，会和"固件自己在调速"混在一起。
 /// </summary>
 internal static class CpuLoadProbe
 {
-    /// <summary>总时长：3 秒基线 + 30 秒负载 + 5 秒恢复。</summary>
-    public const int TotalSeconds = 38;
+    /// <summary>总时长：3 秒基线 + 45 秒负载 + 5 秒恢复。</summary>
+    public const int TotalSeconds = 53;
 
     private const int BaseMs = 3000;
-    private const int LoadMs = 30000;
+    private const int LoadMs = 45000;
     private const int SampleMs = 250;
 
     /// <summary>这一段的产出：给推断用的三段帧 + 给采集包的摘要。</summary>
@@ -62,15 +63,11 @@ internal static class CpuLoadProbe
         var sw = Stopwatch.StartNew();
         var stopBurnAt = BaseMs + LoadMs;
         var durationMs = TotalSeconds * 1000;
-        // ⚠️ 要**每个逻辑核一个线程**（2026-12-06 用户实测"满载还是太小"）：
-        //    以前是 ProcessorCount - 1 且**封顶 8** —— 这台 24 线程的机器只压到 1/3，
-        //    温度和功耗都拉不起来，风扇那一段自然看不出变化。
-        // ⚠️ **留出 4 个核给界面与采样**（2026-12-06 第四次调，真机对比）：
-        //    · 24 个 Normal：界面卡死、顶栏"数据未更新"（用户报障），采样线程被抢；
-        //    · 24~48 个 BelowNormal：界面不卡，但负载偏轻；
-        //    · 20 个 Normal（现在）：采样心跳 0~0.5 秒、接口照常响应，负载 sustained ~79W。
-        //      （24 个 Normal 那次读到 133W 是短时突发，稳定值仍是这台机器的 PL1 上限。）
-        var threads = Math.Clamp(Environment.ProcessorCount - 4, 1, 60);
+        // ⚠️ 按核数伸缩、每个核都用上（2026-12-06 第五次调）：
+        //   留 4 核的做法在 4 核机器上等于只剩 1 个线程 —— 别的机器核数不同，不能写死预留量。
+        //   "卡死"的根因也不在线程数，而在不让出时间片：每小段 Sleep(0)（见 Burn）之后
+        //   界面与采样随时能上，就不需要预留核。
+        var threads = Math.Clamp(Environment.ProcessorCount, 2, 64);
 
         var burnStarted = false;
         var burnStopped = false;
@@ -293,6 +290,12 @@ internal static class CpuLoadProbe
                             x = Vector.SquareRoot(x * seed + new Vector<float>(k));
                             n = (n + k) * 1103515245 + 12345;
                         }
+                        // ⚠️ 每一小段让一次时间片（2026-12-06 用户报障"加负载时界面卡死"）：
+                        //    Sleep(0) 把当前时间片余量让给**同优先级的就绪线程**，也就是
+                        //    UI Dispatcher 和 EC 采样线程（它们也是 Normal），几乎不损失
+                        //    利用率，却再也不会把界面与采样饿死。别用 Sleep(1)：那会让
+                        //    功耗掉一截（实测 BelowNormal / 让出过多只有 ~79W）。
+                        Thread.Sleep(0);
                     }
                     Interlocked.Exchange(ref _sink, (long)x[0] ^ n);
                 })

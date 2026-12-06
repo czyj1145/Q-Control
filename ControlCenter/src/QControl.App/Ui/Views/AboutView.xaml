@@ -285,7 +285,7 @@
                    用户要在原厂控制中心里操作，主窗口多半被压在后面，内嵌面板得来回 Alt-Tab。 -->
               <TextBlock x:Name="AdoptPrivacy" Style="{StaticResource SetDesc}" TextWrapping="Wrap"
                          Margin="0,8,0,0"
-                         Text="完整采集会写 EC（性能档 / 背光 / 风扇各一次，都恢复）并让 CPU 满载 30 秒；报告不含序列号、UUID、MAC、IP、用户名与路径。只读采集一个字节都不写。"/>
+                         Text="完整采集会写 EC（性能档 / 背光 / 风扇各一次，都恢复）并让 CPU 满载 45 秒；报告不含序列号、UUID、MAC、IP、用户名与路径。只读采集一个字节都不写。"/>
             </StackPanel>
           </DockPanel>
         </Border>

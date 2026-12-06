@@ -73,8 +73,15 @@ internal static class MachineAdopt
             }
             : null;
 
+        // 引导小窗的「停止」在**所有阶段**都可用（2026-12-06）：它只置这个标志，
+        // 真正停下来由各阶段边界的检查做 —— 不能把用户丢在一段跑完才响应的流程里。
+        JsonObject? CancelAbort() => st.ObserveStopRequested
+            ? new JsonObject { ["ok"] = false, ["error"] = "采集已取消（本轮没有写档案）" }
+            : null;
+
         // 2) 多帧采样（唯一"慢"的部分，调用方必须放后台线程）
         var (samples, refs, sampleNotes) = Sample(st, span, stage);
+        if (CancelAbort() is { } cancelled) return cancelled;
         if (ContendedAbort() is { } aborted) return aborted;
 
         // 3) 推断 + 草案
@@ -121,6 +128,7 @@ internal static class MachineAdopt
         //       判不出归属时（两路一起升 / 负载没拉起来）只留 notes，不动布局。
         step(3);
         var loadOut = CpuLoadProbe.Run(st, stage);
+        if (CancelAbort() is { } cancelled2) return cancelled2;
 
         // 负载那一段的帧也参与温度推断：稳态采样的 20 秒常常是空载，温度不动 ⇒ 相关性算不出来。
         // 只补缺：已有结论来自更早的一整段采样，冲突时不被覆盖。
@@ -145,6 +153,7 @@ internal static class MachineAdopt
         //          那条自检测的是"读得多快"，前面写东西会让它测出的间隔不作数。
         var sweepOut = FanSweepProbe.Run(st, probe, stage);
         report["fan_sweep"] = sweepOut.Json.DeepClone();
+        if (CancelAbort() is { } cancelled3) return cancelled3;
         if (ContendedAbort() is { } aborted2) return aborted2;
 
         var generic = EmbeddedData.ReadObject("devices/quanta-gmwmi-generic.json");

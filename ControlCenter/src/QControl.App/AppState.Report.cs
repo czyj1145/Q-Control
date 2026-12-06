@@ -324,6 +324,10 @@ public sealed partial class AppState
     /// </summary>
     public JsonObject ExportMachineProfile(int seconds, bool probe = false, int observeSeconds = 0)
     {
+        // 上一轮取消/提前结束时留下的标志不能带进这一轮 —— 否则新采集会在第一个
+        // 阶段边界就被当成"用户又点了取消"（2026-12-06）。
+        ResetObserveStop();
+
         // 原厂在跑 ⇒ 采不了：这条流程的前半段（读机型 / 采样 / 写验证 / 加负载）全要读写 EC，
         // 而闸门此刻把通道整个让给了原厂（见 EcContention）。界面会先弹「退出原厂」那道门，
         // 这里是兜底 —— 直接跑接口（脚本 / 旧界面）也不能采出个空包。

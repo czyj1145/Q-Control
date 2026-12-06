@@ -174,10 +174,10 @@ internal sealed partial class GuideWindow : Window
             DoneButton.Content = "完成这步";
             DoneButton.IsEnabled = SkipButton.IsEnabled = false;
             BackButton.IsEnabled = ExtendButton.IsEnabled = false;
-            // 「等原厂」那一段最多 90 秒：这时**必须能停**，否则用户改了主意就只能等
-            // 或直接杀程序（2026-12-06）。标定阶段不能停 —— 那一段停了也没有可交付的结果，
-            // 而后端正握着 EC 通道。
-            StopButton.IsEnabled = waitingVendor;
+            // ⚠️ 采集**任何阶段**都能停（2026-12-06 用户报障：以前只有"等原厂"那一步
+            // 能停，其余阶段按了没反应，只能干等或杀程序）。后端在各阶段边界检查
+            // ObserveStopRequested 并作废本轮；这里只负责把按钮摆出来。
+            StopButton.IsEnabled = true;
             _index = -1;
             _frames = 0;
             PaintStepBar(0, AdoptGuide.Steps.Count, finished: false, steps: null);

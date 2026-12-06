@@ -117,7 +117,7 @@ internal static class VendorPrompt
 
     /// <summary>完整采集那一段：写什么、写几次、会响会热，一次说清（"可能修改设置"等于没说）。</summary>
     private const string WritePart =
-        "会写两次 EC：性能档、背光，各读回后恢复（约 15 秒，不碰风扇）；最后 CPU 满载 30 秒（会热会响）。"
+        "会写两次 EC：性能档、背光，各读回后恢复（约 15 秒，不碰风扇）；最后 CPU 满载 45 秒（会热会响）。"
         + "只想读就取消，改点「只读采集」。";
 
     /// <summary>只读采集那一段：不写、但照样花时间。</summary>
@@ -128,5 +128,5 @@ internal static class VendorPrompt
     /// </remarks>
     private const string ReadOnlyPart =
         "全程不写 EC：只读数据、只抓原厂下发的写命令（唯一例外：你开着自定义风扇时，"
-        + "采集前会先把它交回固件，那一次是写）；最后仍有 CPU 满载 30 秒（会热会响）。";
+        + "采集前会先把它交回固件，那一次是写）；最后仍有 CPU 满载 45 秒（会热会响）。";
 }

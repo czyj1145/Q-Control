@@ -481,8 +481,8 @@ public partial class AboutView : UserControl
             // （一行字既当说明又当进度，用户得盯着它变才看得懂自己等到哪了）。
             AdoptState.Text = probe ? "采集中（会写两次 EC）" : "采集中（只读，不写 EC）";
             AdoptHint.Text = gate == VendorGate.SkipGuide
-                ? "全程约 1 分半（跳过引导，只采本机这一段）"
-                : "全程约 2 分钟；中途会提示你打开原厂控制中心，照小窗点几步";
+                ? "全程约 2 分钟（跳过引导，只采本机这一段）"
+                : "全程约 2 分半；中途会提示你打开原厂控制中心，照小窗点几步";
             AdoptProgressBox.Visibility = Visibility.Visible;
             RenderAdoptProgress(1, "读机型信息…");
             StartAdoptPoll();
