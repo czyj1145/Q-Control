@@ -365,7 +365,9 @@ public sealed partial class AppState : IDisposable
         //    APMD 照样不动），按 daemon 判断会让 FN+3 永远让位给一个不干活的进程。
         _hotkey = new HotkeyService(_ec, _fan, _model, _osd,
             () => VendorRunning().Any(n => string.Equals(
-                n?.GetValue<string>(), "ControlCenter.exe", StringComparison.OrdinalIgnoreCase)));
+                n?.GetValue<string>(), "ControlCenter.exe", StringComparison.OrdinalIgnoreCase)),
+            // 采集/观察期间 FN 热键只提示不动作：那两下都会写 EC，会把正在采的帧带偏。
+            () => AdoptStep > 0 || Observing);
 
         _keyWatch = new Osd.KeyWatch(_osd);
         _mediaKeys = new Osd.MediaKeyWatch(_osd);

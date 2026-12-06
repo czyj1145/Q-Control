@@ -141,14 +141,26 @@ internal sealed class HotkeyService : IDisposable
     private string? _cbwmiError;
 
     public HotkeyService(EcHal ec, FanCurveEngine fan, ModelStore model, OsdWindow osd,
-                         Func<bool> vendorUiRunning)
+                         Func<bool> vendorUiRunning, Func<bool>? probing = null)
     {
         _ec = ec;
         _fan = fan;
         _model = model;
         Osd = osd;
         _vendorUiRunning = vendorUiRunning;
+        _probing = probing ?? (static () => false);
     }
+
+    /// <summary>
+    /// 采集/观察是否正在进行（`AdoptStep &gt; 0 || Observing`）。
+    ///
+    /// <para>
+    /// 采集的前提是"我们不要在写"：FN+3 会写 0x0300、FN+1 会写 UFA=100 —— 这两下要是
+    /// 落在采样/扫速/加负载那几段里，帧就被自己的写入带偏了，而且用户在包里看不出来。
+    /// 所以采集期间**只提示不动作**（2026-12-06）。
+    /// </para>
+    /// </summary>
+    private readonly Func<bool> _probing;
 
     /// <summary>原厂界面进程（`ControlCenter.exe`）在不在跑 —— 它在的时候 FN+3 由它同步，我们不能抢。</summary>
     private readonly Func<bool> _vendorUiRunning;
@@ -321,6 +333,14 @@ internal sealed class HotkeyService : IDisposable
         if (_vendorUiRunning())
         {
             // 原厂界面负责同步，我们只等差分读到结果（读不到就是它也没在同步）
+            return;
+        }
+
+        if (_probing())
+        {
+            // 采集期间不切档：那一下写进 EC 会把正在采的帧带偏（见 _probing 的说明）。
+            ShowOsd("perf", "性能模式", "采集中，先不改档位", "warn");
+            Console.WriteLine("[hotkey] 采集中，FN+3 切档已忽略");
             return;
         }
 
@@ -715,6 +735,16 @@ internal sealed class HotkeyService : IDisposable
         _fanEvents++;
 
         var max = detail[FanFmaxOffset] != 0;
+
+        // 采集期间不接管风扇：ApplyHwMax 会写 UFA=100（曲线没在跑时也一样，见它的说明），
+        // 那一下会把扫速/加负载的转速样本带偏。镜像状态照记，动作不做。
+        if (_probing())
+        {
+            ShowOsd("fan", "风扇", "采集中，先不动风扇", "warn");
+            Console.WriteLine("[hotkey] 采集中，FN+1 已忽略（不写 UFA）");
+            return;
+        }
+
         var prev = FanHwMax;
         _fanHwMax = max;
         _fanHwMaxKnown = true;
