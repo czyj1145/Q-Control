@@ -58,8 +58,10 @@ internal static class FanSweepProbe
     /// 跑一遍扫速。返回的样本喂给 <see cref="FanLayoutAdvisor"/>，JSON 段进采集包。
     /// </summary>
     /// <param name="requested">用户选的是完整采集（true）还是只读采集（false）。</param>
-    public static Result Run(AppState st, bool requested, Action<string> stage)
+    /// <param name="stop">提前结束信号（界面「结束」）。返回 true 就收档并把风扇交回固件。</param>
+    public static Result Run(AppState st, bool requested, Action<string> stage, Func<bool>? stop = null)
     {
+        stop ??= static () => false;
         var notes = new List<string>();
         var samples = new List<LayoutSample>();
         var json = new JsonObject { ["ran"] = false, ["duties"] = new JsonArray(HighDuty, LowDuty) };
@@ -85,12 +87,15 @@ internal static class FanSweepProbe
             stage($"风扇扫速：拉满 {HighDuty}%…");
             st.Ec.SetFans(HighDuty, HighDuty);
             Thread.Sleep(HoldMs);
-            Collect(st, samples);
+            Collect(st, samples, stop);
 
-            stage($"风扇扫速：降到 {LowDuty}%…");
-            st.Ec.SetFans(LowDuty, LowDuty);
-            Thread.Sleep(HoldMs);
-            Collect(st, samples);
+            if (!stop())
+            {
+                stage($"风扇扫速：降到 {LowDuty}%…");
+                st.Ec.SetFans(LowDuty, LowDuty);
+                Thread.Sleep(HoldMs);
+                Collect(st, samples, stop);
+            }
         }
         catch (Exception e)
         {
@@ -125,10 +130,11 @@ internal static class FanSweepProbe
     }
 
     /// <summary>采帧：每 <see cref="SampleMs"/> 一帧，采满 <see cref="FramesPerStep"/> 帧。</summary>
-    private static void Collect(AppState st, List<LayoutSample> into)
+    private static void Collect(AppState st, List<LayoutSample> into, Func<bool> stop)
     {
         for (var i = 0; i < FramesPerStep; i++)
         {
+            if (stop()) return;
             if (i > 0) Thread.Sleep(SampleMs);
             var frame = EcSampling.StatusFrame(st);
             // 参照值（CPU 功耗 / 温度）与风扇偏移无关，留 NaN —— 与观察那一段同口径。

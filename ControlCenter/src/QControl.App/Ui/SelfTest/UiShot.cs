@@ -131,8 +131,8 @@ internal static class UiShot
     }
 
     /// <summary>
-    /// 引导弹窗的示例快照：取**最长的一句提示**（风扇那步的 Auto / Max），
-    /// 并让前四步都已完成 —— 步骤条最长、按钮全可用，排版问题才藏不住。
+    /// 引导弹窗的示例快照：取**最长的一句提示**（键盘分区那句），
+    /// 并让最后一步之前的都已完成 —— 步骤条最长、按钮全可用，排版问题才藏不住。
     /// </summary>
     private static JsonObject GuideDemoView(bool warmup = false)
     {
@@ -158,10 +158,10 @@ internal static class UiShot
             {
                 ["id"] = AdoptGuide.Steps[i].Id,
                 ["title"] = AdoptGuide.Steps[i].Title,
-                ["frames"] = i < 4 ? 2 : 0,
-                ["done"] = i < 4,
+                ["frames"] = i < AdoptGuide.Steps.Count - 1 ? 2 : 0,
+                ["done"] = i < AdoptGuide.Steps.Count - 1,
                 ["skipped"] = false,
-                ["current"] = i == 4,
+                ["current"] = i == AdoptGuide.Steps.Count - 1,
             });
         }
         var last = AdoptGuide.Steps[^1];

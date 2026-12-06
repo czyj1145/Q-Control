@@ -27,7 +27,7 @@ internal sealed partial class GuideWindow : Window
     /// <summary>刚点过「再等 60 秒」：在那之后的几秒里把这句留在提示行上，别让用户以为没点着。</summary>
     private DateTimeOffset _extendedUntil = DateTimeOffset.MinValue;
 
-    /// <summary>五段步骤条的格子（构造时按 XAML 顺序填）。</summary>
+    /// <summary>步骤条的格子（构造时按 XAML 顺序填；步骤比格子少时多出来的会藏掉）。</summary>
     private Border[] _segs = [];
 
     /// <summary>已经启动脉动动画的那一格（-1 = 没有）。见 <see cref="PaintStepBar"/>。</summary>
@@ -141,7 +141,9 @@ internal sealed partial class GuideWindow : Window
     {
         if (_api is null) return;
         _api.RequestObserveStop();
-        StepHint.Text = "已请求结束，正在生成档案…";
+        // 观察段结束 = 已经抓到的照常出档案；标定期结束 = 本轮作废。
+        // 这句两种都成立，别写死"正在生成档案"（前 3 段结束其实不写档案）。
+        StepHint.Text = "已请求结束，正在收尾…";
     }
 
     /// <summary>按真实快照渲染。抓到几条是数出来的，一步没抓到就直说。</summary>
@@ -167,7 +169,7 @@ internal sealed partial class GuideWindow : Window
             StepHint.Text = Text(g["stage"]) is { Length: > 0 } s0
                 ? s0
                 : waitingVendor
-                    ? "打开后自动继续（最多等 90 秒）；不想做了就点「停止」"
+                    ? "打开后自动继续（最多等 90 秒）；不想做了就点「结束」"
                     : "读机型、采样 EC 帧；标定完会提示你打开原厂做引导";
             Frames.Text = "标定完会提示你打开原厂，按钮才会亮";
             SetForeground(Frames, "DimBrush");
@@ -237,7 +239,7 @@ internal sealed partial class GuideWindow : Window
     }
 
     /// <summary>
-    /// 画小窗顶部的五段步骤条。已完成段压暗铺实色、当前段脉动、还没到的是灰轨道 ——
+    /// 画小窗顶部的步骤条（格子数按实际步骤数取）。已完成段压暗铺实色、当前段脉动、还没到的是灰轨道 ——
     /// 与关于页那条采集进度同一套语言，用户在两处看到的是同一个意思。
     /// <paramref name="index"/> 是**后端报的当前步**（不是我们数的）。
     /// </summary>
@@ -290,7 +292,7 @@ internal sealed partial class GuideWindow : Window
                 seg.SetResourceReference(Border.BackgroundProperty, "LineBrush");
             }
 
-            // 悬停看全名与状态：小窗放不下五个步骤名，但"第几格是哪一步"得能问出来
+            // 悬停看全名与状态：小窗放不下所有步骤名，但"第几格是哪一步"得能问出来
             var step = steps is not null && i < steps.Count ? steps[i] as JsonObject : null;
             var title = Text(step?["title"]) ?? "";
             var state = Bool(step?["skipped"]) && i < index ? "没有这项"

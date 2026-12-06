@@ -49,7 +49,10 @@ public class AdoptGuideTests
     private static ObservedWrite Gfx(int value, double atSeconds)
         => W(OemObservation.SubGfx, T0.AddSeconds(atSeconds), (4, (byte)value));
 
-    /// <summary>一次"五步都做对"的完整场景。显卡帧故意落在所有标记之后：它靠整轮观察当佐证。</summary>
+    /// <summary>
+    /// 一次"四步都做对"的完整场景。显卡帧故意落在所有标记之后：它靠整轮观察当佐证；
+    /// 风扇帧同理 —— 风扇没有引导步骤，按整轮观察的原厂 0x0205 认定（2026-12-06）。
+    /// </summary>
     private static (List<ObservedWrite> Writes, List<GuideMark> Marks) Perfect()
     {
         var writes = new List<ObservedWrite>
@@ -64,7 +67,7 @@ public class AdoptGuideTests
         var marks = new List<GuideMark>
         {
             M("perf_office", 3), M("perf_game", 6), M("perf_beast", 9),
-            M("keyboard", 14), M("fan", 17),
+            M("keyboard", 14),
         };
         return (writes, marks);
     }
@@ -108,7 +111,7 @@ public class AdoptGuideTests
         var marks = new List<GuideMark>
         {
             M("perf_office", 3), M("perf_game", 6), M("perf_beast", 9),
-            M("keyboard", 12), M("fan", 13, skipped: true),
+            M("keyboard", 12),
         };
 
         var r = AdoptGuide.Analyze(writes, marks, T0, knownZoneAddrs: [5, 4, 3]);
@@ -138,7 +141,7 @@ public class AdoptGuideTests
         var marks = new List<GuideMark>
         {
             M("perf_office", 3), M("perf_game", 6), M("perf_beast", 9),
-            M("keyboard", 12), M("fan", 13, skipped: true),
+            M("keyboard", 12),
         };
 
         var r = AdoptGuide.Analyze(writes, marks, T0, knownZoneAddrs: [5, 4, 3]);
@@ -176,7 +179,7 @@ public class AdoptGuideTests
     }
 
     [Fact]
-    public void 五步都做对时四项能力全开()
+    public void 四步都做对时四项能力全开()
     {
         var (w, m) = Perfect();
         var r = Analyze(w, m);
@@ -327,9 +330,7 @@ public class AdoptGuideTests
         // fan_slots [d0/a/d2] + fan_manual=true（d2 恒写 255 = 不用）。
         // 所以判据是"落在档案这张表里"，不是"把这张表填满"。
         var writes = new List<ObservedWrite> { Fan(2, 60, 50, 0) };
-        var marks = new List<GuideMark> { M("fan", 3) };
-
-        var r = Analyze(writes, marks);
+        var r = Analyze(writes, []);
 
         Assert.True(r.Caps["fan_manual"]!.GetValue<bool>());
         Assert.True(r.Caps["fan_curve"]!.GetValue<bool>());
@@ -345,9 +346,8 @@ public class AdoptGuideTests
         {
             W(OemObservation.SubFan, T0.AddSeconds(2), (4, 60), (8, 50), (12, 0xFF)),
         };
-        var marks = new List<GuideMark> { M("fan", 3) };
 
-        var r = Analyze(writes, marks);
+        var r = Analyze(writes, []);
 
         Assert.Equal(new[] { "a", "d0" },
             r.Evidence["fan_slots"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray());
@@ -368,9 +368,8 @@ public class AdoptGuideTests
         {
             W(OemObservation.SubFan, T0.AddSeconds(2), (4, 60), (9, 50)),
         };
-        var marks = new List<GuideMark> { M("fan", 3) };
 
-        var r = Analyze(writes, marks);
+        var r = Analyze(writes, []);
 
         Assert.False(r.Caps["fan_manual"]!.GetValue<bool>());
         Assert.Contains(r.Missing, x => x.Contains("槽位"));
@@ -396,18 +395,21 @@ public class AdoptGuideTests
     [Fact]
     public void 没有标记时什么都不确认()
     {
-        // 没有标记 ⇒ 五步一步都不推断：否则会把五步全写成"没走到"、caps 全部显式 false，
+        // 没有标记 ⇒ 引导那几步一条都不推断：否则会把每步都写成"没走到"、caps 全部显式 false，
         // 等于用"没观察"覆盖 OemObservation 已经认到的能力（2026-11-14 改）。
-        // 显卡那条恒开（默认能切），但它不算"确认"，所以 AnyConfirmed 仍为 false。
+        // 显卡（默认开）与风扇（按整轮观察的 0x0205 认定）在循环外，不受影响，
+        // 但它们都不算"照做确认"，所以 AnyConfirmed 仍为 false。
         var writes = new List<ObservedWrite> { Perf(2, 2), Light(5, 3), Fan(4, 50, 50, 40) };
         var r = AdoptGuide.Analyze(writes, [], T0);
 
         Assert.False(r.AnyConfirmed);
         Assert.Empty(r.Caps["perf_modes"]!.AsArray());
         Assert.True(r.Caps["gfx_switch"]!.GetValue<bool>());
-        // 五步一条都不出现，findings 里只有显卡那一条
-        var only = Assert.Single(r.Findings.OfType<JsonObject>());
-        Assert.Equal("gfx", only["step"]?.GetValue<string>());
+        // 引导步骤一条都不出现：findings 里只有显卡与风扇那两条（都没有引导步骤）
+        var others = r.Findings.OfType<JsonObject>()
+                      .Where(o => o["step"]?.GetValue<string>() is not ("gfx" or "fan"))
+                      .ToList();
+        Assert.Empty(others);
     }
 
     // ---------------------------------------------------------------- 窗口边界
@@ -509,7 +511,7 @@ public class AdoptGuideTests
         var marks = new List<GuideMark>
         {
             M("perf_office", 3), M("perf_game", 6), M("perf_beast", 9),
-            M("keyboard", 14), M("fan", 17),
+            M("keyboard", 14),
         };
 
         var r = Analyze(writes, marks);
@@ -564,18 +566,14 @@ public class AdoptGuideTests
     }
 
     [Fact]
-    public void 引导步骤不含需要重启的显卡切换()
+    public void 引导步骤不含需要重启的显卡切换也不含风扇()
     {
-        Assert.Equal(5, AdoptGuide.Steps.Count);
+        Assert.Equal(4, AdoptGuide.Steps.Count);
         Assert.DoesNotContain(AdoptGuide.Steps, x => x.Id == "graphics");
-        // 风扇那一步必须覆盖**两种真实界面**（2026-12-06 第二次改）：
-        // 有的模具是手动转速条，有的只有「自定义风扇 / 风扇模式」（广达 NL5 就是后者）——
-        // 只写"拉到 40%"等于让用户去点一个不存在的控件。Fn+1 也别提：固件自己调速，
-        // EC 里没有写命令，抓不到。
-        var fanHint = AdoptGuide.Steps.Single(x => x.Id == "fan").Hint;
-        Assert.Contains("自定义风扇", fanHint);
-        Assert.Contains("没有这项", fanHint);
-        Assert.DoesNotContain("Fn+1", fanHint);
+        // 风扇不排步骤（2026-12-06）：原厂在跑时我们整个让出了 EC、读不到转速，
+        // 让用户在吵的地方再拉一遍既拿不到转速样本，也只是多一步。
+        // 风扇能力改成按整轮观察的 0x0205 写帧认定。
+        Assert.DoesNotContain(AdoptGuide.Steps, x => x.Id == "fan");
     }
 
     [Fact]
@@ -587,9 +585,8 @@ public class AdoptGuideTests
             W(OemObservation.SubFan, T0.AddSeconds(2), (4, 100), (8, 100), (12, 100)),
             W(OemObservation.SubFan, T0.AddSeconds(2.5), (4, 0), (8, 0), (12, 0xFF)),
         };
-        var marks = new List<GuideMark> { M("fan", 3) };
 
-        var r = Analyze(writes, marks);
+        var r = Analyze(writes, []);
 
         Assert.Contains(r.Notes, x => x.Contains("Auto / Max"));
     }
@@ -665,7 +662,6 @@ public class AdoptGuideTests
             M("perf_game", 40.262),
             M("perf_beast", 45.023),
             M("keyboard", 68.045),
-            M("fan", 98.032),
            ]);
 
     [Fact]
@@ -714,7 +710,8 @@ public class AdoptGuideTests
         Assert.False(AdoptGuide.CountsForStep(1, OemObservation.SubBacklight));
         Assert.True(AdoptGuide.CountsForStep(3, OemObservation.SubBacklight));
         Assert.False(AdoptGuide.CountsForStep(3, OemObservation.SubFan));
-        Assert.True(AdoptGuide.CountsForStep(4, OemObservation.SubFan));
+        // 索引 4 已经越界（风扇不再是引导步骤）⇒ 不数任何子命令
+        Assert.False(AdoptGuide.CountsForStep(4, OemObservation.SubFan));
         Assert.False(AdoptGuide.CountsForStep(99, OemObservation.SubPerf));
     }
 
@@ -738,7 +735,8 @@ public class AdoptGuideTests
 
         // 三个分区各一条（按内容去重，同一地址不同颜色才算两条）
         Assert.Equal(3, r.Evidence["keyboard"]!.AsArray().Count);
-        Assert.NotEmpty(r.Evidence["fan"]!.AsArray());
+        // 风扇没有引导步骤，所以没有"风扇这一步的原始报文"；槽位仍按整轮观察留在 fan_slots
+        Assert.Null(r.Evidence["fan"]);
         Assert.Equal(new[] { "a", "d0", "d2" },
             r.Evidence["fan_slots"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray());
     }
@@ -802,8 +800,7 @@ public class AdoptGuideTests
     public void 观察到的槽位只是档案表的子集时不改ec_fan_slots()
     {
         var writes = new List<ObservedWrite> { Fan(2, 60, 50, 0xFF) };
-        var marks = new List<GuideMark> { M("fan", 3) };
-        var r = Analyze(writes, marks);
+        var r = Analyze(writes, []);
 
         var profile = new JsonObject
         {

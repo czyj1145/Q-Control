@@ -58,8 +58,9 @@ internal static class CpuLoadProbe
         var recovery = new List<LayoutSample>();
 
         var fanWasRunning = st.Fan.Running;
-        // 上一段（引导观察）里点过「结束」的话这个标记还是 true —— 不清掉这一段会一帧都采不到。
-        st.ResetObserveStop();
+        // ⚠️ 这里**不**清 ObserveStopRequested（2026-12-06）：清掉就等于把用户在采样/写验证
+        //    那两段里按下的「结束」吞掉 —— 他得再等完 53 秒满载才有反应。本轮标志只在
+        //    AppState.ExportMachineProfile 入口清一次。
         var sw = Stopwatch.StartNew();
         var stopBurnAt = BaseMs + LoadMs;
         var durationMs = TotalSeconds * 1000;

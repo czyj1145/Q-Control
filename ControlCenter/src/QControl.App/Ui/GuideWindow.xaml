@@ -46,13 +46,13 @@
             MouseLeftButtonDown="DragBar_MouseDown"
             ToolTip="按住拖动，把小窗挪到不挡原厂窗口的地方">
         <TextBlock Text="引导适配" Style="{StaticResource CardTitle}" Margin="0"/>
-        <TextBlock x:Name="StepNo" Text="1/5" HorizontalAlignment="Right"
+        <TextBlock x:Name="StepNo" Text="1/4" HorizontalAlignment="Right"
                    VerticalAlignment="Center" Style="{StaticResource SetDesc}" Margin="0"/>
       </Grid>
 
-      <!-- 五段步骤条（2026-11-17）：哪几步做完了、现在在第几步，一眼看完。
+      <!-- 步骤条（2026-11-17）：哪几步做完了、现在在第几步，一眼看完。
            原来那行「1 办公 ✓ · 2 游戏 ✓ · …」在小窗里要读两遍才理清顺序。
-           格子均分，悬停显示该步全名与状态。 -->
+           格子均分，悬停显示该步全名与状态；步骤数少于格子数时多出来的格子会藏掉。 -->
       <Grid Height="4" Margin="0,10,0,0">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>

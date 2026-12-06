@@ -277,6 +277,13 @@ public partial class AboutView : UserControl
     //     以前它调 save:false 重新采一份，用户拿到的是"和发给我们的不一样"的另一份）。
 
     private bool _adoptBusy;
+
+    /// <summary>
+    /// 这一轮采集里用户按过「结束」。只用来决定**收尾怎么说**：
+    /// 前 3 段结束 ⇒ 本轮作废（后端不写档案）；第 4 段结束 ⇒ 已抓到的写帧照常出档案。
+    /// 两种都要说清，不能让状态行停在"采集中"。
+    /// </summary>
+    private bool _adoptStopping;
     private string? _adoptPackPath;
     private string? _adoptText;
     private string? _adoptIssueTitle;
@@ -470,6 +477,9 @@ public partial class AboutView : UserControl
             if (gate == VendorGate.Cancel) return;
 
             SetAdoptBusy(true);
+            _adoptStopping = false;
+            AdoptStopButton.IsEnabled = true;
+            AdoptStopButton.Visibility = Visibility.Visible;
             // 上一轮的产物按钮必须先收掉：它们指向的是**上一次**的采集包/档案，
             // 这一轮还在跑的时候点「提交」「重启」等于拿旧结果当新结果用
             // （2026-11-13 用户实测：采集进行中这两颗按钮还能点）。
@@ -499,7 +509,11 @@ public partial class AboutView : UserControl
             {
                 var why = Text(result.Raw?["error"]);
                 Toast(result.Why(why ?? "采集失败"), false);
+                // 用户在「结束」上主动停了：状态行要如实说"结束了"，不能停在"采集中"
+                // （字还亮着他就以为还要等）；作废不写档案这件事后端已经在 error 里说了。
+                AdoptState.Text = _adoptStopping ? "已结束 · 本轮没写档案" : "采集失败";
                 AdoptHint.Text = restore;
+                AdoptHint.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
                 return;
             }
 
@@ -576,6 +590,8 @@ public partial class AboutView : UserControl
             StopAdoptPoll();
             HideAdoptProgress();
             _adoptBusy = false;
+            _adoptStopping = false;
+            AdoptStopButton.IsEnabled = true;
             SetAdoptBusy(false);
         }
     }
@@ -738,7 +754,8 @@ public partial class AboutView : UserControl
 
         // 第 4 段在等用户打开原厂：那一步的提示必须显眼（2026-12-06）。
         // 之前只写在进度行里，用户盯着进度条以为程序卡了 —— 而它正等着他去开原厂。
-        if (step == 4)
+        // ⚠️ 用户已经按了「结束」就不再改这行：否则"正在结束"会被改回"请打开原厂"。
+        if (step == 4 && !_adoptStopping)
         {
             AdoptHint.Text = "现在请打开原厂控制中心，打开后自动继续";
             AdoptHint.SetResourceReference(TextBlock.ForegroundProperty, "WarnBrush");
@@ -766,6 +783,24 @@ public partial class AboutView : UserControl
         }
     }
 
+    /// <summary>
+    /// 「结束」：提前结束这次采集（与小窗那颗同名同义，**任何阶段**都能按）。
+    ///
+    /// 只置一个标志 —— 后端在各阶段边界检查它：采样 / 写验证 / 风扇扫速各自会在
+    /// 当前这一小步收尾时停；第 4 段（引导原厂）等同于"观察到此为止"，
+    /// 已经抓到的写帧照常进档案。前 3 段停下则本轮作废（不写半份档案）。
+    /// 这里不做乐观隐藏：真停下之后由 <see cref="AdoptAsync"/> 的收尾统一收进度区。
+    /// </summary>
+    private void AdoptStop_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_adoptBusy || _adoptStopping) return;
+        _adoptStopping = true;
+        AdoptStopButton.IsEnabled = false;
+        _api.RequestObserveStop();
+        AdoptHint.Text = "正在结束：这一段收尾后就停";
+        AdoptHint.SetResourceReference(TextBlock.ForegroundProperty, "WarnBrush");
+    }
+
     /// <summary>采集结束（成功/失败）把进度区收掉：那些格子只属于"正在采"这一刻。</summary>
     private void HideAdoptProgress()
     {
@@ -777,6 +812,10 @@ public partial class AboutView : UserControl
         _pulseStep = -1;
         AdoptProgressBox.Visibility = Visibility.Collapsed;
         AdoptVendorButton.Visibility = Visibility.Collapsed;
+        // 「结束」在操作行里（不在进度区）：进度区一收就得单独把它收掉，
+        // 否则采集结束后这儿还留着一颗点了没反应的「结束」。
+        AdoptStopButton.Visibility = Visibility.Collapsed;
+        AdoptStopButton.IsEnabled = true;
         // 第 4 段把提示染成了警告色：收进度区时一并还原，否则下一次采集开始前
         // 那行字一直是橙的（用户会以为又出事了）。
         AdoptHint.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");

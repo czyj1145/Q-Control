@@ -206,7 +206,7 @@ public static class GuidedCaps
     /// 按**最终的** caps 校正「这次没确认到」的说法。
     ///
     /// <para>
-    /// `AdoptGuide` 只看得见这一轮观察，而 caps 是跟旧档案取强合并出来的。引导五步
+    /// `AdoptGuide` 只看得见这一轮观察，而 caps 是跟旧档案取强合并出来的。引导那几步
     /// 全被标成「这台没有这项」时，它会写"性能档一档都没抓到 ⇒ 性能页保持关闭"，
     /// 而同一份报告的能力表里三档是齐的、正文还写着"本次确认的能力：性能三档" ——
     /// 两句话在同一屏里打架（2026-11-23 真机）。
@@ -234,7 +234,7 @@ public static class GuidedCaps
                    + "⇒ 背光页照常开，只差一次点色复核";
 
         if (m.StartsWith("风扇", StringComparison.Ordinal) && Device.Truthy(caps["fan_manual"]))
-            return "风扇这次没在原厂里拉过（引导里没走到）；档案里手动风扇与曲线是开的 "
+            return "风扇这次没在原厂里抓到 0x0205（观察里没写到风扇）；档案里手动风扇与曲线是开的 "
                    + "⇒ 照常开，只差一次现场复核";
 
         return m;

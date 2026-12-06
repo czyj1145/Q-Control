@@ -213,6 +213,13 @@
                        DockPanel 会把没设对齐的子元素拉伸到整行高度，而左侧提示行
                        （AdoptHint）文字会随采集阶段变长变短、行数来回跳 —— 不居中就会
                        「按键随地大小变」。 -->
+                  <!-- 「结束」与采集按钮同一行（2026-12-06）：采集中其它按钮都置灰，
+                       它排在最右（最显眼的位置），随时能把这一轮提前收掉。 -->
+                  <Button x:Name="AdoptStopButton" Content="结束" DockPanel.Dock="Right"
+                          VerticalAlignment="Center"
+                          Style="{StaticResource MiniButton}" Margin="8,0,0,0" Visibility="Collapsed"
+                          Click="AdoptStop_Click"
+                          ToolTip="提前结束这次采集：正在做的这一段收尾后就停。第 4 段（引导原厂）已经抓到的写帧照常生成档案；前 3 段结束则本轮作废、不写档案"/>
                   <Button x:Name="AdoptRestartButton" Content="重启生效" DockPanel.Dock="Right"
                           VerticalAlignment="Center"
                           Style="{StaticResource MiniButton}" Margin="8,0,0,0" Visibility="Collapsed"

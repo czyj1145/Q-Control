@@ -98,7 +98,6 @@ internal static class MachineAdopt
         //      夹在观察里会被误判成"原厂切了性能档/背光"。
         JsonObject? observation = null;
         IReadOnlyList<ObservedWrite>? observedWrites = null;
-        IReadOnlyList<LayoutSample> fanSamples = [];
         GuideResult? guide = null;
         // 观察没跑时 st.Guide 里可能还留着上一轮的标记 ⇒ 只有真观察过才算数。
         // ⚠️ **必须在 Observe 之后取**（2026-11-14 修）：标记是用户在观察期间一条条点出来的，
@@ -116,6 +115,9 @@ internal static class MachineAdopt
         //      夹在采样里会污染"哪个偏移跟 CPU 功耗一起动"这件事。
         step(2);
         var probeOut = MachineProbe.Run(st, probe, stage);
+        // 写验证这一段也要能被「结束」当场打断（2026-12-06）：不在这里检查，
+        // 用户点了结束还得再等完 53 秒 CPU 满载才有反应。
+        if (CancelAbort() is { } cancelledProbe) return cancelledProbe;
 
         // 写探针如果**证实**了背光档位在哪个偏移（写进去、读回来），它比
         // "值域 0~2 且采样期间刚好变过"那条硬得多，并进标定结论。
@@ -151,7 +153,7 @@ internal static class MachineAdopt
         //       快照里没有转速字段（见 FanSweepProbe 的头注）。
         //       ⚠️ 它要写风扇（0x0206 + UFA），所以必须排在时序自检之前：
         //          那条自检测的是"读得多快"，前面写东西会让它测出的间隔不作数。
-        var sweepOut = FanSweepProbe.Run(st, probe, stage);
+        var sweepOut = FanSweepProbe.Run(st, probe, stage, () => st.ObserveStopRequested);
         report["fan_sweep"] = sweepOut.Json.DeepClone();
         if (CancelAbort() is { } cancelled3) return cancelled3;
         if (ContendedAbort() is { } aborted2) return aborted2;
@@ -294,7 +296,6 @@ internal static class MachineAdopt
                 var obs = MachineObserve.Observe(st, observeSeconds, stage, () => st.ObserveStopRequested, st.Guide);
                 observation = obs.Json;
                 observedWrites = obs.Writes;
-                fanSamples = obs.FanSamples;
                 guideMarks = st.Guide.Marks;
 
                 // 引导标记是"用户照面板做的"这一事实的唯一记录。没有标记（观察跳过 / 用户没点）
@@ -315,8 +316,8 @@ internal static class MachineAdopt
         }
 
         // 3.92) 引导结论。
-        //       · 有标记 ⇒ 逐步切窗推断（性能 / 背光 / 风扇），显卡那条恒开、一并写进 findings；
-        //       · 没标记 ⇒ 不跑推断：那会把五步全写成"没走到"、caps 全部显式 false，
+        //       · 有标记 ⇒ 逐步切窗推断（性能 / 背光），风扇与显卡按整轮观察认定、一并写进 findings；
+        //       · 没标记 ⇒ 不跑推断：那会把每步都写成"没走到"、caps 全部显式 false，
         //         等于用"没观察"覆盖 OemObservation 已经认到的能力。
         if (guideMarks.Count > 0)
         {
@@ -332,21 +333,22 @@ internal static class MachineAdopt
             }
         }
 
-        // 3.95) 风扇转速：两段样本合在一起判 ——
-        //       · 阶段 A 的**扫速**（我们自己拉满→40%，原厂已退出，最干净）；
-        //       · 引导那一段（原厂在跑，只能靠快照，通常为空）。
+        // 3.95) 风扇转速：只用扫速那一段的样本 ——
+        //       引导里不再有风扇步骤（原厂在跑时我们整个让出了 EC，读不到转速），
+        //       形状样本全部来自采集前段的扫速（我们拉满→40%，最干净）。
         //       靠"变速的形状"认（不是相关性，也不是值域瞎猜）。认出来就补 fan1/fan2，
         //       连带把路数定下来 —— 这一步不写 EC，纯读。
         var fanAll = new List<LayoutSample>(sweepOut.Samples);
-        fanAll.AddRange(fanSamples);
         var fanAdvice = FanLayoutAdvisor.Advise(fanAll, TakenSlots(advice), TempCmd(advice));
         if (fanAdvice.Layout.Count > 0) advice = EcLayoutAdvisor.WithFans(advice, fanAdvice);
 
         // 认出转速时它的 notes 已经并进 advice.Notes（会出现在报告的"还差什么/说明"里）；
         // 没认出来时那些话只能走自检，否则"为什么没有转速"在包里一个字都看不到。
-        // 只有真跑了引导（observeSeconds > 0）才谈得上"风扇那一步的样本不够"；
-        // 观察整个没开时加这条只会让人以为采坏了。
-        if (fanAdvice.Layout.Count == 0 && observeSeconds > 0) selfCheck.AddRange(fanAdvice.Notes);
+        // 只有真跑过扫速（完整采集、管理员）才谈得上"样本不够"；
+        // 只读采集根本没扫，加这条只会让人以为采坏了。
+        if (fanAdvice.Layout.Count == 0 && sweepOut.Json["ran"] is JsonValue ranV
+            && ranV.TryGetValue<bool>(out var ran) && ran)
+            selfCheck.AddRange(fanAdvice.Notes);
 
         step(5);
         stage("生成档案…");
@@ -1074,7 +1076,8 @@ internal static class MachineAdopt
         var refsDone = false;           // 参照来源只提一次（见下面的注释）
         var refsWarned = false;         // "两个参照都没读到"也只提一次
 
-        while (samples.Count < targetRounds && DateTime.UtcNow < deadline)
+        while (samples.Count < targetRounds && DateTime.UtcNow < deadline
+               && !st.ObserveStopRequested)   // 「结束」在采样段也要当场停（2026-12-06）
         {
             // 界面靠它显示真实进度（不是"转圈"）：采到第几帧是这段最慢的部分，
             // 用户得知道还要等多久，否则 20 秒的静默按钮会被当成卡死。
@@ -1376,7 +1379,7 @@ internal static class MachineAdopt
         // 没确认的原因是什么 —— 用户据此知道要不要重采，作者据此知道该补哪一块。
         if (report["guide"] is JsonObject guideJson && guideJson["findings"] is JsonArray guideFindings)
         {
-            sb.AppendLine("  适配结论（引导步骤 + 显卡问答）");
+            sb.AppendLine("  适配结论（引导步骤 + 整轮观察）");
             sb.AppendLine();
             foreach (var item in guideFindings)
             {

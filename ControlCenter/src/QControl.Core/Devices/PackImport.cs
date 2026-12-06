@@ -184,19 +184,19 @@ public static class PackImport
 
         // 风扇转速单独看：它也在 layout 里，但判据和温度完全不同（看变速的形状，不看相关性）。
         // 缺了它，机器上看得到温度却看不到转速、风扇曲线也没有反馈 —— 属"适配还差一截"，
-        // 而补的办法很具体（引导第 5 步就是干这个的），要写出来。
+        // 而补的办法很具体（完整采集里的风扇扫速那一段就是干这个的），要写出来。
         var rpmFields = (ec?["layout"] as JsonObject)?.Select(kv => kv.Key)
             .Where(k => k is "fan1_rpm" or "fan2_rpm" or "fan3_rpm").ToList() ?? new List<string>();
         if (rpmFields.Count > 0)
             notes.Add("风扇转速在 layout 里：" + string.Join("、", rpmFields)
-                      + "（靠「风扇拉起那一段」的形状认出，逐项依据见包里 `fan_rpm` 段）。"
+                      + "（靠风扇扫速那一段的形状认出，逐项依据见包里 `fan_rpm` 段）。"
                       + (Bool(adopt["fan_rpm"]?["roles_decided"])
                           ? "哪一路对 CPU 已用 20 秒 CPU 负载判定：`fan1_rpm` 恒为 CPU 风扇。"
                           : "CPU / GPU 的归属**没判出来**（两路一起升，或负载没拉起来）——"
                             + "仍按偏移升序，复核时看包里 `fan_roles` 的原因。"));
         else
             warnings.Add("包里没有风扇转速（layout 里没有 fan1_rpm / fan2_rpm / fan3_rpm）：这台机器上看不到转速、"
-                         + "风扇曲线也没有反馈。让对方按引导第 5 步把风扇拉到 Max 停两秒再切回自动、重采一次即可。");
+                         + "风扇曲线也没有反馈。让对方点一次完整采集（会做风扇扫速）、重采一次即可。");
 
         var samples = pack["samples"] as JsonArray;
         if (samples is null)

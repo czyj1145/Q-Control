@@ -7,8 +7,7 @@ using QControl.Core.Model;
 namespace QControl.App;
 
 /// <summary>观察会话的产出：给采集包/档案看的 <c>Json</c>，加上去重后的 <c>Writes</c> 供推断。</summary>
-internal sealed record ObservationResult(JsonObject Json, IReadOnlyList<ObservedWrite> Writes,
-                                         IReadOnlyList<LayoutSample> FanSamples);
+internal sealed record ObservationResult(JsonObject Json, IReadOnlyList<ObservedWrite> Writes);
 
 /// <summary>
 /// 「观察原厂」—— 抓原厂控制中心真实下发的 EC 写命令。
@@ -47,19 +46,6 @@ internal static class MachineObserve
     private const int PeekSleepMs = 0;
 
     /// <summary>
-    /// 风扇步骤里两帧 status 之间的间隔。
-    ///
-    /// ⚠️ 别按"理论上 200ms 节流"来定这个数：2026-11-14 真机实测**一帧 status 往返约 0.9 秒**
-    ///    （WMI Put + 重取实例 + 节流），所以 250ms 的门槛根本不生效，实测 13 秒只拿到 14 帧。
-    ///    这里留 400ms 是为了给 PeekBuffer 留一点时间（读的时候抓不到原厂写帧），
-    ///    实际密度约 1.3 秒一帧 —— 引导提示因此要求用户把风扇保持 5~6 秒。
-    /// </summary>
-    private const int FanSampleMs = 400;
-
-    /// <summary>风扇采样上限（250ms × 400 ≈ 100 秒）。远超任何一段引导窗口，纯粹防跑飞。</summary>
-    private const int FanSampleCap = 400;
-
-    /// <summary>
     /// 跑一轮观察会话，返回 <c>observation</c> 段（抓到的写命令 + 会话元信息）。
     /// </summary>
     /// <param name="seconds">观察时长（10~300 秒，缺省 <see cref="DefaultSeconds"/>）。</param>
@@ -79,7 +65,6 @@ internal static class MachineObserve
         var started = DateTimeOffset.Now;
         var fanWasRunning = st.Fan.Running;
 
-        st.ResetObserveStop();
         // 引导会话从**观察这一刻**起算：第一个标记之前抓到的帧算第一步的窗口
         // （用户还没动原厂时若有残留写帧，归到办公档那一步也合理 —— 那通常就是当前档位）。
         // ⚠️ 在"原厂没跑"的提前返回之前就 Start：否则上一轮的标记会留在会话里，
@@ -104,7 +89,7 @@ internal static class MachineObserve
                 ["peek_count"] = 0,
                 ["write_cmds"] = new JsonArray(),
                 ["fan_paused"] = false,
-            }, [], []);
+            }, []);
         }
 
         st.SetObserving(true);
@@ -123,19 +108,13 @@ internal static class MachineObserve
         var peek = 0;
         byte[] last = [];
 
-        // 「风扇」那一步期间顺带采 status 帧 —— 转速只能靠"变速的形状"认，
-        // 而用户正好在那一刻把风扇拉起来/切 Max（见 FanLayoutAdvisor）。
-        // 这段采样**只读**，不写任何东西；每 250ms 一次，其余时间照常盯缓冲区。
-        var fanSamples = new List<LayoutSample>();
-        var fanSampleAt = DateTimeOffset.MinValue;
-
         try
         {
             // 原厂主界面开着 ⇒ 让用户去点；只剩后台 daemon ⇒ 只能靠 FN 热键（没有可点的界面）。
             stage(guide is not null
                 ? "照小窗里的步骤在原厂里做，每步点「完成这步」…"
                 : st.VendorHasUi
-                    ? "到原厂里切换：性能三档 / 键盘灯 / 风扇模式…"
+                    ? "到原厂里切换：性能三档 / 键盘灯…"
                     : "原厂界面没开 —— 打开它的界面再操作（只按快捷键不一定有写命令可抓）…");
             var deadline = DateTimeOffset.UtcNow.AddSeconds(span);
             // 把**实际**截止时刻交给引导会话：小窗靠它显示"还剩 N 秒"。延长时会再交一次。
@@ -156,8 +135,6 @@ internal static class MachineObserve
 
                 // 风扇步骤：先补一帧 status（约 2.5ms 往返），再继续盯缓冲区。
                 // 放在 peek 之前 —— 采样写进缓冲区的读组帧本来就会被下面的 0xFB00 过滤掉。
-                if (guide?.CurrentKind == GuideStepKind.Fan)
-                    SampleFan(st, fanSamples, ref fanSampleAt);
 
                 byte[] raw;
                 try
@@ -248,28 +225,9 @@ internal static class MachineObserve
             ["peek_count"] = peek,
             ["write_cmds"] = cmds,
             ["fan_paused"] = fanWasRunning,
-            ["fan_samples"] = fanSamples.Count,
         };
-        return new ObservationResult(json, observed, fanSamples);
+        return new ObservationResult(json, observed);
     }
-
-    /// <summary>风扇步骤里每 250ms 补一帧 status。读失败就当这一帧没有 —— 采样断几帧不影响形状判定。</summary>
-    private static void SampleFan(AppState st, List<LayoutSample> into, ref DateTimeOffset lastAt)
-    {
-        if (into.Count >= FanSampleCap) return;
-        var now = DateTimeOffset.Now;
-        if ((now - lastAt).TotalMilliseconds < FanSampleMs) return;
-        lastAt = now;
-
-        var frame = ReadStatusFrame(st);
-        if (frame is not null) into.Add(new LayoutSample(double.NaN, double.NaN, double.NaN, frame));
-    }
-
-    /// <summary>
-    /// 读一帧 status（只读）。取法与 <see cref="EcSampling.StatusFrame"/> 共用一份实现 ——
-    /// 引导里的风那段、加负载那段、写探针那段必须同一口径，否则同一台机器会算出两套偏移。
-    /// </summary>
-    private static Dictionary<string, uint[]>? ReadStatusFrame(AppState st) => EcSampling.StatusFrame(st);
 
     /// <summary>采集包里的时间戳口径：本地时间 + 到毫秒，与 <c>write_test.log.items[].at</c> 对齐。</summary>
     private static string Stamp(DateTimeOffset at) => at.ToString("yyyy-MM-dd HH:mm:ss.fff");

@@ -9,7 +9,6 @@ public enum GuideStepKind
     PerfGame,
     PerfBeast,
     Keyboard,
-    Fan,
 }
 
 /// <summary>
@@ -50,12 +49,14 @@ public sealed record GuideResult(
     ///
     /// ⚠️ 显卡那条**不算**：它恒开（2026-11-22 起默认认为能切，程序验不了），
     ///    拿它当"确认到了能力"，会让一次什么都没做成的采集也摆出「启用本机」。
+    /// ⚠️ 风扇那条也不算：它没有引导步骤，是按整轮观察的原厂写帧推出来的 ——
+    ///    原厂自动曲线自己就会周期下发 `0x0205`，那不能证明用户"照做确认"过。
     /// </summary>
     public bool AnyConfirmed => Findings.Any(f => f is JsonObject o
                                                   && o["value"] is not null
                                                   && !(o["step"] is JsonValue sv
                                                        && sv.TryGetValue<string>(out var s)
-                                                       && s == AdoptGuide.GfxStep));
+                                                       && (s == AdoptGuide.GfxStep || s == AdoptGuide.FanStep)));
 }
 
 /// <summary>
@@ -108,7 +109,11 @@ public static class AdoptGuide
     /// 绑到标签上；合成一步就只能拿到一个无序的值集合，等于白抓。
     ///
     /// 文案一律短到能一眼照做：用户这时正盯着**原厂**的窗口，弹窗是余光看的。
-    /// 风扇按真实模具写：很多广达机型压根没有手动拉条，只有 Auto / Max 快捷键。
+    ///
+    /// **风扇不排步骤**（2026-12-06）：这一段的原厂在跑，我们整个让出了 EC，
+    /// 读不到转速（见 <c>FanSweepProbe</c> 的头注）—— 让用户在吵的那里多拉一遍既拿不到
+    /// 转速样本，也让采集多一步。风扇能力改成按**整轮观察**的 `0x0205` 写帧认定
+    /// （原厂自动曲线本身就会周期性下发），判据仍是"槽位落在通用档案表里"。
     /// </summary>
     public static readonly IReadOnlyList<GuideStep> Steps =
     [
@@ -122,17 +127,17 @@ public static class AdoptGuide
             "切到最强那档",
             GuideStepKind.PerfBeast, "beast"),
         new("keyboard", "键盘背光",
-            "换个颜色；分区键盘把 A/B/C 各改一次",
+            // Logo（8）/ 尾灯（7）也走 0x0100：只在键盘那一步改颜色，包里的地址永远是键盘那三个，
+            // 灯效页就不知道该不该给这两路。所以提示里点名——有就一起改，没有就跳过。
+            "换个颜色；分区键盘把 A/B/C 各改一次；另有 Logo / 尾灯就各改一次",
             GuideStepKind.Keyboard, null),
-        new("fan", "风扇",
-            "在原厂界面里把风扇调高再调回自动：有手动转速就拉到 40% 停五六秒；"
-            + "只有「自定义风扇 / 风扇模式」就切到性能或最大、等风扇明显响起来再切回自动"
-            + "（两样都没有就点「没有这项」）",
-            GuideStepKind.Fan, null),
     ];
 
     /// <summary>显卡那条 finding 的 step 标识（它没有引导步骤，但结论要单独一行摆出来）。</summary>
     public const string GfxStep = "gfx";
+
+    /// <summary>风扇那条 finding 的 step 标识（同样没有引导步骤，按整轮观察认定）。</summary>
+    public const string FanStep = "fan";
 
     /// <summary>通用档案的风扇槽位（与 `quanta-gmwmi-generic.json` 的 `ec.fan_slots` 一致）。</summary>
     private static readonly string[] GenericFanSlots = ["d0", "a", "d2"];
@@ -211,9 +216,23 @@ public static class AdoptGuide
         var perf = new Dictionary<string, int>(StringComparer.Ordinal);
         var kbAddrs = new SortedSet<int>();
         var kbIgnoredAddrs = new SortedSet<int>();
+        var sawOmcc = all.Any(w => w.Gwf1 == OemObservation.SubOmcc);
+
+        // 风扇不排引导步骤（2026-12-06）：整轮观察里只要原厂写过 0x0205 就算有手动转速命令 ——
+        // 自动曲线本来就会周期性下发，不必让用户在原厂里再拉一遍（那一段我们读不到转速，
+        // 拉开也采不到样本，只是多一步）。判据与以前完全一样：槽位必须落在通用档案表里。
         var fanSlots = new SortedSet<string>(StringComparer.Ordinal);
         var sawFan = false;
-        var sawOmcc = all.Any(w => w.Gwf1 == OemObservation.SubOmcc);
+        foreach (var w in all.Where(w => w.Gwf1 == OemObservation.SubFan))
+        {
+            sawFan = true;
+            // d0 在偏移 4（u32 低字节），a/b/c/d 覆盖 d1 的低 4 字节（8..11），d2 在 12。
+            // 只认 1..100 的转速：原厂在"不用这一路"时写 0xFF，把它当槽位会多数一路。
+            if (DutyAt(w, 4)) fanSlots.Add("d0");
+            foreach (var (off, name) in ByteSlots)
+                if (DutyAt(w, off)) fanSlots.Add(name);
+            if (DutyAt(w, 12)) fanSlots.Add("d2");
+        }
 
         // 显卡模式不排引导步骤（原厂切换要重启，会话到不了那一步）。整轮观察里只看
         // 有没有 0x0203、值落在 1~3 的收进来当佐证（能力本身默认开，见下面那一段）。
@@ -224,9 +243,9 @@ public static class AdoptGuide
             if (v is >= 1 and <= 3) gfxValues.Add(v);
         }
 
-        // ⚠️ 一个标记都没有（引导被跳过 / 用户没点）时**一步都不推断**：那会把五步全写成
+        // ⚠️ 一个标记都没有（引导被跳过 / 用户没点）时**一步都不推断**：那会把所有步骤都写成
         //    "没走到"、caps 里全部显式 false，等于用"没观察"覆盖 OemObservation 已经认到的东西。
-        //    显卡那一条不受影响（它在循环外、恒开），不会被写成"没确认"。
+        //    显卡与风扇那两条不受影响（它们在循环外、按整轮观察认定），不会被写成"没确认"。
         for (var i = 0; marks.Count > 0 && i < Steps.Count; i++)
         {
             var step = Steps[i];
@@ -276,7 +295,7 @@ public static class AdoptGuide
                 }
             }
 
-            var (value, why, count) = Read(step, frames, perf, kbAddrs, kbIgnoredAddrs, fanSlots, ref sawFan);
+            var (value, why, count) = Read(step, frames, perf, kbAddrs, kbIgnoredAddrs);
             CollectEvidence(step, frames, evidence);
             findings.Add(new GuideFinding(step.Id, step.Title, true, false, count, value, why));
         }
@@ -415,6 +434,23 @@ public static class AdoptGuide
             notes.Add($"另有 {duties.Count} 个不同中间转速（{duties[0]}~{duties[^1]}%）随时间变化："
                       + "这更像原厂自动曲线在周期性下发，不是用户在界面上手动拉条。"
                       + "手动风扇/曲线是按「槽位与通用档案一致」推出来的，不是按手动操作确认的。");
+
+        // 风扇也进 findings 清单（它没有引导步骤，按整轮观察的原厂写帧认定）：
+        // 不摆这一行，用户会以为程序漏了风扇这一项。
+        // frames 只报 0x0205 的帧数 —— 那是"凭什么说这台有手动风扇/曲线"的证据条数。
+        findings.Add(new GuideFinding(
+            FanStep, "风扇",
+            Marked: sawFan, Skipped: false,
+            Frames: all.Count(w => w.Gwf1 == OemObservation.SubFan),
+            Value: fanSlots.Count > 0
+                ? $"槽位 {string.Join("/", fanSlots)}"
+                  + (fanSlots.IsSubsetOf(GenericFanSlots) && fanSlots.Count < GenericFanSlots.Length
+                      ? $"（档案表仍按 {string.Join("/", GenericFanSlots)}，没写到的按 255 处理）"
+                      : "")
+                : null,
+            Why: sawFan
+                ? "抓到 0x0205，但所有槽位都是 0/0xFF（Auto / Max 预设可能不走 EC）"
+                : "整轮观察没抓到 0x0205（原厂没写风扇，或风扇不走 EC）"));
 
         // ---------------- 显卡模式（默认开；2026-11-22 起不再问用户） ----------------
         // 这一项程序验不了：切换要重启 ⇒ 观察抓不到 0x0203 写字，读寄存器也只能证明
@@ -568,29 +604,6 @@ public static class AdoptGuide
                 break;
             }
 
-            case GuideStepKind.Fan:
-            {
-                var arr = evidence["fan"] as JsonArray ?? new JsonArray();
-                evidence["fan"] = arr;
-                foreach (var w in hits)
-                {
-                    // 一帧里同时写了哪几路：d0 在 4、a/b/c/d 在 8..11、d2 在 12。
-                    // 0xFF = 原厂用来表示"这一路不用"，照实记，别当成 255% 的转速。
-                    var item = new JsonObject
-                    {
-                        ["d0"] = ByteOf(w, 4),
-                        ["a"] = ByteOf(w, 8),
-                        ["b"] = ByteOf(w, 9),
-                        ["c"] = ByteOf(w, 10),
-                        ["d"] = ByteOf(w, 11),
-                        ["d2"] = ByteOf(w, 12),
-                        ["raw"] = Hex(w.Raw),
-                    };
-                    if (!arr.Any(x => x is JsonObject o
-                                      && o["raw"]?.ToJsonString() == item["raw"]?.ToJsonString())) arr.Add(item);
-                }
-                break;
-            }
         }
     }
 
@@ -782,9 +795,7 @@ public static class AdoptGuide
         List<ObservedWrite> frames,
         Dictionary<string, int> perf,
         SortedSet<int> kbAddrs,
-        SortedSet<int> kbIgnoredAddrs,
-        SortedSet<string> fanSlots,
-        ref bool sawFan)
+        SortedSet<int> kbIgnoredAddrs)
     {
         switch (step.Kind)
         {
@@ -830,34 +841,6 @@ public static class AdoptGuide
                     //    （2026-11-23 审查）。
                     : (null, "这一段只有初始化/熄灯帧，没有分区染色命令：分区数推不出来（也不等于「整键盘」）",
                        kb.Count);
-            }
-
-            case GuideStepKind.Fan:
-            {
-                var fan = frames.Where(w => w.Gwf1 == OemObservation.SubFan).ToList();
-                if (fan.Count == 0)
-                    return (null, "这一段没抓到 0x0205（快捷键可能不走 EC，或没真的切到 Max）", 0);
-
-                sawFan = true;
-                foreach (var w in fan)
-                {
-                    // d0 在偏移 4（u32 低字节），a/b/c/d 覆盖 d1 的低 4 字节（8..11），d2 在 12。
-                    // 只认 1..100 的转速：原厂在"不用这一路"时写 0xFF，把它当槽位会多数一路。
-                    if (DutyAt(w, 4)) fanSlots.Add("d0");
-                    foreach (var (off, name) in ByteSlots)
-                        if (DutyAt(w, off)) fanSlots.Add(name);
-                    if (DutyAt(w, 12)) fanSlots.Add("d2");
-                }
-
-                // 只写"槽位 a/d0"会被读成"风扇表就这两个字节"：观察只统计真写了转速的
-                // 那几路，原厂对不用的那一路写 255，所以抓不到。档案表要表达的是
-                // "该写哪几个字节、不用的写 255"，两者必须分开说（2026-11-23 真机）。
-                return fanSlots.Count > 0
-                    ? ($"槽位 {string.Join("/", fanSlots)}"
-                       + (fanSlots.IsSubsetOf(GenericFanSlots) && fanSlots.Count < GenericFanSlots.Length
-                           ? $"（档案表仍按 {string.Join("/", GenericFanSlots)}，没写到的按 255 处理）"
-                           : ""), "", fan.Count)
-                    : (null, "抓到了 0x0205，但所有槽位都是 0/0xFF（Auto / Max 预设可能不走 EC）", fan.Count);
             }
 
             default:
@@ -956,7 +939,6 @@ public static class AdoptGuide
         GuideStepKind.PerfOffice or GuideStepKind.PerfGame or GuideStepKind.PerfBeast
             => OemObservation.SubPerf,
         GuideStepKind.Keyboard => OemObservation.SubBacklight,
-        GuideStepKind.Fan => OemObservation.SubFan,
         _ => -1,
     };
 

@@ -63,23 +63,6 @@ internal sealed class GuideSession
         get { lock (_lock) return _phase; }
     }
 
-    /// <summary>
-    /// 当前这一步关心的是哪类操作（没在跑 / 做完了返回 null）。
-    ///
-    /// 观察线程拿它决定"这一下要不要顺带采一帧 status"：只有「风扇」那一步需要 ——
-    /// 用户正在那一步把风扇拉起来，那一小段里转速才有变化，而转速只能靠"变速的形状"认
-    /// （见 <see cref="QControl.Core.Devices.FanLayoutAdvisor"/>）。其它步骤采了也没用，
-    /// 反而会和抓原厂写帧抢同一个缓冲区。
-    /// </summary>
-    public GuideStepKind? CurrentKind
-    {
-        get
-        {
-            lock (_lock)
-                return _active && _index < AdoptGuide.Steps.Count ? AdoptGuide.Steps[_index].Kind : null;
-        }
-    }
-
     /// <summary>观察开始时刻 —— 第一个标记之前的帧算第一步的。</summary>
     public DateTimeOffset Started
     {
