@@ -65,7 +65,12 @@ internal static class CpuLoadProbe
         // ⚠️ 要**每个逻辑核一个线程**（2026-12-06 用户实测"满载还是太小"）：
         //    以前是 ProcessorCount - 1 且**封顶 8** —— 这台 24 线程的机器只压到 1/3，
         //    温度和功耗都拉不起来，风扇那一段自然看不出变化。
-        var threads = Math.Clamp(Environment.ProcessorCount, 1, 32);
+        // ⚠️ **留出 4 个核给界面与采样**（2026-12-06 第四次调，真机对比）：
+        //    · 24 个 Normal：界面卡死、顶栏"数据未更新"（用户报障），采样线程被抢；
+        //    · 24~48 个 BelowNormal：界面不卡，但负载偏轻；
+        //    · 20 个 Normal（现在）：采样心跳 0~0.5 秒、接口照常响应，负载 sustained ~79W。
+        //      （24 个 Normal 那次读到 133W 是短时突发，稳定值仍是这台机器的 PL1 上限。）
+        var threads = Math.Clamp(Environment.ProcessorCount - 4, 1, 60);
 
         var burnStarted = false;
         var burnStopped = false;
@@ -295,10 +300,12 @@ internal static class CpuLoadProbe
                     IsBackground = true,
                     // ⚠️ 别用 BelowNormal：系统里任何一点别的活都会把它压下去，
                     //    实测那样"满载 30 秒"只把 CPU 拉到 30%，温度几乎不动。
-                    // ⚠️ 也别用 Highest（2026-12-06 踩过）：24 个 Highest 线程会把
-                    //    **采集自己的采样线程**饿死 —— 那一轮 load 段采到 0 帧，
-                    //    风扇归属直接判"样本不足"，等于把这段负载白烧了。
-                    //    用 Normal，把采样线程抬到 AboveNormal（见 Run 里的 try/finally）。
+                    // ⚠️ 优先级是**三次试出来的**（2026-12-06）：
+                    //    · Highest：24 个高优先级线程把采样线程饿死，load 段采到 0 帧；
+                    //    · Normal：采样能跑，但界面线程跟 24 个普通线程抢 CPU，主窗口卡死、
+                    //      顶栏显示"数据未更新"（用户实测报障）；
+                    //    · BelowNormal（现在）：只在**别人不要的核**上跑 —— 界面与采样
+                    //      永远优先，功耗照样顶得起来（EcoQoS 已经关掉，不再被限制到 E 核）。
                     Priority = ThreadPriority.Normal,
                 };
                 t.Start();

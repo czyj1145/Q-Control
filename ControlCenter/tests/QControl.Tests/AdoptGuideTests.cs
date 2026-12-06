@@ -568,11 +568,13 @@ public class AdoptGuideTests
     {
         Assert.Equal(5, AdoptGuide.Steps.Count);
         Assert.DoesNotContain(AdoptGuide.Steps, x => x.Id == "graphics");
-        // 风扇那一步必须指向**原厂界面里的拉条**（2026-12-06 改）：
-        // Fn+1 飓风是固件自己做的，EC 里一条写命令都没有 —— 提示里别再叫用户按快捷键，
-        // 那只会让他以为"按了没反应"（形状那一路已改由采集自己的风扇扫速承担）。
+        // 风扇那一步必须覆盖**两种真实界面**（2026-12-06 第二次改）：
+        // 有的模具是手动转速条，有的只有「自定义风扇 / 风扇模式」（广达 NL5 就是后者）——
+        // 只写"拉到 40%"等于让用户去点一个不存在的控件。Fn+1 也别提：固件自己调速，
+        // EC 里没有写命令，抓不到。
         var fanHint = AdoptGuide.Steps.Single(x => x.Id == "fan").Hint;
-        Assert.Contains("拉条", fanHint);
+        Assert.Contains("自定义风扇", fanHint);
+        Assert.Contains("没有这项", fanHint);
         Assert.DoesNotContain("Fn+1", fanHint);
     }
 
