@@ -80,7 +80,11 @@ internal static class VendorPrompt
             VendorUiState.NoWindow => "原厂在后台，采集前要先退出它",
             _ => writes ? "开始采集？" : "开始只读采集？",
         };
-        var okText = running ? "退出并开始采集" : writes ? "开始采集" : "开始只读采集";
+        // 只读采集也要先说"退出"（它同样要独占 EC 才读得准），按钮上的"只读"不能丢：
+        // 两个入口并排摆着，用户点的是哪一颗，框里就该写哪一颗的名字。
+        var okText = running
+            ? writes ? "退出并开始采集" : "退出并开始只读采集"
+            : writes ? "开始采集" : "开始只读采集";
 
         var body = VendorPart(state);
         // 跳过引导的代价照旧说清：那颗按钮就在下面，别让它显得没成本
@@ -117,6 +121,12 @@ internal static class VendorPrompt
         + "只想读就取消，改点「只读采集」。";
 
     /// <summary>只读采集那一段：不写、但照样花时间。</summary>
+    /// <remarks>
+    /// ⚠️ "不写"有一处例外必须说清：采集前会先把自定义风扇交回固件（`Stop(release:true)`，
+    ///    那一次是写 UFA=0），否则整段采样看到的转速全是我们自己的曲线写出来的。
+    ///    不写这句，用户开着曲线来采、回头在采集包里看到一条写记录，会觉得被忽悠了。
+    /// </remarks>
     private const string ReadOnlyPart =
-        "全程不写 EC：只读数据、只抓原厂下发的写命令；最后仍有 CPU 满载 30 秒（会热会响）。";
+        "全程不写 EC：只读数据、只抓原厂下发的写命令（唯一例外：你开着自定义风扇时，"
+        + "采集前会先把它交回固件，那一次是写）；最后仍有 CPU 满载 30 秒（会热会响）。";
 }
