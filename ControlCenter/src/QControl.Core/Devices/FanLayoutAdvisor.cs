@@ -69,7 +69,7 @@ public static class FanLayoutAdvisor
     /// <summary>
     /// 从一段帧里认风扇转速。
     /// </summary>
-    /// <param name="samples">风扇那一步采到的帧（参照可以是 NaN —— 这里一条都不用）。</param>
+    /// <param name="samples">风扇扫速那一段采到的帧（参照可以是 NaN —— 这里一条都不用）。</param>
     /// <param name="taken">已经认给别的字段的 (命令, 偏移)。温度/背光占掉的偏移不再当转速。</param>
     /// <param name="preferCmd">优先从哪条命令里找（一般是认出 CPU 温度的那条：转速和温度通常在同一帧）。</param>
     public static FanAdvice Advise(IReadOnlyList<LayoutSample> samples,

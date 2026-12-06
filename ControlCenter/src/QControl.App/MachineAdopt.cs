@@ -266,12 +266,21 @@ internal static class MachineAdopt
                 st.Guide.SetWaitingVendor(true);
                 try
                 {
-                    var waitUntil = DateTime.UtcNow.AddSeconds(90);
-                    // 小窗那颗「停止」在这一段是可用的（GuideWindow 里专门放开），
+                    const int waitSeconds = 90;
+                    var waitUntil = DateTime.UtcNow.AddSeconds(waitSeconds);
+                    // 小窗那颗「结束」在这一段是可用的（GuideWindow 里专门放开），
                     // 用户改主意要能当场退出，不能干等满 90 秒。
+                    // 倒计时每半秒刷新一次：这是唯一一段"程序在等人"的时间，
+                    // 只写"最多等 90 秒"的话，用户看不出还剩多久、也看不出程序还在等。
+                    stage($"请现在打开原厂控制中心 · 还剩 {waitSeconds} 秒…");
                     while (!st.VendorEcAlive && !st.ObserveStopRequested
                            && DateTime.UtcNow < waitUntil)
+                    {
                         Thread.Sleep(500);
+                        if (st.VendorEcAlive || st.ObserveStopRequested) break;
+                        var left = Math.Max(0, (int)Math.Ceiling((waitUntil - DateTime.UtcNow).TotalSeconds));
+                        stage($"请现在打开原厂控制中心 · 还剩 {left} 秒（打开后自动继续）…");
+                    }
                 }
                 finally
                 {
@@ -370,7 +379,7 @@ internal static class MachineAdopt
         }
         report["timing"] = timing.Json.DeepClone();
 
-        // 3.51) 风扇路数与转速偏移（用**最终**布局：引导那一步 + 加负载重排之后的）。
+        // 3.51) 风扇路数与转速偏移（用**最终**布局：扫速 + 加负载重排之后的）。
         //       路数只在**确实认到两路**时才改：只认出一路时保持原值 —— "单风扇机型"和
         //       "另一个风扇当时没转（0dB）"在数据上分不开，改小了会把真风扇从界面上藏掉。
         //
@@ -405,16 +414,16 @@ internal static class MachineAdopt
             // 换成"为什么没有"（2026-12-06）。
             var fanNotes = new List<string>();
             if (!probe && fanAll.Count == 0)
-                fanNotes.Add("只读采集不写风扇，也没有引导样本：转速偏移按通用档案继承"
+                fanNotes.Add("只读采集不写风扇，风扇扫速也跳过：转速偏移按通用档案继承"
                              + "（要在这台机器上标定，点「一键采集」）。");
             else
                 fanNotes.AddRange(fanAdvice.Notes);
-            // 引导「风扇」那一步没采到样本（samples=0）、但 layout 里确实有转速偏移时，
+            // 风扇扫速那一段没采到样本（samples=0）、但 layout 里确实有转速偏移时，
             // 别让档案自己打架：上面 notes 写着"这一段没标定"，下面 layout 却列着 fan1/fan2。
-            // 口径写清：偏移来自加负载那一段的归属判定，不是引导那一步标出来的。
+            // 口径写清：偏移来自加负载那一段的归属判定，不是扫速那一段标出来的。
             var fansInLayout = advice.Layout.Keys.Count(k => k is "fan1_rpm" or "fan2_rpm" or "fan3_rpm");
             if (fanAll.Count < FanLayoutAdvisor.MinSamples && fansInLayout > 0)
-                fanNotes.Add("转速偏移不是引导「风扇」那一步标出来的（那一步只拿到 "
+                fanNotes.Add("转速偏移不是风扇扫速那一段标出来的（那段只拿到 "
                     + fanAll.Count + " 个样本）：它来自加负载那一段的归属判定，见 roles。");
 
             adoptFan["fan_rpm"] = new JsonObject
@@ -1595,11 +1604,14 @@ internal static class MachineAdopt
     }
 
     /// <summary>
-    /// 引导里有没有真的确认到本事（显卡那条恒开、不算 —— 与界面「启用本机」同一口径）。
+    /// 引导里有没有真的确认到本事（显卡、风扇那两条不算 —— 与界面「启用本机」同一口径：
+    /// 显卡恒开，风扇按整轮观察的原厂自动曲线帧认定，都不是"照步骤做出来的"）。
     /// 只读采集靠"看原厂发命令"就能拿到档位 / 分区 / 槽位，这时不能再笼统说"都要写权限"。
     /// </summary>
     private static bool GuideConfirmedAny(JsonObject report)
         => report["guide"]?["findings"] is JsonArray findings
            && findings.OfType<JsonObject>().Any(o =>
-                  o["value"] is not null && Str(o["step"]) != AdoptGuide.GfxStep);
+                  o["value"] is not null
+                  && Str(o["step"]) is var step
+                  && step != AdoptGuide.GfxStep && step != AdoptGuide.FanStep);
 }

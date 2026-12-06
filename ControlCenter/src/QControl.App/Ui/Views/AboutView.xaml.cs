@@ -747,17 +747,26 @@ public partial class AboutView : UserControl
         var names = QControl.App.MachineAdopt.StepNames;
         _pulseStep = step;
         var head = step >= 1 && step <= names.Length ? $"{step}/{names.Length} {names[step - 1]}" : "";
-        AdoptProgressText.Text = stage is { Length: > 0 }
-            ? head.Length > 0 ? head + " · " + stage : stage
-            : head;
+        // 第 4 段把阶段文本挪到下面那行显眼的提示里（它带「还剩 N 秒」倒计时），
+        // 进度行只留"4/5 引导原厂"—— 否则同一句倒计时会在两行里各显示一遍。
+        var stageGoesToHint = step == 4 && stage is { Length: > 0 };
+        AdoptProgressText.Text = stageGoesToHint
+            ? head
+            : stage is { Length: > 0 }
+                ? head.Length > 0 ? head + " · " + stage : stage
+                : head;
         AdoptProgressText.SetResourceReference(TextBlock.ForegroundProperty, warn ? "WarnBrush" : "DimBrush");
 
         // 第 4 段在等用户打开原厂：那一步的提示必须显眼（2026-12-06）。
         // 之前只写在进度行里，用户盯着进度条以为程序卡了 —— 而它正等着他去开原厂。
+        // 提示行直接念后端交来的阶段文本：它自带「还剩 N 秒」倒计时（每半秒刷新），
+        // 不用在这里解析字符串，也不会出现两行数字对不上。
         // ⚠️ 用户已经按了「结束」就不再改这行：否则"正在结束"会被改回"请打开原厂"。
         if (step == 4 && !_adoptStopping)
         {
-            AdoptHint.Text = "现在请打开原厂控制中心，打开后自动继续";
+            AdoptHint.Text = stageGoesToHint
+                ? stage!.TrimEnd('…')
+                : "现在请打开原厂控制中心，打开后自动继续";
             AdoptHint.SetResourceReference(TextBlock.ForegroundProperty, "WarnBrush");
         }
 

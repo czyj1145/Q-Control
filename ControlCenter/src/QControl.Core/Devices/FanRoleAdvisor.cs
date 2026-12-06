@@ -84,7 +84,7 @@ public static class FanRoleAdvisor
     /// <param name="baseline">负载前的帧（空闲）。</param>
     /// <param name="loaded">负载中的帧（CPU 满载）。</param>
     /// <param name="recovery">负载后的帧（可选，只用于判断"降回去了"这条旁证）。</param>
-    /// <param name="known">已经认出来的风扇偏移（上一段采样 / 引导那一步的结论）。用来补"另一路"。</param>
+    /// <param name="known">已经认出来的风扇偏移（上一段采样 / 风扇扫速那一段的结论）。用来补"另一路"。</param>
     /// <param name="taken">已经认给温度/背光的偏移 —— 那些不再当转速。</param>
     public static FanRoleAdvice Advise(
         IReadOnlyList<LayoutSample> baseline,

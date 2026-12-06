@@ -73,6 +73,9 @@ internal static class CpuLoadProbe
         var burnStarted = false;
         var burnStopped = false;
         long lastSample = -SampleMs;
+        // 满载倒计时：每半秒把"还剩 N 秒"写进阶段文本（界面进度行与小窗都直接念它）。
+        // 只报真实剩余时间，不按百分比 —— 与项目其它进度同一条规矩。
+        long lastCountdown = long.MinValue / 2;
 
         // 采样线程抬到 AboveNormal：负载线程是 Normal，系统会优先调度我们这一根，
         // 保证"满载 30 秒"里每 250ms 那一帧照常采到（否则 load 段 0 帧）。
@@ -104,6 +107,7 @@ internal static class CpuLoadProbe
                 if (!burnStarted && el >= BaseMs)
                 {
                     burnStarted = true;
+                    lastCountdown = el;
                     stage($"CPU 全核满载 {LoadMs / 1000} 秒（风扇会响，属正常）…");
                     Burn.Start(threads);
                 }
@@ -112,6 +116,13 @@ internal static class CpuLoadProbe
                     burnStopped = true;
                     Burn.Stop();
                     stage("停载，等风扇降速…");
+                }
+                else if (burnStarted && !burnStopped && el - lastCountdown >= 500)
+                {
+                    // 满载中：剩余秒数向上取整，别让最后一秒刚亮就变 0。
+                    lastCountdown = el;
+                    var leftS = Math.Max(0, (stopBurnAt - el + 999) / 1000);
+                    stage($"CPU 全核满载 · 还剩 {leftS} 秒（风扇会响，属正常）…");
                 }
 
                 if (el - lastSample >= SampleMs)
