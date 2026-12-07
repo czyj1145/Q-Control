@@ -1459,13 +1459,31 @@ internal static class PostHandlers
 
         // 目录被换成 junction / 符号链接时，规范化后的路径仍"看起来在目录内"，
         // 实际写入会被重定向到别处 —— 这类重定向点一律拒绝。
+        // ⚠️ 必须**逐级**查到目标本身（2026-12-07 审查 #4）：只查直接父目录会漏掉
+        //   ① 目标文件已存在且本身是指向别处的链接；
+        //   ② HistoryStore.Dir 与父目录之间还夹着子目录，其中某一级是联接点/符号链接。
         try
         {
-            if (Path.GetDirectoryName(full) is { Length: > 0 } parent && Directory.Exists(parent)
-                && (File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0)
+            var rootNode = root.TrimEnd(Path.DirectorySeparatorChar);
+            for (var node = full; node is { Length: > 0 }; node = Path.GetDirectoryName(node))
             {
-                why = "历史目录是链接 / 联接点，拒绝按它导出";
-                return false;
+                FileAttributes attrs;
+                try
+                {
+                    attrs = File.GetAttributes(node);
+                }
+                catch (FileNotFoundException) { /* 还不存在（链上未创建的一级），继续往上 */ continue; }
+                catch (DirectoryNotFoundException) { continue; }
+
+                if ((attrs & FileAttributes.ReparsePoint) != 0)
+                {
+                    why = "历史目录内出现链接 / 联接点，拒绝按它导出（" + node + "）";
+                    return false;
+                }
+
+                if (string.Equals(node.TrimEnd(Path.DirectorySeparatorChar), rootNode,
+                                  StringComparison.OrdinalIgnoreCase))
+                    break;                       // 已经查到历史目录本身，到此为止
             }
         }
         catch (Exception e)

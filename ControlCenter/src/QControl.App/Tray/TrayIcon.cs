@@ -366,8 +366,12 @@ internal sealed class TrayIcon : IDisposable
         SetWindowLongPtr(hwnd, GwlpUserData, GCHandle.ToIntPtr(_self));
     }
 
-    private void DetachSelf()
+    private void DetachSelf(IntPtr hwnd)
     {
+        // ⚠️ 必须先清零 GWLP_USERDATA 再 Free：WM_DESTROY 之后系统还会派发一次
+        // WM_NCDESTROY，Router 那时若读到非零的 raw 就会去解一个已释放的 GCHandle
+        // （抛 InvalidOperationException，或命中已被复用的句柄槽）。
+        SetWindowLongPtr(hwnd, GwlpUserData, IntPtr.Zero);
         if (_self.IsAllocated) _self.Free();
     }
 
@@ -412,7 +416,7 @@ internal sealed class TrayIcon : IDisposable
                 return IntPtr.Zero;
 
             case WmDestroy:
-                DetachSelf();          // 窗口没了就松开实例引用，别让它挂在原生句柄表里
+                DetachSelf(hWnd);      // 窗口没了就松开实例引用，别让它挂在原生句柄表里
                 PostQuitMessage(0);
                 return IntPtr.Zero;
 

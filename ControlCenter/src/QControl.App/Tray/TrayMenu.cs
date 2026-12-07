@@ -312,7 +312,10 @@ internal sealed class TrayMenu : IDisposable
                 return new IntPtr(1);
 
             case WmDestroy:
-                // 窗口没了就松开实例引用：原生窗口句柄不该继续钉着托管对象
+                // 窗口没了就松开实例引用：原生窗口句柄不该继续钉着托管对象。
+                // ⚠️ 先清零 GWLP_USERDATA 再 Free —— WM_DESTROY 之后系统还会派发
+                // WM_NCDESTROY，那时 Router 若读到非零 raw 就会去解已释放的 GCHandle。
+                SetWindowLongPtr(hWnd, GwlpUserData, IntPtr.Zero);
                 if (_self.IsAllocated) _self.Free();
                 _hwnd = IntPtr.Zero;
                 return IntPtr.Zero;

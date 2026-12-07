@@ -76,11 +76,16 @@ internal sealed class ApiAuth
             path = Path.Combine(AppContext.BaseDirectory,
                                 FilePrefix + port.ToString(CultureInfo.InvariantCulture));
 
-            var token = ApiToken.New();
-            WriteToken(path, token);
+            // ⚠️ 顺序不能反（2026-12-07）：程序目录下新建的文件默认继承 Users 的读权限，
+            // 若先写令牌再起 icacls 收紧，那几十毫秒里低权限进程可以抢读明文令牌。
+            // 所以先落一个**空文件**、把它收紧到仅 SYSTEM/管理员，确认 ACL 到位后才写令牌。
+            if (!File.Exists(path)) File.WriteAllBytes(path, []);
 
             if (!Harden(path, out var why))
                 return new ApiAuth(null, path, "令牌文件没能收紧到仅管理员可读：" + why);
+
+            var token = ApiToken.New();
+            WriteToken(path, token);
 
             return new ApiAuth(ApiToken.ToBytes(token), path, null);
         }

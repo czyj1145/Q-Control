@@ -328,8 +328,11 @@ internal sealed class MiniHttpServer
     /// <summary>
     /// 这个 authority（`host[:port]`）是不是回环。`allowAnyPort` = 不关心端口
     /// （Host 头允许省略端口；Origin 则必须与本机端口一致）。
+    /// `defaultPort` = 省略端口时该协议隐含的端口（http 80 / https 443）——
+    /// 只在 `allowAnyPort == false` 时参与比对：`Origin: http://localhost`（省略端口）
+    /// 隐含的是 80，不等于本机 8765，不能算同源（2026-12-07 审查 #3）。
     /// </summary>
-    private bool IsLoopbackAuthority(string authority, bool allowAnyPort)
+    private bool IsLoopbackAuthority(string authority, bool allowAnyPort, int defaultPort = 0)
     {
         var a = authority.Trim();
         if (a.Length == 0) return false;
@@ -361,6 +364,11 @@ internal sealed class MiniHttpServer
             if (!int.TryParse(portPart, out var p) || p <= 0 || p > 65535) return false;
             if (!allowAnyPort && p != Port) return false;
         }
+        else if (!allowAnyPort && defaultPort != Port)
+        {
+            // 没写端口：按协议隐含端口比对（省略端口的 Origin 指向 80/443，不是本服务）
+            return false;
+        }
 
         return hostPart.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
                || hostPart.Equals("localhost", StringComparison.OrdinalIgnoreCase)
@@ -375,12 +383,21 @@ internal sealed class MiniHttpServer
         const string http = "http://";
         const string https = "https://";
         string rest;
-        if (o.StartsWith(http, StringComparison.OrdinalIgnoreCase)) rest = o[http.Length..];
-        else if (o.StartsWith(https, StringComparison.OrdinalIgnoreCase)) rest = o[https.Length..];
+        int defaultPort;
+        if (o.StartsWith(http, StringComparison.OrdinalIgnoreCase))
+        {
+            rest = o[http.Length..];
+            defaultPort = 80;
+        }
+        else if (o.StartsWith(https, StringComparison.OrdinalIgnoreCase))
+        {
+            rest = o[https.Length..];
+            defaultPort = 443;
+        }
         else return false;                            // "null" 等一律拒
 
         if (rest.Contains('/')) return false;         // 带路径的 Origin 不是合法 Origin
-        return IsLoopbackAuthority(rest, allowAnyPort: false);
+        return IsLoopbackAuthority(rest, allowAnyPort: false, defaultPort);
     }
 
     // ---------------------------------------------------------------- 写响应
