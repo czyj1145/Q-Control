@@ -824,7 +824,10 @@ internal static class Program
                         : "Win 键已恢复弹出开始菜单");
                 },
                 themeToken: trayTheme,
-                out var trayError);
+                out var trayError,
+                // 关机 / 重启 / 注销：先把 EC 闸门落下、打断采样，再让 Windows 继续。
+                // 顺序在这里是硬要求 —— 见 TrayIcon._onShutdown 与 AppState.PrepareShutdown。
+                onShutdown: () => state?.PrepareShutdown());
 
             if (tray is null)
                 Console.Error.WriteLine("[WARN] 托盘图标没起来：" + trayError

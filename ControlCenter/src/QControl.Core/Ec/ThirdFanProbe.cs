@@ -87,6 +87,7 @@ public sealed class ThirdFanProbe
 
     private double _lastAt = double.NegativeInfinity;
     private int _mirrorHits;
+    private string? _abortReason;
 
     /// <summary>已经采过几次（诊断用）。</summary>
     public int Samples { get; private set; }
@@ -98,15 +99,38 @@ public sealed class ThirdFanProbe
     public int MirrorHits => _mirrorHits;
 
     /// <summary>
-    /// 已进入降速模式（这条命令本机听起来没有 SYS 语义）。**不是判决**：
-    /// a2 一旦偏离 GPU 温度或读到可信 a3 就自动退出。
+    /// 这条命令在这台机器上**一次都没得到应答**（传输层失败）⇒ 永久停探，原因留在这里。
+    ///
+    /// <para>
+    /// 为什么不是"过一会儿再试"（2026-12-07 现场）：`0x0207` 是原厂只在自己认得的 SKU 上
+    /// 才发的命令，别的固件对它可能不是"回一个空帧"，而是**在 EC 里等一个永远不来的条件**。
+    /// 那种卡不是超时重试能救的 —— 它会把整条 ACPI EC 事务链一起拖住（关机卡住就是这么来的）。
+    /// 所以判据只有一条：**没拿到应答一次，就再也不发**。重启进程会重置（那时 EC 也已复位）。
+    /// </para>
+    /// <para>
+    /// ⚠️ 脏帧 / 全 0 帧**不算**：那说明 EC 回了话，只是内容不可信，照旧走降速与镜像判定。
+    /// </para>
     /// </summary>
+    public string? AbortReason => _abortReason;
+
+    /// <summary>已进入降速模式（这条命令本机听起来没有 SYS 语义）。**不是判决**：
+    /// a2 一旦偏离 GPU 温度或读到可信 a3 就自动退出。</summary>
     public bool Quiet { get; private set; }
 
     public ThirdFanVerdict Verdict { get; private set; } = ThirdFanVerdict.Waiting;
 
-    /// <summary>还要不要继续采。判出三风扇之后就没必要了。</summary>
-    public bool Pending => Verdict == ThirdFanVerdict.Waiting;
+    /// <summary>还要不要继续采。判出三风扇、或这条命令根本没应答过，都不再采。</summary>
+    public bool Pending => Verdict == ThirdFanVerdict.Waiting && _abortReason is null;
+
+    /// <summary>这条命令在这台机器上一次都没应答过（见 <see cref="AbortReason"/>）。</summary>
+    public bool Aborted => _abortReason is not null;
+
+    /// <summary>记下"这条命令没有应答"，之后 <see cref="ShouldSample"/> 恒为 false。</summary>
+    public void Abort(string reason)
+    {
+        if (_abortReason is not null) return;
+        _abortReason = reason;
+    }
 
     /// <summary>采样间隔（秒）：降速 10 min；否则前 20 次 30 s，之后 5 min。</summary>
     public double IntervalSeconds
@@ -123,6 +147,7 @@ public sealed class ThirdFanProbe
     /// </summary>
     public ThirdFanVerdict Observe(double now, long tempC, long rpm, long? gpuTempC = null)
     {
+        if (Aborted) return Verdict;        // 这条命令没应答过：不再参与任何统计
         _lastAt = now;
         Samples++;
 

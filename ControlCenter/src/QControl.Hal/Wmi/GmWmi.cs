@@ -222,46 +222,59 @@ public sealed class GmWmi : IDisposable
             {
                 Throttle(gap, isWrite, sub);
                 var sw = Stopwatch.StartNew();
+                byte[] resp;
                 try
                 {
-                    var resp = ExchangeOnce(request);
-                    sw.Stop();
-                    Interlocked.Increment(ref _opsCount);
-                    Interlocked.Exchange(ref _opsSeconds, Math.Round(
-                        Volatile.Read(ref _opsSeconds) + sw.Elapsed.TotalSeconds, 6));
-
-                    if (resp.Length != BufferSize)
-                    {
-                        lastReason = $"EC 返回长度 {resp.Length} 字节（应为 {BufferSize}）";
-                        continue;
-                    }
-                    if (verifyEcho && !EchoMatches(resp, group, sub))
-                    {
-                        lastReason = $"回显不符（收到 {Hex(resp.AsSpan(0, 4))}，"
-                                     + $"期望 {group:X4}/{sub:X4}）——缓冲区被其它进程抢占";
-                        continue;
-                    }
-
-                    LastError = null;
-                    Breaker.Success();
-                    return resp;
+                    resp = ExchangeOnce(request);
                 }
                 catch (Exception e)
                 {
+                    // ★ 发出去没回来 ⇒ **一律不重试**（2026-12-07，现场「读几秒后读不到 + 关机卡死」）。
+                    //
+                    // Put 已经把这条命令交给 ACPI 了。客户端这时候超时 / 报 COM 错，只说明
+                    // **我们这边**等不下去 —— 服务端（WmiPrvSE → ACPI → EC）那条调用很可能
+                    // 还在跑、还占着 EC。此刻再发一条，就是往"正在处理"的通道上顶第二条：
+                    // 轻则回显被顶掉，重则固件卡在半条命令上 —— 之后所有 ACPI EC 事务
+                    // （含关机那条）一起等超时，只有拔电长按才能清掉。
+                    //
+                    // 旧写法只对 ManagementException / InvalidOperationException 直抛，
+                    // COMException（超时最常见的那只）、TimeoutException、以及本类自己抛的
+                    // EcTransportException 全落进重试分支 —— 超时一次就补发两到三条，
+                    // 越补越卡。所以这里改成：**只要没拿到应答，就停手交给断路器冷却**。
+                    // 唯一允许重试的是「回了帧但帧不可信」（长度不符 / 回显被抢），
+                    // 那说明 EC 活着、通道还在，重发一次才是合理的。
                     sw.Stop();
-                    Interlocked.Increment(ref _opsCount);
-                    Interlocked.Exchange(ref _opsSeconds, Math.Round(
-                        Volatile.Read(ref _opsSeconds) + sw.Elapsed.TotalSeconds, 6));
-                    lastReason = $"{e.GetType().Name}: {e.Message}";
-                    // WMI 层异常（COM 已死等）重试也没意义，直接抛。
-                    // ⚠️ 也要记进断路器：COM 死了 = 后面几条一条都发不出去，
-                    //    不记的话每条命令都要各自走完 15 秒超时才回到这里。
-                    if (e is ManagementException or InvalidOperationException)
-                    {
-                        Breaker.Fail(NowSec, lastReason);
-                        throw new EcTransportException(lastReason, e);
-                    }
+                    CountOp(sw);
+                    NoteRoundTrip(sw.Elapsed.TotalSeconds, failed: true);
+                    var reason = $"{e.GetType().Name}: {e.Message}";
+                    LastError = reason;
+                    Breaker.Fail(NowSec, reason);
+                    throw new EcTransportException(reason, e);
                 }
+
+                sw.Stop();
+                CountOp(sw);
+                NoteRoundTrip(sw.Elapsed.TotalSeconds, failed: false);
+
+                if (resp.Length != BufferSize)
+                {
+                    lastReason = $"EC 返回长度 {resp.Length} 字节（应为 {BufferSize}）";
+                    // 半截帧 = 通道不稳。重试前按**写间隔**等一等，别 50 ms 又灌一条：
+                    // 同样的道理，固件还在收尾时补发就是给自己挖坑。
+                    gap = Math.Max(gap ?? 0, Spec.MinGap);
+                    continue;
+                }
+                if (verifyEcho && !EchoMatches(resp, group, sub))
+                {
+                    lastReason = $"回显不符（收到 {Hex(resp.AsSpan(0, 4))}，"
+                                 + $"期望 {group:X4}/{sub:X4}）——缓冲区被其它进程抢占";
+                    gap = Math.Max(gap ?? 0, Spec.MinGap);
+                    continue;
+                }
+
+                LastError = null;
+                Breaker.Success();
+                return resp;
             }
         }
 
@@ -269,6 +282,68 @@ public sealed class GmWmi : IDisposable
         Breaker.Fail(NowSec, lastReason);
         throw new EcTransportException($"EC 往返失败（试了 {tries} 次）：{lastReason}");
     }
+
+    /// <summary>一次往返的计数（成功 / 失败都要记，Stats 的差分才准）。</summary>
+    private void CountOp(Stopwatch sw)
+    {
+        Interlocked.Increment(ref _opsCount);
+        Interlocked.Exchange(ref _opsSeconds, Math.Round(
+            Volatile.Read(ref _opsSeconds) + sw.Elapsed.TotalSeconds, 6));
+    }
+
+    // ---------------------------------------------------------------- 慢往返自动降速
+
+    /// <summary>一次往返超过这个秒数就算"EC 忙"（正常本机 &lt;15 ms，慢一档也就几十毫秒）。</summary>
+    private const double SlowRoundTripSec = 0.4;
+
+    /// <summary>连续几次慢往返就降速。</summary>
+    private const int SlowHitsToThrottle = 3;
+
+    /// <summary>降速保持多久（秒）：期间读间隔抬到 <see cref="SlowReadGap"/>，到期自动回落。</summary>
+    private const double SlowHoldSeconds = 60;
+
+    /// <summary>降速期间的读间隔（秒）。</summary>
+    private const double SlowReadGap = 0.5;
+
+    private int _slowHits;
+    private double _slowReadGapUntil;
+
+    /// <summary>
+    /// 记一次往返的耗时，连着慢就自动把**读**间隔压下来。
+    ///
+    /// <para>
+    /// 为什么要它（2026-12-07 现场）：EC 是一颗 8051，平时一条读 10~15 ms 就回来了；
+    /// 一旦它因为别的原因忙起来（固件内部忙等、键盘扫描打断、上一次写还没落地），
+    /// 我们还按 50 ms 一拍地灌，只会让它更忙 —— 而"我们灌得越快、它越回不来"这件事
+    /// 在日志里看不出来（`us.ec` 只记平均值，慢的那几发被平均掉了）。
+    /// 这条规则只做一件事：**连续三发超过 400 ms，就把读间隔抬到 500 ms 并保持 60 秒**。
+    /// </para>
+    /// <para>
+    /// ⚠️ 只降不升：正常时永远按档案的 <c>read_gap</c> 走，不替没实测过的机型提速。
+    /// ⚠️ 滑块拖亮度那种连续写不受影响（写有自己的间隔与写批），这里只管"读 → 读"。
+    /// </para>
+    /// </summary>
+    private void NoteRoundTrip(double seconds, bool failed)
+    {
+        if (!failed && seconds < SlowRoundTripSec)
+        {
+            _slowHits = 0;
+            return;
+        }
+        if (++_slowHits < SlowHitsToThrottle) return;
+
+        _slowHits = 0;
+        var now = NowSec;
+        if (now >= _slowReadGapUntil)
+            Console.Error.WriteLine(
+                $"[ec] 连续 {SlowHitsToThrottle} 次往返超过 {SlowRoundTripSec * 1000:0} ms"
+                + $"（最近一次 {seconds * 1000:0} ms）⇒ 读间隔临时降到 {SlowReadGap * 1000:0} ms，"
+                + $"{SlowHoldSeconds:0} 秒后恢复");
+        _slowReadGapUntil = now + SlowHoldSeconds;
+    }
+
+    /// <summary>当前生效的"慢往返"读间隔（没在降速期就是 0）。只在 <see cref="_lock"/> 内读。</summary>
+    private double SlowReadGapNow() => NowSec < _slowReadGapUntil ? SlowReadGap : 0;
 
     private static bool EchoMatches(byte[] resp, ushort group, ushort sub)
         => resp[0] == (byte)(group & 0xFF)
@@ -320,7 +395,7 @@ public sealed class GmWmi : IDisposable
     ///   写 → 写（不同子命令）  ⇒ 写间隔（max(DefaultGap, MinGap)）
     ///   读 → 写               ⇒ 0（不等）                      ← 2026-11-15 放开，见下
     ///   写 → 读               ⇒ 写间隔（固件要落地）
-    ///   读 → 读               ⇒ ReadGap（本机 0，实测往返 ~10ms）
+    ///   读 → 读               ⇒ ReadGap（本机 0，实测往返 ~10ms）；EC 连续慢时临时抬到 500ms
     /// </code>
     ///
     /// <para>
@@ -364,7 +439,7 @@ public sealed class GmWmi : IDisposable
             // 旧写法 `Math.Max(0, ReadGap)` 把显式 gap 直接丢掉，于是 0x0207 的
             // "串帧重读"（SamePayload 后按 min_gap 再读一次）实际只等了 read_gap(50ms)，
             // 又拿到同一帧 ⇒ sys_replay=true ⇒ 三风扇机型第三路读数这一拍照样被丢。
-            g = Math.Max(Math.Max(0, ReadGap), gap ?? 0);
+            g = Math.Max(Math.Max(0, ReadGap), Math.Max(gap ?? 0, SlowReadGapNow()));
 
         var elapsed = _sinceLastCall.Elapsed.TotalSeconds;
         var wait = g - elapsed;

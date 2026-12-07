@@ -182,6 +182,12 @@ public sealed partial class AppState : IDisposable
     /// </summary>
     private volatile string? _ecBlock;
 
+    /// <summary>系统正在关机 / 重启 / 注销（见 <see cref="PrepareShutdown"/>）。</summary>
+    private volatile bool _shuttingDown;
+
+    /// <summary>关机期间给 EC 闸门用的理由文案（同时会进日志，说明那几发为什么没发）。</summary>
+    private const string ShutdownReason = "系统正在关机，已停止 EC 通信";
+
     /// <summary>
     /// EC 通道现在是不是让给了原厂（见 <see cref="EcContention"/>）。
     /// 给"必须独占 EC 才做得了"的流程用 —— 目前只有一键采集：它要先独占 EC 标定偏移，
@@ -345,7 +351,7 @@ public sealed partial class AppState : IDisposable
         // 必须在造 EcHal 之前判：开机自动接管风扇 / 读第一帧状态都会立刻发命令，
         // 等采样循环第一拍再判，那几发已经踩进去了。
         RefreshEcContention();
-        io.Gate = () => _ecBlock;
+        io.Gate = () => _shuttingDown ? ShutdownReason : _ecBlock;
 
         _ec = new EcHal(io, () => Current, _model, _fanMemo, _fanMemoKey);
         _fanHw = new EcFanHardware(_ec);
@@ -424,6 +430,38 @@ public sealed partial class AppState : IDisposable
     public FanCurveEngine Fan => _fan;
 
     // ================================================================ 采样循环
+
+    /// <summary>
+    /// 系统要关机 / 重启 / 注销了：**立刻停止发 EC 命令**，别再让 Windows 等我们。
+    ///
+    /// <para>
+    /// 现场（2026-12-07）：「关机时间长」「关机时 Fn 亮度还能调」「要长按电源 30 秒」。
+    /// 前两条是同一个东西 —— 关机时 Windows 在等进程退出，而采样线程很可能正有一发
+    /// EC 往返在途：客户端这边最长等 15 秒的 WMI 超时，EC 若已被拖住则更久。
+    /// 第三条说明 EC 本身还活着（它自己处理 Fn 亮度，不走 ACPI 邮箱），卡住的是
+    /// ACPI 的 EC 事务链 —— 那正是"一直有命令在途"能拖出来的形态。
+    /// </para>
+    /// <para>
+    /// 所以这里只做两件事，且都必须**立刻返回**：
+    /// ① `_shuttingDown` 立起来 ⇒ `GmWmi.Gate` 挡住之后所有命令（含风扇曲线、热键、HTTP）；
+    /// ② `_running = false` + 打断采样线程的等待 ⇒ 它下一拍就退出，不再开新的一轮。
+    /// 已经在途的那一发**不强行中断**（进程内也没法中断），让它自己走完 ——
+    /// 强行打断反而是"半条命令"。
+    /// </para>
+    /// <para>
+    /// ⚠️ 不 Join：这条路径是消息处理里调的，Windows 在等我们回话。
+    /// ⚠️ 与正常「退出」不同：正常退出仍要交回风扇（见 Dispose），那是在闸门之外单独判的。
+    /// </para>
+    /// </summary>
+    public void PrepareShutdown()
+    {
+        if (_shuttingDown) return;
+        _shuttingDown = true;
+        _running = false;
+        try { _sampler?.Interrupt(); } catch { /* 关机路径不抛 */ }
+        try { _wake.Set(); } catch { /* 同上 */ }
+        Console.WriteLine("[quit] 系统关机 / 注销：已停止 EC 通信，采样线程收尾中");
+    }
 
     /// <summary>
     /// 起后台采样线程。**必须在开始服务前调**，否则第一帧要等 1 秒。

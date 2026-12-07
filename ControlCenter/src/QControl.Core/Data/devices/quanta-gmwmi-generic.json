@@ -20,7 +20,7 @@
     "min_gap": 0.2,
     "kb_trunk_addr": 6,
     "fans": 2,
-    "sys_probe": true,
+    "sys_probe": false,
     "layout_verified": true,
     "layout": {
       "cpu_temp": [4, 4],
@@ -78,6 +78,7 @@
     "所以每档都带「未验证」角标，第一次写要勾选确认（`GfxPrompt` 的勾选门）；勾选按机器记一次，写成功后存进 `state\\gfx-modes.json`，之后不再拦。",
     "⚠️ 固件到底认不认这一档只能重启后看：0x0203 读的是上次开机生效的 SAPD，写后立刻回读只会读到旧值，不能拿来记 accepted/rejected（见 GfxModeMemo）。",
     "⚠️ 写一个这台机器不存在的模式，重启后仍可能黑屏、只能刷 BIOS（同模具 open-revo 在 0.8.8「重要事项」里点名过）—— 所以必须由用户勾选承担。",
-    "拿到本机实测结论后，把确认过的档位写进 `ec.gfx_modes` 再置 `verified: true`，这台就不用每次勾选了。"
+    "拿到本机实测结论后，把确认过的档位写进 `ec.gfx_modes` 再置 `verified: true`，这台就不用每次勾选了。",
+    "2026-12-07：`ec.sys_probe` 默认改为 **false**（以前是 true）。`0x0207` 在原厂固件里只对认得的 SKU 发（FanControlPortable 判 SKU 51/52 才读），别的固件可能压根没实现它、甚至让 EC 停在那条命令上 —— 现场表现是「用几秒就读不到数据、关机卡住、要拔电长按 30 秒」。本档案的匹配条件只有「存在 RW_GMWMI」，赌不起。三风扇机要 SYS 行：跑「关于 › 机型适配 › 一键采集」把真实档案采出来，那份档案里显式写 `sys_probe: true`。"
   ]
 }

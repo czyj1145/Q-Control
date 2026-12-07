@@ -194,6 +194,28 @@ public class FanCountSkuTests
         Assert.Equal(ThirdFanVerdict.HasThirdFan, probe.Observe(90, 55, 2400));
     }
 
+    [Fact]
+    public void 一次没应答就永久停探()
+    {
+        // 0x0207 对不认这条命令的固件可能是"卡住不回"，不是"回个空帧"。
+        // 所以传输层失败一次之后，探测拍必须彻底停下 —— 再探一次就是再卡一次 EC。
+        var probe = new ThirdFanProbe();
+        Assert.True(probe.Pending);
+        Assert.True(probe.ShouldSample(0));
+
+        probe.Abort("EC 往返失败：超时");
+        Assert.True(probe.Aborted);
+        Assert.False(probe.Pending);
+        Assert.False(probe.ShouldSample(1e6));      // 再久也不探
+
+        // 之后哪怕喂进来的数看起来像三风扇，也不认（没有证据可言）
+        probe.Observe(1e6, 55, 2400);
+        probe.Observe(1e6 + 30, 56, 2500);
+        Assert.Equal(ThirdFanVerdict.Waiting, probe.Verdict);
+        Assert.Equal(0, probe.Hits);
+        Assert.Equal(0, probe.Samples);
+    }
+
     [Theory]
     [InlineData(55, 299)]        // 低于下限：当"停转/没这路"
     [InlineData(55, 8001)]       // 越上限：脏值

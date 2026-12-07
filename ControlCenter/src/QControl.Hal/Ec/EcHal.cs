@@ -102,6 +102,23 @@ public sealed class EcHal : IDisposable
     private readonly ThirdFanProbe _sysProbe = new();
 
     /// <summary>
+    /// `0x0207` 在这台机器上**一次都没得到应答**时的熔断原因（null = 正常）。
+    ///
+    /// <para>
+    /// 与 <see cref="ThirdFanProbe.Abort"/> 的区别：那个只管"档案判两风扇、靠读 0x0207 碰运气"
+    /// 的探测拍；这里的机型**本来就是三风扇**（档案/SKU/运行时判定），SYS 读数是它的必要字段。
+    /// 一旦这条命令让 EC 没应答（超时 / 半条帧），继续每拍发就等于每拍再卡一次 ——
+    /// 所以同样一刀切断，宁可少一路，也不把整台机器的 EC 通道（和关机）搭进去。
+    /// </para>
+    /// </summary>
+    private string? _sysBlocked;
+
+    /// <summary>`0x0207` 熔断时给用户看的说明（写进快照的 `sys_error`，字段数不变）。</summary>
+    private const string SysBlockedNote =
+        "0x0207 在这台机器上没有得到应答，已停止读取 SYS 路（宁可少一路，也不反复触发 EC 卡顿）；"
+        + "重启控制中心后会重新尝试一次。";
+
+    /// <summary>
     /// 本次进程是否已经写过 `0x0206 = 1`（把 EC 的风扇控制权标成"软件接管"）。
     /// 写一次就够：这条不是每拍都要发的命令，重复发只会多一次 WMI 往返。
     /// 见 <see cref="EnsureFanControl"/>。
@@ -148,7 +165,12 @@ public sealed class EcHal : IDisposable
         // 上次实测判过三路 ⇒ 出发就是三路，不等 SYS 风扇转起来再攒证据。
         // 冷机重启后风扇停转，靠 sys_probe 现探要等到有负载才认（最坏一小时），
         // 用户看到的就是"重启后第三个风扇没了"（2026-11-29 报障）。
-        if (_ec.Fans < 3 && _fanMemo?.Get(_machineKey) is { } memo && memo >= 3)
+        //
+        // ⚠️ 只对**验证过的档案**恢复三路（2026-12-07）：未实测档案一条 `0x0207` 都不发
+        //    （见 ReadStatus 里的 sysVerified），第三路永远拿不到读数 ——
+        //    摆一个永远 "--" 的圈比少一个圈更糟，也违背"宁可不显示"。
+        //    那种机器要 SYS：跑「一键采集」把档案验成 verified。
+        if (_device().Verified && _ec.Fans < 3 && _fanMemo?.Get(_machineKey) is { } memo && memo >= 3)
         {
             _ec.RaiseFans(memo, "memo");
             Console.WriteLine($"[ec] 上次实测这台是 {memo} 路风扇（{Path.GetFileName(_fanMemo.Path)}）"
@@ -653,10 +675,16 @@ public sealed class EcHal : IDisposable
     /// 失败 / 这一帧不可信（全 0 = EC 未就绪或单槽被顶掉）一律回 null ——
     /// 采集包里宁可少一段证据，也不能记一条假读数。
     /// </para>
+    /// <para>
+    /// ⚠️ 这是 `0x0207` 在**未验证档案**上唯一的合法入口（2026-12-07）：常规采样对
+    /// <c>verified: false</c> 一条都不发，但"一键采集"要的正是"这台到底认不认这条命令"，
+    /// 所以由用户明确发起时放行一次。熔断过（<see cref="_sysBlocked"/>）就不再试。
+    /// </para>
     /// </summary>
     public (long TempC, long Rpm)? ReadSysOneShot()
     {
         if (_ec.SysSub < 0 || _ec.SysLayout.Count == 0) return null;
+        if (_sysBlocked is not null) return null;      // 已经证明这台不回话：采集也别再敲
 
         try
         {
@@ -691,6 +719,13 @@ public sealed class EcHal : IDisposable
             }
 
             return (ValueOf(sf, tSlot), ValueOf(sf, rSlot));
+        }
+        catch (EcTransportException e)
+        {
+            // 采集这一发同样"没应答" ⇒ 熔断（见 _sysBlocked）：这条命令在这台机器上
+            // 可能就是会让 EC 停住的那种，别为了补一段证据再敲一次。
+            _sysBlocked = e.Message;
+            return null;
         }
         catch
         {
@@ -731,11 +766,33 @@ public sealed class EcHal : IDisposable
         // 它只在 SKU 51/52 时才读这条；我们除了 SKU/档案判定，还多一层**实测**：
         // 档案判两风扇但这条命令读回了可信的 SYS 转速 ⇒ 就是三风扇（见 ThirdFanProbe）。
         //
-        // ⚠️ 这一段**故意不放在 `LayoutVerified` 里**：SYS 是独立的一张表，
-        //    通用档案（layout 未标定）的三风扇机也应该能显示 SYS 温度和转速。
-        //    主布局没标定只影响 CPU/GPU 读数，不影响这条只读命令的安全性。
-        var probeSys = _ec.SysProbe && _ec.Fans < 3 && _sysProbe.ShouldSample(Now());
-        if ((_ec.Fans >= 3 || probeSys) && _ec.SysSub >= 0 && _ec.SysLayout.Count > 0)
+        // ⚠️ `LayoutVerified` 管的是**偏移表**，与这条命令能不能发是两件事 —— 所以不用它当判据。
+        //    现在的判据是**档案整体 verified**（2026-12-07 定）：通用档案（`verified: false`，
+        //    认领条件只有"存在 RW_GMWMI"）**一条 `0x0207` 都不许发**，验证过的档案才读。
+        //    理由：这条是原厂"有条件才发"的命令（FanControlPortable 判 SKU 51/52 才读），
+        //    而通用档案的机器我们一台都没实测过 —— 它不会回话时不是"回个空帧"，
+        //    可能是在 EC 里等一个不来的条件，之后整条 ACPI EC 事务链（含关机）一起卡住。
+        //    宁可少一个转速圈，也不拿别人的 EC 通道去赌。
+        // 探测节奏：`ShouldSample` 自己带 30 s / 5 min / 降速档的计时，
+        // `SysProbe` 是档案开关（未实测档案已统一关掉）。两者与 verified 的与关系在
+        // `SysReadPolicy` 里判，那里能单测。
+        var probeDue = _ec.SysProbe && _ec.Fans < 3 && _sysProbe.ShouldSample(Now());
+        var sysWanted = SysReadPolicy.ShouldRead(
+            profileVerified: _device().Verified,
+            fans: _ec.Fans,
+            sysProbe: _ec.SysProbe,
+            probeDue: probeDue,
+            hasCommand: _ec.SysSub >= 0,
+            hasLayout: _ec.SysLayout.Count > 0);
+
+        // 熔断：这条命令一次都没应答过 ⇒ 一拍都不再发（见 _sysBlocked）。
+        if (sysWanted && _sysBlocked is not null)
+        {
+            st["sys_error"] = SysBlockedNote;
+            CarryOverSys(st);
+            // 下面的读取整段跳过，但 _lastStatus 仍要落盘（见方法末尾）
+        }
+        else if (sysWanted)
         {
             try
             {
@@ -845,6 +902,20 @@ public sealed class EcHal : IDisposable
             {
                 // SYS 读不到不能把整份快照搞掉：CPU/GPU 两路是好的，曲线还要靠它们。
                 st["sys_error"] = e.Message;
+
+                // ★ 传输层失败 = 这条 `0x0207` **一个字节都没回**（超时 / COM 异常 / 半截帧）。
+                //   这条命令在原厂那里只对自己认得的 SKU 发 —— 别的固件可能压根没实现它，
+                //   甚至会在 EC 里等一个永远不来的条件（那就是关机卡住的来源）。
+                //   所以第一次没应答就切断：探测拍永久停探，三风扇机型也停读 SYS。
+                //   ⚠️ 只有"没应答"才熔断：脏帧 / 全 0 帧说明 EC 回了话，照旧沿用/降速。
+                if (e is EcTransportException)
+                {
+                    _sysProbe.Abort(e.Message);
+                    if (_sysBlocked is null)
+                        Console.Error.WriteLine($"[ec] 0x{_ec.SysSub:X4} 没有得到应答（{e.Message}）："
+                                                + "已停止读取 SYS 路，重启控制中心后重试一次");
+                    _sysBlocked = e.Message;
+                }
             }
 
             // 这一拍没拿到真读数时沿用上次值，别让第三个转速圈闪一下归零。

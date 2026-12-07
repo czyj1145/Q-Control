@@ -38,6 +38,9 @@ internal sealed class TrayIcon : IDisposable
     private const uint WmLButtonUp = 0x0202;
     private const uint WmRButtonUp = 0x0205;
     private const uint WmDestroy = 0x0002;
+    /// <summary>关机 / 重启 / 注销**开始前**广播的系统消息。必须立刻回应，不能在里面等任何东西。</summary>
+    private const uint WmQueryEndSession = 0x0011;
+    private const uint WmEndSession = 0x0016;
     private const int IdcArrow = 32512;
 
     // ---- Shell_NotifyIcon ----
@@ -53,6 +56,21 @@ internal sealed class TrayIcon : IDisposable
 
     private readonly Action _onOpen;
     private readonly Action _onQuit;
+    /// <summary>
+    /// 系统开始关机 / 重启 / 注销时调一次（可空）：让我们**立刻停止发 EC 命令**。
+    ///
+    /// <para>
+    /// 为什么必须有（2026-12-07 现场「关机时间长、关机时 Fn 亮度还能调、要拔电长按 30 秒」）：
+    /// 关机时 Windows 会等所有进程退出，而我们的采样线程这时候很可能正有一发 EC 往返在途 ——
+    /// 那条调用最长要等 15 秒的 WMI 超时；若 EC 已经被拖住，还会一直卡到 ACPI 那侧返回。
+    /// 在这条消息里把闸门落下、让采样线程停手，关机流程才不会被我们自己的那几发命令拖住。
+    /// </para>
+    /// <para>
+    /// ⚠️ 回调**必须立刻返回**（这里没有第二个可等的人）。真正的收尾（风扇交回等）
+    /// 仍走正常退出路径，那时 EC 已经不再被我们灌命令了。
+    /// </para>
+    /// </summary>
+    private readonly Action? _onShutdown;
     private readonly Func<bool, (bool Ok, string Detail)> _setAutostart;
     /// <summary>Win 键锁的**实际**状态（钩子装着没有），不是配置里写的值。</summary>
     private readonly Func<bool> _winKeyLocked;
@@ -83,7 +101,8 @@ internal sealed class TrayIcon : IDisposable
                      Func<bool, (bool Ok, string Detail)> setAutostart,
                      Func<bool> winKeyLocked,
                      Func<bool, (bool Ok, string Detail)> setWinKeyLock,
-                     Func<string?> themeToken)
+                     Func<string?> themeToken,
+                     Action? onShutdown)
     {
         _onOpen = onOpen;
         _onQuit = onQuit;
@@ -91,6 +110,7 @@ internal sealed class TrayIcon : IDisposable
         _winKeyLocked = winKeyLocked;
         _setWinKeyLock = setWinKeyLock;
         _themeToken = themeToken;
+        _onShutdown = onShutdown;
     }
 
     // ---------------------------------------------------------------- 对外
@@ -119,7 +139,8 @@ internal sealed class TrayIcon : IDisposable
                                   Func<bool> winKeyLocked,
                                   Func<bool, (bool Ok, string Detail)> setWinKeyLock,
                                   Func<string?> themeToken,
-                                  out string? error)
+                                  out string? error,
+                                  Action? onShutdown = null)
     {
         TrayIcon? created = null;
         string? failure = null;
@@ -135,7 +156,7 @@ internal sealed class TrayIcon : IDisposable
         {
             try
             {
-                created = new TrayIcon(onOpen, onQuit, setAutostart, winKeyLocked, setWinKeyLock, themeToken);
+                created = new TrayIcon(onOpen, onQuit, setAutostart, winKeyLocked, setWinKeyLock, themeToken, onShutdown);
                 if (!created.CreateWindowAndIcon())
                 {
                     // 建不起来：把原因带出去，线程直接结束（没有消息循环要收）
@@ -393,6 +414,18 @@ internal sealed class TrayIcon : IDisposable
             case WmDestroy:
                 DetachSelf();          // 窗口没了就松开实例引用，别让它挂在原生句柄表里
                 PostQuitMessage(0);
+                return IntPtr.Zero;
+
+            case WmQueryEndSession:
+                // 关机 / 重启 / 注销的**询问**阶段：立刻停手 EC，然后**同意**。
+                // 这里绝不做任何会等的事（Windows 在等所有窗口回话，超时会被判"无响应"），
+                // 所以回调只落闸门 + 打断采样线程，不 Join（见 _onShutdown 的注释）。
+                try { _onShutdown?.Invoke(); } catch { /* 关机路径不抛 */ }
+                return new IntPtr(1);      // 1 = 允许关机
+
+            case WmEndSession:
+                // 已经定局（同一批里 query 可能没到，比如别处先同意了）：再幂等地收一次。
+                try { _onShutdown?.Invoke(); } catch { /* 同上 */ }
                 return IntPtr.Zero;
         }
         return DefWindowProc(hWnd, msg, wParam, lParam);
