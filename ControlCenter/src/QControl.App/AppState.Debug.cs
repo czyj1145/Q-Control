@@ -150,6 +150,11 @@ public sealed partial class AppState
                 // 这个是托管堆"提交 25 MB 但只活 3 MB"的根因量：分配越快，gen0 预算越大、
                 // 段就越多。看内存别再只看存活堆，速率才是能改的那个数。
                 ["allocated_mb"] = Math.Round(GC.GetTotalAllocatedBytes() / 1048576.0, 1),
+                // 采样线程**一拍**的分配量（2026-12-07 加）。上面的 allocated_mb 是全进程
+                // 累计，扣掉 HTTP / 日志之后才轮得到采样；这个数直接就是"这一拍新建了多少
+                // 会被立刻丢掉的对象"。托盘态基线 ≈ 52 KB/拍（307 MB / 5958 拍）。
+                ["alloc_bytes_last"] = SnapshotAllocBytes.Last,
+                ["alloc_bytes_avg"] = SnapshotAllocBytes.Avg,
             },
             ["ui_open"] = MemTrim.UiOpen,
             ["history_points"] = points,
@@ -157,6 +162,11 @@ public sealed partial class AppState
             // 拔掉电源后下一拍应当变成 2000，`history` 的点数增速随之减半。
             ["sample_interval_ms"] = _onBattery ? SampleIntervalBattMs : SampleIntervalAcMs,
             ["trim"] = MemTrim.Last,
+            // GC 提交看门狗（2026-12-07）：`runs` 在涨、`saved_total_mb` 在涨、
+            // 而上面的 `gc.committed_mb` 停在 8 MB 上下 ⇒ 它确实在干活。
+            // 反过来，`gc.committed_mb` 又爬回 18 MB 而 `runs` 不涨 ⇒ 看门狗没被叫到
+            // （`ui_open` 为真，或 `_tick % 30` 那条路径没走到）。
+            ["gc_watchdog"] = GcWatchdog.Last,
             // 「托盘态那 30 MB 是谁的」只看两件事就够判方向：WPF 程序集进没进进程、
             // 显卡用户态驱动进没进进程。这两个是仅有的两块"一旦加载就下不来"的大头
             // （80 MB / 178 MB 量级），其余（coreclr、WMI）是必需底噪。

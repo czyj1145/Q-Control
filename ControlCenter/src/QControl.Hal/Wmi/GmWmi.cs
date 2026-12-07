@@ -141,6 +141,35 @@ public sealed class GmWmi : IDisposable
     /// </summary>
     private static readonly TimeSpan WmiOpTimeout = TimeSpan.FromSeconds(15);
 
+    /// <summary>
+    /// 复用的 WMI 选项对象（2026-12-07）。
+    ///
+    /// <para>
+    /// ⚠️ 这两个原来是**每次往返 new 一份**：`new EnumerationOptions{…}`（读回实例）和
+    ///    `new PutOptions{…}`（写 BufferBytes）。两者都继承 <c>ManagementOptions</c>，
+    ///    都持有 `IWbemContext` 这个 COM 对象，而且都实现了 <c>IDisposable</c> ——
+    ///    也就是说每发一次 EC 往返就漏一个 COM 引用，只能等**终结器**（= 一次 full GC）
+    ///    才还回去。
+    /// </para>
+    /// <para>
+    /// 实测（2026-12-07 18:04~18:09，25 秒一次密集采样）：托盘态私有提交
+    /// 82 → 103.8 MB **单调上涨约 5.7 MB/分钟**，每次掉头（103.8 → 83.7）都正好落在
+    /// 一发看门狗 Aggressive GC 上；同期 GC 堆恒定 12.46 MB（= 活堆），所以涨的
+    /// 全是原生/COM。每拍 2 次往返（status + perf）⇒ 每秒 8~9 个 COM 对象，量级对得上。
+    /// </para>
+    /// <para>
+    /// 改成常驻两份之后，往返路径上**不再产生任何 IDisposable**。
+    /// ⚠️ 只在 <c>_lock</c> 里用（所有 Exchange / PeekBuffer 都串行），共享是安全的；
+    ///    而且只读 Timeout，没有别的状态会被并发改写。
+    /// ⚠️ 故意不 Dispose：它们活到进程结束，比每次新建再等终结器省得多。
+    /// </para>
+    /// </summary>
+    // ⚠️ 必须写全名：`System.IO.EnumerationOptions` 同名（隐式 using 里就有），
+    //    只写 EnumerationOptions 会 CS0104。
+    private static readonly System.Management.EnumerationOptions InstancesOptions
+        = new() { Timeout = WmiOpTimeout };
+    private static readonly PutOptions BufferPutOptions = new() { Timeout = WmiOpTimeout };
+
     public GmWmi(EcSpec spec)
     {
         Spec = spec;
@@ -473,7 +502,7 @@ public sealed class GmWmi : IDisposable
         if (!AssignBuffer(mo, request, out var assignDetail))
             throw new EcTransportException($"无法写入 BufferBytes：{assignDetail}");
 
-        mo.Put(new PutOptions { Timeout = WmiOpTimeout });
+        mo.Put(BufferPutOptions);
 
         // Put 之后必须换一只新实例读回（原对象的属性不保证刷新）
         var fresh = FindInstance()
@@ -554,7 +583,7 @@ public sealed class GmWmi : IDisposable
     private ManagementObject? FindInstance()
     {
         var mc = _class ??= new ManagementClass(_scope, new ManagementPath(Spec.Class), null);
-        using var all = mc.GetInstances(new System.Management.EnumerationOptions { Timeout = WmiOpTimeout });
+        using var all = mc.GetInstances(InstancesOptions);
         ManagementObject? first = null;
         foreach (ManagementObject mo in all)
         {

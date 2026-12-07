@@ -252,6 +252,30 @@ public sealed partial class AppState : IDisposable
     private readonly SamplingTimings _fullTimings = new();
     private readonly SamplingTimings _leanTimings = new();
 
+    /// <summary>
+    /// 采样线程**一拍分配了多少托管内存**（字节）。2026-12-07 加，只为回答一个问题：
+    /// 「gen0 预算该给多大」和「下一次优化该改哪一段」都要看这个数，而不是看活堆。
+    ///
+    /// 为什么值得单独量：托盘态实测累计 307 MB / 5958 拍 ≈ 52 KB/拍，而活堆只有 3.9 MB
+    /// —— 也就是说这一拍分配出来的东西**几乎全是下一拍就死的垃圾**，分配速率本身
+    /// 会把 gen0 预算顶上去（见 csproj 里「GC 提交」那段实测）。
+    /// 判据是「改完之后这个数有没有降」，不是「活堆有没有降」。
+    /// </summary>
+    private long _allocLastTick;
+    private long _allocSum;
+    private long _allocTicks;
+
+    /// <summary>最近一拍 / 平均每拍的采样线程分配量（字节）。诊断口 `/api/debug/mem` 用。</summary>
+    public (long Last, long Avg) SnapshotAllocBytes
+    {
+        get
+        {
+            var ticks = Interlocked.Read(ref _allocTicks);
+            return (Interlocked.Read(ref _allocLastTick),
+                    ticks > 0 ? Interlocked.Read(ref _allocSum) / ticks : 0);
+        }
+    }
+
 
     private Thread? _sampler;
     private volatile bool _running;
@@ -773,6 +797,9 @@ public sealed partial class AppState : IDisposable
         {
             var started = Environment.TickCount64;
             var timingStart = Stopwatch.GetTimestamp();
+            // 这一拍采样线程分配了多少托管内存（见 SnapshotAllocBytes）。
+            // `GetAllocatedBytesForCurrentThread` 是读一个 TLS 计数，不分配、不触发 GC。
+            var allocStart = GC.GetAllocatedBytesForCurrentThread();
             double? historyMs = null;
 
             // 墙钟长空档 = 睡眠/休眠唤醒 ⇒ 把易失的 MSR 设定重放一遍（见 WatchWakeGap）
@@ -869,6 +896,15 @@ public sealed partial class AppState : IDisposable
                 try { if (MemTrim.IdleDue) MemTrim.TrimAsync("空闲"); } catch { /* 不许影响采样 */ }
             }
 
+            // GC 提交看门狗：每 30 拍（插电 15 s / 电池 60 s）问一次「空闲段是否超过 4 MB」，
+            // 超了就在线程池上收一发 Aggressive，把 GC 自己撑大的提交还回去（见 GcWatchdog）。
+            // 与上面那条分工不同：那条把**页**换出（工作集），这条把**空闲段**还给 OS（提交）。
+            // ⚠️ 启动前 3 分钟同样不动手：那会儿堆正在长（载配置 / 预热），收了也是白收。
+            if (_tick % 30 == 0 && (DateTime.Now - _startedAt).TotalMinutes >= 3)
+            {
+                try { if (GcWatchdog.Due) GcWatchdog.CollectAsync("空闲"); } catch { /* 不许影响采样 */ }
+            }
+
             // 供电形态决定下一拍睡多久（插电 1 秒 / 电池 2 秒，见 SampleIntervalAcMs）。
             // `_onBattery` 由 BuildSnapshot 从 `battery.plugged` 刷新，这里只读。
             // 只在翻转的那一拍打一行 —— 拔插电源是用户能感知的事件，日志里该有痕迹。
@@ -879,6 +915,13 @@ public sealed partial class AppState : IDisposable
                     ? $"[sample] 电池供电：采样间隔 {SampleIntervalBattMs} ms（风扇曲线仍每秒一轮）"
                     : $"[sample] 已接电源：采样间隔 {SampleIntervalAcMs} ms");
             }
+
+            // 这一拍的分配量（含 Status 拼快照 + 历史追加 + 各守卫）。放在"干完活"之后、
+            // 睡之前：睡多久不产生分配，量到的是真正的每拍成本。
+            var allocNow = GC.GetAllocatedBytesForCurrentThread();
+            Interlocked.Exchange(ref _allocLastTick, allocNow - allocStart);
+            Interlocked.Add(ref _allocSum, allocNow - allocStart);
+            Interlocked.Increment(ref _allocTicks);
 
             var interval = _onBattery ? SampleIntervalBattMs : SampleIntervalAcMs;
             var spent = Environment.TickCount64 - started;

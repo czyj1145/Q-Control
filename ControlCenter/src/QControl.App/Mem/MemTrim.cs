@@ -67,6 +67,12 @@ internal static class MemTrim
     /// 平均下来只把数字从 53 拉到 49，不值。
     /// 真涨的情况（关了一次界面、长时间漂移）才该收 —— 关窗那一次由 UiHost 自己触发，
     /// 这里管的是"漏出来的那部分"。到 55 MB 就收，15 分钟兜底一定收一次。
+    ///
+    /// ⚠️ 2026-12-07：`GcWatchdog` 上线之后，托盘态提交从 ~77 MB 掉到 ~62 MB 量级，
+    ///    工作集稳态预计同步落到 35~40 MB —— 也就是说这条 55 MB 的线大概率**再也碰不到**，
+    ///    实际只剩"15 分钟兜底"在起作用。**故意先不改这个数**：新数字要等换装后
+    ///    `tools/mem-probe.ps1` 的 A 态采样出来再定，现在就调等于凭猜（这个阈值当初
+    ///    也是拿实测定的，见上面那段 11-02 的记录）。
     /// </summary>
     public const double HighMb = 55;
 
@@ -77,6 +83,9 @@ internal static class MemTrim
 
     /// <summary>界面是否开着（由 <c>UiHost</c> 维护，本类不碰任何 WPF 类型）。</summary>
     public static bool UiOpen { get { lock (Gate) return _uiOpen; } }
+
+    /// <summary>有没有一轮 trim 正在跑（给 <see cref="GcWatchdog"/> 互斥用）。</summary>
+    public static bool Busy { get { lock (Gate) return _running; } }
 
     public static void NoteUiOpen() { lock (Gate) _uiOpen = true; }
 
@@ -98,6 +107,10 @@ internal static class MemTrim
     {
         get
         {
+            // ⚠️ 先读别人的状态、再进自己的锁：两个类互相查，锁套锁会留死锁的口子。
+            //    看门狗正在收的时候别插一脚 —— 两发全堆回收并发没有意义，只是白付 STW。
+            if (GcWatchdog.Busy) return false;
+
             lock (Gate)
             {
                 if (_uiOpen || _running) return false;
@@ -139,6 +152,12 @@ internal static class MemTrim
     ///    对应 10.2 MB 活堆 ⇒ 约 22 MB 是已提交的空闲空间）。
     ///    代价是这一发更慢；所以它仍然只在"关窗 / 空闲"这两个时机跑，绝不在开窗时跑。
     ///    如果实测证明它没让 GC 提交下降，把这一行换回 `Forced` 即可，别的不用动。
+    ///
+    /// ⚠️ 2026-12-07 补：`GcWatchdog` 上线之后，托盘态的 GC 提交稳态从 ~17.7 MB 掉到
+    ///    ~8 MB，于是**这里能省的 GC 提交也只剩 3~4 MB**（以前每轮省 15.8 MB）。
+    ///    这不是退步 —— 省不出来的那 10 MB 已经不在提交里了，这正是"少搬页"的目标。
+    ///    `Aggressive` 仍然保留：开过一次界面之后（WPF 可视树 + 序列化缓冲）堆是真的会长，
+    ///    而关窗正是它要收的那一次，看门狗在界面开着时是**故意不动手**的。
     /// </summary>
     public static (double Before, double After) Run(string why)
     {

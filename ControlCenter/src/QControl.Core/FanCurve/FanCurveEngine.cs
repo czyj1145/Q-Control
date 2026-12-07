@@ -1640,13 +1640,12 @@ public sealed class FanCurveEngine : IDisposable
 
     private static JsonObject Fail(string error) => new() { ["ok"] = false, ["error"] = error };
 
-    /// <summary>读数值节点。⚠️ 不能用 TryGetValue&lt;double&gt;（不跨 Int32/Double 转换）。</summary>
+    /// <summary>读数值节点。⚠️ 不能用 TryGetValue&lt;double&gt;（不跨 Int32/Double 转换），走 JsonNumbers。</summary>
     private static double Num(JsonObject o, string key, double fallback)
     {
         if (o[key] is not JsonValue v || v.GetValueKind() != System.Text.Json.JsonValueKind.Number)
             return fallback;
-        return double.TryParse(v.ToJsonString(), System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : fallback;
+        return JsonNumbers.Or(v, fallback);
     }
 
     private static string? Str(JsonObject o, string key)

@@ -1,8 +1,6 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Management;
 using System.Reflection;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using QControl.Core.Devices;
 using QControl.Core.Ec;
@@ -379,15 +377,13 @@ public sealed partial class AppState
         return null;
     }
 
-    /// <summary>取数值节点，取不到给 null。⚠️ 不能用 TryGetValue&lt;double&gt;（不跨数值类型）。</summary>
-    private static double? Num(JsonNode? n)
-    {
-        if (n is not JsonValue v) return null;
-        var kind = v.GetValueKind();
-        if (kind is not (JsonValueKind.Number)) return null;
-        return double.TryParse(v.ToJsonString(), NumberStyles.Float,
-            CultureInfo.InvariantCulture, out var d) ? d : null;
-    }
+    /// <summary>
+    /// 取数值节点，取不到给 null。⚠️ 不能用 TryGetValue&lt;double&gt;（不跨数值类型）。
+    /// 实现走 <see cref="JsonNumbers.Of"/>：按装箱类型逐个试取值，**不分配字符串**。
+    /// 这条路每拍要读十来个数、`/api/history` 一次要读 300 点 × 6 个数，
+    /// 旧的 `ToJsonString()` 写法等于每次都白分配一个小字符串。
+    /// </summary>
+    private static double? Num(JsonNode? n) => JsonNumbers.Of(n);
 
     // ================================================================ 快照
 

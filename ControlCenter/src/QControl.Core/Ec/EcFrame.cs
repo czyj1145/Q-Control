@@ -68,8 +68,34 @@ public readonly struct EcFrame
     /// <summary>EC 未就绪 / 缓冲被抢时会是全 0。**全 0 不能当数据用**（见 `/api/ec/raw` 的 note）。</summary>
     public bool IsAllZero => !Bytes.AsSpan().ContainsAnyExcept((byte)0);
 
-    /// <summary>`B6 01 00 03 …` 形式（日志与回包里的 `raw` / `resp`）。</summary>
-    public string Hex => string.Join(" ", Bytes.Select(x => x.ToString("X2")));
+    /// <summary>
+    /// `B6 01 00 03 …` 形式（日志与回包里的 `raw` / `resp`）。
+    ///
+    /// ⚠️ 2026-12-07 改成 `string.Create`：旧写法 `string.Join(" ", Bytes.Select(x =&gt; x.ToString("X2")))`
+    ///    一次要分配 **32 个小字符串 + 一个 32 元素数组 + 一个装箱枚举器**（约 2 KB），
+    ///    而它每拍都被读一次（快照的 `ec.raw`）—— 托盘常驻时这是纯白烧的分配，
+    ///    分配量又会把 gen0 预算往上顶（见 csproj 里 `Gen0Size` 那段实测）。
+    ///    输出与旧写法逐字符一致（大写、空格分隔），契约不变。
+    /// </summary>
+    public string Hex
+    {
+        get
+        {
+            var b = Bytes;
+            if (b.Length == 0) return "";
+            // 32 字节 → 2*32 + 31 = 95 个字符
+            return string.Create(b.Length * 3 - 1, b, static (span, bytes) =>
+            {
+                const string Digits = "0123456789ABCDEF";
+                for (var i = 0; i < bytes.Length; i++)
+                {
+                    if (i > 0) span[i * 3 - 1] = ' ';
+                    span[i * 3] = Digits[bytes[i] >> 4];
+                    span[i * 3 + 1] = Digits[bytes[i] & 0xF];
+                }
+            });
+        }
+    }
 
     /// <summary>小端 32 位（DAT2/DAT3/DAT4… 的取法）；越界返回 0。</summary>
     public uint U32(int offset)

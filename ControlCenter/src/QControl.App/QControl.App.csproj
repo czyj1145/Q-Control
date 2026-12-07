@@ -95,6 +95,44 @@
   -->
 
   <!--
+    **GC 提交**（2026-12-07）：为什么这里**没有** `System.GC.Gen0Size`
+
+    病灶（实测，pid 6152，tray 方式启动，50 分钟，`full_ticks=0`）：
+      私有提交 71.6 MB，其中 **GC 提交 17.7 MB、活堆只有 3.89 MB** —— 13.8 MB 是
+      "已提交但没人在用"的空闲段。每 15 分钟一次的 trim（Aggressive）能把它压到 3.9，
+      12 分钟后又自己爬回 17.7 ⇒ 稳态里每轮白搬十几 MB 页进页面文件。
+      根因是 gen0 预算被分配速率（≈52 KB/拍）顶大了。
+
+    为什么没有写进 runtimeconfig —— **因为这个键在配置里是静默无效的**。
+    在 `_tmp/gcgen0` 里按一拍的真实分配（13 KB 的 JsonObject 快照树 + 20 次旧口径
+    取数）跑 6000 拍（≈306 MB 累计分配，与真机 50 分钟的 307 MB 同量级）：
+
+      写法                                   提交(峰值)
+      不设（基线）                            18.71 MB   ← 与真机 17.7 对得上
+      configProperties: System.GC.Gen0Size   18.71 MB   ← **被忽略**
+      configProperties: 数值写成字符串        18.71 MB   ← 也被忽略
+      configProperties: GCgen0size / Gen0size 18.71 MB  ← 换键名也没用
+      环境变量 DOTNET_GCgen0size=262144       6.40 MB   ← 只有这条生效
+      configProperties: System.GC.HeapHardLimit 6.34 MB ← 证明配置通道本身是通的
+
+    也就是说：配置通道没问题（`HeapHardLimit` 生效），是 `Gen0Size` 这个键
+    **只认环境变量**。而本程序由计划任务 / 快捷方式 / 双击三条路启动，没有一条
+    能带环境变量（给用户机器设全局环境变量会污染所有 .NET 程序）。
+
+    顺带量到的两条（决定了实现方式）：
+      · gen0 预算**不是上限**：给 2 MB 提交反而涨到 33 MB、给 4 MB 涨到 66 MB，
+        256 KB 才是 6.4 MB —— 所以这个值只能往小里给，且不能小于 64 KB。
+      · 堆一旦长起来，`GC.Collect(2, Forced)` **收不回去**（6000 拍跑完仍 18.71），
+        `Optimized` 更是什么都不做（300 次共 0.3 ms）；只有 `Aggressive + compacting`
+        真的缩堆（与 MemTrim 里那条同一个档）。
+
+    ⇒ 结论：这条路只能由托管代码走，见 `Mem/GcWatchdog.cs`（空闲段超 4 MB 才收一发
+      Aggressive，实测 6000 拍只收 4 次、每次 1.45 ms，提交稳定在活堆附近）。
+    ⚠️ 别把 `Gen0Size` 再加回 runtimeconfig 里"图个安心"：它不生效，只会让下一个人
+       以为这里已经调过了。
+  -->
+
+  <!--
     零 NuGet 依赖：HttpListener 是共享框架的一部分（我们最后用的是 TcpListener）。
      P6 起接入 Core（纯逻辑）与 Hal（Windows 绑定）—— 前者是 net10.0、后者 net10.0-windows，
     本项目的 TFM 是 net10.0-windows，两者都能引。

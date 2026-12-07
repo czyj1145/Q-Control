@@ -114,8 +114,8 @@ internal sealed class EcFanHardware(EcHal ec) : IFanHardware
     {
         if (st[key] is not System.Text.Json.Nodes.JsonValue v) return null;
         if (v.GetValueKind() != System.Text.Json.JsonValueKind.Number) return null;
-        // ⚠️ ToJsonString + parse：TryGetValue<double> 不跨 Int32/Double 转换
-        return double.TryParse(v.ToJsonString(), System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
+        // 走 JsonNumbers：按装箱类型逐个试，不分配字符串（旧写法是 ToJsonString + parse，
+        // 风扇曲线每秒读一次温度，属于常驻热路径）。
+        return QControl.Core.Model.JsonNumbers.Of(v);
     }
 }
