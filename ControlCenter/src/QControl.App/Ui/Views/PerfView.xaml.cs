@@ -2517,11 +2517,16 @@ public partial class PerfView : UserControl
     }
 
     /// <summary>
-    /// 「拔掉电源时自动切办公模式」那一行：左边一句说明、右边一颗开关。
+    /// 三档下面那一行开关：左边一句说明、右边一颗开关。
     ///
-    /// 这是原厂控制中心的行为（拔电切办公、插回电恢复原档），2026-10-31 用户要求对齐，
-    /// 真源是 `presets.perf.auto_office_on_battery`（默认开），执行在**后端采样线程**上
-    /// （见 AppState.PowerMode.cs）—— 所以关掉界面它照样生效，这里只负责开合与显示。
+    /// 这是原厂控制中心的行为（拔电切办公、插回电恢复原档），2026-10-31 起对齐，
+    /// 真源 `presets.perf.auto_office_on_battery`（默认开）。执行在**后端采样线程**上
+    /// （见 AppState.PowerMode.cs）—— 关掉界面照样生效，这里只负责开合与显示。
+    ///
+    /// ⚠️ 「开机恢复上次性能模式」是**固定行为、没有开关**（2026-12-07 定）：
+    ///    开机就按 `perf.last_mode` 重放一次档位（EC 的 APMD 不跨重启保持，不补这一下
+    ///    固件就按默认档位限 GPU TGP —— G16 Pro 表现为开机 100 W、点一次狂暴才 145 W）。
+    ///    所以这里只有这一行，别再给它加开关。
     ///
     /// ⚠️ 说明只留一行、细节进 tooltip：三档模式卡下面这块是"一屏装得下"页面的余量，
     ///    多一行小字就会把电源计划那块挤下去。
@@ -2529,32 +2534,43 @@ public partial class PerfView : UserControl
     /// </summary>
     private void BuildAutoRow()
     {
-        _autoSwitch = new SwitchButton
+        AutoHost.Children.Add(BuildSwitchRow(
+            "拔电时自动切办公模式",
+            "原厂控制中心就是这样：用电池时自动切到办公模式（省电、更安静），"
+            + "插回适配器再恢复成拔电前那一档。\n"
+            + "在电池上自己换了档，就不再做恢复 —— 以你的选择为准。\n"
+            + "需要管理员权限且「EC 控制」开着，否则什么都不会发生（只记一行日志）。",
+            OnAutoOfficeClick, out _autoSwitch));
+    }
+
+    /// <summary>
+    /// 造一行「说明 + 右侧开关」。视觉与设置页那些开关行同一个观感。
+    /// </summary>
+    private FrameworkElement BuildSwitchRow(string text, string tip,
+                                            RoutedEventHandler onClick, out SwitchButton sw)
+    {
+        sw = new SwitchButton
         {
             Style = (Style)FindResource("SwitchButton"),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        _autoSwitch.Click += OnAutoOfficeClick;
+        sw.Click += onClick;
 
         var label = new TextBlock
         {
-            Text = "拔电时自动切办公模式",
+            Text = text,
             Style = (Style)FindResource("RowLabel"),
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "原厂控制中心就是这样：用电池时自动切到办公模式（省电、更安静），"
-                      + "插回适配器再恢复成拔电前那一档。\n"
-                      + "在电池上自己换了档，就不再做恢复 —— 以你的选择为准。\n"
-                      + "需要管理员权限且「EC 控制」开着，否则什么都不会发生（只记一行日志）。",
+            ToolTip = tip,
         };
 
-        // 一行：标签占满余量、开关钉在右（与设置页那些行同一个观感）
+        // 一行：标签占满余量、开关钉在右
         var line = new DockPanel { LastChildFill = true };
-        DockPanel.SetDock(_autoSwitch, Dock.Right);
-        line.Children.Add(_autoSwitch);
+        DockPanel.SetDock(sw, Dock.Right);
+        line.Children.Add(sw);
         line.Children.Add(label);
-
-        AutoHost.Children.Add(line);
+        return line;
     }
 
     /// <summary>

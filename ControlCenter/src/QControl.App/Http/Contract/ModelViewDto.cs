@@ -276,7 +276,6 @@ public sealed class ModelViewPresetsPerfDto
     [JsonPropertyName("auto_office_on_battery")] public bool? AutoOfficeOnBattery { get; init; }
     [JsonPropertyName("last_mode")] public string? LastMode { get; init; }
     [JsonPropertyName("modes")] public ModelViewPresetsPerfModesDto? Modes { get; init; }
-    [JsonPropertyName("restore_on_boot")] public bool? RestoreOnBoot { get; init; }
 }
 
 public sealed class ModelViewPresetsPerfModesBeastDto

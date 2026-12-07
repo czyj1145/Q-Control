@@ -13,6 +13,10 @@ public static class PowerModePolicy
     /// <summary>省电档的键名（与 `presets.perf.modes` 的键一致）。</summary>
     public const string Office = "office";
 
+    /// <summary>性能档的键名（与 `presets.perf.modes` / `last_mode` 一致）。</summary>
+    public const string Game = "game";
+    public const string Beast = "beast";
+
     /// <summary>
     /// 刚拔掉适配器：该切到哪一档。null = 什么都不做。
     /// 认不出当前档（<paramref name="currentMode"/> 为 null，例如换过机型/固件改了 APMD 码）
@@ -35,6 +39,25 @@ public static class PowerModePolicy
     /// </summary>
     public static bool UserTookOver(string? currentMode, string? remembered)
         => remembered is not null && currentMode is not null && currentMode != Office;
+
+    /// <summary>
+    /// 开机时该恢复成哪一档（`perf.last_mode` 的回放规则）。null = 什么都不做。
+    ///
+    /// 与 <see cref="TargetOnAc"/> 的区别只在"记的是哪一档"：那边记的是"拔电前那一档"，
+    /// 这边记的是"用户最后自己选的那一档"（`perf.last_mode`）。
+    ///
+    /// ⚠️ <paramref name="lastMode"/> 为 null / 认不出 ⇒ 一律返回 null。从没在这个程序里
+    ///    选过档的机器，开机**一个字节都不写** —— 这是"默认态不能被读成默认动硬件"那条线。
+    /// ⚠️ 当前档认不出（<paramref name="currentMode"/> 为 null）⇒ 也返回 null：
+    ///    不知道现在是什么档就不该替用户判定"要不要恢复"，交给上层等下一拍。
+    /// ⚠️ 当前已经是那一档 ⇒ 返回 null（不写重复命令）。
+    /// </summary>
+    public static string? BootRestoreTarget(string? lastMode, string? currentMode)
+    {
+        if (lastMode is not (Office or Game or Beast)) return null;
+        if (currentMode is null) return null;
+        return lastMode == currentMode ? null : lastMode;
+    }
 
     /// <summary>
     /// 翻转确认：这一拍读到的 <paramref name="plugged"/> 能不能当真。

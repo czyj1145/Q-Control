@@ -479,6 +479,11 @@ internal static class Program
                                       + $"{moved.Modes} 个档位 / {moved.FanCurves} 条风扇曲线 / {moved.Lights} 套灯效"
                                       + "（老的 fan.mode_curves* 与 backlight.mode_profiles 已并入并删除）");
 
+                // 开机恢复上次选的性能档位（固定行为）挂在采样拍上，
+                // 但只给常驻服务路径放行：截图 / 自检实例与常驻实例同进程共存，
+                // 让它们也写就是把同一条 0x0300 来回发。
+                state.BootModeRestoreAllowed = !ephemeralInstance;
+
                 // 采样循环必须在开始服务前起来：否则第一帧要等 1 秒，
                 // 而且 /api/history 会从空开始（关掉页面再打开也接不上）。
                 state.Start();

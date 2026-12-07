@@ -282,6 +282,9 @@ public sealed partial class AppState : IDisposable
         // 锁定 Win 键改成"不跨重启"（2026-11-21）⇒ 之前落盘的 presets.keyboard 没人读了，
         // 留着只会让人以为它还在生效
         PurgeWinLockPreset();
+        // 开机恢复档位改成固定行为（2026-12-07）⇒ 上一版那个开关键一并清掉，
+        // 否则 /api/model 会一直吐一个没人读的键
+        PurgePerfRestoreKey();
         // 历史采样落在 model.json 同级的 history\（与 logs\ 同一套规则；安装版在 ProgramData）
         HistoryStore.Init(modelPath);
 
@@ -761,7 +764,20 @@ public sealed partial class AppState : IDisposable
                 // 进程联动 + 自动切档的崩溃恢复（presets.perf.link / auto-switch.json）。
                 // 与拔电切档同一个时钟：关着界面也照样跑，进程表每 2 拍（≈2~4 秒）扫一次。
                 var perfMode = Str((snap["perf"] as JsonObject)?["mode"]);
-                try { RestoreAutoStateOnStartup(perfMode); } catch { /* 恢复不许影响采样 */ }
+                var autoWrote = false;
+                try { autoWrote = RestoreAutoStateOnStartup(perfMode); } catch { /* 恢复不许影响采样 */ }
+
+                // 开机恢复上次选的性能档位（固定行为，无开关；见 AppState.PowerMode.cs）。
+                // EC 的 APMD 不跨重启保持 ⇒ 不补这一枪，固件就一直按默认档位限 GPU TGP
+                // （G16 Pro 表现为开机只有 100 W，点一次狂暴才 145 W）。
+                // 排在崩溃恢复之后：那一枪若刚写过档，本拍的快照还是旧值，跳过。
+                try
+                {
+                    var bootPlugged = snap["battery"] is JsonObject bobj && bobj["plugged"] is JsonValue pv
+                        ? Truthy(pv) : (bool?)null;
+                    RestoreLastModeOnBoot(perfMode, bootPlugged, autoWrote);
+                }
+                catch { /* 开机恢复不许影响采样 */ }
 
                 // 按**所选 CPU 配置**套用功耗墙 + 六路欠压（2026-11-29 起与系统模式脱钩）：
                 // 采样线程只看 `presets.cpu.active`，切系统模式不会碰 MSR。

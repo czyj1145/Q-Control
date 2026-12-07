@@ -423,4 +423,91 @@ public sealed partial class AppState
         "beast" => "狂暴模式",
         _ => key,
     };
+
+    // ================================================================ 开机恢复上次档位
+
+    /// <summary>
+    /// 开机恢复的等待窗口：EC 在这段时间里一直读不到档位就放弃。
+    /// 65 秒 = 采样 1 秒/拍（电池 2 秒）留足余量，又不至于「开机半分钟后突然写一次 EC」。
+    /// </summary>
+    private const int BootModeRestoreWindowMs = 65_000;
+
+    /// <summary>开机恢复只尝试一次（成功 / 放弃 / 跳过都算）。</summary>
+    private bool _bootModeDone;
+
+    /// <summary>
+    /// 允许在采样线程里动手（只有常驻服务实例才置 true，见 Program）。
+    /// 截图 / 自检实例与常驻实例同进程共存，让它们也写就是把同一条命令来回发。
+    /// </summary>
+    public bool BootModeRestoreAllowed { get; set; }
+
+    /// <summary>
+    /// 开机后把用户上次选的性能档位重新下发（EC 的 APMD 不跨重启保持）。
+    ///
+    /// 实测（2026-12-07）：隐星 G16 Pro（RTX 5070 Ti）开机后显卡只有 100 W，
+    /// 在性能页点一次「狂暴模式」才回到 145 W。根因不在显卡 —— EC 档位停在固件默认，
+    /// 而 GPU 的 TGP 墙由固件**按档位**给：档位没下发，墙就一直是默认那份。
+    ///
+    /// **固定行为，没有开关**：开机就该是用户上次选的那一档。与「开机一个字节都不写」
+    /// 的关系没变 —— 那条仍然管**没有 `last_mode` 的机器**：从没在这个程序里选过档
+    /// （或选了但没写成），开机仍然零写入；用户表达过偏好之后才回放。
+    ///
+    /// 边界：
+    ///   · 只做一次；EC 在窗口内一直读不到档位就放弃（这次开机不动硬件）；
+    ///   · **只在插着适配器时做**：电池上恢复狂暴等于替用户拉功耗，插电后的那份恢复
+    ///     归拔电切办公那套逻辑（`_autoPerfBefore`），两边别抢；
+    ///   · 走 <see cref="SwitchModeForAuto"/>：四道门 → arm → 写 → 读回 APMD；
+    ///     `reason = "restore"` 不落 `auto-switch.json`（不留残账）；
+    ///   · 本拍刚被崩溃恢复 / 插电恢复写过档就跳过：快照里还是旧值，别重复发一条命令。
+    /// </summary>
+    private void RestoreLastModeOnBoot(string? currentMode, bool? plugged, bool autoWroteThisTick)
+    {
+        if (_bootModeDone || !BootModeRestoreAllowed) return;
+
+        if (Environment.TickCount64 - _startedTick > BootModeRestoreWindowMs)
+        {
+            _bootModeDone = true;
+            Console.WriteLine("[perf] 开机恢复档位：等不到 EC 报出当前档位，这次开机不动硬件");
+            return;
+        }
+        if (currentMode is null) return;        // EC 还没就绪，下一拍再看
+        if (autoWroteThisTick) return;          // 本拍刚写过，下一拍按新值判断
+
+        _bootModeDone = true;
+
+        if (plugged != true)
+        {
+            Console.WriteLine("[perf] 开机恢复档位：当前用电池，跳过（不替你拉功耗）");
+            return;
+        }
+
+        var last = Str(_model.Get("perf", "last_mode"));
+        var want = PowerModePolicy.BootRestoreTarget(last, currentMode);
+        if (want is null)
+        {
+            if (last is null)
+                Console.WriteLine("[perf] 开机恢复档位：还没有选过档位，不动硬件");
+            else if (last == currentMode)
+                Console.WriteLine($"[perf] 开机恢复档位：已经在 {ModeLabelOf(last)}，无需恢复");
+            return;
+        }
+
+        Console.WriteLine($"[perf] 开机恢复档位：{currentMode} → {ModeLabelOf(want)}（上次选的档位）");
+        SwitchModeForAuto(want, "开机恢复上次选定的性能档位", "restore");
+    }
+
+    /// <summary>
+    /// 一次性清理（2026-12-07）：删掉短命的 `presets.perf.restore_on_boot`。
+    ///
+    /// 这个键只存在过一版（"开机恢复上次档位"的可开关版本），现在改成固定行为、不再有开关。
+    /// 老配置里留着它，`/api/model` 会吐一个没人读的字段，打包时的契约自测也会因为
+    /// "DTO 里没有这个字段"而报多字段。幂等：没有这个键就一个字节都不写。
+    /// </summary>
+    private void PurgePerfRestoreKey()
+    {
+        if (_model.Get("perf") is not JsonObject perf || !perf.Remove("restore_on_boot")) return;
+
+        _model.Save();
+        Console.WriteLine("[perf] 已清掉 presets.perf.restore_on_boot（开机恢复档位改为固定行为，不再有开关）");
+    }
 }

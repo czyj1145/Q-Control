@@ -915,8 +915,9 @@ internal static class PostHandlers
             && st.Ec.PerfModeKey((uint)apmd).Key is { } key)
         {
             // APMD 不跨重启保持 ⇒ last_mode 只由**用户动作**更新（这里就是）。
-            // ⚠️ 它只作记录，启动时**不**按它回写 APMD（开机一个字节都不写）——
-            //    见 HotkeyService.RememberPerfMode 的说明。
+            // ⚠️ 开机固定按它重放一次 APMD（见 AppState.PowerMode.RestoreLastModeOnBoot）。
+            //    所以自动切档一律不许写它 —— 否则下次开机恢复的是自动切过去的档，
+            //    不是用户自己选的那一档。
             st.Model.Set(["perf", "last_mode"], JsonValue.Create(key));
             st.Model.Save();
         }

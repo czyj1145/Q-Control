@@ -61,6 +61,41 @@ public class PowerModePolicyTests
     public void 读不到当前档时不敢判成接管()
         => Assert.False(PowerModePolicy.UserTookOver(null, "game"));
 
+    // ================================================================ 开机恢复上次档位
+    // EC 的 APMD 不跨重启保持：不补这一枪，固件就按默认档位限 GPU 的 TGP
+    // （G16 Pro 上是开机 100 W、点一次狂暴才 145 W）。
+
+    [Theory]
+    [InlineData("office", "game")]
+    [InlineData("game", "office")]
+    [InlineData("beast", "office")]
+    [InlineData("beast", "game")]
+    public void 开机恢复成上次选的那一档(string last, string current)
+        => Assert.Equal(last, PowerModePolicy.BootRestoreTarget(last, current));
+
+    [Fact]
+    public void 从没选过档位就什么都不写()
+        => Assert.Null(PowerModePolicy.BootRestoreTarget(null, "office"));
+
+    [Fact]
+    public void 上次档位认不出就什么都不写()
+        => Assert.Null(PowerModePolicy.BootRestoreTarget("custom", "office"));
+
+    [Theory]
+    [InlineData("office")]
+    [InlineData("game")]
+    [InlineData("beast")]
+    public void 开机已经在那一档就不重复写(string mode)
+        => Assert.Null(PowerModePolicy.BootRestoreTarget(mode, mode));
+
+    [Fact]
+    public void 读不到当前档时不替用户判定()
+    {
+        // null 表示"这一拍没读到"，不是"当前是别的档" —— 判定留给上层：等下一拍，
+        // 等不到就这次开机不动硬件。
+        Assert.Null(PowerModePolicy.BootRestoreTarget("beast", null));
+    }
+
     // ================================================================ 翻转确认门
     // 2026-11-17：本机 ACLineStatus 偶发报 0 一秒多（实测 0.92 / 1.40 / 1.69 / 1.72 秒），
     // 每次都让程序"自己切到了办公模式"。判据要求新读数连续保持够久才算一次插拔。

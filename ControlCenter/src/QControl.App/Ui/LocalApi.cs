@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using QControl.App.Http;
 using QControl.App.Http.Contract;
 using QControl.Core.Devices;
+using QControl.Core.Model;
 
 namespace QControl.App.Ui;
 
@@ -462,14 +463,13 @@ internal sealed class LocalApi
     /// <summary>
     /// 读一个数字节点。⚠️ 不能靠 `TryGetValue&lt;double&gt;`：配置里的值可能是
     /// 解析来的（JsonElement）也可能是我们 `JsonValue.Create(int)` 写回去的（强类型 int），
-    /// 两者不互通 —— 统一走 ToJsonString 再解析（与 AppState.Num 同一套路）。
+    /// 两者不互通 —— 走 <see cref="JsonNumbers.Of"/>（按装箱类型逐个试，不分配字符串）。
     /// </summary>
     private static double? NumOf(JsonNode? node)
     {
         if (node is not JsonValue v || v.GetValueKind() != System.Text.Json.JsonValueKind.Number)
             return null;
-        return double.TryParse(v.ToJsonString(), System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
+        return JsonNumbers.Of(v);
     }
 
     /// <summary>

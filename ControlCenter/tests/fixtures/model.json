@@ -198,8 +198,7 @@
      "plan": "高性能"
     }
    },
-   "last_mode": "beast",
-   "restore_on_boot": true
+   "last_mode": "beast"
   },
   "backlight": {
    "addr": 6,

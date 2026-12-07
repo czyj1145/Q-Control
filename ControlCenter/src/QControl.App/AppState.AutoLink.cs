@@ -127,15 +127,16 @@ public sealed partial class AppState
     /// 只补一次（`_autoStateRestored`）；EC 还没就绪时直接跳过，下一拍不再试 ——
     /// 因为这段最多等 30 秒，等不到就说明这次开机不该动硬件。
     /// </summary>
-    private void RestoreAutoStateOnStartup(string? currentMode)
+    /// <returns>这一拍有没有真的写过档位（true ⇒ 快照里的档位仍是旧值，调用方别再按它判断）。</returns>
+    private bool RestoreAutoStateOnStartup(string? currentMode)
     {
-        if (_autoStateRestored) return;
-        if (currentMode is null) return;        // EC 这一拍没读到档位：再等
+        if (_autoStateRestored) return false;
+        if (currentMode is null) return false;        // EC 这一拍没读到档位：再等
         _autoStateRestored = true;
 
         if (LoadAutoState() is not { } st)
         {
-            return;
+            return false;
         }
 
         var want = ProcessLinkPolicy.RestoreTarget(currentMode, st.Target, st.Prev);
@@ -144,7 +145,7 @@ public sealed partial class AppState
             Console.WriteLine($"[auto] 上次记录（{st.Reason}：{st.Target}←{st.Prev ?? "?"}）已不成立："
                               + $"当前档位是 {currentMode}，不动它");
             ClearAutoState();
-            return;
+            return false;
         }
 
         var why = $"上次（{st.At}）自动切到「{ModeLabelOf(st.Target)}」后程序没来得及还回去";
@@ -153,9 +154,10 @@ public sealed partial class AppState
         {
             // 失败也清掉：反复重试只会在日志里刷屏，用户自己切一下更直接
             ClearAutoState();
-            return;
+            return false;
         }
         ClearAutoState();
+        return true;
     }
 
     // ================================================================ 进程联动
