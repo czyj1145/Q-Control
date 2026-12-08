@@ -673,6 +673,37 @@ public sealed partial class AppState
     /// </summary>
     public bool VendorEcAlive => EcContention.Reason(VendorRunning().Select(NameOf)) is not null;
 
+    /// <summary>
+    /// 这台机器上原厂控制中心的**存在形态**（不是"在不在跑"，见 <see cref="VendorEcAlive"/>）。
+    ///
+    /// <para>
+    /// 两个自启入口（计划任务 `\ControlCenter\ControlCenter`、服务 `hkosdservice`）为准；
+    /// **抑制自启不删入口**（只改 Enabled / Start），所以被抑制的机器仍然是 Installed。
+    /// </para>
+    /// <para>
+    /// ⚠️ 只看"入口存在"不够（2026-12-08）：卸载原厂常常只删文件、不删任务/服务，
+    ///    那种机器入口还在、目标 exe 已经没了 —— 起来不任何东西，等它也白等。所以这里
+    ///    连入口的**目标**一起交出去，由 <see cref="VendorGuidePlan.Presence"/> 折成三态。
+    ///    目标路径读不到（任务安全描述符被拒）按"活着"算：宁可多等 90 秒，
+    ///    不可把装着的机器判成残留（那会白丢一次引导）。
+    /// </para>
+    /// <para>
+    /// 每次现查（一条计划任务查询 + 两条注册表读，毫秒级）：采集期间用户可能刚装/刚卸/刚清残留，
+    /// 缓存一次就会把两头的判断都做过时。
+    /// </para>
+    /// </summary>
+    public VendorPresence VendorInstallState
+    {
+        get
+        {
+            var task = VendorStartup.TaskTarget();
+            var svc = VendorStartup.ServiceState(running: false);
+            var svcExists = svc["exists"]?.GetValue<bool>() == true;
+            return VendorGuidePlan.Presence(task.Exists, task.Exe, svcExists,
+                                            VendorStartup.ServiceImagePath(), File.Exists);
+        }
+    }
+
     /// <summary>把 <see cref="VendorRunning"/> 的字符串节点摊平；别的类型一律当"不认识"。</summary>
     private static string? NameOf(JsonNode? n)
         => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;

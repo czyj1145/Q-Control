@@ -1,4 +1,5 @@
 using System.Windows;
+using QControl.Core.Devices;
 
 namespace QControl.App.Ui;
 
@@ -37,14 +38,21 @@ internal static class VendorPrompt
     /// <param name="writes">这一轮会不会写 EC（完整采集 = true，只读采集 = false）。</param>
     /// <param name="probe">取一次原厂界面状态。每次判定/复核都现问，不用缓存。</param>
     /// <param name="quit">把原厂退掉（`POST /api/vendor/stop`）。为 null 时不做这件事（截图/自测）。</param>
+    /// <param name="installed">
+    /// 这台机器上原厂的存在形态（`AppState.VendorInstallState`）。null = 读不到，按"装了"处理。
+    /// 卸载了原厂（或只卸载了一半）的机器上不该承诺"标定完提示你打开原厂"—— 那一步走不了。
+    /// </param>
     public static async Task<VendorGate> AskAsync(FrameworkElement ctx, bool writes,
-                                                  Func<VendorUiState> probe, Func<Task>? quit = null)
+                                                  Func<VendorUiState> probe, Func<Task>? quit = null,
+                                                  Func<VendorPresence>? installed = null)
     {
         var retry = "";
         while (true)
         {
             var state = probe();
-            var picked = await ShowAsync(ctx, state, writes, retry);
+            // 每次现问：用户可能就在对话框前面把原厂卸了 / 装了 / 清了残留。
+            var presence = installed?.Invoke() ?? VendorPresence.Installed;
+            var picked = await ShowAsync(ctx, state, writes, retry, presence);
 
             if (picked is null or "cancel") return VendorGate.Cancel;
             var gate = picked == "skip" ? VendorGate.SkipGuide : VendorGate.Guide;
@@ -70,7 +78,8 @@ internal static class VendorPrompt
     /// 单拎出来是为了 `--ui-dialog vendor-*` 能拍**同一份文案** —— 截图专用的副本迟早走散。
     /// </summary>
     internal static Task<string?> ShowAsync(FrameworkElement ctx, VendorUiState state, bool writes,
-                                            string retry = "")
+                                            string retry = "",
+                                            VendorPresence presence = VendorPresence.Installed)
     {
         var running = state is VendorUiState.WindowReady or VendorUiState.NoWindow;
 
@@ -86,25 +95,50 @@ internal static class VendorPrompt
             ? writes ? "退出并开始采集" : "退出并开始只读采集"
             : writes ? "开始采集" : "开始只读采集";
 
-        var body = VendorPart(state);
-        // 跳过引导的代价照旧说清：那颗按钮就在下面，别让它显得没成本
-        body += "\n\n跳过引导也能采完，但性能档 / 背光 / 风扇只能靠猜。";
+        // "跳过引导"是给"能引导"的机器准备的选择：原厂此刻在跑（绿色版也算 —— 进程在不在
+        // 与装没装是两回事），或者装了没起 —— 两种都有得跳。只有"没装 / 只卸载一半"才没有可跳的东西。
+        var present = running || presence == VendorPresence.Installed;
+        var body = VendorPart(state, presence);
+        // 跳过引导的代价照旧说清：那颗按钮就在下面，别让它显得没成本。
+        // 没装 / 只卸载一半时整段引导本来就走不了，这句（"跳过也能采完"）没有可跳的东西。
+        if (present)
+            body += "\n\n跳过引导也能采完，但性能档 / 背光 / 风扇只能靠猜。";
         body += "\n\n" + (writes ? WritePart : ReadOnlyPart);
 
-        return UiDialog.ChooseAsync(ctx, title, retry + body,
-        [
-            ("start", okText, true, false),
-            ("skip", "跳过引导", false, false),
-            ("cancel", "取消采集", false, false),
-        ]);
+        // "跳过引导"是给装了原厂的人准备的选择；没装的机器没有可跳的东西，摆出来只会多一屏疑问。
+        IReadOnlyList<(string Key, string Label, bool Primary, bool Danger)> buttons = present
+            ?
+            [
+                ("start", okText, true, false),
+                ("skip", "跳过引导", false, false),
+                ("cancel", "取消采集", false, false),
+            ]
+            :
+            [
+                ("start", okText, true, false),
+                ("cancel", "取消采集", false, false),
+            ];
+
+        return UiDialog.ChooseAsync(ctx, title, retry + body, buttons);
     }
 
-    /// <summary>原厂那一段（三态各一句）。</summary>
-    private static string VendorPart(VendorUiState state) => state switch
+    /// <summary>原厂那一段（三种进程状态 × 装没装 / 是否残留，各一句）。</summary>
+    private static string VendorPart(VendorUiState state, VendorPresence presence) => state switch
     {
+        // 卸载没删干净（入口还在、exe 没了）：别让用户去设置页找那个"还在"的原厂。
+        VendorUiState.NotRunning when presence == VendorPresence.Stale =>
+            VendorGuidePlan.StaleNote + "。\n\n"
+            + "所以采集不会提示你打开原厂（那两条残留入口拉不起任何东西），"
+            + "采完仍是一份可用档案（读数、写入验证、风扇归属照做）。",
+
+        // 没装 ⇒ 采集会跳过引导：别承诺一个用户完不成的动作，直接把少哪三项说清。
+        VendorUiState.NotRunning when presence == VendorPresence.Absent =>
+            VendorGuidePlan.NotInstalledNote + "。\n\n"
+            + "所以采集不会提示你打开原厂，采完仍是一份可用档案（读数、写入验证、风扇归属照做）。",
+
         VendorUiState.NotRunning =>
             "采集要先独占 EC 做偏移标定（约 1 分钟，这期间原厂不能同时访问）。\n\n"
-            + "标定结束后程序会提示你**打开**原厂控制中心，照小窗点几步，抓它真实下发的写命令。",
+            + "标定结束后程序会提示你打开原厂控制中心，照小窗点几步，抓它真实下发的写命令。",
 
         VendorUiState.NoWindow =>
             "原厂的后台进程（Daemon）正在跑，它和我们抢同一条 EC 通道 —— 采集会先把它退掉。\n\n"

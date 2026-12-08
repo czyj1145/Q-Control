@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using QControl.App.Http.Contract;
 using QControl.App.Ui.Controls;
+using QControl.Core.Devices;
 
 namespace QControl.App.Ui.Views;
 
@@ -275,9 +276,11 @@ public partial class SettingsView : UserControl
         // 每 5 秒的轮询与「写完之后立刻读」可能同时在飞；谁先回谁渲染会让
         // POST 之前抓到的旧帧盖掉刚保存成功的开关。只认最后一次请求的结果。
         var seq = Interlocked.Increment(ref _vendorSeq);
-        Offload(() => _api.Vendor(), v =>
+        // 存在形态（装了 / 没装 / 卸载残留）一并取：`/api/vendor/state` 只报"入口在不在"，
+        // 判"入口指向的程序还在不在"要读动作与 ImagePath —— 放在后台线程算，别让 COM 卡 UI。
+        Offload(() => (_api.Vendor(), _api.VendorInstallState), v =>
         {
-            if (seq == Volatile.Read(ref _vendorSeq)) RenderVendor(v);
+            if (seq == Volatile.Read(ref _vendorSeq)) RenderVendor(v.Item1, v.Item2);
         });
     }
 
@@ -358,7 +361,12 @@ public partial class SettingsView : UserControl
                         : $"{who} · 已有本机档案（采集产物）；打开后按它的能力下发";
     }
 
-    private void RenderVendor(VendorStateDto? s)
+    /// <param name="presence">
+    /// 装 / 没装 / **卸载残留**（入口还在、程序文件没了）。`VendorStateDto` 只报入口本身，
+    /// 看不出"入口指向的东西还在不在" —— 残留的机器上那几行会一直显示"已禁用 / 按需"，
+    /// 用户会以为原厂还在，只是被关掉了。
+    /// </param>
+    private void RenderVendor(VendorStateDto? s, VendorPresence presence)
     {
         if (s is null)
         {
@@ -384,7 +392,11 @@ public partial class SettingsView : UserControl
         var bits = new List<string> { kinds.Count > 0 ? "运行中：" + string.Join(" + ", kinds) : "未运行" };
         if (s.Task?.Exists == true) bits.Add("登录自启：" + (s.Task.Enabled == true ? "开" : "已禁用"));
         if (s.Service?.Exists == true) bits.Add("OSD 服务：" + ServiceLabel(s.Service.StartLabel));
-        if (s.Task?.Exists != true && s.Service?.Exists != true)
+        // 残留优先说：入口还在但程序文件没了，上面那两行"已禁用 / 按需"会让人以为
+        // 原厂只是被关掉了（设置页是全程序唯一能看到原厂现状的地方）。
+        if (presence == VendorPresence.Stale)
+            bits.Add("原厂程序文件已不在（这两条入口是卸载残留）");
+        else if (s.Task?.Exists != true && s.Service?.Exists != true)
             bits.Add("没找到原厂的自启动入口（可能没安装）");
 
         _vendorNow.Text = string.Join(" · ", bits);

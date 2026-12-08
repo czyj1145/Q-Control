@@ -91,6 +91,17 @@ internal sealed class LocalApi
     public VendorUiState VendorUi => _state?.VendorUi() ?? VendorUiState.Unknown;
 
     /// <summary>
+    /// 这台机器上原厂控制中心的**存在形态**（采集门槛用，见 <see cref="VendorPrompt"/>）。
+    ///
+    /// 与 <see cref="VendorEcRunning"/> 不是一回事：没装 / 只卸载一半 = 引导那一步无对象可抓，
+    /// 确认框不该再说"标定完提示你打开原厂"。判据见 `AppState.VendorInstallState`。
+    ///
+    /// 没有后端（`--ui-shot` 那条无 AppState 的路径）时按「装了」：判"没装"是结论性的，
+    /// 拿不到证据就不该改变行为（原来那句"读不到状态不拦"同一条规矩）。
+    /// </summary>
+    public VendorPresence VendorInstallState => _state?.VendorInstallState ?? VendorPresence.Installed;
+
+    /// <summary>
     /// 当前**实际生效**的 EC 写许可（已适配机型默认就是开）。
     /// 关于页用它决定要不要摆「启用本机」—— 写都开了还摆一颗"启用"，点下去只是白重启一次。
     /// </summary>

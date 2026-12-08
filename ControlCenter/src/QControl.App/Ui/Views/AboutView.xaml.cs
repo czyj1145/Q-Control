@@ -421,7 +421,8 @@ public partial class AboutView : UserControl
     /// 提交页正文。**只写适配需要的、且不含隐私的**：机型名、程序版本、采集结论、
     /// 文件名（不带完整路径 —— 路径里有用户名）。
     /// </summary>
-    private static string IssueBody(JsonObject? raw, bool probe, bool layoutVerified)
+    private static string IssueBody(JsonObject? raw, bool probe, bool layoutVerified,
+                                    QControl.Core.Devices.VendorPresence presence)
     {
         var name = Text(raw?["name"]);
         var samples = raw?["samples"]?.ToJsonString() ?? "?";
@@ -450,7 +451,12 @@ public partial class AboutView : UserControl
         sb.AppendLine("**采集包**：`logs\\adopt-*.json` 已在本机资源管理器中选中，请把它拖到下面"
                       + "（这一个文件就够：采集结论 + 逐帧采样 + 写命令的读回值都在里面）。");
         sb.AppendLine();
-        sb.AppendLine("另外想补充的（可选）：这台机器上原厂 ControlCenter 能不能正常调风扇 / 切性能模式？");
+        // 卸载了原厂的机器上，"原厂能不能正常调风扇 / 切性能模式"是个问不到的问题 ——
+        // 改成问"以前装过吗"，作者据此判断该不该按同模具别的机器复核。
+        sb.AppendLine(presence == QControl.Core.Devices.VendorPresence.Installed
+            ? "另外想补充的（可选）：这台机器上原厂 ControlCenter 能不能正常调风扇 / 切性能模式？"
+            : "另外想补充的（可选）：这台机器没装原厂控制中心（或只卸载了一半），"
+              + "档位 / 分区 / 槽位没法对着原厂确认 —— 它以前装过吗？有印象的话写一句。");
         return sb.ToString();
     }
 
@@ -473,7 +479,8 @@ public partial class AboutView : UserControl
             // 2026-12-06 起语义反过来：**先退出原厂**（EC 通道只能有一个主人），
             // 标定完再请用户打开它做引导。所以这里把"退出原厂"这个动作也交给它做。
             var gate = await VendorPrompt.AskAsync(this, probe, () => _api.VendorUi,
-                () => Task.Run(() => _api.Post("/api/vendor/stop", new JsonObject())));
+                () => Task.Run(() => _api.Post("/api/vendor/stop", new JsonObject())),
+                () => _api.VendorInstallState);
             if (gate == VendorGate.Cancel) return;
 
             SetAdoptBusy(true);
@@ -490,8 +497,10 @@ public partial class AboutView : UserControl
             // 采集期间这行只说"要多久、现在可以做什么"；真正的阶段交给下面的分段进度
             // （一行字既当说明又当进度，用户得盯着它变才看得懂自己等到哪了）。
             AdoptState.Text = probe ? "采集中（会写两次 EC）" : "采集中（只读，不写 EC）";
-            AdoptHint.Text = gate == VendorGate.SkipGuide
-                ? "全程约 2 分钟（跳过引导，只采本机这一段）"
+            // 没装（或只卸载一半）时"中途会提示你打开原厂"是句空头承诺：那一步会被直接跳过。
+            var installed = _api.VendorInstallState == QControl.Core.Devices.VendorPresence.Installed;
+            AdoptHint.Text = gate == VendorGate.SkipGuide || !installed
+                ? "全程约 2 分钟（不引导原厂，只采本机这一段）"
                 : "全程约 2 分半；中途会提示你打开原厂控制中心，照小窗点几步";
             AdoptProgressBox.Visibility = Visibility.Visible;
             RenderAdoptProgress(1, "读机型信息…");
@@ -537,24 +546,38 @@ public partial class AboutView : UserControl
             // 用户接下来要做的是"把文件发给我们"，发档案过来没有证据、复核不了。
             _adoptPackPath = Text(result.Raw?["pack"]);
             _adoptIssueTitle = "[机型适配] " + (Text(result.Raw?["name"]) ?? id) + " 采集包";
-            _adoptIssueBody = IssueBody(result.Raw, probe, verified);
+            _adoptIssueBody = IssueBody(result.Raw, probe, verified, _api.VendorInstallState);
 
             // 观察被跳过时一定要明说：用户等了引导弹窗却一次没出现，
             // 只说「已生成档案」会让人以为程序没让他操作就自己适配完了。
-            // 两种跳过要分开说：原厂没跑（后端报 skipped）/ 用户自己在门槛上选了「跳过引导」。
+            // 四种跳过要分开说：原厂没跑（not_running）/ **这台没装原厂**（not_installed，
+            // 去哪儿打开都没有）/ **只卸载了一半**（stale_entry，入口还在但 exe 没了）/
+            // 用户自己在门槛上选了「跳过引导」。
             var skipped = Text(result.Raw?["observation"]?["skipped"]);
-            var skipNote = skipped is { Length: > 0 } ? "原厂控制中心没在运行，引导已跳过"
-                         : gate == VendorGate.SkipGuide ? "已跳过引导"
-                         : null;
+            var skippedKind = Text(result.Raw?["observation"]?["skipped_kind"]);
+            var skipNote = skipped is { Length: > 0 }
+                ? skippedKind switch
+                {
+                    "not_installed" => "这台机器没装原厂控制中心，引导已跳过",
+                    "stale_entry" => "原厂只卸载了一半（入口还在、程序没了），引导已跳过",
+                    _ => "原厂控制中心没在运行，引导已跳过",
+                }
+                : gate == VendorGate.SkipGuide ? "已跳过引导"
+                : null;
             Toast(skipNote is not null
-                    ? skipNote + "（这次只做了读取适配）"
+                    // 完整采集的写验证照做了，缺的只是"看原厂怎么发命令"那半张纸：
+                    // 一律说"只做了读取适配"会把写过的两次 EC 说成没做。
+                    ? skipNote + (probe ? "（写入验证已做，缺的是档位 / 分区 / 槽位）"
+                                        : "（这次只做了读取适配）")
                     : written ? $"已生成机型档案 {id}（重启后生效）"
                               : "已生成采集包（本机档案没写，原因见报告）",
                   skipNote is null);
             AdoptState.Text = skipNote is not null ? "已采集 · 引导已跳过"
                 : written ? "已生成 " + id : "已生成采集包";
             var summary = AdoptSummary(result.Raw, probe, verified, written, _api.EcWritesAllowed);
-            if (gate == VendorGate.SkipGuide && skipNote is not null) summary += " · 引导跳过";
+            // 三种跳过（没跑 / 没装 / 只卸载一半）都在 skipNote 里，摘要都该带一句 ——
+            // 以前只认"用户自己点的跳过引导"，后端跳过时摘要里一个字都没有。
+            if (skipNote is not null) summary += " · 引导跳过";
             AdoptHint.Text = summary;
             AdoptHint.ToolTip = (result.Raw?["missing"] is JsonArray miss && miss.Count > 0)
                 ? string.Join("\n", miss.Select(m => Text(m)))

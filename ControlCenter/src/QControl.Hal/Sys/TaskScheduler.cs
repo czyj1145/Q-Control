@@ -24,10 +24,34 @@ public static class TaskScheduler
     /// </summary>
     public static (bool Exists, bool? Enabled) Query(string folder, string name)
     {
+        var (exists, enabled, _, _) = QueryTarget(folder, name);
+        return (exists, enabled);
+    }
+
+    /// <summary>
+    /// 查任务，顺带取它的第一条动作：`(存在, 启用, exe, 工作目录)`。
+    ///
+    /// <para>
+    /// 多这两项是为了判**入口是不是残留**（2026-12-08）：卸载原厂常常只删文件、不删任务，
+    /// 任务在系统里"存在"，但它指向的 exe 已经不在了 —— 拿它当"装了"，采集就会对着一个
+    /// 打不开的界面等满 90 秒。判据不能只看 `Exists`。
+    /// </para>
+    /// <para>
+    /// ⚠️ 动作的 `Path` 经常**只写文件名**（本机实测 `ControlCenterDaemon.exe` + `/1`），
+    ///    目录在 `WorkingDirectory` 里 —— 所以两项都要回，由调用方拼（`VendorGuidePlan.CombinePath`）。
+    /// </para>
+    /// <para>
+    /// ⚠️ 读动作要 `Definition`（任务安全描述符），普通权限**可能**被拒。那种情况 `Exe` 回 null
+    ///    = "不知道"，调用方必须按"还活着"处理（宁可多等，不可误跳过）。
+    /// </para>
+    /// </summary>
+    public static (bool Exists, bool? Enabled, string? Exe, string? WorkDir) QueryTarget(
+        string folder, string name)
+    {
         try
         {
             var type = Type.GetTypeFromProgID("Schedule.Service");
-            if (type is null) return (false, null);
+            if (type is null) return (false, null, null, null);
 
             dynamic svc = Activator.CreateInstance(type)!;
             try
@@ -35,7 +59,31 @@ public static class TaskScheduler
                 svc.Connect();
                 dynamic dir = svc.GetFolder(folder);
                 dynamic task = dir.GetTask(name);
-                return (true, (bool)task.Enabled);
+                var enabled = (bool)task.Enabled;
+
+                string? exe = null, workDir = null;
+                try
+                {
+                    dynamic actions = task.Definition.Actions;
+                    if ((int)actions.Count >= 1)
+                    {
+                        dynamic first = actions.Item(1);
+                        // 只认 Exec（TASK_ACTION_EXEC = 0）：其余类型本项目不产生，按读不到处理
+                        if ((short)first.Type == 0)
+                        {
+                            var path = (string)first.Path;
+                            exe = string.IsNullOrWhiteSpace(path) ? null : path;
+                            var wd = (string)first.WorkingDirectory;
+                            workDir = string.IsNullOrWhiteSpace(wd) ? null : wd;
+                        }
+                    }
+                }
+                catch
+                {
+                    // 安全描述符读不到：exe / workDir 保持 null（= 不知道），不影响存在性结论
+                }
+
+                return (true, enabled, exe, workDir);
             }
             finally
             {
@@ -46,7 +94,7 @@ public static class TaskScheduler
         catch
         {
             // 目录不存在 / 任务不存在 / COM 不可用（非交互会话）—— 一律按"不存在"处理
-            return (false, null);
+            return (false, null, null, null);
         }
     }
 

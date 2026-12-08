@@ -104,6 +104,9 @@ internal static class MachineAdopt
         //    这行原先写在 Observe 之前，取到的永远是空表 —— 不管用户点得多认真，收尾时
         //    都按"一步没做"处理（包里有写帧、没有 marks，报告里连 guide 段都不出现）。
         IReadOnlyList<GuideMark> guideMarks = [];
+        // 引导那一段被跳过的原因（没装 / 卸载没删干净）：报告里的"为什么没有引导结论"
+        // 要照这个说，不能说成"观察了 N 秒但一条写命令都没抓到"—— 那等于把没做的事说成做过了。
+        VendorGuideStep? vendorSkip = null;
         // 3.41) 「引导原厂」那一段**挪到了整条流水线的最后**（2026-12-06，见下方 3.9）。
         //       原因：原厂一在跑，我们这条 EC 通道就要整个让出去（EcContention / GmWmi.Gate，
         //       读也不发），而这一段之前的每一步（读机型信息 / 多帧采样 / 读显卡 / 写验证 /
@@ -258,7 +261,21 @@ internal static class MachineAdopt
             //    提示条那两只（HkeyOSDSvis / HkeyUserPS）是常驻服务，几乎永远在跑，
             //    用 VendorAlive 的话这里瞬间就通过了 —— 用户根本没看到"请打开原厂"，
             //    小窗直接进第 1 步，他对着没打开的原厂点了 150 秒（2026-12-06 报障）。
-            if (!st.VendorEcAlive)
+            // ⚠️ 卸载了原厂的机器上，「请打开原厂控制中心」是一句没法执行的指令：
+            //    等满 90 秒只换到一份没有引导结论的包，用户还不知道自己在等什么。
+            //    判出「没装」或「卸载没删干净」就直接跳过，缺的那三项由
+            //    VendorGuidePlan.SkipNote 说清（两种原因分开说）；仍然走 Observe
+            //    （它立刻返回 skipped 并写下原因），报告里必须留下"为什么没引导"。
+            var guidePlan = VendorGuidePlan.Decide(st.VendorEcAlive, st.VendorInstallState);
+            if (guidePlan is VendorGuideStep.SkipNotInstalled or VendorGuideStep.SkipStaleEntry)
+            {
+                // 不在这里 stage：紧接着的 Observe 会立刻返回并说同一件事（"…，跳过引导…"），
+                // 两条连着写只会让提示行抖一下、文案还重复。
+                vendorSkip = guidePlan;
+                Console.WriteLine("[adopt] 引导跳过："
+                                  + (guidePlan == VendorGuideStep.SkipStaleEntry ? "stale_entry" : "not_installed"));
+            }
+            else if (guidePlan == VendorGuideStep.WaitForUser)
             {
                 stage("请现在打开原厂控制中心（最多等 90 秒，打开后自动继续）…");
                 // 小窗此时还停在 warmup（标题写着"正在标定"），把它切成"等原厂"，
@@ -303,6 +320,10 @@ internal static class MachineAdopt
             else
             {
                 var obs = MachineObserve.Observe(st, observeSeconds, stage, () => st.ObserveStopRequested, st.Guide);
+                // 跳过是调用 Observe **之前**判的；这几百毫秒里原厂可能被计划任务 / 服务拉起来，
+                // 那时 Observe 会真的去抓帧。报告以它实际做了什么为准 —— 否则会写出
+                // "没装原厂"和一份带写帧的观察记录同时存在的包。
+                if (obs.Json["skipped"] is null) vendorSkip = null;
                 observation = obs.Json;
                 observedWrites = obs.Writes;
                 guideMarks = st.Guide.Marks;
@@ -748,9 +769,12 @@ internal static class MachineAdopt
             var why = probe ? "这次写入没验成" : "这次没做写入验证";
             why += observeSeconds <= 0
                 ? "、也没观察原厂"
-                : wroteCount == 0
-                    ? $"、观察了 {observeSeconds} 秒但原厂一条写命令都没抓到"
-                    : $"、观察只抓到 {wroteCount} 条原厂写命令";
+                : vendorSkip is { } skip
+                    // 没装 / 只卸载了一半：引导一步都没跑，别说成"观察了 N 秒没抓到"—— 那是假话。
+                    ? "、" + VendorGuidePlan.SkipNote(skip) + "，引导没法做"
+                    : wroteCount == 0
+                        ? $"、观察了 {observeSeconds} 秒但原厂一条写命令都没抓到"
+                        : $"、观察只抓到 {wroteCount} 条原厂写命令";
 
             profileNote = "这次采到的结论比本机现有草案少（" + why + "），而本机已经有一份更完整的草案（"
                           + file + "，写于 " + File.GetLastWriteTime(file).ToString("yyyy-MM-dd HH:mm",
@@ -874,6 +898,9 @@ internal static class MachineAdopt
                 ["write_cmds"] = (observation["write_cmds"] as JsonArray)?.Count ?? 0,
                 ["duration_s"] = observation["duration_s"]?.DeepClone(),
                 ["skipped"] = observation["skipped"]?.DeepClone(),
+                // 界面按它区分「原厂没跑」和「这台没装」：两句提示差一个动作
+                // （去打开 vs 什么都不用做），不能都写"没在运行"。
+                ["skipped_kind"] = observation["skipped_kind"]?.DeepClone(),
                 ["conclusion"] = (observation["conclusion"] as JsonObject)?.DeepClone(),
             };
         }
@@ -1316,6 +1343,25 @@ internal static class MachineAdopt
 
         var wt = report["write_test"] as JsonObject;
         var didProbe = Str(wt?["mode"]) == "probe";
+
+        // 卸载了原厂（或只卸载了一半）的机器：报告里必须有一段说清"引导为什么没做、
+        // 少了哪三项"，否则作者看到草案里空着的性能档映射 / 分区数，会以为是采集坏了。
+        var skipKind = Str(report["observation"]?["skipped_kind"]);
+        if (skipKind is "not_installed" or "stale_entry")
+        {
+            var stale = skipKind == "stale_entry";
+            sb.AppendLine(stale ? "  引导原厂（这次跳过：卸载残留）" : "  引导原厂（这次跳过）");
+            sb.AppendLine();
+            sb.AppendLine("    " + (stale ? VendorGuidePlan.StaleNote : VendorGuidePlan.NotInstalledNote)
+                          + " —— 原厂下发的写帧是这三项唯一的证据来源。");
+            if (stale)
+                sb.AppendLine("    残留不影响使用：那两条入口拉不起任何东西，Q-Control 也不碰它们；"
+                              + "想清掉就去「任务计划程序」删掉 ControlCenter 任务、服务里删掉 hkosdservice。");
+            sb.AppendLine("    其余照做：身份 / 命令表 / 读数偏移 / 写入验证 / 风扇归属都在这份包里；"
+                          + "想补这三项，装上原厂再采一次（或作者按同模具别的机器复核）。");
+            sb.AppendLine();
+        }
+
         sb.AppendLine(didProbe
             ? "  写入验证（这次采集自己做的，采完已恢复原值）"
             : "  写入验证（这次没做）");

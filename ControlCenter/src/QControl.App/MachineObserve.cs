@@ -78,11 +78,21 @@ internal static class MachineObserve
         if (!st.VendorEcAlive)
         {
             guide?.End();
-            stage("原厂控制中心没在运行，跳过观察（抓不到写命令）…");
+            // 「没跑」「没装」「卸载没删干净」是三件不同的事：第一种请用户打开就行，
+            // 后两种打开也没得打开（残留的入口连 exe 都不在）。
+            // 报告与提示条都按 skipped_kind 选措辞（MachineAdopt 3.9 / AboutView），
+            // 把后两种说成"没在运行"会让用户一直在找那个已经不存在的界面。
+            var presence = st.VendorInstallState;
+            var kind = VendorGuidePlan.SkipKind(presence);
+            var note = VendorGuidePlan.SkipNoteFor(presence);
+            stage(kind == "not_running"
+                ? "原厂控制中心没在运行，跳过引导（抓不到写命令）…"
+                : note + "，跳过引导…");
             var at = Stamp(started);
             return new ObservationResult(new JsonObject
             {
-                ["skipped"] = "原厂控制中心没在运行（ControlCenter / daemon 都没找到）",
+                ["skipped"] = note,
+                ["skipped_kind"] = kind,
                 ["started"] = at,
                 ["ended"] = at,
                 ["duration_s"] = 0,

@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using System.Text.Json.Nodes;
+using QControl.Core.Devices;
 
 namespace QControl.Hal.Sys;
 
@@ -73,6 +74,29 @@ public static class VendorStartup
         outObj["running"] = running;
         return outObj;
     }
+
+    /// <summary>
+    /// 计划任务入口的**目标**：`(存在, exe 路径)`。
+    ///
+    /// 只给"这个入口还是不是活的"用（判残留，见 `VendorGuidePlan.Presence`）：
+    /// `exe` 读不到（任务安全描述符被拒）时回 null = 不知道，调用方按"活着"算。
+    /// </summary>
+    public static (bool Exists, string? Exe) TaskTarget()
+    {
+        var (exists, _, exe, workDir) = TaskScheduler.QueryTarget(TaskDir, TaskName);
+        // 动作常常只写文件名（目录在 WorkingDirectory）：拼成完整路径才判得了"文件在不在"。
+        // 拼不出来就原样交出去 —— Core 会把相对路径当"不知道"（按活处理）。
+        return (exists, VendorGuidePlan.CombinePath(exe, workDir));
+    }
+
+    /// <summary>
+    /// 服务宿主的 `ImagePath`，**原样**返回（可能带引号、环境变量、`-k netsvcs` 之类参数）。
+    ///
+    /// 解析交给 `VendorGuidePlan.CleanExePath`（有单测）：这里只负责把注册表里那串交出去。
+    /// 服务不存在 / 没有这个值 ⇒ null。
+    /// </summary>
+    public static string? ServiceImagePath()
+        => Reg.Str(Registry.LocalMachine, @"SYSTEM\CurrentControlSet\Services\" + ServiceName, "ImagePath");
 
     /// <summary>
     /// 「自启被抑制」的判据：任务禁用，或服务启动类型是 disabled / **demand**。

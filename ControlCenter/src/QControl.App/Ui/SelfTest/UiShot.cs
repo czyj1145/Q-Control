@@ -236,6 +236,12 @@ internal static class UiShot
         // 第一段就是长句 —— 换行挤不挤只能看图）。文案直接取 VendorPrompt 那份，
         // 别在这里抄第二遍。
         "vendor-notrunning" => VendorPrompt.ShowAsync(window, VendorUiState.NotRunning, writes: true),
+        // 卸载了原厂的机器：正文换成"少哪三项"，也不再摆「跳过引导」（没有可跳的东西）。
+        "vendor-notinstalled" => VendorPrompt.ShowAsync(window, VendorUiState.NotRunning, writes: true,
+                                                        presence: QControl.Core.Devices.VendorPresence.Absent),
+        // 卸载没删干净（入口残留在、exe 没了）：说法要和"没装"分开 —— 用户会去设置页找那个"还在"的原厂。
+        "vendor-stale" => VendorPrompt.ShowAsync(window, VendorUiState.NotRunning, writes: true,
+                                                 presence: QControl.Core.Devices.VendorPresence.Stale),
         "vendor-nowindow" => VendorPrompt.ShowAsync(window, VendorUiState.NoWindow, writes: true),
         "vendor-ready" => VendorPrompt.ShowAsync(window, VendorUiState.WindowReady, writes: true),
         "vendor-readonly" => VendorPrompt.ShowAsync(window, VendorUiState.WindowReady, writes: false),
