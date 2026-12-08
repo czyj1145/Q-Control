@@ -1336,7 +1336,7 @@ internal static class MachineAdopt
             sb.AppendLine("  只读采集能做到哪一步：");
             sb.AppendLine("    · 认机型 —— 按注册表项目号出 match 规则，同模具的机器共用这一份；");
             sb.AppendLine("    · 读数回来 —— 认出温度/转速在 EC 里的位置，重启后就是 EC 原生读数，");
-            sb.AppendLine("      不再依赖 HWiNFO 兜底（历史曲线也不会因为没开 HWiNFO 而断）；");
+            sb.AppendLine("      历史曲线也接着有数据；");
             if (GuideConfirmedAny(report))
             {
                 sb.AppendLine("    · 已经看到的 —— 下面引导里认出来的档位 / 分区 / 槽位是「看原厂怎么发命令」"

@@ -735,20 +735,20 @@ public partial class CoolView : UserControl
         CoolNote.Text = native
             ? "EC 写入已在「设置 · EC 控制」里关闭：风扇曲线与手动控制暂时不显示，读数照常"
             : fans
-                ? "本机 EC 偏移未标定：转速与温度由 HWiNFO 提供（不是 EC 原生读数）；"
-                  + "「关于 · 机型适配」采集一次后自动改回原生"
+                ? "本机 EC 偏移未标定：当前读数来自通用布局，未必与本机一致；"
+                  + "「关于 · 机型适配」采集一次后自动改用标定值"
                 : temps
-                    ? "本机 EC 偏移未标定，也没读到 HWiNFO 的风扇转速：转速与风扇控制暂时没有"
+                    ? "本机 EC 偏移未标定，暂未读到风扇转速：转速与风扇控制暂时没有"
                       + "（温度仍在总览页与历史曲线里）"
-                    : "本机 EC 偏移未标定，也没读到 HWiNFO：温度与转速暂时没有"
-                      + "（装好 HWiNFO 或「一键采集」标定后就有了）";
+                    : "本机 EC 偏移未标定，暂时读不到温度与转速；"
+                      + "「关于 · 机型适配」采集一次后即可标定";
     }
 
-    /// <summary>两路转速有没有（来源可能是 EC，也可能是 HWiNFO 兜底）。</summary>
+    /// <summary>两路转速有没有（来自 EC 读数）。</summary>
     private static bool HasFanRpm(StatusDto? status)
         => status?.Ec is { Fan1Rpm: not null } or { Fan2Rpm: not null };
 
-    /// <summary>CPU / 显卡温度有没有（同上，来源不保证是 EC）。</summary>
+    /// <summary>CPU / 显卡温度有没有（同上，来自 EC 与本机原生通道）。</summary>
     private static bool HasTemps(StatusDto? status)
         => status?.Ec is { CpuTemp: not null } or { GpuTemp: not null };
 
