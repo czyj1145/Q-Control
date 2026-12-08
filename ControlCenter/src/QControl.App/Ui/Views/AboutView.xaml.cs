@@ -480,7 +480,7 @@ public partial class AboutView : UserControl
             // 标定完再请用户打开它做引导。所以这里把"退出原厂"这个动作也交给它做。
             var gate = await VendorPrompt.AskAsync(this, probe, () => _api.VendorUi,
                 () => Task.Run(() => _api.Post("/api/vendor/stop", new JsonObject())),
-                () => _api.VendorInstallState);
+                () => Task.Run(() => _api.VendorInstallState));
             if (gate == VendorGate.Cancel) return;
 
             SetAdoptBusy(true);
@@ -498,7 +498,8 @@ public partial class AboutView : UserControl
             // （一行字既当说明又当进度，用户得盯着它变才看得懂自己等到哪了）。
             AdoptState.Text = probe ? "采集中（会写两次 EC）" : "采集中（只读，不写 EC）";
             // 没装（或只卸载一半）时"中途会提示你打开原厂"是句空头承诺：那一步会被直接跳过。
-            var installed = _api.VendorInstallState == QControl.Core.Devices.VendorPresence.Installed;
+            var installed = await Task.Run(() => _api.VendorInstallState)
+                            == QControl.Core.Devices.VendorPresence.Installed;
             AdoptHint.Text = gate == VendorGate.SkipGuide || !installed
                 ? "全程约 2 分钟（不引导原厂，只采本机这一段）"
                 : "全程约 2 分半；中途会提示你打开原厂控制中心，照小窗点几步";
@@ -546,7 +547,8 @@ public partial class AboutView : UserControl
             // 用户接下来要做的是"把文件发给我们"，发档案过来没有证据、复核不了。
             _adoptPackPath = Text(result.Raw?["pack"]);
             _adoptIssueTitle = "[机型适配] " + (Text(result.Raw?["name"]) ?? id) + " 采集包";
-            _adoptIssueBody = IssueBody(result.Raw, probe, verified, _api.VendorInstallState);
+            _adoptIssueBody = IssueBody(result.Raw, probe, verified,
+                                        await Task.Run(() => _api.VendorInstallState));
 
             // 观察被跳过时一定要明说：用户等了引导弹窗却一次没出现，
             // 只说「已生成档案」会让人以为程序没让他操作就自己适配完了。

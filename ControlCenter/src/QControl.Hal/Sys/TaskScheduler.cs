@@ -87,8 +87,12 @@ public static class TaskScheduler
             }
             finally
             {
-                // COM 对象没有 IDisposable；显式放掉引用让 RCW 尽快释放
-                System.Runtime.InteropServices.Marshal.FinalReleaseComObject(svc);
+                // COM 对象没有 IDisposable；显式放掉引用让 RCW 尽快释放。
+                // ⚠️ 释放失败必须吞掉：finally 里一抛，外层 catch 会把已经查到的
+                //    "任务存在 + 目标 exe 在不在"整个改写成"任务不存在"，
+                //    于是装着原厂的机器被判成 Absent、白丢一次引导（2026-12-08）。
+                try { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(svc); }
+                catch { /* 结论已经拿到，释放失败不改变它 */ }
             }
         }
         catch

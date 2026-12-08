@@ -357,14 +357,6 @@ public sealed partial class AppState : IDisposable
             ? new GfxSwitchJournal(Path.Combine(cfgDir, "state", "gfx-switch.json"))
             : null;
 
-        var io = new GmWmi(_device.Ec);
-
-        // 另一个我们自己的进程已经在用 EC 通道 ⇒ 这一份只当"看板"：一个字节都不发。
-        // 见 EcOwner：两个进程轮流写同一个单槽缓冲区，会把对方的命令顶掉。
-        if (!io.OwnsEcChannel)
-            Console.WriteLine("[ec] " + GmWmi.OwnerBusyMessage
-                              + $"（互斥体 {io.EcOwnerName}）");
-
         // 原厂控制中心（含后台 daemon）在跑 ⇒ 从**第一发**命令起就不许发。
         // 必须在造 EcHal 之前判：开机自动接管风扇 / 读第一帧状态都会立刻发命令，
         // 等采样循环第一拍再判，那几发已经踩进去了。
@@ -380,9 +372,7 @@ public sealed partial class AppState : IDisposable
         // calibrated_for）。不满足就**连读都不发**，界面走 CPU/GPU 原生读数，
         // 温度/转速从缺（宁可不显示，也不拿别人的 EC 去赌）。
         // 唯一放行的是用户主动发起的「一键采集 / 观察」—— 那本来就是明确要碰这台 EC。
-        io.Gate = () => _shuttingDown ? ShutdownReason
-                          : _ecBlock ?? UntrustedEcNote();
-
+        // （闸门挂在下面构造的主 GmWmi 上；这里先判事实，避免对未适配机器发任何探测。）
         if (!_device.MachineTrusted)
             Console.WriteLine("[ec] 未适配机型：EC 读写已停用（" + _device.Name + "）"
                               + "—— 温度与占用走 CPU/GPU 原生读数；采集完成后启用");
@@ -396,15 +386,31 @@ public sealed partial class AppState : IDisposable
         //    以前跑在 `RefreshEcContention()` 之前，原厂 daemon 在跑也照样先发四发。
         // ⚠️ 只对**本机可信**的档案跑：通用档案（未适配机型）按 SKU 升级就是"拿别人的
         //    命令表去赌"，而且这一步是整个启动路径上第一条碰 EC 的命令。
-        // ⚠️ 通道不在我们手上时直接跳过：这一段会重试四发、每发之间睡 400 ms，
-        //    拿不到所有权时每一发都是本地抛出（不会真发），白等 1.2 秒还会刷一行"连试 4 次"。
-        if (_device.MachineTrusted && _ecBlock is null && io.OwnsEcChannel
+        // ⚠️ 通道被**另一个我们自己的进程**占着时，TryResolveBySku 自己会在第一次探测前
+        //    发现拿不到 EC 互斥并立即返回，不会白等四发 × 400 ms（见该方法内部）。
+        if (_device.MachineTrusted && _ecBlock is null
             && FamilyFallback.TryResolveBySku(_device, _model, _fanMemo, _fanMemoKey) is { } family)
         {
             _device = family;
             Console.WriteLine($"[device] EC SKU 认领到专用档案：{family.Id}"
                               + $"（依据 {string.Join(" / ", family.MatchedBy)}）");
         }
+
+        // ⚠️ 主传输层必须在 SKU 升级**之后**才构造（2026-12-08 回归修复）：
+        //   ① GmWmi.Spec 来自构造时的 EcSpec。提前构造会让升级后的 Device 进了 EcHal，
+        //      而 EcHal.Spec / Fans / SYS 布局仍停在家族档案 —— 三路机器按两路跑。
+        //   ② FamilyFallback 自己会临时开 GmWmi 探 0x0201（用完即 Dispose 释放 EC 互斥）。
+        //      主实例若先构造并一直握着互斥，那四次探测全部本地抛错，SKU 认领彻底失效。
+        var io = new GmWmi(_device.Ec);
+
+        // 另一个我们自己的进程已经在用 EC 通道 ⇒ 这一份只当"看板"：一个字节都不发。
+        // 见 EcOwner：两个进程轮流写同一个单槽缓冲区，会把对方的命令顶掉。
+        if (!io.OwnsEcChannel)
+            Console.WriteLine("[ec] " + GmWmi.OwnerBusyMessage
+                              + $"（互斥体 {io.EcOwnerName}）");
+
+        io.Gate = () => _shuttingDown ? ShutdownReason
+                          : _ecBlock ?? UntrustedEcNote();
 
         _ec = new EcHal(io, () => Current, _model);
         _fanHw = new EcFanHardware(_ec);

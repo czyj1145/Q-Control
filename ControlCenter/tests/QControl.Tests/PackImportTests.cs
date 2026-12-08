@@ -470,4 +470,46 @@ public class PackImportTests
         Assert.Contains(result.Review.Warnings,
             w => w.Contains("观察原厂没做成") && w.Contains("原厂控制中心没在运行"));
     }
+
+    [Theory]
+    [InlineData("not_installed", "这台机器没装原厂控制中心", "先安装原厂控制中心")]
+    [InlineData("stale_entry", "原厂只卸载了一半", "卸载残留")]
+    public void 没装或残留的采集包不再建议打开原厂(string kind, string note, string advice)
+    {
+        // 2026-12-08：跳过分三种。前半句刚说"没装/只剩残留"，后半句再说
+        // "下次打开原厂切一次档"就是自相矛盾，用户会一直去找那个已经不存在的界面。
+        var pack = Pack(id: FreshId);
+        Draft(pack)["adopt"]!.AsObject()["observation"] = new JsonObject
+        {
+            ["write_cmds"] = new JsonArray(),
+            ["skipped"] = note,
+            ["skipped_kind"] = kind,
+        };
+
+        var result = PackImport.Import(pack);
+
+        Assert.True(result.Ok);
+        var warning = Assert.Single(result.Review.Warnings, w => w.Contains("观察原厂没做成"));
+        Assert.Contains(note, warning);
+        Assert.Contains(advice, warning);
+        Assert.DoesNotContain("下次让对方先打开原厂", warning);
+    }
+
+    [Fact]
+    public void 只是没运行仍建议打开原厂()
+    {
+        var pack = Pack(id: FreshId);
+        Draft(pack)["adopt"]!.AsObject()["observation"] = new JsonObject
+        {
+            ["write_cmds"] = new JsonArray(),
+            ["skipped"] = "原厂控制中心没在运行",
+            ["skipped_kind"] = "not_running",
+        };
+
+        var result = PackImport.Import(pack);
+
+        Assert.True(result.Ok);
+        Assert.Contains(result.Review.Warnings,
+            w => w.Contains("下次让对方先打开原厂控制中心"));
+    }
 }

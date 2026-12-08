@@ -41,17 +41,20 @@ internal static class VendorPrompt
     /// <param name="installed">
     /// 这台机器上原厂的存在形态（`AppState.VendorInstallState`）。null = 读不到，按"装了"处理。
     /// 卸载了原厂（或只卸载了一半）的机器上不该承诺"标定完提示你打开原厂"—— 那一步走不了。
+    /// 返回值是 Task：查询走计划任务 COM，调用方负责放到后台线程，别卡住 UI。
     /// </param>
     public static async Task<VendorGate> AskAsync(FrameworkElement ctx, bool writes,
                                                   Func<VendorUiState> probe, Func<Task>? quit = null,
-                                                  Func<VendorPresence>? installed = null)
+                                                  Func<Task<VendorPresence>>? installed = null)
     {
         var retry = "";
         while (true)
         {
             var state = probe();
             // 每次现问：用户可能就在对话框前面把原厂卸了 / 装了 / 清了残留。
-            var presence = installed?.Invoke() ?? VendorPresence.Installed;
+            // 存在形态要现查，但它走计划任务 COM（TaskScheduler.QueryTarget）——
+            // 让调用方在后台线程算，UI 线程只 await，别让 COM 卡顿把采集页冻住。
+            var presence = installed is null ? VendorPresence.Installed : await installed();
             var picked = await ShowAsync(ctx, state, writes, retry, presence);
 
             if (picked is null or "cancel") return VendorGate.Cancel;

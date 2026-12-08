@@ -226,8 +226,17 @@ public static class PackImport
         {
             var obsSkip = Str(obs["skipped"]);
             if (obsSkip.Length > 0)
-                warnings.Add("观察原厂没做成：" + obsSkip
-                             + "。下次让对方先打开原厂控制中心、切一次性能档或键盘灯，再点「一键采集」。");
+            {
+                // 2026-12-08：跳过分三种。只有"没在运行"才轮得到"下次打开原厂"这句建议；
+                // 没装 / 只卸载一半的机器压根打不开，照旧说会跟前半句自相矛盾。
+                var advice = Str(obs["skipped_kind"]) switch
+                {
+                    "not_installed" => "如果要补齐这几项，先安装原厂控制中心，再重新采集。",
+                    "stale_entry" => "这两条入口只是卸载残留；要补齐就先装回原厂，或按提示清理入口。",
+                    _ => "下次让对方先打开原厂控制中心、切一次性能档或键盘灯，再点「一键采集」。",
+                };
+                warnings.Add("观察原厂没做成：" + obsSkip + "。" + advice);
+            }
             else if (obsKeys.Count > 0)
                 notes.Add($"观察原厂抓到 {obsCmds} 条写命令，据此在 caps 里认定：{string.Join("、", obsKeys)}。"
                           + "这些来自真实抓包、不是猜的，但「分区数 / 风扇路数 / 档位映射」仍建议按原厂界面复核。");

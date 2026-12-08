@@ -78,6 +78,14 @@ internal static class FamilyFallback
                 // ⚠️ 只 `using` EcHal —— 它的 Dispose 会关掉 GmWmi（见 EcHal.Dispose），
                 //    两边都 using 就是同一个对象关两次。
                 var io = new GmWmi(current.Ec);
+                if (!io.OwnsEcChannel)
+                {
+                    // 另一个我们自己的进程占着 EC 通道（EcOwner）：这一份只是看板，
+                    // 探测发不出去。立刻放弃，别再睡 400 ms 连试四次、刷一行"连试 4 次"。
+                    // 用完马上放掉，主实例随后构造 GmWmi 才能接手。
+                    io.Dispose();
+                    return null;
+                }
                 using var ec = new EcHal(io, () => current, model);
                 var got = ec.ProbeSkuOnce();
                 if (got is > 0) sku = got;                 // 0 = 读空，当下一次尝试
