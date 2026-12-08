@@ -619,4 +619,68 @@ public class Nl5FamilyMatchTests
         Assert.False(dev.CalibratedForMachine);
         Assert.False(dev.SysReadable);
     }
+
+    // ---- 神舟 QNLYS Series（2026-12-08 采集包 adopt-QNLYS-Series-20261208-222719）----
+
+    [Fact]
+    public void 神舟QNLYS落进NL5档案_并算这台标定过()
+    {
+        // 采集包里的 identity 原样：厂商 Hasee Computer、型号名与板号都是 QNLYS Series
+        // （NL5 模具换牌子，原厂注册表落在 NL5 下）。
+        // 读侧：0x0200 布局逐项与档案一致、CPU/显卡温度与外部参照逐帧对得上；
+        // 写侧：0x0300 写 0/1/2 读回全一致、0x0100 写 0/2 档后 status@20 读回一致。
+        // ⇒ 这台是标定过的，不是"借参考机的信用"。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "Hasee Computer",
+            ["system_product"] = "QNLYS Series",
+            ["board_product"] = "QNLYS Series",
+            ["bios_version"] = "SP261",
+            ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("quanta-nl5", dev.Id);
+        Assert.True(dev.MachineTrusted);          // 型号名在 calibrated_for 里 ⇒ EC 准入开着
+        Assert.Equal(2, dev.Ec.Fans);
+        Assert.False(dev.SysChannelAllowed);      // 两风扇 ⇒ 不读 0x0207、UFA3 只写 255
+    }
+
+    [Fact]
+    public void 原厂注册表键没了_神舟QNLYS仍靠型号名认出来()
+    {
+        // 那台机器的原厂控制中心没装，注册表键随时可能被清掉：只剩 SMBIOS 时也要认得出，
+        // 否则它会掉到通用档案，EC 一个字节都不发（温度/转速整块消失）。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "Hasee Computer",
+            ["system_product"] = "QNLYS Series",
+            ["board_product"] = "QNLYS Series",
+            ["bios_version"] = "SP261",
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("quanta-nl5", dev.Id);
+        Assert.True(dev.MachineTrusted);
+    }
+
+    [Fact]
+    public void 别家厂商叫QNLYS不许认成NL5()
+    {
+        // QNLYS 只是模具名（Quanta NLYS）。证据只覆盖神舟这一档：
+        // 别家 SMBIOS 若也填这串，不许顺手把 EC 读写权限给它。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "MECHREVO",
+            ["system_product"] = "QNLYS Series",
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        };
+
+        Assert.Null(DeviceMatcher.Match(Nl5(), ident));
+        Assert.Equal("quanta-gmwmi-generic", DeviceResolver.Resolve(ident, null, null).Id);
+    }
 }
