@@ -748,11 +748,7 @@ internal sealed class UpdateDownload
 
     /// <summary>每个版本一个目录：`…\update\v0.2.0\QControl-0.2.0-setup-win-x64.exe`。</summary>
     private static string VersionDir(string tag)
-    {
-        var bad = Path.GetInvalidFileNameChars();
-        var safe = new string(tag.Trim().Select(c => bad.Contains(c) ? '_' : c).ToArray());
-        return Path.Combine(Root, safe.Length > 0 ? safe : "latest");
-    }
+        => Path.Combine(Root, ReleasePath.SafeVersionSegment(tag));
 
     /// <summary>清掉别的版本目录（每次开始新一轮下载前做，免得攒下一堆安装包）。</summary>
     private static void PruneOtherVersions(string keepDir)
