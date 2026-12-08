@@ -451,4 +451,118 @@ public class Nl5FamilyMatchTests
         Assert.NotNull(best);
         Assert.Equal("thunderobot-leiren16", best!.Id);
     }
+
+    // ---- `calibrated_for`：档案标定的是哪台（2026-12-08）----
+
+    [Fact]
+    public void 同模具的别的型号落进NL5档案_但不许读0x0207()
+    {
+        // 2026-12-08 现场：隐星 G15（老版 NL5 固件 + ControlCenter 3.0）。
+        // 它只靠模具码（原厂注册表 NL5 / 板号）落进 quanta-nl5，而那份档案 `verified: true` ——
+        // 可 `verified` 说的是"档案在参考机（G16 Pro）上标定过"，不是"这台验过"。
+        // 它按 SKU 被算成三风扇后，**每一拍**都在问一条它的固件可能没实现的 0x0207，
+        // 结果不打开原厂控制中心也卡死、关机要长按电源、拔电 30 秒才清得掉。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "COLORFUL",
+            ["system_product"] = "G15",
+            ["board_product"] = "NL5",
+            ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("quanta-nl5", dev.Id);       // 家族档案照旧认得出（温度/转速/风扇都能用）
+        Assert.True(dev.Verified);                // 档案本身是标定过的
+        Assert.False(dev.CalibratedForMachine);   // 但不是这一台
+        Assert.False(dev.SysReadable);            // ⇒ 0x0207 一条都不发
+    }
+
+    [Fact]
+    public void 本机型号就是标定那台_但只有两风扇也不碰第三路()
+    {
+        // 型号名对得上只说明"这台是 G16 Pro"，而这类档案写的是 fans: 2 ——
+        // 双风扇机读 0x0207 / 给 UFA3 下发转速都是拿 EC 通道去赌（2026-12-08 定）。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "COLORFUL",
+            ["system_product"] = "G16 Pro",
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("quanta-nl5", dev.Id);
+        Assert.True(dev.CalibratedForMachine);
+        Assert.True(dev.SysReadable);              // 型号可信
+        Assert.False(dev.SysChannelAllowed);       // 但第三路不存在 ⇒ 不读 0x0207、不写 UFA3
+    }
+
+    [Theory]
+    [InlineData("THUNDEROBOT", "猎刃 16", "NLZE")]   // 猎刃16（型号名带空格）
+    [InlineData("THUNDEROBOT", "R16", "NLXB")]       // 猎刃16（SMBIOS 被填成 R16）
+    public void 验证过的三风扇机型才碰第三路(string vendor, string product, string board)
+    {
+        // 三风扇机型（猎刃16）是唯一允许发 0x0207、给 UFA3 下发转速的一类：
+        // 档案 `fans: 3` ∧ 型号名命中 `calibrated_for` ∧ 档案验过。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = vendor,
+            ["system_product"] = product,
+            ["board_product"] = board,
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("thunderobot-leiren16", dev.Id);
+        Assert.Equal(3, dev.Ec.Fans);
+        Assert.Equal("profile", dev.Ec.FansSource);
+        Assert.True(dev.SysChannelAllowed, $"认到了 {dev.Id} 却没算三风扇");
+    }
+
+    [Theory]
+    [InlineData("ZERO", "NLZD")]      // ZERO 2024
+    [InlineData("ZERO", "NLZE")]      // ZERO 2023
+    public void 两风扇的ZERO不碰第三路(string product, string board)
+    {
+        // 同模具、也标定过，但物理上就两路：SYS 圈不摆，0x0205 的第三槽只写 255。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "THUNDEROBOT",
+            ["system_product"] = product,
+            ["board_product"] = board,
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.True(dev.CalibratedForMachine, $"认到了 {dev.Id} 却没算标定");
+        Assert.False(dev.SysChannelAllowed);
+    }
+
+    [Fact]
+    public void SKU判上来的三路不算档案声明_不碰第三路()
+    {
+        // `fans_by_sku` 判的是"这条产线有这一档"，不是"这台装了第三颗风扇"。
+        // 一旦路数来源变成 sku，第三路就退回不读不写（UFA3 只写 255）。
+        var dev = DeviceResolver.Resolve(new JsonObject
+        {
+            ["system_vendor"] = "COLORFUL",
+            ["system_product"] = "G16 Pro",
+        }, null, null);
+
+        Assert.True(dev.Ec.ApplySku(0x33));
+        Assert.Equal(3, dev.Ec.Fans);
+        Assert.Equal("sku", dev.Ec.FansSource);
+        Assert.False(dev.SysChannelAllowed);
+    }
+
+    [Fact]
+    public void 强制预览的档案不算本机标定()
+    {
+        // `--device` 只是"看看别的机型长什么样"，绝不能借它的信用去读本机 EC。
+        var dev = DeviceResolver.Resolve(new JsonObject(), null, "quanta-nl5");
+
+        Assert.Equal("quanta-nl5", dev.Id);
+        Assert.False(dev.CalibratedForMachine);
+        Assert.False(dev.SysReadable);
+    }
 }

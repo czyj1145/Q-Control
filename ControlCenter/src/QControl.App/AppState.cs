@@ -377,7 +377,7 @@ public sealed partial class AppState : IDisposable
         RefreshEcContention();
         io.Gate = () => _shuttingDown ? ShutdownReason : _ecBlock;
 
-        _ec = new EcHal(io, () => Current, _model, _fanMemo, _fanMemoKey);
+        _ec = new EcHal(io, () => Current, _model);
         _fanHw = new EcFanHardware(_ec);
         _fan = new FanCurveEngine(_fanHw, _model);
         _sensors = new StatusSnapshot();

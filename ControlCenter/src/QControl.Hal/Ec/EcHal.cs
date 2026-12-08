@@ -87,28 +87,12 @@ public sealed class EcHal : IDisposable
     private int _skuFailures;
 
     /// <summary>
-    /// 「这台机器实测三路风扇」的跨重启备忘（可为 null：临时实例不记）。
-    /// 判定成功时写、构造时读 —— 见 <see cref="FanCountMemo"/>。
-    /// </summary>
-    private readonly FanCountMemo? _fanMemo;
-    /// <summary>备忘用的机器身份键（SMBIOS 厂商+型号+主板），null = 不记。</summary>
-    private readonly string? _machineKey;
-
-    /// <summary>
-    /// 「这台到底有没有第三路风扇」的运行时探测器（见 <see cref="ThirdFanProbe"/>）。
-    /// 档案判了 `fans &lt; 3` 也照样读 `0x0207`：读回可信的 SYS 转速就升级成三路，
-    /// 让型号名/SKU 表没覆盖到的三风扇机也能自动长出 SYS 行。
-    /// </summary>
-    private readonly ThirdFanProbe _sysProbe = new();
-
-    /// <summary>
     /// `0x0207` 在这台机器上**一次都没得到应答**时的熔断原因（null = 正常）。
     ///
     /// <para>
-    /// 与 <see cref="ThirdFanProbe.Abort"/> 的区别：那个只管"档案判两风扇、靠读 0x0207 碰运气"
-    /// 的探测拍；这里的机型**本来就是三风扇**（档案/SKU/运行时判定），SYS 读数是它的必要字段。
-    /// 一旦这条命令让 EC 没应答（超时 / 半条帧），继续每拍发就等于每拍再卡一次 ——
-    /// 所以同样一刀切断，宁可少一路，也不把整台机器的 EC 通道（和关机）搭进去。
+    /// 只有「档案自己声明三风扇」的机器才会读这条命令（见 `SysReadPolicy`），SYS 读数是它的
+    /// 必要字段。一旦这条命令让 EC 没应答（超时 / 半条帧），继续每拍发就等于每拍再卡一次 ——
+    /// 所以一刀切断，宁可少一路，也不把整台机器的 EC 通道（和关机）搭进去。
     /// </para>
     /// </summary>
     private string? _sysBlocked;
@@ -147,35 +131,17 @@ public sealed class EcHal : IDisposable
     private double _probeUntil;
     private ushort[] _probeSubs = [];
 
-    public EcHal(GmWmi io, Func<Device> device, ModelStore? model = null,
-                 FanCountMemo? fanMemo = null, string? machineKey = null)
+    public EcHal(GmWmi io, Func<Device> device, ModelStore? model = null)
     {
         _io = io;
         _ec = io.Spec;
         _device = device;
         _model = model;
-        _fanMemo = fanMemo;
-        _machineKey = machineKey;
         // 节流默认值跟 presets.ec.gap 走（早先实现也是）—— 那是**写**间隔，
         // 读间隔由机型档案 read_gap 决定（见 GmWmi.ReadGap）。
         if (model?.Get("ec", "gap") is JsonNode g && Bounds.TryToDouble(g, out var gap) && gap > 0)
             _io.DefaultGap = gap;
         _io.ReadGap = _ec.ReadGap;
-
-        // 上次实测判过三路 ⇒ 出发就是三路，不等 SYS 风扇转起来再攒证据。
-        // 冷机重启后风扇停转，靠 sys_probe 现探要等到有负载才认（最坏一小时），
-        // 用户看到的就是"重启后第三个风扇没了"（2026-11-29 报障）。
-        //
-        // ⚠️ 只对**验证过的档案**恢复三路（2026-12-07）：未实测档案一条 `0x0207` 都不发
-        //    （见 ReadStatus 里的 sysVerified），第三路永远拿不到读数 ——
-        //    摆一个永远 "--" 的圈比少一个圈更糟，也违背"宁可不显示"。
-        //    那种机器要 SYS：跑「一键采集」把档案验成 verified。
-        if (_device().Verified && _ec.Fans < 3 && _fanMemo?.Get(_machineKey) is { } memo && memo >= 3)
-        {
-            _ec.RaiseFans(memo, "memo");
-            Console.WriteLine($"[ec] 上次实测这台是 {memo} 路风扇（{Path.GetFileName(_fanMemo.Path)}）"
-                              + "⇒ 直接按三路出发，不再等 SYS 风扇起转");
-        }
     }
 
     public EcSpec Spec => _ec;
@@ -763,25 +729,19 @@ public sealed class EcHal : IDisposable
         //
         // 依据是 FanControlPortable v3 的 `FanApi.ReadSysInfo`（2026-11-18 反编译核对）：
         //   a0=0xFA00 / a1=519(0x0207) → `sysTemp = (byte)data.a2; sysRpm = (ushort)data.a3;`
-        // 它只在 SKU 51/52 时才读这条；我们除了 SKU/档案判定，还多一层**实测**：
-        // 档案判两风扇但这条命令读回了可信的 SYS 转速 ⇒ 就是三风扇（见 ThirdFanProbe）。
+        // 原厂只在 SKU 51/52 时读这条。
         //
         // ⚠️ `LayoutVerified` 管的是**偏移表**，与这条命令能不能发是两件事 —— 所以不用它当判据。
-        //    现在的判据是**档案整体 verified**（2026-12-07 定）：通用档案（`verified: false`，
-        //    认领条件只有"存在 RW_GMWMI"）**一条 `0x0207` 都不许发**，验证过的档案才读。
-        //    理由：这条是原厂"有条件才发"的命令（FanControlPortable 判 SKU 51/52 才读），
-        //    而通用档案的机器我们一台都没实测过 —— 它不会回话时不是"回个空帧"，
-        //    可能是在 EC 里等一个不来的条件，之后整条 ACPI EC 事务链（含关机）一起卡住。
-        //    宁可少一个转速圈，也不拿别人的 EC 通道去赌。
-        // 探测节奏：`ShouldSample` 自己带 30 s / 5 min / 降速档的计时，
-        // `SysProbe` 是档案开关（未实测档案已统一关掉）。两者与 verified 的与关系在
-        // `SysReadPolicy` 里判，那里能单测。
-        var probeDue = _ec.SysProbe && _ec.Fans < 3 && _sysProbe.ShouldSample(Now());
+        //    判据只有一条（2026-12-08 定）：**验证过有三风扇的那台机器**才发 ——
+        //    档案 verified ∧ 型号名命中 `calibrated_for` ∧ 档案自己写了三风扇。
+        //    同模具的双风扇机（G16 Pro / G15 / ZERO）一条都不发；靠 SKU 判上来的三路也不发。
+        //    理由见 `SysReadPolicy`：这条是原厂"有条件才发"的命令，不认它的固件可能让 EC
+        //    等在一条永不完成的命令上，之后整条 ACPI EC 事务链（含关机）一起卡住。
+        //    **不再有"探测拍"** —— 靠读 0x0207 反推第三路本身就是拿别人的 EC 去赌。
         var sysWanted = SysReadPolicy.ShouldRead(
             profileVerified: _device().Verified,
-            fans: _ec.Fans,
-            sysProbe: _ec.SysProbe,
-            probeDue: probeDue,
+            machineCalibrated: _device().CalibratedForMachine,
+            profileThreeFans: _device().SysChannelAllowed,
             hasCommand: _ec.SysSub >= 0,
             hasLayout: _ec.SysLayout.Count > 0);
 
@@ -805,9 +765,6 @@ public sealed class EcHal : IDisposable
                 // 判据：载荷（偏移 4 起 16 字节）与刚读的 status 帧完全相同且非全零。
                 // 发现就隔一个写间隔重读一次；两次都串就这一拍**不给** SYS 读数，
                 // 留 `sys_replay` 给排查（宁可少一路，也不显示串来的值）。
-                // 这一拍是"出货"（已经三路）还是"探测"（档案判两路、拿读数碰运气）。
-                // 探测拍**不往快照里写诊断键** —— 两风扇机上天天带一个 sys_replay 只会误导排查。
-                var delivering = _ec.Fans >= 3;
                 var reuse = false;
 
                 if (SamePayload(sf, r))
@@ -816,7 +773,7 @@ public sealed class EcHal : IDisposable
                     if (SamePayload(again, r))
                     {
                         reuse = true;
-                        if (delivering) st["sys_replay"] = true;
+                        st["sys_replay"] = true;
                     }
                     else sf = again;
                 }
@@ -827,75 +784,27 @@ public sealed class EcHal : IDisposable
                 if (sf.IsAllZero)
                 {
                     reuse = true;
-                    if (delivering) st["sys_zero_frame"] = true;
+                    st["sys_zero_frame"] = true;
                 }
 
                 if (!reuse)
                 {
-                    // ---- 运行时三风扇判定（档案判两风扇时才有意义）----
-                    // 只看固件自己报的 a3（SYS 转速）：连续两次 300..8000 才算数。
-                    // 两风扇机上这个字段实测恒 0 ⇒ 这条永远不成立，界面不会多画一个圈。
-                    if (_ec.Fans < 3 && _ec.SysProbe && _sysProbe.Pending)
+                    // 走到这里的一定是「档案自己声明了三风扇」的那台机器（见 sysWanted），
+                    // 不再有"靠读数反推第三路"的探测段 —— 那一段正是把别人 EC 卡住的入口。
+                    foreach (var (key, slot) in _ec.SysLayout)
                     {
-                        var tSlot = _ec.SysLayout.TryGetValue("sys_temp", out var ts)
-                            ? ts : (EcFrame.Dat2, 1);
-                        var rSlot = _ec.SysLayout.TryGetValue("fan3_rpm", out var rs)
-                            ? rs : (EcFrame.Dat3, 2);
-                        var pTemp = ValueOf(sf, tSlot);
-                        var pRpm = ValueOf(sf, rSlot);
-                        // GPU 温度只用于**负向证据**（两风扇机上 a2 是它的镜像）：
-                        // 布局没标定的机型拿不到，传 null 就只按 30 s / 5 min 慢慢探。
-                        long? pGpu = _ec.Layout.TryGetValue("gpu_temp", out var gSlot)
-                            ? (long)ValueOf(r, gSlot) : null;
+                        var v = ValueOf(sf, slot);
 
-                        // 探测拍留痕：三风扇机用户报"还是没有 SYS"时，这两行就是唯一证据
-                        // （读到的 a3 到底是多少）。第 1 次与之后每 20 次各打一行，不刷日志。
-                        if (_sysProbe.Samples == 0 || _sysProbe.Samples % 20 == 0)
-                            Console.WriteLine($"[ec] 0x{_ec.SysSub:X4} 探测第三路：a2={pTemp} ℃ / a3={pRpm} RPM"
-                                              + $"{(_ec.Layout.ContainsKey("gpu_temp") ? $"/ GPU={pGpu} ℃" : "")}"
-                                              + $"（判据 {ThirdFanProbe.MinRpm}~{ThirdFanProbe.MaxRpm} RPM 连续 "
-                                              + $"{ThirdFanProbe.ConfirmHits} 次；第 {_sysProbe.Samples + 1} 次采样）");
+                        // 物理量程兜底（不是"信不信这条偏移"，是"这个数不可能是它"）：
+                        //   SYS 温度 0~125 ℃、转速 0~12000 RPM。
+                        // 越界就整条丢掉，让界面画 "--" —— 项目铁律：宁可少一路，不显示错的。
+                        // 注意：**不要**因为"它和 GPU 温度一样"就丢（三风扇机上 SYS 贴着 GPU 是正常的）。
+                        if (key is "sys_temp" && v > 125) continue;
+                        if (key.Contains("rpm", StringComparison.Ordinal) && v > 12000) continue;
 
-                        var wasQuiet = _sysProbe.Quiet;
-                        var verdict = _sysProbe.Observe(Now(), pTemp, pRpm, pGpu);
-
-                        // 降速：两风扇机上 a2 逐拍等于 GPU 温度且 a3=0，基本就是"这条命令没 SYS 语义"。
-                        // 只是降速不是判决 —— 读到转速或温度偏离 GPU 会自动恢复密集采样。
-                        if (!wasQuiet && _sysProbe.Quiet)
-                            Console.WriteLine($"[ec] 0x{_ec.SysSub:X4} a2 连续 {ThirdFanProbe.QuietAfterMirrors} 次等于 "
-                                              + $"GPU 温度（{pTemp} ℃）且 a3=0 ⇒ 本机这条命令没有 SYS 语义，"
-                                              + $"探测放慢到每 {ThirdFanProbe.QuietIntervalSeconds / 60} 分钟一次");
-
-                        if (verdict == ThirdFanVerdict.HasThirdFan && _ec.RaiseFans(3, "sys_probe"))
-                        {
-                            st["fans_source"] = "sys_probe";
-                            // 记进备忘：下次启动直接三路，不必等风扇再转起来（重启后丢过一次，2026-11-29）
-                            _fanMemo?.Set(_machineKey, 3, "sys_probe", _sku);
-                            Console.WriteLine($"[ec] 0x{_ec.SysSub:X4} 连续 {ThirdFanProbe.ConfirmHits} 次读到 "
-                                              + $"SYS 转速（{pRpm} RPM / {pTemp} ℃）⇒ 判定三风扇机型，"
-                                              + "界面与曲线按三路走（档案/SKU 表没覆盖到也认）");
-                        }
+                        st[key] = v;
                     }
-
-                    // 升级到三路之后，**同一帧**就是这一拍的 SYS 读数，不用再读一次。
-                    if (_ec.Fans >= 3)
-                    {
-                        foreach (var (key, slot) in _ec.SysLayout)
-                        {
-                            var v = ValueOf(sf, slot);
-
-                            // 物理量程兜底（不是"信不信这条偏移"，是"这个数不可能是它"）：
-                            //   SYS 温度 0~125 ℃、转速 0~12000 RPM。
-                            // 越界就整条丢掉，让界面画 "--" —— 项目铁律：宁可少一路，不显示错的。
-                            // 注意：**不要**因为"它和 GPU 温度一样"就丢（两风扇机上 a2 会镜像 GPU，
-                            // 但那条路我们根本不读；三风扇机上 SYS 贴着 GPU 是正常的）。
-                            if (key is "sys_temp" && v > 125) continue;
-                            if (key.Contains("rpm", StringComparison.Ordinal) && v > 12000) continue;
-
-                            st[key] = v;
-                        }
-                        _lastRealSysTs = Now();
-                    }
+                    _lastRealSysTs = Now();
                 }
             }
             catch (Exception e)
@@ -906,11 +815,10 @@ public sealed class EcHal : IDisposable
                 // ★ 传输层失败 = 这条 `0x0207` **一个字节都没回**（超时 / COM 异常 / 半截帧）。
                 //   这条命令在原厂那里只对自己认得的 SKU 发 —— 别的固件可能压根没实现它，
                 //   甚至会在 EC 里等一个永远不来的条件（那就是关机卡住的来源）。
-                //   所以第一次没应答就切断：探测拍永久停探，三风扇机型也停读 SYS。
-                //   ⚠️ 只有"没应答"才熔断：脏帧 / 全 0 帧说明 EC 回了话，照旧沿用/降速。
+                //   所以第一次没应答就切断：这一轮进程内永久停读 SYS。
+                //   ⚠️ 只有"没应答"才熔断：脏帧 / 全 0 帧说明 EC 回了话，照旧沿用。
                 if (e is EcTransportException)
                 {
-                    _sysProbe.Abort(e.Message);
                     if (_sysBlocked is null)
                         Console.Error.WriteLine($"[ec] 0x{_ec.SysSub:X4} 没有得到应答（{e.Message}）："
                                                 + "已停止读取 SYS 路，重启控制中心后重试一次");
@@ -1328,19 +1236,18 @@ public sealed class EcHal : IDisposable
         var d1 = Pick(gpu, 1);
         var d2 = Pick(sys, 2);
 
-        // SYS 槽（UFA3）的两种"跟随"规则，都照原厂来：
+        // SYS 槽（UFA3）只有「档案自己声明三风扇」的那台机器才给目标转速（见
+        // `Device.SysChannelAllowed`）；其余一律 255。
         //
         // ① 三风扇机型：软件曲线只算 CPU / GPU 两路，SYS 不能被动挨写 ——
         //    传 null 时 `Pick` 会取"上一次的值，没有就 min_duty(30%)"，等于把系统风扇
         //    钉在 30%。给它一条明确的规则：**跟最热的那一路**。
-        // ② 两风扇机型：原厂对这一路写 **255**（= 忽略）。实证在
-        //    `ControlCenterDaemon.MonitorAndControlFan` 的非三风扇分支：
-        //    `SetFanSpeedWMI(CPU, GPU, 255)`；DSDT 的 0x0205 分支里 UFA3 还套了一层
-        //    风扇存在性判断（GGIV 0x080E000E）。我们以前写的是 min_duty(30) ——
-        //    固件多半会因为"这台风扇不存在"而忽略，但"没这台风扇还给它一个目标转速"
-        //    本来就不该有，照原厂写 255。
+        // ② 双风扇 / 靠 SKU 判上来的三路（同模具的别的型号）：写 **255**（= 忽略）。
+        //    原厂非三风扇分支就是 `SetFanSpeedWMI(CPU, GPU, 255)`。
+        //    ⚠️ `0x0205` 是**一帧三路**的命令，没法只发两路；255 就是固件语义里的
+        //    "这一路别动"。绝不能少给一个槽位 —— 那一位是 0，而 0 = 停转。
         if (sys is null)
-            d2 = _ec.Fans >= 3 ? Math.Max(d0, d1) : 255;
+            d2 = _device().SysChannelAllowed ? Math.Max(d0, d1) : 255;
 
         // ⚠️ 三个 UFA 落在哪个参数槽由机型档案 `ec.fan_slots` 决定
         //    （本机 = ["d0","a","d2"]，换机型只改 json，不动代码）。
@@ -1417,8 +1324,8 @@ public sealed class EcHal : IDisposable
     /// `DutyApplied is not null` 时交回，否则退出程序后风扇会一直满转。
     /// </para>
     /// <para>
-    /// ⚠️ 两风扇机型的第三槽照 <see cref="SetFans"/> 写 255（原厂语义 = 忽略该路）；
-    /// 三风扇机型才是真正的三路满转。
+    /// ⚠️ 第三槽照 <see cref="SetFans"/>：只有「档案自己声明三风扇」的机器才写 100，
+    /// 其余写 255（原厂语义 = 这一路别动）。
     /// </para>
     /// </summary>
     public JsonObject SetOemFanMax()
@@ -1428,7 +1335,7 @@ public sealed class EcHal : IDisposable
             throw new InvalidOperationException("机型档案没有声明 ec.cmd.fan，无法下发最大转速");
 
         var slots = _ec.FanSlots.Take(3).ToList();
-        int[] duties = _ec.Fans >= 3 ? [100, 100, 100] : [100, 100, 255];
+        int[] duties = _device().SysChannelAllowed ? [100, 100, 100] : [100, 100, 255];
 
         var args = EcArgs.Empty;
         for (var i = 0; i < slots.Count && i < duties.Length; i++)

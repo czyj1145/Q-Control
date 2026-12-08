@@ -232,10 +232,30 @@ public static class DeviceResolver
         foreach (var p in AllProfiles)
         {
             if (DeviceMatcher.Match(p, ident) is { } why)
-                return new Device(WithIdentName(p.Raw, ident), why, ecOverride);
+                return new Device(WithIdentName(p.Raw, ident), why, ecOverride,
+                                  calibratedForMachine: CalibratedFor(p, ident));
         }
         return new Device(WithIdentName(Unsupported, ident), null, ecOverride);
     }
+
+    /// <summary>
+    /// **这台**机器的型号名是否就是档案标定过的那台（`calibrated_for` 命中本机身份）。
+    ///
+    /// <para>
+    /// 与 `match` 分开：`match` 回答"这份档案归谁"，允许靠模具码 / 板号 / BIOS 里的模具码
+    /// 家族式认领；`calibrated_for` 回答"是不是**这台**" —— 只认型号名那条，家族式命中一律
+    /// 不算。没写这个键的档案（通用兜底 / 采集草案 / 手改档案）一律按"不是本机"处理。
+    /// </para>
+    /// <para>
+    /// 用途目前只有一处：`0x0207`（SYS 第三路）的发放，见
+    /// <see cref="QControl.Core.Ec.SysReadPolicy"/>。理由是那条命令"原厂按 SKU 有条件才发"，
+    /// 对着没标定过的固件每拍发一条，可能把 EC 卡在半条命令上（2026-12-08 现场：隐星 G15
+    /// 不打开原厂控制中心也照样卡）。**不要**拿它当写许可用。
+    /// </para>
+    /// </summary>
+    public static bool CalibratedFor(DeviceProfile profile, JsonObject ident)
+        => profile.Raw["calibrated_for"] is JsonObject block
+           && DeviceMatcher.MatchBlock(block, ident) is not null;
 
     /// <summary>
     /// 档案写了 `name_from_ident: true` 时，把本机实测身份拼进显示名：

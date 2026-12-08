@@ -25,6 +25,53 @@ public sealed class Device
     public string Vendor { get; }
     public string Mold { get; }
     public bool Verified { get; }
+
+    /// <summary>
+    /// **这台机器的型号名就是档案标定过的那台**（档案顶层 `calibrated_for` 命中本机 SMBIOS
+    /// 型号名）。`Verified` 是档案的属性（"在某台参考机上标定过"），这个才是"本机"。
+    ///
+    /// <para>
+    /// 为什么必须分开（2026-12-08 现场）：档案是按**模具家族**认领的 —— NL5 那份连
+    /// `vendor_registry: ^NL5$` / 板号 / BIOS 里的模具码都算命中，于是同模具的别的型号
+    /// （隐星 G15，老版 NL5 固件 + ControlCenter 3.0）也继承了 `verified: true`，
+    /// 连带继承了「每拍读 `0x0207`」。那台固件不一定实现这条命令，EC 会卡在半条命令上，
+    /// 用户看到的是关机要长按、拔电 30 秒 —— 而且**不打开原厂控制中心也照样卡**。
+    /// </para>
+    /// <para>
+    /// 只影响需要"本机可信"的少数判定（目前只有 `0x0207` 的发放，见
+    /// <see cref="QControl.Core.Ec.SysReadPolicy"/>）。别的写许可仍按 <see cref="WritesAllowed"/>，
+    /// 这里**不是**第二个写开关。
+    /// </para>
+    /// </summary>
+    public bool CalibratedForMachine { get; }
+
+    /// <summary>
+    /// 本机可以发 `0x0207`（SYS 第三路）= 档案验过 **且** 型号名就是标定过的那台。
+    /// 这是**必要条件**，不是充分条件 —— 最终还要 `SysChannelAllowed`（本来就得是三风扇）。
+    /// </summary>
+    public bool SysReadable => Verified && CalibratedForMachine;
+
+    /// <summary>
+    /// **这台机器到底允不允许碰第三路**（读 `0x0207`、给 UFA3 下发目标转速）。
+    ///
+    /// <para>
+    /// 三个条件全中才算：档案验过 ∧ 本机型号就是标定过的那台 ∧ **档案自己声明了三风扇**
+    /// （`FansSource == "profile"` 且 `Fans >= 3`）。
+    /// </para>
+    /// <para>
+    /// 为什么这么严（2026-12-08）：`0x0207` 是原厂"按 SKU 有条件才发"的命令，
+    /// 对着不认它的固件每拍发一条，EC 会卡在半条命令上，之后整条 ACPI EC 事务链
+    /// （含关机）一起等超时 —— 用户看到的是关机要长按、拔电 30 秒。
+    /// 同模具的别的型号（隐星 G15）与"靠 SKU 判成三路"的机器都不该替它们赌这一下，
+    /// 宁可少一个 SYS 圈：要它就给这台机器自己一份三风扇的档案（跑一键采集）。
+    /// </para>
+    /// <para>
+    /// 写侧同样用它：不是这台机器的第三路，就不给 UFA3 下发转速（写 0xFF
+    /// = 固件语义里的"这一路别动"）。
+    /// </para>
+    /// </summary>
+    public bool SysChannelAllowed
+        => SysReadable && Ec.Fans >= 3 && string.Equals(Ec.FansSource, "profile", StringComparison.Ordinal);
     /// <summary>档案层面的写入许可（未写则跟随 verified）。**不是**最终判据。</summary>
     public bool ProfileWrites { get; }
     public EcSpec Ec { get; }
@@ -97,11 +144,12 @@ public sealed class Device
     public bool ExtraLightsGated => _extraLightsDeclared.Count > 0 && !ExtraLightsAllowed;
 
     public Device(JsonObject raw, MatchResult? reason = null, bool? ecOverride = null,
-                  bool extraLightsByProfile = true)
+                  bool extraLightsByProfile = true, bool calibratedForMachine = false)
     {
         Raw = raw ?? new JsonObject();
         Reason = reason;
         EcOverride = ecOverride;
+        CalibratedForMachine = calibratedForMachine;
 
         Id = Str(Raw["id"]) ?? "unsupported";
         Name = Str(Raw["name"]) ?? Id;
@@ -124,7 +172,7 @@ public sealed class Device
 
     /// <summary>换一个用户总闸值，返回新实例（当前实例不变）。</summary>
     public Device WithEcOverride(bool? value)
-        => new(Raw, Reason, value, ExtraLightsByProfile);
+        => new(Raw, Reason, value, ExtraLightsByProfile, CalibratedForMachine);
 
     /// <summary>这颗开关有没有意义：档案里得有命令表，没有就写不出去。</summary>
     public bool EcCapable => Ec.Has;

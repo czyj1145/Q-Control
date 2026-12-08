@@ -219,9 +219,10 @@
 
 ## 十、三风扇（SYS 路）
 
-- **判定**：`ec.fans_by_sku` 取并集 `{0x33, 0x34, 0x35}`（`0x0201` 读 SKU），**只有已认到该家族的档案才按 SKU 判路数**；通用档案（`quanta-gmwmi-generic`，未识别机型）不按 SKU 猜 —— 改由运行时 `ec.sys_probe` 实测 `0x0207.a3` 升路数；`0x0200` 只含 CPU/GPU，SYS 须另发 `0x0207`。
-- **读数**：`0x0207` 的 a2 = SYS 温度（1 字节）、a3 = SYS 转速（2 字节），**仅 `ec.fans >= 3` 时读取**；量程校验 0~125 ℃ / 0~12000 RPM，越界整条丢弃。
-- **下发**：`0x0205` 的 a2 = CPU、a3 = GPU、a4 = SYS；两风扇机型 SYS 槽写 `255`（忽略）。
+- **判定**：`ec.fans_by_sku` 取并集 `{0x33, 0x34, 0x35}`（`0x0201` 读 SKU），**只有已认到该家族的档案才按 SKU 判路数**；通用档案（`quanta-gmwmi-generic`，未识别机型）不按 SKU 猜。`0x0200` 只含 CPU/GPU，SYS 须另发 `0x0207`。
+- **只在验证过有三风扇的机型上读**（2026-12-08）：`0x0207` 要求「档案 `verified` ∧ 本机型号名命中档案 `calibrated_for` ∧ 档案自己声明 `ec.fans >= 3`」三条同时成立（`Core/Ec/SysReadPolicy`），同模具的双风扇机一条都不发；靠 SKU 判上来的三路也不发（SKU 只说产线档位，说不出这台有第三颗风扇）。不再有"读 0x0207 反推第三路"的探测。
+- **读数**：`0x0207` 的 a2 = SYS 温度（1 字节）、a3 = SYS 转速（2 字节）；量程校验 0~125 ℃ / 0~12000 RPM，越界整条丢弃。
+- **下发**：`0x0205` 的 a2 = CPU、a3 = GPU、a4 = SYS；不是上面那种机型时 SYS 槽写 `255`（固件语义 = 这一路别动；绝不能留 0，0 = 停转）。
 - **曲线**：`fan.curve_sys` 为第三条独立曲线（原厂亦如此），三路同帧写。**空 `curve_sys` = 明确清除该路**，HTTP 层必须区分「没带该键」与「显式 `[]`」；界面仅在 `caps.fan_count >= 3` 时显示 SYS。
 - **交回原厂**：写 `HKLM\SOFTWARE\WOW6432Node\NL5\ControlCenter` 的 `UserFan1/2/3`、`UserFanN_SYS`、`FanControlStatus=1`、`FanControlSelect`，末尾写 `ControlCenterClose=1` 触发重读；取回时恢复备份 → `FanControlStatus=0` → **再写一次 `ControlCenterClose=1`**。8 个 duty 的温度固定为 `[30,40,50,60,70,80,90,100]`，控制点须重采样。
 

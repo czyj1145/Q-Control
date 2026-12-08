@@ -4,63 +4,52 @@ namespace QControl.Tests;
 
 /// <summary>
 /// `0x0207` 发放判据（见 <see cref="SysReadPolicy"/>）。
-/// 2026-12-07 定：**未验证档案一条都不发**，验证过的照旧。
+///
+/// 2026-12-08 定：**只有「验证过有三风扇的那台机器」才发** —— 档案验过 ∧ 型号名命中
+/// 档案的 `calibrated_for` ∧ 档案自己声明三风扇。同模具的双风扇机一条都不发；
+/// 靠 SKU 判上来的三路也不发（SKU 只说产线档位，说不出这台有第三颗风扇）。
 /// </summary>
 public class SysReadPolicyTests
 {
+    private static bool Read(bool verified = true, bool calibrated = true, bool three = true,
+                             bool cmd = true, bool layout = true)
+        => SysReadPolicy.ShouldRead(verified, calibrated, three, cmd, layout);
+
     [Fact]
-    public void 未验证档案一条都不发_哪怕本来就要读SYS()
+    public void 三风扇且就是标定那台才读()
     {
-        // generic 档案：verified: false、fans 3、探测也到点 —— 仍然不发。
-        Assert.False(SysReadPolicy.ShouldRead(
-            profileVerified: false, fans: 3, sysProbe: true, probeDue: true,
-            hasCommand: true, hasLayout: true));
+        Assert.True(Read());
     }
 
     [Fact]
-    public void 未验证档案的探测拍同样不发()
+    public void 未验证档案一条都不发()
     {
-        Assert.False(SysReadPolicy.ShouldRead(
-            profileVerified: false, fans: 2, sysProbe: true, probeDue: true,
-            hasCommand: true, hasLayout: true));
+        // generic 档案（verified: false）：连三风扇都不认，更别读 SYS。
+        Assert.False(Read(verified: false));
     }
 
     [Fact]
-    public void 验证档案判了三风扇就每拍读()
+    public void 同模具的双风扇机不读()
     {
-        Assert.True(SysReadPolicy.ShouldRead(
-            profileVerified: true, fans: 3, sysProbe: false, probeDue: false,
-            hasCommand: true, hasLayout: true));
+        // 2026-12-08 现场：隐星 G15 只靠模具码落进 quanta-nl5 那份 verified 档案，
+        // 又按 SKU 被算成三路 —— 于是每一拍都在问一条它固件可能没实现的 0x0207，
+        // EC 卡在半条命令上：不打开原厂控制中心也卡死、关机要长按、拔电 30 秒才清。
+        // 现在这类机器（没命中 calibrated_for）一条都不发。
+        Assert.False(Read(calibrated: false));
     }
 
     [Fact]
-    public void 验证档案两风扇_只按探测节奏读()
+    public void 验证过但只有两风扇不读()
     {
-        // 到点 → 读；没到点 → 不读（本机 NL5 就是这条：平时两路，靠探测兜底第三路）
-        Assert.True(SysReadPolicy.ShouldRead(
-            profileVerified: true, fans: 2, sysProbe: true, probeDue: true,
-            hasCommand: true, hasLayout: true));
-        Assert.False(SysReadPolicy.ShouldRead(
-            profileVerified: true, fans: 2, sysProbe: true, probeDue: false,
-            hasCommand: true, hasLayout: true));
-    }
-
-    [Fact]
-    public void 档案没关探测也不探()
-    {
-        Assert.False(SysReadPolicy.ShouldRead(
-            profileVerified: true, fans: 2, sysProbe: false, probeDue: true,
-            hasCommand: true, hasLayout: true));
+        // 本机 G16 Pro 就是这条：档案 verified、型号名也对，但档案写的是 fans: 2 ——
+        // 第三路根本不存在，读它就是拿 EC 通道去赌。
+        Assert.False(Read(three: false));
     }
 
     [Fact]
     public void 缺命令或缺布局不读()
     {
-        Assert.False(SysReadPolicy.ShouldRead(
-            profileVerified: true, fans: 3, sysProbe: true, probeDue: true,
-            hasCommand: false, hasLayout: true));
-        Assert.False(SysReadPolicy.ShouldRead(
-            profileVerified: true, fans: 3, sysProbe: true, probeDue: true,
-            hasCommand: true, hasLayout: false));
+        Assert.False(Read(cmd: false));
+        Assert.False(Read(layout: false));
     }
 }

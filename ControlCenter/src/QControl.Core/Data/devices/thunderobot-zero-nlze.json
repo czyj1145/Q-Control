@@ -4,6 +4,9 @@
   "vendor": "THUNDEROBOT / 雷神",
   "mold": "Quanta NLZE（雷神 ZERO 2023 · RTX 4060）",
   "verified": true,
+  "calibrated_for": {
+    "system_product": ["^ZERO$"]
+  },
   "writes_allowed": true,
   "priority": 145,
   "match_codes": [
@@ -34,7 +37,6 @@
     "read_gap": 0.01,
     "burst_gap": 0.012,
     "fans": 2,
-    "sys_probe": true,
     "layout_verified": true,
     "kb_extra_lights": {
       "logo": 8,

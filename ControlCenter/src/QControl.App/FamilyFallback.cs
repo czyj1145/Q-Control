@@ -120,6 +120,10 @@ internal static class FamilyFallback
         //    同模具三风扇机一大堆，其中大头没有 Logo 灯 —— 这里给 true 就等于在别人的
         //    背光页上摆一个点了没反应的色块。只有名字命中（Resolve 直出）那条路才带灯；
         //    真机名字认不出来但确实有灯的，**改档案**（match 正则 / 用户档案），不设开关。
+        //
+        // ⚠️ `calibratedForMachine` 同理，**故意不给**（默认 false）：SKU 只说"我属于这条产线的
+        //    哪个档"，说不出"我是哪台机器"。给它 true 就等于让一台只靠 SKU 升上来的同模具机
+        //    继承猎刃16 的 0x0207 信用 —— 隐星 G15 正是这样被算成三风扇的（2026-12-08 现场）。
         var upgraded = new Device(profile.Raw, new MatchResult(fields, block), current.EcOverride,
                                   extraLightsByProfile: false);
 

@@ -81,22 +81,6 @@ public sealed class EcSpec
     public IReadOnlyDictionary<uint, int> FansBySku { get; }
 
     /// <summary>
-    /// 允不允许用**实测读数**把两风扇升级成三风扇（档案 `ec.sys_probe`）。
-    ///
-    /// <para>
-    /// 默认值：档案声明了 `cmd.sys_info` **且** 有 `sys_layout` 就为 true —— 也就是说
-    /// "这条命令我能读"，那就值得拿它自己报的转速判一次；没声明 SYS 读命令的模具
-    /// （通用档案）一律不探，行为一个字都不变。
-    /// </para>
-    /// <para>
-    /// 判据与节奏见 <see cref="ThirdFanProbe"/>：只有 `0x0207` 的 a3（SYS 转速）
-    /// 连续两次落在 300~8000 才升级。两风扇机上这个字段实测恒 0 ⇒ 永远不升级。
-    /// 想关掉就在档案里写 `"sys_probe": false`。
-    /// </para>
-    /// </summary>
-    public bool SysProbe { get; }
-
-    /// <summary>
     /// 这台机器**允许出现在界面上的显卡模式**（档案 `ec.gfx_modes`，1=混合 / 2=独显直连 / 3=集显输出）。
     ///
     /// <para>
@@ -113,9 +97,13 @@ public sealed class EcSpec
     public IReadOnlyList<int> GfxModes { get; }
 
     /// <summary>
-    /// <see cref="Fans"/> 这次是怎么定下来的：`profile`（档案写死）/ `sku`（0x0201 查表）
-    /// / `sys_probe`（运行时读到 SYS 转速）。只为诊断 —— 用户报"我这台是三风扇啊"时，
-    /// 一眼能看出是档案判错还是探测器没拿到读数。
+    /// <see cref="Fans"/> 这次是怎么定下来的：`profile`（档案写死）/ `sku`（0x0201 查表）。
+    /// 只为诊断 —— 用户报"我这台是三风扇啊"时，一眼能看出是档案判错还是 SKU 表判错了。
+    /// <para>
+    /// ⚠️ 只有 `profile` 才算"档案声明了三风扇"。按 SKU 判上来的三路**不碰第三路**
+    /// （`Device.SysChannelAllowed`）—— SKU 只说属于这条产线的哪个档，说不出这台机器
+    /// 真有第三颗风扇（2026-12-08 定）。
+    /// </para>
     /// </summary>
     public string FansSource { get; private set; } = "profile";
 
@@ -240,11 +228,6 @@ public sealed class EcSpec
             foreach (var n in eva) if (CmdTable.Parse(Str(n)) is { } c) ev.Add(c);
         EchoVerified = ev;
 
-        // `sys_probe` 默认值要在 Cmd / SysLayout 解析完之后才能算（见属性注释）。
-        SysProbe = o.ContainsKey("sys_probe")
-            ? Bool(o["sys_probe"])
-            : Cmd.ContainsKey("sys_info") && SysLayout.Count > 0;
-
         // 显卡模式白名单：只认 1..3（见 <see cref="GfxModes"/>）；写错值当没写，
         // 顺序统一升序 = 界面列序。缺键 / 空数组都等于"一档不给"。
         var gfxModes = new List<int>();
@@ -276,29 +259,8 @@ public sealed class EcSpec
     {
         if (!FansBySku.TryGetValue(sku, out var n) || n <= 0 || n == Fans) return false;
 
-        // 实测（`0x0207` 读到了 SYS 转速）比表更可信：表说两路也不许把它降回去。
-        // 场景：SKU 探测失败重试成功得比 sys_probe 晚（EC 刚就绪那几秒），
-        // 表一命中就把真·三风扇降成两路，用户的风扇行当场消失。
-        if (n < Fans && FansSource is "sys_probe" or "memo") return false;
-
         Fans = n;
         FansSource = "sku";
-        return true;
-    }
-
-    /// <summary>
-    /// 运行时把风扇路数**往上**调（目前只有一条路：`0x0207` 读到可信 SYS 转速，
-    /// 见 <see cref="ThirdFanProbe"/>）。**只升不降** —— 已经是 3 的不会再被调回 2，
-    /// 免得探测器某一拍没读到转速就把用户的风扇行拆掉。
-    /// </summary>
-    /// <param name="n">目标路数（1..4）。</param>
-    /// <param name="source">写进 <see cref="FansSource"/> 的来源标记。</param>
-    /// <returns>真的改了才 true（调用方只在这时才该打日志）。</returns>
-    public bool RaiseFans(int n, string source)
-    {
-        if (n is < 1 or > 4 || n <= Fans) return false;
-        Fans = n;
-        FansSource = source;
         return true;
     }
 
@@ -316,9 +278,8 @@ public sealed class EcSpec
             ["read_group"] = $"0x{ReadGroup:X4}",
             ["write_group"] = $"0x{WriteGroup:X4}",
             ["fans"] = Fans,
-            // 这个路数是"怎么定下来的"（profile / sku / sys_probe），排查"我这台明明三风扇"用
+            // 这个路数是"怎么定下来的"（profile / sku），排查"我这台明明三风扇"用
             ["fans_source"] = FansSource,
-            ["sys_probe"] = SysProbe,
             ["layout_verified"] = LayoutVerified,
             ["cmd"] = cmd,
         };
