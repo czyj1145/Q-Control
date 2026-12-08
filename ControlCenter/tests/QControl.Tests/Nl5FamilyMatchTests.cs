@@ -493,8 +493,26 @@ public class Nl5FamilyMatchTests
 
         Assert.Equal("quanta-nl5", dev.Id);
         Assert.True(dev.CalibratedForMachine);
-        Assert.True(dev.SysReadable);              // 型号可信
-        Assert.False(dev.SysChannelAllowed);       // 但第三路不存在 ⇒ 不读 0x0207、不写 UFA3
+        Assert.True(dev.MachineTrusted);            // 型号可信 ⇒ EC 准入门开着
+        Assert.False(dev.SysChannelAllowed);        // 但第三路不存在 ⇒ 不读 0x0207、不写 UFA3
+    }
+
+    [Fact]
+    public void 通用档案的机器不算本机可信()
+    {
+        // 只靠「存在 RW_GMWMI」认领的机器（老广达、隐星 G15 这类没落进任何机型档案的）：
+        // 型号名对不上任何 calibrated_for ⇒ EC 一个字节都不发（2026-12-08 现场：打开程序几秒就卡死）。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "MECHREVO",
+            ["system_product"] = "GM6PQ",
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("quanta-gmwmi-generic", dev.Id);
+        Assert.False(dev.MachineTrusted);
     }
 
     [Theory]

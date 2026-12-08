@@ -357,25 +357,46 @@ public sealed partial class AppState : IDisposable
             ? new GfxSwitchJournal(Path.Combine(cfgDir, "state", "gfx-switch.json"))
             : null;
 
-        // SKU 认家族 / 升级：名字没认出来的机器按 EC 自报 SKU 认；已经被家族档案认出的机器，
-        // 如果 SKU 说它是三风扇、而更专用的档案写了 `sku_claim_fans`，也在这里升级过去
-        // （雷神猎刃16 就是这种情况：SMBIOS 可能是营销名，但 SYS 风扇不会骗人）。
-        // ⚠️ 必须在下面造 GmWmi/EcHal **之前**换：档案一进 EcHal 就跟着风扇引擎一路下去，
-        //    之后再换只能重建整个实例。认到了会在 matched_by 里追加 `ec_sku`。
-        if (FamilyFallback.TryResolveBySku(_device, _model, _fanMemo, _fanMemoKey) is { } family)
-        {
-            _device = family;
-            Console.WriteLine($"[device] EC SKU 认领到专用档案：{family.Id}"
-                              + $"（依据 {string.Join(" / ", family.MatchedBy)}）");
-        }
-
         var io = new GmWmi(_device.Ec);
 
         // 原厂控制中心（含后台 daemon）在跑 ⇒ 从**第一发**命令起就不许发。
         // 必须在造 EcHal 之前判：开机自动接管风扇 / 读第一帧状态都会立刻发命令，
         // 等采样循环第一拍再判，那几发已经踩进去了。
         RefreshEcContention();
-        io.Gate = () => _shuttingDown ? ShutdownReason : _ecBlock;
+
+        // 「这台机器没验证过 ⇒ 一个字节都不发」的闸门（2026-12-08）。
+        //
+        // 现场：隐星 G15 只是把程序打开，几秒内 EC 就卡死，之后连关机都要长按 ——
+        // 它落在通用档案上（型号没认出来），我们照着借来的 NL5 命令表每拍读
+        // 0x0200 / 0x0201 / 0x0202，那台固件不一定认这几条。
+        //
+        // 所以判据跟 0x0207 同源：`Device.MachineTrusted`（档案 verified ∧ 型号名命中
+        // calibrated_for）。不满足就**连读都不发**，界面走 CPU/GPU 原生读数，
+        // 温度/转速从缺（宁可不显示，也不拿别人的 EC 去赌）。
+        // 唯一放行的是用户主动发起的「一键采集 / 观察」—— 那本来就是明确要碰这台 EC。
+        io.Gate = () => _shuttingDown ? ShutdownReason
+                          : _ecBlock ?? UntrustedEcNote();
+
+        if (!_device.MachineTrusted)
+            Console.WriteLine("[ec] 未适配机型：不读写 EC（" + _device.Name + "）—— "
+                              + "温度与占用走 CPU/GPU 原生读数；跑一键采集得到本机档案后自动启用");
+
+        // SKU 认家族 / 升级：名字没认出来的机器按 EC 自报 SKU 认；已经被家族档案认出的机器，
+        // 如果 SKU 说它是三风扇、而更专用的档案写了 `sku_claim_fans`，也在这里升级过去
+        // （雷神猎刃16 就是这种情况：SMBIOS 可能是营销名，但 SYS 风扇不会骗人）。
+        // ⚠️ 必须在造 EcHal **之前**换：档案一进 EcHal 就跟着风扇引擎一路下去，
+        //    之后再换只能重建整个实例。认到了会在 matched_by 里追加 `ec_sku`。
+        // ⚠️ 位置必须在争用判定**之后**（2026-12-08）：这段会自己开一条 WMI 读 0x0201，
+        //    以前跑在 `RefreshEcContention()` 之前，原厂 daemon 在跑也照样先发四发。
+        // ⚠️ 只对**本机可信**的档案跑：通用档案（未适配机型）按 SKU 升级就是"拿别人的
+        //    命令表去赌"，而且这一步是整个启动路径上第一条碰 EC 的命令。
+        if (_device.MachineTrusted && _ecBlock is null
+            && FamilyFallback.TryResolveBySku(_device, _model, _fanMemo, _fanMemoKey) is { } family)
+        {
+            _device = family;
+            Console.WriteLine($"[device] EC SKU 认领到专用档案：{family.Id}"
+                              + $"（依据 {string.Join(" / ", family.MatchedBy)}）");
+        }
 
         _ec = new EcHal(io, () => Current, _model);
         _fanHw = new EcFanHardware(_ec);

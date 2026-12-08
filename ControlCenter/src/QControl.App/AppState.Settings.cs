@@ -1192,4 +1192,28 @@ public sealed partial class AppState
             Console.WriteLine("[ec] 原厂已退出，补发背光失败：" + e.Message);
         }
     }
+
+    /// <summary>
+    /// 「这台机器没验证过」的闸门理由（null = 放行）。见构造里 `io.Gate` 的那段说明。
+    ///
+    /// <para>
+    /// 判据是 <see cref="Device.MachineTrusted"/>（档案 verified ∧ 型号名命中 `calibrated_for`）：
+    /// **没验证过的机器，EC 一个字节都不发**（读也不发）。现场依据（2026-12-08）：隐星 G15
+    /// 只把程序打开，几秒内 EC 就卡死，之后 ACPI EC 事务（含关机那条）全部等超时 ——
+    /// 那台固件上的任何一条命令都是在赌，而读同样要"写 BufferBytes 再 Put"。
+    /// </para>
+    /// <para>
+    /// 唯一放行的是用户主动发起的「一键采集 / 观察」（`AdoptStep &gt; 0 || Observing`）：
+    /// 那两个流程本来就是"要碰这台陌生机器的 EC"，而且有分阶段、可取消、结束就收手。
+    /// </para>
+    /// </summary>
+    private string? UntrustedEcNote()
+    {
+        var dev = Current;
+        if (dev.MachineTrusted) return null;
+        if (AdoptStep > 0 || Observing) return null;
+
+        return $"这台机型（{dev.Name}）未适配：控制中心不读写它的 EC，"
+             + "跑「关于 › 机型适配 › 一键采集」得到本机档案后自动启用。";
+    }
 }

@@ -38,18 +38,33 @@ public sealed class Device
     /// 用户看到的是关机要长按、拔电 30 秒 —— 而且**不打开原厂控制中心也照样卡**。
     /// </para>
     /// <para>
-    /// 只影响需要"本机可信"的少数判定（目前只有 `0x0207` 的发放，见
-    /// <see cref="QControl.Core.Ec.SysReadPolicy"/>）。别的写许可仍按 <see cref="WritesAllowed"/>，
-    /// 这里**不是**第二个写开关。
+    /// 与 <see cref="MachineTrusted"/> 一起构成「本机可信」：EC 通信准入与 `0x0207` 的发放都看它。
+    /// 用户总闸（<see cref="WritesAllowed"/>）仍是独立的写开关，两者是"与"的关系，不是替代。
     /// </para>
     /// </summary>
     public bool CalibratedForMachine { get; }
 
     /// <summary>
+    /// **这台机器本身经过标定** = 档案验过 **且** 型号名就是档案里 `calibrated_for` 那台。
+    ///
+    /// <para>
+    /// 全项目唯一的「本机可信」判据口。两个用处：
+    /// <list type="bullet">
+    /// <item>`0x0207`（SYS 第三路）与第三路 UFA3 的发放 —— 见 <see cref="SysChannelAllowed"/>；</item>
+    /// <item>**EC 通信的准入**（2026-12-08）：`AppState` 的传输闸门对未标定的机器一条命令都不发
+    ///   （读也不发），只有用户主动跑「一键采集 / 观察」时才放行。现场依据：隐星 G15 只是把程序
+    ///   打开、几秒内 EC 就卡死，之后 ACPI EC 事务（含关机那条）全部超时 —— 那台固件上的任何
+    ///   一条命令都是在赌。</item>
+    /// </list>
+    /// </para>
+    /// </summary>
+    public bool MachineTrusted => Verified && CalibratedForMachine;
+
+    /// <summary>
     /// 本机可以发 `0x0207`（SYS 第三路）= 档案验过 **且** 型号名就是标定过的那台。
     /// 这是**必要条件**，不是充分条件 —— 最终还要 `SysChannelAllowed`（本来就得是三风扇）。
     /// </summary>
-    public bool SysReadable => Verified && CalibratedForMachine;
+    public bool SysReadable => MachineTrusted;
 
     /// <summary>
     /// **这台机器到底允不允许碰第三路**（读 `0x0207`、给 UFA3 下发目标转速）。
