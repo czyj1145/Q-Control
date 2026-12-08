@@ -738,9 +738,11 @@ public sealed class EcHal : IDisposable
         //    理由见 `SysReadPolicy`：这条是原厂"有条件才发"的命令，不认它的固件可能让 EC
         //    等在一条永不完成的命令上，之后整条 ACPI EC 事务链（含关机）一起卡住。
         //    **不再有"探测拍"** —— 靠读 0x0207 反推第三路本身就是拿别人的 EC 去赌。
+        // 判据与**写侧**（`SysChannelAllowed` → UFA3）同源：本机可信（含一键采集的档案）
+        // ∧ 档案自己声明三风扇 ∧ 命令与布局都在。以前这里多要一条 `calibrated_for`，
+        // 于是刚采集完的三风扇机只写 UFA3、不读 0x0207（SYS 圈没温度、曲线不控第三路）。
         var sysWanted = SysReadPolicy.ShouldRead(
-            profileVerified: _device().Verified,
-            machineCalibrated: _device().CalibratedForMachine,
+            machineTrusted: _device().MachineTrusted,
             profileThreeFans: _device().SysChannelAllowed,
             hasCommand: _ec.SysSub >= 0,
             hasLayout: _ec.SysLayout.Count > 0);

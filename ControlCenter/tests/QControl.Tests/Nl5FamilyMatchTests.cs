@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using QControl.Core.Devices;
+using QControl.Core.Ec;
 
 namespace QControl.Tests;
 
@@ -508,6 +509,28 @@ public class Nl5FamilyMatchTests
 
         Assert.False(dev.Verified);         // 档案层面还没复核
         Assert.True(dev.MachineTrusted);    // 但来自本机采集 ⇒ 可信
+    }
+
+    [Fact]
+    public void 采集出来的三风扇档案读写同一判据()
+    {
+        // 2026-12-08 晚：采集时 `MachineAdopt` 3.54 真的发过 0x0207，只有连续读到可信
+        // SYS 转速才把 fans 写成 3 —— 所以这种档案既该给 UFA3 下发转速，也该读 0x0207。
+        // 以前读侧多要一条 `calibrated_for`，结果是只写不读：SYS 圈没温度、曲线不控第三路。
+        var raw = (JsonObject)DeviceResolver.AllProfiles
+            .First(p => p.Id == "quanta-gmwmi-generic").Raw.DeepClone();
+        raw["ec"]!["fans"] = 3;
+
+        var dev = new Device(raw, null, null, extraLightsByProfile: true,
+                             calibratedForMachine: false, fromUserProfile: true);
+
+        Assert.True(dev.MachineTrusted);
+        Assert.True(dev.SysChannelAllowed);          // 写侧：第三路可以下发
+        Assert.True(dev.Ec.SysSub >= 0 && dev.Ec.SysLayout.Count > 0);
+
+        Assert.True(SysReadPolicy.ShouldRead(
+            dev.MachineTrusted, dev.SysChannelAllowed,
+            dev.Ec.SysSub >= 0, dev.Ec.SysLayout.Count > 0));   // 读侧必须同源
     }
 
     [Fact]

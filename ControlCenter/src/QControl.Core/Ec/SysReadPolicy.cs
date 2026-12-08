@@ -4,14 +4,25 @@ namespace QControl.Core.Ec;
 /// `0x0207`（SYS 第三路温度 / 转速）**什么时候允许发** —— 纯判定，不碰 EC，可单测。
 ///
 /// <para>
-/// 规则（2026-12-08 定）：**只有「验证过有三风扇的那台机器」才发**。三个条件全中：
+/// 规则（2026-12-08 定）：**只有「这台机器被证明有三风扇」才发**。三个条件全中：
 /// <list type="number">
-/// <item>档案验过（`verified: true`）；</item>
-/// <item>本机型号名就是档案标定过的那台（`calibrated_for` 命中）—— 只靠「同模具」落进来的不算；</item>
+/// <item>**本机可信**（`Device.MachineTrusted`）—— 档案验过 ∧ 型号名命中 `calibrated_for`，
+///   **或** 档案来自本机用户目录（一键采集的产物）。只靠「同模具」落进来的不算；</item>
 /// <item>**档案自己声明三风扇**（`ec.fans` ≥ 3 且路数来源是 `profile`）——
-///   靠 SKU 判上来的三路不算。</item>
+///   靠 SKU 判上来的三路不算；</item>
+/// <item>档案声明了 `ec.cmd.sys_info` 与 `ec.sys_layout`。</item>
 /// </list>
 /// 同模具的双风扇机（隐星 G16 Pro / G15 / ZERO）一律**一条都不发**。
+/// </para>
+///
+/// <para>
+/// ⚠️ 为什么用户采集的档案可以算「本机可信」（2026-12-08 晚）：采集流程**真的发过**
+///    `0x0207` —— `MachineAdopt` 3.54 连读三拍，只有 a3 连续两次落在 300~8000 RPM
+///    才把 `ec.fans` 写成 3（`ThirdFanProbe`）。所以"用户档案写着三风扇"这句话本身就
+///    包含"这台固件答过 0x0207、而且报了可信的 SYS 转速"这条实测证据，不是借参考机的
+///    命令表去赌。判据要和**写侧**（`Device.SysChannelAllowed` → UFA3 下发）同源：
+///    以前读侧多要求 `calibrated_for`，于是刚采集完的三风扇机只写不读 ——
+///    SYS 圈没有温度、曲线也不控第三路，与"跑一键采集就能有 SYS"的承诺相反。
 /// </para>
 ///
 /// <para>
@@ -30,8 +41,10 @@ namespace QControl.Core.Ec;
 /// </para>
 ///
 /// <para>
-/// ⚠️ 别把这条改成"未验证 / 两风扇也探一次试试"。试的那一次正是能把别人 EC 卡住的那一次，
-///    而卡住之后用户看到的不是"少一路转速"，是关机卡死。
+/// ⚠️ 别把这条改成"有 RW_GMWMI 就探一次"或"两风扇也探一次试试"。试的那一次正是能把
+///    别人 EC 卡住的那一次，而卡住之后用户看到的不是"少一路转速"，是关机卡死。
+///    用户档案能进来，是因为采集时**已经**发过 0x0207 并读到过可信转速（见上一段），
+///    不是"没证据也放行"。
 /// </para>
 /// </summary>
 public static class SysReadPolicy
@@ -39,10 +52,9 @@ public static class SysReadPolicy
     /// <summary>
     /// 这一拍要不要读 SYS。参数全是"已知事实"，判定本身不读任何状态。
     /// </summary>
-    /// <param name="profileVerified">机型档案是否已标定过（档案顶层 `verified`）。</param>
-    /// <param name="machineCalibrated">
-    /// 这台机器的型号名是否就是档案标定过的那台（档案顶层 `calibrated_for` 命中本机
-    /// SMBIOS 型号名）。**只靠同模具落进来的机型为 false**。
+    /// <param name="machineTrusted">
+    /// 本机可信（`Device.MachineTrusted`）：档案验过 ∧ 型号名命中 `calibrated_for`，
+    /// **或** 档案来自本机用户目录（一键采集）。**只靠同模具 / SKU 落进来的机型为 false**。
     /// </param>
     /// <param name="profileThreeFans">
     /// 档案自己声明了三风扇（`ec.fans` ≥ 3 且路数来源是 `profile`）。
@@ -50,7 +62,7 @@ public static class SysReadPolicy
     /// </param>
     /// <param name="hasCommand">档案声明了 `ec.cmd.sys_info`。</param>
     /// <param name="hasLayout">档案声明了 `ec.sys_layout`。</param>
-    public static bool ShouldRead(bool profileVerified, bool machineCalibrated, bool profileThreeFans,
+    public static bool ShouldRead(bool machineTrusted, bool profileThreeFans,
                                   bool hasCommand, bool hasLayout)
-        => profileVerified && machineCalibrated && profileThreeFans && hasCommand && hasLayout;
+        => machineTrusted && profileThreeFans && hasCommand && hasLayout;
 }
