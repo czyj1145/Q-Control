@@ -397,6 +397,9 @@ public sealed partial class AppState
     /// 这是唯一不写硬件的证据来源。
     ///
     /// ⚠️ 只读；读不到时 `ok:false` + 原因，**不回全 0 冒充数据**。
+    /// 失败时另带 `verdict`（一句人话根因）、`ok_bytes` / `first_fail`（读到第几个断的）、
+    /// `status` / `data`（两个端口的采样分布）—— 这几项能把"EC 忙"、"burst 没退"、
+    /// "0x62/0x66 没被解码" 三件事分开，以前只有一句"读不到 EC RAM"。
     /// </summary>
     public JsonObject DebugEcRam()
     {
@@ -413,16 +416,29 @@ public sealed partial class AppState
             };
         }
 
-        var bytes = QControl.Hal.PawnIo.EcRamPort.Read(0, 0x100);
-        if (bytes is null)
+        var read = QControl.Hal.PawnIo.EcRamPort.ReadDetailed(0, 0x100);
+        if (!read.Ok)
         {
+            // 失败时给出"哪一环不通"的证据，而不是一句"读不到 EC RAM"：
+            // 本机实测过的那种（状态口恒 0x08、OBF 永不来）以前完全看不出来。
+            var diag = QControl.Hal.PawnIo.EcRamPort.Diagnose();
             return new JsonObject
             {
                 ["ok"] = false,
-                ["error"] = QControl.Hal.PawnIo.EcRamPort.LastError ?? "读不到 EC RAM",
+                ["error"] = read.Error ?? "读不到 EC RAM",
+                ["verdict"] = diag.Verdict,
+                ["ok_bytes"] = read.OkCount,
+                ["total"] = read.Total,
+                ["first_fail"] = $"0x{read.FirstFailAddr:X2}",
+                ["status"] = diag.StatusPattern,
+                ["data"] = diag.DataPattern,
+                ["access_ec"] = diag.AccessEcHeld,
+                ["module_ok"] = diag.ModuleOk,
                 ["probe"] = QControl.Hal.PawnIo.EcRamPort.Probe(),
             };
         }
+
+        var bytes = read.Data!;
 
         var arr = new JsonArray();
         foreach (var b in bytes) arr.Add(b);
