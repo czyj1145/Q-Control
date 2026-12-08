@@ -59,6 +59,9 @@ public sealed class StatusDeviceDto
     // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住
     [JsonPropertyName("ec_user")] public JsonElement? EcUser { get; init; }
     [JsonPropertyName("id")] public string? Id { get; init; }
+    // 这台机器本身可信（档案验过 ∧ 型号名命中 calibrated_for，或档案来自本机采集）：
+    // 为 false 时 EC 一个字节都不发，顶栏靠它区分「未适配」与「用户把 EC 关掉了」。
+    [JsonPropertyName("machine_trusted")] public bool? MachineTrusted { get; init; }
     [JsonPropertyName("name")] public string? Name { get; init; }
     [JsonPropertyName("verified")] public bool? Verified { get; init; }
     [JsonPropertyName("writes_allowed")] public bool? WritesAllowed { get; init; }

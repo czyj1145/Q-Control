@@ -389,6 +389,9 @@ public sealed class Device
         ["id"] = Id,
         ["name"] = Name,
         ["verified"] = Verified,
+        // 「这台机器本身可信」：档案验过且型号名命中 calibrated_for，或档案来自本机采集。
+        // 为 false ⇒ EC 一个字节都不发（读也不发），顶栏胶囊靠它把"未适配"与"用户关掉了"分开。
+        ["machine_trusted"] = MachineTrusted,
         ["writes_allowed"] = WritesAllowed,
         ["ec_capable"] = EcCapable,
         ["ec_default"] = EcDefault,

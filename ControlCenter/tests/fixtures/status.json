@@ -125,6 +125,7 @@
     "id": "quanta-nl5",
     "name": "七彩虹 隐星 G16 Pro",
     "verified": true,
+    "machine_trusted": true,
     "writes_allowed": true,
     "gfx_modes_accepted": [],
     "gfx_modes_rejected": [],
