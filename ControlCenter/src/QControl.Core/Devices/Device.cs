@@ -45,20 +45,33 @@ public sealed class Device
     public bool CalibratedForMachine { get; }
 
     /// <summary>
-    /// **这台机器本身经过标定** = 档案验过 **且** 型号名就是档案里 `calibrated_for` 那台。
+    /// 这份档案来自**用户档案目录**（`%ProgramData%\Q-Control\devices\*.json`）——
+    /// 也就是「一键采集」在这台机器上采出来的那一份，或者用户自己为这台机器写的。
+    ///
+    /// <para>
+    /// 它是**机器级**的证据：内置档案按模具家族认领，同一份会被别的型号继承；而用户目录里的
+    /// 档案是"有人在这台机器上跑过一次采集"的产物。所以它和 <see cref="CalibratedForMachine"/>
+    /// 一起构成 <see cref="MachineTrusted"/>，采集完重启就能用 EC，不必等内置档案。
+    /// </para>
+    /// </summary>
+    public bool FromUserProfile { get; }
+
+    /// <summary>
+    /// **这台机器本身可信** = （档案验过 ∧ 型号名就是档案里 `calibrated_for` 那台）
+    /// **或** 档案来自用户目录（本机采集 / 手写）。
     ///
     /// <para>
     /// 全项目唯一的「本机可信」判据口。两个用处：
     /// <list type="bullet">
     /// <item>`0x0207`（SYS 第三路）与第三路 UFA3 的发放 —— 见 <see cref="SysChannelAllowed"/>；</item>
-    /// <item>**EC 通信的准入**（2026-12-08）：`AppState` 的传输闸门对未标定的机器一条命令都不发
+    /// <item>**EC 通信的准入**（2026-12-08）：`AppState` 的传输闸门对不可信的机器一条命令都不发
     ///   （读也不发），只有用户主动跑「一键采集 / 观察」时才放行。现场依据：隐星 G15 只是把程序
     ///   打开、几秒内 EC 就卡死，之后 ACPI EC 事务（含关机那条）全部超时 —— 那台固件上的任何
     ///   一条命令都是在赌。</item>
     /// </list>
     /// </para>
     /// </summary>
-    public bool MachineTrusted => Verified && CalibratedForMachine;
+    public bool MachineTrusted => (Verified && CalibratedForMachine) || FromUserProfile;
 
     /// <summary>
     /// 本机可以发 `0x0207`（SYS 第三路）= 档案验过 **且** 型号名就是标定过的那台。
@@ -70,7 +83,7 @@ public sealed class Device
     /// **这台机器到底允不允许碰第三路**（读 `0x0207`、给 UFA3 下发目标转速）。
     ///
     /// <para>
-    /// 三个条件全中才算：档案验过 ∧ 本机型号就是标定过的那台 ∧ **档案自己声明了三风扇**
+    /// 三个条件全中才算：**本机可信**（见 <see cref="MachineTrusted"/>）∧ **档案自己声明了三风扇**
     /// （`FansSource == "profile"` 且 `Fans >= 3`）。
     /// </para>
     /// <para>
@@ -159,12 +172,14 @@ public sealed class Device
     public bool ExtraLightsGated => _extraLightsDeclared.Count > 0 && !ExtraLightsAllowed;
 
     public Device(JsonObject raw, MatchResult? reason = null, bool? ecOverride = null,
-                  bool extraLightsByProfile = true, bool calibratedForMachine = false)
+                  bool extraLightsByProfile = true, bool calibratedForMachine = false,
+                  bool fromUserProfile = false)
     {
         Raw = raw ?? new JsonObject();
         Reason = reason;
         EcOverride = ecOverride;
         CalibratedForMachine = calibratedForMachine;
+        FromUserProfile = fromUserProfile;
 
         Id = Str(Raw["id"]) ?? "unsupported";
         Name = Str(Raw["name"]) ?? Id;
@@ -187,7 +202,7 @@ public sealed class Device
 
     /// <summary>换一个用户总闸值，返回新实例（当前实例不变）。</summary>
     public Device WithEcOverride(bool? value)
-        => new(Raw, Reason, value, ExtraLightsByProfile, CalibratedForMachine);
+        => new(Raw, Reason, value, ExtraLightsByProfile, CalibratedForMachine, FromUserProfile);
 
     /// <summary>这颗开关有没有意义：档案里得有命令表，没有就写不出去。</summary>
     public bool EcCapable => Ec.Has;

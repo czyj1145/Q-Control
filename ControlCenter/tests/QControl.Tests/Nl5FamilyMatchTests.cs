@@ -498,6 +498,19 @@ public class Nl5FamilyMatchTests
     }
 
     [Fact]
+    public void 采集出来的用户档案算本机可信()
+    {
+        // 一键采集的产物恒为 `verified: false`（作者还没复核），但它**是在这台机器上采的** ——
+        // 所以它是机器级证据：EC 准入照开，不必等内置档案。
+        var raw = DeviceResolver.AllProfiles.First(p => p.Id == "quanta-gmwmi-generic").Raw;
+        var dev = new Device(raw, null, null,
+                             extraLightsByProfile: true, calibratedForMachine: false, fromUserProfile: true);
+
+        Assert.False(dev.Verified);         // 档案层面还没复核
+        Assert.True(dev.MachineTrusted);    // 但来自本机采集 ⇒ 可信
+    }
+
+    [Fact]
     public void 通用档案的机器不算本机可信()
     {
         // 只靠「存在 RW_GMWMI」认领的机器（老广达、隐星 G15 这类没落进任何机型档案的）：

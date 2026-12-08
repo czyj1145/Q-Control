@@ -58,6 +58,10 @@ public sealed partial class AppState
             ["ec_writes"] = dev.WritesAllowed,
             ["ec_user"] = dev.EcOverride,
             ["device_verified"] = dev.Verified,
+            // 这台机器本身标定过没有（档案 verified ∧ 型号名命中 calibrated_for）。
+            // 和 `device_verified` 分开：那个是档案属性，同模具的别的型号会继承它；
+            // 设置页拿这个位把「EC 控制」置灰并提示去采集（2026-12-08）。
+            ["device_trusted"] = dev.MachineTrusted,
             ["device_name"] = dev.Name,
             // FN 快捷键提示条（OSD）：`osd` 是老布尔（兼容用），`osd_mode` 是真正的四选一
             ["osd"] = ReadOsdMode() != OsdWindow.ModeVendor,
@@ -317,6 +321,15 @@ public sealed partial class AppState
             {
                 outObj["ok"] = false;
                 outObj["error"] = $"本机没有可用的 EC 命令表（识别为「{dev.Name}」），开关打开也写不出去";
+            }
+            else if (ecOn && !dev.MachineTrusted)
+            {
+                // 未适配机型：EC 一个字节都不发（读也不发），开开关没有任何意义。
+                // 直接拒，并把唯一出路说清楚 —— 写个 true 却什么都不发生才是骗人。
+                outObj["ok"] = false;
+                outObj["error"] = $"这台机型（{dev.Name}）还没适配：EC 读写在采集之前不开放。"
+                                + "跑「关于 › 机型适配 › 一键采集」得到本机档案，重启控制中心后自动启用。";
+                outObj["ec_enabled"] = dev.WritesAllowed;
             }
             else
             {

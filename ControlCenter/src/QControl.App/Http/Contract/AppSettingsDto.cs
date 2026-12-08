@@ -14,6 +14,7 @@ public sealed class AppSettingsDto
 {
     [JsonPropertyName("autostart")] public bool? Autostart { get; init; }
     [JsonPropertyName("device_name")] public string? DeviceName { get; init; }
+    [JsonPropertyName("device_trusted")] public bool? DeviceTrusted { get; init; }
     [JsonPropertyName("device_verified")] public bool? DeviceVerified { get; init; }
     [JsonPropertyName("ec_capable")] public bool? EcCapable { get; init; }
     [JsonPropertyName("ec_default")] public bool? EcDefault { get; init; }

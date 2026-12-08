@@ -233,7 +233,8 @@ public static class DeviceResolver
         {
             if (DeviceMatcher.Match(p, ident) is { } why)
                 return new Device(WithIdentName(p.Raw, ident), why, ecOverride,
-                                  calibratedForMachine: CalibratedFor(p, ident));
+                                  calibratedForMachine: CalibratedFor(p, ident),
+                                  fromUserProfile: p.FromUser);
         }
         return new Device(WithIdentName(Unsupported, ident), null, ecOverride);
     }

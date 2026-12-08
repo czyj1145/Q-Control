@@ -321,11 +321,14 @@ public partial class SettingsView : UserControl
         var capable = s.EcCapable == true;
         var on = s.EcWrites == true;
         var verified = s.DeviceVerified == true;
+        // 「这台机器本身可信」（档案验过且型号名命中 calibrated_for，或档案来自本机采集）。
+        // 不可信 ⇒ EC 一个字节都不发：开关直接置灰，文案指向一键采集（2026-12-08）。
+        var trusted = s.DeviceTrusted == true;
         var who = string.IsNullOrWhiteSpace(s.DeviceName) ? "未知机型" : s.DeviceName!;
 
         _syncing = true;
-        _ecSwitch.IsOn = on;
-        _ecSwitch.IsEnabled = capable;
+        _ecSwitch.IsOn = on && trusted;
+        _ecSwitch.IsEnabled = capable && trusted;
         _autoStartSwitch.IsOn = s.Autostart == true;
         SyncOsdModeCombo(s.OsdMode);
         _vendorKillSwitch.IsOn = s.VendorKillOnStart == true;
@@ -335,16 +338,21 @@ public partial class SettingsView : UserControl
         _syncing = false;
 
         // 卡名就叫「EC 写入」，标签单写"已开启"会指代不清 —— 带上 EC。
-        EcTag.Text = !capable ? "EC 不可用" : on ? "EC 已开启" : "EC 已关闭";
+        EcTag.Text = !capable ? "EC 不可用"
+                   : !trusted ? "未适配"
+                   : on ? "EC 已开启" : "EC 已关闭";
         _ecDesc.Text = !capable
             ? $"{who} · 本机没有可用的 EC 命令表（没连上广达 RW_GMWMI 接口），控制中心不碰 EC"
-            : verified
-                ? on
-                    ? $"{who} · 已验证机型。风扇/性能模式/键盘背光/显卡模式都靠 EC 命令下发"
-                    : $"{who} · 你已关闭 EC 写入：只显示状态，不再下发任何命令（读数照常）"
-                : on
-                    ? $"{who} · 已打开，按 NL5 语义读写（不对请反馈）"
-                    : $"{who} · 默认关闭；打开后按 NL5 语义下发";
+            : !trusted
+                ? $"{who} · 这台机型还没适配：EC 读写在采集之前不开放（一个字节都不发）。"
+                  + "跑「关于 › 机型适配 › 一键采集」得到本机档案、重启后自动启用"
+                : verified
+                    ? on
+                        ? $"{who} · 已验证机型。风扇/性能模式/键盘背光/显卡模式都靠 EC 命令下发"
+                        : $"{who} · 你已关闭 EC 写入：只显示状态，不再下发任何命令（读数照常）"
+                    : on
+                        ? $"{who} · 已有本机档案（采集产物）。风扇/背光/性能档按它的能力下发"
+                        : $"{who} · 已有本机档案（采集产物）；打开后按它的能力下发";
     }
 
     private void RenderVendor(VendorStateDto? s)

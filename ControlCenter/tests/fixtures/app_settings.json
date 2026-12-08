@@ -9,6 +9,7 @@
   "ec_writes": true,
   "ec_user": null,
   "device_verified": true,
+  "device_trusted": true,
   "device_name": "七彩虹 隐星 G16 Pro",
   "osd": true,
   "osd_mode": "vendor_backlight",
