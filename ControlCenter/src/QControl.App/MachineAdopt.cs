@@ -1040,7 +1040,7 @@ internal static class MachineAdopt
     /// 每轮把"档案声明可读"的命令全读一遍，同时抓一帧原生参照。
     ///
     /// 参照为什么是这三个：
-    ///   · CPU 功耗（PDH RAPL）—— 没有 HWiNFO 也有，是最普适的"负载"代理；
+    ///   · CPU 功耗（PDH RAPL）—— 原生直读，是最普适的"负载"代理；
     ///   · 显卡温度（NVML）—— 原生直读，比任何 EC 字段都可信；
     ///   · CPU 温度（EC）—— 只有 layout 已经标定过的机器才有，属于加分项。
     /// 三个都没有时不硬凑：<see cref="EcLayoutAdvisor"/> 会说"没参照，判不了"。

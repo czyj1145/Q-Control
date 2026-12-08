@@ -26,7 +26,7 @@ public static class EcStaleFallback
 
     /// <summary>
     /// 把上一拍的读数补进这一拍的失败帧。这一拍已有的值优先，不被覆盖
-    /// （比如 HWiNFO 兜底刚补进来的温度）。
+    /// （比如原生通道刚补进来的温度）。
     /// </summary>
     /// <returns>是否补进了至少一个字段。</returns>
     public static bool Merge(JsonObject failed, JsonObject? previous)

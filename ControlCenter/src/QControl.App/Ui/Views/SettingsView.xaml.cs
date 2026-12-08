@@ -219,9 +219,9 @@ public partial class SettingsView : UserControl
     /// 原因：SetRow 自带的 6px 下边距是行间距，最后一行下面是卡片 padding —— 留着就
     /// 变成"卡底比卡头厚 6px"，还白占 4×6px 高度；设置页本来就是一屏快到顶的页。
     /// ⚠️ 必须在**所有行都加完之后**调（构造末尾）。
-    /// ⚠️ 用 NormalizeRowGaps 而不是 TrimLastRowGap：EC 卡最后一行（HWiNFO 提示）平时是收起的，
+    /// ⚠️ 用 NormalizeRowGaps 而不是 TrimLastRowGap：EC 卡最后一行提示平时是收起的，
     ///    按"最后一个子元素"归零会把 6px 留到传感器行身上 —— 卡底比卡头厚 6px。
-    ///    显隐一变就重算一次（见 <see cref="SyncHwinfoRow"/>）。
+    ///    显隐一变就重算一次。
     /// </summary>
     private void TrimRowTails()
     {
@@ -474,7 +474,7 @@ public partial class SettingsView : UserControl
         var go = await UiDialog.ConfirmAsync(this, "确认打开 EC 写入",
             $"{name} 没有在本机标定过：命令表、温度/转速偏移与背光分区都按 NL5 逆向出来的表预置（同一广达固件家族）。\n\n"
             + "打开后风扇、性能模式、键盘背光、显卡模式都按这套语义写进 EC —— "
-            + "写错可能导致风扇停转、亮错分区、屏幕参数异常。读数越界（≤0 或 >115 ℃、>8000 rpm）时会自动退回 HWiNFO。\n\n"
+            + "写错可能导致风扇停转、亮错分区、屏幕参数异常。读数越界（≤0 或 >115 ℃、>8000 rpm）时按缺失处理。\n\n"
             + "建议逐项试一遍；不对就关掉开关，并在「关于 › 机型适配」交一份采集包。\n\n"
             + "确认要打开 EC 写入吗？（随时可以在这一页关掉）",
             "打开写入", "取消", danger: true);

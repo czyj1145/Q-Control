@@ -7,18 +7,18 @@ namespace QControl.Hal.PawnIo;
 /// DTS 温度（`IntelMSR` 0x1B1）、封装功耗（0x611 能量计数）、PL 墙（0x610）、
 /// PCH 温度（`IntelPCHThermal` 的 PWRM 窗口）。
 ///
-/// **为什么值得换掉 HWiNFO**（2026-11-27 真机对照）：
-///   · PCH 温度：两边逐拍一致（PawnIO 69 / HWiNFO 69），但 PawnIO 是每 500 ms 现读，
-///     HWiNFO 那边有 2 秒轮询 + 1 秒缓存 ⇒ 慢 2~3 秒；
+/// **为什么用原生通道**（2026-11-27 真机对照）：
+///   · PCH 温度：两边逐拍一致，PawnIO 是每 500 ms 现读，
+///     旧通道有 2 秒轮询 + 1 秒缓存 ⇒ 慢 2~3 秒；
 ///   · CPU 温度：PawnIO 读的是 MSR 0x1B1 的当前值（`TjMax - delta`），
-///     HWiNFO 的 `CPU Package` 也是同一条，但同样受 2 秒轮询限制；
+///     同一条数据走旧通道时同样受 2 秒轮询限制；
 ///   · 用户报的「烤机时温度反应慢、曲线丢信息」根因就是这 2 秒（以及 EC 的十几秒）。
 ///
 /// 三个纪律：
 /// <list type="number">
 /// <item>**只读**：本类不写任何寄存器。PL 的写入要走单独的、带闸的路径；</item>
 /// <item>**读不到就 null**：模块没装、设备打不开、这个平台上 vendor 不对 —— 一律 null，
-///   由上层退回 HWiNFO / EC。绝不拿 0 或者上次的值顶替；</item>
+///   由上层退回 EC。绝不拿 0 或者上次的值顶替；</item>
 /// <item>**一个模块一个句柄**：PawnIO 的 handle 装不了两个模块，所以这里持两个。</item>
 /// </list>
 /// </summary>
@@ -116,7 +116,7 @@ public sealed class PawnIoSensors : IDisposable
     }
 
     /// <summary>
-    /// 封装功耗（W）。用 RAPL 能量计数（0x611）算差值 —— 与 HWiNFO 的 `CPU Package Power`
+    /// 封装功耗（W）。用 RAPL 能量计数（0x611）算差值 —— 与封装功率同一来源
     /// 同源。第一次调用只能建基线、返回 null（没有 ΔE 就没有功率）。
     /// </summary>
     public double? PkgPowerW()
@@ -163,7 +163,7 @@ public sealed class PawnIoSensors : IDisposable
     /// <summary>
     /// CPU 电压（V）。读 `MSR_PERF_STATUS`(0x198) 的 bits 47:32 —— 那是当前的 VID，
     /// 单位 1/8192 V（Intel SDM Vol.4）。这是**当前请求电压**，不是实测的 Vcore；
-    /// HWiNFO 的「核心 VID 均值」读的是每核 0x199，两者量级一致（差几十 mV 正常）。
+    /// 每核 0x199 的 VID 均值与这一路量级一致（差几十 mV 正常）。
     /// 注意：0x198 的 VID 字段在部分平台是"上次 C-state 退出时的值"，轻载下会比
     /// 满载低 —— 这是正常的，别拿它当功耗判据。
     /// </summary>

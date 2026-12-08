@@ -28,7 +28,7 @@ internal static class ShellEx
     public const int ShowHidden = 0;
     public const int ShowNormal = 1;
 
-    /// <summary>不激活、最小化。HWiNFO 用这个：它有自己的托盘图标，不该抢焦点。</summary>
+    /// <summary>不激活、最小化。有自己的托盘图标时不该抢焦点。</summary>
     public const int ShowMinNoActive = 7;
 
     /// <summary>UAC 弹窗被点了「否」。</summary>

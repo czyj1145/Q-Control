@@ -10,7 +10,7 @@ namespace QControl.Hal.Sensors;
 /// CPU 读数：型号 / 占用率 / 频率 / 核数 / 封装功耗。
 ///
 /// CPU 读数：占用率 / 频率 / 核心线程数 / 功耗。**CPU 电压不在本类** ——
-/// Windows 没有这个接口、EC 也没有这个字段，唯一来源是 HWiNFO（P5）。
+/// Windows 没有这个接口、EC 也没有这个字段，唯一来源是 PawnIO 的 MSR 0x198。
 /// </summary>
 public sealed class CpuSensors : IDisposable
 {

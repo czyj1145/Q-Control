@@ -22,15 +22,15 @@ namespace QControl.Hal.Sensors;
 /// 现查一遍盘集合（0.05 ms，比 WMI 的 70 ms 快 1000 倍），指纹一变就重建 ——
 /// **插拔下一帧（≤1 s）就反映**，而 WMI 全量查询只在那一刻跑一次。
 ///
-/// **SMART 温度/寿命/累计读写不在这里** —— 那几项只有 HWiNFO 有，由 P5 合并进来。
+/// **SMART 温度/寿命/累计读写不在这里** —— 那几项由 DiskInfoToolkit 单列提供。
 /// 所以本类产出的条目**不会带** `temp`/`life`/`spare`/`writes_gb`/`reads_gb`，
 /// 界面按既有约定整行隐藏（不显示 `--`，也不填 0）。
 ///
 /// ⚠️ **别再试"把 SMART 改原生"**（2026-11-02 实测到底，细节见 DETAILS 同名节）：
 /// 本机存储栈对 `StorageDeviceProtocolSpecificProperty` / `StorageDeviceTemperatureProperty` /
 /// `IOCTL_STORAGE_PROTOCOL_COMMAND` 一律回 INVALID_FUNCTION / INVALID_PARAMETER（提权、停掉
-/// HWiNFO 的内核驱动都不变），`MSFT_StorageReliabilityCounter` 是 0 行。
-/// HWiNFO 能读是因为它自带**内核**驱动直连控制器 —— 纯用户态没有这条路。
+/// 内核驱动也不变），`MSFT_StorageReliabilityCounter` 是 0 行。
+/// 能读到那些字段需要内核驱动直连控制器 —— 纯用户态没有这条路。
 /// </summary>
 public sealed class DiskSensors
 {

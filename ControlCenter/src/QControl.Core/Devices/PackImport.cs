@@ -172,7 +172,7 @@ public static class PackImport
         var layout = ec?["layout"] as JsonObject;
         if (layout is null || layout.Count == 0)
             warnings.Add("layout 是空的：这份档案只能认机型，EC 温度/转速一个都读不出来"
-                         + "（未标定机型上会由 HWiNFO 兜底显示，但那不是 EC 原生读数）。");
+                         + "（未标定机型上读数可能来自通用布局，但那不是 EC 原生读数）。");
         else if (!Bool(ec?["layout_verified"]))
             warnings.Add("layout_verified = false：程序只回原始字节、不展示温度。"
                          + "值是对的也不要紧，但作者要清楚这份档案在界面上等于「认得出、读不出」。");
@@ -366,10 +366,10 @@ public static class PackImport
                 notes.Add($"采集用的是 {Str(pack["app"]?["version"])}（{Str(pack["created"])}）。");
         }
 
-        // HWiNFO 兜底当参照这件事必须转述：不然复核的人会把它当成 EC 自己的读数做循环论证
+        // 外部参照这件事必须转述：不然复核的人会把它当成 EC 自己的读数做循环论证
         if (adopt["self_check"] is JsonArray selfCheck
-            && selfCheck.Any(n => Str(n).Contains("来自 HWiNFO", StringComparison.Ordinal)))
-            notes.Add("注意：这次采集的 CPU 温度参照来自 HWiNFO（不是 EC 自己的读数）——"
+            && selfCheck.Any(n => Str(n).Contains("不是 EC 自己的读数", StringComparison.Ordinal)))
+            notes.Add("注意：这次采集的 CPU 温度参照来自外部通道（不是 EC 自己的读数）——"
                       + "关系仍然成立，但它属于外部参照。");
 
         var review = new PackReview(blockers, warnings.Distinct().ToList(), notes);

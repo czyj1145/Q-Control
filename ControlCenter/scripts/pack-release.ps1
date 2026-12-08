@@ -209,7 +209,7 @@ Info "契约样本：$((Get-ChildItem $fixturesDst -Recurse -File).Count) 个文
 
 # ---------------------------------------------------------------- 2b-2. PawnIO 驱动与用户态库
 Step '放 PawnIO 驱动与用户态库（绿色版自解自装）'
-# 2026-11-28 起控制中心不再依赖 HWiNFO，PCH 温度 / CPU 电压 / PL1·PL2 全走 PawnIO。
+# PCH 温度 / CPU 电压 / PL1·PL2 全走 PawnIO。
 # 绿色版没有安装器 ⇒ 包里直接带官方的 inf/sys/cat（约 150 KB）+ 用户态库，
 # 首次双击时由引导器（QControl.Boot 的 PawnIoSetup）自动注册驱动（UAC 一次，之后不再问）。
 # 带上这些还有一个好处：**离线可装**，不必让用户去官网找。

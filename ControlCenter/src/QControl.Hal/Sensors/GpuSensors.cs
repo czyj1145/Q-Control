@@ -102,7 +102,7 @@ public sealed class GpuSensors : IDisposable
     ///
     /// ⚠️ `Now` 是**驱动当前生效值**，不是实时功耗（实时功耗在 <see cref="Read"/> 的 `power`）。
     /// ⚠️ 硬件**最高**墙这里不给：`nvmlDeviceGetPowerManagementLimitConstraints` 在本机
-    ///    `0xC0000005` 崩进程（不可捕获），改由 HWiNFO 那一路补（见 `HwInfoReader`）。
+    ///    `0xC0000005` 崩进程（不可捕获），这一项本项目不提供。
     /// ⚠️ 只走 NVML，不回落 `nvidia-smi`：缺值时上层整行隐藏，别为一条墙再起子进程。
     /// </summary>
     public static (double? Now, double? Rated) ReadPowerLimits()
@@ -137,7 +137,7 @@ public sealed class GpuSensors : IDisposable
     /// ⚠️ 功耗 / 显存也不给：
     ///    · 「IGPU Power」这类包装值比整包还高，不可信；
     ///    · 显存只有动态占用，没有总容量（WMI 的 `AdapterRAM` 对核显是 32 位老字段）。
-    /// ⚠️ 频率也不给（2026-11-28）：唯一来源是 HWiNFO，按项目规矩拿不到就不放键。
+    /// ⚠️ 频率也不给（2026-11-28）：没有可用的原生来源，按项目规矩拿不到就不放键。
     /// 按项目规矩：拿不到就不放键，界面整行隐藏，绝不用 CPU 温度之类的东西顶上去冒充。
     /// </summary>
     private JsonObject ReadIntegrated()

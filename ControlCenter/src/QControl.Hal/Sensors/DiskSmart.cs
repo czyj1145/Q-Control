@@ -15,7 +15,7 @@ namespace QControl.Hal.Sensors;
 /// 三条纪律：
 /// <list type="number">
 /// <item>**5 分钟一刷**：SMART 是慢变量（累计量只增不减），每拍去读只是白烧 IO；</item>
-/// <item>**读不到就空**：不是管理员 / 没有盘 / 库抛异常 —— 一律返回空表，上层回落 HWiNFO；
+/// <item>**读不到就空**：不是管理员 / 没有盘 / 库抛异常 —— 一律返回空表，上层按缺失处理；
 ///   绝不拿 0 或者上次的值顶替（温度 0 ℃ 会被当成真读数画出去）；</item>
 /// <item>**匹配用盘号**：`StorageDeviceNumber` 是物理盘号，和 `DiskSensors` 的
 ///   `index` 同源；型号只作兜底（同型号两块盘会张冠李戴）。</item>
@@ -94,7 +94,7 @@ public static class DiskSmart
             if (!_loggedFail)
             {
                 _loggedFail = true;
-                Console.WriteLine("[smart] 原生 SMART 不可用：" + e.Message + "（回落 HWiNFO）");
+                Console.WriteLine("[smart] 原生 SMART 不可用：" + e.Message + "（按缺失处理）");
             }
         }
         return list;

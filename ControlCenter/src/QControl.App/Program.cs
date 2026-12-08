@@ -50,7 +50,7 @@ internal static class Program
 
         // ------------------------------------------------------------ 文件日志
         // 开机自启走 `QControl.exe --tray`（WinExe，**没有控制台**），
-        // `Console.WriteLine` 全进黑洞 —— 开机那几十秒「接管成功没有 / HWiNFO 起来没有」
+        // `Console.WriteLine` 全进黑洞 —— 开机那几十秒「接管成功没有 / 传感器起来没有」
         // 事后一个字都查不到。这里把 Console 的 stdout/stderr 同时 tee 进
         // `ControlCenter/logs/cc-yyyy-MM-dd.log`，130 处输出一行都不用改。
         // 挂得越早越好：下面的参数校验、FATAL 也要留证据。
@@ -153,7 +153,7 @@ internal static class Program
                   --fivr-scan          只读扫描 MSR 0x150 的电压域（回答"这台机器有几路能调"）
                   --update-source <url> 调试：把检查更新的两个源都指到 <url>（演练四种状态用）
                   --wait <ms>          截图前等多久（默认 6000：EC 有 0.45s 节流 +
-                                       HWiNFO/PDH 要几秒才出功耗/电压，等短了那两行是空的）
+                                       PDH 要几秒才出功耗/电压，等短了那两行是空的）
                   --selftest           跑契约自检后退出（DTO 往返比对 + 路由清单）
                   --import-pack <file> 把用户发来的采集包（logs\adopt-*.json）转成机型档案
                                        可配 --out <dir> / --force / --allow-write / --dry-run
@@ -245,7 +245,7 @@ internal static class Program
             {
                 // ⚠️ 带上「本程序自己」：任务若指向另一份副本（安装版 × 绿色版并存），
                 //    拉起来的会是那一份 —— 用户双击的是这份，跑的却是那份，而且永远
-                //    修不好（2026-10-30 真机：HWiNFO 放在安装目录里一直"检测不到"）。
+                //    修不好（2026-10-30 真机：辅助工具放在安装目录里一直"检测不到"）。
                 //    不匹配时 RunNow 回 InstallNeeded，下面自然退回 runas，由 RepairDeadEntry
                 //    在提权启动后把入口改回本程序。
                 var run = Autostart.RunNow(Autostart.SelfCommand());
@@ -546,7 +546,7 @@ internal static class Program
                                               ApiResponse.JsonOptions),
                     // CPU 功耗（2026-11-26）：真 PL1/PL2（走 PawnIO 的 MSR 通道）+ 本档固件动态 PL1。
                     // PL 走 MSR 0x610；通道不在时 pl_available=false，界面整块收起。
-                    // dptf_pl1_w（2026-11-29）= BIOS/DPTF 按系统模式维护的那一份（HWiNFO 动态 PL1），
+                    // dptf_pl1_w（2026-11-29）= BIOS/DPTF 按系统模式维护的那一份，
                     // 只有机型档案记了才有值；CPU 取它与 MSR 更严的一个。
                     "/api/power/cpu-limit" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.CpuLimitState(), ApiResponse.JsonOptions),
@@ -721,10 +721,10 @@ internal static class Program
             {
                 // ---- 提权实例遇到只读实例：接管（「⚠ 需管理员」徽章的落点）----
                 //
-                // 只读实例是降级形态：写操作全 403、按需拉 HWiNFO 还要弹一发 UAC。
+                // 只读实例是降级形态：写操作全 403。
                 // 提权实例出现本身就说明"要的是完整功能"，所以不问用户、直接换代。
                 // 走 HandoverPort：请它**自己退出**（交回风扇、摘托盘、收自己拉起的
-                // HWiNFO），绝不 taskkill —— 那条路会跳过 on_quit 把风扇卡住。
+                // 辅助进程），绝不 taskkill —— 那条路会跳过 on_quit 把风扇卡住。
                 if (Elevation.IsElevated() && InstanceIsReadOnly(port))
                 {
                     Console.WriteLine($"[elevate] 127.0.0.1:{port} 上跑的是只读实例，请它退出后接管……");
@@ -1024,7 +1024,7 @@ internal static class Program
     /// 端口上那个实例是不是**只读**（`/api/status` → `env.write_ok == false`）。
     ///
     /// 用途只有一个：判断"提权实例该不该顶掉它"。只读实例是降级形态（写操作全 403、
-    /// 按需拉 HWiNFO 还弹 UAC），提权实例出现说明用户要完整功能。
+    /// 只读实例是降级形态（写操作全 403），提权实例出现说明用户要完整功能。
     /// ⚠️ 读不到 / 没有该字段（旧版本）一律按**不是**只读处理 —— 宁可什么都不动，
     ///    也不能把"版本太老看不懂"当成"它是残废的"然后去抢人家的端口。
     /// </summary>
@@ -1070,7 +1070,7 @@ internal static class Program
     /// `--takeover` 的握手：让旧实例自己退出，等端口真空了才返回。
     ///
     /// 为什么"请它退"而不是杀它：退出路径要交回风扇转速、摘托盘图标、收掉自己拉起的
-    /// HWiNFO（见 ProcessExit）；`taskkill /F` 全跳过，风扇会卡在最后写入的转速。
+    /// 辅助进程（见 ProcessExit）；`taskkill /F` 全跳过，风扇会卡在最后写入的转速。
     ///
     /// 三种结局分得开（文案要能指导下一步动作）：
     ///   · 端口本来就空 → 成功；

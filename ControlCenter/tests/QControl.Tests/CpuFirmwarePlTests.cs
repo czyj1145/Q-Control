@@ -59,7 +59,7 @@ public class CpuFirmwarePlTests
 
     // ---------------- BIOS/DPTF 动态 PL1（`power.dptf_pl1_by_mode`）----------------
     //
-    // 2026-11-29 用户实测：原厂切三档时 MSR 0x610 不变，但 HWiNFO 的「PL1 功耗限制（动态）」
+    // 2026-11-29 实测：原厂切三档时 MSR 0x610 不变，但 BIOS/DPTF 维护的动态 PL1
     // 按档变（35 / 55 / 110）。那是 BIOS/DPTF 在运行时写的一份，CPU 取它与 MSR 更严的一个 ——
     // 界面靠这个字段说清"调高不生效"。规则同样是不猜：没记 / 写坏 / 越界 ⇒ null。
 
@@ -91,7 +91,7 @@ public class CpuFirmwarePlTests
     [Fact]
     public void 内置档案里NL5记着实测的动态PL1()
     {
-        // 这三个数来自 2026-11-29 HWiNFO 实测；本机原厂切档改的就是它们，不是 MSR。
+        // 这三个数来自 2026-11-29 实测；本机原厂切档改的就是它们，不是 MSR。
         var profile = QControl.Core.Devices.DeviceProfile.LoadAll().FirstOrDefault(p => p.Id == "quanta-nl5");
         Assert.NotNull(profile);
         var dev = new QControl.Core.Devices.Device(profile!.Raw);

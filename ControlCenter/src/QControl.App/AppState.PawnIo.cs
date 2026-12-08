@@ -92,7 +92,7 @@ public sealed partial class AppState
     /// <summary>
     /// `GET /api/debug/pawnio` 与采集包里 `pawnio` 段的内容。
     ///
-    /// 为什么必须有（2026-11-28 去掉 HWiNFO 之后）：PCH 温度、CPU 电压、PL1·PL2
+    /// 为什么必须有：PCH 温度、CPU 电压、PL1·PL2
     /// 现在**只有这一条来源**。采集包里若只写"这几项是空的"，读的人没法区分
     /// 「驱动没装」「没提权」「不是 Intel」「模块加载失败」—— 这里一次说清，
     /// 并且顺手报出各项读数到底读到了没有。

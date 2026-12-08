@@ -12,7 +12,7 @@ OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                    "..", "tests", "fixtures")
 os.makedirs(OUT, exist_ok=True)
 
-# 只列无副作用的 GET。/api/debug/hwinfo 会 ensure_running（有副作用），跳过。
+# 只列无副作用的 GET。会 ensure_running 的诊断口跳过。
 ENDPOINTS = {
     "status": "/api/status",
     "hardware": "/api/hardware",

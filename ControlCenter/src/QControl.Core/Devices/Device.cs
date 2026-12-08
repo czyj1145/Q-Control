@@ -47,7 +47,7 @@ public sealed class Device
     /// 该档 **BIOS/DPTF 动态维护的 PL1**（`power.dptf_pl1_by_mode[档]`，W）。null = 档案没记。
     ///
     /// 与 <see cref="FirmwarePl"/> 是两回事：那个是 MSR `0x610` 里的机器级一对值（原厂切档不动它）；
-    /// 这个是原厂按档改的那一份（HWiNFO 里的「PL1 功耗限制（动态）」），CPU 取两者更严的一个。
+    /// 这个是原厂按档改的那一份（BIOS/DPTF 动态 PL1），CPU 取两者更严的一个。
     /// 用途只有一个：MSR 调得比它高时，在界面上说清"再高也不会生效"。
     /// </summary>
     public int? DptfPl1For(string? modeKey)

@@ -32,7 +32,7 @@ public class EcStaleFallbackTests
     public void 这一拍已有的值不被上一拍覆盖()
     {
         var prev = new JsonObject { ["fan1_rpm"] = 2345L, ["cpu_temp"] = 61L };
-        var failed = new JsonObject { ["fan1_rpm"] = 3000L };   // HWiNFO 刚补进来的
+        var failed = new JsonObject { ["fan1_rpm"] = 3000L };   // 原生通道刚补进来的
 
         EcStaleFallback.Merge(failed, prev);
 

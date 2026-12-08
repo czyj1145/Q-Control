@@ -11,7 +11,7 @@
 - 用途：`IntelMSR` 读 CPU 的 DTS 温度（MSR `0x1B1`/`0x1A2`）、封装功耗
   （`0x611`）、VID（`0x198`）、PL 墙（`0x610`）；`IntelPCHThermal` 读 PCH 温度；
   `IntelMCHBAR` **只读**内存控制器窗口里的 `PKG_POWER_LIMIT`（MCHBAR + `0x59A0`）——
-  那是 BIOS/DPTF 按系统模式维护的另一份 PL（HWiNFO 的「PL1 功耗限制（动态）」），
+  那是 BIOS/DPTF 按系统模式维护的另一份 PL，
   原厂切档只改它、不写 MSR。该模块只有 `ioctl_read_dword` / `ioctl_read_qword` /
   `ioctl_get_mchbar_addr`，**没有写入口**，所以本软件不会改这份值。
 - 说明：模块是 Pawn 字节码，由 PawnIO 驱动加载执行。**不要改这三个文件** ——

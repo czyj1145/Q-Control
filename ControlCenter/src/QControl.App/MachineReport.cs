@@ -80,7 +80,7 @@ internal static partial class MachineReport
     /// <summary>
     /// PawnIO 现状（ring0 读数通道到底通不通）。
     ///
-    /// 为什么要单开一节（2026-11-28 去掉 HWiNFO 后）：**PCH 温度、CPU 电压、PL1·PL2
+    /// 为什么要单开一节：**PCH 温度、CPU 电压、PL1·PL2
     /// 只有这一条来源**。少了这一节，收到采集包的人只能从"功耗有数、PCH 没数"去反推
     /// 是驱动没装、没提权、不是 Intel，还是模块加载失败。
     /// 采不到也不许影响别的段：失败只留一条说明。

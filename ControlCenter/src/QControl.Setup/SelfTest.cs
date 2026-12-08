@@ -156,14 +156,14 @@ internal static class SelfTest
                 Directory.CreateDirectory(staleDir);
                 File.WriteAllText(Path.Combine(staleDir, "leftover.dll"), "stale");
 
-                // 反面：README 教用户把自己那份 HWiNFO 放在 `<安装目录>\HWiNFO\`，
+                // 反面：用户自己放在安装目录里的第三方工具，
                 // 清理残留时**不能**把它当旧文件删掉
                 var userHwinfo = Path.Combine(options.InstallDir, "HWiNFO");
                 Directory.CreateDirectory(userHwinfo);
                 File.WriteAllText(Path.Combine(userHwinfo, "HWiNFO64.exe"), "user's own copy");
 
                 // 正面：同一目录里 0.1.0 载荷自带的说明 txt 属于"上一版的程序文件"，
-                // 程序已经不用 HWiNFO 了 ⇒ 升级必须带走（2026-11-30 用户报的残留）
+                // 这是旧版程序文件 ⇒ 升级必须带走
                 var legacyNote = Path.Combine(userHwinfo, "把 HWiNFO64.exe 放在这里.txt");
                 File.WriteAllText(legacyNote, "0.1.0 的说明");
 
@@ -177,9 +177,9 @@ internal static class SelfTest
                 if (Directory.Exists(staleDir))
                     return "早先实现的废弃子目录没被清掉";
                 if (!File.Exists(Path.Combine(userHwinfo, "HWiNFO64.exe")))
-                    return "用户自己放的 HWiNFO\\ 被当成残留删掉了 —— 升级不能动用户数据";
+                    return "用户自己放的第三方目录被当成残留删掉了 —— 升级不能动用户数据";
                 if (File.Exists(legacyNote))
-                    return "0.1.0 留在 HWiNFO\\ 里的说明 txt 没被清掉 —— 程序已经不用 HWiNFO，这是纯残留";
+                    return "0.1.0 留在第三方目录里的说明 txt 没被清掉 —— 这是旧版程序文件";
 
                 foreach (var exe in new[]
                          {

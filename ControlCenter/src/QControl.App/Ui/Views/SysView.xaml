@@ -57,7 +57,7 @@
                 <TextBlock x:Name="DiskTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
               </Border>
             </Grid>
-            <!-- 每块盘的盒子由 code-behind 造（行数随 SMART/HWiNFO 有无而变）。
+            <!-- 每块盘的盒子由 code-behind 造（行数随 SMART 有无而变）。
                  ⚠️ 上下各一条星号行把内容**居中**：本卡被同行另一张更高的卡拉伸时，
                     星号行把单盘内容垂直居中，不顶头也不贴底；多盘机型内容超过卡片高度时，
                     星号行收成 0、从顶部往下排（溢到卡片外由滚动区接管），不会被 Center

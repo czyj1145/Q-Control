@@ -4,7 +4,7 @@ namespace QControl.Tests;
 
 /// <summary>
 /// EC 读数合理性判据。2026-11-22 引入：未适配机型借 NL5 的 layout 读温度/转速，
-/// 偏移对不上时只能靠"越界"识别垃圾值，越界的交给 HWiNFO 兜底。
+/// 偏移对不上时只能靠"越界"识别垃圾值，越界的一律按缺失处理。
 /// </summary>
 public class EcSanityTests
 {

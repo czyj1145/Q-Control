@@ -113,12 +113,12 @@ public partial class DashView : UserControl
         // ⚠️ 取不到就**整行隐藏**（`.Set(null)`），不留「温度 --」—— 未适配机型上
         //    那一行会永远停在 "--"，正是本类开头第 15 行写的"拿不到就不留占位"。
         //    2026-11-02 用 `--device quanta-gmwmi-generic` 预览时才看见它一直空着。
-        // ⚠️ 2026-11-02 起未标定机型这一格由 HWiNFO 兜底（后端 AppState.Readings），
+        // ⚠️ 2026-11-02 起未标定机型这一格由原生通道兜底（后端 AppState.Readings），
         //    数值是真的、来源不是 EC —— 悬停说清楚，别让人以为已经认识这台机器的 EC。
         _cpuTemp.Set(ec?.CpuTemp is long t ? t.ToString(CultureInfo.InvariantCulture) + " °C" : null);
         _cpuTemp.Value.ToolTip = status.Device?.Caps?.EcRead == true
             ? null
-            : "本机 EC 读数偏移未标定：这个温度来自 HWiNFO（不是 EC 原生读数）";
+            : "本机 EC 读数偏移未标定：这个温度来自本机原生通道（不是 EC 原生读数）";
         _cpuFreq.Set(cpu?.FreqMhz is double f && f > 0
             ? (f / 1000).ToString("F2", CultureInfo.InvariantCulture) + " GHz"
             : null);
@@ -218,7 +218,7 @@ public partial class DashView : UserControl
     /// <summary>
     /// 显存：`已用 / 容量 (百分比)`。
     /// 取不到总容量 ⇒ **null**（整行隐藏），不是 "--"（与本类头的约定一致）。
-    /// ⚠️ 显存结温 2026-11-28 起不显示：那项只有 HWiNFO 能读，已整体移除。
+    /// ⚠️ 显存结温不显示：没有可用的原生来源。
     /// </summary>
     private static string? VramText(StatusDto status)
     {

@@ -467,7 +467,7 @@ internal static class Program
 
     /// <summary>
     /// 读 PawnIO 的 ring0 通道。这是 CPU 温度 / PCH 温度 / 封装功耗 / PL1·PL2 的
-    /// **唯一来源**（2026-11-28 去掉 HWiNFO 之后），所以这一段要能一次看清
+    /// **唯一来源**，所以这一段要能一次看清
     /// "驱动没装 / 没提权 / 模块加载失败 / MSR 不在白名单" 是哪一种。
     /// </summary>
     private static bool CheckPawnIo()
@@ -648,7 +648,7 @@ internal static class Program
         => s is null ? "null" : (s.Length <= 22 ? s : s[..22] + "…");
 
     /// <summary>
-    /// 硬盘档案对账。只比**身份字段**：`temp/life/spare/writes_gb/reads_gb` 来自 HWiNFO，
+    /// 硬盘档案对账。只比**身份字段**：`temp/life/spare/writes_gb/reads_gb` 出现在旧样本里，
     /// C# 侧要到 P5 才有，这里显式说明而不是假装一致。
     /// </summary>
     private static int CompareDisks(JsonObject mine, JsonObject py)
@@ -693,7 +693,7 @@ internal static class Program
             var mineSmart = smartOnly.Where(k => x[k] is not null).ToList();
             var pySmart = smartOnly.Where(k => y[k] is not null).ToList();
             if (mineSmart.Count == 0 && pySmart.Count > 0)
-                Say($"  disk[{i}] SMART        C# 缺 {string.Join("/", pySmart)}（P5 接 HWiNFO 才有）");
+                Say($"  disk[{i}] SMART        C# 缺 {string.Join("/", pySmart)}（P5 才有）");
         }
         return failures;
     }

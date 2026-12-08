@@ -458,10 +458,10 @@ public sealed class SystemSensors
 
     // ================================================================ 虚拟内存（commit charge）
     //
-    // 2026-11-27 加：`hwmon.vmem` 原来是 HWiNFO 的 "Virtual Memory"，而那一项本来就是
-    // Windows 的 commit charge —— `psapi!GetPerformanceInfo` 直接给，不用等 HWiNFO。
+    // 2026-11-27 加：`hwmon.vmem` 原来对应 "Virtual Memory"，而那一项本来就是
+    // Windows 的 commit charge —— `psapi!GetPerformanceInfo` 直接给。
     // 口径：percent = CommitTotal / CommitLimit，used_gb = CommitTotal × PageSize。
-    // ⚠️ 与 HWiNFO 同时刻对照过：61% / 20 GB 对 61% / 20 GB，逐项相等。
+    // ⚠️ 同时刻对照过：61% / 20 GB 对 61% / 20 GB，逐项相等。
 
     [StructLayout(LayoutKind.Sequential)]
     private struct PerformanceInformation

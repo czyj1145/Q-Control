@@ -399,7 +399,7 @@ public partial class CoolView : UserControl
         if (status?.Pch is { } pch)
         {
             PchText.Text = Fmt(pch) + " °C";
-            PchText.ToolTip = "PCH（南桥）温度 · 与 HWiNFO 显示的 PCH 一致（共享内存）";
+            PchText.ToolTip = "PCH（南桥）温度 · 来自 PawnIO 的 PWRM 窗口";
             PchBlock.Visibility = Visibility.Visible;
         }
         else PchBlock.Visibility = Visibility.Collapsed;
@@ -690,7 +690,7 @@ public partial class CoolView : UserControl
 
         var manual = caps.FanManual == true;
         var curve = caps.FanCurve == true;
-        // 「EC 偏移标定过」≠「有没有读数」：未标定机型现在有 HWiNFO 兜底（2026-11-02），
+        // 「EC 偏移标定过」≠「有没有读数」：未标定机型也有原生读数（2026-11-02），
         // 转速可能照样有。两件事必须分开判，否则兜底值会被这条 caps 一起藏掉。
         var native = caps.EcRead == true;
         var fans = HasFanRpm(status);

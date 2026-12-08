@@ -525,7 +525,7 @@ public sealed partial class AppState
                                I0(ecRpm["fan3_rpm"]));
         snap["fan_rpm_scale"] = FanRpmScale;
 
-        // ---- EC 读不到的温度：原生通道兜底（2026-11-02 起，2026-11-28 去掉 HWiNFO）----
+        // ---- EC 读不到的温度：原生通道兜底（2026-11-02 起）----
         // 未标定 layout 的机型（其他广达模具）EC 只回原始字节 ⇒ 这里把 CPU 温度（DTS）
         // 与显卡温度（NVML）补上，界面与历史曲线才有东西画。
         // ⚠️ 必须在**历史采样之前**（AppendHistory 读的就是这一帧的 ec），
@@ -615,7 +615,7 @@ public sealed partial class AppState
         snap["gfx_mode"] = _gfxMode;
 
         // ---- PCH：变化很慢，但 PawnIO 能每拍现读（几微秒）----
-        // 唯一来源是 PawnIO 的 IntelPCHThermal（PWRM 窗口，实测与 HWiNFO 逐拍一致）。
+        // 唯一来源是 PawnIO 的 IntelPCHThermal（PWRM 窗口）。
         // 不可用（没装驱动 / 非 Intel）时 `pch` 为 null，冷却页整行隐藏。
         if (full)
         {
@@ -687,7 +687,7 @@ public sealed partial class AppState
     /// <summary>
     /// `hwmon` 段：电池充放电功率 / 虚拟内存 —— **两项都是原生读数**。
     ///
-    /// 2026-11-28 去掉 HWiNFO 后这里不再有 GPU 那两项：
+    /// 这里不再有 GPU 那两项：
     ///   · 显存结温 / GPU 核心电压**没有任何原生来源**（`nvidia-smi` 的
     ///     `temperature.memory` 在笔记本 50 系上返回 N/A，NVML 只有核心温度，
     ///     NVAPI 私有口不在我们手里）⇒ 按项目规矩整键不出现、界面隐藏；

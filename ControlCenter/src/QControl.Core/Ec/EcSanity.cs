@@ -8,7 +8,7 @@ namespace QControl.Core.Ec;
 /// （见 `quanta-gmwmi-generic`）。偏移对不上时，读回来往往不是 0，而是一个
 /// "看着正常但毫无意义"的数 —— 程序没法识别那种。能自己识别的只有越界：
 /// 温度 ≤0 / &gt;115 ℃、转速 &lt;0 / &gt;8000 rpm。越界的值一律当"没读到"，
-/// 由 HWiNFO 兜底（见 `AppState.Readings`）。
+/// 按缺失处理（见 `AppState.Readings`）。
 /// </para>
 /// <para>
 /// ⚠️ 温度 0 与转速 0 是**两件事**：温度 0 只可能是没读到（运行中的机器不可能 0 ℃）；

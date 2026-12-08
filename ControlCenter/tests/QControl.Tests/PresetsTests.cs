@@ -18,7 +18,7 @@ public class PresetsTests
         // 这些节名是 /api/model/preset 的合法第一级 path 白名单，少一个就写不进配置。
         // 清单来自导出的 presets.default.json（不是我凭印象列的 —— 第一版就列错了
         // osd/app/hwmon/gpu/power，实际这五项都不在 DEFAULT_PRESETS 里）。
-        // 2026-11-28 去掉 HWiNFO 之后不再有 `hwinfo` 节（数据源三档已删除）。
+        // 数据源三档已删除，不再有对应的配置节。
         // 2026-12-02 加 `guard`（硬件防护：阈值 / 开关 / 禁写名单 / 写入护栏）。
         var expected = new[]
         {

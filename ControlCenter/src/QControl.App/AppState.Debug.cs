@@ -31,7 +31,7 @@ public sealed partial class AppState
     ///
     /// 口径：控制中心自己。`priv_mb`（专用工作集）才是真实占用，
     /// `ws_mb`（工作集）是任务管理器「内存」列那个数。
-    /// ⚠️ 2026-11-28 去掉 HWiNFO 后不再统计外部进程 —— 整个传感器栈都在本进程里
+    /// ⚠️ 整个传感器栈都在本进程里
     ///    （PawnIO 走驱动、NVML 在进程内、SMART 走 DiskInfoToolkit）。
     /// </summary>
     private JsonObject MemReport()

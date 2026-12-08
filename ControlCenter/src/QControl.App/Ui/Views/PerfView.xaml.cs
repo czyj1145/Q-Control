@@ -34,8 +34,7 @@ namespace QControl.App.Ui.Views;
 ///   · 显卡模式写完必须问要不要重启（值只是存进 EC，重启才生效）；
 ///   · 超频那几行的数据源**刻意不统一**：核心频率/温度/功耗走 /api/status 快照
 ///     （跟顶栏、总览页同源，同屏才不会出现"顶栏 56°C、卡里 57°C"），
-///     显存频率/电源状态走 NVML（别处不显示）；显卡电压**不显示**（唯一来源是 HWiNFO，
-///     2026-11-28 已整体移除）。
+///     显存频率/电源状态走 NVML（别处不显示）；显卡电压**不显示**（没有可用的原生来源）。
 ///
 /// ⚠️ 写操作一律走 <see cref="LocalApi.Post"/> → PostHandlers（守卫/副作用只有一份），
 ///    这里的代码**不直调 EC**。
@@ -1266,7 +1265,7 @@ public partial class PerfView : UserControl
         var tip = _pl1Off
             ? "固件没有启用这条墙（使能位 bit15=0）：数值可以调，但 CPU 不会按它限功率"
             : _dptfPl1 is { } cap1 && (_pl1 ?? 0) > cap1
-                ? $"BIOS/DPTF 按当前系统模式维护的 PL1 是 {cap1} W（HWiNFO 里的「PL1 功耗限制（动态）」，原厂切档只改它、不写 MSR）。"
+                ? $"BIOS/DPTF 按当前系统模式维护的 PL1 是 {cap1} W（原厂切档只改它、不写 MSR）。"
                   + $"CPU 取它与 MSR 中更严的一份：这里设得再高，长时功耗也只有 {cap1} W。"
                 : null;
         var overview = ConfigsText(_configs);
@@ -1444,7 +1443,7 @@ public partial class PerfView : UserControl
     {
         var text = CpuPowerLimit.Label(watts);
         if (isPl1 ? _pl1Off : _pl2Off) return text + " · 未启用";
-        // 这一份（HWiNFO 的「PL1 功耗限制（动态）」）比 MSR 更严时，CPU 实际按它跑。
+        // 这一份（BIOS/DPTF 动态 PL1）比 MSR 更严时，CPU 实际按它跑。
         // 不标出来，办公档把墙拖到 110 就成了"写着 110、实际只有 35"的假状态（2026-11-29 实测）。
         if (isPl1 && _dptfPl1 is { } cap && watts > cap) return text + $" · 实际 {cap} W";
         if (!isPl1 && Pl2BelowPl1Now()) return text + " · 低于 PL1";
@@ -2347,7 +2346,7 @@ public partial class PerfView : UserControl
 
         // 六行在卡里均匀铺开（要 align-content:space-evenly 的效果；
         // StackPanel 只会挤在一起，卡片一高就差得很明显）。
-        // ⚠️ 显卡电压那一行 2026-11-28 起不显示：唯一来源是 HWiNFO，已整体移除。
+        // ⚠️ 显卡电压那一行不显示：没有可用的原生来源。
         UiKit.EnableSpaceEvenly(OcLive);
     }
 
