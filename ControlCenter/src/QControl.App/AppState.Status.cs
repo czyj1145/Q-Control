@@ -228,6 +228,15 @@ public sealed partial class AppState
     private static readonly TimeSpan EcFastReuseAge = TimeSpan.FromSeconds(2);
 
     /// <summary>
+    /// 精简档复用上一帧 APMD 的年龄上限（2026-12-08）。
+    /// 档位是最典型的慢变量（分钟级），而每拍为它发一条 WMI 往返的成本却与温度一样高。
+    /// 1.2 秒覆盖两拍（插电 500 ms），把 EC 往返从每拍 2 条压到平均 ~1.3 条；
+    /// 超过年龄立刻重读，所以外部改档最迟 ~1.2 秒进界面/历史。
+    /// ⚠️ 只用于**显示帧**：热键 / 自动切档 / 写后读回都走 EcHal 的实时路径，不受影响。
+    /// </summary>
+    private const int PerfReuseAgeMs = 1200;
+
+    /// <summary>
     /// EC 读失败那一拍沿用上次读数的年龄上限（2026-11-19）。
     ///
     /// 只给界面/历史用，风扇曲线等控制路径走各自的实时读数，不受影响。
@@ -427,6 +436,9 @@ public sealed partial class AppState
         var prev = _frame;
         var fastFirst = full && prev is { Full: false }
                          && _ec.CachedStatus(EcFastReuseAge) is not null;
+        // 精简档档位复用：只省 EC 往返，控制路径（热键/自动切档/写后读回）不碰这里。
+        var perfReuse = !full && prev is { Full: false, Failed: false }
+                        && Environment.TickCount64 - prev.StartedAt < PerfReuseAgeMs;
 
         var snap = _sensors.Read(full);      // 全量 8 段 / 精简 3 段，见 StatusSnapshot.Read
         var tSensors = Stopwatch.GetTimestamp();
@@ -537,8 +549,10 @@ public sealed partial class AppState
 
         // ---- 性能模式（读组 0x0300，无副作用）----
         // 首帧快路径**也省掉这一发**：上一拍刚读过（≤2 秒），再读就是纯等待。
-        // 档位是分钟级慢变量，Fn+F5 改档最迟下一拍（≤1 秒）就对齐。
-        if (fastFirst && Num(prev!.Node["perf"]?["apmd"]) is { } prevApmd)
+        // 精简档同样复用最近 ≤1.2 秒的 APMD（PerfReuseAgeMs）：档位是分钟级慢变量，
+        // 而每发一条 WMI 往返的托管分配与温度一样贵。Fn+F5 / 自动切档是自己写后读回的，
+        // 不等这条显示路径；外部软件改档最迟 1.2 秒进界面与历史。
+        if ((fastFirst || perfReuse) && Num(prev!.Node["perf"]?["apmd"]) is { } prevApmd)
         {
             var (prevKey, _) = _ec.PerfModeKey((uint)Math.Round(prevApmd));
             snap["perf"] = new JsonObject { ["mode"] = prevKey, ["apmd"] = (uint)Math.Round(prevApmd) };

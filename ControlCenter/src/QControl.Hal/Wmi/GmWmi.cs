@@ -37,6 +37,11 @@ public sealed class GmWmi : IDisposable
     private readonly Stopwatch _sinceLastCall = Stopwatch.StartNew();
 
     private ManagementObject? _instance;
+    /// <summary>
+    /// 上一次成功拿到的 WMI 实例路径（含命名空间 + InstanceName）。
+    /// 有了它就不必每拍再全枚举一遍类实例 —— 那是每拍分配 50 KB 里最大的一块。
+    /// </summary>
+    private string? _instancePath;
     private ManagementClass? _class;
     private long _opsCount;
     private double _opsSeconds;
@@ -169,6 +174,10 @@ public sealed class GmWmi : IDisposable
     private static readonly System.Management.EnumerationOptions InstancesOptions
         = new() { Timeout = WmiOpTimeout };
     private static readonly PutOptions BufferPutOptions = new() { Timeout = WmiOpTimeout };
+    /// <summary>按路径重取实例的选项，同样常驻（理由见上面那段）。</summary>
+    private static readonly ObjectGetOptions InstanceGetOptions = new() { Timeout = WmiOpTimeout };
+    /// <summary>回退枚举只记第一发日志，免得路径真失效时每拍刷屏。</summary>
+    private static int _fallbackLogged;
 
     public GmWmi(EcSpec spec)
     {
@@ -488,15 +497,14 @@ public sealed class GmWmi : IDisposable
     /// 2. 不能复用上一次的缓冲区 —— 那正是"读到别人的应答"的来源；
     /// 3. 属性赋值要按实际声明类型试 —— 档案声明是 `UInt8[]`，但不同固件可能是别的。
     ///
-    /// ⚠️ **每次往返只枚举一次**（2026-11-02）：读回用的那只实例直接留下来当下一轮
-    ///    写入的对象，上一只当场 Dispose。此前是"读回一只 + 下一轮再枚举一只"，
-    ///    每秒 2~3 次往返 ⇒ 每秒多出两条 COM 枚举器 + 一个 COM 对象，
-    ///    全压在终结器队列上 —— 这正是托盘常驻时工作集从 30 MB 一路爬回 60 MB 的主因
-    ///    （GC 一跑句柄就从 1050 掉回 745，见 /api/debug/mem 的 handles 锯齿）。
+    /// ⚠️ **不再每拍枚举**（2026-12-08）：实例路径第一次枚举后缓存，之后按路径定点 Get；
+    ///    读回的那只实例留作下一轮写入，上一只当场 Dispose。旧写法每拍都
+    ///    `ManagementClass.GetInstances()` 建 COM 枚举器 + ManagementObject + 属性字典，
+    ///    是每拍 ~50 KB 托管分配和原生句柄锯齿的主要来源。路径失效会自动回退枚举。
     /// </summary>
     private byte[] ExchangeOnce(byte[] request)
     {
-        var mo = _instance ??= FindInstance()
+        var mo = _instance ??= GetFreshInstance()
             ?? throw new EcTransportException("未找到 RW_GMWMI 实例（需要管理员权限？）");
 
         if (!AssignBuffer(mo, request, out var assignDetail))
@@ -504,9 +512,10 @@ public sealed class GmWmi : IDisposable
 
         mo.Put(BufferPutOptions);
 
-        // Put 之后必须换一只新实例读回（原对象的属性不保证刷新）
-        var fresh = FindInstance()
-            ?? throw new EcTransportException("Put 之后重新枚举不到实例");
+        // Put 之后必须换一只新实例读回（原对象的属性不保证刷新）。
+        // 按路径定点 Get；路径失效时 GetFreshInstance 自己会回退到全枚举。
+        var fresh = GetFreshInstance()
+            ?? throw new EcTransportException("Put 之后重取不到实例");
 
         byte[] result;
         try
@@ -591,12 +600,54 @@ public sealed class GmWmi : IDisposable
             if (name == Spec.Instance)
             {
                 first?.Dispose();      // 之前留下的"备胎"没人要了
+                CachePath(mo);
                 return mo;
             }
             if (first is null) first = mo;
             else mo.Dispose();
         }
+        if (first is not null) CachePath(first);
         return first;
+    }
+
+    /// <summary>记下实例路径，供后续往返按路径定点 Get（拿不到就继续走枚举）。</summary>
+    private void CachePath(ManagementObject mo)
+    {
+        try { _instancePath = mo.Path.Path; } catch { /* 路径拿不到就维持原样 */ }
+    }
+
+    /// <summary>
+    /// Put 之后重取实例：优先按缓存路径定点 Get，**路径失效才退回全枚举**。
+    ///
+    /// 为什么值得换（2026-12-08）：旧写法每拍都走 <see cref="FindInstance"/>，也就是
+    /// `ManagementClass.GetInstances()` —— 它内部建 COM 枚举器 + ManagementObject + 属性字典，
+    /// 是每拍 ~50 KB 托管分配和原生句柄锯齿的主要来源。类实例在这台机器上是单例，
+    /// 路径稳定；按路径 Get 拿到的是**同一时刻的新快照**（BufferBytes 是共享黑板，
+    /// 每次 Get 都重新从 WMI 取值），语义与枚举后取第一个完全一致。
+    /// ⚠️ 失败一律回退枚举，绝不拿旧对象冒充新应答 —— 那正是回显校验要防的事。
+    /// </summary>
+    private ManagementObject? GetFreshInstance()
+    {
+        var path = _instancePath;
+        if (string.IsNullOrEmpty(path)) return FindInstance();
+
+        ManagementObject? fresh = null;
+        try
+        {
+            // 选项在构造时给（net10 的 ManagementObject.Get 没有 "只带 options" 的重载），
+            // 这样重取仍然受 15 s 上限约束，不会无限期卡住采样线程。
+            fresh = new ManagementObject(new ManagementPath(path), InstanceGetOptions);
+            fresh.Get();
+            return fresh;
+        }
+        catch (Exception e)
+        {
+            fresh?.Dispose();
+            _instancePath = null;      // 实例被重建 / 路径过期：下次重新枚举
+            if (Interlocked.Exchange(ref _fallbackLogged, 1) == 0)
+                Console.WriteLine("[ec] 按路径重取 WMI 实例失败，已回退枚举：" + e.Message);
+            return FindInstance();
+        }
     }
 
     /// <summary>
