@@ -347,8 +347,8 @@ public partial class SettingsView : UserControl
         _ecDesc.Text = !capable
             ? $"{who} · 本机没有可用的 EC 命令表（没连上广达 RW_GMWMI 接口），控制中心不碰 EC"
             : !trusted
-                ? $"{who} · 这台机型还没适配：EC 读写在采集之前不开放（一个字节都不发）。"
-                  + "跑「关于 › 机型适配 › 一键采集」得到本机档案、重启后自动启用"
+                ? $"{who} · 尚未完成适配：EC 读写已停用。"
+                  + "请在「关于 › 机型适配」中执行「一键采集」，完成后重启本程序启用"
                 : verified
                     ? on
                         ? $"{who} · 已验证机型。风扇/性能模式/键盘背光/显卡模式都靠 EC 命令下发"

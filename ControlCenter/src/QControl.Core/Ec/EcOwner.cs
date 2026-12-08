@@ -40,8 +40,8 @@ public sealed class EcOwner : IDisposable
 
     /// <summary>拿不到通道时给用户看的那句话（也进 `/api/status.ec.error`）。</summary>
     public const string BusyMessage =
-        "另一个控制中心进程正在使用 EC 通道（同一时刻只允许一个进程碰它）："
-        + "请退出多余的那个实例（托盘图标 → 退出），或重启本程序。";
+        "EC 通道正被另一个控制中心进程占用（同一时刻仅允许一个进程访问）："
+        + "请退出多余的实例（托盘图标 → 退出），或重启本程序。";
 
     /// <summary>实际用的互斥体名（含 `Global\` / `Local\` 前缀），诊断用。</summary>
     public string Name { get; }

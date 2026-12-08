@@ -384,8 +384,8 @@ public sealed partial class AppState : IDisposable
                           : _ecBlock ?? UntrustedEcNote();
 
         if (!_device.MachineTrusted)
-            Console.WriteLine("[ec] 未适配机型：不读写 EC（" + _device.Name + "）—— "
-                              + "温度与占用走 CPU/GPU 原生读数；跑一键采集得到本机档案后自动启用");
+            Console.WriteLine("[ec] 未适配机型：EC 读写已停用（" + _device.Name + "）"
+                              + "—— 温度与占用走 CPU/GPU 原生读数；采集完成后启用");
 
         // SKU 认家族 / 升级：名字没认出来的机器按 EC 自报 SKU 认；已经被家族档案认出的机器，
         // 如果 SKU 说它是三风扇、而更专用的档案写了 `sku_claim_fans`，也在这里升级过去

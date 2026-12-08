@@ -80,6 +80,8 @@ public class GoldenDeviceTests
     {
         // 2026-11-22：`quanta-gmwmi-generic` 改为借 NL5 的 layout / 背光分区 ⇒ 它的三条向量
         // 按新契约更新（ec_read true、kb_zones 3、开写后 keyboard_rgb true）；其余条目未动。
+        // 2026-12-08：未适配机型 EC 全停 ⇒ 通用档案的三条 `deny_hint` 改成"请先做一键采集"
+        // （"在设置页手动打开"这条路已经不通了，别再让文案指错方向）。
         var doc = Golden.Load("device_caps.json");
         var failures = new List<string>();
 

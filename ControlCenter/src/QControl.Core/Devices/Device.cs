@@ -74,6 +74,18 @@ public sealed class Device
     public bool MachineTrusted => (Verified && CalibratedForMachine) || FromUserProfile;
 
     /// <summary>
+    /// 这次解析**到底有没有判过「这台机器」**（<see cref="MachineTrusted"/> 的依据是否成立）。
+    ///
+    /// <para>
+    /// 只有 `DeviceResolver`（手上有 SMBIOS 身份）能给出 true；直接 `new Device(json)`
+    /// 的调用方（单测、黄金样本、纯转换工具）拿不到身份 ⇒ false。
+    /// 用途只有一个：**提示文案别撒谎** —— 没判过就不能对用户说"此机型尚未完成适配"，
+    /// 那会把一台可能标定过的机器说成未适配。判定本身（闸门）不看这个位。
+    /// </para>
+    /// </summary>
+    public bool TrustKnown { get; }
+
+    /// <summary>
     /// 本机可以发 `0x0207`（SYS 第三路）= 档案验过 **且** 型号名就是标定过的那台。
     /// 这是**必要条件**，不是充分条件 —— 最终还要 `SysChannelAllowed`（本来就得是三风扇）。
     /// </summary>
@@ -173,13 +185,14 @@ public sealed class Device
 
     public Device(JsonObject raw, MatchResult? reason = null, bool? ecOverride = null,
                   bool extraLightsByProfile = true, bool calibratedForMachine = false,
-                  bool fromUserProfile = false)
+                  bool fromUserProfile = false, bool trustKnown = false)
     {
         Raw = raw ?? new JsonObject();
         Reason = reason;
         EcOverride = ecOverride;
         CalibratedForMachine = calibratedForMachine;
         FromUserProfile = fromUserProfile;
+        TrustKnown = trustKnown;
 
         Id = Str(Raw["id"]) ?? "unsupported";
         Name = Str(Raw["name"]) ?? Id;
@@ -202,7 +215,8 @@ public sealed class Device
 
     /// <summary>换一个用户总闸值，返回新实例（当前实例不变）。</summary>
     public Device WithEcOverride(bool? value)
-        => new(Raw, Reason, value, ExtraLightsByProfile, CalibratedForMachine, FromUserProfile);
+        => new(Raw, Reason, value, ExtraLightsByProfile, CalibratedForMachine,
+                  FromUserProfile, TrustKnown);
 
     /// <summary>这颗开关有没有意义：档案里得有命令表，没有就写不出去。</summary>
     public bool EcCapable => Ec.Has;
@@ -222,17 +236,32 @@ public sealed class Device
         }
     }
 
-    /// <summary>被拦时给用户看的一句话（三种原因必须能分清，别糊成"未验证"）。</summary>
+    /// <summary>被拦时给用户看的一句话（几种原因必须能分清，别糊成"未验证"）。</summary>
     public string DenyHint()
     {
         if (!Ec.Has)
             return $"本机没有可用的 EC 命令表（识别为「{Name}」），"
                  + "控制中心不会向 EC 写入任何东西。";
+        // 未适配（这台机器没标定过）优先于"用户把开关关了"：前者连读取都不做。
+        if (TrustKnown && !MachineTrusted)
+        {
+            var how = MatchedBy.Count > 0 ? string.Join("、", MatchedBy) : "无";
+            return $"此机型「{Name}」尚未完成适配（识别依据：{how}），EC 读写已停用；"
+                 + "请在「关于 › 机型适配」中执行「一键采集」，完成后重启本程序。";
+        }
         if (ProfileWrites)
             return "EC 写入已在设置页关闭（「EC 控制」开关），风扇/背光/模式都不会下发。";
+
+        // 档案本身不许写。两种来源要分开说：
+        //   · 本机采集的档案（FromUserProfile）：可信但未复核 ⇒ 用户可以在设置页自己打开；
+        //   · 其余（通用兜底 / 没判过本机身份的裸档案）⇒ 按"未适配"说，这是它本来的语义。
+        if (FromUserProfile)
+            return $"当前机型「{Name}」用的是本机采集的档案（未复核），EC 写入默认关闭。"
+                 + "可在设置页「EC 控制」里打开。";
+
         var why = MatchedBy.Count > 0 ? string.Join("、", MatchedBy) : "无";
         return $"当前机型「{Name}」未适配，EC 写入默认关闭（识别依据：{why}）。"
-             + "确认风险后可在设置页「EC 控制」里手动打开。";
+             + "请在「关于 › 机型适配」中执行「一键采集」，完成后重启本程序启用。";
     }
 
     /// <summary>

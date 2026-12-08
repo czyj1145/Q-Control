@@ -327,8 +327,8 @@ public sealed partial class AppState
                 // 未适配机型：EC 一个字节都不发（读也不发），开开关没有任何意义。
                 // 直接拒，并把唯一出路说清楚 —— 写个 true 却什么都不发生才是骗人。
                 outObj["ok"] = false;
-                outObj["error"] = $"这台机型（{dev.Name}）还没适配：EC 读写在采集之前不开放。"
-                                + "跑「关于 › 机型适配 › 一键采集」得到本机档案，重启控制中心后自动启用。";
+                outObj["error"] = $"此机型（{dev.Name}）尚未完成适配，EC 读写在采集完成前不可用。"
+                                + "请在「关于 › 机型适配」中执行「一键采集」，完成后重启本程序。";
                 outObj["ec_enabled"] = dev.WritesAllowed;
             }
             else
@@ -1226,7 +1226,7 @@ public sealed partial class AppState
         if (dev.MachineTrusted) return null;
         if (AdoptStep > 0 || Observing) return null;
 
-        return $"这台机型（{dev.Name}）未适配：控制中心不读写它的 EC，"
-             + "跑「关于 › 机型适配 › 一键采集」得到本机档案后自动启用。";
+        return $"此机型（{dev.Name}）尚未完成适配，EC 读写已停用。"
+             + "请在「关于 › 机型适配」中执行「一键采集」，完成后重启本程序。";
     }
 }

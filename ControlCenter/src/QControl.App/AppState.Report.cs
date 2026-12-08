@@ -184,8 +184,8 @@ public sealed partial class AppState
             outObj["warning"] = !dev.EcCapable
                 ? "本机没有可用的 EC 命令表 —— 控制中心不会向 EC 写入任何东西。"
                 : !dev.MachineTrusted
-                    ? $"这台机型（{dev.Name}）还没适配 —— EC 读写在采集之前不开放（一个字节都不发）；"
-                      + "跑「关于 › 机型适配 › 一键采集」得到本机档案、重启后启用。"
+                    ? $"此机型（{dev.Name}）尚未完成适配：EC 读写已停用（读取亦不执行）。"
+                      + "请在「关于 › 机型适配」中执行「一键采集」，完成后重启本程序启用。"
                     : dev.ProfileWrites
                         ? "EC 写入已在设置页「EC 控制」里关闭 —— 只做只读展示。"
                         : $"这台机器用的是本机采集出来的档案（未复核）—— EC 写入默认关闭，"
