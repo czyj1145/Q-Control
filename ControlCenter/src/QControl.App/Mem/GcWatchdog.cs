@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime;
 using System.Text.Json.Nodes;
-using QControl.Core.Concurrency;
 
 namespace QControl.App.Mem;
 
@@ -61,8 +60,6 @@ internal static class GcWatchdog
     public static readonly TimeSpan MinGap = TimeSpan.FromSeconds(30);
 
     private static readonly object Gate = new();
-    /// <summary>与 MemTrim 共用的占位门：两发全堆回收不许并发。</summary>
-    private static readonly SingleFlightGate Maintenance = new();
 
     private static bool _running;
     private static long _lastTick;          // Environment.TickCount64；0 = 从未跑过
@@ -125,9 +122,9 @@ internal static class GcWatchdog
     /// </summary>
     public static (double Before, double After) Run(string why)
     {
-        if (!Maintenance.TryEnter()) return (-1, -1);
+        if (!MaintenanceGate.Shared.TryEnter()) return (-1, -1);
         try { return RunCore(why); }
-        finally { Maintenance.Exit(); }
+        finally { MaintenanceGate.Shared.Exit(); }
     }
 
     // 原先的 Run 实现：只由抢到共享门的那一路进入。
