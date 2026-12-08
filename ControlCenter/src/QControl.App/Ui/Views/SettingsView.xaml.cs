@@ -329,6 +329,9 @@ public partial class SettingsView : UserControl
         _syncing = true;
         _ecSwitch.IsOn = on && trusted;
         _ecSwitch.IsEnabled = capable && trusted;
+        // ⚠️ 只靠 IsEnabled 看不出来：本项目的开关样式"关"和"禁用"长得一样（都是灰圆点），
+        //    用户会以为点了没反应。跟 EC 让位那套（EcBlockUi）一样压暗一档。
+        _ecSwitch.Opacity = capable && trusted ? 1.0 : 0.45;
         _autoStartSwitch.IsOn = s.Autostart == true;
         SyncOsdModeCombo(s.OsdMode);
         _vendorKillSwitch.IsOn = s.VendorKillOnStart == true;
