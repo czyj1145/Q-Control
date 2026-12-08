@@ -203,8 +203,18 @@ public static class PawnIo
             catch (Exception e)
             {
                 LastError = "加载 " + path + " 失败：" + e.Message;
+                // 加载成功但缺导出时 _lib 已经指向一份真实 DLL：必须先放掉再找下一处，
+                // 否则既泄漏原生句柄，又会让搜索顺序里后面的官方安装目录永远没机会被试。
+                // 这里不再 `return false` —— 循环会自然继续找下一处：搜索顺序的意义就是"前者坏了还能退后者"。
+                if (_lib != IntPtr.Zero)
+                {
+                    try { NativeLibrary.Free(_lib); } catch { /* 放不掉也比一直占着好 */ }
+                }
                 _lib = IntPtr.Zero;
-                return false;
+                _open = null;
+                _load = null;
+                _exec = null;
+                _close = null;
             }
         }
 

@@ -152,16 +152,16 @@ internal static class PostHandlers
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
 
-        int? pl1 = Num(body["pl1_w"]) is { } p1 ? (int)Math.Round(p1) : null;
-        int? pl2 = Num(body["pl2_w"]) is { } p2 ? (int)Math.Round(p2) : null;
+        int? pl1 = OptRoundInt(body["pl1_w"]);
+        int? pl2 = OptRoundInt(body["pl2_w"]);
         // 六路电压偏移（mV，≤0）：core / cache / gt / gt_unslice / sa / e_cache。
         // 起点不假设 0，按读回来的值走。
-        int? coreMv = Num(body["core_mv"]) is { } com ? (int)Math.Round(com) : null;
-        int? cacheMv = Num(body["cache_mv"]) is { } cm ? (int)Math.Round(cm) : null;
-        int? gtMv = Num(body["gt_mv"]) is { } gm ? (int)Math.Round(gm) : null;
-        int? gtUnsliceMv = Num(body["gt_unslice_mv"]) is { } gum ? (int)Math.Round(gum) : null;
-        int? saMv = Num(body["sa_mv"]) is { } sm ? (int)Math.Round(sm) : null;
-        int? eCacheMv = Num(body["e_cache_mv"]) is { } ecm ? (int)Math.Round(ecm) : null;
+        int? coreMv = OptRoundInt(body["core_mv"]);
+        int? cacheMv = OptRoundInt(body["cache_mv"]);
+        int? gtMv = OptRoundInt(body["gt_mv"]);
+        int? gtUnsliceMv = OptRoundInt(body["gt_unslice_mv"]);
+        int? saMv = OptRoundInt(body["sa_mv"]);
+        int? eCacheMv = OptRoundInt(body["e_cache_mv"]);
 
         var anyVolt = coreMv is not null || cacheMv is not null || gtMv is not null
                       || gtUnsliceMv is not null || saMv is not null || eCacheMv is not null;
@@ -210,14 +210,14 @@ internal static class PostHandlers
         if (!AppState.CpuConfigKeys.Contains(key))
             return BadRequest("不认识的配置键（c1 / c2 / c3）");
 
-        int? pl1 = Num(body["pl1_w"]) is { } p1 ? (int)Math.Round(p1) : null;
-        int? pl2 = Num(body["pl2_w"]) is { } p2 ? (int)Math.Round(p2) : null;
-        int? coreMv = Num(body["core_mv"]) is { } com ? (int)Math.Round(com) : null;
-        int? cacheMv = Num(body["cache_mv"]) is { } cm ? (int)Math.Round(cm) : null;
-        int? gtMv = Num(body["gt_mv"]) is { } gm ? (int)Math.Round(gm) : null;
-        int? gtUnsliceMv = Num(body["gt_unslice_mv"]) is { } gum ? (int)Math.Round(gum) : null;
-        int? saMv = Num(body["sa_mv"]) is { } sm ? (int)Math.Round(sm) : null;
-        int? eCacheMv = Num(body["e_cache_mv"]) is { } ecm ? (int)Math.Round(ecm) : null;
+        int? pl1 = OptRoundInt(body["pl1_w"]);
+        int? pl2 = OptRoundInt(body["pl2_w"]);
+        int? coreMv = OptRoundInt(body["core_mv"]);
+        int? cacheMv = OptRoundInt(body["cache_mv"]);
+        int? gtMv = OptRoundInt(body["gt_mv"]);
+        int? gtUnsliceMv = OptRoundInt(body["gt_unslice_mv"]);
+        int? saMv = OptRoundInt(body["sa_mv"]);
+        int? eCacheMv = OptRoundInt(body["e_cache_mv"]);
 
         var anyVolt = coreMv is not null || cacheMv is not null || gtMv is not null
                       || gtUnsliceMv is not null || saMv is not null || eCacheMv is not null;
@@ -295,10 +295,10 @@ internal static class PostHandlers
     private static ApiResponse DisplayBrightness(ApiRequest req)
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
-        if (Num(body["level"]) is not { } level)
-            return BadRequest("缺少 level（0~100）");
+        if (OptRoundInt(body["level"]) is not { } level)
+            return BadRequest("缺少或非法 level（0~100 的整数）");
 
-        return Ok(QControl.Hal.Sys.ScreenBrightness.Set((int)Math.Round(level)));
+        return Ok(QControl.Hal.Sys.ScreenBrightness.Set(level));
     }
 
     /// <summary>
@@ -518,9 +518,8 @@ internal static class PostHandlers
         //    文档里 `zones` 形态本来就不要求 level，脚本按文档发一次就踩。
         //    没给 ⇒ 沿用 EC 当前亮度；但当前是 0（灯正关着，可能只是自动熄灯）也不算，
         //    退到 2（高亮）—— 否则"改个颜色"会把关灯状态一起固化进档案。
-        var level = Num(body["level"]) is { } lv
-            ? (int)Math.Round(lv)
-            : st.EcBacklightLevelNow() is { } now and > 0 ? now : 2;
+        var level = OptRoundInt(body["level"])
+                    ?? (st.EcBacklightLevelNow() is { } now and > 0 ? now : 2);
         var effect = OptInt(body["effect"]);
 
         // ⚠️ 编辑的不是「键盘上现在这一档」⇒ **只记档案，EC 一个字节都不写**。
@@ -779,7 +778,7 @@ internal static class PostHandlers
                             && lev.TryGetValue<bool>(out var levb) && levb;
         if (BacklightModes.DraftLevel(
                 explicitLevel,
-                Num(body["level"]) is { } wantLevel ? (int)Math.Round(wantLevel) : null,
+                OptRoundInt(body["level"]),
                 existing is not null,
                 st.EcBacklightLevelNow()) is { } draftLevel)
             draft["level"] = draftLevel;
@@ -889,10 +888,11 @@ internal static class PostHandlers
     private static ApiResponse BacklightAutoOff(ApiRequest req, AppState st)
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
-        if (Num(body["minutes"]) is not { } raw) return BadRequest("缺少 minutes（0 = 不自动熄灭）");
+        if (OptRoundInt(body["minutes"]) is not { } minutes)
+            return BadRequest("缺少或非法 minutes（0 = 不自动熄灭）");
 
         var onLock = body["on_lock"] is JsonNode n && Device.Truthy(n);
-        return Ok(st.SetAutoOffForMode(Str(body["mode"]), (int)Math.Round(raw), onLock));
+        return Ok(st.SetAutoOffForMode(Str(body["mode"]), minutes, onLock));
     }
 
     /// <summary>性能模式（高危，需先 arm；写成功记 `presets.perf.last_mode`）。</summary>
@@ -901,8 +901,8 @@ internal static class PostHandlers
         if (!TryBody(req, out var body, out var bad)) return bad!;
         // ⚠️ 缺 mode 曾经被当成 0，再由边界表夹到 1（办公）—— 一个畸形请求就真的切了档，
         //    还把 `last_mode` 记成"用户选了办公"。缺参数必须当场拒。
-        if (Num(body["mode"]) is not { } want) return BadRequest("缺少 mode（1=办公 / 2=游戏 / 3=狂暴）");
-        var mode = (int)Math.Round(want);
+        if (OptRoundInt(body["mode"]) is not { } mode)
+            return BadRequest("缺少或非法 mode（1=办公 / 2=游戏 / 3=狂暴）");
 
         var r = Guarded(() => st.Ec.SetPerfMode(mode), out var pout);
 
@@ -1025,6 +1025,10 @@ internal static class PostHandlers
 
         var group = OptInt(body["group"]);
         var gap = Num(body["gap"]);
+        // gap 最终会变成 GmWmi.Throttle 里的 Thread.Sleep 秒数，而 HTTP handler 是同步执行的
+        // （没有超时）：不设上界时，一个带令牌的请求就能把工作线程挂住任意时长，
+        // 连优雅退出都要等它醒来。采集探针实测最大只用 50 ms，这里给 5 秒上限留足余量。
+        if (gap is { } gapValue) gap = Math.Clamp(gapValue, 0, 5);
 
         // 组号同样是 `(ushort)` 强转：66053 会回绕成 0x0205 —— 与上面 sub 同一个坑。
         if (group is { } gRaw && gRaw is < 0 or > 0xFFFF)
@@ -1902,6 +1906,21 @@ internal static class PostHandlers
     /// </summary>
     private static int? OptInt(JsonNode? n)
         => Num(n) is { } v && v is >= int.MinValue and <= int.MaxValue ? (int)v : null;
+
+    /// <summary>
+    /// 四舍五入成 int；**先算后判范围**，超界当取不到。
+    ///
+    /// ⚠️ 调用方普遍写 `(int)Math.Round(Num(x))`：1e308 是有限数、能过 `Num` 的有限性检查，
+    ///    但转 int 会静默变成 int.MinValue，随后被业务的 Clamp 变成"合法"的极小值
+    ///    （CPU 墙 15 W / 亮度 0 / 档位 1），接口还回 ok:true。这里统一收口，
+    ///    对正常范围内的输入与原来的 Math.Round 逐位一致（2026-12-08 审查）。
+    /// </summary>
+    private static int? OptRoundInt(JsonNode? n)
+    {
+        if (Num(n) is not { } v) return null;
+        var rounded = Math.Round(v);
+        return rounded is >= int.MinValue and <= int.MaxValue ? (int)rounded : null;
+    }
 
     private static string? Str(JsonNode? n)
         => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;

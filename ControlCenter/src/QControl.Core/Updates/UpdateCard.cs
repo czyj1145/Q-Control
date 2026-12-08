@@ -80,7 +80,7 @@ public static class UpdateCard
     /// </summary>
     /// <param name="all">发布列表（可以来自任意一家，顺序不限）。</param>
     /// <param name="current">本机版本（`0.2.0`）。</param>
-    /// <param name="settledTag">这次要装的 tag（`latest` 那一版）；null = 不限制预发布。</param>
+    /// <param name="settledTag">这次要装的 tag（`latest` 那一版）；null = 没有可比的版本，只留正式版。</param>
     public static IReadOnlyList<ReleaseInfo> Pending(
         IReadOnlyList<ReleaseInfo>? all, string? current, string? settledTag, int max = 8)
     {

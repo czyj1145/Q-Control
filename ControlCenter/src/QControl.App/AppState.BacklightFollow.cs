@@ -486,12 +486,14 @@ public sealed partial class AppState
         if (applied != key) return;
 
         var maxZones = BacklightZones.Sanitize(Current.KbZones);
-        // ② 缺档不凑：这一档没有配色档案就不建"只有亮度的块"，否则切过去会点亮一盏没人要的灯
-        if (BacklightModes.ForMode(_model.Presets, key, maxZones) is not { } profile) return;
-        if (profile.Level == lv) return;
-
         lock (_model.SyncRoot)
         {
+            // ② 缺档不凑：这一档没有配色档案就不建"只有亮度的块"，否则切过去会点亮一盏没人要的灯
+            // ⚠️ 读也必须在同一把锁内（2026-12-08 审查）：下面写 level 会动 light 节点，
+            //    后台重放线程同时在改它时，无锁的 ForMode 可能撞上 JsonObject 枚举失效。
+            if (BacklightModes.ForMode(_model.Presets, key, maxZones) is not { } profile) return;
+            if (profile.Level == lv) return;
+
             if (ModeBundle.EnsureLightBlock(_model.Presets, key) is not { } light) return;
             light["level"] = lv;
             _model.Save();

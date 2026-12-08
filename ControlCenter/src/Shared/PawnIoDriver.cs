@@ -84,7 +84,13 @@ internal static class PawnIoDriver
                 continue;
             }
 
-            if (!CmGetDevNodeStatus(out var status, out var problem, dn)) continue;
+            if (!CmGetDevNodeStatus(out var status, out var problem, dn))
+            {
+                // 状态读不出来 ≠ 没问题：worst 初值是 0，直接 continue 会让"节点在但
+                // 谁都读不出状态"这种设备被报成就绪（与上面空节点的坑同形）。
+                if (worst == 0) worst = ProblemNoDriver;
+                continue;
+            }
             if ((status & DnHasProblem) == 0) return 0;      // 找到一个真正能用的就够
             if (worst == 0) worst = (int)problem;
         }

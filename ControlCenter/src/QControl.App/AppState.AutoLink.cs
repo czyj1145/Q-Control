@@ -39,6 +39,13 @@ public sealed partial class AppState
     private bool _autoStateRestored;
     private int _linkTick;
 
+    /// <summary>
+    /// 还档失败后的重试冷却（<see cref="Environment.TickCount64"/> 毫秒，单调时钟）。
+    /// 写失败时状态记录要留着（否则机器永久停在联动档），但也不能每 2 秒刷一条失败日志。
+    /// </summary>
+    private const int LinkRestoreRetryMs = 30_000;
+    private long _linkRestoreRetryAt;
+
     // ================================================================ 配置
 
     /// <summary>`presets.perf.link` 整块（缺省 = null ⇒ 功能不存在）。</summary>
@@ -175,12 +182,25 @@ public sealed partial class AppState
             if (LoadAutoState() is { Reason: "link" } off2)
             {
                 var back = ProcessLinkPolicy.RestoreTarget(currentMode, off2.Target, off2.Prev);
-                if (back is not null)
+                if (back is null)
+                {
+                    // 当前档不是我们切的（或没记原档）：这笔账留着只会开机时白清一次。
+                    ClearAutoState();
+                    _linkRestoreRetryAt = 0;
+                }
+                else if (Environment.TickCount64 >= _linkRestoreRetryAt)
                 {
                     Console.WriteLine($"[link] 联动已关闭：把档位还回 {ModeLabelOf(back)}");
-                    SwitchModeForAuto(back, "联动关闭后还档", "restore");
+                    // ⚠️ 先写成功再销账（2026-12-08 审查）：以前无条件 ClearAutoState()，
+                    //    EC 写入被拒 / 回读不一致时机器永久停在联动档，且没有任何重试路径。
+                    if (SwitchModeForAuto(back, "联动关闭后还档", "restore") == AutoWrite.Done)
+                    {
+                        ClearAutoState();
+                        _linkRestoreRetryAt = 0;
+                    }
+                    else
+                        _linkRestoreRetryAt = Environment.TickCount64 + LinkRestoreRetryMs;
                 }
-                ClearAutoState();
             }
             return;
         }
@@ -212,8 +232,9 @@ public sealed partial class AppState
                 return;
             }
 
-            SwitchModeForAuto(LinkTarget, $"检测到联动进程（{string.Join(" / ", wanted.Take(3))}）",
-                "link", prev: currentMode);
+            if (SwitchModeForAuto(LinkTarget, $"检测到联动进程（{string.Join(" / ", wanted.Take(3))}）",
+                    "link", prev: currentMode) == AutoWrite.Done)
+                _linkRestoreRetryAt = 0;         // 新的一轮联动开始，上一轮还档的冷却不再有意义
             return;
         }
 
@@ -223,14 +244,24 @@ public sealed partial class AppState
             if (LoadAutoState() is not { Reason: "link" } st) return;
 
             var back = ProcessLinkPolicy.RestoreTarget(currentMode, st.Target, st.Prev);
-            ClearAutoState();
             if (back is null)
             {
                 Console.WriteLine($"[link] 联动进程已退出，但当前档位是 {currentMode ?? "?"}（不是我们切的），不还档");
+                ClearAutoState();
+                _linkRestoreRetryAt = 0;
                 return;
             }
+            // 上一次还档失败还在冷却：保留状态，等 EC / 权限恢复后再试。
+            if (Environment.TickCount64 < _linkRestoreRetryAt) return;
             Console.WriteLine($"[link] 联动进程已退出：{ModeLabelOf(st.Target)} → {ModeLabelOf(back)}");
-            SwitchModeForAuto(back, "联动进程已退出，还回原档", "restore");
+            // ⚠️ 销账必须排在写入成功之后（同上）：清了再写，写失败就再也找不到原档了。
+            if (SwitchModeForAuto(back, "联动进程已退出，还回原档", "restore") == AutoWrite.Done)
+            {
+                ClearAutoState();
+                _linkRestoreRetryAt = 0;
+            }
+            else
+                _linkRestoreRetryAt = Environment.TickCount64 + LinkRestoreRetryMs;
         }
     }
 

@@ -276,7 +276,13 @@ public sealed partial class AppState
                 // 熄灯期间灯被别的路径点亮了（FN+2 / 界面）⇒ 不覆盖用户的动作，
                 // 这次恢复也不用再记着（用户已经自己做完了）。
                 var now = CurrentBacklightLevel(_cache);
-                if (now is null or > 0) { ClearAutoOffState(); return; }
+                // ⚠️ 读不到 EC 真值（now == null）**不等于**"用户已经点亮"（2026-12-08 审查）：
+                //    解锁那一拍若正好撞上 EC 读失败（原厂占用 / 断路器冷却 / EC 忙），
+                //    旧写法会在这里销账，而键盘还黑着 —— 此后 AutoOffRule 不再要求恢复，
+                //    TurnOffBacklightAsync 也因等级为 0 不再触发，用户只能自己按 FN+2。
+                //    只有明确读到 >0 才认作用户自己开回来了；读到 0 或读不到都继续走恢复，
+                //    写失败路径本来就有 30 秒冷却，不会把 EC 命令队列刷爆。
+                if (now is > 0) { ClearAutoOffState(); return; }
 
                 if (Volatile.Read(ref _autoOffUserToken) != token) { ClearAutoOffState(); return; }
 
