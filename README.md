@@ -9,7 +9,7 @@
 # Q-Control — 广达（Quanta）笔记本控制中心
 
 [![Build](https://img.shields.io/github/actions/workflow/status/czyj1145/Q-Control/ci.yml?label=build)](https://github.com/czyj1145/Q-Control/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.2.10-2ea043)](https://github.com/czyj1145/Q-Control/releases)
+[![Release](https://img.shields.io/badge/release-v0.2.11-2ea043)](https://github.com/czyj1145/Q-Control/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078d4)](#下载)
 [![.NET](https://img.shields.io/badge/.NET-10-512bd4)](#下载)
