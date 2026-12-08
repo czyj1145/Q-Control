@@ -359,6 +359,12 @@ public sealed partial class AppState : IDisposable
 
         var io = new GmWmi(_device.Ec);
 
+        // 另一个我们自己的进程已经在用 EC 通道 ⇒ 这一份只当"看板"：一个字节都不发。
+        // 见 EcOwner：两个进程轮流写同一个单槽缓冲区，会把对方的命令顶掉。
+        if (!io.OwnsEcChannel)
+            Console.WriteLine("[ec] " + GmWmi.OwnerBusyMessage
+                              + $"（互斥体 {io.EcOwnerName}）");
+
         // 原厂控制中心（含后台 daemon）在跑 ⇒ 从**第一发**命令起就不许发。
         // 必须在造 EcHal 之前判：开机自动接管风扇 / 读第一帧状态都会立刻发命令，
         // 等采样循环第一拍再判，那几发已经踩进去了。
@@ -390,7 +396,9 @@ public sealed partial class AppState : IDisposable
         //    以前跑在 `RefreshEcContention()` 之前，原厂 daemon 在跑也照样先发四发。
         // ⚠️ 只对**本机可信**的档案跑：通用档案（未适配机型）按 SKU 升级就是"拿别人的
         //    命令表去赌"，而且这一步是整个启动路径上第一条碰 EC 的命令。
-        if (_device.MachineTrusted && _ecBlock is null
+        // ⚠️ 通道不在我们手上时直接跳过：这一段会重试四发、每发之间睡 400 ms，
+        //    拿不到所有权时每一发都是本地抛出（不会真发），白等 1.2 秒还会刷一行"连试 4 次"。
+        if (_device.MachineTrusted && _ecBlock is null && io.OwnsEcChannel
             && FamilyFallback.TryResolveBySku(_device, _model, _fanMemo, _fanMemoKey) is { } family)
         {
             _device = family;

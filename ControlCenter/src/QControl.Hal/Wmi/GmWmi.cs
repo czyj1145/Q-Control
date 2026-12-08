@@ -49,6 +49,30 @@ public sealed class GmWmi : IDisposable
     public EcSpec Spec { get; }
 
     /// <summary>
+    /// EC 通道的**跨进程唯一主人**（见 <see cref="EcOwner"/>）。
+    ///
+    /// <para>
+    /// 拿不到 ⇒ 这一份进程**一个字节都不发**（读也不发）。为什么连读都挡：读同样是
+    /// "写 BufferBytes → Put → 重取读回"，两个进程轮流写同一个单槽缓冲区，谁都不知道
+    /// 自己读到的是谁的应答，严重时 EC 卡在半条命令上（关机要长按、拔电 30 秒才清）。
+    /// </para>
+    /// <para>
+    /// 这一层和 <see cref="Gate"/> 不重复：那个是"原厂在跑 / 本机没标定 ⇒ 主动让开"，
+    /// 这个是"**我们自己的另一份进程**在跑 ⇒ 后来的让开"。
+    /// </para>
+    /// </summary>
+    private readonly EcOwner _owner;
+
+    /// <summary>这条进程有没有 EC 通道（诊断用；`/api/status` 的 ec 段会带上原因）。</summary>
+    public bool OwnsEcChannel => _owner.IsOwner;
+
+    /// <summary>实际用的互斥体名（`Global\…` / `Local\…`），排障时看这个。</summary>
+    public string EcOwnerName => _owner.Name;
+
+    /// <summary>没拿到通道时该说的话。</summary>
+    public static string OwnerBusyMessage => EcOwner.BusyMessage;
+
+    /// <summary>
     /// 两次写命令之间的最小间隔（秒）。低于机型档案的 <c>min_gap</c> 会被抬上去。
     /// 这是**写**那一侧的间隔 —— 与 <see cref="ReadGap"/> 分开，见 <see cref="Throttle"/>。
     /// </summary>
@@ -183,15 +207,26 @@ public sealed class GmWmi : IDisposable
     {
         Spec = spec;
         BurstGap = spec.BurstGap;
-        var opts = new ConnectionOptions
+        // 先抢通道，再连 WMI 命名空间（拿不到通道就没必要连了 —— 只是省点，不改变语义）
+        _owner = EcOwner.Start();
+        try
         {
-            Impersonation = ImpersonationLevel.Impersonate,
-            EnablePrivileges = true,
-            Timeout = TimeSpan.FromSeconds(8),
-        };
-        // ⚠️ 命名空间串必须是 winmgmts:\\.\root\WMI 形式（少一个反斜杠会静默返回空表）
-        _scope = new ManagementScope(@"\\.\" + spec.Namespace.TrimStart('\\'), opts);
-        _scope.Connect();
+            var opts = new ConnectionOptions
+            {
+                Impersonation = ImpersonationLevel.Impersonate,
+                EnablePrivileges = true,
+                Timeout = TimeSpan.FromSeconds(8),
+            };
+            // ⚠️ 命名空间串必须是 winmgmts:\\.\root\WMI 形式（少一个反斜杠会静默返回空表）
+            _scope = new ManagementScope(@"\\.\" + spec.Namespace.TrimStart('\\'), opts);
+            _scope.Connect();
+        }
+        catch
+        {
+            // 连不上 WMI 就别占着通道：放掉，别的实例还能用。
+            _owner.Dispose();
+            throw;
+        }
     }
 
     public EcStats Stats => new(Interlocked.Read(ref _opsCount), Volatile.Read(ref _opsSeconds));
@@ -245,6 +280,11 @@ public sealed class GmWmi : IDisposable
 
         lock (_lock)
         {
+            // 通道所有权先于一切：没拿到（另一个我们自己的进程在跑）⇒ 一个字节都不发。
+            // 与 Gate 的区别见 _owner 的注释；这里的失败**不进断路器**（不是链路故障）。
+            if (!_owner.IsOwner && !_owner.TryAcquire())
+                throw new EcTransportException(EcOwner.BusyMessage);
+
             // 外部闸门（原厂占用 EC）先于断路器：它不是链路故障，不进失败计数、不触发探针。
             // 抛 EcTransportException 是为了让所有调用方走同一条"EC 现在不可用"的路径 ——
             // 读路径据此整行隐藏、写路径如实回失败，绝不假装成功。
@@ -690,5 +730,7 @@ public sealed class GmWmi : IDisposable
             _class?.Dispose();
             _class = null;
         }
+        // 放掉通道：让等着的另一个实例立刻能接手（托盘「退出」之后双击重新打开就是这条路）。
+        _owner.Dispose();
     }
 }
