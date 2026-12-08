@@ -1798,6 +1798,13 @@ public sealed class EcHal : IDisposable
     /// 写一次背光档位并立刻读回，判断写命令是否真的落到 EC。
     /// 这是把「点了没反应」这种静默失败变成明确结论的唯一办法。
     ///
+    /// ⚠️ 自检**只许改档位**：颜色/灯效/分区地址必须从当前生效的灯效档案原样带过去
+    ///    （2026-12-08 用户报「写入自检的背光灯没有恢复」）。旧实现直接
+    ///    `SetBacklight(level)`——默认白色 + `presets.backlight.addr`（本机 6 = 整条灯带），
+    ///    测试档和还原档各写一次白，档位读回是原值、界面也报「已还原」，
+    ///    但用户原本三区的配色（本机青色）已经被刷成白色，肉眼就是没恢复。
+    ///    这里改成按 `BacklightModes.Snapshot` 的当前配色下发，只把 level 换成测试值/原值。
+    ///
     /// ⚠️ 回包必须带 `ok`（2026-11-28 修）：`ok` = **自检这个动作本身做成了**
     ///    （读到原档位 → 写命令下发 → 读回拿到），`effective` = **写入到底落没落进 EC**。
     ///    这两件事分开说，界面才能分别给出"写入生效 ✓ / 写入未生效 ✗ / 自检没做成"三种结论。
@@ -1810,6 +1817,7 @@ public sealed class EcHal : IDisposable
         {
             ["ok"] = false,
             ["before"] = null, ["wrote"] = null, ["readback"] = null, ["effective"] = false,
+            ["restored"] = false,
         };
 
         int before;
@@ -1824,13 +1832,29 @@ public sealed class EcHal : IDisposable
             return res;
         }
 
+        // 当前生效的配色（分区颜色 / 灯效 / 老结构的 addr+rgb）。自检只换 level，
+        // 其它参数一律照抄 —— 否则还原的只是"白色档位"，不是用户原来的灯。
+        BacklightProfile? current = null;
+        if (_model is not null)
+        {
+            lock (_model.SyncRoot)
+                current = BacklightModes.Snapshot(_model.Presets["backlight"] as JsonObject, before);
+        }
+        void WriteLevel(int level)
+        {
+            if (current is { Zones.Length: > 0 } p)
+                SetBacklightZones(level, p.Zones, p.Effect);
+            else
+                SetBacklight(level);   // 没有分区档案的机型：保持原来的单条整带写法
+        }
+
         var target = before != 2 ? 2 : 1;        // 挑一个不同的合法档位
         var was = _writesEnabled;
         EnableWrites(true);
         try
         {
             res["wrote"] = target;
-            SetBacklight(target);
+            WriteLevel(target);
             Thread.Sleep(800);                   // 给 EC 一点时间落地
 
             var readback = (int)ReadStatusField("backlight_level");
@@ -1850,7 +1874,16 @@ public sealed class EcHal : IDisposable
             // ⚠️ 要在 EnableWrites(was) 之前做 —— 恢复本身也是一次 EC 写。
             if (restore)
             {
-                try { SetBacklight(before); }
+                try
+                {
+                    WriteLevel(before);
+                    // 还回去也要读回确认：以前只写不查，EC 没接受时界面照样说"已还原"。
+                    Thread.Sleep(200);
+                    var back = (int)ReadStatusField("backlight_level");
+                    res["restored"] = back == before;
+                    if (back != before)
+                        res["restore_error"] = $"写回 {before} 后读到 {back}";
+                }
                 catch (Exception e)
                 {
                     // ⚠️ 不翻 `effective`：写入确实生效了，没还回去是另一件事（下面用 note 明说），
@@ -1861,14 +1894,14 @@ public sealed class EcHal : IDisposable
             EnableWrites(was);
         }
 
-        if (res["effective"]!.GetValue<bool>())
+        if (res.ContainsKey("restore_error"))
         {
-            if (res.ContainsKey("restore_error"))
-                res["note"] = "写入已经生效，但**原档位没能还回去**（"
-                              + res["restore_error"]!.GetValue<string>() + "）：键盘背光停在测试档位 "
-                              + $"{res["wrote"]}，请手动切回原来的 {res["before"]}。";
+            // 不管 effective 是真是假，只要没还回去就必须单独说 —— 界面不能再说"已还原"。
+            res["note"] = "写入已经测完，但**原档位没能还回去**（"
+                          + res["restore_error"]!.GetValue<string>() + "）：键盘背光停在测试档位 "
+                          + $"{res["wrote"]}，请手动切回原来的 {res["before"]}。";
         }
-        else if (!res.ContainsKey("error"))
+        else if (!res["effective"]!.GetValue<bool>() && !res.ContainsKey("error"))
         {
             res["note"] = IsAdmin()
                 ? "命令已下发但 EC 未接受。0x0100 是含 APMD/PERM/LKB* 的大分支，"

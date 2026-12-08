@@ -696,11 +696,13 @@ public partial class SysView : UserControl
                 // 第二条提示：需要管理员权限 / 原档位没还回去 —— 两种都要单独再说一次
                 var note = raw["note"] is JsonValue nv && nv.TryGetValue(out string? nt)
                            && !string.IsNullOrEmpty(nt) ? nt : null;
+                // 老版本后端没有 restored 字段，按"已还原"兼容；新版本明确 false 时不许再说已还原
+                var restored = raw["restored"] is not JsonValue rv || !rv.TryGetValue(out bool rb) || rb;
 
                 if (effective)
-                    // 有 note 就说明"没还回去"，正句里别再说「已还原」（两句会自相矛盾）
+                    // 有 note / restored=false 就说明"没还回去"，正句里别再说「已还原」
                     Toast($"写入生效 ✓ 档位 {before}→{wrote}，读回 {readback}"
-                          + (note is null ? "，已还原" : ""), true);
+                          + (note is null && restored ? "，已还原" : ""), true);
                 else
                     Toast($"写入未生效 ✗ 写到 {wrote}，读回仍是 {readback}", false);
 
