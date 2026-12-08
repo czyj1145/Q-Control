@@ -4,11 +4,15 @@ using QControl.Core.Devices;
 namespace QControl.Tests;
 
 /// <summary>
-/// 未适配机型的显示名：把本机实测身份拼进去（2026-11-28 用户要求）。
+/// 显示名里的「本机是谁」：
+///   · 未适配机型 —— 名字整个来自身份（「MECHREVO GM6PQ（未适配）」）；
+///   · 已验证且型号名确认过 —— 档案名后面括注本机型号（「广达 NL5（G16 Pro）」）；
+///   · 只靠模具码家族式命中 —— **什么都不加**，名字没确认过。
 ///
-/// 为什么要有：老广达/贴牌机落到通用档案后，界面只说「未适配的广达机型（通用）」，
-/// 用户报障时说不清自己是哪台。名字取 SMBIOS/BIOS 里最接近模具事实的字段，
-/// **一个都没有就保留原名** —— 宁可显示「通用」，也不编一个名字。
+/// 为什么要有：贴牌机落到通用档案后界面只说「未适配的广达机型（通用）」，
+/// 用户报障时说不清自己是哪台；而同一份 NL5 档案又被好几家牌子认领。
+/// 名字取 SMBIOS/BIOS 里最接近事实的字段，**一个都没有就保留原名** ——
+/// 宁可显示「通用」，也不编一个名字。
 /// </summary>
 public class DeviceNamingTests
 {
@@ -91,9 +95,11 @@ public class DeviceNamingTests
     }
 
     [Fact]
-    public void 已标定的NL5不显示SMBIOS名()
+    public void 已标定且型号名确认的机器_名字后面挂本机型号()
     {
-        // 标定档案的名字是结论，不该被营销名盖掉。
+        // 同一份档案被多个牌子的同模具机型认领（七彩虹 隐星 G16 Pro / 神舟 战神 T10 Pro
+        // 都落 quanta-nl5），顶栏与报告里得能看出是哪台。主体仍是档案名（标定结论）。
+        // `隐星` 是七彩虹这条产品线的系列名，SMBIOS 里没有 ⇒ 档案用 display_names 补前缀。
         var ident = new JsonObject
         {
             ["system_vendor"] = "COLORFUL",
@@ -102,7 +108,91 @@ public class DeviceNamingTests
         };
         var dev = DeviceResolver.Resolve(ident);
         Assert.Equal("quanta-nl5", dev.Id);
+        Assert.Equal("广达 NL5（隐星G16 Pro）", dev.Name);
+    }
+
+    [Fact]
+    public void 档案声明的展示名按正则命中_写坏就照原样显示()
+    {
+        var ident = new JsonObject { ["system_product"] = "G16 Pro" };
+
+        Assert.Equal("广达 NL5（隐星G16 Pro）",
+            DeviceNaming.WithMachine("广达 NL5", ident, new JsonObject { ["^G16\\s*Pro$"] = "隐星G16 Pro" }));
+
+        // 正则写坏（手改档案的常见事故）：跳过这条、照原样显示，不能让显示名崩掉。
+        Assert.Equal("广达 NL5（G16 Pro）",
+            DeviceNaming.WithMachine("广达 NL5", ident, new JsonObject { ["^G16\\s*Pro$["] = "隐星G16 Pro" }));
+
+        // 表里没有这条型号（例如神舟那台的 QNLYS Series）：照原样，不猜商品名。
+        Assert.Equal("广达 NL5（QNLYS Series）",
+            DeviceNaming.WithMachine("广达 NL5", new JsonObject { ["system_product"] = "QNLYS Series" },
+                                     new JsonObject { ["^X99$"] = "别家" }));
+    }
+
+    [Fact]
+    public void 型号名确认过的神舟战神_挂的是SMBIOS里的系列名()
+    {
+        // 战神 T10 Pro 的 SMBIOS 只报系列名 `QNLYS Series`：界面照实写它，
+        // 不去猜商品名（猜错比不写更糟）。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "Hasee Computer",
+            ["system_product"] = "QNLYS Series",
+            ["board_product"] = "QNLYS Series",
+            ["bios_version"] = "SP261",
+            ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+        };
+
+        var dev = DeviceResolver.Resolve(ident);
+
+        Assert.Equal("quanta-nl5", dev.Id);
+        Assert.Equal("广达 NL5（QNLYS Series）", dev.Name);
+        Assert.True(dev.MachineTrusted);
+    }
+
+    [Fact]
+    public void 家族式命中但型号名没确认_不许挂型号()
+    {
+        // 隐星 G15 只靠注册表 NL5 落进家族档案，型号名不在 calibrated_for 里 ——
+        // 名字不能变成「广达 NL5（G15）」，更不能被认成 G16（那是另一台的标定）。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "COLORFUL",
+            ["system_product"] = "G15",
+            ["board_product"] = "NL5",
+            ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+        };
+
+        var dev = DeviceResolver.Resolve(ident);
+
+        Assert.Equal("quanta-nl5", dev.Id);
         Assert.Equal("广达 NL5", dev.Name);
+        Assert.False(dev.CalibratedForMachine);
+    }
+
+    [Fact]
+    public void 型号名与档案名重复就不拼()
+    {
+        // 档案名里本来就写着型号（「雷神 ZERO（NLZD · 双风扇）」/「雷神 猎刃16（NL5 · 带 Logo 灯）」）——
+        // 再括注一次就成了「雷神 ZERO（NLZD · 双风扇）（ZERO）」。带空格的名字也按同一个名字算。
+        static string ProfileName(string id)
+            => DeviceResolver.AllProfiles.First(p => p.Id == id).Raw["name"]!.GetValue<string>();
+
+        var zero = new JsonObject
+        {
+            ["system_vendor"] = "THUNDEROBOT",
+            ["system_product"] = "ZERO",
+            ["board_product"] = "NLZD",
+        };
+        Assert.Equal(ProfileName("thunderobot-zero"), DeviceResolver.Resolve(zero).Name);
+
+        var leiren = new JsonObject
+        {
+            ["system_vendor"] = "THUNDEROBOT",
+            ["system_product"] = "猎刃 16",
+            ["board_product"] = "NLZE",
+        };
+        Assert.Equal(ProfileName("thunderobot-leiren16"), DeviceResolver.Resolve(leiren).Name);
     }
 
     [Fact]

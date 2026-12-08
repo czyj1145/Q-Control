@@ -231,13 +231,43 @@ public static class DeviceResolver
 
         foreach (var p in AllProfiles)
         {
-            if (DeviceMatcher.Match(p, ident) is { } why)
-                return new Device(WithIdentName(p.Raw, ident), why, ecOverride,
-                                  calibratedForMachine: CalibratedFor(p, ident),
-                                  fromUserProfile: p.FromUser,
-                                  trustKnown: true);
+            if (DeviceMatcher.Match(p, ident) is not { } why) continue;
+
+            var calibrated = CalibratedFor(p, ident);
+
+            // 显示名里的「这台是谁」只给**已验证 ∧ 型号名确认过**（`calibrated_for` 命中）的机器：
+            // 「广达 NL5（G16 Pro）」/「广达 NL5（QNLYS Series）」——同模具换牌子的几台在顶栏、
+            // 关于页、采集报告里能一眼分开。只靠注册表 / 板号家族式命中的机器**不挂**：
+            // 那种情况型号名没确认过，挂上去等于替它认亲（隐星 G15 不许被写成 G16）。
+            var raw = p.Verified && calibrated
+                ? WithMachineName(p.Raw, ident)
+                : WithIdentName(p.Raw, ident);
+
+            return new Device(raw, why, ecOverride,
+                              calibratedForMachine: calibrated,
+                              fromUserProfile: p.FromUser,
+                              trustKnown: true);
         }
         return new Device(WithIdentName(Unsupported, ident), null, ecOverride, trustKnown: true);
+    }
+
+    /// <summary>
+    /// 已验证且型号名确认过的档案：把本机型号名括注到显示名后面（见
+    /// <see cref="DeviceNaming.WithMachine"/>）。与 <see cref="WithIdentName"/> 一样**必须克隆** ——
+    /// `AllProfiles` 是共享缓存，改 `Raw` 会把一台机器的名字带进后续每一次解析。
+    ///
+    /// 档案可以写 `display_names`（正则 → 展示名）补上 SMBIOS 里没有的系列名，
+    /// 例如 `{"^G16\\s*Pro$": "隐星G16 Pro"}`。
+    /// </summary>
+    private static JsonObject WithMachineName(JsonObject raw, JsonObject ident)
+    {
+        var baseName = raw["name"] is JsonValue nv && nv.TryGetValue<string>(out var n) ? n : "";
+        var name = DeviceNaming.WithMachine(baseName, ident, raw["display_names"] as JsonObject);
+        if (string.Equals(name, baseName, StringComparison.Ordinal)) return raw;
+
+        var clone = (JsonObject)raw.DeepClone();
+        clone["name"] = name;
+        return clone;
     }
 
     /// <summary>
