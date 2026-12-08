@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
+using QControl.Core.Concurrency;
 
 namespace QControl.App.Mem;
 
@@ -38,6 +39,8 @@ namespace QControl.App.Mem;
 internal static class MemTrim
 {
     private static readonly object Gate = new();
+    /// <summary>与 GcWatchdog 共用的占位门：两发全堆回收不许并发。</summary>
+    private static readonly SingleFlightGate Maintenance = new();
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentProcess();
@@ -137,7 +140,7 @@ internal static class MemTrim
 
     /// <summary>
     /// 真正干活：GC + LOH 压缩 + 归还工作集。返回 (before_mb, after_mb)；
-    /// 已经有一次在跑时返回 (-1,-1) —— 并发 trim 没有意义，只会互相把页换进换出。
+    /// 本类或 GcWatchdog 已经有一次在跑时返回 (-1,-1) —— 并发回收没有意义，只会互相把页换进换出。
     ///
     /// ⚠️ 2026-12-05：这里**同时量提交**（`PrivateMemorySize64`）和 **GC 堆提交**
     ///    （`GC.GetGCMemoryInfo().TotalCommittedBytes`），不再只量工作集。
@@ -160,6 +163,14 @@ internal static class MemTrim
     ///    而关窗正是它要收的那一次，看门狗在界面开着时是**故意不动手**的。
     /// </summary>
     public static (double Before, double After) Run(string why)
+    {
+        if (!Maintenance.TryEnter()) return (-1, -1);
+        try { return RunCore(why); }
+        finally { Maintenance.Exit(); }
+    }
+
+    // 原先的 Run 实现：只由抢到共享门的那一路进入。
+    private static (double Before, double After) RunCore(string why)
     {
         lock (Gate)
         {
