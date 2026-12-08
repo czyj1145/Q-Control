@@ -77,6 +77,7 @@ public sealed class GuardWatch
     public void Reset()
     {
         _active.Clear();
+        _clearedAt.Clear();          // 连冷却记录一起清：重置之后再次出现应当如实报一条
         _denied.Clear();
         _lastDeniedTotal = -1;
     }

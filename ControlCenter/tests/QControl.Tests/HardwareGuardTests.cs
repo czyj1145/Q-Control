@@ -370,4 +370,23 @@ public sealed class HardwareGuardTests
         Assert.Equal(EcWriteLog.Capacity + 10, log.Total);
         Assert.Equal((EcWriteLog.Capacity + 10) / 2, log.Denied);
     }
+
+    [Fact]
+    public void 重置会清掉重复告警的冷却记录()
+    {
+        var w = Make(out var p);
+        p.ClearSeconds = 1;
+        p.ReRaiseSeconds = 60;
+        var broken = S(ecOpen: true);
+
+        var first = w.Update(0, broken);
+        Assert.Contains(first.Raised, a => a.Code == GuardCodes.EcLinkLost);
+
+        var recovered = Feed(w, 2, 1, S());
+        Assert.Contains(recovered.Cleared, c => c == GuardCodes.EcLinkLost);
+
+        w.Reset();
+        var again = w.Update(4, broken);
+        Assert.Contains(again.Raised, a => a.Code == GuardCodes.EcLinkLost);
+    }
 }
