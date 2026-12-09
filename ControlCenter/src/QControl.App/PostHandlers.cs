@@ -1754,10 +1754,39 @@ internal static class PostHandlers
     /// <summary>
     /// 先把风扇交回 EC 固件再退（`Stop(release:true)` → `EcHal.ReleaseToEc`：
     /// `0x0206=0` 清接管标志 + 三路 UFA=`0xFF`）。直接杀进程会让 EC 一直按最后的 UFA 转。
+    ///
+    /// ⚠️ 交回失败时**不许照样退**（2026-12-09）：进程一没，EC 就一直按最后一次 UFA 转，
+    /// 没有任何东西能再把它救回来 —— 正是"强杀跳过 on_quit"那一类事故。先重试三轮
+    /// （原厂刚退出、通道抖一下都能救回来）；仍然失败就**留下来**并把曲线重新接上，
+    /// 让风扇至少继续跟着温度走，同时说清原因让调用方决定是再试还是强行退。
     /// </summary>
     private static ApiResponse Quit(AppState st, Action requestQuit)
     {
         var released = st.Fan.Stop(release: true);
+        for (var attempt = 0; attempt < 3 && ReleaseFailed(released); attempt++)
+        {
+            Thread.Sleep(400);
+            released = st.Fan.Stop(release: true);
+        }
+
+        if (ReleaseFailed(released))
+        {
+            var why = released["last_error"]?.GetValue<string>() ?? "写入被拒";
+            // 曲线接回来：钉在最后一次 UFA 上比"跟着温度走"危险得多。
+            try { st.Fan.Start(); } catch { /* 接不回来就只能维持现状，照实报错 */ }
+
+            Console.Error.WriteLine("[fan] 退出被拦下：风扇交回固件失败（" + why + "），进程继续运行。");
+            return Ok(new JsonObject
+            {
+                ["ok"] = false,
+                ["error"] = "风扇没能交回固件（" + why + "）：现在退出，风扇会一直停在最后一次写入的转速上。"
+                            + "程序已继续运行并重新接管风扇曲线；请稍后在托盘图标上再退出一次，"
+                            + "若原厂控制中心正在运行请先让它退出。",
+                ["released"] = released["released"]?.DeepClone(),
+                ["stuck"] = true,
+            });
+        }
+
         requestQuit();
         return Ok(new JsonObject
         {
@@ -1766,6 +1795,10 @@ internal static class PostHandlers
             ["stuck"] = released["stuck"]?.DeepClone(),
         });
     }
+
+    /// <summary>`released == false` = 交回这一笔真的发了但被拒（null = 本来就不用交回）。</summary>
+    private static bool ReleaseFailed(JsonObject r)
+        => r["released"] is JsonValue v && v.TryGetValue<bool>(out var failed) && !failed;
 
     // ================================================================ 硬件防护
 
