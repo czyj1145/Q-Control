@@ -58,7 +58,7 @@ internal static class EcTimingProbe
         var notes = new List<string>();
         var json = new JsonObject { ["attempted"] = true };
 
-        var reads = MachineReport.ReadCommands(st.Ec.Spec).ToList();
+        var reads = MachineReport.ReadCommands(st.Ec.Spec, st.Current.SysChannelAllowed).ToList();
         if (reads.Count == 0)
         {
             notes.Add("时序自检没做成：档案里没有可读的子命令。");

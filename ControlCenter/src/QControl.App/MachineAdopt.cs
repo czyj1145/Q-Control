@@ -195,10 +195,21 @@ internal static class MachineAdopt
         // 一旦两者不一致，所有"继承来的"结论（风扇路数、灯珠、布局）都得打问号。
         var identDevice = DeviceResolver.Resolve(identity, null, null);
 
-        var sysReadable = st.Ec.Spec.SysSub >= 0 && st.Ec.Spec.SysLayout.Count > 0;
+        // ⚠️ 2026-12-09：**读 0x0207 要这台机器先被证明有三风扇**（`SysChannelAllowed`）。
+        // 以前这里只看"档案里有没有 sys_info + sys_layout"，而 generic 档案两样都有 ——
+        // 于是未适配机型一点采集就先发三条 0x0207，在没实现这条命令的固件上直接把 EC
+        // 卡在半条命令里：采集当场"读不到数据"，之后关机要长按、拔电 30 秒。
+        // 判据与运行期（SysReadPolicy）同源：宁可少一路 SYS，也不拿别人的 EC 去赌。
+        var sysDeclared = st.Ec.Spec.SysSub >= 0 && st.Ec.Spec.SysLayout.Count > 0;
+        var sysReadable = sysDeclared && st.Current.SysChannelAllowed;
         var sysSamples = new JsonArray();
         var sysVerdict = ThirdFanVerdict.Waiting;
         var sysTicks = 0;
+        if (sysDeclared && !sysReadable)
+            selfCheck.Add("没读 SYS 第三路（0x0207）：档案没有声明这台机器有三颗风扇。"
+                          + "这条命令原厂按 SKU 才发，对不认它的固件发一次就可能让 EC 卡住"
+                          + "（采集当场读不到数据、关机要长按）。"
+                          + "要 SYS 读数请由作者按实测给这台机器一份三风扇档案。");
         // ⚠️ 2026-12-02：**不再因为"运行档案已经判三路"就跳过这一段**。
         // 旧条件是 `st.Ec.Spec.Fans < 3`，于是一台被错判成三风扇的机器（雷神 ZERO 2023：
         // 板号 NLZD 命中猎刃16）会让这条唯一能证伪它的实测整段不跑 —— 包里写着
@@ -1079,7 +1090,9 @@ internal static class MachineAdopt
         var samples = new List<LayoutSample>();
         var refs = new JsonObject { ["cpu_power"] = false, ["cpu_temp"] = false, ["gpu_temp"] = false };
 
-        var reads = MachineReport.ReadCommands(st.Ec.Spec).ToList();
+        // 0x0207 不在这张表里，除非这台机器被证明有三风扇（见 EcReadGuard）：
+        // 它是"原厂按 SKU 才发"的命令，对不认它的固件发一次就可能让 EC 卡在半条命令上。
+        var reads = MachineReport.ReadCommands(st.Ec.Spec, st.Current.SysChannelAllowed).ToList();
         if (reads.Count == 0)
         {
             notes.Add("档案里没有可读的子命令，没法采样。");

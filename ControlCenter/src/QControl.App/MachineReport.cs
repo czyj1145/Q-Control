@@ -38,9 +38,6 @@ internal static partial class MachineReport
     private static readonly string[] PrivateMarkers =
         ["序列号", "UUID", "处理器 ID", "计算机名", "料号", "标识", "安装日期"];
 
-    /// <summary>EC 铁律：0x0400 永不使用（连读都不读）。</summary>
-    private const int ForbiddenCmd = 0x0400;
-
     // ================================================================ 采集
 
     /// <summary>
@@ -243,7 +240,10 @@ internal static partial class MachineReport
             }
 
             var frames = new JsonArray();
-            foreach (var (name, sub) in ReadCommands(spec))
+            // 0x0207 不在"通读"名单里（见 EcReadGuard）：它是有条件命令，
+            // 只有档案自己声明三风扇的机器才发。这台不是 ⇒ 一条都不发，并在报告里说明。
+            var allowSys = dev.SysChannelAllowed;
+            foreach (var (name, sub) in ReadCommands(spec, allowSys))
             {
                 try
                 {
@@ -257,9 +257,15 @@ internal static partial class MachineReport
                 }
             }
             ec["frames"] = frames;
+            ec["sys_read"] = allowSys;
 
             if (frames.Count == 0)
                 notes.Add("档案里没有可读的子命令（`ec.read_only` 为空），所以没有采到原始帧。");
+            else if (!allowSys && spec.ReadOnly.Contains(EcReadGuard.ConditionalSys))
+                notes.Add("没有读 0x0207（SYS 第三路 / VGAT）：这条命令原厂按 SKU 才发，"
+                          + "对不认它的固件发一次就可能让整条 ACPI EC 事务链等超时"
+                          + "（采集当场读不到数据、之后关机要长按电源键）。"
+                          + "只有档案自己声明三风扇的机器才读它。");
 
             try
             {
@@ -278,16 +284,22 @@ internal static partial class MachineReport
     }
 
     /// <summary>
-    /// 只采**档案声明为只读**的子命令，且排除 0x0400（项目铁律：那条连读都不读）。
-    /// 未适配机型走 generic 档案，它的 read_only 里正好有 0x0200/0x0202/0x0203/0x0207。
+    /// 只采**档案声明为只读**的子命令。两道硬排除：
+    /// <list type="bullet">
+    ///   <item>`0x0400`（EC RAM 测试区）—— 连读都不读；</item>
+    ///   <item>`0x0207`（SYS 第三路 / VGAT）—— 有条件命令，只有 <paramref name="allowSysChannel"/>
+    ///     为真（档案自己声明三风扇）才发，判据见 <see cref="EcReadGuard"/>。</item>
+    /// </list>
+    /// 未适配机型走 generic 档案，它的 `read_only` 里正好有 0x0200/0x0202/0x0203/0x0207 ——
+    /// 前三条通读，最后一条**不发**。
     /// </summary>
-    internal static IEnumerable<(string Name, int Sub)> ReadCommands(EcSpec spec)
+    internal static IEnumerable<(string Name, int Sub)> ReadCommands(EcSpec spec, bool allowSysChannel)
     {
         foreach (var (name, sub) in spec.Cmd.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             if (sub is <= 0 or > 0xFFFF) continue;
-            if (sub == ForbiddenCmd) continue;
             if (!spec.ReadOnly.Contains((ushort)sub)) continue;
+            if (!EcReadGuard.Allowed((ushort)sub, allowSysChannel)) continue;
             yield return (name, sub);
         }
     }
