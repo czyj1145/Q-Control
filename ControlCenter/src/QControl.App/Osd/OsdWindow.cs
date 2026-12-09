@@ -106,14 +106,15 @@ internal sealed class OsdWindow : IDisposable
     /// </summary>
     public volatile string Mode = ModeVendorBacklight;
 
-    public const string ModeVendor = "vendor";
-    public const string ModeVendorBacklight = "vendor_backlight";
-    public const string ModeOurs = "ours";
-    public const string ModeBoth = "both";
+    // 取值本身在 Core（`OsdModes`）：降级判定（OsdVendorFallback）也读同一份，
+    // 两边各写一份字符串迟早走散。
+    public const string ModeVendor = QControl.Core.Devices.OsdModes.Vendor;
+    public const string ModeVendorBacklight = QControl.Core.Devices.OsdModes.VendorBacklight;
+    public const string ModeOurs = QControl.Core.Devices.OsdModes.Ours;
+    public const string ModeBoth = QControl.Core.Devices.OsdModes.Both;
 
     /// <summary>模式取值是否合法（HTTP/配置层用它挡脏值）。</summary>
-    public static bool ValidMode(string? mode) => mode is ModeVendor or ModeVendorBacklight
-                                                        or ModeOurs or ModeBoth;
+    public static bool ValidMode(string? mode) => QControl.Core.Devices.OsdModes.IsValid(mode);
 
     /// <summary>唯一"原厂画不出来"的类别：原厂 Assets 里没有背光那张图。</summary>
     private const string BacklightKind = "backlight";

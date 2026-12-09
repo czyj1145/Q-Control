@@ -750,11 +750,35 @@ public sealed partial class AppState
     internal void ApplyOsdMode()
     {
         var mode = ReadOsdMode();
+        _osdModeError = null;
+
+        // 原厂被卸载（或只剩残留入口）⇒ 它的 OSD 服务 `hkosdservice` 不存在、
+        // `HkeyOSDSvis.exe` 也不在。`vendor` / `vendor_backlight` 的语义是"交给原厂画"，
+        // 这时候等于把提示条关掉 —— 而默认模式恰好是 `vendor_backlight`，
+        // 用户看到的就是"按 Fn 没反应"。落到 ours 并**写回配置**：
+        // 原厂都没了，"交给原厂"这个选项本身已经没意义，留着只会每次开机再走一遍这个分支。
+        var presence = VendorInstallState;
+        if (OsdVendorFallback.ShouldFallback(mode, presence))
+        {
+            mode = OsdWindow.ModeOurs;
+            _osdModeError = OsdVendorFallback.Note(presence);
+            _model.Set(["ui", "osd_mode"], JsonValue.Create(mode));
+        }
+
         _osd.Mode = mode;
         // 「全交给原厂」= 我们一条都不画（连背光也没有 —— 原厂本来就没那张图，这是这个模式的代价）
         _osd.Enabled = mode != OsdWindow.ModeVendor;
 
-        _osdModeError = null;
+        // 服务不存在时**一条都不发**：以前照样去敲 `sc stop/start`，拿到 1060 / 1053 之后
+        // 把"原厂服务不存在"记成一条错误，界面上挂一条黄条 —— 明明一切正常。
+        // 这不是"服务起不来"，是"没有这个服务"。
+        if (presence != VendorPresence.Installed)
+        {
+            try { _mediaKeys.Set(mode is OsdWindow.ModeOurs or OsdWindow.ModeBoth); }
+            catch (Exception e) { AppendOsdError("媒体键钩子：" + e.Message); }
+            return;
+        }
+
         try
         {
             var r = mode == OsdWindow.ModeOurs
@@ -774,19 +798,27 @@ public sealed partial class AppState
                 }
             }
 
-            if (!r.Ok) _osdModeError = r.Detail;
+            if (!r.Ok) AppendOsdError(r.Detail);
         }
         catch (Exception e)
         {
-            _osdModeError = "原厂 OSD 服务操作失败：" + e.Message;
+            AppendOsdError("原厂 OSD 服务操作失败：" + e.Message);
         }
 
         try { _mediaKeys.Set(mode is OsdWindow.ModeOurs or OsdWindow.ModeBoth); }
         catch (Exception e)
         {
-            _osdModeError = (_osdModeError is null ? "" : _osdModeError + "；") + "媒体键钩子：" + e.Message;
+            AppendOsdError("媒体键钩子：" + e.Message);
         }
     }
+
+    /// <summary>
+    /// 往 `mode_error` 上追加一句。降级说明（<see cref="OsdVendorFallback.Note"/>）与
+    /// 服务操作失败可能同时发生，后者不能把前者覆盖掉 —— 否则用户只看得到"服务启动失败"，
+    /// 不知道模式已经被改过。
+    /// </summary>
+    private void AppendOsdError(string why)
+        => _osdModeError = _osdModeError is { Length: > 0 } prev ? prev + "；" + why : why;
 
     /// <summary>`POST /api/osd`：界面上操作背光/性能时也弹同一条提示（与 FN 路径一致）。</summary>
     public bool ShowOsd(string kind, string title, string subtitle,
