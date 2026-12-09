@@ -615,9 +615,9 @@ public partial class SettingsView : UserControl
             if (!ReferenceEquals(_osdModeCombo.SelectedItem, item)) _osdModeCombo.SelectedItem = item;
         }
 
-        _osdDesc.Text = vendorPresent
-            ? "FN 键的提示归谁画"
-            : "原厂控制中心不在这台机器上，前两项没有可画的东西 —— 提示条由我们提供";
+        // 一句说完，**不许折行**：这一行的说明原来是一行，折成两行会把整张卡的行高顶起来
+        // （用户按行高对齐排的版）。原因写在灰项的 ToolTip 里，那里不占高度。
+        _osdDesc.Text = vendorPresent ? "FN 键的提示归谁画" : "原厂不在，前两项不可选";
     }
 
     /// <summary>
