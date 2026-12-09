@@ -112,6 +112,15 @@ internal sealed class LocalApi
         => FakeVendorPresence ?? _state?.VendorInstallState ?? VendorPresence.Installed;
 
     /// <summary>
+    /// 本机是否可信（`Device.MachineTrusted`：档案验过 ∧ 型号名命中，或档案来自本机采集）。
+    ///
+    /// 与 <c>device_verified</c> 不是一回事：那个是**档案**的属性（这份档案在作者机器上标定过），
+    /// 本机型号没命中 `calibrated_for` 时它仍是 true，而 EC 一个字节都不发。
+    /// 关于页的机型卡按这个画，才与顶栏胶囊的「未适配」一致（2026-12-09）。
+    /// </summary>
+    public bool MachineTrusted => _state?.Current.MachineTrusted == true;
+
+    /// <summary>
     /// 当前**实际生效**的 EC 写许可（已适配机型默认就是开）。
     /// 关于页用它决定要不要摆「启用本机」—— 写都开了还摆一颗"启用"，点下去只是白重启一次。
     /// </summary>

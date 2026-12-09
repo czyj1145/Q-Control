@@ -923,18 +923,42 @@ public partial class AboutView : UserControl
         }
     }
 
-    /// <summary>卡头 tag 与说明文案：验证过 / 未适配两种口气，别让人以为"没适配就废了"。</summary>
-    private void RenderAdopt(bool verified)
+    /// <summary>
+    /// 卡头 tag 与说明文案。
+    ///
+    /// ⚠️ 判据是**本机**是否可信（`MachineTrusted`），不是档案的 `verified`（2026-12-09）：
+    ///    档案 verified 只说明"这份档案在作者机器上标定过"，本机型号没命中 `calibrated_for` 时
+    ///    EC 一个字节都不发（顶栏胶囊写着「未适配机型 · EC 已停用」）。以前这里按 verified 画，
+    ///    于是同一台机器上出现"关于页说本机已标定、胶囊说未适配"——两个界面互相打脸。
+    ///    三种状态分开说，别把"档案验过但本机没命中"混成"已适配"或"完全没适配"。
+    /// </summary>
+    private void RenderAdopt(bool trusted, bool verified)
     {
-        AdoptTagBox.Style = (Style)FindResource(verified ? "CardTag" : "CardTagWarn");
-        AdoptTag.Style = (Style)FindResource(verified ? "CardTagText" : "CardTagTextWarn");
-        AdoptTag.Text = verified ? "已验证 · 报告可选" : "未适配 · 需要这份报告";
+        AdoptTagBox.Style = (Style)FindResource(trusted ? "CardTag" : "CardTagWarn");
+        AdoptTag.Style = (Style)FindResource(trusted ? "CardTagText" : "CardTagTextWarn");
 
-        AdoptDesc.Text = verified
-            ? "本机已标定。要回归对照就采一份：报告含 EC 原始应答与写入读回值。只看读数点「只读采集」。"
-            : "本机还没适配：温度取自 CPU 内部传感器，EC 写入关闭。点「一键采集」，"
-              + "照小窗在原厂里做几步，能确认的能力才打开，没证据的如实关掉。"
-              + "采完点「启用本机」重启生效。";
+        if (trusted)
+        {
+            AdoptTag.Text = "已验证 · 报告可选";
+            AdoptDesc.Text = "本机已标定。要回归对照就采一份：报告含 EC 原始应答与写入读回值。"
+                             + "只看读数点「只读采集」。";
+            return;
+        }
+
+        if (verified)
+        {
+            // 档案验过、但本机型号不在它的标定范围内：说"本机已标定"是假的（EC 全停）。
+            AdoptTag.Text = "档案已验证 · 本机未命中";
+            AdoptDesc.Text = "本机型号未落在该档案的标定范围内，EC 读写已停用，"
+                             + "温度与占用取自 CPU / 显卡自身的传感器。"
+                             + "点「一键采集」按本机实测生成档案，采完点「启用本机」重启生效。";
+            return;
+        }
+
+        AdoptTag.Text = "未适配 · 需要这份报告";
+        AdoptDesc.Text = "本机还没适配：温度取自 CPU 内部传感器，EC 写入关闭。点「一键采集」，"
+                         + "照小窗在原厂里做几步，能确认的能力才打开，没证据的如实关掉。"
+                         + "采完点「启用本机」重启生效。";
     }
 
     // ================================================================ 版本更新
@@ -1783,8 +1807,8 @@ public partial class AboutView : UserControl
         _upBaseTick = Environment.TickCount64;
         RenderUptime();
 
-        // ---------------- 机型适配卡 ----------------
-        RenderAdopt(v.DeviceVerified == true);
+        // 机型适配卡：按**本机**是否可信画（见 RenderAdopt 的注释），不是按档案 verified。
+        RenderAdopt(_api.MachineTrusted, v.DeviceVerified == true);
 
         // ---------------- 日志卡：总开关 ----------------
         // 开关读 `enabled`（用户要不要写），状态标签读 `active` / `healthy`（到底写没写）——
