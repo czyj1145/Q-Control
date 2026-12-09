@@ -92,6 +92,19 @@ public sealed class HardwareGuardTests
         Assert.Contains(notes, n => n.Contains("gpu_warn_c"));
     }
 
+    [Theory]
+    [InlineData("write_max")]
+    [InlineData("denied_count")]
+    public void 无穷大的整数配置保持默认_不静默钳到下限(string key)
+    {
+        var cfg = JsonNode.Parse($$"""{"{{key}}":1e999}""")!.AsObject();
+        var p = GuardPolicy.FromJson(cfg, out var notes);
+
+        Assert.Equal(key == "write_max" ? 60 : 3,
+                     key == "write_max" ? p.StormMaxWrites : p.DeniedWarnCount);
+        Assert.Contains(notes, n => n.Contains(key));
+    }
+
     // ================================================================ 温度
 
     [Fact]

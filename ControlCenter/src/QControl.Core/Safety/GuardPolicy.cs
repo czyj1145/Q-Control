@@ -184,7 +184,10 @@ public sealed class GuardPolicy
     private static int ClampI(JsonNode? node, int fallback, int lo, int hi, string key, List<string> notes)
     {
         if (node is null) return fallback;
-        if (!Bounds.TryToDouble(node, out var v) || double.IsNaN(v))
+        // ⚠️ 与 ClampD 同一条规矩：NaN / 无穷都不是可用配置。早先漏了 Infinity，
+        //    `1e999` 会先被 (int) 转成 int.MinValue 再钳到下限（write_max 从 60 变 5），
+        //    看起来"配置生效了"其实是静默换了一个用户没写过的数字。
+        if (!Bounds.TryToDouble(node, out var v) || double.IsNaN(v) || double.IsInfinity(v))
         {
             notes.Add($"{key} 不是数字，已忽略（保持 {fallback}）");
             return fallback;
