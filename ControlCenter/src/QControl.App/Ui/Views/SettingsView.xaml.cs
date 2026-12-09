@@ -605,9 +605,19 @@ public partial class SettingsView : UserControl
                 item.IsEnabled = enabled;
                 if (!enabled)
                 {
+                    // ⚠️ 光设 IsEnabled=false 在点开的下拉里**看不出来**（截图实测：
+                    //    前两项文字 (175,180,189) 与可用项 (174,179,189) 几乎一样亮）——
+                    //    用户看到的是"看着能点却点不动"。压半透明度才真的像禁用。
+                    item.Opacity = 0.45;
                     item.ToolTip = "原厂控制中心不在这台机器上，它的提示条起不来";
                     // 禁用的控件默认不弹 ToolTip —— 不设这个，原因就等于没写。
                     ToolTipService.SetShowOnDisabled(item, true);
+                }
+                else
+                {
+                    // 用户后来又把原厂装回来了：清掉本地值，交还给主题和选中态 Trigger。
+                    item.ClearValue(UIElement.OpacityProperty);
+                    item.ClearValue(FrameworkElement.ToolTipProperty);
                 }
             }
 

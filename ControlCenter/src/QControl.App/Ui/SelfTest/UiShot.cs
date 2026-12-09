@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -93,6 +94,9 @@ internal static class UiShot
 
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Math.Max(300, waitMs)) };
                 var pendingFlip = flip;
+                // 假装原厂不在时顺便把「FN 提示条」展开：展开层是独立 Popup，
+                // 主图拍不到它，只能单独渲染一次（见 Save 的 popup 分支）。
+                var pendingExpand = fakeVendor is not null;
                 timer.Tick += (_, _) =>
                 {
                     // --flip：**在窗口活着的时候**切一次主题再拍。
@@ -107,13 +111,19 @@ internal static class UiShot
                             : ThemeMode.Light);
                         return;      // 下一个 tick 再拍，给重排/重画留一拍
                     }
+                    if (pendingExpand)
+                    {
+                        pendingExpand = false;
+                        if (FindOsdCombo(shotTarget) is { } combo) combo.IsDropDownOpen = true;
+                        return;      // 下一个 tick 再拍，等 Popup 生成并布局
+                    }
                     timer.Stop();
                     // ⚠️ 必须在**等满 waitMs 之后**才打印：页面第一拍数据要过一会儿才到，
                     //    Show() 之后立刻读，四项还是初始的 IsEnabled=true（这里踩过一次）。
                     if (fakeVendor is not null) DumpOsdOptions(shotTarget);
                     try
                     {
-                        Save(shotTarget, outPath);
+                        Save(shotTarget, outPath, popup: fakeVendor is not null);
                         Console.WriteLine($"[shot] 已写入 {outPath}");
                         exit = 0;
                     }
@@ -316,7 +326,7 @@ internal static class UiShot
     };
 
     /// <summary>渲染窗口的**内容根**（无边框窗口里 = 整个界面）。</summary>
-    private static void Save(Window window, string path)
+    private static void Save(Window window, string path, bool popup = false)
     {
         if (window.Content is not FrameworkElement content)
             throw new InvalidOperationException("窗口没有内容根");
@@ -335,6 +345,34 @@ internal static class UiShot
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var stream = File.Create(path);
         encoder.Save(stream);
+
+        // 展开的下拉框是**独立 Popup 窗口**，不在主窗口的视觉树里 —— 上面那张图拍不到它。
+        // 单独渲它的 Child 存成 .popup.png，灰掉的那两项才看得见。
+        if (!popup || FindOsdCombo(window) is not { } combo) return;
+
+        var layer = Descendants(combo).OfType<Popup>().FirstOrDefault(p => p.IsOpen)?.Child as FrameworkElement;
+        if (layer is null)
+        {
+            Console.WriteLine("[shot] 下拉层没打开（没找到 Popup）");
+            return;
+        }
+
+        var pw = (int)Math.Ceiling(layer.ActualWidth);
+        var ph = (int)Math.Ceiling(layer.ActualHeight);
+        if (pw <= 0 || ph <= 0)
+        {
+            Console.WriteLine($"[shot] 下拉层尺寸异常 {pw}x{ph}");
+            return;
+        }
+
+        var popupBitmap = new RenderTargetBitmap(pw, ph, 96, 96, PixelFormats.Pbgra32);
+        popupBitmap.Render(layer);
+        var popupPath = Path.ChangeExtension(path, ".popup.png");
+        var popupEncoder = new PngBitmapEncoder();
+        popupEncoder.Frames.Add(BitmapFrame.Create(popupBitmap));
+        using var popupStream = File.Create(popupPath);
+        popupEncoder.Save(popupStream);
+        Console.WriteLine($"[shot] 下拉层 {popupPath} ({pw}x{ph})");
     }
 
     /// <summary>
@@ -346,18 +384,26 @@ internal static class UiShot
     /// </summary>
     private static void DumpOsdOptions(DependencyObject root)
     {
-        foreach (var cb in Descendants(root).OfType<ComboBox>())
+        if (FindOsdCombo(root) is not { } cb)
         {
-            var items = cb.Items.OfType<ComboBoxItem>().ToList();
-            if (!items.Any(i => (string?)i.Tag == OsdModes.Vendor)) continue;
-
-            Console.WriteLine("[shot] FN 提示条选项：");
-            foreach (var item in items)
-                Console.WriteLine($"[shot]   {item.Content,-8} tag={(string?)item.Tag,-18} enabled={item.IsEnabled}");
+            Console.WriteLine("[shot] 没找到「FN 提示条」下拉框（这一页没加载？）");
             return;
         }
 
-        Console.WriteLine("[shot] 没找到「FN 提示条」下拉框（这一页没加载？）");
+        var items = cb.Items.OfType<ComboBoxItem>().ToList();
+        Console.WriteLine("[shot] FN 提示条选项：");
+        foreach (var item in items)
+            Console.WriteLine($"[shot]   {item.Content,-8} tag={(string?)item.Tag,-18} enabled={item.IsEnabled}");
+    }
+
+    private static ComboBox? FindOsdCombo(DependencyObject root)
+    {
+        foreach (var cb in Descendants(root).OfType<ComboBox>())
+        {
+            if (cb.Items.OfType<ComboBoxItem>().Any(i => (string?)i.Tag == OsdModes.Vendor))
+                return cb;
+        }
+        return null;
     }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
