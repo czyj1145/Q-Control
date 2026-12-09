@@ -144,3 +144,17 @@ docs/EVIDENCE.md
 
 # WPF 编译期临时工程（每次构建生成、随机构名，绝不入库）
 *_wpftmp.csproj
+
+# ── 仓库根下的本机工作材料（2026-12-09）：都不是源码，且多数含本机数据 ──
+#    · dist/          发版产物（安装包 / 绿色版 zip），可由构建脚本重新生成
+#    · tools/         本机部署脚本与采样 CSV（deploy-local / mem-probe / a-*.csv）
+#    · 机型档案/      作者手头的档案草稿与对账笔记（正式档案在 ControlCenter/devices/）
+#    · q_control_*.md 外部审计报告（针对已发版本的过程材料）
+#    · 用户反馈.txt   原始用户反馈，含第三方昵称与机型，不入库
+#    · .workbuddy-ai/ AI 助手的会话记忆目录
+/dist/
+/tools/
+/机型档案/
+/q_control_*.md
+/用户反馈.txt
+/.workbuddy-ai/
