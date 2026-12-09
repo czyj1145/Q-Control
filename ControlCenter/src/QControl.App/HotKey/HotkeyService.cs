@@ -111,7 +111,28 @@ internal sealed class HotkeyService : IDisposable
     private int _again;
 
     private volatile bool _perfPending;     // 本事件是 FN+3，还没处理
+
+    /// <summary>
+    /// 一次 FN+3 会被 DSDT 抛成好几个事件（轮询里 Notify）。它们彼此只差几十到几百毫秒，
+    /// 用这个窗口合并成"一次按键"：窗口内只有**第一个**事件置 <see cref="_perfPending"/>。
+    /// </summary>
+    /// <remarks>
+    /// 为什么必须在**置位处**合并，而不是在消费处按时间戳去重（2026-12-09 修）：
+    /// 消费是串行的 —— 第一个事件在 WMI 回调线程上跑完整轮（写档 ≈ 1.5 s + 阶梯 ≈ 0.9 s），
+    /// 后面的事件先被 <see cref="_perfPending"/> 记下来，等阶梯跑完才轮到它们；
+    /// 那时距"上一轮结束"早过了任何 800 ms 量级的去重门 ⇒ 同一次按键翻第二档。
+    /// 表现就是"办公直接跳狂暴、中间的档看不到"。
+    /// </remarks>
+    private const int PerfKeyMergeMs = 1200;
+
+    /// <summary>最近一次 FN+3 事件到达的时刻（合并窗口的基准）。</summary>
+    private DateTime _lastPerfKeyAt = DateTime.MinValue;
+
+    /// <summary>上一轮切档的**开始**时刻（见 <see cref="TryCyclePerfMode"/>）。</summary>
     private DateTime _lastPerfCycle = DateTime.MinValue;
+
+    /// <summary>两轮切档之间的最小间隔。从"本轮开始"计时 —— 整轮耗时（写 + 读回 + 电源计划）不算额外等待。</summary>
+    private const int PerfCycleDedupMs = 800;
 
     private string? _lastKey;
     private DateTime _lastAt = DateTime.MinValue;
@@ -239,8 +260,17 @@ internal sealed class HotkeyService : IDisposable
             ? detail[0]
             : null;
 
-        // FN+3：一次按键会连抛好几个事件，去重交给 TryCyclePerfMode
-        if (detail.Length > 1 && detail[1] == DetailPerfKey) _perfPending = true;
+        // FN+3：一次按键会连抛好几个事件，按到达时刻合并成一次（见 PerfKeyMergeMs）
+        if (detail.Length > 1 && detail[1] == DetailPerfKey)
+        {
+            lock (_dedupeLock)
+            {
+                var now = DateTime.UtcNow;
+                if ((now - _lastPerfKeyAt).TotalMilliseconds >= PerfKeyMergeMs)
+                    _perfPending = true;
+                _lastPerfKeyAt = now;
+            }
+        }
 
         // 摄像头键：原厂逻辑在 `evid==0x06` 那一族事件里看第 7 个字节（0 基 index 6）。
         // ⚠️ 触控板/麦克风/FnLock 抛的是同一族事件、同一个字节也在 1/2 之间跳，
@@ -314,18 +344,17 @@ internal sealed class HotkeyService : IDisposable
     /// </summary>
     private void TryCyclePerfMode()
     {
-        // 同一次按键会抛 3~4 个事件（DSDT 在轮询里 Notify），只认第一个。
-        // ⚠️ 这里**只判不写**：时间戳要在整轮结束（finally）才刷新。写在判断处的话，
-        //    这一轮的后续事件只要晚到 800 ms 以上就会再过一次门 —— 而一轮里
-        //    arm + SetPerfMode(0.45 s 节流×2) + FollowPowerPlan(powercfg 子进程) 轻松过 1 秒，
-        //    于是同一次按键翻两次档：「办公 → 狂暴」连跳两档（2026-11-19 审查发现）。
+        // 按键级的合并已经在 OnGmcEvent 里按到达时刻做过（见 PerfKeyMergeMs）——
+        // 真正的新按键才会走到这里。这里的门只挡"两轮切档挨得太近"，防止一轮没走完又起一轮。
+        // ⚠️ 时间戳在**进门时**就记下（不是 finally）：否则一轮跑了一秒多，去重门从结束时刻算，
+        //    等于给"整轮耗时"白送一个窗口（2026-11-19 的连跳两档就是从这里来的）。
         lock (_dedupeLock)
         {
-            if ((DateTime.UtcNow - _lastPerfCycle).TotalMilliseconds < 800) return;
+            if ((DateTime.UtcNow - _lastPerfCycle).TotalMilliseconds < PerfCycleDedupMs) return;
+            _lastPerfCycle = DateTime.UtcNow;
         }
 
-        try { CyclePerfModeCore(); }
-        finally { lock (_dedupeLock) _lastPerfCycle = DateTime.UtcNow; }
+        CyclePerfModeCore();
     }
 
     private void CyclePerfModeCore()
@@ -376,6 +405,11 @@ internal sealed class HotkeyService : IDisposable
             // 免得出现"计划是新档、EC 还是旧档"）。已是该计划则不发 —— 每次
             // setactive 都会让 Windows 整套重放一遍方案。
             FollowPowerPlan(nextKey);
+
+            // 成功路径原来一个字都不留（2026-12-09）：排障时只能靠 /api/osd 的内存记录，
+            // 而它只留最近 30 条、重启就清空。切档是用户可见的动作，值得一行。
+            Console.WriteLine($"[hotkey] FN+3：{curKey ?? "未知档位"} → {nextKey}"
+                              + $"（APMD={ToInt(r["apmd"])?.ToString() ?? "?"}）");
         }
         catch (WriteDeniedException e)
         {
