@@ -351,15 +351,16 @@ internal static class MachineProbe
         // 结论才经得起复核 —— 否则报告里那句「0x0100 的写入落到 EC 了」说的可能是无效地址。
         var probeAddr = ProbeAddr(st);
         o["addr"] = probeAddr is { } pa ? pa : null;
+        var zone = ProbeZone(st, probeAddr);
 
-        var afterLow = WriteLevel(st, backlightSub, LevelLow, statusSub, notes, probeAddr);
-        var afterHigh = WriteLevel(st, backlightSub, LevelHigh, statusSub, notes, probeAddr);
+        var afterLow = WriteLevel(st, backlightSub, LevelLow, statusSub, notes, probeAddr, zone);
+        var afterHigh = WriteLevel(st, backlightSub, LevelHigh, statusSub, notes, probeAddr, zone);
 
         if (afterLow is null || afterHigh is null)
         {
             o["attempted"] = false;
             o["skip"] = "写入后读不到 status 帧，没法比对，所以没有结论。";
-            RestoreLevel(st, backlightSub, statusSub, LevelHigh, null, notes, probeAddr);
+            RestoreLevel(st, backlightSub, statusSub, LevelHigh, null, notes, probeAddr, zone);
             o["restore_note"] = "读不回 status ⇒ 无法确认档位；已把背光恢复成最亮档（" + LevelHigh
                                 + "），原本是关着的请手动调回去。";
             // 这句话要进 report 的说明段：包里的 restore_note 只有翻 json 才看得到。
@@ -391,7 +392,7 @@ internal static class MachineProbe
             ? lv
             : LevelHigh;                 // 认不出原档位就恢复成最亮：既不黑着，也肉眼可查
 
-        var restored = RestoreLevel(st, backlightSub, statusSub, original, scan.Offset, notes, probeAddr);
+        var restored = RestoreLevel(st, backlightSub, statusSub, original, scan.Offset, notes, probeAddr, zone);
         o["original"] = scan.Offset is not null ? original : null;
         // 没有偏移 = 读不回比对点，恢复只能"尽力"⇒ 结论是 **null（不知道）**，不是 true。
         // 以前这里恒填 true：报告写着"已恢复"，用户回头发现灯变了，而包里看不出是没验还是没恢复。
@@ -414,23 +415,70 @@ internal static class MachineProbe
     /// </summary>
     private static int? ProbeAddr(AppState st)
     {
-        if (st.Model.Get("backlight", "zones") is JsonArray zones)
+        // 背光档案会被按档重放线程改写，读分区表必须和它同一把锁（同 BacklightFollow 的教训）
+        lock (st.Model.SyncRoot)
         {
-            foreach (var n in zones)
+            if (st.Model.Get("backlight", "zones") is JsonArray zones)
             {
-                if (n is JsonObject o && EcSampling.Num(o["addr"]) is { } a && a is > 0 and <= 0xFF)
-                    return (int)a;
+                foreach (var n in zones)
+                {
+                    if (n is JsonObject o && EcSampling.Num(o["addr"]) is { } a && a is > 0 and <= 0xFF)
+                        return (int)a;
+                }
             }
         }
         return null;      // 配置里没有分区 ⇒ 交给 EcHal 的默认值，行为与以前一致
     }
 
+    /// <summary>
+    /// 探针写在真实分区上（见 <see cref="ProbeAddr"/>），颜色必须带上这一区**当前**的颜色。
+    /// 旧实现用裸 `SetBacklight(level, addr: …)` —— 默认白色，于是验证完档位虽然还回去了，
+    /// 被写的那一区却从用户的配色变成白色（2026-12-09 与「EC 写入自检」同类报障）。
+    /// 这里把分区颜色 / 灯效一并取出，下发时只改 level。
+    /// </summary>
+    private static ((int Addr, int[] Rgb) Zone, int? Effect)? ProbeZone(AppState st, int? addr)
+    {
+        if (addr is not { } want) return null;
+        lock (st.Model.SyncRoot)
+        {
+            if (st.Model.Get("backlight", "zones") is not JsonArray zones) return null;
+
+            foreach (var n in zones)
+            {
+                if (n is not JsonObject o || EcSampling.Num(o["addr"]) is not { } a || (int)a != want) continue;
+                if (o["rgb"] is not JsonArray rgb || rgb.Count < 3) continue;
+                var c = new int[3];
+                for (var i = 0; i < 3; i++)
+                    c[i] = (int)Math.Clamp(Math.Round(EcSampling.Num(rgb[i]) ?? 255), 0, 255);
+                var effect = EcSampling.Num(st.Model.Get("backlight", "effect")) is { } e
+                    ? (int)Math.Clamp(Math.Round(e), 0, 15)
+                    : (int?)null;
+                return ((want, c), effect);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>只改档位：有分区配色就按原色写单区（不用整条地址，探针要的就是真实分区）。</summary>
+    private static void PushBacklight(AppState st, int level, int? addr,
+                                      ((int Addr, int[] Rgb) Zone, int? Effect)? zone)
+    {
+        if (zone is { } z)
+            st.Ec.SetBacklightZones(level, [z.Zone], z.Effect);
+        else
+            st.Ec.SetBacklight(level, addr: addr);
+        // 采样线程靠"距自家最后一次写 EC 的时间"区分 FN 调光与我们的写回响
+        // （BacklightLevelWatch.QuietMs）。采集以前漏了这一步，测试档会被记进当前档的亮度档案。
+        st.MarkBacklightEcWrite();
+    }
+
     private static Dictionary<int, uint>? WriteLevel(AppState st, ushort backlightSub, int level,
-                                                     ushort statusSub, List<string> notes, int? addr = null)
+                                                     ushort statusSub, List<string> notes, int? addr = null,
+                                                     ((int Addr, int[] Rgb) Zone, int? Effect)? zone = null)
     {
         try
         {
-            st.Ec.SetBacklight(level, addr: addr);
+            PushBacklight(st, level, addr, zone);
         }
         catch (Exception e)
         {
@@ -444,11 +492,12 @@ internal static class MachineProbe
 
     /// <summary>把档位写回去，并读回确认（读回不了也算失败，但要分开说）。</summary>
     private static bool RestoreLevel(AppState st, ushort backlightSub, ushort statusSub,
-                                     int level, int? offset, List<string> notes, int? addr = null)
+                                     int level, int? offset, List<string> notes, int? addr = null,
+                                     ((int Addr, int[] Rgb) Zone, int? Effect)? zone = null)
     {
         try
         {
-            st.Ec.SetBacklight(level, addr: addr);
+            PushBacklight(st, level, addr, zone);
             Thread.Sleep(SettleMs);
             if (offset is not { } off) return true;      // 没有偏移就没法读回，只能算"尽力恢复"
             var map = FrameMap(st, statusSub);
