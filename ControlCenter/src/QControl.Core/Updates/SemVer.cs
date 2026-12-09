@@ -110,8 +110,11 @@ public readonly record struct SemVer : IComparable<SemVer>
         var b = other.Pre.Split('.');
         for (var i = 0; i < Math.Min(a.Length, b.Length); i++)
         {
-            var an = long.TryParse(a[i], out var av);
-            var bn = long.TryParse(b[i], out var bv);
+            // ⚠️ 只把**纯数字**段当数字标识符（SemVer 2.0 §9）。`long.TryParse` 会接受
+            //    "-1" / "+1" 这类带符号的写法，而它们含有 '-' / '+'，按规范是字母数字标识符，
+            //    优先级应**高于**数字段；旧写法会把 rc.-1 排在 rc.1 前面，误判版本新旧。
+            var an = NumericId(a[i], out var av);
+            var bn = NumericId(b[i], out var bv);
             int seg;
             if (an && bn) seg = av.CompareTo(bv);
             else if (an) seg = -1;              // 数字段 < 字母段（SemVer 规定）
@@ -120,6 +123,16 @@ public readonly record struct SemVer : IComparable<SemVer>
             if (seg != 0) return seg;
         }
         return a.Length.CompareTo(b.Length);    // 前缀短的更小：beta < beta.1
+    }
+
+    /// <summary>段是不是纯数字标识符（不是 "−1" / "+1" / 空串这类带符号或空的值）。</summary>
+    private static bool NumericId(string seg, out long value)
+    {
+        value = 0;
+        if (seg.Length == 0) return false;
+        foreach (var c in seg)
+            if (!char.IsAsciiDigit(c)) return false;
+        return long.TryParse(seg, out value);           // 超长数字按字母数字段处理，不猜大小
     }
 
     public bool IsNewerThan(SemVer other) => CompareTo(other) > 0;

@@ -63,6 +63,17 @@ public sealed class UpdateVersionTests
     }
 
     [Theory]
+    // SemVer：数字标识符优先级低于字母数字标识符；"-1" 含连字符，不是数字段。
+    [InlineData("1.0.0-rc.-1", "1.0.0-rc.1")]
+    public void 比较_带符号的预发布段按字母数字段处理(string newer, string older)
+    {
+        Assert.True(SemVer.TryParse(newer, out var a));
+        Assert.True(SemVer.TryParse(older, out var b));
+        Assert.True(a.IsNewerThan(b), $"{newer} 应该比 {older} 新");
+        Assert.False(b.IsNewerThan(a));
+    }
+
+    [Theory]
     [InlineData("0.2", "0.2.0")]
     [InlineData("v0.1.0", "0.1.0")]
     [InlineData("0.1.0+abc123", "0.1.0")]
