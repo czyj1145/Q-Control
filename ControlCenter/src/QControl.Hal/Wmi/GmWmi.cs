@@ -59,6 +59,7 @@ public sealed class GmWmi : IDisposable
     /// </para>
     /// </summary>
     private volatile string? _stuck;
+    private volatile bool _disposed;
     private readonly Stopwatch _sinceLastCall = Stopwatch.StartNew();
 
     private ManagementObject? _instance;
@@ -314,6 +315,8 @@ public sealed class GmWmi : IDisposable
             // 放在最前面：这时候任何一次 Put 都可能把固件再钉一次。
             if (_stuck is { } stuck)
                 throw new EcTransportException(stuck);
+            if (_disposed)
+                throw new EcTransportException("EC 通道已释放");
 
             // 外部闸门（原厂占用 EC）先于断路器：它不是链路故障，不进失败计数、不触发探针。
             // 抛 EcTransportException 是为了让所有调用方走同一条"EC 现在不可用"的路径 ——
@@ -584,7 +587,12 @@ public sealed class GmWmi : IDisposable
     /// </summary>
     private byte[] ExchangeOnceTimed(byte[] request)
     {
-        var task = Task.Run(() => ExchangeOnce(request));
+        // ⚠️ 必须用 LongRunning 独占线程，不能用 Task.Run（2026-12-09 复核新引入的 bug）：
+        //    Exchange 是在 lock(_lock) 里同步等这一段的，本进程又到处用 Task.Run 跑 HTTP /
+        //    UI 后台活。线程池一旦被占满，新任务可能 8 秒都没轮到执行 —— 那会把"线程池忙"
+        //    误判成"EC 卡死"，而且这个任务稍后照样会发 Put（与 _stuck 的承诺相反）。
+        var task = Task.Factory.StartNew(() => ExchangeOnce(request), CancellationToken.None,
+                                         TaskCreationOptions.LongRunning, TaskScheduler.Default);
         if (task.Wait(ExchangeTimeoutMs))
             return task.GetAwaiter().GetResult();
 
@@ -625,7 +633,15 @@ public sealed class GmWmi : IDisposable
             throw;
         }
 
-        // 这只刚读回来的一定是新的，留作下一轮写入用；上一只（已 Put 过）放手
+        // 这只刚读回来的一定是新的，留作下一轮写入用；上一只（已 Put 过）放手。
+        // ⚠️ 超时的那一轮会先立 _stuck、把 Exchange 放掉，而这段仍在后台跑；
+        //    Dispose 也可能已经把实例收了。这两种情况下绝不能把 fresh 写回 _instance
+        //    （否则复活一只已释放的 COM 对象，并与 Dispose 争抢同一字段）。
+        if (_stuck is not null || _disposed)        // 两者都是 volatile 字段，直接读即可
+        {
+            fresh.Dispose();
+            return result;
+        }
         if (!ReferenceEquals(_instance, fresh))
         {
             _instance?.Dispose();
@@ -776,6 +792,7 @@ public sealed class GmWmi : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;                 // 超时的后台往返可能还在收尾，别让它复活实例
         lock (_lock)
         {
             _instance?.Dispose();
