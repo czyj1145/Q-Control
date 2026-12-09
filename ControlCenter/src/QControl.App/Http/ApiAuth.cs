@@ -79,7 +79,25 @@ internal sealed class ApiAuth
             // ⚠️ 顺序不能反（2026-12-07）：程序目录下新建的文件默认继承 Users 的读权限，
             // 若先写令牌再起 icacls 收紧，那几十毫秒里低权限进程可以抢读明文令牌。
             // 所以先落一个**空文件**、把它收紧到仅 SYSTEM/管理员，确认 ACL 到位后才写令牌。
-            if (!File.Exists(path)) File.WriteAllBytes(path, []);
+            //
+            // ⚠️ 还要防"路径被预先换成链接"（2026-12-09）：绿色版的程序目录是用户可写的，
+            //    低权限进程可以先在那里放一个指向系统文件的符号链接 / 联接点，本进程以
+            //    管理员身份写令牌时就等于**任意文件覆写**。所以：已存在就必须是普通文件，
+            //    不存在就独占新建（预置的链接会让这一步直接失败，而不是顺着链接写进去）。
+            if (File.Exists(path))
+            {
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    return new ApiAuth(null, path,
+                        "令牌路径是符号链接 / 联接点，拒绝写入（" + path + "）。"
+                        + "请把程序移到只有管理员可写的目录（安装版默认就在 Program Files）。");
+            }
+            else
+            {
+                using (new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    // 空文件即可，内容等 ACL 收紧后再写
+                }
+            }
 
             if (!Harden(path, out var why))
                 return new ApiAuth(null, path, "令牌文件没能收紧到仅管理员可读：" + why);
@@ -169,6 +187,7 @@ internal sealed class ApiAuth
     /// </summary>
     public static bool RequiresToken(string method, string path)
         => path == "/api/debug/ecram"                       // 直读 EC RAM（绕过 GMWMI 闸门）
+           || path == "/api/debug/acpi"                     // 每次都往日志目录写一批文件（免令牌会被刷盘）
            || (method == "POST" && path != "/api/app/quit"); // 其余写操作；退出豁免
 
     /// <summary>请求头里带的凭据：`X-QC-Token: &lt;hex&gt;` 或 `Authorization: Bearer &lt;hex&gt;`。</summary>
