@@ -759,6 +759,16 @@ public partial class MainWindow : Window
 
     private void OnTick(object? sender, EventArgs e)
     {
+        // ⚠️ 最小化 = 没人在看（2026-12-09）：不续全量快照的需求窗口，采样线程回到精简档
+        //    （那才是"窗口关着"的本意），顶栏与页面也一并不刷 —— 反正看不见。
+        //    只留两件与可见性无关的事：引导弹窗是独立窗口，可能正开着；更新徽章降频对一次。
+        if (WindowState == WindowState.Minimized)
+        {
+            SyncGuideWindow();
+            if (++_badgeTicks % 8 == 0) SyncUpdateBadge();
+            return;
+        }
+
         // 窗口开着还在看 = 采样线程要继续出全量快照（关窗后走精简档）
         _api.KeepUiAlive();
 

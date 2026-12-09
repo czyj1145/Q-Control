@@ -176,6 +176,20 @@ internal static class UiHost
                 _pendingPage = null;
             }
 
+            // ⚠️ 保险：这条线程上任何没被接住的异常都**先落全量堆栈再续命**。
+            //     没有 Application 就没有 DispatcherUnhandledException 兜底，一个
+            //     处理器里抛出的异常会整条线程连坐 —— 窗口凭空消失、后端照跑，
+            //     用户看到的就是"闪退"，而日志里只剩一句 Type:Message（异常对象有
+            //     堆栈，日志里却没有）。
+            //     Handled=true 只保证"窗口不消失"，该修的地方照修 —— 堆栈会说话。
+            // ⚠️ 必须**在 Show() 之前**注册（2026-12-09）：Show / ShowPage / 查更新
+            //    都在这条线程上跑，它们抛异常时兜底还没挂上，界面线程当场就没了。
+            Dispatcher.CurrentDispatcher.UnhandledException += (s, e) =>
+            {
+                Console.Error.WriteLine($"[WARN] WPF 界面未处理异常（已保住窗口）：{e.Exception}");
+                e.Handled = true;
+            };
+
             // ⚠️ 只在**真的不一样**时才切：构造里已经按启动页落过页（`--page` 就是它），
             //    这里再无条件调一次会走 ShowPage 的"重复点当前项"分支 —— 开窗第一帧
             //    就弹一条「性能 · 已刷新」，还多跑一遍 RefreshPage（powercfg / NVML 等慢读）。
@@ -191,18 +205,6 @@ internal static class UiHost
                 _pendingActivate = false;
                 window.Activate();
             }
-
-            // ⚠️ 保险：这条线程上任何没被接住的异常都**先落全量堆栈再续命**。
-            //     没有 Application 就没有 DispatcherUnhandledException 兜底，一个
-            //     处理器里抛出的异常会整条线程连坐 —— 窗口凭空消失、后端照跑，
-            //     用户看到的就是"闪退"，而日志里只剩一句 Type:Message（异常对象有
-            //     堆栈，日志里却没有）。
-            //     Handled=true 只保证"窗口不消失"，该修的地方照修 —— 堆栈会说话。
-            Dispatcher.CurrentDispatcher.UnhandledException += (s, e) =>
-            {
-                Console.Error.WriteLine($"[WARN] WPF 界面未处理异常（已保住窗口）：{e.Exception}");
-                e.Handled = true;
-            };
 
             Dispatcher.Run();
 
