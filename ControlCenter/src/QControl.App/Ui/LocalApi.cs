@@ -117,8 +117,13 @@ internal sealed class LocalApi
     /// 与 <c>device_verified</c> 不是一回事：那个是**档案**的属性（这份档案在作者机器上标定过），
     /// 本机型号没命中 `calibrated_for` 时它仍是 true，而 EC 一个字节都不发。
     /// 关于页的机型卡按这个画，才与顶栏胶囊的「未适配」一致（2026-12-09）。
+    ///
+    /// 没有后端（截图 / 自检）时按**可信**处理：与 <see cref="VendorInstallState"/> 同一条规矩 ——
+    /// "未适配"是结论性的判断，拿不到证据就不该把界面画成未适配。桩样本 app_about.json
+    /// 本来就是已验证机型，返回 false 会让关于页冒出"档案已验证 · 本机未命中"这句假话
+    /// （2026-12-09 新改动引入）。
     /// </summary>
-    public bool MachineTrusted => _state?.Current.MachineTrusted == true;
+    public bool MachineTrusted => _state?.Current.MachineTrusted ?? true;
 
     /// <summary>
     /// 当前**实际生效**的 EC 写许可（已适配机型默认就是开）。
