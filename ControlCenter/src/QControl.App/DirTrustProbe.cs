@@ -57,11 +57,10 @@ internal static class DirTrustProbe
             var aces = new List<DirAce>(rules.Count);
             foreach (FileSystemAccessRule r in rules)
             {
-                var rights = r.FileSystemRights;
-                // Write 已含 WriteData（建文件）与 AppendData（建子目录）；Modify / FullControl 更宽。
-                var write = (rights & (FileSystemRights.Write | FileSystemRights.Modify
-                                       | FileSystemRights.FullControl)) != 0;
-                var delete = (rights & (FileSystemRights.Delete | FileSystemRights.FullControl)) != 0;
+                // 权限位归一化交给 Core（单测钉死）：不能在这里用 FullControl / Modify 掩码判写
+                var rights = (int)r.FileSystemRights;
+                var write = DirTrust.RightsCanWrite(rights);
+                var delete = DirTrust.RightsCanDelete(rights);
                 aces.Add(new DirAce(((SecurityIdentifier)r.IdentityReference).Value,
                                     r.AccessControlType == AccessControlType.Deny, write, delete,
                                     (r.PropagationFlags & PropagationFlags.InheritOnly) != 0));

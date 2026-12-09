@@ -117,6 +117,44 @@ public sealed class DirTrustTests
     }
 
     [Theory]
+    // —— 只读形状：必须判成"不可写"（2026-12-09 踩过：FullControl 掩码与读位重叠，
+    //    把安装版的 BUILTIN\Users:(RX) 判成可写，闸门把装好的控制中心拦在门外）——
+    [InlineData(0x000200A9, false, false)]  // ReadAndExecute（Program Files 给 Users 的那条）
+    [InlineData(0x001200A9, false, false)]  // ReadAndExecute | Synchronize（读回来常带这一位）
+    [InlineData(0x00020089, false, false)]  // Read
+    [InlineData(unchecked((int)0xA0000000), false, false)]  // GenericRead | GenericExecute（未映射的通用位）
+    [InlineData(0x00000001, false, false)]  // ReadData
+    // —— 真写形状：必须判成"可写 / 可删" ——
+    [InlineData(0x00000116, true, false)]   // Write
+    [InlineData(0x00000002, true, false)]   // WriteData（能放文件）
+    [InlineData(0x00000004, true, false)]   // AppendData（能建子目录）
+    [InlineData(0x000301BF, true, true)]    // Modify
+    [InlineData(0x001F01FF, true, true)]    // FullControl
+    [InlineData(0x40000000, true, false)]   // GenericWrite
+    [InlineData(0x10000000, true, true)]    // GenericAll
+    [InlineData(0x00010000, true, true)]    // Delete（删掉目录本身）
+    [InlineData(0x00000040, true, true)]    // DeleteSubdirectoriesAndFiles
+    public void 权限位归一化(int rights, bool canWrite, bool canDelete)
+    {
+        Assert.Equal(canWrite, DirTrust.RightsCanWrite(rights));
+        Assert.Equal(canDelete, DirTrust.RightsCanDelete(rights));
+    }
+
+    [Fact]
+    public void 安装版目录形状放行()
+    {
+        // D:\Program Files\Q-Control 的真实 ACL：SYSTEM / Administrators / TrustedInstaller 全控，
+        // Users 只有读取与执行，属主是 Administrators —— 必须放行。
+        Assert.False(DirTrust.WritableByNonAdmin([
+            new DirAce(TrustedInstaller, false, true, true),
+            new DirAce(System, false, true, true),
+            new DirAce(Admins, false, true, true),
+            new DirAce(Users, false, DirTrust.RightsCanWrite(0x000200A9), DirTrust.RightsCanDelete(0x000200A9)),
+        ]));
+        Assert.False(DirTrust.OwnerCanRewriteAcl(Admins));
+    }
+
+    [Theory]
     [InlineData(Admins, false)]
     [InlineData(System, false)]
     [InlineData(TrustedInstaller, false)]

@@ -31,6 +31,32 @@ public readonly record struct DirAce(
 /// </summary>
 public static class DirTrust
 {
+    // ── 访问掩码里"能改这个目录里的东西"的位（数值取自 ACCESS_MASK / FileSystemRights）──
+    //
+    // ⚠️ 不能拿 FileSystemRights.FullControl / Modify 去"按位与"判写：它们是**全量掩码**，
+    //    和读权限天然有重叠位（FullControl 0x1F01FF 含 ReadPermissions 0x20000、读属性等），
+    //    于是 `BUILTIN\Users:(RX)` 这种只读项也会被判成可写 —— 安装版会被自己的闸门拦死
+    //    （2026-12-09 实测踩到）。只认下面这些**具体**的写/删位。
+    private const int RightWriteData = 0x00000002;                 // 建/写文件
+    private const int RightAppendData = 0x00000004;                // 建子目录
+    private const int RightWriteExtendedAttributes = 0x00000010;
+    private const int RightWriteAttributes = 0x00000100;
+    private const int RightDeleteSubdirectoriesAndFiles = 0x00000040;
+    private const int RightDelete = 0x00010000;                    // 删掉这个目录本身
+    private const int GenericWrite = 0x40000000;
+    private const int GenericAll = 0x10000000;
+
+    private const int WriteMask = RightWriteData | RightAppendData | RightWriteExtendedAttributes
+                                | RightWriteAttributes | RightDeleteSubdirectoriesAndFiles
+                                | RightDelete | GenericWrite | GenericAll;
+    private const int DeleteMask = RightDelete | RightDeleteSubdirectoriesAndFiles | GenericAll;
+
+    /// <summary>一条 ACE 的权限位里有没有"能在这个目录里放 / 改文件"。</summary>
+    public static bool RightsCanWrite(int rights) => (rights & WriteMask) != 0;
+
+    /// <summary>一条 ACE 的权限位里有没有"能删掉这个目录里的东西（乃至目录本身）"。</summary>
+    public static bool RightsCanDelete(int rights) => (rights & DeleteMask) != 0;
+
     /// <summary>
     /// 这些主体**本身已经握有特权**，它们能写不构成"低权限者可以提权"的风险：
     /// LocalSystem / LocalService / NetworkService / Administrators / TrustedInstaller。
