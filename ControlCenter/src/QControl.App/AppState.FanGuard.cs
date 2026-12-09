@@ -86,7 +86,16 @@ public sealed partial class AppState
 
     private static double NowSec => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
 
-    private JsonObject? GuardCfg => (_model.Presets["fan"] as JsonObject)?["guard"] as JsonObject;
+    // ⚠️ 持锁取**深拷贝**（2026-12-09）：`Set` 是原地改这棵树的，裸读会撞上并发写；
+    //    调用方只读不写（见 ApplyGuardConfig），给快照最省事也最安全。
+    private JsonObject? GuardCfg
+    {
+        get
+        {
+            lock (_model.SyncRoot)
+                return (_model.Presets["fan"] as JsonObject)?["guard"]?.DeepClone() as JsonObject;
+        }
+    }
 
     /// <summary>
     /// 自救总开关（`presets.fan.guard.enabled`，**默认开** —— 它就是给"用户什么都没配"

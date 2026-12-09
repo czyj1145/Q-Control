@@ -105,16 +105,19 @@ public sealed class ModelStore
     {
         get
         {
-            try
+            lock (_lock)
             {
-                if (_presets["ec"] is not JsonObject ec) return null;
-                var v = ec["enabled"];
-                if (v is null) return null;
-                return Devices.Device.Truthy(v);
-            }
-            catch
-            {
-                return null;    // presets 被手工改成非对象：按"没选过"处理
+                try
+                {
+                    if (_presets["ec"] is not JsonObject ec) return null;
+                    var v = ec["enabled"];
+                    if (v is null) return null;
+                    return Devices.Device.Truthy(v);
+                }
+                catch
+                {
+                    return null;    // presets 被手工改成非对象：按"没选过"处理
+                }
             }
         }
     }
@@ -258,13 +261,18 @@ public sealed class ModelStore
     /// <summary>外部（记事本）改了 model.json 就热加载，实现「Ctrl+S 即生效」。</summary>
     public bool ReloadIfChanged()
     {
-        double m;
-        try { m = LastWrite(); }
-        catch { return false; }
+        // ⚠️ 整段要持锁（2026-12-09）：`_mtime` 判定与随后的 Load→Save 是一个序列，
+        //    中间被并发写插进来会出现两个 Load→Save 互相覆盖。
+        lock (_lock)
+        {
+            double m;
+            try { m = LastWrite(); }
+            catch { return false; }
 
-        if (Math.Abs(m - _mtime) < double.Epsilon) return false;
-        try { Load(); return true; }
-        catch { return false; }
+            if (Math.Abs(m - _mtime) < double.Epsilon) return false;
+            try { Load(); return true; }
+            catch { return false; }
+        }
     }
 
     /// <summary>
@@ -321,14 +329,20 @@ public sealed class ModelStore
     /// <summary>`Get("fan", "min_duty")` —— 路径断了返回 <paramref name="fallback"/>。</summary>
     public JsonNode? Get(JsonNode? fallback, params string[] path)
     {
-        JsonNode? cur = _presets;
-        foreach (var k in path)
+        // ⚠️ 必须持锁（2026-12-09）：`Set` / `SetBacklightLink` 是**原地**改这棵树，
+        //    裸读会撞上 `JsonObject` 内部字典的并发写（读到半棵、偶发抛异常）。
+        //    `_lock` 是叶子锁（锁内只有文件 IO 与纯树操作，不回调 AppState），不会死锁。
+        lock (_lock)
         {
-            if (cur is not JsonObject o || !o.TryGetPropertyValue(k, out var next))
-                return fallback;
-            cur = next;
+            JsonNode? cur = _presets;
+            foreach (var k in path)
+            {
+                if (cur is not JsonObject o || !o.TryGetPropertyValue(k, out var next))
+                    return fallback;
+                cur = next;
+            }
+            return cur ?? fallback;
         }
-        return cur ?? fallback;
     }
 
     public JsonNode? Get(params string[] path) => Get(null, path);
