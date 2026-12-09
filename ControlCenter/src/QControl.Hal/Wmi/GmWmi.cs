@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Management;
 using QControl.Core.Devices;
 using QControl.Core.Ec;
+using QControl.Core.Model;
 
 namespace QControl.Hal.Wmi;
 
@@ -42,29 +43,32 @@ public sealed class GmWmi : IDisposable
     private const int ExchangeTimeoutMs = 8000;
 
     /// <summary>
-    /// EC 通道**已卡死**的证据（`Put` 超过 <see cref="ExchangeTimeoutMs"/> 没回来）。
+    /// EC 通道的**看门狗闩锁**（`Put` 超过 <see cref="ExchangeTimeoutMs"/> 没回来之后怎么走）。
     ///
     /// <para>
-    /// 非 null 之后所有收发一律立即失败，**一个字节都不再发**。理由：`Put` 是同步 COM 调用，
-    /// 它不返回时我们这一侧什么都做不了 —— 而 ACPI→EC 那条调用可能仍在跑、仍占着通道。
-    /// 再发一条只会往"正在处理"的通道上顶第二条，把固件彻底钉死。
+    /// 落下时所有收发一律立即失败，**一个字节都不再发** —— 因为 `Put` 是同步 COM 调用，
+    /// 它不返回时 ACPI→EC 那条调用可能仍在跑、仍占着通道，再发一条就是把第二条顶进
+    /// "正在处理"的通道，轻则回显被抢、重则固件卡在半条命令上。
     /// </para>
-    ///
     /// <para>
-    /// 为什么必须有它（2026-12-09 现场）：固件已经卡在半条命令上时，`Exchange` 里的
-    /// `lock (_lock)` 会被那个不返回的 `Put` 永久占住 —— 采样线程、采集线程、HTTP 请求
-    /// 全部挂在这个锁上，界面显示"数据未更新 580 秒"，采集永远停在第一段，而日志里
-    /// 一个字都没有。有了看门狗，最坏是"一次 8 秒 + 之后立刻报错"，用户至少能看到
-    /// 「EC 未响应，请拔电 30 秒」。
+    /// 为什么必须有（2026-12-09 现场）：固件被拖住时，`Exchange` 里的 `lock (_lock)` 会被那个
+    /// 不返回的 `Put` 占住 —— 采样线程、采集线程、HTTP 请求全挂在锁上，界面显示"数据未更新
+    /// 580 秒"、采集停在第一段，日志里一个字都没有。看门狗把最坏情况压成"一次 8 秒 + 之后立刻报错"。
     /// </para>
-    ///
     /// <para>
-    /// ⚠️ **进程级**（2026-12-09 复核）：卡死的是固件那一条通道，不是某一只 `GmWmi`。
-    /// 同进程里再 new 一只（例如按 SKU 重新探档案）绝不能拿到一张"干净的"通道继续发 ——
-    /// 那样正好把第二条命令顶进正在处理的那条通道。所以这个判定全进程共享。
+    /// ⚠️ **不再是一锤定音**（2026-12-09 晚，连续调色现场）：原来一旦判死就永久停发，
+    /// 只有重启程序能恢复 —— 而事实上 EC 往往没坏（原厂控制中心同一时刻照常可用），
+    /// 用户看到的是「我们的控制中心用不了、原厂的能开」。现在交给 <see cref="EcChannelLatch"/>：
+    /// 冷却到点、且被放弃的那次往返已经结束之后，自动放**一条读**探通，通了整段恢复，
+    /// 不通就翻倍冷却再来。判定标准仍是"通道上不许压着第二条命令"，只是不再把
+    /// "这一发慢了"当成"这条通道死了"。
+    /// </para>
+    /// <para>
+    /// ⚠️ **进程级**：卡住的是固件那一条通道，不是某一只 `GmWmi`。同进程里再 new 一只
+    /// （例如按 SKU 重新探档案）绝不能拿到一张"干净的"通道继续发。所以这个判定全进程共享。
     /// </para>
     /// </summary>
-    private static volatile string? _stuck;
+    private static readonly EcChannelLatch Channel = new();
     private volatile bool _disposed;
     private readonly Stopwatch _sinceLastCall = Stopwatch.StartNew();
 
@@ -317,12 +321,19 @@ public sealed class GmWmi : IDisposable
             if (!_owner.IsOwner && !_owner.TryAcquire())
                 throw new EcTransportException(_owner.BusyReason);
 
-            // 通道已经卡死过 ⇒ 连 Gate / 断路器都不必问，直接失败。
+            // 通道闩锁先于一切：锁死期间一个字节都不发（连 Gate / 断路器都不必问）。
             // 放在最前面：这时候任何一次 Put 都可能把固件再钉一次。
-            if (_stuck is { } stuck)
-                throw new EcTransportException(stuck);
+            // 冷却到点后它只放**一条读**探通（probe = true），写要等那条读成功之后才恢复。
             if (_disposed)
                 throw new EcTransportException("EC 通道已释放");
+
+            var latchBlock = Channel.Allow(NowSec, isWrite, out var probe);
+            if (probe)
+                Console.Error.WriteLine(
+                    "[ec] 通道闩锁：冷却到点，放一条读往返探通"
+                    + (isWrite ? "（写仍被挡）" : ""));
+            if (latchBlock is not null)
+                throw new EcTransportException(latchBlock);
 
             // 外部闸门（原厂占用 EC）先于断路器：它不是链路故障，不进失败计数、不触发探针。
             // 抛 EcTransportException 是为了让所有调用方走同一条"EC 现在不可用"的路径 ——
@@ -362,16 +373,21 @@ public sealed class GmWmi : IDisposable
                     // 那说明 EC 活着、通道还在，重发一次才是合理的。
                     sw.Stop();
                     CountOp(sw);
-                    NoteRoundTrip(sw.Elapsed.TotalSeconds, failed: true);
+                    NoteRoundTrip(sw.Elapsed.TotalSeconds, failed: true, isWrite);
                     var reason = $"{e.GetType().Name}: {e.Message}";
                     LastError = reason;
                     Breaker.Fail(NowSec, reason);
+                    NoteFailure(sub, isWrite, sw.Elapsed.TotalSeconds, reason);
+                    // 探通那条读也失败 ⇒ 闩锁重新锁上、冷却翻倍（只有它处在探通态时才会生效）
+                    if (Channel.Fail(NowSec, reason))
+                        Console.Error.WriteLine(
+                            $"[ec] 探通失败：通道仍不可用，{Channel.Cooldown:0} 秒后再试（{reason}）");
                     throw new EcTransportException(reason, e);
                 }
 
                 sw.Stop();
                 CountOp(sw);
-                NoteRoundTrip(sw.Elapsed.TotalSeconds, failed: false);
+                NoteRoundTrip(sw.Elapsed.TotalSeconds, failed: false, isWrite);
 
                 if (resp.Length != BufferSize)
                 {
@@ -391,14 +407,43 @@ public sealed class GmWmi : IDisposable
 
                 LastError = null;
                 Breaker.Success();
+                if (Channel.Success())
+                    Console.Error.WriteLine("[ec] 通道闩锁已解除：EC 恢复应答，收发全部放行");
                 return resp;
             }
         }
 
         LastError = lastReason;
         Breaker.Fail(NowSec, lastReason);
+        NoteFailure(sub, isWrite, 0, lastReason);
+        if (Channel.Fail(NowSec, lastReason))
+            Console.Error.WriteLine(
+                $"[ec] 探通失败：通道仍不可用，{Channel.Cooldown:0} 秒后再试（{lastReason}）");
         throw new EcTransportException($"EC 往返失败（试了 {tries} 次）：{lastReason}");
     }
+
+    /// <summary>
+    /// 一次**失败**往返的主日志（限频 15 秒一条）。
+    ///
+    /// <para>
+    /// 为什么非记不可（2026-12-09 晚现场）：连续调色把 EC 拖慢之后，整个会话里日志
+    /// 一个字都没有 —— 只有"6 分钟没有新行"这一个现象。失败原因只存在 `LastError` 与
+    /// 断路器状态里，用户导出日志也看不到哪条命令、等了多久、报的什么错，
+    /// 只能靠猜。写操作本来就少，限频之后不会刷屏。
+    /// </para>
+    /// </summary>
+    private static void NoteFailure(ushort sub, bool isWrite, double seconds, string reason)
+    {
+        var now = NowSec;
+        if (now - _lastFailLogAt < 15) return;
+        _lastFailLogAt = now;
+        var dir = isWrite ? "写" : "读";
+        var spent = seconds > 0 ? $" {seconds * 1000:0} ms" : "";
+        Console.Error.WriteLine($"[ec] 往返失败 {CmdTable.Hex(sub)} {dir}{spent}：{reason}");
+    }
+
+    /// <summary>上一条失败日志的时刻（限频用，静态：进程级）。</summary>
+    private static double _lastFailLogAt;
 
     /// <summary>一次往返的计数（成功 / 失败都要记，Stats 的差分才准）。</summary>
     private void CountOp(Stopwatch sw)
@@ -422,8 +467,15 @@ public sealed class GmWmi : IDisposable
     /// <summary>降速期间的读间隔（秒）。</summary>
     private const double SlowReadGap = 0.5;
 
+    /// <summary>一次**写**往返超过这个秒数就算"EC 被写拖住了"（正常写 ~46 ms）。</summary>
+    private const double SlowWriteSec = 0.6;
+
+    /// <summary>写降速期间的写/写批间隔（秒）。</summary>
+    private const double SlowWriteGap = 0.35;
+
     private int _slowHits;
     private double _slowReadGapUntil;
+    private double _slowWriteGapUntil;
 
     /// <summary>
     /// 记一次往返的耗时，连着慢就自动把**读**间隔压下来。
@@ -439,9 +491,27 @@ public sealed class GmWmi : IDisposable
     /// ⚠️ 只降不升：正常时永远按档案的 <c>read_gap</c> 走，不替没实测过的机型提速。
     /// ⚠️ 滑块拖亮度那种连续写不受影响（写有自己的间隔与写批），这里只管"读 → 读"。
     /// </para>
+    /// <para>
+    /// **写**另有一条（2026-12-09 晚，连续调色现场）：一发**写**超过 600 ms 就说明 EC 的
+    /// 状态机没跟上（`0x0100` 要等两次 `LKBE` 握手，LED 引擎被反复重触发时越等越久）。
+    /// 这时立刻停掉"写批连发"、把写间隔抬到 350 ms 并保持 60 秒 —— 用户看到的是
+    /// "调色稍慢一点"，而不是十条命令背靠背把 EC 拖到看门狗响。
+    /// 触发即生效（不需要连三发）：写本来就稀疏，一次 600 ms 已经是异常。
+    /// </para>
     /// </summary>
-    private void NoteRoundTrip(double seconds, bool failed)
+    private void NoteRoundTrip(double seconds, bool failed, bool isWrite = false)
     {
+        // 写慢：立刻降速，不参与下面"连续三次"的计数（那套是给每秒几十发的读用的）。
+        if (isWrite && seconds >= SlowWriteSec)
+        {
+            var t = NowSec;
+            if (t >= _slowWriteGapUntil)
+                Console.Error.WriteLine(
+                    $"[ec] 一次写往返 {seconds * 1000:0} ms（正常约 46 ms）⇒ 停止写批连发，"
+                    + $"写间隔临时降到 {SlowWriteGap * 1000:0} ms，{SlowHoldSeconds:0} 秒后恢复");
+            _slowWriteGapUntil = t + SlowHoldSeconds;
+        }
+
         if (!failed && seconds < SlowRoundTripSec)
         {
             _slowHits = 0;
@@ -461,6 +531,9 @@ public sealed class GmWmi : IDisposable
 
     /// <summary>当前生效的"慢往返"读间隔（没在降速期就是 0）。只在 <see cref="_lock"/> 内读。</summary>
     private double SlowReadGapNow() => NowSec < _slowReadGapUntil ? SlowReadGap : 0;
+
+    /// <summary>当前生效的"慢写"间隔（没在降速期就是 0）。只在 <see cref="_lock"/> 内读。</summary>
+    private double SlowWriteGapNow() => NowSec < _slowWriteGapUntil ? SlowWriteGap : 0;
 
     private static bool EchoMatches(byte[] resp, ushort group, ushort sub)
         => resp[0] == (byte)(group & 0xFF)
@@ -540,12 +613,14 @@ public sealed class GmWmi : IDisposable
     {
         double g;
         if (isWrite && _burstGap is { } burst)
-            g = burst;                                   // 显式写批：背靠背发
+            // 显式写批：背靠背发。但 EC 被写拖慢时**取消连发** —— 那一批里的第二条
+            // 正好是"往还在等握手的通道上顶命令"（见 NoteRoundTrip 的写降速）。
+            g = Math.Max(burst, SlowWriteGapNow());
         else if (isWrite && _lastWasWrite)
             // 写→写：同一条命令的重复写走档案 burst_gap（没标定就退回写间隔）。
             // ⚠️ 调用方显式给了 gap 就不抢它的（诊断/探针要精确控制间隔时用）。
             g = gap is null && _lastSub == sub && Spec.BurstGap > 0
-                ? Math.Clamp(Spec.BurstGap, 0.001, 5.0)
+                ? Math.Max(Math.Clamp(Spec.BurstGap, 0.001, 5.0), SlowWriteGapNow())
                 : Math.Max(gap ?? DefaultGap, Spec.MinGap);
         else if (isWrite)
             g = gap ?? 0;                                // 读→写：不等人为间隔（显式 gap 照尊重）
@@ -583,14 +658,19 @@ public sealed class GmWmi : IDisposable
     /// </summary>
     /// <summary>
     /// 带看门狗的 <see cref="ExchangeOnce"/>：`Put` 超过 <see cref="ExchangeTimeoutMs"/>
-    /// 没回来就判定通道卡死，**并把 `_stuck` 立起来**（此后一条都不再发）。
+    /// 没回来就判定通道卡死，**并交给闩锁**（<see cref="EcChannelLatch"/>）决定之后怎么走。
     ///
     /// <para>
     /// 卡住的那次调用会留在后台线程里 —— 它可能永远不返回，这是没法中断的（COM 同步调用）。
-    /// 正确性靠两道：`_stuck` 挡住 `Exchange` 入口（后续请求一条都不发），以及
+    /// 正确性靠两道：闩锁挡住 `Exchange` 入口（后续请求一条都不发），以及
     /// `ExchangeOnce` 自己在动缓冲区**之前**再判一次（挡住被放弃的那条线程继续往下走）。
     /// 少了后一道，"此后一个字节都不再发"就是空话 —— 那条线程会在用户已经去拔电时
     /// 把命令顶进通道（2026-12-09 复核）。
+    /// </para>
+    /// <para>
+    /// ⚠️ 第二道用的是**这一发自己的**放弃标记（<see cref="Attempt"/>），不再是"全进程卡死"
+    /// 这个常量：冷却到点后闩锁会放一条读探通，那条读同样走 `ExchangeOnce`，
+    /// 用全局标记会把它自己也挡死（2026-12-09 晚，改成可自愈时才允许出现探针）。
     /// </para>
     /// </summary>
     private byte[] ExchangeOnceTimed(byte[] request)
@@ -598,27 +678,42 @@ public sealed class GmWmi : IDisposable
         // ⚠️ 必须用 LongRunning 独占线程，不能用 Task.Run（2026-12-09 复核新引入的 bug）：
         //    Exchange 是在 lock(_lock) 里同步等这一段的，本进程又到处用 Task.Run 跑 HTTP /
         //    UI 后台活。线程池一旦被占满，新任务可能 8 秒都没轮到执行 —— 那会把"线程池忙"
-        //    误判成"EC 卡死"，而且这个任务稍后照样会发 Put（与 _stuck 的承诺相反）。
-        var task = Task.Factory.StartNew(() => ExchangeOnce(request), CancellationToken.None,
+        //    误判成"EC 卡死"，而且这个任务稍后照样会发 Put（与闩锁的承诺相反）。
+        var attempt = new Attempt();
+        var task = Task.Factory.StartNew(() => ExchangeOnce(request, attempt), CancellationToken.None,
                                          TaskCreationOptions.LongRunning, TaskScheduler.Default);
         if (task.Wait(ExchangeTimeoutMs))
             return task.GetAwaiter().GetResult();
 
         var reason = $"EC 未响应：一次往返超过 {ExchangeTimeoutMs / 1000} 秒没有返回。"
-                     + "固件可能卡在半条命令上（关机需长按电源键、拔电 30 秒后重启本程序）。";
-        _stuck = reason;
+                     + "固件可能卡在一条命令上。控制中心会在冷却后自动用一条读重试，"
+                     + "反复出现时请拔电 30 秒后再启动本程序。";
+        attempt.Abandoned = true;                 // 那条线程从此不许再动缓冲区
+        Channel.Arm(reason, task, NowSec);
+        Console.Error.WriteLine(
+            $"[ec] 看门狗：一次往返超过 {ExchangeTimeoutMs / 1000} 秒未返回 ⇒ 暂停全部收发，"
+            + $"{(int)EcChannelLatch.FirstCooldownSeconds} 秒后用一条读探通（{Channel.Reason}）");
         // 那次调用迟早会抛（或被放弃）；不观察它的异常，别让它污染未观察异常回调。
         _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
         throw new EcTransportException(reason);
     }
 
-    private byte[] ExchangeOnce(byte[] request)
+    /// <summary>
+    /// 一发往返的"遗弃标记"：看门狗超时后把它立起来，被放弃的那条线程在每个
+    /// **动缓冲区之前**的检查点看它一眼。
+    /// </summary>
+    private sealed class Attempt
+    {
+        public volatile bool Abandoned;
+    }
+
+    private byte[] ExchangeOnce(byte[] request, Attempt attempt)
     {
         // ⚠️ 被看门狗放弃的那一轮会**继续往下跑**（同步 COM 调用没法中断）：
-        //    `_stuck` 是在这条线程之外立的，这里必须在动缓冲区**之前**再判一次 ——
+        //    这个标记是在这条线程之外立的，这里必须在动缓冲区**之前**再判一次 ——
         //    否则"此后一个字节都不再发"就是一句空话，用户已经按提示去拔电了，
         //    这一条还会在这时把命令顶进去（2026-12-09 复核）。
-        if (_stuck is { } already) throw new EcTransportException(already);
+        if (attempt.Abandoned) throw new EcTransportException("这一发已被看门狗放弃");
 
         var mo = _instance ??= GetFreshInstance()
             ?? throw new EcTransportException("未找到 RW_GMWMI 实例（需要管理员权限？）");
@@ -627,7 +722,7 @@ public sealed class GmWmi : IDisposable
             throw new EcTransportException($"无法写入 BufferBytes：{assignDetail}");
 
         // 最后一刻再判一次：AssignBuffer 与 Put 之间是这条线程唯一还能刹住的地方。
-        if (_stuck is { } late) throw new EcTransportException(late);
+        if (attempt.Abandoned) throw new EcTransportException("这一发已被看门狗放弃");
 
         mo.Put(BufferPutOptions);
         // Put 之后必须换一只新实例读回（原对象的属性不保证刷新）。
@@ -651,10 +746,10 @@ public sealed class GmWmi : IDisposable
         }
 
         // 这只刚读回来的一定是新的，留作下一轮写入用；上一只（已 Put 过）放手。
-        // ⚠️ 超时的那一轮会先立 _stuck、把 Exchange 放掉，而这段仍在后台跑；
+        // ⚠️ 超时的那一轮会先立遗弃标记、把 Exchange 放掉，而这段仍在后台跑；
         //    Dispose 也可能已经把实例收了。这两种情况下绝不能把 fresh 写回 _instance
         //    （否则复活一只已释放的 COM 对象，并与 Dispose 争抢同一字段）。
-        if (_stuck is not null || _disposed)        // 两者都是 volatile 字段，直接读即可
+        if (attempt.Abandoned || _disposed)
         {
             fresh.Dispose();
             return result;

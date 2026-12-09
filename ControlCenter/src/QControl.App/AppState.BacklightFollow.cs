@@ -567,8 +567,12 @@ public sealed partial class AppState
     /// ⚠️ **每颗灯各有自己的灯效**：`logo_effect` / `tail_effect`（没给才退回 <paramref name="effect"/>，
     /// 即键盘那一档的）。EC 的 `dt3d` 是每条 `0x0100` 命令自带的，共用一份就是
     /// "改 Logo 的灯效，尾灯跟着一起变"（2026-12-04 报的 bug）。
+    /// ⚠️ 颜色 / 档位 / 灯效**与 EC 里已经一样的不发**（<c>force:false</c> 时）：
+    ///    改键盘颜色时这两颗灯本来没变，多发的两条 `0x0100` 只会让固件的 LED 握手更挤
+    ///    （2026-12-09 晚连续调色卡 EC 的主因之一，见 <see cref="EcHal.AlreadyApplied"/>）。
     /// </remarks>
-    internal void ApplyExtraLights(JsonObject? body, int level, int? effect)
+    /// <param name="force">true = 无条件全写（切档重放 / 熄灯恢复这类"要绝对对齐"的动作）。</param>
+    internal void ApplyExtraLights(JsonObject? body, int level, int? effect, bool force = true)
     {
         var addrs = Current.ExtraLightAddrs;
         if (addrs.Count == 0 || body is null) return;
@@ -591,6 +595,9 @@ public sealed partial class AppState
                 skipped.Add(name);
                 continue;
             }
+
+            if (!force && _ec.AlreadyApplied(addr, rgb[0], rgb[1], rgb[2], level, eff))
+                continue;                                   // EC 里已经是这个颜色，别再发
 
             _ec.SetBacklight(level, rgb[0], rgb[1], rgb[2], addr, eff);
         }

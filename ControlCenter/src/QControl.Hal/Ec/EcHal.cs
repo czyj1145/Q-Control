@@ -1634,6 +1634,31 @@ public sealed class EcHal : IDisposable
     }
 
     /// <summary>
+    /// EC 里这个地址**已经是**这份颜色 + 档位 + 灯效了吗（判据就是成功写维护的镜像）。
+    ///
+    /// <para>
+    /// 为什么要这一问（2026-12-09 晚现场）：一次键盘调色原本要发**三条** `0x0100`
+    /// —— 键盘（整条地址一条）+ Logo + 尾灯。后两条的颜色压根没变，纯粹是把
+    /// 「亮度/灯效变化要带上灯珠」那条规矩顺带执行了。而每条 `0x0100` 在固件里都要
+    /// 等两次 `LKBE` 握手，连续调十次色就是一秒里灌十几条这样的命令 —— 这正是把
+    /// EC 拖到看门狗响的那条路。颜色没变就不发，是这里唯一正确的最小化。
+    /// </para>
+    /// <para>
+    /// ⚠️ 与键盘分区的 `skipUnchanged` 同一套口径（同一个镜像、同样会失真）：
+    ///    别的进程（原厂）动过灯、或 EC 掉电丢了颜色时，镜像会偏旧 —— 那种情况
+    ///    走 `force` 的全写（恢复默认 / 全部同色 / 切档重放）刷回来。
+    /// </para>
+    /// </summary>
+    public bool AlreadyApplied(int addr, int r, int g, int b, int level, int effect)
+    {
+        lock (_ecZoneColor)
+            return _ecZoneLevel == level
+                   && _ecZoneEffect == effect
+                   && _ecZoneColor.TryGetValue(addr, out var prev)
+                   && prev == ((r << 16) | (g << 8) | b);
+    }
+
+    /// <summary>
     /// 多分区染色。
     ///
     /// 三种走法，按优先级：

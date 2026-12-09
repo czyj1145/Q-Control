@@ -588,7 +588,9 @@ internal static class PostHandlers
             {
                 var z = st.Ec.SetBacklightZones(
                     level, zones, effect, skipUnchanged: !force);
-                st.ApplyExtraLights(extraBody, level, effect);
+                // 独立灯珠同一条规矩：颜色/档位/灯效没变的**一条都不发**
+                //（一次键盘调色原本要连发三条 0x0100，多出来的两条只是在挤 EC 的 LED 握手）。
+                st.ApplyExtraLights(extraBody, level, effect, force);
                 // 我们自己写了 EC ⇒ 接下来一两拍的亮度变化不认成 FN 键（见 BacklightLevelWatch）
                 st.MarkBacklightEcWrite();
                 return z;
@@ -685,6 +687,7 @@ internal static class PostHandlers
         // 点名了哪一颗就只写哪一颗；一颗都没点名（亮度 / 灯效）才两颗都发
         var named = addrs.Keys.Where(n => body[n] is JsonArray).ToList();
         var targets = named.Count > 0 ? named : addrs.Keys.ToList();
+        var lightForce = body["force"] is JsonValue lfv && lfv.TryGetValue<bool>(out var lfb) && lfb;
 
         var extras = new JsonObject();
         foreach (var name in targets)
@@ -710,7 +713,7 @@ internal static class PostHandlers
 
         var res = Guarded(() =>
         {
-            st.ApplyExtraLights(extras, level, effect);
+            st.ApplyExtraLights(extras, level, effect, lightForce);
             st.MarkBacklightEcWrite();
             return new JsonObject
             {
