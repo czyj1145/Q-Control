@@ -9,6 +9,19 @@ public static class GuardCodes
     /// <summary>温度越过危险线（同样要求持续，只是秒数更短）。</summary>
     public const string ThermalCritical = "thermal_critical";
 
+    /// <summary>
+    /// 温度读数本身不可信（读回了越界的值），超温判据因此无从成立。
+    ///
+    /// <para>
+    /// 与「没读到」严格区分：<c>0</c> / <c>0xFFFFFFFF</c> 这类抖动值会被过滤掉，
+    /// 过滤之后温度一路就当"没有传感器"处理 —— 若传感器真的坏了、或者机器真的烧到
+    /// 量程之外，超温告警会**永远静默**。这条告警就是给那种情况兜底：
+    /// 不把越界值喂进阈值（那会在未标定机型上天天误报「温度危险」），
+    /// 但如实告诉用户"这一路温度现在判不了"。
+    /// </para>
+    /// </summary>
+    public const string TempUnreadable = "temp_unreadable";
+
     /// <summary>风扇卡死（判据在 `FanStuckGuard`，这里只负责抬成一条告警）。</summary>
     public const string FanStuck = "fan_stuck";
 
@@ -43,6 +56,7 @@ public static class GuardCodes
     {
         ThermalHigh => "温度偏高",
         ThermalCritical => "温度危险",
+        TempUnreadable => "温度读数不可信",
         FanStuck => "风扇卡死",
         EcLinkLost => "EC 无响应",
         WriteDenied => "EC 写入被拒",
@@ -121,7 +135,8 @@ public readonly record struct GuardSample(
     int DeniedWritesTotal,
     bool StormTripped,
     int StormBlocks,
-    string? EcDrift = null);
+    string? EcDrift = null,
+    string? TempUnreadable = null);
 
 /// <summary>
 /// 一拍判定的结果。

@@ -21,8 +21,10 @@ public sealed class HardwareGuardTests
         double? cpu = null, double? gpu = null,
         bool ecOpen = false, bool stuck = false,
         bool allowed = true, bool admin = true,
-        int denied = 0, bool storm = false, int blocks = 0)
-        => new(cpu, gpu, 2000, 2000, ecOpen, ecoError, stuck, "hot", 1, allowed, admin, denied, storm, blocks);
+        int denied = 0, bool storm = false, int blocks = 0,
+        string? tempBad = null)
+        => new(cpu, gpu, 2000, 2000, ecOpen, ecoError, stuck, "hot", 1, allowed, admin, denied, storm, blocks,
+               null, tempBad);
 
     private const string? ecoError = null;
 
@@ -178,6 +180,41 @@ public sealed class HardwareGuardTests
         var w = Make(out _);
         var r = Feed(w, 0, 30, S(cpu: 0, gpu: 4294967295));
 
+        Assert.Empty(r.Active);
+    }
+
+    [Fact]
+    public void 越界读数单独报读数不可信_不冒充高温()
+    {
+        var w = Make(out var p);
+        p.WarnSeconds = 6;
+        p.ClearSeconds = 4;
+
+        // 越界值照旧不进阈值判据（不误报高温），但"读回一个不可能的数"必须说出来
+        var bad = Feed(w, 0, 8, S(cpu: 0, gpu: 4294967295,
+                                 tempBad: "CPU 读回 0 ℃、GPU 读回 4294967295 ℃，超出可信范围"));
+
+        var a = Assert.Single(bad.Active);
+        Assert.Equal(GuardCodes.TempUnreadable, a.Code);
+        Assert.Equal(GuardSeverity.Warn, a.Severity);
+        Assert.Contains("4294967295", a.Detail);
+        Assert.DoesNotContain(bad.Raised, x => x.Code == GuardCodes.ThermalHigh);
+        Assert.DoesNotContain(bad.Raised, x => x.Code == GuardCodes.ThermalCritical);
+
+        // 读数恢复正常并稳定够久 ⇒ 恢复
+        var ok = Feed(w, 8.5, 8, S(cpu: 60, gpu: 55));
+        Assert.Empty(ok.Active);
+        Assert.Contains(GuardCodes.TempUnreadable, ok.Cleared);
+    }
+
+    [Fact]
+    public void 读数不可信要持续成立才报_瞬时抖动不报()
+    {
+        var w = Make(out var p);
+        p.WarnSeconds = 10;
+
+        var r = Feed(w, 0, 3, S(cpu: 60, tempBad: "CPU 读回 0 ℃"));
+        Assert.Empty(r.Raised);
         Assert.Empty(r.Active);
     }
 

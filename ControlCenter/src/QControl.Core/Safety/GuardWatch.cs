@@ -10,10 +10,11 @@ namespace QControl.Core.Safety;
 /// </para>
 ///
 /// <para>
-/// 六类判据（都要求**持续成立**，绝不一拍定案）：
+/// 七类判据（前六类都要求**持续成立**，绝不一拍定案）：
 /// <list type="number">
 /// <item><b>高温</b>：CPU / GPU 任一路越过告警线并持续 <see cref="GuardPolicy.WarnSeconds"/>；</item>
 /// <item><b>危险温度</b>：越过危险线并持续 <see cref="GuardPolicy.CritSeconds"/>（比高温短）；</item>
+/// <item><b>温度读数不可信</b>：读回了越界的值，超温判据因此无从成立（见 <see cref="GuardCodes.TempUnreadable"/>）；</item>
 /// <item><b>风扇卡死</b>：由 `FanStuckGuard` 判完传上来，这里只抬成告警（不自作主张再判一遍）；</item>
 /// <item><b>EC 无响应</b>：断路器断开（写已自动停，见 `EcBreaker`）；</item>
 /// <item><b>写入被拒</b>：本该能写的场景（有权限 + 总闸开）下，窗口内被拒 ≥ N 次；</item>
@@ -108,6 +109,14 @@ public sealed class GuardWatch
         else
             Retire(GuardCodes.ThermalHigh, now, cleared, silent: true);
 
+        // ---------------- 温度读数本身不可信 ----------------
+        // 越界读数按"没读到"处理（见 Valid），但"没读到"和"读回一个不可能的数"必须分开说：
+        // 后者要么是传感器坏了、要么是真的烧到量程之外，两种情况下超温判据都**永远不成立**，
+        // 静默才是最大的问题。是否抬这条由 App 层决定（只在 EC 偏移可信的机器上抬）。
+        Evaluate(GuardCodes.TempUnreadable, s.TempUnreadable is not null, GuardSeverity.Warn,
+            now, Policy.WarnSeconds,
+            () => s.TempUnreadable!, raised, cleared);
+
         // ---------------- 风扇卡死 ----------------
         Evaluate(GuardCodes.FanStuck, s.FanStuck, GuardSeverity.Warn, now, 0,
             () => FanStuckDetail(s), raised, cleared);
@@ -154,8 +163,21 @@ public sealed class GuardWatch
 
     // ================================================================ 判据
 
+    /// <summary>
+    /// 这一路温度能不能进阈值判据：越界值一律当"没读到"。
+    ///
+    /// <para>
+    /// 为什么要滤：EC 抖动 / 偏移读错时会吐 0 或 4294967295，那种值一旦进判据就等于
+    /// 把"高温"点着（未适配机型上会天天误报）。
+    /// </para>
+    /// <para>
+    /// ⚠️ 滤掉之后**不代表没问题**：传感器坏了或机器真的烧到量程外时，超温判据同样
+    /// 永远不成立。所以越界本身由 <see cref="GuardCodes.TempUnreadable"/> 单独报出来，
+    /// 别让"读不到"和"读到的不可能"混成同一种沉默（2026-12-09）。
+    /// </para>
+    /// </summary>
     private static double? Valid(double? t)
-        => t is { } v && v > 0 && v <= 120 ? v : null;   // 0 / 4294967295 这类抖动值不参与判据
+        => t is { } v && v > 0 && v <= 120 ? v : null;
 
     private bool HighTemp(double? cpu, double? gpu)
     {

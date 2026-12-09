@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using QControl.Core.FanCurve;
 using QControl.Core.Model;
 using QControl.Core.Safety;
 using QControl.Hal.Ec;
@@ -110,6 +111,11 @@ public sealed partial class AppState
         var swNow = SwSec;          // 断路器用单调钟（与 GmWmi 同源）
         var clockNow = NowSec;      // 写入护栏用墙钟（与 EcHal.RequireWrite 的 Now() 同源）
 
+        // 快照里的温度已经被 `FillEcFromNative` 补过（DTS 优先 / GPU 回落原生），
+        // 所以"还在越界"就意味着**每一路备选都不可信**。
+        var cpuRaw = Num(ec?["cpu_temp"]);
+        var gpuRaw = Num(ec?["gpu_temp"]);
+
         var sample = new GuardSample(
             CpuTempC: ValidTemp(I0(ec?["cpu_temp"])),
             GpuTempC: ValidTemp(I0(ec?["gpu_temp"])) ?? ValidTemp(Num(snap?["gpu"]?["temp"])),
@@ -125,7 +131,8 @@ public sealed partial class AppState
             DeniedWritesTotal: (int)Math.Min(int.MaxValue, _ec.WriteLog.Denied),
             StormTripped: _ec.Storm.Tripped(clockNow),
             StormBlocks: _ec.Storm.Blocks,
-            EcDrift: _ecDriftReason);
+            EcDrift: _ecDriftReason,
+            TempUnreadable: TempUnreadableReason(cpuRaw, gpuRaw));
 
         var res = _guardWatch.Update(NowSec, sample);
         _guardSnap = res;
@@ -141,6 +148,33 @@ public sealed partial class AppState
 
         foreach (var code in res.Cleared)
             Console.WriteLine($"[guard] 恢复：{GuardCodes.Title(code)}");
+    }
+
+    /// <summary>
+    /// 温度读回了**越界值**时的说明（null = 没有这种情况 / 这一拍根本没读到温度）。
+    ///
+    /// <para>
+    /// 越界值不喂进阈值判据（见 <c>GuardWatch.Valid</c>），但不能就这么咽下去：
+    /// 传感器坏了、或者机器真的烧到量程之外时，超温告警会**永远不成立**，而界面上那一行
+    /// 又按"没读到"整行隐藏 —— 用户看到的是"一切正常"。所以在这里如实报一条。
+    /// </para>
+    /// <para>
+    /// ⚠️ 只在**本机 EC 偏移可信**时才有意义：未适配机型借别人的命令表，读回垃圾是预期行为，
+    /// 报出来只会变成常态噪音（那些机器上 EC 本来就整路停用，见 <c>AppState</c> 的闸门）。
+    /// </para>
+    /// </summary>
+    private string? TempUnreadableReason(double? cpuRaw, double? gpuRaw)
+    {
+        if (!_device.MachineTrusted) return null;
+
+        var bad = new List<string>(2);
+        if (cpuRaw is { } c && ValidTemp(c) is null) bad.Add($"CPU 读回 {c:0.#} ℃");
+        if (gpuRaw is { } g && ValidTemp(g) is null) bad.Add($"GPU 读回 {g:0.#} ℃");
+        if (bad.Count == 0) return null;
+
+        return string.Join("、", bad)
+             + $"，超出可信范围（{FanCurveEngine.TempValidLo:0.#} ~ {FanCurveEngine.TempValidHi:0.#} ℃）："
+             + "这一路温度当前无法用于超温判定，请以机器实际表现为准。";
     }
 
     /// <summary>EC 设定被外部改写的说明（null = 没有 / 已经恢复）。</summary>
