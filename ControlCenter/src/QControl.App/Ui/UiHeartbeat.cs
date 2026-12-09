@@ -40,6 +40,11 @@ internal static class UiHeartbeat
     private static string _phase = "启动";
     private static int _started;
 
+    /// <summary>最近若干步的环形记录（卡住时整段打出来，才知道停在哪一步之后）。</summary>
+    private const int Ring = 12;
+    private static readonly string[] Steps = new string[Ring];
+    private static int _stepCount;
+
     private static double Now => Clock.Elapsed.TotalSeconds;
 
     /// <summary>界面线程每拍调一次（由窗口里的定时器调）。</summary>
@@ -50,6 +55,50 @@ internal static class UiHeartbeat
     /// 卡住时这行就是"卡在哪"的答案，所以调用点要选在会阻塞的地方。
     /// </summary>
     public static void Phase(string phase) => Volatile.Write(ref _phase, phase);
+
+    /// <summary>
+    /// 推进一步（同时更新 <see cref="Phase"/>，并进环形记录）。
+    ///
+    /// 只用一个 Phase 不够：卡住的现场只能看到"最后一步"，分不清是**卡在这一步里**
+    /// 还是**下一步根本没开始**（后者说明卡在 WPF 自己的消息/渲染那一层）。
+    /// 环形记录带上时间戳，卡住时整段打出来就分得清。
+    /// </summary>
+    public static void Step(string step)
+    {
+        var now = Now;
+        var prev = Volatile.Read(ref _phase);
+        var last = Interlocked.Read(ref _lastStepMs);
+        Volatile.Write(ref _phase, step);
+        Interlocked.Exchange(ref _lastStepMs, (long)(now * 1000));
+
+        // 慢步骤：单段超过 300 ms 就记一行（限频 5 秒）。
+        // 冻结通常不是突然发生的 —— 先是 46 ms 变成 300 ms、再变成几秒，那一行是退化曲线。
+        if (last > 0 && now - last / 1000.0 > 0.3 && now - _lastSlowLogged > 5)
+        {
+            _lastSlowLogged = now;
+            Console.Error.WriteLine($"[ui] 慢步骤：{prev} 用了 {(now - last / 1000.0) * 1000:0} ms");
+        }
+
+        var n = Interlocked.Increment(ref _stepCount);
+        Steps[(n - 1) % Ring] = $"{now:0.0}s {step}";
+    }
+
+    private static long _lastStepMs;
+    private static double _lastSlowLogged;
+
+    /// <summary>环形记录里的最近几步（最旧在前）。</summary>
+    private static string DumpSteps(int take)
+    {
+        var n = Volatile.Read(ref _stepCount);
+        var from = Math.Max(0, n - take);
+        var list = new List<string>();
+        for (var i = from; i < n; i++)
+        {
+            var s = Steps[i % Ring];
+            if (s is not null) list.Add(s);
+        }
+        return string.Join(" → ", list);
+    }
 
     /// <summary>起看门狗（只起一次；界面反复开关不影响它）。</summary>
     public static void Start()
@@ -90,6 +139,7 @@ internal static class UiHeartbeat
                     Console.Error.WriteLine(
                         $"[ui] 界面线程已 {lag:0} 秒没有心跳（最后一步：{Volatile.Read(ref _phase)}）"
                         + " —— 窗口与托盘会一起无响应；后端与 EC 是否正常看同期的 [ec] 行");
+                    Console.Error.WriteLine("[ui] 卡住前最后几步：" + DumpSteps(Ring));
                 }
             }
             else if (stalledSince >= 0)

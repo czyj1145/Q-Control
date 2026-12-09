@@ -785,25 +785,31 @@ public partial class MainWindow : Window
         // 窗口开着还在看 = 采样线程要继续出全量快照（关窗后走精简档）
         _api.KeepUiAlive();
 
-        // 卡在这里就是"整个界面不动"的那一类（见 UiHeartbeat）
-        UiHeartbeat.Phase("刷新顶栏与当前页");
+        // 下面每一段都打一个步骤标记：界面线程卡死之后，只有这些标记能说明"停在哪一段之后"
+        //（见 UiHeartbeat；一个 Phase 分不清"卡在这一段里"与"下一段根本没开始"）。
+        UiHeartbeat.Step("刷新:读快照");
         var status = _api.HasState ? _api.Status() : null;
+        UiHeartbeat.Step("刷新:顶栏");
         UpdateChips(status);
+        UiHeartbeat.Step("刷新:页面");
         Push(status);
-        UiHeartbeat.Phase("刷新完毕");
 
         // 拿到第一帧真数据 ⇒ 回到 1 秒一拍（之前是 150ms 的"等首帧"节奏，见 WarmUp）
         // ⚠️ 没有数据源（截图 / 自检 / 初始化失败）时也要收住节奏，否则它一直 150ms 空转。
+        UiHeartbeat.Step("刷新:首帧");
         if (status is not null) MarkFirstData();
         else if (!_api.HasState) MarkFirstData(hasData: false);
 
         // auto 模式下才真的读注册表；其它模式这行什么都不做
+        UiHeartbeat.Step("刷新:主题");
         UiTheme.PollSystem();
+        UiHeartbeat.Step("刷新:引导窗");
         SyncGuideWindow();
 
         // 「有新版本」的点：每 4 拍（约 2 秒）对一次。
         // 后端那份快照是内存拼的、不发请求，但也没必要半秒解析一次 JSON ——
         // 自动检查一天一次，手动检查几秒出结果，2 秒的滞后用户看不出来。
+        UiHeartbeat.Step("刷新:更新徽章");
         if (++_badgeTicks % 4 == 0) SyncUpdateBadge();
 
         // 上次崩溃（蓝屏 / 显卡驱动反复重置）导致超频 / 降压被自动关闭：进场弹一次。
@@ -812,8 +818,10 @@ public partial class MainWindow : Window
         if (!_crashNoteShown && _api.CrashDemoteNote is { Length: > 0 } crashNote)
         {
             _crashNoteShown = true;
+            UiHeartbeat.Step("刷新:崩溃提示");
             Toast(crashNote, ok: false, ms: 8000);
         }
+        UiHeartbeat.Step("刷新:空闲");
     }
 
     /// <summary>

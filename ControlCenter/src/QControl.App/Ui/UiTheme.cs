@@ -119,6 +119,7 @@ internal static class UiTheme
     {
         var next = ThemeIntent.IsLight(Mode) ? UiPalette.Light : UiPalette.Dark;
         if (ReferenceEquals(next, Palette) && notify) return;
+        UiHeartbeat.Step("主题:重灌调色板");
         Palette = next;
         next.Apply(PaletteRes);          // 重灌共享字典 —— 所有引用者一起变
         if (notify) Changed?.Invoke();

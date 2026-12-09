@@ -314,7 +314,13 @@ public sealed class GmWmi : IDisposable
         var tries = Math.Max(1, attempts ?? Attempts);
         var lastReason = "";
 
-        lock (_lock)
+        // 等锁的耗时单独量一把（见下面 NoteLockWait）：界面线程要是卡在这把锁上，
+        // 现象就是"窗口与托盘一起无响应"，而日志里只能看到"没有新行"。
+        var waitedFrom = NowSec;
+        var contended = !Monitor.TryEnter(_lock);
+        Monitor.Enter(_lock);
+        if (contended) NoteLockWait(NowSec - waitedFrom, sub, isWrite);
+        try
         {
             // 通道所有权先于一切：没拿到（另一个我们自己的进程在跑）⇒ 一个字节都不发。
             // 与 Gate 的区别见 _owner 的注释；这里的失败**不进断路器**（不是链路故障）。
@@ -412,6 +418,10 @@ public sealed class GmWmi : IDisposable
                 return resp;
             }
         }
+        finally
+        {
+            Monitor.Exit(_lock);
+        }
 
         LastError = lastReason;
         Breaker.Fail(NowSec, lastReason);
@@ -445,6 +455,38 @@ public sealed class GmWmi : IDisposable
     /// <summary>上一条失败日志的时刻（限频用，静态：进程级）。</summary>
     private static double _lastFailLogAt;
 
+    /// <summary>
+    /// 等 EC 锁超过 1 秒时记一行（限频 5 秒），并带上**等待方自己的**调用栈。
+    ///
+    /// <para>
+    /// 为什么要它（2026-12-09 晚现场）：连续调背光颜色之后，窗口与托盘一起无响应，
+    /// 后端却照常应答、EC 也没有失败与慢往返 —— 那种现象只有两种可能：
+    /// 界面线程自己阻塞在某一步，或者它排在 EC 锁上等一个很慢的采样帧。
+    /// 前者靠界面心跳的步骤标记定位，后者只能在这里量：等待方知道自己在等多久，
+    /// 也拿得到自己的栈（<c>Environment.StackTrace</c> 就是当前线程的）。
+    /// </para>
+    /// <para>
+    /// ⚠️ 只在**真的等过**（TryEnter 失败）时调用；正常路径零成本。
+    /// </para>
+    /// </summary>
+    private static void NoteLockWait(double waited, ushort sub, bool isWrite)
+    {
+        if (waited < 1) return;
+        var now = NowSec;
+        if (now - _lastLockWaitLog < 5) return;
+        _lastLockWaitLog = now;
+        Console.Error.WriteLine(
+            $"[ec] 等 EC 锁 {waited:0.0} 秒才发 {CmdTable.Hex(sub)}（{(isWrite ? "写" : "读")}，"
+            + $"线程 {Environment.CurrentManagedThreadId}）：");
+        // 栈只印前十行：再长就没人看了，足够认出是哪条调用链
+        var frames = Environment.StackTrace.Split('\n');
+        for (var i = 1; i < Math.Min(frames.Length, 12); i++)
+            if (!string.IsNullOrWhiteSpace(frames[i]))
+                Console.Error.WriteLine("    " + frames[i].Trim());
+    }
+
+    private static double _lastLockWaitLog;
+
     /// <summary>一次往返的计数（成功 / 失败都要记，Stats 的差分才准）。</summary>
     private void CountOp(Stopwatch sw)
     {
@@ -468,7 +510,7 @@ public sealed class GmWmi : IDisposable
     private const double SlowReadGap = 0.5;
 
     /// <summary>一次**写**往返超过这个秒数就算"EC 被写拖住了"（正常写 ~46 ms）。</summary>
-    private const double SlowWriteSec = 0.6;
+    private const double SlowWriteSec = 0.25;
 
     /// <summary>写降速期间的写/写批间隔（秒）。</summary>
     private const double SlowWriteGap = 0.35;

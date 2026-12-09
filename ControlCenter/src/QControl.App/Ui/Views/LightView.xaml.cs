@@ -1625,6 +1625,9 @@ public partial class LightView : UserControl
 
             var result = await Task.Run(() => _api.Post("/api/ec/backlight", body));
 
+            // 下发回到界面线程收尾（Toast / 重画标签 / 复位按钮）：卡在这里同样会冻住整个界面
+            UiHeartbeat.Step("背光:下发收尾");
+
             if (result.Ok)
             {
                 // 编辑的不是「键盘上现在这一档」⇒ 后端只落了档案、没写 EC（见 PostHandlers）。
