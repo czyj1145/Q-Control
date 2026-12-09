@@ -34,6 +34,31 @@ public sealed class GmWmi : IDisposable
 
     private readonly ManagementScope _scope;
     private readonly object _lock = new();
+
+    /// <summary>
+    /// 一次往返最多等多久。正常 200~500 ms，慢速期也到不了 2 秒 —— 8 秒还没回来，
+    /// 说明固件把这条命令卡住了，不是在"慢"。
+    /// </summary>
+    private const int ExchangeTimeoutMs = 8000;
+
+    /// <summary>
+    /// EC 通道**已卡死**的证据（`Put` 超过 <see cref="ExchangeTimeoutMs"/> 没回来）。
+    ///
+    /// <para>
+    /// 非 null 之后所有收发一律立即失败，**一个字节都不再发**。理由：`Put` 是同步 COM 调用，
+    /// 它不返回时我们这一侧什么都做不了 —— 而 ACPI→EC 那条调用可能仍在跑、仍占着通道。
+    /// 再发一条只会往"正在处理"的通道上顶第二条，把固件彻底钉死。
+    /// </para>
+    ///
+    /// <para>
+    /// 为什么必须有它（2026-12-09 现场）：固件已经卡在半条命令上时，`Exchange` 里的
+    /// `lock (_lock)` 会被那个不返回的 `Put` 永久占住 —— 采样线程、采集线程、HTTP 请求
+    /// 全部挂在这个锁上，界面显示"数据未更新 580 秒"，采集永远停在第一段，而日志里
+    /// 一个字都没有。有了看门狗，最坏是"一次 8 秒 + 之后立刻报错"，用户至少能看到
+    /// 「EC 未响应，请拔电 30 秒」。
+    /// </para>
+    /// </summary>
+    private volatile string? _stuck;
     private readonly Stopwatch _sinceLastCall = Stopwatch.StartNew();
 
     private ManagementObject? _instance;
@@ -285,6 +310,11 @@ public sealed class GmWmi : IDisposable
             if (!_owner.IsOwner && !_owner.TryAcquire())
                 throw new EcTransportException(EcOwner.BusyMessage);
 
+            // 通道已经卡死过 ⇒ 连 Gate / 断路器都不必问，直接失败。
+            // 放在最前面：这时候任何一次 Put 都可能把固件再钉一次。
+            if (_stuck is { } stuck)
+                throw new EcTransportException(stuck);
+
             // 外部闸门（原厂占用 EC）先于断路器：它不是链路故障，不进失败计数、不触发探针。
             // 抛 EcTransportException 是为了让所有调用方走同一条"EC 现在不可用"的路径 ——
             // 读路径据此整行隐藏、写路径如实回失败，绝不假装成功。
@@ -303,7 +333,7 @@ public sealed class GmWmi : IDisposable
                 byte[] resp;
                 try
                 {
-                    resp = ExchangeOnce(request);
+                    resp = ExchangeOnceTimed(request);
                 }
                 catch (Exception e)
                 {
@@ -542,6 +572,30 @@ public sealed class GmWmi : IDisposable
     ///    `ManagementClass.GetInstances()` 建 COM 枚举器 + ManagementObject + 属性字典，
     ///    是每拍 ~50 KB 托管分配和原生句柄锯齿的主要来源。路径失效会自动回退枚举。
     /// </summary>
+    /// <summary>
+    /// 带看门狗的 <see cref="ExchangeOnce"/>：`Put` 超过 <see cref="ExchangeTimeoutMs"/>
+    /// 没回来就判定通道卡死，**并把 `_stuck` 立起来**（此后一条都不再发）。
+    ///
+    /// <para>
+    /// 卡住的那次调用会留在后台线程里 —— 它可能永远不返回，这是没法中断的（COM 同步调用）。
+    /// 但不影响正确性：`_lock` 已经释放，而 `_stuck` 挡住后续所有 Put，
+    /// 不会出现两条命令同时进缓冲区。
+    /// </para>
+    /// </summary>
+    private byte[] ExchangeOnceTimed(byte[] request)
+    {
+        var task = Task.Run(() => ExchangeOnce(request));
+        if (task.Wait(ExchangeTimeoutMs))
+            return task.GetAwaiter().GetResult();
+
+        var reason = $"EC 未响应：一次往返超过 {ExchangeTimeoutMs / 1000} 秒没有返回。"
+                     + "固件可能卡在半条命令上（关机需长按电源键、拔电 30 秒后重启本程序）。";
+        _stuck = reason;
+        // 那次调用迟早会抛（或被放弃）；不观察它的异常，别让它污染未观察异常回调。
+        _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        throw new EcTransportException(reason);
+    }
+
     private byte[] ExchangeOnce(byte[] request)
     {
         var mo = _instance ??= GetFreshInstance()
@@ -551,7 +605,6 @@ public sealed class GmWmi : IDisposable
             throw new EcTransportException($"无法写入 BufferBytes：{assignDetail}");
 
         mo.Put(BufferPutOptions);
-
         // Put 之后必须换一只新实例读回（原对象的属性不保证刷新）。
         // 按路径定点 Get；路径失效时 GetFreshInstance 自己会回退到全枚举。
         var fresh = GetFreshInstance()
