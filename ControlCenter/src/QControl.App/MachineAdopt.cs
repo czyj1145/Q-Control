@@ -59,7 +59,7 @@ internal static class MachineAdopt
         //    它自己也会读一遍帧（1~2 秒），那几帧留着当证据，采样从下一轮重开。
         step(1);
         stage("读机型信息…");
-        var report = MachineReport.Collect(st, version);
+        var report = MachineReport.Collect(st, version, stage);
 
         // 采集途中原厂被计划任务/服务拉起来 ⇒ EC 通道被抢走，这一轮的帧已经不干净了。
         // 直接作废并说清原因，别交一个"看起来有数据"的废包（2026-12-06 自查）。

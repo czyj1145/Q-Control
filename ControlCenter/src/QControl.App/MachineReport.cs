@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -43,27 +44,52 @@ internal static partial class MachineReport
     /// <summary>
     /// 采一份完整报告。**慢**（注册表盲扫 + 几条 EC 往返 ≈ 1~2 s），调用方必须放后台线程。
     /// </summary>
-    public static JsonObject Collect(AppState st, string version)
+    public static JsonObject Collect(AppState st, string version, Action<string>? stage = null)
     {
+        stage ??= _ => { };
         var notes = new JsonArray();
         var dev = st.Current;
 
+        // 各段**顺序执行**（原来是对象初始化器里一次求值，顺序一样但看不见进度）。
+        // 为什么拆开：采集卡住时界面只显示"读机型信息…"，而这一段里还有注册表盲扫、
+        // WMI 硬件查询、PawnIO 加载、EC 帧读取 —— 用户和作者都看不出卡在哪一段
+        // （2026-12-09 现场：卡在第一段 580 秒，日志里一个字都没有）。
+        // 现在每段都报给 stage（采集小窗与顶栏都念它），并在日志里留"开始/完成 + 耗时"。
         var report = new JsonObject
         {
             ["schema"] = SchemaId,
             ["schema_version"] = SchemaVersion,
             ["created"] = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture),
-            ["app"] = AppBlock(st, version),
-            ["identity"] = Identity(st, notes),
-            ["vendor_candidates"] = Candidates(notes),
-            ["vendor_processes"] = Processes(st),
-            ["device"] = dev.View(),
-            ["ec"] = EcBlock(st, dev, notes),
-            ["hardware"] = HardwareBlock(st, notes),
-            ["pawnio"] = PawnioBlock(st, notes),
-            ["firmware_pl"] = FirmwarePlBlock(st),
+            ["app"] = null,
+            ["identity"] = null,
+            ["vendor_candidates"] = null,
+            ["vendor_processes"] = null,
+            ["device"] = null,
+            ["ec"] = null,
+            ["hardware"] = null,
+            ["pawnio"] = null,
+            ["firmware_pl"] = null,
             ["self_check"] = notes,
         };
+
+        void Step(string label, Action work)
+        {
+            stage(label);
+            var sw = Stopwatch.StartNew();
+            Console.WriteLine($"[adopt] 开始：{label}");
+            work();
+            Console.WriteLine($"[adopt] 完成：{label}（{sw.ElapsedMilliseconds} ms）");
+        }
+
+        Step("读应用信息…", () => report["app"] = AppBlock(st, version));
+        Step("读机型身份…", () => report["identity"] = Identity(st, notes));
+        Step("扫原厂注册表…", () => report["vendor_candidates"] = Candidates(notes));
+        Step("枚举原厂进程…", () => report["vendor_processes"] = Processes(st));
+        report["device"] = dev.View();
+        Step("读 EC 帧…", () => report["ec"] = EcBlock(st, dev, notes));
+        Step("读硬件信息…", () => report["hardware"] = HardwareBlock(st, notes));
+        Step("读 PawnIO 通道…", () => report["pawnio"] = PawnioBlock(st, notes));
+        Step("读固件功耗墙…", () => report["firmware_pl"] = FirmwarePlBlock(st));
 
         // 头部给一句"为什么你要看这份东西"，省得开发者再解释一遍
         report["how_to_use"] =
