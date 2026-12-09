@@ -66,6 +66,8 @@ public partial class MainWindow : Window
 
     private readonly LocalApi _api;
     private readonly DispatcherTimer _timer;
+    /// <summary>界面心跳（见 <see cref="UiHeartbeat"/>）：1 秒一跳，给看门狗一条时间戳。</summary>
+    private readonly DispatcherTimer _beat;
     /// <summary>「上次崩溃已自动关闭超频 / 降压」的提示只弹一次（每个界面会话）。</summary>
     private bool _crashNoteShown;
     private readonly Dictionary<string, ToggleButton> _nav = new();
@@ -239,9 +241,17 @@ public partial class MainWindow : Window
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = WarmupTick };
         _timer.Tick += OnTick;
 
+        // 界面心跳（见 UiHeartbeat）：1 秒一跳，卡住时后台那条线程会留下"卡了多久 + 卡在哪一步"。
+        // ⚠️ 用 Send 优先级、独立于刷新定时器：刷新那套在忙的时候本来就会拖慢，
+        //    拿它当心跳会把"页面在渲染"误报成"界面线程死了"。
+        UiHeartbeat.Start();
+        _beat = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromSeconds(1) };
+        _beat.Tick += (_, _) => UiHeartbeat.Beat();
+        _beat.Start();
+
         UiTheme.Changed += OnThemeChanged;
         // 主窗口关掉时把引导小窗一并收掉（不设 Owner，最小化 Q-Control 时它要继续浮着）
-        Closed += (_, _) => CloseGuideWindow();
+        Closed += (_, _) => { CloseGuideWindow(); UiHeartbeat.Reset(); };
         _ctorMs = _openClock.ElapsedMilliseconds;
         Loaded += (_, _) =>
         {
@@ -622,6 +632,9 @@ public partial class MainWindow : Window
     {
         if (!Meta.TryGetValue(key, out var meta)) return;
 
+        // 切页是同步渲染（首次进页还要建整棵可视树）；卡住时这行说明是哪一页（见 UiHeartbeat）
+        UiHeartbeat.Phase("切页：" + meta.Title);
+
         _lastPage = key;          // 提权重启时用，见 MainWindow.Elevate.cs
         // 重复点当前这一项（侧栏已选中）不算翻页：刷新照做，但**不要再播一次转场** ——
         // 那看起来像"闪了一下"，而不是"切过去了"。
@@ -772,9 +785,12 @@ public partial class MainWindow : Window
         // 窗口开着还在看 = 采样线程要继续出全量快照（关窗后走精简档）
         _api.KeepUiAlive();
 
+        // 卡在这里就是"整个界面不动"的那一类（见 UiHeartbeat）
+        UiHeartbeat.Phase("刷新顶栏与当前页");
         var status = _api.HasState ? _api.Status() : null;
         UpdateChips(status);
         Push(status);
+        UiHeartbeat.Phase("刷新完毕");
 
         // 拿到第一帧真数据 ⇒ 回到 1 秒一拍（之前是 150ms 的"等首帧"节奏，见 WarmUp）
         // ⚠️ 没有数据源（截图 / 自检 / 初始化失败）时也要收住节奏，否则它一直 150ms 空转。
