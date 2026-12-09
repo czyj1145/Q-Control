@@ -141,6 +141,20 @@ internal static class UiHeartbeat
                         + " —— 窗口与托盘会一起无响应；后端与 EC 是否正常看同期的 [ec] 行");
                     Console.Error.WriteLine("[ui] 卡住前最后几步：" + DumpSteps(Ring));
                 }
+
+                // 卡到 20 秒还没有恢复 ⇒ 落一份转储（见 StallDumper 的注释：进程是提权跑的，
+                // 外面拿不到托管栈，只有它自己能留下现场）。一个进程只写一次。
+                // ⚠️ 写 300 MB 级文件要几秒，放在这条后台线程上，绝不碰界面线程。
+                if (Now - stalledSince >= StallDumper.AfterSeconds && !StallDumper.AlreadyDumped)
+                {
+                    var dir = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                        "Q-Control", "logs");
+                    var dmp = StallDumper.Dump(dir, out var why);
+                    Console.Error.WriteLine(dmp is not null
+                        ? $"[ui] 已写下卡死现场：{dmp}（dotnet-dump analyze 可看 clrstack -all）"
+                        : $"[ui] 写卡死现场失败：{why}");
+                }
             }
             else if (stalledSince >= 0)
             {
