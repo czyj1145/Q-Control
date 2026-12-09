@@ -730,7 +730,12 @@ public sealed partial class AppState
     public VendorUiState VendorUi()
     {
         var any = false;
-        foreach (var exe in VendorProcs)
+        // ⚠️ 这里必须与后端采集闸门的 `VendorEcAlive` / `EcContention` 同一份名单：
+        //    只数会碰 EC 的三只。Hotkey OSD 那两只（HkeyOSDSvis / HkeyUserPS）实测不碰
+        //    RW_GMWMI，很多机器长期共存；旧写法把它们算进 any，于是"只有原厂 OSD 在跑"
+        //    也会返回 NoWindow ⇒ 采集对话框平白要求用户退掉 OSD，而后端闸门其实早就放行了
+        //    （两边判定不一致，2026-12-09 复核）。
+        foreach (var exe in EcContention.EcClients)
         {
             Process[] procs;
             try
