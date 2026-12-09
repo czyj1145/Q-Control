@@ -555,8 +555,12 @@ internal static class Program
                 var s = state;
                 Router.UseRealData(path => path switch
                 {
+                    // ⚠️ 读**缓存帧**（`CachedFullStatus`），不在请求里现算（2026-12-09）：
+                    //    `Status()` 会在 `_sampleLock` 里同步跑一遍全量读数（EC 往返 + SMART +
+                    //    磁盘枚举），本机任何进程都能免令牌打这个口 —— 每个请求都现算一遍
+                    //    就等于让采样线程排队、EC 往返被放大。类注释也是这么约定的。
                     "/api/status" => System.Text.Json.JsonSerializer
-                        .SerializeToUtf8Bytes(s.Status(), ApiResponse.JsonOptions),
+                        .SerializeToUtf8Bytes(s.CachedFullStatus(), ApiResponse.JsonOptions),
                     "/api/history" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.History(), ApiResponse.JsonOptions),
                     "/api/model" => System.Text.Json.JsonSerializer
