@@ -166,6 +166,8 @@ internal static class Program
                   --elevated           内部标记：本进程是提权重启出来的（防止反复提权）
                   --takeover           内部标记：请已有实例退出并接管端口（界面「以管理员身份重启」用）
                   --no-elevate         不请求管理员权限，以只读模式运行（写操作一律 403）
+                  --allow-writable-dir 程序目录被非管理员可写时仍允许提权运行（默认拒绝；
+                                        只在确认这个目录别人写不了时才用）
                   --log <dir>          文件日志目录（默认 ControlCenter/logs，按天分文件）
                   --no-log             不写文件日志（只输出到控制台）
                   --help               显示本帮助
@@ -207,6 +209,23 @@ internal static class Program
         // 同样只读、不建 AppState，可与日常实例共存。见 Ui/SelfTest/UiRefreshSelfTest.cs。
         if (argv.Contains("--ui-refresh-selftest"))
             return UiEntry.RefreshSelfTest();
+
+        // ------------------------------------------------------------ 目录可信闸门
+        //
+        // 只要这次启动**会**以管理员身份跑（已经提权，或者接下来要自我提权 / 走自启任务），
+        // 程序所在目录就必须只有管理员能写。原因见 DirTrust：绿色版放在桌面这类可写位置时，
+        // 换掉目录里的 dll 就能在下次自启时拿到管理员权限，而且不会再弹一次 UAC。
+        //
+        // ⚠️ 只读诊断（--help / --selftest / --show / --no-elevate …）不参与：它们不提权，
+        //    也不注册自启任务，拦下来只会让人查不了问题。
+        if ((Elevation.IsElevated() || ElevationPlan.WantsElevation(argv))
+            && !argv.Contains(DirTrustProbe.AllowFlag)
+            && !DirTrustProbe.ExeLocationIsSafe(out var unsafeWhy))
+        {
+            Console.Error.WriteLine("[FATAL] " + unsafeWhy);
+            Console.Error.WriteLine("          只读运行（不提权、不写 EC）可以加 --no-elevate。");
+            return 8;
+        }
 
         // ------------------------------------------------------------ 自我提权
         //
