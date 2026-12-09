@@ -66,6 +66,12 @@ public partial class SettingsView : UserControl
     private readonly ComboBox _osdModeCombo;
 
     /// <summary>
+    /// 「FN 提示条」那一行的说明。原厂不在这台机器上时要换一句话 ——
+    /// 否则用户只会看到两个灰掉的选项，不知道为什么。
+    /// </summary>
+    private readonly TextBlock _osdDesc;
+
+    /// <summary>
     /// 提示条归属四选一（2026-11-25 用户定）。原厂 OSD 是单体进程，**按不了单个键**，
     /// 所以只能在这四个粒度上选；文案要让人一眼看出"另一边的代价"。
     /// </summary>
@@ -153,8 +159,10 @@ public partial class SettingsView : UserControl
         foreach (var (key, label) in OsdModes)
             _osdModeCombo.Items.Add(new ComboBoxItem { Content = label, Tag = key });
         _osdModeCombo.SelectionChanged += OsdMode_Changed;
-        UiRows.Children.Add(UiKit.MakeSetRow(this, Icons.Bell, "FN 提示条",
-            "FN 键的提示归谁画", _osdModeCombo).Root);
+        var osdRow = UiKit.MakeSetRow(this, Icons.Bell, "FN 提示条",
+            "FN 键的提示归谁画", _osdModeCombo);
+        _osdDesc = osdRow.Desc;
+        UiRows.Children.Add(osdRow.Root);
 
         // 锁定 Win 键（2026-11-21）：打游戏防误触。钩子在**本进程内**，控制中心一退出
         // 按键立刻恢复 —— 所以说明里必须写清楚，别让人以为这是改系统设置。
@@ -568,16 +576,48 @@ public partial class SettingsView : UserControl
         SaveAsync(new JsonObject { ["osd_mode"] = key }, tip);
     }
 
-    /// <summary>把下拉框贴到配置里的模式上（值没变就不动，避免每拍刷新触发一次 SelectionChanged）。</summary>
+    /// <summary>
+    /// 把下拉框贴到配置里的模式上（值没变就不动，避免每拍刷新触发一次 SelectionChanged）。
+    ///
+    /// ⚠️ 原厂不在这台机器上时，「原厂 + 补背光」「只用原厂」这两项**置灰**（2026-12-09）：
+    ///    它们的语义是"交给原厂画"，而原厂的提示条是 `hkosdservice` 拉起的 `HkeyOSDSvis.exe`，
+    ///    卸载后根本不存在 —— 后端会把模式降级成 `ours` 并写回配置（见 `OsdVendorFallback`）。
+    ///    不置灰的话，用户点一下、后端改回去、下拉框自己跳回来，看起来就是"选了没反应"。
+    ///    置灰而不是藏起来：藏了用户会以为功能被砍，置灰还能在悬停时看到原因。
+    /// </summary>
     private void SyncOsdModeCombo(string? saved)
     {
+        var vendorPresent = _api.VendorInstallState == QControl.Core.Devices.VendorPresence.Installed;
+
         var want = string.IsNullOrEmpty(saved) ? "vendor_backlight" : saved;
+        // 旧配置里可能还留着 vendor / vendor_backlight（后端写回之前的那一拍）：
+        // 这一拍先贴到 ours，别把一个灰掉的项显示成"当前选择"。
+        if (!vendorPresent && want is "vendor" or "vendor_backlight") want = "ours";
+
         foreach (var item in _osdModeCombo.Items.OfType<ComboBoxItem>())
         {
-            if ((string?)item.Tag != want) continue;
+            var key = (string?)item.Tag;
+            var vendorOnly = key is "vendor" or "vendor_backlight";
+            var enabled = vendorPresent || !vendorOnly;
+
+            if (item.IsEnabled != enabled)
+            {
+                item.IsEnabled = enabled;
+                if (!enabled)
+                {
+                    item.ToolTip = "原厂控制中心不在这台机器上，它的提示条起不来";
+                    // 禁用的控件默认不弹 ToolTip —— 不设这个，原因就等于没写。
+                    ToolTipService.SetShowOnDisabled(item, true);
+                }
+            }
+
+            if (key != want) continue;
             if (!ReferenceEquals(_osdModeCombo.SelectedItem, item)) _osdModeCombo.SelectedItem = item;
-            return;
         }
+
+        _osdDesc.Text = vendorPresent
+            ? "FN 键的提示归谁画"
+            : "原厂控制中心不在这台机器上，前两项没有可画的东西 —— 提示条由我们提供";
     }
 
     /// <summary>
