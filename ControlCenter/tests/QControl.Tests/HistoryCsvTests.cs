@@ -85,7 +85,11 @@ public sealed class HistoryCsvTests
     [InlineData("   ")]
     [InlineData("2026-10-31 22:05:12,1761920112")]                 // 列数不够
     [InlineData("2026-10-31 22:05:12,not-a-number,,,,,,")]         // t 不是数
+    [InlineData("2026-10-31 22:05:12,NaN,,,,,,")]                  // t 是 NaN
+    [InlineData("2026-10-31 22:05:12,Infinity,,,,,,")]             // t 是无穷
     [InlineData("2026-10-31 22:05:12,1761920112,,,abc,,,")]        // 读数不是数
+    [InlineData("2026-10-31 22:05:12,1761920112,NaN,,,,,,")]       // 读数是 NaN
+    [InlineData("2026-10-31 22:05:12,1761920112,,,,,-Infinity,")]  // 读数是无穷
     [InlineData(HistoryCsv.Header)]                                 // 表头本身不是数据
     public void 坏行一律丢掉_不猜(string? line)
     {

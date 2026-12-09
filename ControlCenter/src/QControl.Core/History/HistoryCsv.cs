@@ -81,7 +81,10 @@ public static class HistoryCsv
         var parts = line.Split(',');
         if (parts.Length < Columns) return false;
 
-        if (!double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var t))
+        // `double.TryParse` 会接受 "NaN" / "Infinity"：那是**损坏的存档**，不是一拍采样。
+        // 让它进来等于给曲线塞一个无法绘制的点，而且"取不到"本该写空字段（见类注释）。
+        if (!double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var t)
+            || !double.IsFinite(t))
             return false;
 
         if (!TryField(parts[2], out var cpuT)
@@ -146,7 +149,8 @@ public static class HistoryCsv
     {
         value = null;
         if (s.Length == 0) return true;              // 空 = 这一拍没有这个读数
-        if (!double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
+        if (!double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
+            || !double.IsFinite(d))
             return false;
         value = d;
         return true;
