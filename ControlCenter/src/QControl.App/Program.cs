@@ -146,6 +146,8 @@ internal static class Program
                                        gfx-confirm-unverified（未适配机型）/ guide /
                                        vendor-notrunning / vendor-nowindow / vendor-stuck /
                                        notes（更新说明弹窗）
+                  --fake-vendor <s>    截图时假装原厂的存在形态：absent / stale / installed
+                                       （拍"原厂已卸载"那一版界面用，只影响截图）
                   --flip               截图前在活窗口里切一次主题（验「切主题后是否跟着变」）
                   --ui-actions-selftest 自检"UI → PostHandlers"窄写接口（只读，不动硬件）
                   --ui-reopen-selftest 连开连关 3 次界面（验「关窗口再打开」不崩，只读）
@@ -637,7 +639,8 @@ internal static class Program
         // 退出前把风扇交回曲线转速（与正常退出同口径）—— 否则这次快照运行会留下一个钉住的 UFA。
         if (shotPath is not null)
         {
-            var code = UiEntry.Shot(state, shotPath, uiPage, shotTheme, shotWidth, shotHeight, shotWait, shotDialog, shotFlip, shotToast);
+            var code = UiEntry.Shot(state, shotPath, uiPage, shotTheme, shotWidth, shotHeight, shotWait, shotDialog, shotFlip, shotToast,
+                                    ArgValue(argv, "--fake-vendor"));
             try { state?.Fan.Stop(release: true); } catch { /* 退出路径不抛 */ }
             state?.Dispose();
             return code;

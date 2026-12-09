@@ -99,7 +99,17 @@ internal sealed class LocalApi
     /// 没有后端（`--ui-shot` 那条无 AppState 的路径）时按「装了」：判"没装"是结论性的，
     /// 拿不到证据就不该改变行为（原来那句"读不到状态不拦"同一条规矩）。
     /// </summary>
-    public VendorPresence VendorInstallState => _state?.VendorInstallState ?? VendorPresence.Installed;
+    /// <summary>
+    /// **截图专用**：假装原厂在这台机器上的存在形态（`--fake-vendor absent|stale`）。
+    ///
+    /// 生产路径恒 null。存在的唯一理由：本机装着原厂，构造不出 `Absent` / `Stale`，
+    /// 而"原厂已卸载"那一版界面（OSD 选项置灰、采集门槛少两段文案）必须拍到图才算验过。
+    /// 只由 <see cref="SelfTest.UiShot"/> 在截图线程里赋值，截完即进程退出。
+    /// </summary>
+    internal static VendorPresence? FakeVendorPresence;
+
+    public VendorPresence VendorInstallState
+        => FakeVendorPresence ?? _state?.VendorInstallState ?? VendorPresence.Installed;
 
     /// <summary>
     /// 当前**实际生效**的 EC 写许可（已适配机型默认就是开）。

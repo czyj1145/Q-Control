@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json.Nodes;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -24,9 +25,19 @@ internal static class UiShot
 {
     public static int Run(AppState? state, string outPath, string? page, string? theme,
                           int width, int height, int waitMs, string? dialog = null, bool flip = false,
-                          string? toast = null)
+                          string? toast = null, string? fakeVendor = null)
     {
         var exit = 1;
+
+        // 截图专用：假装原厂不在（见 LocalApi.FakeVendorPresence）。本机装着原厂，
+        // "卸载后"那一版界面（OSD 两项置灰、门槛少两段文案）否则永远拍不到。
+        LocalApi.FakeVendorPresence = fakeVendor?.Trim().ToLowerInvariant() switch
+        {
+            "absent" => VendorPresence.Absent,
+            "stale" => VendorPresence.Stale,
+            "installed" => VendorPresence.Installed,
+            _ => null,
+        };
 
         // 转场动效已全部删除（2026-10-28），截图不再需要"先关动画"——
         // 翻页是瞬时到位的，拍到的一定是稳定帧。
@@ -97,6 +108,9 @@ internal static class UiShot
                         return;      // 下一个 tick 再拍，给重排/重画留一拍
                     }
                     timer.Stop();
+                    // ⚠️ 必须在**等满 waitMs 之后**才打印：页面第一拍数据要过一会儿才到，
+                    //    Show() 之后立刻读，四项还是初始的 IsEnabled=true（这里踩过一次）。
+                    if (fakeVendor is not null) DumpOsdOptions(shotTarget);
                     try
                     {
                         Save(shotTarget, outPath);
@@ -321,5 +335,39 @@ internal static class UiShot
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var stream = File.Create(path);
         encoder.Save(stream);
+    }
+
+    /// <summary>
+    /// 把「FN 提示条」下拉框里四项的可用状态打到控制台（只给 `--fake-vendor` 截图用）。
+    ///
+    /// 为什么需要它：下拉展开是**独立 Popup 窗口**，`RenderTargetBitmap` 只渲窗口内容，
+    /// 拍不到那四行；而"原厂不在时前两项还能不能点"正是这次截图要验的东西。
+    /// 图片能证明文案与选中项，能不能点只能靠这行文字。
+    /// </summary>
+    private static void DumpOsdOptions(DependencyObject root)
+    {
+        foreach (var cb in Descendants(root).OfType<ComboBox>())
+        {
+            var items = cb.Items.OfType<ComboBoxItem>().ToList();
+            if (!items.Any(i => (string?)i.Tag == OsdModes.Vendor)) continue;
+
+            Console.WriteLine("[shot] FN 提示条选项：");
+            foreach (var item in items)
+                Console.WriteLine($"[shot]   {item.Content,-8} tag={(string?)item.Tag,-18} enabled={item.IsEnabled}");
+            return;
+        }
+
+        Console.WriteLine("[shot] 没找到「FN 提示条」下拉框（这一页没加载？）");
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    {
+        var n = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < n; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            yield return child;
+            foreach (var d in Descendants(child)) yield return d;
+        }
     }
 }
