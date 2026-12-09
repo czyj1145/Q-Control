@@ -49,6 +49,89 @@ public sealed class ModelStore
     private readonly Func<JsonObject> _probeFactorySpecs;
     private readonly Action<OpRecord>? _writeLogSink;
 
+    // ---------------------------------------------------------------- 锁归属（诊断）
+    // 现场（2026-12-09 晚）：界面卡死时 /api/model、/api/device、/api/app/about、
+    // /api/app/settings、/api/guard 一起挂住，而 /api/status（缓存帧）、/api/history、
+    // /api/osd 照常 —— 它们唯一的共同点是从 Current 读 `_model.EcEnabled`，也就是这把锁。
+    // 没有归属信息就只知道"被谁卡住"是猜的，所以这里记下当前持锁的线程与操作，
+    // 由 `/api/debug/mem` 在不取锁的前提下读出来（那个口必须还能应答）。
+    private int _ownerThread;
+    private string? _ownerOp;
+    private double _ownerSince;
+    private int _depth;
+
+    private static double NowSec => System.Diagnostics.Stopwatch.GetTimestamp()
+                                    / (double)System.Diagnostics.Stopwatch.Frequency;
+
+    /// <summary>此刻谁拿着模型锁（不取锁的尽力读取，只用于诊断）。</summary>
+    public (string? Op, int Thread, double Seconds) LockOwner()
+    {
+        var since = Volatile.Read(ref _ownerSince);
+        return (Volatile.Read(ref _ownerOp), Volatile.Read(ref _ownerThread),
+                since <= 0 ? 0 : NowSec - since);
+    }
+
+    /// <summary>
+    /// 取代裸 `lock (_lock)`：同样的互斥语义（Monitor 可重入），额外记归属与等锁耗时。
+    /// 等超过 2 秒记一行（限频 5 秒）并打等待方自己的栈 —— 卡死时这一行会直接点名。
+    /// </summary>
+    private IDisposable Gate([System.Runtime.CompilerServices.CallerMemberName] string op = "")
+    {
+        var from = NowSec;
+        var contended = !Monitor.TryEnter(_lock);
+        if (contended) Monitor.Enter(_lock);
+        try
+        {
+            if (contended) NoteWait(op, NowSec - from);
+            if (_depth == 0)
+            {
+                Volatile.Write(ref _ownerOp, op);
+                Volatile.Write(ref _ownerThread, Environment.CurrentManagedThreadId);
+                Volatile.Write(ref _ownerSince, NowSec);
+            }
+            _depth++;
+            return new GateScope(this);
+        }
+        catch
+        {
+            Monitor.Exit(_lock);
+            throw;
+        }
+    }
+
+    private sealed class GateScope(ModelStore m) : IDisposable
+    {
+        private bool _done;
+        public void Dispose()
+        {
+            if (_done) return;
+            _done = true;
+            if (--m._depth == 0)
+            {
+                Volatile.Write(ref m._ownerSince, 0.0);
+                Volatile.Write(ref m._ownerOp, null);
+                Volatile.Write(ref m._ownerThread, 0);
+            }
+            Monitor.Exit(m._lock);
+        }
+    }
+
+    private static double _lastWaitLog;
+
+    private static void NoteWait(string op, double waited)
+    {
+        if (waited < 2) return;
+        var now = NowSec;
+        if (now - _lastWaitLog < 5) return;
+        _lastWaitLog = now;
+        Console.Error.WriteLine(
+            $"[model] 等配置锁 {waited:0.0} 秒才进 {op}，线程 {Environment.CurrentManagedThreadId}：");
+        var frames = Environment.StackTrace.Split('\n');
+        for (var i = 1; i < Math.Min(frames.Length, 10); i++)
+            if (!string.IsNullOrWhiteSpace(frames[i]))
+                Console.Error.WriteLine("    " + frames[i].Trim());
+    }
+
     private JsonObject _presets = new();
     private JsonObject _factorySpecs = new();
     private List<OpRecord> _opLog = [];
@@ -105,7 +188,7 @@ public sealed class ModelStore
     {
         get
         {
-            lock (_lock)
+            using (Gate())
             {
                 try
                 {
@@ -163,7 +246,7 @@ public sealed class ModelStore
 
         if (broken is not null)
         {
-            lock (_lock)
+            using (Gate())
             {
                 LoadError = broken;
                 _brokenGuard = true;        // 用户改好之前拒绝任何 Save()
@@ -185,7 +268,7 @@ public sealed class ModelStore
             return this;
         }
 
-        lock (_lock)
+        using (Gate())
         {
             LoadError = null;
             _brokenGuard = false;           // 加载成功：解除拒写保护
@@ -263,7 +346,7 @@ public sealed class ModelStore
     {
         // ⚠️ 整段要持锁（2026-12-09）：`_mtime` 判定与随后的 Load→Save 是一个序列，
         //    中间被并发写插进来会出现两个 Load→Save 互相覆盖。
-        lock (_lock)
+        using (Gate())
         {
             double m;
             try { m = LastWrite(); }
@@ -285,7 +368,7 @@ public sealed class ModelStore
         if (_brokenGuard && !force)
             return null;        // 不写盘、不抛：调用方照常继续，界面横幅已告知用户
 
-        lock (_lock)
+        using (Gate())
         {
             var data = new JsonObject
             {
@@ -332,7 +415,7 @@ public sealed class ModelStore
         // ⚠️ 必须持锁（2026-12-09）：`Set` / `SetBacklightLink` 是**原地**改这棵树，
         //    裸读会撞上 `JsonObject` 内部字典的并发写（读到半棵、偶发抛异常）。
         //    `_lock` 是叶子锁（锁内只有文件 IO 与纯树操作，不回调 AppState），不会死锁。
-        lock (_lock)
+        using (Gate())
         {
             JsonNode? cur = _presets;
             foreach (var k in path)
@@ -351,7 +434,7 @@ public sealed class ModelStore
     public SetResult SetBacklightLink(string key, bool enabled)
     {
         if (key is not ("sync" or "sync_lights")) return SetResult.Fail("未知灯效联动开关");
-        lock (_lock)
+        using (Gate())
         {
             var previous = _presets["backlight"]?.DeepClone();
             var saved = false;
@@ -385,7 +468,7 @@ public sealed class ModelStore
     {
         if (path.Count == 0) return SetResult.Fail("参数不足");
 
-        lock (_lock)
+        using (Gate())
         {
             if (path.Count == 1)
             {
@@ -446,7 +529,7 @@ public sealed class ModelStore
     /// <summary>恢复出厂：presets 回默认、factory_specs 重探（force 覆盖坏文件）。</summary>
     public JsonObject Reset()
     {
-        lock (_lock)
+        using (Gate())
         {
             _presets = PresetDefaults.CloneDefaults();
             _factorySpecs = SafeProbe();
@@ -466,7 +549,7 @@ public sealed class ModelStore
         if (!PresetDefaults.HasSection(section))
             return new JsonObject { ["ok"] = false, ["error"] = $"未知配置节：{section}" };
 
-        lock (_lock)
+        using (Gate())
         {
             _presets[section] = PresetDefaults.Defaults[section]!.DeepClone();
             Save(force: true);
@@ -497,7 +580,7 @@ public sealed class ModelStore
             Mock: mock,
             Risk: cmd is { } c ? CmdTable.Risk(c) : null);
 
-        lock (_lock)
+        using (Gate())
         {
             _opLog.Add(rec);
             if (_opLog.Count > OpLogMax)
@@ -521,7 +604,7 @@ public sealed class ModelStore
     /// </summary>
     public JsonObject View(JsonObject deviceSummary)
     {
-        lock (_lock)
+        using (Gate())
         {
             var limits = new JsonObject();
             foreach (var (k, lim) in Bounds.All.OrderBy(x => x.Key, StringComparer.Ordinal))

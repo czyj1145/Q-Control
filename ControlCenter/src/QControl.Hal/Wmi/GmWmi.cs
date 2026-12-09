@@ -102,6 +102,9 @@ public sealed class GmWmi : IDisposable
     /// <summary>这条进程有没有 EC 通道（诊断用；`/api/status` 的 ec 段会带上原因）。</summary>
     public bool OwnsEcChannel => _owner.IsOwner;
 
+    /// <summary>通道闩锁的原因原文（没卡死过 = null）。给 `/api/debug/mem` 的 locks 段用。</summary>
+    public string? ChannelReason => Channel.Reason;
+
     /// <summary>实际用的互斥体名（`Global\…` / `Local\…`），排障时看这个。</summary>
     public string EcOwnerName => _owner.Name;
 
@@ -324,6 +327,8 @@ public sealed class GmWmi : IDisposable
         var waitedFrom = NowSec;
         var contended = !Monitor.TryEnter(_lock);
         if (contended) Monitor.Enter(_lock);
+        _holdThread = Environment.CurrentManagedThreadId;
+        _holdSince = NowSec;
         try
         {
             if (contended) NoteLockWait(NowSec - waitedFrom, sub, isWrite);
@@ -426,6 +431,8 @@ public sealed class GmWmi : IDisposable
         }
         finally
         {
+            _holdSince = 0;
+            _holdThread = 0;
             Monitor.Exit(_lock);
         }
 
@@ -492,6 +499,23 @@ public sealed class GmWmi : IDisposable
     }
 
     private static double _lastLockWaitLog;
+
+    // ---------------------------------------------------------------- 锁归属（诊断）
+    // 与 ModelStore 的同一套用途：界面卡死时 `/api/debug/mem` 的 locks 段要能说出
+    // "EC 锁现在在哪个线程手里、拿了多久"，而那个口自己不取锁。
+    // ⚠️ 静态字段：进程里只有一条 EC 通道，实例只有一只（见 Channel 的注释）。
+    private static int _holdThread;
+    private static double _holdSince;
+
+    /// <summary>当前持有 EC 锁的托管线程 id（0 = 没人在持）。</summary>
+    public static int LockOwnerThread() => Volatile.Read(ref _holdThread);
+
+    /// <summary>EC 锁已经被持有多少秒（0 = 没人在持）。</summary>
+    public static double LockHeldSeconds()
+    {
+        var since = Volatile.Read(ref _holdSince);
+        return since <= 0 ? 0 : NowSec - since;
+    }
 
     /// <summary>一次往返的计数（成功 / 失败都要记，Stats 的差分才准）。</summary>
     private void CountOp(Stopwatch sw)

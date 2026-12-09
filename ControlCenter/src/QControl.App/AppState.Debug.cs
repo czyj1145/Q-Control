@@ -200,7 +200,32 @@ public sealed partial class AppState
                 },
             },
             ["ts"] = DateTimeOffset.Now.ToUnixTimeSeconds(),
+            // 卡死诊断（2026-12-09 晚）：谁拿着配置锁 / EC 锁，拿了多久。
+            // **不取任何锁**读出来的 —— 界面卡死时 /api/model 这类口全都挂住，
+            // 这个口必须还能应答，否则等于没有现场。
+            ["locks"] = LockSnapshot(),
         };
+    }
+
+    /// <summary>
+    /// 当前几把关键锁的持有者（尽力读取，不取锁）。字段缺失或为 0 = 没人在持。
+    /// </summary>
+    private JsonObject LockSnapshot()
+    {
+        var (op, thread, secs) = _model.LockOwner();
+        var model = new JsonObject
+        {
+            ["op"] = op,
+            ["thread"] = thread,
+            ["held_s"] = secs <= 0 ? 0 : Math.Round(secs, 1),
+        };
+        var ec = new JsonObject
+        {
+            ["thread"] = GmWmi.LockOwnerThread(),
+            ["held_s"] = Math.Round(GmWmi.LockHeldSeconds(), 1),
+            ["latch"] = _ec.Transport.ChannelReason,
+        };
+        return new JsonObject { ["model"] = model, ["ec"] = ec };
     }
 
     private static JsonObject RecentTimings(SamplingSummary sample) => new()
