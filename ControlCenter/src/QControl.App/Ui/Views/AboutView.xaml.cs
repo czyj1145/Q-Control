@@ -480,8 +480,19 @@ public partial class AboutView : UserControl
             // 标定完再请用户打开它做引导。所以这里把"退出原厂"这个动作也交给它做。
             var gate = await VendorPrompt.AskAsync(this, probe, () => _api.VendorUi,
                 () => Task.Run(() => _api.Post("/api/vendor/stop", new JsonObject())),
-                () => Task.Run(() => _api.VendorInstallState));
+                () => Task.Run(() => _api.VendorInstallState),
+                // 退两次还被拉回来时才有用：抑制它的开机自启，再退一次。
+                // 只改"下次开机不回来"，不代用户卸载 —— 卸载是不可逆的外部动作。
+                () => Task.Run(() => _api.Post("/api/app/settings",
+                    new JsonObject { ["vendor_block_autostart"] = true })));
             if (gate == VendorGate.Cancel) return;
+            if (gate == VendorGate.Blocked)
+            {
+                // 环境不允许，不是用户点错了：说清下一步，别让他以为采集失败了。
+                Toast("原厂控制中心退不掉，采集没开始 —— 先抑制它的开机自启或结束它的进程，再试一次", false);
+                AdoptHint.Text = restore;
+                return;
+            }
 
             SetAdoptBusy(true);
             _adoptStopping = false;

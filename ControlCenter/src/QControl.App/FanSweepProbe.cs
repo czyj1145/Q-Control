@@ -89,12 +89,18 @@ internal static class FanSweepProbe
             Thread.Sleep(HoldMs);
             Collect(st, samples, stop);
 
-            if (!stop())
+            if (!stop() && !st.EcContended)
             {
                 stage($"风扇扫速：降到 {LowDuty}%…");
                 st.Ec.SetFans(LowDuty, LowDuty);
                 Thread.Sleep(HoldMs);
                 Collect(st, samples, stop);
+            }
+            // 原厂在扫速中途起来 ⇒ EC 已让出，第二档不必再写（写了也被闸门挡回）。
+            else if (st.EcContended)
+            {
+                notes.Add("扫速中途原厂控制中心启动，EC 通道已让出：只采到一档的转速形状，"
+                          + "风扇归属按已有样本判。");
             }
         }
         catch (Exception e)
@@ -152,6 +158,11 @@ internal static class FanSweepProbe
             return "机型档案没有声明 ec.cmd.fan，没有可写的风扇命令。";
         if (st.Ec.Spec.Fans <= 0)
             return "档案没声明风扇路数，扫速认不出形状。";
+
+        // 原厂在跑时 EC 通道整个让出去了（闸门挡所有命令，`AdoptStep>0` 也放不开它）：
+        // 这时候开写窗口只是白等 + 写不进去，直接跳过并说清原因。
+        if (st.EcContended)
+            return "原厂控制中心正在运行、EC 通道已让出：扫速要写风扇，等它退出后再采。";
 
         // ⚠️ 这里**不**判 `WritesAllowed`：采集会用临时写授权绕过"机型未验证/总闸"那道门
         //    （见 Run 里的 OpenWriteProbe），未适配机型正是扫速的目标场景。

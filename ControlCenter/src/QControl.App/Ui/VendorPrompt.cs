@@ -14,6 +14,14 @@ internal enum VendorGate
 
     /// <summary>这次不采了。</summary>
     Cancel,
+
+    /// <summary>
+    /// 原厂退不掉（守护进程被计划任务 / 服务反复拉回来），采集没法独占 EC。
+    ///
+    /// 与 <see cref="Cancel"/> 分开：那是"用户不想采了"，这是"环境不允许采" ——
+    /// 调用方要说清下一步（抑制开机自启 / 结束进程），不能让用户以为是自己点错了。
+    /// </summary>
+    Blocked,
 }
 
 /// <summary>
@@ -43,11 +51,21 @@ internal static class VendorPrompt
     /// 卸载了原厂（或只卸载了一半）的机器上不该承诺"标定完提示你打开原厂"—— 那一步走不了。
     /// 返回值是 Task：查询走计划任务 COM，调用方负责放到后台线程，别卡住 UI。
     /// </param>
+    /// <param name="suppress">
+    /// 抑制原厂**开机自启**（`POST /api/app/settings { vendor_block_autostart: true }`）。
+    /// 退不掉时唯一的出路：守护进程是被计划任务 / 服务拉回来的，不掐掉自启，
+    /// "退出→900ms→又被拉起"会一直循环。为 null 时退两次就返回 <see cref="VendorGate.Blocked"/>。
+    /// </param>
     public static async Task<VendorGate> AskAsync(FrameworkElement ctx, bool writes,
                                                   Func<VendorUiState> probe, Func<Task>? quit = null,
-                                                  Func<Task<VendorPresence>>? installed = null)
+                                                  Func<Task<VendorPresence>>? installed = null,
+                                                  Func<Task>? suppress = null)
     {
         var retry = "";
+        // ⚠️ 这里必须有次数上限（2026-12-09）：原厂守护进程被计划任务/服务拉回来时，
+        //    "退出 → 900 ms → 还在 → 再弹同一个框"会无限重复 —— 用户点几次都回到原点，
+        //    表现就是"点了采集一直没动静"。退两次还在，就换成"掐自启"这条真正有出路的路。
+        var quitTries = 0;
         while (true)
         {
             var state = probe();
@@ -70,11 +88,48 @@ internal static class VendorPrompt
             await Task.Delay(900);
             if (probe() is VendorUiState.NotRunning or VendorUiState.Unknown) return gate;
 
+            quitTries++;
+            if (quitTries >= 2)
+            {
+                // 两次都拉回来 ⇒ 再点"退出并开始采集"只是重复同一轮。
+                if (suppress is null) return VendorGate.Blocked;
+
+                var choice = await ShowStuckAsync(ctx);
+                if (choice != "suppress") return VendorGate.Cancel;
+
+                try { await suppress(); } catch { /* 失败交给下面复核说话 */ }
+                // 抑制只改"下次开机不回来"，当前这个进程还在跑 ⇒ 再退一次。
+                try { await quit(); } catch { /* 同上 */ }
+                await Task.Delay(1200);
+                return probe() is VendorUiState.NotRunning or VendorUiState.Unknown
+                    ? gate
+                    : VendorGate.Blocked;
+            }
+
             retry = "原厂还在运行。\n\n"
                     + "可能是它的守护进程被计划任务/服务拉回来了 —— 到设置 ›「原厂软件」里"
                     + "点「立即退出」，或先「抑制原厂开机自启」再试。\n\n";
         }
     }
+
+    /// <summary>
+    /// 退两次都被拉回来时的那一屏：不再给"再试一次"，只给"掐自启"和"算了"。
+    ///
+    /// 单拎出来是为了 `--ui-dialog vendor-stuck` 能拍**同一份文案**（与 <see cref="ShowAsync"/> 同一条规矩）。
+    /// </summary>
+    internal static Task<string?> ShowStuckAsync(FrameworkElement ctx)
+        => UiDialog.ChooseAsync(ctx,
+            "原厂控制中心退不掉",
+            "它的守护进程被计划任务或服务反复拉回来，而采集必须独占 EC 通道"
+            + "（两边同时访问会把对方的命令顶掉，严重时 EC 卡在半条命令上）。\n\n"
+            + "「抑制开机自启」只会让它下次开机不自动回来，当前这个进程可能还在跑 —— "
+            + "所以抑制后还会再退一次。\n\n"
+            + "抑制后它仍然回来，说明是服务而不是计划任务在拉：到任务管理器结束它，"
+            + "或用 Windows「设置 › 应用」把原厂控制中心卸掉，再回来采集。",
+            [
+                ("suppress", "抑制开机自启并重试", true, false),
+                ("cancel", "取消采集", false, false),
+            ]);
 
     /// <summary>
     /// 把对话框摆出来，返回选中的 key（`start` / `skip` / `cancel`）。

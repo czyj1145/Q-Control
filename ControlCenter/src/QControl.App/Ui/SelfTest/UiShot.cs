@@ -245,6 +245,9 @@ internal static class UiShot
         "vendor-nowindow" => VendorPrompt.ShowAsync(window, VendorUiState.NoWindow, writes: true),
         "vendor-ready" => VendorPrompt.ShowAsync(window, VendorUiState.WindowReady, writes: true),
         "vendor-readonly" => VendorPrompt.ShowAsync(window, VendorUiState.WindowReady, writes: false),
+        // 退两次都被拉回来那一屏：只有"掐自启"和"算了"两颗按钮 —— 正文要一次说清
+        // "抑制只管下次开机、当前进程可能还在跑"，否则用户会以为点了就万事大吉。
+        "vendor-stuck" => VendorPrompt.ShowStuckAsync(window),
         // 「更新说明」弹窗：正文取我们发版时真实会写的版式（分节 + 每条一行 + 附件列表 +
         // 折叠说明 + 末尾 compare 链接）。链接认不认、长句折得好不好看，只能靠这张图。
         // 这一版演的是**隔了两个版本**的样子：两节各带一段 `## 下载`，用来核对附件列表

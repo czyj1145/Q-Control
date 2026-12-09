@@ -72,6 +72,7 @@ internal static class CpuLoadProbe
 
         var burnStarted = false;
         var burnStopped = false;
+        var contended = false;
         long lastSample = -SampleMs;
         // 满载倒计时：每半秒把"还剩 N 秒"写进阶段文本（界面进度行与小窗都直接念它）。
         // 只报真实剩余时间，不按百分比 —— 与项目其它进度同一条规矩。
@@ -103,6 +104,11 @@ internal static class CpuLoadProbe
             while (sw.ElapsedMilliseconds < durationMs && !st.ObserveStopRequested)
             {
                 var el = sw.ElapsedMilliseconds;
+
+                // 原厂在这 53 秒里被计划任务 / 服务拉起来 ⇒ EC 通道整个让出去（闸门挡住所有读），
+                // 后面每一帧都是空的。继续满载只是让用户在"EC 已经不可用"的状态下多热一分钟，
+                // 采到的还是残缺数据 ⇒ 立刻收手，原因写进采集包（2026-12-09）。
+                if (st.EcContended) { contended = true; break; }
 
                 if (!burnStarted && el >= BaseMs)
                 {
@@ -176,6 +182,13 @@ internal static class CpuLoadProbe
                 ["load"] = Round(Mean(loaded, s => s.CpuTempC)),
             },
         };
+
+        if (contended)
+        {
+            json["aborted"] = "ec_contended";
+            json["aborted_why"] = "负载段期间原厂控制中心启动，EC 通道已让出："
+                                  + "这段的帧不完整，风扇归属只按已采到的样本判。";
+        }
 
         return new Result(json, baseline, loaded, recovery, true, null);
     }
