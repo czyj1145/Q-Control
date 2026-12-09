@@ -316,12 +316,18 @@ public sealed class GmWmi : IDisposable
 
         // 等锁的耗时单独量一把（见下面 NoteLockWait）：界面线程要是卡在这把锁上，
         // 现象就是"窗口与托盘一起无响应"，而日志里只能看到"没有新行"。
+        //
+        // ⚠️ Monitor.TryEnter 成功就已经**持有**这把锁了，后面绝不能再 Enter 一次：
+        //    Monitor 是可重入的，那样递归计数会变成 2，而 finally 只 Exit 一次 ——
+        //    锁永久留在这一条线程手里，之后所有来回合永久阻塞（2026-12-09 晚踩过：
+        //    采样线程第一发就把锁留住，界面显示"数据未更新"，/api/status 也不出数）。
         var waitedFrom = NowSec;
         var contended = !Monitor.TryEnter(_lock);
-        Monitor.Enter(_lock);
-        if (contended) NoteLockWait(NowSec - waitedFrom, sub, isWrite);
+        if (contended) Monitor.Enter(_lock);
         try
         {
+            if (contended) NoteLockWait(NowSec - waitedFrom, sub, isWrite);
+
             // 通道所有权先于一切：没拿到（另一个我们自己的进程在跑）⇒ 一个字节都不发。
             // 与 Gate 的区别见 _owner 的注释；这里的失败**不进断路器**（不是链路故障）。
             if (!_owner.IsOwner && !_owner.TryAcquire())
