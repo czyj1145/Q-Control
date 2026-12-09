@@ -57,8 +57,14 @@ public sealed class GmWmi : IDisposable
     /// 一个字都没有。有了看门狗，最坏是"一次 8 秒 + 之后立刻报错"，用户至少能看到
     /// 「EC 未响应，请拔电 30 秒」。
     /// </para>
+    ///
+    /// <para>
+    /// ⚠️ **进程级**（2026-12-09 复核）：卡死的是固件那一条通道，不是某一只 `GmWmi`。
+    /// 同进程里再 new 一只（例如按 SKU 重新探档案）绝不能拿到一张"干净的"通道继续发 ——
+    /// 那样正好把第二条命令顶进正在处理的那条通道。所以这个判定全进程共享。
+    /// </para>
     /// </summary>
-    private volatile string? _stuck;
+    private static volatile string? _stuck;
     private volatile bool _disposed;
     private readonly Stopwatch _sinceLastCall = Stopwatch.StartNew();
 
@@ -309,7 +315,7 @@ public sealed class GmWmi : IDisposable
             // 通道所有权先于一切：没拿到（另一个我们自己的进程在跑）⇒ 一个字节都不发。
             // 与 Gate 的区别见 _owner 的注释；这里的失败**不进断路器**（不是链路故障）。
             if (!_owner.IsOwner && !_owner.TryAcquire())
-                throw new EcTransportException(EcOwner.BusyMessage);
+                throw new EcTransportException(_owner.BusyReason);
 
             // 通道已经卡死过 ⇒ 连 Gate / 断路器都不必问，直接失败。
             // 放在最前面：这时候任何一次 Put 都可能把固件再钉一次。
@@ -581,8 +587,10 @@ public sealed class GmWmi : IDisposable
     ///
     /// <para>
     /// 卡住的那次调用会留在后台线程里 —— 它可能永远不返回，这是没法中断的（COM 同步调用）。
-    /// 但不影响正确性：`_lock` 已经释放，而 `_stuck` 挡住后续所有 Put，
-    /// 不会出现两条命令同时进缓冲区。
+    /// 正确性靠两道：`_stuck` 挡住 `Exchange` 入口（后续请求一条都不发），以及
+    /// `ExchangeOnce` 自己在动缓冲区**之前**再判一次（挡住被放弃的那条线程继续往下走）。
+    /// 少了后一道，"此后一个字节都不再发"就是空话 —— 那条线程会在用户已经去拔电时
+    /// 把命令顶进通道（2026-12-09 复核）。
     /// </para>
     /// </summary>
     private byte[] ExchangeOnceTimed(byte[] request)
@@ -606,11 +614,20 @@ public sealed class GmWmi : IDisposable
 
     private byte[] ExchangeOnce(byte[] request)
     {
+        // ⚠️ 被看门狗放弃的那一轮会**继续往下跑**（同步 COM 调用没法中断）：
+        //    `_stuck` 是在这条线程之外立的，这里必须在动缓冲区**之前**再判一次 ——
+        //    否则"此后一个字节都不再发"就是一句空话，用户已经按提示去拔电了，
+        //    这一条还会在这时把命令顶进去（2026-12-09 复核）。
+        if (_stuck is { } already) throw new EcTransportException(already);
+
         var mo = _instance ??= GetFreshInstance()
             ?? throw new EcTransportException("未找到 RW_GMWMI 实例（需要管理员权限？）");
 
         if (!AssignBuffer(mo, request, out var assignDetail))
             throw new EcTransportException($"无法写入 BufferBytes：{assignDetail}");
+
+        // 最后一刻再判一次：AssignBuffer 与 Put 之间是这条线程唯一还能刹住的地方。
+        if (_stuck is { } late) throw new EcTransportException(late);
 
         mo.Put(BufferPutOptions);
         // Put 之后必须换一只新实例读回（原对象的属性不保证刷新）。

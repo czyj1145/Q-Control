@@ -16,8 +16,8 @@ namespace QControl.Core.Ec;
 /// </para>
 ///
 /// <para>
-/// 做法：一个**命名互斥体**（`Global\QControl-EcOwner`，没有 SeCreateGlobalPrivilege 时退回
-/// `Local\`）+ 一条**专职持有线程**。为什么要那条线程：`Mutex` 的所有权绑定在线程上，
+/// 做法：一个**命名互斥体**（`Global\QControl-EcOwner`；拿不到就**没有通道**，绝不退回
+/// `Local\`，理由见 <see cref="OpenMutex"/>）+ 一条**专职持有线程**。为什么要那条线程：`Mutex` 的所有权绑定在线程上，
 /// 而我们的 EC 收发来自采样线程、HTTP 线程、热键线程 —— 谁都不可能"一直持有"。
 /// 所以让一条后台线程 `WaitOne` 拿到它、一直握着，直到 <see cref="Dispose"/> 再
 /// `ReleaseMutex`。别的线程只读 <see cref="IsOwner"/>。
@@ -43,8 +43,16 @@ public sealed class EcOwner : IDisposable
         "EC 通道正被另一个控制中心进程占用（同一时刻仅允许一个进程访问）："
         + "请退出多余的实例（托盘图标 → 退出），或重启本程序。";
 
+    /// <summary>连互斥体都建不出来（通常是本进程不是管理员）时给用户看的那句话。</summary>
+    public const string NoChannelMessage =
+        "本进程没能拿到整机唯一的 EC 通道锁：EC 读写已停用。"
+        + "以管理员身份重启本程序即可恢复（只读模式下风扇转速等 EC 读数会整行隐藏）。";
+
     /// <summary>实际用的互斥体名（含 `Global\` / `Local\` 前缀），诊断用。</summary>
     public string Name { get; }
+
+    /// <summary>此刻拿不到通道的原因（给用户看的那句话）。</summary>
+    public string BusyReason => _mux is null ? NoChannelMessage : BusyMessage;
 
     /// <summary>这条进程现在有没有 EC 通道的所有权。</summary>
     public bool IsOwner => _owned;
@@ -71,9 +79,13 @@ public sealed class EcOwner : IDisposable
     /// </summary>
     /// <param name="baseName">互斥体基名；测试用唯一名字，生产用 <see cref="DefaultName"/>。</param>
     /// <param name="waitMs">等多久（默认 0 = 只试一次）。</param>
-    public static EcOwner Start(string? baseName = null, int waitMs = 0)
+    /// <param name="allowSessionFallback">
+    /// 拿不到 `Global\` 时是否退回 `Local\`。**生产必须是 false**（见 <see cref="OpenMutex"/>）；
+    /// 只有单测在非管理员环境下跑时才需要它。
+    /// </param>
+    public static EcOwner Start(string? baseName = null, int waitMs = 0, bool allowSessionFallback = false)
     {
-        var (mux, name) = OpenMutex(baseName ?? DefaultName);
+        var (mux, name) = OpenMutex(baseName ?? DefaultName, allowSessionFallback);
         var owner = new EcOwner(mux, name);
         owner.Begin(waitMs);
         return owner;
@@ -103,16 +115,24 @@ public sealed class EcOwner : IDisposable
     // ---------------------------------------------------------------- 内部
 
     /// <summary>
-    /// 找互斥体对象：先 `Global\`（跨会话、整机唯一），没有权限创建/打开时退回 `Local\`（本会话）。
+    /// 找互斥体对象：只用 `Global\`（跨会话、整机唯一）。
     ///
-    /// ⚠️ 两个降级点都要记着：非管理员进程建不了 `Global\`（要 SeCreateGlobalPrivilege）；
-    ///    提升后的进程建的那只，普通权限的同一用户通常能打开（默认 ACL 给了创建者）。
-    ///    真打不开时退回 `Local\` —— 那种情况下"提升版 + 普通版同时跑"就不会互相看见，
-    ///    但那是开发调试的路子（`--no-elevate`），生产入口只有一个（计划任务）。
+    /// ⚠️ **不再退回 `Local\`**（2026-12-09 复核）：`Local\` 只在本会话里唯一，而"提升版 + 普通版
+    ///    同时跑"正是我们最怕的组合 —— 普通权限进程建不了 `Global\` 就退到 `Local\`，
+    ///    随后拉起来的管理员实例建的是 `Global\`，两只互不可见、各自认为自己独占，
+    ///    于是两条链同时往同一个单槽缓冲区写（这正是原厂抢 EC 让人长按电源键的同款事故）。
+    ///    拿不到就**一个字节都不发**，风扇转速等 EC 读数整行隐藏 —— 宁可少显示，不可双主人。
+    ///
+    /// 提升后的进程建的那只，普通权限的同一用户通常能打开（默认 ACL 给了创建者），
+    /// 所以只读模式仍然能正常读到数；真打不开就走 <see cref="NoChannelMessage"/>。
     /// </summary>
-    private static (Mutex? Mux, string Name) OpenMutex(string baseName)
+    private static (Mutex? Mux, string Name) OpenMutex(string baseName, bool allowSessionFallback)
     {
-        foreach (var prefix in new[] { @"Global\", @"Local\" })
+        var prefixes = allowSessionFallback
+            ? new[] { @"Global\", @"Local\" }
+            : new[] { @"Global\" };
+
+        foreach (var prefix in prefixes)
         {
             var name = prefix + baseName;
             try
@@ -127,7 +147,7 @@ public sealed class EcOwner : IDisposable
             }
             catch (Exception)
             {
-                // 名字非法 / 平台不支持等：往下试 Local，最后按"没有通道"处理。
+                // 名字非法 / 平台不支持等：按"没有通道"处理。
             }
         }
         return (null, "");

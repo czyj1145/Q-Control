@@ -12,10 +12,16 @@ public class EcOwnerTests
 {
     private static string NewName() => "QControl-EcOwnerTest-" + Guid.NewGuid().ToString("N")[..10];
 
+    /// <summary>
+    /// 生产只认 `Global\`（拿不到就没有通道），但单测经常跑在非管理员下、建不了全局互斥体。
+    /// 这里显式放开会话级退回，保证测的是"互斥语义"而不是"当前进程有没有 SeCreateGlobalPrivilege"。
+    /// </summary>
+    private static EcOwner Start(string name) => EcOwner.Start(name, allowSessionFallback: true);
+
     [Fact]
     public void 先来的拿到所有权()
     {
-        using var a = EcOwner.Start(NewName());
+        using var a = Start(NewName());
 
         Assert.True(a.IsOwner);
         Assert.False(string.IsNullOrEmpty(a.Name));
@@ -25,8 +31,8 @@ public class EcOwnerTests
     public void 后来的拿不到()
     {
         var name = NewName();
-        using var first = EcOwner.Start(name);
-        using var second = EcOwner.Start(name);
+        using var first = Start(name);
+        using var second = Start(name);
 
         Assert.True(first.IsOwner);
         Assert.False(second.IsOwner);          // 同一时刻只允许一个进程碰 EC
@@ -37,10 +43,10 @@ public class EcOwnerTests
     public void 放掉之后另一个能接手()
     {
         var name = NewName();
-        var first = EcOwner.Start(name);
+        var first = Start(name);
         Assert.True(first.IsOwner);
 
-        var second = EcOwner.Start(name);
+        var second = Start(name);
         Assert.False(second.IsOwner);
 
         first.Dispose();                       // 相当于那个实例退出 / 被关掉
@@ -53,8 +59,8 @@ public class EcOwnerTests
     [Fact]
     public void 不同名字互不影响()
     {
-        using var a = EcOwner.Start(NewName());
-        using var b = EcOwner.Start(NewName());
+        using var a = Start(NewName());
+        using var b = Start(NewName());
 
         Assert.True(a.IsOwner);
         Assert.True(b.IsOwner);
@@ -63,7 +69,7 @@ public class EcOwnerTests
     [Fact]
     public void 多次Dispose不炸()
     {
-        var a = EcOwner.Start(NewName());
+        var a = Start(NewName());
         a.Dispose();
         a.Dispose();
         Assert.False(a.IsOwner);
