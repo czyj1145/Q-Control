@@ -33,8 +33,10 @@ namespace QControl.App.Updates;
 ///    不校验就等于"谁改了这个文件谁就拿到管理员"。哈希不符**一律拒绝**并删掉；
 ///    发布没带校验和时下载仍可完成（只核体积、界面写"未校验"），但**不会自动提权安装**
 ///    —— 那种情况下"文件是不是官方那份"无法判断，只能让用户去发布页手动核对。
-/// ⚠️ `Install()` 在启动安装器**之前**会当场重算一遍 SHA256：下载完到用户点安装之间，
-///    包一直躺在可写目录里，只信下载那一刻的结论等于留了个 TOCTOU 窗口（2026-12-06 审查 S4）。
+/// ⚠️ `Install()` 在启动安装器**之前**会当场重算一遍 SHA256，并从算哈希起一直持有只读句柄
+///    到 `Process.Start` 返回：下载完到用户点安装之间，包一直躺在可写目录里，
+///    只信下载那一刻的结论等于留了个 TOCTOU 窗口（2026-12-06 审查 S4）；
+///    只在启动前"重新算一次"还留着一段极短的可改写缝，句柄把它也堵上（2026-12-09）。
 /// ⚠️ 下载目录用 %LocalAppData% 而不是 ProgramData：提权进程与普通进程写的是同一个用户目录，
 ///    不会被 ACL 绊住；装完的残留也只是几十 MB，重下会覆盖。
 /// </summary>
@@ -216,12 +218,29 @@ internal sealed class UpdateDownload
             verified = _verified;
         }
 
-        if (!File.Exists(file))
+        // ⚠️ 从"确认文件还在"这一刻起就把它锁住，一直握到安装器启动：
+        //    FileShare.Read 让别的进程再也拿不到写句柄（本机实测：再开写句柄直接
+        //    UnauthorizedAccessException，删除/改名同样会被 sharing violation 挡住），
+        //    而 ShellExecute 仍能启动这个 exe（本机实测通过）。
+        //    于是"重算哈希 → 提权启动"之间不再有可被掉包的缝（2026-12-09 收尾 S4）。
+        //    句柄必须在 Process.Start 返回之后才放：UAC 弹窗等待期间也算在窗口内。
+        FileStream locked;
+        try
+        {
+            locked = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             lock (_gate) { _state = "idle"; _file = null; }
             return Fail("安装包不在了（被清理或杀软隔离），请重新下载");
         }
+        catch (Exception e)
+        {
+            lock (_gate) { _state = "error"; _error = "安装前复核失败：" + e.Message; }
+            return Reply();
+        }
 
+        using var lockGuard = locked;
         // ---- 提权前复核（2026-12-06 审查 S4）----
         // 包躺在**用户可写**的 %LocalAppData% 里，从"下载完 hash 通过"到"用户点安装"
         // 之间有一段谁都能改它的窗口。所以这里必须**当场重算**，不能信下载那一刻的结论；
@@ -233,7 +252,7 @@ internal sealed class UpdateDownload
         string actual;
         try
         {
-            actual = Sha256Of(file);
+            actual = Sha256Of(locked);
         }
         catch (Exception e)
         {
@@ -246,6 +265,8 @@ internal sealed class UpdateDownload
         if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
         {
             // 下载后被改过（或被下了半截）：删掉，别留一个"看起来能装"的文件在这儿。
+            // 先放掉只读句柄 —— FileShare.Read 不允许删除，握着它删不掉。
+            locked.Dispose();
             TryDelete(file);
             lock (_gate)
             {
@@ -662,8 +683,12 @@ internal sealed class UpdateDownload
     private static string Sha256Of(string path)
     {
         using var fs = File.OpenRead(path);
-        return Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
+        return Sha256Of(fs);
     }
+
+    /// <summary>对**已经握在手上的句柄**算哈希：不重开文件，才能把校验与启动锁在同一段里。</summary>
+    private static string Sha256Of(Stream stream)
+        => Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
 
     // ---------------------------------------------------------------- 选择 / 落点
 
