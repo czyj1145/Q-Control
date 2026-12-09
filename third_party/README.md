@@ -6,7 +6,8 @@
 ## PawnIO 模块（`ControlCenter/src/QControl.Hal/PawnIo/Modules/*.bin`）
 
 - 来源：<https://github.com/namazso/PawnIO.Modules>，版本 **0.2.12**
-  （`release_0_2_12.zip` 里的 `IntelMSR.bin` / `IntelPCHThermal.bin` / `IntelMCHBAR.bin`，逐字节未改）
+  （`release_0_2_12.zip` 里的 `IntelMSR.bin` / `IntelPCHThermal.bin` / `IntelMCHBAR.bin` /
+  `LpcACPIEC.bin`，逐字节未改）
 - 许可证：**LGPL-2.1-or-later**，见 `pawnio/COPYING`
 - 用途：`IntelMSR` 读 CPU 的 DTS 温度（MSR `0x1B1`/`0x1A2`）、封装功耗
   （`0x611`）、VID（`0x198`）、PL 墙（`0x610`）；`IntelPCHThermal` 读 PCH 温度；
@@ -14,7 +15,10 @@
   那是 BIOS/DPTF 按系统模式维护的另一份 PL，
   原厂切档只改它、不写 MSR。该模块只有 `ioctl_read_dword` / `ioctl_read_qword` /
   `ioctl_get_mchbar_addr`，**没有写入口**，所以本软件不会改这份值。
-- 说明：模块是 Pawn 字节码，由 PawnIO 驱动加载执行。**不要改这三个文件** ——
+  `LpcACPIEC` 走 ACPI EC 的标准端口时序（`0x62` / `0x66`），本软件只用它**读** EC RAM
+  （`GET /api/debug/ecram` 把 256 字节原样读回来等诊断口），封装里没有写 EC RAM 的入口；
+  读流程本身要按 ACPI 规范往这两个端口写地址与读命令，而模块的端口白名单也只放行这两个。
+- 说明：模块是 Pawn 字节码，由 PawnIO 驱动加载执行。**不要改这四个文件** ——
   官方版驱动会校验签名，改一个字节就加载不了。升级时整体替换并同步本文件版本号。
 - **驱动本体随安装包分发**（2026-11-28 起）：官方 2.2.0 的 `pawnio.inf` /
   `PawnIO.sys` / `PawnIO.cat` 与用户态 `PawnIOLib.dll` 放在
