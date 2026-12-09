@@ -243,6 +243,18 @@ public sealed partial class AppState
     public JsonObject SetAppSettings(JsonObject body)
     {
         var outObj = new JsonObject { ["ok"] = true };
+        var saveErrors = new List<string>();
+
+        // ⚠️ 必须看返回值（2026-12-09）：model.json 被手改成坏文件时 `ModelStore` 会**拒写**
+        //    并返回 Fail —— 一个字节都不落盘。丢着不看，界面就报"已保存"、重启后全丢，
+        //    正是本项目最忌讳的"界面在骗人"。
+        void Save(IReadOnlyList<string> path, JsonNode? value)
+        {
+            var r = _model.Set(path, value);
+            if (r.Ok) return;
+            outObj["ok"] = false;
+            if (r.Error is { Length: > 0 } why) saveErrors.Add(why);
+        }
 
         if (body["autostart"] is JsonValue av && av.TryGetValue<bool>(out var autoOn))
         {
@@ -253,7 +265,7 @@ public sealed partial class AppState
             {
                 outObj["autostart"] = autoOn;
                 // 记下用户的明确意图：关过就不再被「默认开启」重新打开
-                _model.Set(["ui", "autostart_off"], JsonValue.Create(!autoOn));
+                Save(["ui", "autostart_off"], JsonValue.Create(!autoOn));
                 outObj["note"] = detail;
             }
             else
@@ -269,7 +281,7 @@ public sealed partial class AppState
         {
             // 非法值一律按 window（与早先实现同语义：只有 tray / window 两个合法值）
             var m = rawMode is "tray" or "window" ? rawMode : "window";
-            _model.Set(["ui", "start_mode"], JsonValue.Create(m));
+            Save(["ui", "start_mode"], JsonValue.Create(m));
             outObj["start_mode"] = m;
         }
 
@@ -278,7 +290,7 @@ public sealed partial class AppState
             // ⚠️ auto 必须**原样存下来**（而不是解析成当前生效色）—— 否则下次启动
             //    就变成"写死的一档"，用户选的"跟随系统"丢了。解析成生效色是界面的事。
             var t = rawTheme is "dark" or "light" or "auto" ? rawTheme : "dark";
-            _model.Set(["ui", "theme"], JsonValue.Create(t));
+            Save(["ui", "theme"], JsonValue.Create(t));
             outObj["theme"] = t;
         }
 
@@ -290,9 +302,9 @@ public sealed partial class AppState
         if (body["osd_mode"] is JsonValue mv && mv.TryGetValue<string>(out var osdMode)
             && OsdWindow.ValidMode(osdMode))
         {
-            _model.Set(["ui", "osd_mode"], JsonValue.Create(osdMode));
+            Save(["ui", "osd_mode"], JsonValue.Create(osdMode));
             // 老字段同步一份：降级到旧版本时行为不至于突变
-            _model.Set(["ui", "osd"], JsonValue.Create(osdMode != OsdWindow.ModeVendor));
+            Save(["ui", "osd"], JsonValue.Create(osdMode != OsdWindow.ModeVendor));
             ApplyOsdMode();
             outObj["osd_mode"] = osdMode;
             outObj["osd"] = osdMode != OsdWindow.ModeVendor;
@@ -303,8 +315,8 @@ public sealed partial class AppState
         if (body["osd"] is JsonValue ov && ov.TryGetValue<bool>(out var osdOn))
         {
             var folded = osdOn ? OsdWindow.ModeVendorBacklight : OsdWindow.ModeVendor;
-            _model.Set(["ui", "osd_mode"], JsonValue.Create(folded));
-            _model.Set(["ui", "osd"], JsonValue.Create(osdOn));
+            Save(["ui", "osd_mode"], JsonValue.Create(folded));
+            Save(["ui", "osd"], JsonValue.Create(osdOn));
             ApplyOsdMode();
             outObj["osd"] = osdOn;
         }
@@ -345,7 +357,7 @@ public sealed partial class AppState
 
                 // 和档案默认值一致时存回 **null**（= 跟随档案），不落一个"恰好等于默认"的
                 // 明确选择：否则换到另一台机器上，这个值会盖掉那台机器该有的默认态。
-                _model.Set(["ec", "enabled"],
+                Save(["ec", "enabled"],
                     ecOn == dev.EcDefault ? null : JsonValue.Create(ecOn));
 
                 // 回读**实际生效**的值（model.Set 之后 Current 会重新解析）
@@ -418,7 +430,7 @@ public sealed partial class AppState
             {
                 if (Logging.FileLog.SetEnabled(true, out var why))
                 {
-                    _model.Set(["log", "enabled"], JsonValue.Create(true));
+                    Save(["log", "enabled"], JsonValue.Create(true));
                     outObj["log_enabled"] = true;
                     outObj["note"] = "已开始写日志：" + (Logging.FileLog.CurrentPath ?? "");
                 }
@@ -436,7 +448,7 @@ public sealed partial class AppState
                 if (Logging.LogCapture.Active) Logging.LogCapture.Stop(out _, out _, out _);
 
                 Logging.FileLog.SetEnabled(false, out _);
-                _model.Set(["log", "enabled"], JsonValue.Create(false));
+                Save(["log", "enabled"], JsonValue.Create(false));
                 outObj["log_enabled"] = false;
                 outObj["note"] = "已停止写日志（历史文件保留，随时可以再打开）";
             }
@@ -448,7 +460,7 @@ public sealed partial class AppState
         {
             var temp = Logging.LogCapture.AutoTemp;
             Logging.LogCapture.SetAuto(logAuto, temp);
-            _model.Set(["log", "auto"], JsonValue.Create(logAuto));
+            Save(["log", "auto"], JsonValue.Create(logAuto));
             outObj["log_auto"] = logAuto;
             // "出现**新的**错误"是准话：同一条错误反复报（典型是 PawnIO 没装，重试一次报一次）
             // 只录第一段，60 分钟内不再重复开段 —— 见 LogCapture.ErrRepeatHold。
@@ -468,7 +480,7 @@ public sealed partial class AppState
             // 钳在 [60,110]：低于 60 会把日常负载全判成"过热"，高于 110 永远不触发
             var t = (int)Math.Clamp(Math.Round(rawTemp), 60, 110);
             Logging.LogCapture.SetAuto(Logging.LogCapture.AutoOn, t);
-            _model.Set(["log", "auto_temp"], JsonValue.Create(t));
+            Save(["log", "auto_temp"], JsonValue.Create(t));
             outObj["log_auto_temp"] = t;
         }
 
@@ -476,7 +488,7 @@ public sealed partial class AppState
         {
             // 只写配置，**此刻不动任何进程** —— 开关名说的是"启动时"。
             // 当前这一刻要退请点卡片里的「立即退出」（一个控件只表达一件事）。
-            _model.Set(["vendor", "kill_on_start"], JsonValue.Create(kill));
+            Save(["vendor", "kill_on_start"], JsonValue.Create(kill));
             outObj["vendor_kill_on_start"] = kill;
         }
 
@@ -493,6 +505,17 @@ public sealed partial class AppState
                     ? ee.Select(e => e?.ToString() ?? "")
                     : ["抑制原厂自启失败"]);
             }
+        }
+
+        if (saveErrors.Count > 0)
+        {
+            var why = string.Join("；", saveErrors.Distinct());
+            outObj["save_error"] = why;
+            // 界面只看 `error`（见 UiActions.ActResult.Why），别让落盘失败被别的分支盖掉。
+            outObj["error"] = outObj["error"] is JsonValue ev2 && ev2.TryGetValue<string>(out var existing)
+                              && existing.Length > 0
+                ? existing + "；" + why
+                : why;
         }
 
         return outObj;
