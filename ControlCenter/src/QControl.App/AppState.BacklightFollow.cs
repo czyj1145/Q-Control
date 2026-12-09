@@ -795,11 +795,20 @@ public sealed partial class AppState
     {
         if (BacklightModes.Key(modeKey) is not { } key) return;
 
+        // ⚠️ `Current` 必须在取锁**之前**取好（2026-12-09 晚的 ABBA 死锁）：
+        //    `Current` 内部会拿 `AppState._lock`，而它自己又读 `_model.EcEnabled`（配置锁）。
+        //    把它写在 `lock (_model.SyncRoot)` 里面，就是"持配置锁 → 等 AppState 锁"；
+        //    界面线程此刻正拿着 AppState 锁、在色盘事件里经 `KbZoneAddrs` 要配置锁 ——
+        //    两边各持一把、互等对方，整个界面连同托盘一起冻死（转储里两个监视器各 5 个
+        //    等待者，持有者分别是界面线程与这条 HTTP 线程）。
+        //    规矩：**任何时候都不许持配置锁去碰 Current**。
+        var kbZones = Current.KbZones;
+
         // 取档案要持 SyncRoot：调用方可能来自 HTTP 线程，后台重放线程同时在改同一棵
         // `perf.modes`。注册表写入放在锁外（慢、且与配置无关）。
         BacklightProfile? profile;
         lock (_model.SyncRoot)
-            profile = BacklightModes.ForMode(_model.Presets, key, BacklightZones.Sanitize(Current.KbZones));
+            profile = BacklightModes.ForMode(_model.Presets, key, BacklightZones.Sanitize(kbZones));
         if (profile is null) return;
 
         // 没有分区也照样镜像：原厂 5 段值的段 1/2 就是 LOGO 与尾灯，

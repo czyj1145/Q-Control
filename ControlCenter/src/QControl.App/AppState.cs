@@ -462,11 +462,17 @@ public sealed partial class AppState : IDisposable
     {
         get
         {
+            // ⚠️ 读 `_model.EcEnabled` 必须放在 `lock (_lock)` **外面**（2026-12-09 晚 ABBA 死锁）：
+            //    它取的是配置锁，而别的路径会在持配置锁时调 `Current`（历史上的 MirrorOemLed）。
+            //    写成"持 AppState 锁 → 等配置锁"就给了对方一条反向边，两边各持一把互等，
+            //    界面线程与 HTTP 线程一起冻死（转储证据：两把锁各 5 个等待者）。
+            //    这里先读配置（拿得到就立刻放），再进 AppState 锁——**永远不持 A 等 B**。
+            var enabled = _model.EcEnabled;
             lock (_lock)
             {
-                if (_model.EcEnabled != _ecOverride)
+                if (enabled != _ecOverride)
                 {
-                    _ecOverride = _model.EcEnabled;
+                    _ecOverride = enabled;
                     _device = _device.WithEcOverride(_ecOverride);
                 }
                 return _device;
