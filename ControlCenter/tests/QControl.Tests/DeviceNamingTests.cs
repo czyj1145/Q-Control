@@ -173,8 +173,9 @@ public class DeviceNamingTests
     [Fact]
     public void 型号名与档案名重复就不拼()
     {
-        // 档案名里本来就写着型号（「雷神 ZERO（NLZD · 双风扇）」/「雷神 猎刃16（NL5 · 带 Logo 灯）」）——
-        // 再括注一次就成了「雷神 ZERO（NLZD · 双风扇）（ZERO）」。带空格的名字也按同一个名字算。
+        // 档案名里本来就写着型号（「雷神 猎刃16（NL5 · 带 Logo 灯）」）就整串不拼；
+        // 「雷神 ZERO」对上型号 ZERO 也算同一名字（包含即算，带空格也按同一个名字算），
+        // 不制造「雷神 ZERO（ZERO）」这种噪音。
         static string ProfileName(string id)
             => DeviceResolver.AllProfiles.First(p => p.Id == id).Raw["name"]!.GetValue<string>();
 

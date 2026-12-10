@@ -1,8 +1,8 @@
 {
   "id": "thunderobot-zero",
-  "name": "雷神 ZERO（NLZD · 双风扇）",
+  "name": "雷神 ZERO",
   "vendor": "THUNDEROBOT / 雷神",
-  "mold": "Quanta NLZD（雷神 ZERO 2023 / 2024）",
+  "mold": "Quanta NLZD（雷神 ZERO）",
   "verified": true,
   "calibrated_for": {
     "system_product": ["^ZERO$"]

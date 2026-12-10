@@ -150,10 +150,11 @@ public class Nl5FamilyMatchTests
     }
 
     [Fact]
-    public void 雷神ZERO_NLZE_三区键盘加两颗独立灯_能力对齐NL5()
+    public void 雷神ZERO_NLZE_键盘只有亮度加两颗独立灯_能力对齐NL5()
     {
         // 采集包 adopt-ZERO-20261202-232415 的 identity 原样：板号 NLZE、型号名 ZERO、BIOS TP185。
-        // 2026-12-03 用户确认：原厂按 SKU 51 把三区那部分藏了，但硬件是三区 + Logo + 尾灯；
+        // 2026-12-09 用户确认这台键盘就是只能调亮度（与 12-02 首次结论一致）：没有分区背光、
+        // 也不是单区可调色，能调颜色的只有 Logo(8) 与尾灯(7)。
         // 性能档 / 风扇 / 显卡模式与 NL5 一致，不必再实机验证。
         var ident = new JsonObject
         {
@@ -168,11 +169,14 @@ public class Nl5FamilyMatchTests
         Assert.Equal("thunderobot-zero-nlze", dev.Id);
         Assert.Equal("雷神 ZERO", dev.Name);
         Assert.Equal(2, dev.Ec.Fans);
-        Assert.Equal(3, dev.Caps()["kb_zones"]!.GetValue<int>());
-        Assert.True(dev.Caps()["keyboard_rgb"]!.GetValue<bool>());
-        Assert.False(dev.BacklightBrightnessOnly);
-        // 键盘四码齐全（含流光溢彩 7），独立灯珠那一档按原厂边界不跟着发
-        Assert.Equal([1, 3, 6, 7], dev.KbEffects.ToArray());
+        Assert.Equal(0, dev.Caps()["kb_zones"]!.GetValue<int>());
+        // 键盘不是彩色键盘（没有分区、只有三档亮度）⇒ keyboard_rgb 与 kb_zones 一致为假；
+        // 背光页的形态由 BacklightBrightnessOnly 决定，不靠这个位。
+        Assert.False(dev.Caps()["keyboard_rgb"]!.GetValue<bool>());
+        Assert.True(dev.BacklightBrightnessOnly,
+                    "backlight_mode=" + (dev.Raw["ec"] is JsonObject e ? e["backlight_mode"]?.ToJsonString() ?? "null" : "ec 缺失"));
+        // 灯效只有三码（这台没有流光溢彩 7），界面按白名单摆
+        Assert.Equal([1, 3, 6], dev.KbEffects.ToArray());
         // Logo / 尾灯是键盘之外的两颗，不占分区
         Assert.Equal(8, dev.ExtraLightAddrs["logo"]);
         Assert.Equal(7, dev.ExtraLightAddrs["tail"]);
@@ -186,27 +190,30 @@ public class Nl5FamilyMatchTests
                                      .Select(x => x!.GetValue<int>()).ToArray());
         // `/api/device` 的形态也一起钉住：界面 / 排障都读这一段
         var view = dev.View();
-        Assert.Equal("rgb", view["backlight"]!["mode"]!.GetValue<string>());
-        Assert.Equal([1, 3, 6, 7], view["backlight"]!["effects"]!.AsArray()
+        Assert.Equal("brightness", view["backlight"]!["mode"]!.GetValue<string>());
+        Assert.Equal([1, 3, 6], view["backlight"]!["effects"]!.AsArray()
                                      .Select(x => x!.GetValue<int>()).ToArray());
         Assert.True(view["lights"]!["logo"]!.GetValue<bool>());
         Assert.True(view["lights"]!["tail"]!.GetValue<bool>());
     }
 
     [Fact]
-    public void NLZE档案说明不残留旧版无分区结论()
+    public void NLZE档案说明不残留三区结论()
     {
-        // 12-02 的旧结论（键盘只有亮度 / 没有流光溢彩 / 界面不开放）会经 /api/device 与
+        // 12-03 的旧结论（硬件三区 / 地址 5/4/3 可写 / 有流光溢彩）会经 /api/device 与
         // 采集报告显示给用户，和能力表互相打脸。改完 caps 后必须连说明一起改，两份档案副本同理。
         var raw = DeviceResolver.AllProfiles.First(p => p.Id == "thunderobot-zero-nlze").Raw;
-        var text = raw.ToJsonString();
+        // 直接拼 notes 原文：ToJsonString() 会把中文转成 \uXXXX，子串断言会永远找不到（空转）。
+        var text = string.Join("\n", raw["notes"]!.AsArray().Select(n => n!.GetValue<string>()));
 
-        // 历史那条会提到旧键名，不在这里挡；只挡仍被当成"当前结论"的说法。
-        Assert.DoesNotContain("本机没有分区", text);
-        Assert.DoesNotContain("本机没有键盘分区", text);
-        Assert.DoesNotContain("本机没有流光溢彩", text);
-        Assert.DoesNotContain("界面不开放", text);
-        Assert.DoesNotContain("那三段不动", text);
+        // 能力表本身先钉住
+        Assert.Equal(0, raw["caps"]!["kb_zones"]!.GetValue<int>());
+        Assert.Equal("brightness", raw["ec"]!["backlight_mode"]!.GetValue<string>());
+
+        // 历史那条会提到旧结论，不在这里挡；只挡仍被当成"当前结论"的说法。
+        Assert.DoesNotContain("kb_zones = 3", text);
+        Assert.DoesNotContain("地址 5/4/3 可写", text);
+        Assert.Contains("键盘没有分区背光", text);
     }
 
     [Fact]
