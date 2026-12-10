@@ -91,11 +91,45 @@ internal static class Payload
     /// <summary>
     /// 解包到 <paramref name="destDir"/>（保留子目录结构）。
     ///
+    /// 分两步：**先解到同卷的临时目录，全部成功再搬进目标目录**（2026-12-10 修）。
+    /// 以前是直接往目标目录里逐条覆盖，解到一半失败（磁盘满 / 包损坏 / 用户取消 /
+    /// 某个 dll 正被占用）就留下"新文件盖了一半、旧文件还剩一半"的混装目录 ——
+    /// 那台机器上主程序和运行时版本对不上，装完反而起不来，而且没有任何回滚。
+    /// 现在解压阶段失败时目标目录**一个字节都没动**，旧版本照样能跑。
+    ///
     /// 逐条解而不是 `ZipFile.ExtractToDirectory`：① 要报进度；② 要挡住 zip-slip
     /// （条目名里写 `..\` 就能往安装目录外面写文件，解压器的经典老洞）。
     /// </summary>
     public static void ExtractTo(string destDir, IProgress<SetupProgress>? progress,
                                  int fromPercent, int toPercent, CancellationToken ct)
+    {
+        var root = Path.GetFullPath(destDir);
+
+        // 临时目录取**目标目录的兄弟目录**：同卷 ⇒ 搬运用改名（不搬字节）；
+        // 在目标目录之外 ⇒ 后面的 CleanStale / 枚举都不会把它当成"上一版残留"删掉。
+        var parent = Path.GetDirectoryName(root);
+        var leaf = Path.GetFileName(root);
+        var suffix = ".new-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        var stage = string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(leaf)
+            ? root + suffix
+            : Path.Combine(parent, leaf + suffix);
+
+        try
+        {
+            ExtractInto(stage, progress, fromPercent, toPercent, ct);
+            ct.ThrowIfCancellationRequested();
+            progress?.Report(new SetupProgress(toPercent, "正在写入程序文件…"));
+            Commit(stage, root, ct);
+        }
+        finally
+        {
+            TryDeleteDirectory(stage);
+        }
+    }
+
+    /// <summary>把载荷逐条解到 <paramref name="destDir"/>（不做任何"整体成功"的保证）。</summary>
+    private static void ExtractInto(string destDir, IProgress<SetupProgress>? progress,
+                                    int fromPercent, int toPercent, CancellationToken ct)
     {
         var root = Path.GetFullPath(destDir);
         var rootWithSep = root.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
@@ -138,6 +172,84 @@ internal static class Payload
         finally
         {
             cleanup();
+        }
+    }
+
+    /// <summary>
+    /// 把解好的临时目录搬进目标目录。
+    ///
+    /// 同卷内 `File.Move` 只是改名，所以这一步是"每个文件一次 rename"：比边解边覆盖快得多，
+    /// 失败窗口也从"整个解压过程"缩到最后这几个 rename。目标目录还不存在（全新安装 /
+    /// `/extract=`）时直接整目录改名，一步到位。
+    ///
+    /// ⚠️ 这一步仍不是原子的（Windows 没有"目录整体替换"的通用做法，而目标目录里可能有
+    ///    正在运行的 exe，不能先改名挪走）。但相比以前，最可能失败的阶段（解压：磁盘满、
+    ///    包损坏、用户取消）已经完全不碰目标目录了。
+    /// </summary>
+    private static void Commit(string stage, string root, CancellationToken ct)
+    {
+        if (!Directory.Exists(root))
+        {
+            var parent = Path.GetDirectoryName(root);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            try
+            {
+                Directory.Move(stage, root);
+                return;
+            }
+            catch (IOException)
+            {
+                // 这期间目标目录被建出来了（并发安装 / 杀软抢先建目录）：退回逐文件搬
+                Directory.CreateDirectory(root);
+            }
+        }
+
+        foreach (var dir in Directory.GetDirectories(stage, "*", SearchOption.AllDirectories))
+            Directory.CreateDirectory(Path.Combine(root, Compat.GetRelativePath(stage, dir)));
+
+        foreach (var file in Directory.GetFiles(stage, "*", SearchOption.AllDirectories))
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var rel = Compat.GetRelativePath(stage, file);
+            var target = Path.Combine(root, rel);
+            var dir = Path.GetDirectoryName(target);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+            try
+            {
+                // net48 没有 File.Move(overwrite)：先删再搬。删不掉多半是目标正被占用
+                // （从安装目录里重装时安装器自己的副本），这时退回"复制覆盖"。
+                if (File.Exists(target)) File.Delete(target);
+                File.Move(file, target);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                try
+                {
+                    File.Copy(file, target, overwrite: true);
+                }
+                catch (Exception ex2)
+                {
+                    // 讲清楚是哪个文件：此刻安装目录已经是"新旧各一半"，用户需要知道
+                    // 该关掉什么再重试，而不是看到一句"拒绝访问"。
+                    throw new SetupException(
+                        $"写入安装目录失败（{rel}）：{ex2.Message}\n\n"
+                        + "安装目录里的程序可能还在运行。请先在托盘图标上右键退出控制中心，然后重试。");
+                }
+            }
+        }
+    }
+
+    private static void TryDeleteDirectory(string dir)
+    {
+        try
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+        catch
+        {
+            // 删不掉就留着：目录名带随机后缀，不会和下一次安装撞车
         }
     }
 
