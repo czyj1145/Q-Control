@@ -115,6 +115,33 @@ public sealed partial class AppState
         => Truthy(_model.Get(JsonValue.Create(true), "perf", "auto_office_on_battery"));
 
     /// <summary>
+    /// "拔电前那一档"：内存优先，其次**落盘的那笔账**（`reason="ac"`）。
+    ///
+    /// <para>
+    /// 为什么要有落盘这一路：`_autoPerfBefore` 只活在内存里，程序在电池上重启一次就没了，
+    /// 而拔电那次自动切档的账（`auto-switch.json`）是留着的（见
+    /// <see cref="RestoreAutoStateOnStartup"/> —— 重启时**故意不撤销**它）。插回适配器时
+    /// 从这里把原档取出来，才能把那次切档还回去。
+    /// </para>
+    /// <para>
+    /// ⚠️ 只认 `reason="ac"`：那是拔电这条路的账，进程联动（`link`）的账归
+    /// <see cref="WatchProcessLink"/>，两边不能互相认领。
+    /// </para>
+    /// </summary>
+    /// <param name="fromFile">原档是从状态文件读出来的（= 重启过，用完要把那笔账清掉）。</param>
+    private string? RememberedBeforeBattery(out bool fromFile)
+    {
+        fromFile = false;
+        if (_autoPerfBefore is not null) return _autoPerfBefore;
+        if (LoadAutoState() is { Reason: "ac" } rec)
+        {
+            fromFile = true;
+            return rec.Prev;
+        }
+        return null;
+    }
+
+    /// <summary>
     /// 这一拍的 `plugged` 读数能不能当真（= 已被确认过，或已经连续保持够了确认时长）。
     ///
     /// 只给"跟着供电形态走、但抖一下会难受"的地方用 —— 目前是采样间隔
@@ -203,7 +230,7 @@ public sealed partial class AppState
         if (prev == plugged)
         {
             // 电池上用户自己换了档 ⇒ 之前记的"插回电恢复"作废（别拿旧档覆盖他的选择）
-            if (!plugged && PowerModePolicy.UserTookOver(mode, _autoPerfBefore))
+            if (!plugged && PowerModePolicy.UserTookOver(mode, RememberedBeforeBattery(out _)))
             {
                 Console.WriteLine($"[perf] 电池上已手动切到 {mode}：插回适配器时不再恢复旧档");
                 _autoPerfBefore = null;
@@ -225,15 +252,22 @@ public sealed partial class AppState
             // 再也不会被恢复，而 _autoPerfBefore 还一直挂着。
             if (mode is null) return;
 
-            var target = PowerModePolicy.TargetOnAc(_autoPerfBefore, mode);
+            // 「拔电前那一档」有两个来源：内存（本进程里真拔过电），以及**落盘的那笔账**
+            // （程序在电池上重启过，内存里是空的 —— 重启时刻意没有撤销它，
+            //  见 AppState.AutoLink.cs 的 RestoreAutoStateOnStartup）。
+            var remembered = RememberedBeforeBattery(out var fromFile);
+
+            var target = PowerModePolicy.TargetOnAc(remembered, mode);
             if (target is null)
             {
-                _acPlugged = true;              // 没记过原档 / 本来就在原档 ⇒ 这次插电不用动
+                // 没记过原档 / 本来就在原档 ⇒ 这次插电不用动，这笔账也就结清了
+                // （不结清的话它会一直躺到下次开机，再被判一次"要不要恢复"）。
+                if (fromFile) ClearAutoState();
+                _acPlugged = true;
                 return;
             }
 
-            var from = _autoPerfBefore;
-            if (ApplyAutoMode(target, from, toBattery: false) == AutoWrite.Retry) return;
+            if (ApplyAutoMode(target, remembered, toBattery: false) == AutoWrite.Retry) return;
             _autoPerfBefore = null;             // 一次性：成败都不再等下一次插拔
             _acPlugged = true;
             return;

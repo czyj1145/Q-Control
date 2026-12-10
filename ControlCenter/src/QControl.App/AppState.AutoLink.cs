@@ -134,8 +134,12 @@ public sealed partial class AppState
     /// 只补一次（`_autoStateRestored`）；EC 还没就绪时直接跳过，下一拍不再试 ——
     /// 因为这段最多等 30 秒，等不到就说明这次开机不该动硬件。
     /// </summary>
+    /// <param name="plugged">
+    /// 这一拍的供电形态（true = 插着适配器 / false = 电池 / null = 读不到）。
+    /// 拔电那笔账（`reason="ac"`）**只在还插着电时**才该撤销，见下面的注释。
+    /// </param>
     /// <returns>这一拍有没有真的写过档位（true ⇒ 快照里的档位仍是旧值，调用方别再按它判断）。</returns>
-    private bool RestoreAutoStateOnStartup(string? currentMode)
+    private bool RestoreAutoStateOnStartup(string? currentMode, bool? plugged)
     {
         if (_autoStateRestored) return false;
         if (currentMode is null) return false;        // EC 这一拍没读到档位：再等
@@ -143,6 +147,19 @@ public sealed partial class AppState
 
         if (LoadAutoState() is not { } st)
         {
+            return false;
+        }
+
+        // ⚠️ 拔电自动切档（`reason="ac"`）在**电池上重启程序**时不能撤销（2026-12-10 修）。
+        //    那笔账记的是"拔电前那一档"（通常是高性能档），在电池上把它还回去 =
+        //    纯电池供电下平白把机器拉回高性能档：多耗电、更热、更吵，而用户什么都没做。
+        //    更糟的是插回适配器那一刻的"恢复"从此没人做 —— `_autoPerfBefore` 只活在内存里，
+        //    重启后是空的，这笔账又被这里清掉了。
+        //    所以：仍用电池 ⇒ **留着这笔账**，交给 `WatchPowerSource` 的回插分支去还。
+        if (st.Reason == "ac" && plugged == false)
+        {
+            Console.WriteLine($"[auto] 上次（{st.At}）拔电自动切到「{ModeLabelOf(st.Target)}」后没来得及还回去；"
+                              + "现在仍在用电池，先不动它（插回适配器时再恢复）");
             return false;
         }
 
