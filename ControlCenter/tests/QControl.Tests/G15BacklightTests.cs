@@ -53,10 +53,13 @@ public class G15BacklightTests
         Assert.Contains("G15", dev.Name);                // 名字里必须看得出是这台
         Assert.Equal(0, dev.KbZones);                    // 没有分区
         Assert.False(dev.BacklightBrightnessOnly);       // 也不是"只有亮度"—— 是不接管
-        Assert.False(dev.BacklightWritable);
-        Assert.False(dev.MachineTrusted);                // 没采到帧 ⇒ 未标定
-        Assert.False(dev.WritesAllowed);
-        Assert.False(dev.SysChannelAllowed);             // 0x0207 一条都不发
+        Assert.False(dev.BacklightWritable);             // 0x0100 不在命令表里
+        // 2026-12-10 用户确认「除背光外与 G16 Pro 一致」⇒ 按已验证机型处理
+        Assert.True(dev.Verified);
+        Assert.True(dev.CalibratedForMachine);
+        Assert.True(dev.MachineTrusted);
+        Assert.True(dev.WritesAllowed);
+        Assert.False(dev.SysChannelAllowed);             // 两风扇 ⇒ 0x0207 一条都不发
     }
 
     [Fact]
@@ -72,6 +75,30 @@ public class G15BacklightTests
         Assert.Null(ec["cmd"]!["gpu_info"]);
         // 也不需要一个额外的"不接管"状态键：命令表本身就是声明。
         Assert.Null(ec["backlight_mode"]);
+        // 除背光外与 G16 Pro 同一套：性能 / 风扇 / 显卡 / 屏幕高刷都在，温转速偏移同表。
+        foreach (var name in new[] { "status", "sku", "read_perf", "gfx", "fan", "perf", "omcc", "hsre" })
+            Assert.NotNull(ec["cmd"]![name]);
+        Assert.True(ec["layout_verified"]!.GetValue<bool>());
+        Assert.NotNull(ec["layout"]!["cpu_temp"]);
+        Assert.Null(ec["fans_by_sku"]);                    // SKU 58 不在 0x33/0x34/0x35 表里
+    }
+
+    [Fact]
+    public void G15能力表与G16Pro同口径_只少背光()
+    {
+        // 用真正解析出来的那份 Device（不是强制预览那条）看能力表：
+        // `--device` 预览会把写入口强制关掉，界面上的 caps 会被清空，看不出真值。
+        var dev = DeviceResolver.Resolve(G15Ident());
+        var caps = dev.Caps();
+
+        Assert.True(caps["writes"]!.GetValue<bool>());
+        Assert.Equal(3, caps["perf_modes"]!.AsArray().Count);      // 办公 / 游戏 / 狂暴
+        Assert.Equal(3, caps["gfx_modes"]!.AsArray().Count);       // 混合 / 独显 / 集显
+        Assert.True(caps["fan_manual"]!.GetValue<bool>());
+        Assert.True(caps["fan_curve"]!.GetValue<bool>());
+        Assert.Equal(2, caps["fan_count"]!.GetValue<int>());
+        Assert.False(caps["keyboard_rgb"]!.GetValue<bool>());      // 唯一少掉的那块
+        Assert.Equal(0, caps["kb_zones"]!.GetValue<int>());
     }
 
     [Fact]

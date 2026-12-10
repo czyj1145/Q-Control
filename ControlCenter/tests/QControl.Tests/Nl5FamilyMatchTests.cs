@@ -485,9 +485,9 @@ public class Nl5FamilyMatchTests
         var dev = DeviceResolver.Resolve(ident, null, null);
 
         Assert.Equal("colorful-g15", dev.Id);      // 专属档案优先于模具家族
-        Assert.False(dev.Verified);                // 没标定过：采集一个帧都没采到
-        Assert.False(dev.MachineTrusted);          // ⇒ EC 一个字节都不发（读也不发）
-        Assert.False(dev.SysReadable);             // ⇒ 0x0207 一条都不发
+        Assert.True(dev.Verified);                 // 用户确认「除背光外与 G16 Pro 一致」
+        Assert.True(dev.MachineTrusted);
+        Assert.False(dev.SysChannelAllowed);       // 两风扇 ⇒ 0x0207 一条都不发
         Assert.False(dev.BacklightWritable);       // ⇒ 0x0100 一条都不发（它会让 EC 卡死）
         Assert.Equal(0, dev.KbZones);              // 没有键盘分区
     }
