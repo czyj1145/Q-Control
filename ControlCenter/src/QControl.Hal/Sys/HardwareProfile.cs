@@ -471,13 +471,19 @@ public static class HardwareProfile
             }
         }
 
-        // ⚠️ 不能只看第一块显卡：第一块可能是虚拟显示器或已断开的输出，
-        //    分辨率为空。早先实现是"遍历到第一块有值的为止"，这里同语义。
-        foreach (var v in Q("root\\cimv2",
-                     "SELECT CurrentHorizontalResolution, CurrentVerticalResolution,"
-                     + " CurrentRefreshRate FROM Win32_VideoController",
-                     "CurrentHorizontalResolution", "CurrentVerticalResolution",
-                     "CurrentRefreshRate"))
+        // ⚠️ 不能只看第一块显卡：虚拟显示器（GameViewer / Parsec / MuMu）也挂在
+        //    Win32_VideoController 下，而且**有当前分辨率**。本机实测 GameViewer 报
+        //    2760×1256@144，物理屏却是 2560×1600@300 ⇒ 不筛就会把串流窗口的分辨率
+        //    当成笔记本屏幕。判据与上面的显卡组一致：PCI 打头的物理适配器优先；
+        //    一台 PCI 适配器都没有（虚拟机 / 远程会话）才退回原顺序。
+        var adapters = Q("root\\cimv2",
+                "SELECT CurrentHorizontalResolution, CurrentVerticalResolution,"
+                + " CurrentRefreshRate, PNPDeviceID FROM Win32_VideoController",
+                "CurrentHorizontalResolution", "CurrentVerticalResolution",
+                "CurrentRefreshRate", "PNPDeviceID")
+            .OrderBy(v => S(v, "PNPDeviceID").ToUpperInvariant().StartsWith("PCI", StringComparison.Ordinal) ? 0 : 1);
+
+        foreach (var v in adapters)
         {
             var wd = v.GetValueOrDefault("CurrentHorizontalResolution");
             var ht = v.GetValueOrDefault("CurrentVerticalResolution");
@@ -561,10 +567,10 @@ public static class HardwareProfile
         foreach (var a in Q("root\\cimv2",
                      // `WHERE PNPDeviceID LIKE 'PCI%'` 在 WMI 侧就筛掉虚拟适配器：
                      // 这台机器上 Win32_NetworkAdapter 有 15 个实例，物理网卡只有 2 个。
-                     "SELECT Index, Name, NetConnectionID, MACAddress, Speed, NetEnabled,"
+                     "SELECT Index, Name, NetConnectionID, MACAddress, Speed, NetConnectionStatus,"
                      + " PNPDeviceID FROM Win32_NetworkAdapter WHERE PNPDeviceID LIKE 'PCI%'",
                      "Index", "Name", "NetConnectionID", "MACAddress", "Speed",
-                     "NetEnabled", "PNPDeviceID"))
+                     "NetConnectionStatus", "PNPDeviceID"))
         {
             var model = S(a, "Name");                   // Intel(R) Wi-Fi 6E AX211 160MHz
             var conn = S(a, "NetConnectionID");         // WLAN / 以太网
@@ -590,7 +596,10 @@ public static class HardwareProfile
                 ip = ips.FirstOrDefault(x => !x.Contains(':')) ?? "";
 
             var sp = SafeInt(a.GetValueOrDefault("Speed"));
-            var state = Truthy(a.GetValueOrDefault("NetEnabled")) ? "已连接" : "未连接";
+            // ⚠️ 别用 NetEnabled 判连接：它只表示"网卡没在设备管理器里被禁用"，
+            //    网线没插 / Wi-Fi 没连上也照样是 True。2 = Connected 才是链路已建立。
+            var link = SafeInt(a.GetValueOrDefault("NetConnectionStatus"));
+            var state = link == 2 ? "已连接" : link > 0 ? "未连接" : "";
             var rate = sp >= 1_000_000_000 ? $"{sp / 1e9:F1} Gbps"
                        : sp > 0 ? $"{sp / 1e6:F0} Mbps" : "";
 
