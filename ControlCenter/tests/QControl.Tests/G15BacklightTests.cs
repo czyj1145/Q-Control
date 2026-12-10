@@ -84,6 +84,29 @@ public class G15BacklightTests
     }
 
     [Fact]
+    public void G15时序与G16Pro逐键相同()
+    {
+        // 口径：以 G16 Pro（quanta-nl5）为标准，其它机型在它上面加减功能。
+        // 时序不是"这台机器自己长出来的差异"，除非本机实测推翻，否则一律照抄。
+        static JsonObject Ec(string id)
+            => DeviceResolver.AllProfiles.First(p => p.Id == id).Raw["ec"]!.AsObject();
+
+        var g15 = Ec("colorful-g15");
+        var g16p = Ec("quanta-nl5");
+
+        foreach (var key in new[] { "min_gap", "read_gap", "burst_gap" })
+            Assert.Equal(g16p[key]!.GetValue<double>(), g15[key]!.GetValue<double>());
+
+        Assert.Equal(
+            g16p["echo_verified"]!.AsArray().Select(n => n!.GetValue<string>()),
+            g15["echo_verified"]!.AsArray().Select(n => n!.GetValue<string>()));
+
+        // 差别只允许出现在键盘那一块：键与地址都取自 G16 Pro 的那套，G15 少掉背光。
+        Assert.Null(g15["kb_trunk_addr"]);
+        Assert.Null(g15["cmd"]!["backlight"]);
+    }
+
+    [Fact]
     public void G15能力表与G16Pro同口径_只少背光()
     {
         // 用真正解析出来的那份 Device（不是强制预览那条）看能力表：
