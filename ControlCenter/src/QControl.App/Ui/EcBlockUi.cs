@@ -39,11 +39,27 @@ internal static class EcBlockUi
         "原厂控制中心正在运行：EC 操作已暂停\n"
         + "设置 › 原厂软件：可立即退出，或抑制它的开机自启";
 
-    /// <summary>按当前状态置灰 / 恢复，并显示或收起说明行。</summary>
-    /// <param name="blocked">`/api/status` 的 `ec.contended`。</param>
-    /// <param name="note">页面里的说明 TextBlock（可空）。</param>
-    /// <param name="areas">会写 EC 的容器（可空元素会被跳过）。</param>
+    /// <summary>
+    /// 「这台机器的键盘背光不接管」（档案 `ec.backlight_mode: "none"`，现场机型：隐星 G15）。
+    ///
+    /// 为什么要单独一句、而不是复用 <see cref="Note"/>：那不是"让位给谁"、也不会自己恢复 ——
+    /// 它是一条硬件边界（`0x0100` 会把 EC 卡在半条命令上，只能拔电复位）。
+    /// 所以第二行必须指向用户还能用的那条路（Fn 键 / 原厂控制中心），否则等于只说"不行"。
+    /// </summary>
+    public const string BacklightNote =
+        "这台机器的键盘背光不接管：0x0100 会让它的 EC 卡住\n"
+        + "键盘亮度请用 Fn 键（或原厂控制中心）调";
+
+    /// <summary>按当前状态置灰 / 恢复，并显示或收起说明行（默认文案见 <see cref="Note"/>）。</summary>
     public static void Apply(bool blocked, TextBlock? note, params FrameworkElement?[] areas)
+        => Apply(blocked, note, Note, areas);
+
+    /// <summary>同上，但换一句说明（例如背光不接管时用 <see cref="BacklightNote"/>）。</summary>
+    /// <param name="blocked">要写 EC 的那几块是否该让位。</param>
+    /// <param name="note">页面里的说明 TextBlock（可空）。</param>
+    /// <param name="text">这一页该挂的那句话。</param>
+    /// <param name="areas">会写 EC 的容器（可空元素会被跳过）。</param>
+    public static void Apply(bool blocked, TextBlock? note, string text, params FrameworkElement?[] areas)
     {
         foreach (var area in areas)
         {
@@ -57,7 +73,7 @@ internal static class EcBlockUi
         }
 
         if (note is null) return;
-        note.Text = Note;
+        note.Text = text;
         note.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
     }
 }

@@ -153,12 +153,14 @@ public class DeviceNamingTests
     [Fact]
     public void 家族式命中但型号名没确认_不许挂型号()
     {
-        // 隐星 G15 只靠注册表 NL5 落进家族档案，型号名不在 calibrated_for 里 ——
-        // 名字不能变成「广达 NL5（G15）」，更不能被认成 G16（那是另一台的标定）。
+        // 只靠注册表 NL5 落进家族档案、型号名不在 calibrated_for 里的机器 ——
+        // 名字不能变成「广达 NL5（G17）」，更不能被认成 G16 Pro（那是另一台的标定）。
+        // ⚠️ 隐星 G15 以前是这条的样本，2026-12-10 起它有自己的档案（colorful-g15），
+        //    所以这里换成一个没有专属档案的同模具型号。
         var ident = new JsonObject
         {
             ["system_vendor"] = "COLORFUL",
-            ["system_product"] = "G15",
+            ["system_product"] = "G17",
             ["board_product"] = "NL5",
             ["vendor_registry"] = new JsonObject { ["NL5"] = true },
         };

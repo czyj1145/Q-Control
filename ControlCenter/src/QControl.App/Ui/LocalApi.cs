@@ -605,6 +605,13 @@ internal sealed class LocalApi
     public bool BacklightBrightnessOnly => _state?.Current.BacklightBrightnessOnly == true;
 
     /// <summary>
+    /// 这台机器的键盘背光**不归我们写**（档案 `ec.backlight_mode: "none"`，现场机型：隐星 G15）。
+    /// 为 false 时背光页整块置灰并挂一句说明 —— 摆了控件却点不动比不摆更糟。
+    /// </summary>
+    public bool BacklightWritable => _state?.Current.BacklightWritable != false;
+
+
+    /// <summary>
     /// 界面该摆哪几种灯效（机型档案 `ec.kb_effects`，缺省 = 原厂四码）。
     /// 本机没有的灯效一个都不摆 —— 摆出来点了没反应比不摆更糟。
     /// </summary>
@@ -687,9 +694,11 @@ internal sealed class LocalApi
         get
         {
             // 已知没有键盘分区的机型（ZERO NLZE：只有亮度）⇒ 一个分区都不摆。
+            // 背光不接管的机型（`backlight_mode: none`，例：隐星 G15）同样一个都不摆 ——
+            // 它们的配置里可能还留着上一份档案（NL5 家族）的 A/B/C 三区。
             // ⚠️ 这一条必须排在最前：下面在"配置里没有可用条目"时会退回 NL5 的 5/4/3，
             //    对这类机器等于凭空画三条不存在的分区。
-            if (BacklightBrightnessOnly) return [];
+            if (BacklightBrightnessOnly || !BacklightWritable) return [];
 
             int[] fallback = [5, 4, 3];
             try

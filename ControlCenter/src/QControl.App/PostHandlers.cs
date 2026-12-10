@@ -513,6 +513,13 @@ internal static class PostHandlers
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
 
+        // 档案声明"这台机器的键盘背光不接管"（`ec.backlight_mode: none`，现场机型：隐星 G15）
+        // ⇒ 一句说清、一个字节都不发。下发口（EcHal.SetBacklight）也会挡，但那已经是在
+        // 一次可能致命的写之前 —— 这里挡得早，界面/脚本能直接拿到原因。
+        if (!st.Current.BacklightWritable)
+            return BadRequest("这台机器的键盘背光不接管（0x0100 会让它的 EC 卡住），"
+                              + "控制中心不写背光；键盘亮度请用 Fn 键或原厂控制中心调");
+
         // ⚠️ 缺 `level` **绝不能当成 0**：0 = 关灯，而且紧接着的 MirrorBacklightProfile
         //    会把这个 0 永久写进该档档案 ⇒ 以后每次切到这档都是黑的（只能手动再拖亮度）。
         //    文档里 `zones` 形态本来就不要求 level，脚本按文档发一次就踩。

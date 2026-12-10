@@ -106,9 +106,9 @@ internal static class EcTimingProbe
         // 放在读之前：这一段会写 EC，写完再测读会先吃一次"写后读"的等待（热身那行就是给它留的）。
         // 只有用户已经同意写（采集做了写验证）才跑 —— 只读采集一个字节都不写。
         // 写权限由 ProbeBurst 自己开一个"只放行背光"的短窗口（见那里的注释）。
-        var burstGap = allowWrites
+        var burstGap = allowWrites && st.Current.BacklightWritable
             ? ProbeBurst(st, stage, notes, json)
-            : SkipBurst(notes);
+            : SkipBurst(notes, st.Current.BacklightWritable);
 
         // ---------------------------------------------------------------- 读间隔
         //
@@ -333,8 +333,18 @@ internal static class EcTimingProbe
     /// <summary>
     /// 只读采集时跳过写批间隔，但要说清楚"为什么没测"，不然包里这一项像是漏了。
     /// </summary>
-    private static double? SkipBurst(List<string> notes)
+    private static double? SkipBurst(List<string> notes, bool backlightWritable = true)
     {
+        if (!backlightWritable)
+        {
+            // 断在这里而不是"试一次被拒"：`0x0100` 对这类机器（档案 `ec.backlight_mode: none`，
+            // 现场机型：隐星 G15）是**致命**的 —— 发一条就把 EC 卡在 ACPI 事务里，
+            // 采集当场采不到帧、关机要长按。采集的写验证也不例外。
+            notes.Add("写批间隔没测：这台机器的键盘背光不接管（`0x0100` 会让它的 EC 卡在半条命令上），"
+                      + "采集不碰背光写入 —— 档案里 burst_gap 保持原样。");
+            return null;
+        }
+
         notes.Add("写批间隔没测：这轮是只读采集（没有写 EC）—— 档案里 burst_gap 保持原样，"
                   + "神光同步会按逐条写的节奏，慢一点但不会错。");
         return null;

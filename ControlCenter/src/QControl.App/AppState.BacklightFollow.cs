@@ -72,6 +72,24 @@ public sealed partial class AppState
     private const int BootWaitTicks = 4;
 
     /// <summary>
+    /// 采集 / 观察期间**没排上队**的重放目标档（受 <see cref="_blFollowLock"/> 保护）。
+    ///
+    /// <para>
+    /// 为什么要有：一键采集与「观察原厂」会**临时打开 EC 通信闸门**（未适配机型平时一个字节
+    /// 都不发，采集期间为了读帧必须放行），而后台的启动恢复 / 切档重放恰好也在这个窗口里
+    /// 走到下发口。2026-12-10 现场（隐星 G15）：用户点「一键采集」，采集刚放开通道，
+    /// 启动恢复就补了一条 `0x0100`（剧本是「游戏」档的粉色 + 灯效 6）—— 那条命令把它 EC
+    /// 卡死 8 秒，之后采集一个帧都没采到，关机要长按、拔电 30 秒才能复位。
+    /// </para>
+    /// <para>
+    /// 规矩：采集窗口里**后台灯效一条都不写**（写进去的每一帧都会污染正在采的读数，
+    /// 未标定机型的写更可能是致命的）。这里只记下"该补哪一档"，采集结束后由
+    /// <see cref="ObserveBacklightMode"/> 补排一次 —— 不丢意图，也不抢通道。
+    /// </para>
+    /// </summary>
+    private (string Key, string Why)? _blDeferred;
+
+    /// <summary>
     /// 「刚开机」的判定窗口（自系统启动以来的毫秒数）。窗口内的启动恢复**一定写**，
     /// 即使 EC 亮度读到 0：EC 上电时 `0x0100` 的颜色是上电默认值（广达模具是红的），
     /// 亮度也不是用户关灯留下的，而是 EC 自己回的一帧零 —— 2026-11-21 重启后仍红着就是这个。
@@ -195,6 +213,9 @@ public sealed partial class AppState
         // 睡眠唤醒检测与档位无关，每拍都要跑（它可能触发一次补写）
         DetectResume();
 
+        // 采集 / 观察刚结束：把那个窗口里没排上的重放补上（见 _blDeferred）
+        FlushDeferredReplay();
+
         // 观测的是**系统性能档**（只有三档），custom 只能由 ReplayKey 产生
         if (!ModeBundle.IsKey(perfKey)) return;
         var key = perfKey!;
@@ -275,6 +296,11 @@ public sealed partial class AppState
     /// </summary>
     private void TryBootApply(int? ecLevel)
     {
+        // 采集 / 观察期间读到的亮度不可信（通道刚被放开、帧可能还在填）⇒ 不判"灯是不是关着"，
+        // 挂着的补色等采集结束再判。否则连续 4 拍空读就会被判成"关机前灯是关着的"，
+        // 这次开机恢复永远丢掉（而且是在用户正看着采集进度的时候）。
+        if (Adopting || Observing) return;
+
         string? target = null;
         var giveUp = false;
 
@@ -513,6 +539,18 @@ public sealed partial class AppState
     /// </param>
     private void ScheduleBacklightApply(string key, string why = "切到")
     {
+        // 采集 / 观察期间 EC 通道由它独占（那是唯一会临时放开闸门的窗口）⇒ 后台灯效一条都不写。
+        // 只记住"该补哪一档"，采集结束后由 ObserveBacklightMode → FlushDeferredReplay 补排。
+        // 现场（2026-12-10 隐星 G15）：采集刚放开通道，这里补了一条 0x0100，EC 卡死 8 秒，
+        // 采集一个帧都没采到，关机要长按、拔电 30 秒才能复位。
+        if (Adopting || Observing)
+        {
+            lock (_blFollowLock) _blDeferred = (key, why);
+            Console.WriteLine($"[light] {why}「{BacklightModes.Label(key)}」推迟："
+                              + "一键采集 / 观察正在占用 EC，结束后再补");
+            return;
+        }
+
         if (Interlocked.Exchange(ref _blApplyBusy, 1) == 1) return;
 
         _ = Task.Run(() =>
@@ -556,6 +594,26 @@ public sealed partial class AppState
                 if (applied is not null && want is not null && want != applied) ScheduleBacklightApply(want);
             }
         });
+    }
+
+    /// <summary>
+    /// 采集 / 观察结束后，把窗口里推迟掉的那次重放补排（见 <see cref="_blDeferred"/>）。
+    /// 每拍调用是幂等的：没有待办就什么都不做。
+    /// </summary>
+    private void FlushDeferredReplay()
+    {
+        if (Adopting || Observing) return;
+
+        (string Key, string Why)? pending;
+        lock (_blFollowLock)
+        {
+            pending = _blDeferred;
+            _blDeferred = null;
+        }
+        if (pending is not { } p) return;
+
+        Console.WriteLine($"[light] 采集结束：补上推迟的「{BacklightModes.Label(p.Key)}」重放");
+        ScheduleBacklightApply(p.Key, p.Why);
     }
 
     /// <summary>
@@ -670,9 +728,34 @@ public sealed partial class AppState
             return Note(false, key, "进程内部 EC 总闸是关的");
         }
 
+        // 档案声明"这台机器的键盘背光不接管"（`ec.backlight_mode: none`，现场机型：隐星 G15）⇒ 不写。
+        // 下发口 `EcHal.SetBacklight` 也会挡（那是最后一道），但这里要先把原因说清 ——
+        // 否则日志里只剩一句"被守卫拒绝"，看的人会以为是权限或总闸的问题。
+        if (!dev.BacklightWritable)
+        {
+            Console.WriteLine($"[light] {why}「{BacklightModes.Label(key)}」跳过：{dev.Name} 的键盘背光不接管"
+                              + "（0x0100 会让它的 EC 卡住）");
+            return Note(false, key, "这台机器的键盘背光不接管（0x0100 会让它的 EC 卡住）");
+        }
+
+        // 采集 / 观察正在占用 EC ⇒ 用户此刻点的灯也不写（写进去的帧会把正在采的读数带偏）。
+        // 后台重放走不到这里（ScheduleBacklightApply 已经推迟），这一道专挡 HTTP / 热键。
+        if (Adopting || Observing)
+        {
+            Console.WriteLine($"[light] {why}「{BacklightModes.Label(key)}」跳过：一键采集 / 观察正在占用 EC");
+            return Note(false, key, "一键采集 / 观察正在占用 EC，这次不写背光");
+        }
+
         // 分区数按机型声明裁（0 = 没声明 ⇒ 不裁，与 BacklightZones 的口径一致）
         var backlight = _model.Presets["backlight"] as JsonObject;
         var profile = BacklightModes.ForMode(_model.Presets, key, BacklightZones.Sanitize(dev.KbZones));
+        // 已经确认"键盘只有亮度"的机型：**配置里残留的分区表一律作废**。
+        // `Sanitize(kb_zones = 0)` 回的是 0，而 0 在 ForMode 里的语义是"不裁" —— 一台前身是
+        // 三区机型（或配置文件从别的机器拷来）的机器会照着那张表把颜色写进它不存在的分区。
+        // 现场：隐星 G15 换上自己的档案后，`presets.backlight.zones` 里还留着 NL5 家族的 A/B/C。
+        if (dev.BacklightBrightnessOnly && profile is { Zones.Length: > 0 })
+            profile = profile with { Zones = [] };
+
         // 我们这边缺档时，先问原厂注册表："原厂存哪我们就存哪"（换装置/重装后不用重新调色）
         profile ??= SeedFromOem(key);
         if (profile is null)

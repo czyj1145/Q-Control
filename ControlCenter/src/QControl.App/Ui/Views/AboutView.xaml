@@ -233,11 +233,12 @@
                   <Button x:Name="AdoptSaveButton" Content="一键采集" DockPanel.Dock="Right"
                           VerticalAlignment="Center"
                           Style="{StaticResource MiniButton}" Click="AdoptSave_Click"
-                          ToolTip="约 2 分半：认偏移 + 验写入 + 引导 + 满载看风扇"/>
+                          ToolTip="约 2 分半：认偏移 + 验写入 + 150 秒观察原厂（抓原厂实际下发的写命令）+ 满载看风扇"/>
                   <Button x:Name="AdoptReadonlyButton" Content="只读采集" DockPanel.Dock="Right"
                           VerticalAlignment="Center"
                           Style="{StaticResource MiniButton}" Margin="0,0,8,0" Click="AdoptReadonly_Click"
-                          ToolTip="不写 EC：只认偏移 + 引导补语义（分区 / 槽位 / 转速）"/>
+                          ToolTip="不写 EC：只认偏移 + 150 秒观察原厂（抓原厂实际下发的写命令）补语义（分区 / 槽位 / 转速）"/>
+
                   <Button x:Name="AdoptCopyButton" Content="复制全文" DockPanel.Dock="Right" IsEnabled="False"
                           VerticalAlignment="Center"
                           Style="{StaticResource MiniButton}" Margin="0,0,8,0" Click="AdoptCopy_Click"

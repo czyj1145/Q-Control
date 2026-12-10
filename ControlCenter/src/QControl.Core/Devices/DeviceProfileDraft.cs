@@ -50,7 +50,13 @@ public static class DeviceProfileDraft
         int samples,
         JsonObject refs,
         IReadOnlyList<string> selfCheck,
-        int declaredFans = 0)
+        int declaredFans = 0,
+        // 这台机器当前档案允许写键盘背光（`Device.BacklightWritable`）。false ⇒ 草案写
+        // `ec.backlight_mode: "none"`，且不抄 generic 的 `kb_trunk_addr` —— 采集不该把
+        // 一条已知会卡死 EC 的路重新打开（现场：隐星 G15）。
+        bool backlightWritable = true,
+        // 这台机器只有亮度档、没有分区彩色（`Device.BacklightBrightnessOnly`，例：ZERO NLZE）。
+        bool keyboardBrightnessOnly = false)
     {
         var (project, projectWhy) = DetectProject(candidates);
         var product = Str(identity["system_product"]);
@@ -64,6 +70,7 @@ public static class DeviceProfileDraft
 
         // ec 段照抄 generic：能采到帧就说明这台机器本来就在用 generic 的命令表。
         var ec = generic["ec"]?.DeepClone() as JsonObject ?? new JsonObject();
+        var caps = generic["caps"]?.DeepClone() as JsonObject ?? new JsonObject();
         // 路数有结论就写结论（1..4），没结论（0）就照抄 generic。
         if (declaredFans is >= 1 and <= 4) ec["fans"] = declaredFans;
         var layoutJson = new JsonObject();
@@ -71,6 +78,27 @@ public static class DeviceProfileDraft
             layoutJson[field] = new JsonArray(off, len);
         ec["layout"] = layoutJson;
         ec["layout_verified"] = advice.LayoutVerified && layoutJson.Count > 0;
+
+        // 键盘形态跟着**这台机器现在的判定**走，绝不照抄 generic：
+        //   · 「不接管背光」（`ec.backlight_mode: none`，现场：隐星 G15）：那条 `0x0100` 会让它的
+        //     EC 卡在半条命令上（写一条就 8 秒不返回，之后关机要长按、拔电 30 秒才能复位），
+        //     采集不能把这条路重新写成"可写"。整条地址 `kb_trunk_addr` 一并去掉 ——
+        //     那是本机 NL5 标定出来的，对没有键盘分区的机器没有意义；
+        //   · 「只有亮度」（`brightness`，例：ZERO NLZE）：保留"没有分区"这个结论，
+        //     否则草案的 `caps` 又从 generic 抄回 3 个分区，导入后界面凭空画三块。
+        if (!backlightWritable)
+        {
+            ec["backlight_mode"] = "none";
+            ec.Remove("kb_trunk_addr");
+            caps["kb_zones"] = 0;
+            caps["keyboard_rgb"] = false;
+        }
+        else if (keyboardBrightnessOnly)
+        {
+            ec["backlight_mode"] = "brightness";
+            caps["kb_zones"] = 0;
+            caps["keyboard_rgb"] = false;
+        }
 
         var profile = new JsonObject
         {
@@ -84,7 +112,7 @@ public static class DeviceProfileDraft
             ["priority"] = DeviceProfile.UserPriorityFloor,
             ["match"] = match,
             ["ec"] = ec,
-            ["caps"] = generic["caps"]?.DeepClone() ?? new JsonObject(),
+            ["caps"] = caps,
             ["notes"] = Notes(project, projectWhy, product, vendor, advice),
             ["adopt"] = new JsonObject
             {
@@ -126,6 +154,11 @@ public static class DeviceProfileDraft
                     + "再把 verified 置 true（写入权限只能由作者在复核原厂行为后打开）。",
             },
         };
+
+        if (!backlightWritable && profile["notes"] is JsonArray notesArr)
+            notesArr.Add("这台机器的键盘背光**不接管**（`ec.backlight_mode: none`）：草案里也保持这一条 ——"
+                         + "`0x0100` 会让它的 EC 卡在半条命令上（写一条就 8 秒不返回，之后关机要长按、"
+                         + "拔电 30 秒才能复位）。采集只证明读得出来，没有、也不该顺手把这条路打开。");
 
         return profile;
     }

@@ -1,0 +1,112 @@
+using System.Text.Json.Nodes;
+using QControl.Core.Devices;
+
+namespace QControl.Tests;
+
+/// <summary>
+/// 隐星 G15（`colorful-g15`）与「键盘背光不接管」这条边界的回归测试。
+///
+/// 现场（2026-12-10）：那台键盘只有一条白光灯带、三档亮度，而它借用家族档案时被判成
+/// 三区彩色，后台启动恢复照着「游戏」档的档案发了 `addr 6 / 灯效 6 / 粉色` 的 `0x0100`。
+/// 那条命令 8 秒不返回，此后全部 EC 收发（含关机）超时，只能拔电 30 秒复位 —— 两次同一症状。
+/// 所以这里钉住四件事：
+/// <list type="number">
+/// <item>这台机器认到自己的档案，不再借 NL5 家族的三区能力；</item>
+/// <item>档案里写了 `backlight_mode: none` ⇒ <see cref="Device.BacklightWritable"/> 为假；</item>
+/// <item>别的档案（不写这个键）行为一个字都不变；</item>
+/// <item>一键采集的草案不许把这条路重新打开（草案是从 generic 抄 ec 段的）。</item>
+/// </list>
+/// </summary>
+public class G15BacklightTests
+{
+    private static JsonObject G15Ident() => new()
+    {
+        ["system_vendor"] = "COLORFUL",
+        ["system_product"] = "G15",
+        ["board_product"] = "G15",
+        ["bios_version"] = "DP141",
+        ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+        ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+    };
+
+    [Fact]
+    public void G15认到自己的档案_不借家族的三区键盘()
+    {
+        var dev = DeviceResolver.Resolve(G15Ident());
+
+        Assert.Equal("colorful-g15", dev.Id);
+        Assert.Equal(0, dev.KbZones);                    // 没有分区
+        Assert.False(dev.BacklightBrightnessOnly);       // 也不是"只有亮度"—— 是不接管
+        Assert.False(dev.BacklightWritable);
+        Assert.False(dev.MachineTrusted);                // 没采到帧 ⇒ 未标定
+        Assert.False(dev.WritesAllowed);
+        Assert.False(dev.SysChannelAllowed);             // 0x0207 一条都不发
+    }
+
+    [Fact]
+    public void G15档案不声明会把EC卡住的那两条命令()
+    {
+        var raw = DeviceResolver.AllProfiles.First(p => p.Id == "colorful-g15").Raw;
+        var ec = raw["ec"]!.AsObject();
+
+        // 0x0100（背光，会让它 EC 卡死）与 0x0207（SYS 第三路，对不认它的固件同样会卡）
+        // 都不许出现在命令表里 —— 少了这两条，任何调用点连子命令号都拿不到。
+        Assert.Null(ec["cmd"]!["backlight"]);
+        Assert.Null(ec["cmd"]!["sys_info"]);
+        Assert.Null(ec["cmd"]!["gpu_info"]);
+    }
+
+    [Fact]
+    public void 不写backlight_mode的档案仍然允许写背光()
+    {
+        // 默认值是"允许"—— 这条不能改：别的机型（NL5 / 猎刃16 / ZERO）都靠它。
+        foreach (var p in DeviceResolver.AllProfiles.Where(p => p.Id != "colorful-g15"))
+            Assert.True(new Device(p.Raw).BacklightWritable, p.Id + " 不该被这条新开关波及");
+    }
+
+    [Fact]
+    public void 采集草案不许把不接管的背光重新打开()
+    {
+        var draft = Draft(backlightWritable: false, brightnessOnly: false);
+
+        Assert.Equal("none", draft["ec"]!["backlight_mode"]!.GetValue<string>());
+        Assert.Null(draft["ec"]!["kb_trunk_addr"]);       // 整条地址是 NL5 标定的，别再借
+        Assert.Equal(0, draft["caps"]!["kb_zones"]!.GetValue<int>());
+        Assert.False(draft["caps"]!["keyboard_rgb"]!.GetValue<bool>());
+        Assert.Contains(draft["notes"]!.AsArray(),
+            n => n!.GetValue<string>().Contains("不接管"));
+    }
+
+    [Fact]
+    public void 采集草案对只有亮度的机器保留无分区结论()
+    {
+        var draft = Draft(backlightWritable: true, brightnessOnly: true);
+
+        Assert.Equal("brightness", draft["ec"]!["backlight_mode"]!.GetValue<string>());
+        Assert.Equal(0, draft["caps"]!["kb_zones"]!.GetValue<int>());
+        Assert.False(draft["caps"]!["keyboard_rgb"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void 采集草案对普通机器照抄generic的背光能力()
+    {
+        var draft = Draft(backlightWritable: true, brightnessOnly: false);
+
+        Assert.Null(draft["ec"]!["backlight_mode"]);      // 不写键 = 允许（老行为不变）
+        Assert.Equal("0x0100", draft["ec"]!["cmd"]!["backlight"]!.GetValue<string>());
+        Assert.Equal(3, draft["caps"]!["kb_zones"]!.GetValue<int>());
+    }
+
+    private static JsonObject Draft(bool backlightWritable, bool brightnessOnly)
+        => DeviceProfileDraft.Build(
+            new JsonObject { ["system_vendor"] = "COLORFUL", ["system_product"] = "G15" },
+            new JsonObject(),
+            QControl.Core.Data.EmbeddedData.ReadObject("devices/quanta-gmwmi-generic.json"),
+            EcLayoutAdvisor.Advise([]),
+            "0.1.0", samples: 0,
+            refs: new JsonObject(),
+            selfCheck: [],
+            declaredFans: 2,
+            backlightWritable: backlightWritable,
+            keyboardBrightnessOnly: brightnessOnly);
+}

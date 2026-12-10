@@ -458,7 +458,9 @@ internal static class MachineAdopt
         step(5);
         stage("生成档案…");
         var profile = DeviceProfileDraft.Build(
-            identity, candidates, generic, advice, version, samples.Count, refs, selfCheck, declaredFans);
+            identity, candidates, generic, advice, version, samples.Count, refs, selfCheck, declaredFans,
+            backlightWritable: st.Current.BacklightWritable,
+            keyboardBrightnessOnly: st.Current.BacklightBrightnessOnly);
 
         // 3.50) 时序与回显的实测结论写进草案。两个键都只影响"读得多快/信不信这一帧"，
         //       写错了最坏是慢或重试，不会动硬件 —— 但仍然只进草案（verified 恒 false）。

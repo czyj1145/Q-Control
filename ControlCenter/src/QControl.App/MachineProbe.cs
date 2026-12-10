@@ -94,7 +94,9 @@ internal static class MachineProbe
         {
             var subs = new List<ushort>();
             if (perfSub > 0) subs.Add((ushort)perfSub);
-            if (backlightSub > 0) subs.Add((ushort)backlightSub);
+            // 背光不接管的机器连临时写窗口都不开这一条：窗口只是"临时放行"，
+            // 挡不住固件层面的死锁（现场机型：隐星 G15 的 0x0100 会卡死 EC）。
+            if (backlightSub > 0 && dev.BacklightWritable) subs.Add((ushort)backlightSub);
 
             w["gate"] = new JsonObject
             {
@@ -112,9 +114,11 @@ internal static class MachineProbe
             w["perf"] = perf;
 
             stage("验证键盘背光…");
-            var bl = backlightSub > 0 && statusSub > 0
-                ? BacklightProbe(st, (ushort)backlightSub, (ushort)statusSub, notes)
-                : new BacklightResult(NotInProfile("backlight", backlightSub), null);
+            var bl = backlightSub <= 0 || statusSub <= 0
+                ? new BacklightResult(NotInProfile("backlight", backlightSub), null)
+                : !dev.BacklightWritable
+                    ? new BacklightResult(BacklightNotTaken(), null)
+                    : BacklightProbe(st, (ushort)backlightSub, (ushort)statusSub, notes);
             w["backlight"] = bl.Json;
             backlightOffset = bl.Offset;
 
@@ -186,6 +190,24 @@ internal static class MachineProbe
             ["attempted"] = false,
             ["skip"] = sub > 0 ? $"{name} 没有可用的配合命令（需要 status 帧才能读回）" : $"机型档案没有声明 {name} 的命令号",
         };
+
+    /// <summary>
+    /// 「这台机器的键盘背光不接管」的跳过说明（形状同 <see cref="NotInProfile"/>）。
+    ///
+    /// 为什么采集也要跳过：`OpenWriteProbe` 只是"临时放行写"，它管得住守卫、管不住固件。
+    /// 现场（2026-12-10 隐星 G15）：一条 `0x0100` 让它 EC 卡 8 秒，此后采集读不到任何帧、
+    /// 关机要长按、拔电 30 秒才能复位。采集的写验证不该踩这条。
+    /// </summary>
+    private static JsonObject BacklightNotTaken()
+        => new()
+        {
+            ["attempted"] = false,
+            ["cmd"] = CmdTable.Hex(0x0100),
+            ["skip"] = "这台机器的键盘背光不接管（档案 ec.backlight_mode = none）："
+                       + "0x0100 会让它的 EC 卡在半条命令上（现场：隐星 G15 写一条就 8 秒不返回，"
+                       + "之后关机要长按、拔电 30 秒才能复位），所以采集不测这一条。",
+        };
+
 
     // ================================================================ 性能档
 

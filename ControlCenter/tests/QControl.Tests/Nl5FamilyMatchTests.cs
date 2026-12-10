@@ -470,6 +470,10 @@ public class Nl5FamilyMatchTests
         // 可 `verified` 说的是"档案在参考机（G16 Pro）上标定过"，不是"这台验过"。
         // 它按 SKU 被算成三风扇后，**每一拍**都在问一条它的固件可能没实现的 0x0207，
         // 结果不打开原厂控制中心也卡死、关机要长按电源、拔电 30 秒才清得掉。
+        //
+        // 2026-12-10：这台机器有了自己的档案（colorful-g15），于是连"落进家族档案"都不再发生 ——
+        // 家族档案借给它的三区彩色键盘、整条地址 6、流光溢彩全都不成立（它只有一条白光灯带、
+        // 三档亮度）。判据分开看：认到的是哪份档案、能不能信这台、允不允许写。
         var ident = new JsonObject
         {
             ["system_vendor"] = "COLORFUL",
@@ -480,10 +484,34 @@ public class Nl5FamilyMatchTests
 
         var dev = DeviceResolver.Resolve(ident, null, null);
 
-        Assert.Equal("quanta-nl5", dev.Id);       // 家族档案照旧认得出（温度/转速/风扇都能用）
-        Assert.True(dev.Verified);                // 档案本身是标定过的
-        Assert.False(dev.CalibratedForMachine);   // 但不是这一台
-        Assert.False(dev.SysReadable);            // ⇒ 0x0207 一条都不发
+        Assert.Equal("colorful-g15", dev.Id);      // 专属档案优先于模具家族
+        Assert.False(dev.Verified);                // 没标定过：采集一个帧都没采到
+        Assert.False(dev.MachineTrusted);          // ⇒ EC 一个字节都不发（读也不发）
+        Assert.False(dev.SysReadable);             // ⇒ 0x0207 一条都不发
+        Assert.False(dev.BacklightWritable);       // ⇒ 0x0100 一条都不发（它会让 EC 卡死）
+        Assert.Equal(0, dev.KbZones);              // 没有键盘分区
+    }
+
+    [Fact]
+    public void 没有专属档案的同模具型号_认得出但不读0x0207也不写背光()
+    {
+        // 同模具、型号名没登记、只剩注册表项目号能认的机器：家族档案照旧认得出，
+        // 但"档案验过"不等于"这台验过" ⇒ 0x0207 一条都不发。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "COLORFUL",
+            ["system_product"] = "G17",
+            ["board_product"] = "NL5",
+            ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("quanta-nl5", dev.Id);
+        Assert.True(dev.Verified);                 // 档案本身是标定过的
+        Assert.False(dev.CalibratedForMachine);    // 但不是这一台
+        Assert.False(dev.SysReadable);             // ⇒ 0x0207 一条都不发
+        Assert.True(dev.BacklightWritable);        // 家族档案没有"不接管背光"这条
     }
 
     [Fact]
