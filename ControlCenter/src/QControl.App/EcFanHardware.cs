@@ -41,6 +41,13 @@ internal sealed class EcFanHardware(EcHal ec) : IFanHardware
 
     public int? DutyApplied => ec.DutyApplied;
 
+    /// <summary>
+    /// 第 i 路（0=CPU / 1=GPU / 2=SYS）上一次真写下去的目标值，直通 `EcHal.AppliedDutyAt`。
+    /// 引擎靠它把 FN+1 满转前的**各路**原值记下来（一个 `DutyApplied` 只有一路的值，
+    /// 拿它写两路会把用户手动设的另一路抹平）。
+    /// </summary>
+    public int? AppliedDutyAt(int index) => ec.AppliedDutyAt(index);
+
     /// <summary>临时满转态（未开自定义风扇时点了「最大转速」，见 EcHal.SetOemFanMax）。</summary>
     public bool OemFanMax => ec.OemFanMax;
 

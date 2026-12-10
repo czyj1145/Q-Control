@@ -20,7 +20,33 @@ public sealed class FanCurveEngineTests
         public bool WritesAllowed { get; set; } = true;
         public bool AdminOk { get; set; } = true;
         public string? AdminHint => null;
-        public int? DutyApplied { get; set; }
+
+        /// <summary>
+        /// EC 里三路各自钉着的值（0 = CPU / 1 = GPU / 2 = SYS），对应 `EcHal._duty`。
+        /// 手动风扇走 `/api/ec/fan` 直接写 EC、**不经过引擎**，改的就是这里。
+        /// </summary>
+        private readonly int?[] _applied = [null, null, null];
+
+        public int? AppliedDutyAt(int index) => index is >= 0 and < 3 ? _applied[index] : null;
+
+        /// <summary>EC 里"我们钉着的值" = 三路里第一个非空（语义同 `EcHal.DutyApplied`）。</summary>
+        public int? DutyApplied
+        {
+            get
+            {
+                foreach (var d in _applied) if (d is > 0) return d;
+                return null;
+            }
+            set => _applied[0] = value;      // 测试里直接改它 = 改 EC 里 CPU 那一路
+        }
+
+        /// <summary>模拟"手动风扇"直接写 EC（不经引擎）：三路各钉一个值。</summary>
+        public void SetManual(int? cpu, int? gpu, int? sys)
+        {
+            _applied[0] = cpu;
+            _applied[1] = gpu;
+            _applied[2] = sys;
+        }
 
         /// <summary>临时满转态（未开曲线时点了「最大转速」，见 EcHal.SetOemFanMax）。</summary>
         public bool OemFanMax { get; set; }
@@ -40,19 +66,13 @@ public sealed class FanCurveEngineTests
         public double? Sys { get; set; }
         public Exception? ThrowOnWrite { get; set; }
 
-        private int? _cpu;
-        private int? _gpu;
-
         public void SetFans(int? cpu, int? gpu, int? sys = null)
         {
             if (ThrowOnWrite is not null) throw ThrowOnWrite;
             Calls.Add((cpu, gpu, sys));
-            _cpu = cpu ?? _cpu;
-            _gpu = gpu ?? _gpu;
-            if (cpu is not null) Writes.Add(cpu.Value);
-            if (gpu is not null) GpuWrites.Add(gpu.Value);
-            if (sys is not null) SysWrites.Add(sys.Value);
-            DutyApplied = _cpu;
+            if (cpu is not null) { _applied[0] = cpu; Writes.Add(cpu.Value); }
+            if (gpu is not null) { _applied[1] = gpu; GpuWrites.Add(gpu.Value); }
+            if (sys is not null) { _applied[2] = sys; SysWrites.Add(sys.Value); }
         }
 
         public (double? Cpu, double? Gpu) Temps(TimeSpan maxAge) => (Cpu, Gpu);
@@ -65,9 +85,7 @@ public sealed class FanCurveEngineTests
         {
             if (ThrowOnWrite is not null) throw ThrowOnWrite;
             Releases++;
-            _cpu = null;
-            _gpu = null;
-            DutyApplied = null;      // 交回后 EC 里不再有"我们钉的值"
+            _applied[0] = _applied[1] = _applied[2] = null;   // 交回后 EC 里不再有"我们钉的值"
         }
     }
 
@@ -805,6 +823,90 @@ public sealed class FanCurveEngineTests
         Assert.Contains("已交回 EC 固件", r["note"]!.GetValue<string>());
     }
 
+    /// <summary>
+    /// 假硬件：`SetFans` 会**卡住**直到测试放行，用来复现"关闭时那一笔写入还在路上"。
+    /// GmWmi 严格串行 + 节流，一次往返可达秒级 —— 那正是真实竞态的窗口。
+    /// </summary>
+    private sealed class BlockingHw : IFanHardware
+    {
+        public readonly ManualResetEventSlim WriteStarted = new(false);
+        public readonly ManualResetEventSlim AllowWrite = new(false);
+
+        private readonly object _orderLock = new();
+        private readonly List<string> _order = [];
+
+        /// <summary>真落到 EC 的调用顺序（"write" / "release"）。</summary>
+        public string[] Order
+        {
+            get { lock (_orderLock) return _order.ToArray(); }
+        }
+
+        public bool WritesEnabled => true;
+        public bool WritesAllowed => true;
+        public bool AdminOk => true;
+        public string? AdminHint => null;
+        public int? DutyApplied { get; private set; }
+
+        public void SetFans(int? cpu, int? gpu, int? sys = null)
+        {
+            WriteStarted.Set();
+            AllowWrite.Wait(TimeSpan.FromSeconds(20));     // 模拟卡在 WMI 往返里
+            DutyApplied = cpu ?? gpu ?? DutyApplied;
+            lock (_orderLock) _order.Add("write");
+        }
+
+        public void ReleaseToEc()
+        {
+            DutyApplied = null;
+            lock (_orderLock) _order.Add("release");
+        }
+
+        public (double? Cpu, double? Gpu) Temps(TimeSpan maxAge) => (60, 55);
+    }
+
+    [Fact]
+    public async Task 关闭自定义风扇时交回排在还没写完的那一笔之后()
+    {
+        // 关掉开关 = Stop(release:false) + ReleaseToEc，而 Stop 里的 Join(1500) 超时
+        // **不代表**曲线线程已经停手：它可能正卡在首次 SetFans 里（GmWmi 严格串行，
+        // 一次往返可达秒级）。不进门就交回，顺序会变成"交回先落地、那条已在排队的
+        // 写入随后又把 UFA 写回去" ⇒ 界面报「已交回固件」，风扇却仍钉在曲线值上，
+        // 直到重启（2026-12-10 修）。
+        var dir = Path.Combine(Path.GetTempPath(), "cc-fan-race-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var model = new ModelStore(Path.Combine(dir, "model.json"));
+        model.Presets["fan"] = new JsonObject
+        {
+            ["curve"] = new JsonArray(
+                new JsonObject { ["t"] = 50, ["d"] = 40 },
+                new JsonObject { ["t"] = 70, ["d"] = 75 }),
+            ["min_duty"] = 30,
+            ["max_duty"] = 100,
+            ["hysteresis"] = 2.0,
+            ["min_interval"] = 6.0,
+            ["temp_wall"] = 95,
+            ["curve_enabled"] = true,
+        };
+
+        var hw = new BlockingHw();
+        using var engine = new FanCurveEngine(hw, model, () => 1000, _ => { });
+
+        Assert.True(engine.Start()["ok"]!.GetValue<bool>());
+        Assert.True(hw.WriteStarted.Wait(TimeSpan.FromSeconds(5)));   // 线程卡在第一笔写入里
+
+        var closer = Task.Run(() => engine.SetEnabled(false));
+
+        // 等过 Stop 的 Join(1500)：此刻交回**必须**还堵在闸门外等这笔写完。
+        await Task.Delay(2200);
+        Assert.DoesNotContain("release", hw.Order);
+
+        hw.AllowWrite.Set();                                         // 放行那笔写入
+        await closer.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(["write", "release"], hw.Order);                // 交回永远是最后一笔
+        Assert.Null(hw.DutyApplied);                                 // EC 里不再有我们钉的值
+    }
+
     [Fact]
     public void 手动模式下退出飓风不拿曲线值顶掉用户转速()
     {
@@ -834,6 +936,27 @@ public sealed class FanCurveEngineTests
 
         e.ApplyHwMax(false);
         Assert.Equal([100], hw.Writes);               // 不写
+    }
+
+    [Fact]
+    public void 退出飓风后手动设的各路转速原样还回去()
+    {
+        // 手动模式是三路各钉各的（`POST /api/ec/fan` 直接写 EC，不经过引擎）。
+        // 旧实现只记一个 `DutyApplied`（= 三路里第一个非空）再 `SetFans(prev, prev)`：
+        // 用户钉的 60% / 40% 进出一次 FN+1 就变成 60% / 60%，SYS 还被 max(CPU,GPU) 顶掉
+        // （2026-12-10 修）。
+        var (e, hw, _) = Make(cpu: 60, tweak: fan => fan["mode"] = "manual");
+        hw.SetManual(60, 40, 35);
+
+        e.ApplyHwMax(true);                            // FN+1 进飓风
+        Assert.Equal(100, hw.DutyApplied);
+
+        e.ApplyHwMax(false);                           // 退出飓风
+        var call = hw.Calls[^1];
+        Assert.Equal(60, call.Cpu);
+        Assert.Equal(40, call.Gpu);                    // 以前被写成 60
+        Assert.Equal(35, call.Sys);                    // 以前被顶成 max(CPU, GPU)
+        Assert.Equal(35, e.LastDutySys);
     }
 
     // ================================================================ 2026-11-12 审查修复
@@ -1001,6 +1124,29 @@ public sealed class FanCurveEngineTests
     }
 
     [Fact]
+    public void CPU调速不会顺手把SYS的独立目标顶掉()
+    {
+        // `EcHal.SetFans(sys: null)` 不是"别动第三路"：三风扇机型会把它改成
+        // max(CPU, GPU)。所以 CPU 一升速，SYS 曲线配的 45% 就被顶成 CPU 的值，
+        // 用户看到的是"系统风扇跟着 CPU 跑、SYS 曲线没生效"（2026-12-10 修）。
+        var (e, hw, now) = Make(tweak: fan => fan["curve_sys"] = SysCurve());
+        hw.Sys = 70;                                 // SYS 曲线@70°C = 75
+        Assert.True(e.Step());
+        Assert.Equal(75, Assert.Single(hw.Calls).Sys);
+
+        // 只有 CPU 变（60°C → 82°C，曲线 55 → 95，远超迟滞），SYS 温度不动。
+        hw.Cpu = 82;
+        now[0] += 10;                                // 过掉 min_interval
+        Assert.True(e.Step());
+
+        var call = hw.Calls[^1];
+        Assert.Equal(95, call.Cpu);
+        Assert.Null(call.Gpu);                       // GPU 没变 ⇒ 仍传 null，保持 EC 当前值
+        Assert.Equal(75, call.Sys);                  // SYS 仍是它自己的目标，没被 CPU 顶掉
+        Assert.Equal(75, e.LastDutySys);
+    }
+
+    [Fact]
     public void 没有SYS曲线时第三路交给底层兜底()
     {
         var (e, hw, _) = Make();                     // 配置里没有 curve_sys
@@ -1014,7 +1160,6 @@ public sealed class FanCurveEngineTests
         Assert.Null(e.LastTempSys);
         Assert.Null(e.LastDutySys);
     }
-
     [Fact]
     public void 显式空数组清掉SYS曲线且不影响CPU和GPU()
     {
@@ -1222,5 +1367,57 @@ public sealed class FanCurveConfigTests
         Assert.Equal(2, (game["curve_sys"] as JsonArray)!.Count);
         var office = e.EditCurve("office");
         Assert.Empty((office["curve_sys"] as JsonArray)!);   // 没配 = 这一档不控制 SYS
+    }
+
+    [Fact]
+    public void 只改某一档的CPU曲线不会覆盖同档的GPU曲线()
+    {
+        // `CurveGpu` / `CurveCpu` 读的是**全局生效曲线**，不是这一档的存档。
+        // 旧实现"只发一路时用全局值补另一路"，等于拿全局那条把这一档的存档顶掉：
+        // 界面里只改了游戏档的 CPU 曲线，这一档的 GPU 曲线却悄悄变成了别的值
+        // （2026-12-10 修）。
+        var (e, _) = MakeCfg();
+        e.Update(modeCurvesGpu: new Dictionary<string, IReadOnlyList<CurvePoint>>
+        {
+            ["game"] = [new CurvePoint(50, 70), new CurvePoint(90, 90)],
+        });
+
+        var r = e.Update(curveCpu: [new CurvePoint(50, 45)], mode: "game");
+        Assert.True(r["ok"]!.GetValue<bool>());
+
+        Assert.Equal(45, e.ModeCurvesCpu()["game"][0].D);
+        Assert.Equal(70, e.ModeCurvesGpu()["game"][0].D);     // 没被全局的 40 顶掉
+    }
+
+    [Fact]
+    public void 开绑定对齐当前档时SYS曲线也跟着换()
+    {
+        // `curve_sys` 是**全局**字段，切档不会自己变。旧实现只对齐 CPU/GPU ⇒
+        // 从「固定曲线」切回「跟随模式」时 SYS 还挂着上一档那条曲线继续跑
+        // （2026-12-10 修）。
+        var (e, fan) = MakeCfg();
+        e.Update(modeCurvesSys: new Dictionary<string, IReadOnlyList<CurvePoint>>
+        {
+            ["game"] = [new CurvePoint(50, 50), new CurvePoint(90, 90)],
+        });
+
+        fan["curve_sys"] = Curve((50, 45), (90, 100));   // 上一档留下的
+        e.ObservePerfMode("game");                       // 首次只记录档位
+        var r = e.SetBind(true);                         // 跟随模式：立刻对齐当前档
+        Assert.True(r["ok"]!.GetValue<bool>());
+
+        Assert.Equal(50, e.CurveSys[0].D);               // 换成 game 档的，不是旧的 45
+    }
+
+    [Fact]
+    public void 开绑定对齐当前档时这一档没配SYS就清掉旧曲线()
+    {
+        var (e, fan) = MakeCfg();
+        fan["curve_sys"] = Curve((50, 45), (90, 100));   // 上一档留下的
+
+        e.ObservePerfMode("office");                     // office 档没配 SYS
+        e.SetBind(true);
+
+        Assert.Empty(e.CurveSys);                        // 回到"不控制第三路"
     }
 }

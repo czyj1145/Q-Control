@@ -25,6 +25,23 @@ public interface IFanHardware
     int? DutyApplied { get; }
 
     /// <summary>
+    /// 第 <paramref name="index"/> 路（0 = CPU / 1 = GPU / 2 = SYS）我们上一次**真写下去**的
+    /// 目标值；没写过 / 不知道就是 null。
+    ///
+    /// <para>
+    /// 为什么引擎要它（2026-12-10 审查）：FN+1 满转后要把各路还回原值，而
+    /// <see cref="DutyApplied"/> 只给"三路里第一个非空"。拿它同时写给 CPU/GPU，就会把
+    /// 用户手动设的另一路（以及 SYS）抹平 —— 手动 60% / 40%，进出一次飓风变成 60% / 60%。
+    /// 逐路取值才能原样还回去。
+    /// </para>
+    /// <para>
+    /// 默认实现返回 null（= 不知道）：此时引擎退回"一个值写两路"的老行为，
+    /// 测试桩和两风扇机型不受影响。
+    /// </para>
+    /// </summary>
+    int? AppliedDutyAt(int index) => null;
+
+    /// <summary>
     /// 当前是否处于「未开自定义风扇、用户点了最大转速」的**临时满转**态
     /// （<c>EcHal.OemFanMax</c>，见 <c>EcHal.SetOemFanMax</c>）。
     ///

@@ -74,8 +74,16 @@ public sealed class FanCurveEngine : IDisposable
     /// </summary>
     public bool YieldHw { get; set; }
 
-    /// <summary>进入飓风之前我们自己写过的转速（退出飓风时恢复用；曲线在跑时不用它）。</summary>
+    /// <summary>
+    /// 进入飓风之前我们自己写过的转速（退出飓风时恢复用；曲线在跑时不用它）。
+    ///
+    /// ⚠️ **必须逐路记**（2026-12-10 修）：以前只有一个值（`DutyApplied` = 三路里第一个非空），
+    ///    退出时把它同时写给 CPU/GPU —— 手动模式下用户钉的是 60% / 40%，进出一次 FN+1 就
+    ///    变成 60% / 60%，SYS 那一路更是直接被 `max(CPU,GPU)` 顶掉。三个槽各记各的才还原得回去。
+    /// </summary>
     private int? _dutyBeforeMax;
+    private int? _dutyBeforeMaxGpu;
+    private int? _dutyBeforeMaxSys;
 
     public int? LastDuty { get; private set; }
     public int? LastDutyGpu { get; private set; }
@@ -545,10 +553,16 @@ public sealed class FanCurveEngine : IDisposable
                 {
                     if (ptsCpu is not null) ModeBundle.SetFanCurve(_model.Presets, mode, ModeBundle.FanCpu, CurveToJson(ptsCpu));
                     if (ptsGpu is not null) ModeBundle.SetFanCurve(_model.Presets, mode, ModeBundle.FanGpu, CurveToJson(ptsGpu));
-                    // 只发了一路时，另一路用当前全局值补，避免留下"半个档位"
-                    if (ptsCpu is not null && ptsGpu is null)
+                    // 只发了一路时，**只在这一档确实缺那一路**时才用全局值补，避免留下"半个档位"。
+                    // ⚠️ 不能无条件补（2026-12-10 修）：档位里本来就有另一条曲线时，这一补等于
+                    //    拿**全局**那条把它顶掉 —— `CurveGpu` / `CurveCpu` 读的是全局生效曲线，
+                    //    不是这一档存档。表现是"界面里只改了游戏档的 CPU 曲线，这一档的 GPU
+                    //    曲线却悄悄变成了当前生效的那条"（下一次切到这档才发现，还复现不出来）。
+                    if (ptsCpu is not null && ptsGpu is null
+                        && ModeBundle.FanCurve(_model.Presets, mode, ModeBundle.FanGpu) is not JsonArray { Count: > 0 })
                         ModeBundle.SetFanCurve(_model.Presets, mode, ModeBundle.FanGpu, CurveToJson(CurveGpu));
-                    if (ptsGpu is not null && ptsCpu is null)
+                    if (ptsGpu is not null && ptsCpu is null
+                        && ModeBundle.FanCurve(_model.Presets, mode, ModeBundle.FanCpu) is not JsonArray { Count: > 0 })
                         ModeBundle.SetFanCurve(_model.Presets, mode, ModeBundle.FanCpu, CurveToJson(CurveCpu));
                     // 全局 curve 只在"编辑的就是当前生效那一档"时跟着写，
                     // 否则会静默改掉正在跑的那条（编辑一档、改掉另一档）。
@@ -714,6 +728,14 @@ public sealed class FanCurveEngine : IDisposable
                     var tGpu = ParseCurve(ModeBundle.FanCurve(_model.Presets, key, ModeBundle.FanGpu));
                     if (tCpu.Count > 0) fan["curve_cpu"] = CurveToJson(CurveInterpolator.Normalize(tCpu));
                     if (tGpu.Count > 0) fan["curve_gpu"] = CurveToJson(CurveInterpolator.Normalize(tGpu));
+                    // ⚠️ 第三路（SYS）也得跟着换（2026-12-10 修）：`curve_sys` 是**全局**字段，
+                    //    档位切换时不会自己变。以前这里只对齐 CPU/GPU ⇒ 从「固定曲线」切回
+                    //    「跟随模式」（或从别处开绑定）时，SYS 仍挂着上一档那条曲线继续跑；
+                    //    这一档没配 SYS 的场合更糟 —— 它应该回到"不控制"，却还留着旧曲线。
+                    //    与 `ApplyModeCurve` 同一条规则：有就换、没有就删掉。
+                    var tSys = ParseCurve(ModeBundle.FanCurve(_model.Presets, key, ModeBundle.FanSys));
+                    if (tSys.Count > 0) fan["curve_sys"] = CurveToJson(CurveInterpolator.Normalize(tSys));
+                    else fan.Remove("curve_sys");
                     MirrorLegacy(fan);
                 }
             }
@@ -902,12 +924,30 @@ public sealed class FanCurveEngine : IDisposable
             //
             bool? released = null;
             string? relErr = null;
-            if (_hw.DutyApplied is not null)
+            try
             {
-                try { _hw.ReleaseToEc(); released = true; }
-                catch (FanWriteDeniedException e) { released = false; relErr = e.Message; }
-                catch (Exception e) { released = false; relErr = e.Message; }
+                // ⚠️ 交回必须和曲线写入**同一把闸**（2026-12-10 修）。上面那句
+                //    `Stop(release:false)` 里的 `Join(1500)` 超时**不代表**旧线程已经停手：
+                //    它可能正卡在首次 `_hw.SetFans` 里（GmWmi 严格串行 + 节流，一次往返
+                //    可达秒级，还要跟采样线程抢锁）。不进门就交回，顺序可能是
+                //    "交回先落地、那条已在排队的写入随后又把 UFA 写回去" ⇒ 界面报
+                //    「已交回固件」，风扇却仍钉在曲线值上，直到重启。
+                //
+                // ⚠️ `DutyApplied` 的判空也必须在**闸内**：进门之前它还是 null（那笔首次
+                //    写入正卡在路上），在门外判就会整段跳过交回 —— 等写入落地后 EC 里
+                //    照样钉着我们的值，而这一次关闭已经结束了，再没人交回。
+                //    所以：先进门等那笔写完，再看 EC 里有没有值要交回。
+                lock (_hwGate)
+                {
+                    if (_hw.DutyApplied is not null)
+                    {
+                        _hw.ReleaseToEc();
+                        released = true;
+                    }
+                }
             }
+            catch (FanWriteDeniedException e) { released = false; relErr = e.Message; }
+            catch (Exception e) { released = false; relErr = e.Message; }
 
             // 交回成功后 `DutyApplied` 会被清成 null（见 EcHal.ReleaseToEc），
             // 界面据此说"固件控制"；交回失败才说"已停写 · EC 保持 x%" —— 别假装成功。
@@ -1213,12 +1253,18 @@ public sealed class FanCurveEngine : IDisposable
         {
             if (on.Value)
             {
-                // ⚠️ 恢复值必须**无条件**记一次。旧写法把这个赋值放在
+                // ⚠️ 恢复值必须**无条件**记一次，而且**逐路**记。旧写法把这个赋值放在
                 //    `if (LastDuty != MaxDuty || LastDutyGpu != MaxDuty)` 里面：进飓风时
                 //    两路恰好已经是 MaxDuty（曲线本来就在 100%）⇒ 不进 if ⇒
                 //    `_dutyBeforeMax` 仍是 null ⇒ 手动模式退出飓风走 "prev is null ⇒ return"，
                 //    风扇真的被留在 100%（注释写的是"保持 EC 原值"，可原值正是满转）。
-                _dutyBeforeMax = _hw.DutyApplied ?? LastDuty;
+                //
+                //    逐路取 EC 里真正在转的那份（`AppliedDutyAt`），而不是一个 `DutyApplied`：
+                //    后者只给"三路里第一个非空"，拿它同时写两路会把手动设的另一路抹平
+                //    （手动 60% / 40% ⇒ 退出飓风后 60% / 60%）。取不到才退回 LastDuty*。
+                _dutyBeforeMax = _hw.AppliedDutyAt(0) ?? _hw.DutyApplied ?? LastDuty;
+                _dutyBeforeMaxGpu = _hw.AppliedDutyAt(1) ?? LastDutyGpu;
+                _dutyBeforeMaxSys = _hw.AppliedDutyAt(2) ?? LastDutySys;
                 if (LastDuty != MaxDuty || LastDutyGpu != MaxDuty)
                 {
                     // 恢复值取**EC 里真正在转的那份**（DutyApplied），不是曲线自己的
@@ -1241,17 +1287,42 @@ public sealed class FanCurveEngine : IDisposable
                 //    成因之一）：用户钉的是 60%，FN+1 进出一次后按曲线写回 85%，
                 //    手动就变味了；而且滑块还显示 60%（手动模式 DutyCpu 是 null，
                 //    界面不会回填）⇒ 看着就是"手动数字自己跳"。
-                //    手动模式只认 `_dutyBeforeMax`（进 max 前 EC 里那个值）；
-                //    实在没有就不写 —— 保持 EC 原值，总比替用户改成曲线值强。
-                var prev = FanMode == "manual"
-                    ? _dutyBeforeMax
-                    : (_dutyBeforeMax ?? CurveDutyAtCurrentTemp());
-                if (prev is null) return;
-                _hw.SetFans(prev, prev);
-                LastDuty = prev;
-                LastDutyGpu = prev;
+                //    手动模式只认 `_dutyBeforeMax*`（进 max 前 EC 里那几路值）；
+                //    实在一路都没有就不写 —— 保持 EC 原值，总比替用户改成曲线值强。
+                //
+                // ⚠️ 恢复也要**逐路**写回（2026-12-10 修）：`SetFans(prev, prev)` 只照顾
+                //    CPU/GPU 两路，SYS 传 null 时 `EcHal` 会按 `max(CPU,GPU)` 覆盖它 ——
+                //    用户手动把系统风扇钉在 40%、CPU 在 60%，退出飓风后 SYS 就变 60% 了。
+                if (FanMode == "manual")
+                {
+                    // 一路都没记到 ⇒ 不写（保持 EC 原值，总比按曲线猜一个数强）。
+                    var known = _dutyBeforeMax ?? _dutyBeforeMaxGpu ?? _dutyBeforeMaxSys;
+                    if (known is null) return;
+                    // 某一路没记到就拿另一路的已知值兜底：宁可少一个精确值，也不能把那一路
+                    // 留在满转上（EC 拿到 UFA 后不会自己接管）。SYS 没记录时传 null，
+                    // 让 EcHal 走它自己的规则（三风扇跟最热 / 两风扇写 255）。
+                    _hw.SetFans(_dutyBeforeMax ?? known, _dutyBeforeMaxGpu ?? known, _dutyBeforeMaxSys);
+                    LastDuty = _dutyBeforeMax ?? known;
+                    LastDutyGpu = _dutyBeforeMaxGpu ?? known;
+                    if (_dutyBeforeMaxSys is { } s0) LastDutySys = s0;
+                }
+                else
+                {
+                    // 曲线模式：一路都没记到时按温度算一个兜底（总比把风扇留在 100% 强），
+                    // 记到了就逐路还回去；SYS 没有记录就传 null，让 EcHal 走它自己的规则。
+                    var prev = _dutyBeforeMax ?? CurveDutyAtCurrentTemp();
+                    if (prev is null) return;
+                    var cpuBack = _dutyBeforeMax ?? prev;
+                    var gpuBack = _dutyBeforeMaxGpu ?? prev;
+                    _hw.SetFans(cpuBack, gpuBack, _dutyBeforeMaxSys);
+                    LastDuty = cpuBack;
+                    LastDutyGpu = gpuBack;
+                    if (_dutyBeforeMaxSys is { } s1) LastDutySys = s1;
+                }
                 _lastWrite = _now();
                 _dutyBeforeMax = null;
+                _dutyBeforeMaxGpu = null;
+                _dutyBeforeMaxSys = null;
             }
         }
         catch
@@ -1504,9 +1575,16 @@ public sealed class FanCurveEngine : IDisposable
                     if (!StillOwner(gen)) return false;
 
                     // 没变的那路传 null ⇒ EcHal 保持 EC 里的当前值，不会把另一路刷下来。
-                    // sys 传 null 时 EcHal 自有规则：三风扇跟 max(cpu,gpu)、两风扇写 255。
-                    _hw.SetFans(needCpu ? dutyCpu : null, needGpu ? dutyGpu : null,
-                                needSys ? dutySys : null);
+                    //
+                    // ⚠️ **SYS 是例外**（2026-12-10 修）：`EcHal.SetFans(sys: null)` 不是
+                    //    "别动这一路"——三风扇机型会把它改成 `max(CPU, GPU)`，两风扇写 255。
+                    //    所以 SYS 归曲线管时，CPU/GPU 一变转速就把 SYS 的独立目标顶掉了：
+                    //    SYS 曲线要 45%、CPU 一升到 70% ⇒ SYS 被顺手写成 70%（用户看到的是
+                    //    "系统风扇跟着 CPU 跑、SYS 曲线没生效"）。
+                    //    只要这一路归我们管就**始终带上目标值**：没到迟滞就沿用上一笔写过的值，
+                    //    既不改动它、也不让同一帧里的 CPU 写入顺手把它改掉。
+                    var sysSlot = sysControlled ? (needSys ? dutySys : LastDutySys ?? dutySys) : null;
+                    _hw.SetFans(needCpu ? dutyCpu : null, needGpu ? dutyGpu : null, sysSlot);
                 }
                 if (needCpu) LastDuty = dutyCpu!.Value;
                 if (needGpu) LastDutyGpu = dutyGpu!.Value;
