@@ -56,6 +56,9 @@ internal static class UiHeartbeat
     /// </summary>
     public static void Phase(string phase) => Volatile.Write(ref _phase, phase);
 
+    /// <summary>一轮刷新的收尾步骤。跨过它的那段间隔是定时器的正常等待，不是慢步骤。</summary>
+    private const string IdleStep = "刷新:空闲";
+
     /// <summary>
     /// 推进一步（同时更新 <see cref="Phase"/>，并进环形记录）。
     ///
@@ -70,6 +73,12 @@ internal static class UiHeartbeat
         var last = Interlocked.Read(ref _lastStepMs);
         Volatile.Write(ref _phase, step);
         Interlocked.Exchange(ref _lastStepMs, (long)(now * 1000));
+
+        // 走到本轮刷新的收尾步骤后，清掉计时基准：下一拍开头那次 Step 与它之间隔的是
+        // DispatcherTimer 的等待（稳态 500 ms），不是任何一段代码的执行时间。
+        // 拿 300 ms 阈值去判这段空闲，会在稳态下每 5 秒误报一条"刷新:空闲 用了 500 ms"。
+        // 清掉后 last == 0，下一拍不进入下面的判定；同一拍内部各步骤之间照常检测。
+        if (step == IdleStep) Interlocked.Exchange(ref _lastStepMs, 0);
 
         // 慢步骤：单段超过 300 ms 就记一行（限频 5 秒）。
         // 冻结通常不是突然发生的 —— 先是 46 ms 变成 300 ms、再变成几秒，那一行是退化曲线。
