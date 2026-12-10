@@ -1,0 +1,89 @@
+{
+  "id": "machenike-l16",
+  "name": "机械师 曙光16",
+  "vendor": "MACHENIKE / 机械师",
+  "mold": "Quanta NL5（NLYA）",
+  "verified": true,
+  "writes_allowed": true,
+  "calibrated_for": {
+    "system_product": ["^L16$"]
+  },
+  "display_names": {
+    "^L16$": "曙光16"
+  },
+  "priority": 120,
+  "match_codes": ["L16", "NLYA"],
+  "match": {
+    "any": [
+      { "system_product": ["^L16$"], "system_vendor": ["MACHENIKE|机械师"] },
+      { "board_product": ["^NLYA$"], "system_vendor": ["MACHENIKE|机械师"] },
+      { "vendor_registry": ["^NL5$"], "system_product": ["^L16$"] }
+    ]
+  },
+  "ec": {
+    "wmi_namespace": "root\\WMI",
+    "wmi_class": "RW_GMWMI",
+    "wmi_instance": "ACPI\\PNP0C14\\0x1_0",
+    "read_group": "0xFA00",
+    "write_group": "0xFB00",
+    "min_gap": 0.2,
+    "read_gap": 0.02,
+    "burst_gap": 0.02,
+    "kb_trunk_addr": 6,
+    "fans": 2,
+    "gfx_modes": [1, 2, 3],
+    "layout_verified": true,
+    "layout": {
+      "cpu_temp": [4, 4],
+      "gpu_temp": [8, 4],
+      "fan1_rpm": [12, 4],
+      "fan2_rpm": [16, 4],
+      "backlight_level": [20, 4]
+    },
+    "cmd": {
+      "status": "0x0200",
+      "sku": "0x0201",
+      "fan": "0x0205",
+      "perf": "0x0300",
+      "gfx": "0x0203",
+      "backlight": "0x0100",
+      "omcc": "0x0206",
+      "hsre": "0x0204",
+      "read_perf": "0x0202"
+    },
+    "fan_slots": ["d0", "a", "d2"],
+    "read_only": ["0x0200", "0x0201", "0x0202", "0x0203", "0x0400"],
+    "echo_verified": ["0x0200"],
+    "kb_extra_lights": {
+      "logo": 8,
+      "tail": 7
+    },
+    "dangerous": {
+      "0x0300": "性能模式：该分支无条件执行 ECWT(APMD)，发一次就把模式改掉",
+      "0x0206": "写 OMCC（原厂标志位，影响官方控制台行为）",
+      "0x0100": "键盘背光：写 LKBA/LKBB/LKBG/LKBR/LKBL/WKCL",
+      "0x0204": "HSRE（原厂证据指向屏幕高刷 120/240Hz 开关，非散热策略；未实测，勿用）",
+      "0x0205": "手动风扇转速 UFA1/UFA2",
+      "0x0203": "显卡模式 GFXT（写组 0xFB00 才生效；重启后生效）"
+    },
+    "confirm_required": ["0x0300", "0x0206", "0x0203"]
+  },
+  "caps": {
+    "fan_manual": true,
+    "fan_curve": true,
+    "perf_modes": ["office", "game", "beast"],
+    "keyboard_rgb": true,
+    "kb_zones": 3
+  },
+  "notes": [
+    "身份：机械师 曙光16 = MACHENIKE L16，SMBIOS 系列名 Light series、板号 NLYA、BIOS NP261；原厂控制中心注册表项目号落在 NL5 下。采集包由本机「一键采集」产出，读与写两项都验过。",
+    "共用 NL5 固件的证据：0x0201 回 a0=512（能力等级）、a2=56（SKU 0x38）；0x0200 布局与 G16 Pro 逐项一致（cpu 4 / gpu 8 / fan1 12 / fan2 16 / 背光 20）；0x0300 写 0/1/2 读回全一致并已恢复原档；0x0100 写 0/2 档后 status@20 读回一致并已恢复；原厂三区背光地址 3/4/5、灯效 0/1/7。",
+    "独立灯珠：用户确认本机有 Logo 灯与尾灯，按反编译的 `LEDCtrl.REG_LED` 枚举写 logo=8 / tail=7（与雷神 ZERO 同口径）。观察里 0x0100 确实写到地址 7/8（原厂改色时与键盘分区一并下发，地址 7 与分区 A 同色、地址 8 单独给纯红）。",
+    "显卡三档：用户确认原厂控制台三档齐全（与 G16 Pro 同口径）⇒ `ec.gfx_modes` 列 [1,2,3]。实测只在直连档读到 2（系统里看不到核显），集显档与混合档未逐档切换验证。",
+    "两路风扇：`ec.fans: 2`，不声明 `fans_by_sku`（那 0x33/0x34/0x35 的表是 NL5 产线实证，本机 SKU 0x38 不在其中），命令表里也不声明 `0x0207`（`gpu_info` / `sys_info` 两条）—— 两风扇机不读 SYS、UFA3 只写 255。",
+    "为什么单独一份档案、不并进 `quanta-nl5`：家族档案装的是隐星 G16 / G16 Pro 与神舟 QNLYS Series，这三档都没有独立灯珠；把 `kb_extra_lights` 写进家族档案会给它们画出两个不存在的灯（判据 `Device.ExtraLightsByProfile` 与 `/api/device` 的 lights 段都直接读档案）。同一口径下 G15 也单独一份档案（`colorful-g15`），它的差别在键盘（白光三档、`0x0100` 卡死）而不在灯。",
+    "match 只认「MACHENIKE / 机械师 + L16」与「板号 NLYA + 厂商」，注册表项目号只在与型号名 L16 同时成立时作补充 —— 单独用 `^NL5$` 会把整条 NL5 产线抢过来。priority 120：高于家族档案 100，低于 G15 130 与猎刃16 150。",
+    "未验的三项：**风扇归属**（加 45 s 负载两路转速几乎不动 ⇒ 仍按偏移升序假设 fan1←CPU / fan2←GPU，散热页对不上就说明反了）、**整条键盘地址**（`kb_trunk_addr` 6 沿用家族，未在本机确认）、**三区方向**（左 A=5 / 中 B=4 / 右 C=3 沿用家族实测，未在这台肉眼染色确认）。",
+    "时序：读间隔实测零失败的档是 0 ms（样本 20 次）、建议 10 ms；背光三条连发建议 12 ms，单条约 28 ms。档案取 20 ms 各留余量。"
+  ]
+}

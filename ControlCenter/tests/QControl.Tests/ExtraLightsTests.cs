@@ -6,7 +6,8 @@ namespace QControl.Tests;
 /// <summary>
 /// 独立灯珠（Logo / 尾灯）不是键盘分区，只有档案明确声明的机型才认它们。
 /// 这护的是 2026-11-17 那次事故：探针往 8 / 7 试色，分区表从 5/4/3 涨成五条，
-/// 界面冒出 A~E 五个 tab、键盘按五等分画。目前：猎刃16 = Logo(8)；雷神 ZERO = Logo(8) + 尾灯(7)。
+/// 界面冒出 A~E 五个 tab、键盘按五等分画。目前：猎刃16 = Logo(8)；雷神 ZERO 与机械师 曙光16
+/// = Logo(8) + 尾灯(7)。
 /// </summary>
 public class ExtraLightsTests
 {
@@ -32,20 +33,21 @@ public class ExtraLightsTests
     }
 
     [Fact]
-    public void 尾灯只在雷神ZERO的两份档案里()
+    public void 尾灯只在三份声明过的档案里()
     {
         // 2026-12-02：雷神 ZERO 2023 的用户确认这台既有 Logo 灯也有尾灯（EC 7/8 两颗，
         // 采集里总是跟着键盘一起被原厂写）。其它档案不许凭空多出尾灯 —— 那等于在
         // 别人机器的背光页上摆一个点了没反应的色块。
         // 2026-12-02 追加：NLZE 那台是同一产品的另一块板（键盘没有分区，只有这两颗灯可调），
-        // 单独一份档案，所以尾灯现在有两份档案声明。
+        // 单独一份档案。2026-12-10 追加：机械师 曙光16 同样两颗都有（用户确认），
+        // 也是单独一份档案 —— 家族档案被没有独立灯珠的那几台共用。
         var withTail = DeviceResolver.AllProfiles
             .Where(p => new Device(p.Raw).ExtraLightAddrs.ContainsKey("tail"))
             .Select(p => p.Id)
             .OrderBy(id => id, StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(["thunderobot-zero", "thunderobot-zero-nlze"], withTail);
+        Assert.Equal(["machenike-l16", "thunderobot-zero", "thunderobot-zero-nlze"], withTail);
     }
 
     [Fact]

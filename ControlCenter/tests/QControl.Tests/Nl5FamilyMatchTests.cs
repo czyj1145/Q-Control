@@ -718,4 +718,103 @@ public class Nl5FamilyMatchTests
         Assert.Null(DeviceMatcher.Match(Nl5(), ident));
         Assert.Equal("quanta-gmwmi-generic", DeviceResolver.Resolve(ident, null, null).Id);
     }
+
+    // ---- 机械师 曙光16（2026-12-10 采集包 adopt-L16-20261210-203548）----
+
+    [Fact]
+    public void 机械师曙光16落到自己的档案_并算这台标定过()
+    {
+        // 采集包里的 identity 原样：厂商 MACHENIKE、型号名 L16、系列名 Light series、
+        // 板号 NLYA、BIOS NP261，原厂注册表项目号 NL5。
+        // 读侧：0x0200 布局逐项与档案一致（温度 4/8、转速 12/16、背光 20）；
+        // 写侧：0x0300 写 0/1/2 读回全一致、0x0100 写 0/2 档后 status@20 读回一致；
+        // 原厂三区背光地址 3/4/5、两路风扇。⇒ 这台是标定过的，不是"借参考机的信用"。
+        // 它有自己的档案而不是并进家族：这台有 Logo 灯与尾灯（用户确认），
+        // 家族里那几台没有 —— 写进家族档案会给他们画出不存在的灯。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "MACHENIKE",
+            ["system_product"] = "L16",
+            ["system_family"] = "Light series",
+            ["board_product"] = "NLYA",
+            ["bios_version"] = "NP261",
+            ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("machenike-l16", dev.Id);
+        Assert.Equal("机械师 曙光16", dev.Name);   // 型号名与档案名重复的部分不再括注
+        Assert.True(dev.CalibratedForMachine);
+        Assert.True(dev.MachineTrusted);          // 型号名在 calibrated_for 里 ⇒ EC 准入开着
+        Assert.True(dev.WritesAllowed);           // 写验证过（0x0300 三值 + 0x0100 两档）
+        Assert.True(dev.BacklightWritable);       // 三区彩色键盘，0x0100 照发
+        Assert.Equal(3, dev.KbZones);
+        Assert.Equal(2, dev.Ec.Fans);
+        Assert.False(dev.SysChannelAllowed);      // 两风扇 ⇒ 不读 0x0207、UFA3 只写 255
+        // 独立灯珠：Logo = 8、尾灯 = 7（反编译的 REG_LED 枚举）
+        Assert.Equal(8, dev.ExtraLightAddrs["logo"]);
+        Assert.Equal(7, dev.ExtraLightAddrs["tail"]);
+        // 用户确认原厂控制台三档齐全 ⇒ 三张卡都摆
+        Assert.Equal([1, 2, 3], dev.Caps()["gfx_modes"]!.AsArray()
+                                      .Select(x => x!.GetValue<int>()).ToArray());
+        Assert.True(dev.Caps()["gfx_switch"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void 原厂注册表键没了_曙光16仍靠型号名认出来()
+    {
+        // 原厂控制中心被卸载后注册表键随时会被清掉：只剩 SMBIOS 也要认得出，
+        // 否则它会掉到通用档案、EC 一个字节都不发（温度/转速整块消失），
+        // 而这台在采集包里读写两项都验过。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "MACHENIKE",
+            ["system_product"] = "L16",
+            ["board_product"] = "NLYA",
+            ["bios_version"] = "NP261",
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("machenike-l16", dev.Id);
+        Assert.True(dev.MachineTrusted);
+    }
+
+    [Fact]
+    public void 别家厂商叫L16不许认成曙光16()
+    {
+        // `L16` 这种字母加两位数字的型号名各家都用（系统厂商不同就是别的机器），
+        // 只认「MACHENIKE / 机械师 + L16」这一档，别把 EC 读写权限顺手给出去。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "ASUS",
+            ["system_product"] = "L16",
+            ["board_product"] = "L16",
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        };
+
+        Assert.Equal("quanta-gmwmi-generic", DeviceResolver.Resolve(ident, null, null).Id);
+    }
+
+    [Fact]
+    public void 别家厂商用NLYA板号也不算曙光16()
+    {
+        // 板号那条同样带厂商：NLYA 只说明是这条板，别家挂这块板也不一定带 Logo / 尾灯，
+        // 更不该顺手继承已验证档案的写权限。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "Hasee",
+            ["system_product"] = "NLYA Series",
+            ["board_product"] = "NLYA",
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.NotEqual("machenike-l16", dev.Id);
+        Assert.False(dev.MachineTrusted);
+    }
 }
