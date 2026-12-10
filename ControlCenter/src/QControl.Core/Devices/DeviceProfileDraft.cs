@@ -80,15 +80,16 @@ public static class DeviceProfileDraft
         ec["layout_verified"] = advice.LayoutVerified && layoutJson.Count > 0;
 
         // 键盘形态跟着**这台机器现在的判定**走，绝不照抄 generic：
-        //   · 「不接管背光」（`ec.backlight_mode: none`，现场：隐星 G15）：那条 `0x0100` 会让它的
-        //     EC 卡在半条命令上（写一条就 8 秒不返回，之后关机要长按、拔电 30 秒才能复位），
-        //     采集不能把这条路重新写成"可写"。整条地址 `kb_trunk_addr` 一并去掉 ——
-        //     那是本机 NL5 标定出来的，对没有键盘分区的机器没有意义；
+        //   · 「不接管背光」（现场：隐星 G15）：那条 `0x0100` 会让它的 EC 卡在半条命令上
+        //     （写一条就 8 秒不返回，之后关机要长按、拔电 30 秒才能复位），采集不能把这条路
+        //     重新写成"可写" —— 直接把 `backlight` 从命令表里摘掉（没有子命令号，
+        //     任何调用点都发不出去）；整条地址 `kb_trunk_addr` 一并去掉，那是本机 NL5
+        //     标定出来的，对没有键盘分区的机器没有意义；
         //   · 「只有亮度」（`brightness`，例：ZERO NLZE）：保留"没有分区"这个结论，
         //     否则草案的 `caps` 又从 generic 抄回 3 个分区，导入后界面凭空画三块。
         if (!backlightWritable)
         {
-            ec["backlight_mode"] = "none";
+            if (ec["cmd"] is JsonObject cmdObj) cmdObj.Remove("backlight");
             ec.Remove("kb_trunk_addr");
             caps["kb_zones"] = 0;
             caps["keyboard_rgb"] = false;
@@ -156,7 +157,7 @@ public static class DeviceProfileDraft
         };
 
         if (!backlightWritable && profile["notes"] is JsonArray notesArr)
-            notesArr.Add("这台机器的键盘背光**不接管**（`ec.backlight_mode: none`）：草案里也保持这一条 ——"
+            notesArr.Add("这台机器的键盘背光**不接管**（命令表里没有 `0x0100`）：草案里也保持这一条 ——"
                          + "`0x0100` 会让它的 EC 卡在半条命令上（写一条就 8 秒不返回，之后关机要长按、"
                          + "拔电 30 秒才能复位）。采集只证明读得出来，没有、也不该顺手把这条路打开。");
 

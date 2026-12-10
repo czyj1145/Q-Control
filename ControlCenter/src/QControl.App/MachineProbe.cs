@@ -94,7 +94,7 @@ internal static class MachineProbe
         {
             var subs = new List<ushort>();
             if (perfSub > 0) subs.Add((ushort)perfSub);
-            // 背光不接管的机器连临时写窗口都不开这一条：窗口只是"临时放行"，
+            // 背光不接管的机器（档案没声明 0x0100）连临时写窗口都不开这一条：窗口只是"临时放行"，
             // 挡不住固件层面的死锁（现场机型：隐星 G15 的 0x0100 会卡死 EC）。
             if (backlightSub > 0 && dev.BacklightWritable) subs.Add((ushort)backlightSub);
 

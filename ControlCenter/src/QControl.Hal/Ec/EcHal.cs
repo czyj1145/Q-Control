@@ -1538,14 +1538,14 @@ public sealed class EcHal : IDisposable
     public JsonObject SetBacklight(int level, int r = 255, int g = 255, int b = 255,
                                    int? addr = null, int? effect = null, double? gap = null)
     {
-        // ⚠️ 这台机器的键盘背光不归我们写（档案 `ec.backlight_mode: none`）⇒ 一个字节都不发。
+        // ⚠️ 这台机器的键盘背光不归我们写（机型档案没声明 `0x0100`）⇒ 一个字节都不发。
         //    现场（2026-12-10 隐星 G15）：发一条 `0x0100` 之后那条 ACPI EC 事务 8 秒不返回，
         //    此后整条 EC 收发链（含关机）一起超时，只能拔电 30 秒复位。两次卡死都是这一条。
         //    挡在**下发口**而不是各个调用点：采集的背光写验证、探针、自检都从这里发，
         //    漏掉任何一个调用点就是一台机器卡死。
         if (!_device().BacklightWritable)
             throw new WriteDeniedException(
-                "这台机器的键盘背光不接管（机型档案 ec.backlight_mode = none）："
+                "这台机器的键盘背光不接管（机型档案没有声明背光命令 0x0100）："
                 + "0x0100 会让它的 EC 卡在半条命令上，只能拔电复位");
 
         var lvl = Bounds.Clamp("backlight_level", level);
@@ -1879,6 +1879,20 @@ public sealed class EcHal : IDisposable
             ["before"] = null, ["wrote"] = null, ["readback"] = null, ["effective"] = false,
             ["restored"] = false,
         };
+
+        // 背光不接管的机器（档案没有声明 `0x0100`，现场机型：隐星 G15）⇒ 这台机器上
+        // 这个自检不适用：它本来要"读一次当前档位 + 写两次 0x0100"，而那条命令会让它的 EC
+        // 卡在半条命令上（8 秒不返回，之后关机要长按、拔电 30 秒才能复位）。
+        // 明确返回"不适用"而不是走下面的 `error`：那会被界面说成"自检失败"，让人以为
+        // EC 写入坏了（其实是这台机器的键盘亮度归固件自己管，走 Fn 键）。
+        if (!_device().BacklightWritable)
+            return new JsonObject
+            {
+                ["ok"] = false,
+                ["skipped"] = "backlight_none",
+                ["note"] = "这台机器的键盘背光不接管：0x0100 会让它的 EC 卡在半条命令上，"
+                         + "所以写入自检不适用（键盘亮度由 Fn 键交给固件自己调）。",
+            };
 
         int before;
         try

@@ -48,7 +48,7 @@ internal static class EcBlockUi
     /// </summary>
     public const string BacklightNote =
         "这台机器的键盘背光不接管：0x0100 会让它的 EC 卡住\n"
-        + "键盘亮度请用 Fn 键（或原厂控制中心）调";
+        + "键盘亮度用 Fn 键调（固件自己管，原厂控制中心也没有这一项）";
 
     /// <summary>按当前状态置灰 / 恢复，并显示或收起说明行（默认文案见 <see cref="Note"/>）。</summary>
     public static void Apply(bool blocked, TextBlock? note, params FrameworkElement?[] areas)

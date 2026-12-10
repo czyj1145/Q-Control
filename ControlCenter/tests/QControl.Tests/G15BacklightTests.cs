@@ -19,13 +19,28 @@ namespace QControl.Tests;
 /// </summary>
 public class G15BacklightTests
 {
+    /// <summary>
+    /// 采集包里那份身份原文（adopt-G15-20261210-143204 的 identity 段）。
+    ///
+    /// 用它而不是自己拼几条：SMBIOS 被 OEM 填成 `Type1Version` / 家族名与型号名同值，
+    /// 这些"看起来没用"的字段恰恰是真实输入 —— 自己拼容易把判据写得比现实干净。
+    /// </summary>
     private static JsonObject G15Ident() => new()
     {
         ["system_vendor"] = "COLORFUL",
         ["system_product"] = "G15",
+        ["system_version"] = "Type1Version",
+        ["system_family"] = "G15",
+        ["board_vendor"] = "COLORFUL",
         ["board_product"] = "G15",
+        ["bios_vendor"] = "AMI",
         ["bios_version"] = "DP141",
-        ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+        ["acpi_pnp0c14"] = new JsonArray("0x1", "CBWMI", "DSarDev", "TestDev"),
+        ["vendor_registry"] = new JsonObject
+        {
+            ["LeiShen 16"] = false, ["NL5"] = true, ["NLXB"] = false, ["NLY"] = false,
+            ["NLZD"] = false, ["NLZE"] = false, ["猎刃16"] = false, ["雷神 猎刃"] = false,
+        },
         ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
     };
 
@@ -35,6 +50,7 @@ public class G15BacklightTests
         var dev = DeviceResolver.Resolve(G15Ident());
 
         Assert.Equal("colorful-g15", dev.Id);
+        Assert.Contains("G15", dev.Name);                // 名字里必须看得出是这台
         Assert.Equal(0, dev.KbZones);                    // 没有分区
         Assert.False(dev.BacklightBrightnessOnly);       // 也不是"只有亮度"—— 是不接管
         Assert.False(dev.BacklightWritable);
@@ -50,10 +66,12 @@ public class G15BacklightTests
         var ec = raw["ec"]!.AsObject();
 
         // 0x0100（背光，会让它 EC 卡死）与 0x0207（SYS 第三路，对不认它的固件同样会卡）
-        // 都不许出现在命令表里 —— 少了这两条，任何调用点连子命令号都拿不到。
+        // 都不许出现在命令表里 —— 没有子命令号，任何调用点连发都发不出去。
         Assert.Null(ec["cmd"]!["backlight"]);
         Assert.Null(ec["cmd"]!["sys_info"]);
         Assert.Null(ec["cmd"]!["gpu_info"]);
+        // 也不需要一个额外的"不接管"状态键：命令表本身就是声明。
+        Assert.Null(ec["backlight_mode"]);
     }
 
     [Fact]
@@ -69,12 +87,16 @@ public class G15BacklightTests
     {
         var draft = Draft(backlightWritable: false, brightnessOnly: false);
 
-        Assert.Equal("none", draft["ec"]!["backlight_mode"]!.GetValue<string>());
+        // 摘掉命令号，而不是写一个"不接管"的状态键：任何调用点拿不到 0x0100 就发不出去。
+        Assert.Null(draft["ec"]!["cmd"]!["backlight"]);
+        Assert.Null(draft["ec"]!["backlight_mode"]);
         Assert.Null(draft["ec"]!["kb_trunk_addr"]);       // 整条地址是 NL5 标定的，别再借
         Assert.Equal(0, draft["caps"]!["kb_zones"]!.GetValue<int>());
         Assert.False(draft["caps"]!["keyboard_rgb"]!.GetValue<bool>());
         Assert.Contains(draft["notes"]!.AsArray(),
             n => n!.GetValue<string>().Contains("不接管"));
+        // 草案自己也必须表达成"不可写"，否则导入后界面又摆出背光页。
+        Assert.False(new Device(draft).BacklightWritable);
     }
 
     [Fact]
@@ -95,6 +117,7 @@ public class G15BacklightTests
         Assert.Null(draft["ec"]!["backlight_mode"]);      // 不写键 = 允许（老行为不变）
         Assert.Equal("0x0100", draft["ec"]!["cmd"]!["backlight"]!.GetValue<string>());
         Assert.Equal(3, draft["caps"]!["kb_zones"]!.GetValue<int>());
+        Assert.True(new Device(draft).BacklightWritable);
     }
 
     private static JsonObject Draft(bool backlightWritable, bool brightnessOnly)

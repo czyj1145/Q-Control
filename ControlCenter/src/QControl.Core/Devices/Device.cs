@@ -289,24 +289,24 @@ public sealed class Device
         => Str((Raw["ec"] as JsonObject)?["backlight_mode"]) == "brightness";
 
     /// <summary>
-    /// 这台机器的键盘背光**不归我们写**（`ec.backlight_mode: "none"`）。
+    /// 这台机器的键盘背光**归不归我们写** —— 判据只有一个：档案里**有没有声明** `0x0100`
+    /// （`ec.cmd.backlight`）。声明的机型（NL5 / 猎刃16 / ZERO）照旧可写；没声明的一律不写。
     ///
     /// <para>
-    /// 代表机型：七彩虹 隐星 G15（广达 NL5 模具、老版固件）。那台键盘只有一条白光灯带、
-    /// 三档亮度（关 / 半亮 / 全亮）；而 `0x0100` 一帧带的是「LED 地址 + 灯效 + RGB」。
-    /// 2026-12-10 实测：往它写一条 `addr=6 / 灯效 6 / 粉紫` 之后，那条 ACPI EC 事务
-    /// **8 秒不返回**，此后所有 EC 收发（含关机那条）一起超时，只能拔电 30 秒复位；
-    /// 两次卡死都是这一条命令，且发送前 300 ms 刚读到过 EC 亮度（通道本来是活的）。
+    /// 为什么不另开一个 `backlight_mode: "none"` 之类的状态键：那会造出"有命令表、但又不许写"
+    /// 这种自相矛盾的组合，两处判据迟早对不上。命令表本身就是最直白的声明 ——
+    /// 没有这条命令，任何调用点连子命令号都拿不到（`EcHal.Sub` 直接抛），
+    /// 下发口再挡一道只为把原因说清楚。
     /// </para>
     /// <para>
-    /// 所以"键盘长什么样"与"能不能写"分成两件事：形态可以是 `brightness`（画亮度滑块）
-    /// 也可以是 `none`（整页不摆控件），能不能写只认这个位。判定落在
-    /// <c>EcHal.SetBacklight</c> —— 那是唯一的下发口，采集的背光写验证、探针、自检
-    /// 全从那里过，漏一个就是一台机器卡死。
+    /// 代表机型：七彩虹 隐星 G15（广达 NL5 模具、老版固件）。那台键盘只有一条白光灯带、
+    /// 三档亮度，亮度只跟 Fn 键走，原厂控制中心里没有背光页。2026-12-10 实测：往它写一条
+    /// `0x0100`（地址 6 / 灯效 6 / 粉紫）之后，那条 ACPI EC 事务 **8 秒不返回**，此后所有
+    /// EC 收发（含关机那条）一起超时，只能拔电 30 秒复位；两次卡死都是这一条命令。
     /// </para>
     /// </summary>
-    public bool BacklightWritable
-        => Str((Raw["ec"] as JsonObject)?["backlight_mode"]) != "none";
+    public bool BacklightWritable => Ec.Sub("backlight") >= 0;
+
 
     /// <summary>
     /// 界面该摆哪几种灯效（`ec.kb_effects`，EC 灯效码）。缺省 = 原厂四码 1/3/6/7。
@@ -427,7 +427,7 @@ public sealed class Device
         //   effects ⇒ 界面该摆哪几个灯效按钮（缺省就是原厂四码）。
         ["backlight"] = new JsonObject
         {
-            ["mode"] = !BacklightWritable ? "none" : BacklightBrightnessOnly ? "brightness" : "rgb",
+            ["mode"] = BacklightBrightnessOnly ? "brightness" : BacklightWritable ? "rgb" : "none",
             ["effects"] = new JsonArray(KbEffects.Select(c => (JsonNode?)JsonValue.Create(c)).ToArray()),
         },
     };

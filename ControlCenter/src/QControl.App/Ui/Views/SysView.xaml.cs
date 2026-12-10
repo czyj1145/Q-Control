@@ -288,6 +288,19 @@ public partial class SysView : UserControl
                 ? null
                 : "这台机器还没有标定 EC 写入：参数可以看，但不会生效";
         }
+
+        // EC 写入自检走的是键盘背光（0x0100）：背光不接管的机器（例：隐星 G15，写一条会让它的
+        // EC 卡在半条命令上）连这个自检都不该点。按钮置灰 + 工具提示说清 —— 让它能点，
+        // 结果只会是一句"没做成"，然后用户去怀疑驱动或重装。
+        if (SelfTestButton is not null)
+        {
+            var canSelfTest = _api.BacklightWritable;
+            SelfTestButton.IsEnabled = canSelfTest;
+            SelfTestButton.ToolTip = canSelfTest
+                ? "短暂改一次键盘背光档位再读回，判断 EC 写入是否生效（随后自动还原）"
+                : "这台机器的键盘背光不接管（0x0100 会让它的 EC 卡住），写入自检不适用";
+            SelfTestButton.Opacity = canSelfTest ? 1.0 : 0.45;
+        }
     }
 
     // ---------------------------------------------------------------- 存储
