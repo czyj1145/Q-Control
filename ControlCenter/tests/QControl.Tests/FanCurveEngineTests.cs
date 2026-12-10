@@ -908,6 +908,52 @@ public sealed class FanCurveEngineTests
     }
 
     [Fact]
+    public async Task 飓风写入与交回撞在同一把闸上_交回仍是最后一笔()
+    {
+        // FN+1 那一笔由热键/采样线程发，`Stop(release:true)` 的交回由 HTTP / 退出线程发。
+        // 两条都排在 `_hwGate` 外时谁先进去不确定，但 `Stop` 在交回前先 `_gen++`：
+        // 后进的那一条看到代际变了就作废自己的写入 ⇒ 无论顺序，EC 上落的最后一笔都是交回。
+        // 不过闸也不判代际时，界面报「风扇已交给固件」而风扇被这笔迟到的写入重新钉在 100%，
+        // 引擎已停、再没人纠正（2026-12-10 修）。
+        var dir = Path.Combine(Path.GetTempPath(), "cc-fan-hwm-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var model = new ModelStore(Path.Combine(dir, "model.json"));
+        model.Presets["fan"] = new JsonObject
+        {
+            ["curve"] = new JsonArray(
+                new JsonObject { ["t"] = 50, ["d"] = 40 },
+                new JsonObject { ["t"] = 70, ["d"] = 75 }),
+            ["min_duty"] = 30,
+            ["max_duty"] = 100,
+            ["hysteresis"] = 2.0,
+            ["min_interval"] = 6.0,
+            ["temp_wall"] = 95,
+            ["curve_enabled"] = true,
+        };
+
+        var hw = new BlockingHw();
+        using var engine = new FanCurveEngine(hw, model, () => 1000, _ => { });
+
+        Assert.True(engine.Start()["ok"]!.GetValue<bool>());
+        Assert.True(hw.WriteStarted.Wait(TimeSpan.FromSeconds(5)));   // 曲线第一笔卡在闸内
+
+        var hwm = Task.Run(() => engine.ApplyHwMax(true));           // 飓风那一笔排在闸外
+        await Task.Delay(200);
+        var stop = Task.Run(() => engine.Stop(release: true));       // 交回同样排在闸外
+
+        // 等过 Stop 的 Join(1500)：那笔没写完的写入仍在闸内，交回必须还堵着。
+        await Task.Delay(2200);
+        Assert.DoesNotContain("release", hw.Order);
+
+        hw.AllowWrite.Set();                                          // 放行卡住的那一笔
+        await Task.WhenAll(hwm, stop).WaitAsync(TimeSpan.FromSeconds(10));
+
+        // 迟到的飓风写入被代际作废 ⇒ 闸外只多了一次交回，没有第二次"write"。
+        Assert.Equal(["write", "release"], hw.Order);
+        Assert.Null(hw.DutyApplied);                                  // EC 里不再有我们钉的值
+    }
+
+    [Fact]
     public void 手动模式下退出飓风不拿曲线值顶掉用户转速()
     {
         // 用户报「手动风扇控制会乱跳」的成因之一：FN+1 进出一次后，退出飓风按

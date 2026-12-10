@@ -177,9 +177,19 @@ internal static class Program
         Log.Info("解包到 " + full);
         Payload.ExtractTo(full, null, 0, 100, CancellationToken.None);
 
-        // 便携版要 exe 旁边就有一份 model.json，否则主程序会退回"纯桩模式"
-        if (Payload.ReadModelBytes() is { } model)
-            File.WriteAllText(Path.Combine(full, "model.json"), model);
+        // 便携版要 exe 旁边就有一份 model.json，否则主程序会退回"纯桩模式"。
+        // ⚠️ **已存在就不覆盖**（2026-12-10 审查，和 Installer.SeedModel 同一条规矩）：
+        //    `/extract=` 也用于往既有目录里补程序文件（排障、便携版升级），而这份 model.json
+        //    里装着用户采集/校准出来的机型档案 —— 无脑写种子等于把人家唯一那份配置抹掉。
+        var modelPath = Path.Combine(full, "model.json");
+        if (File.Exists(modelPath))
+        {
+            Log.Info("配置已存在，保留：" + modelPath);
+        }
+        else if (Payload.ReadModelBytes() is { } model)
+        {
+            File.WriteAllText(modelPath, model);
+        }
 
         Log.Info("解包完成：" + full);
         return ExitOk;

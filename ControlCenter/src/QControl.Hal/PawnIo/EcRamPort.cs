@@ -375,14 +375,25 @@ public static class EcRamPort
         {
             foreach (var name in new[] { @"Global\Access_EC", "Access_EC" })
             {
+                Mutex? m;
                 try
                 {
-                    var m = Mutex.OpenExisting(name);
+                    m = Mutex.OpenExisting(name);
+                }
+                catch (WaitHandleCannotBeOpenedException) { continue; }
+                catch (UnauthorizedAccessException) { continue; }
+
+                try
+                {
                     return new EcMutex(m, m.WaitOne(500));
                 }
-                catch (WaitHandleCannotBeOpenedException) { }
-                catch (UnauthorizedAccessException) { }
-                catch (AbandonedMutexException) { return new EcMutex(null, false); }
+                catch (AbandonedMutexException)
+                {
+                    // ⚠️ 这个异常不是"没拿到"：它表示**本线程已经取得**了互斥体
+                    //    （上一个持有者崩溃时没放）。当成没拿到 = 线程永久持有它而不释放，
+                    //    而持有者是长驻的采样线程 ⇒ ACPI.sys 的 EC 事务（含关机那一条）全被堵死。
+                    return new EcMutex(m, true);
+                }
             }
             return new EcMutex(null, false);
         }

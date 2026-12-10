@@ -1043,6 +1043,18 @@ internal static class PostHandlers
                          ? g == readGroup
                          : st.Ec.Spec.ReadOnly.Contains((ushort)sub));
 
+        // ⚠️ 读方向必须过 `EcReadGuard`（2026-12-10 审查）。这个调试口能指定**任意** sub，
+        //    而 `0x0400` 是"连读都不读"的 EC RAM 测试区、`0x0207` 在没被证明三风扇的机器上
+        //    不是回空帧而是让整条 ACPI EC 事务链一起等超时（现场：采集一开始就读不到，
+        //    之后关机要长按电源键、拔电 30 秒）。采集 / 报告 / 采样那几条路都过了这道门，
+        //    调试口不能是唯一的例外 —— 它对 127.0.0.1 上所有拿到令牌的进程都开着。
+        if (isRead && !EcReadGuard.Allowed((ushort)sub, st.Current.SysChannelAllowed))
+            return BadRequest(
+                (ushort)sub == EcReadGuard.Forbidden
+                    ? $"0x{(ushort)sub:X4} 是 EC RAM 测试区：连读都不读，调试口也不例外。"
+                    : $"0x{(ushort)sub:X4}（SYS 第三路）只发给验证过有三风扇的机器；"
+                      + "这台机器的档案没有证明这一点。");
+
         // 背光命令的"空参数写"一律拒绝：那是关灯，不是查询。
         if (!isRead && sub == 0x0100 && args.All(x => x == 0))
             return BadRequest(
@@ -1311,7 +1323,16 @@ internal static class PostHandlers
                      && sv.TryGetValue<bool>(out var b) && !b);
 
         var adopt = body["adopt"] is JsonValue av && av.TryGetValue<bool>(out var ab) && ab;
-        if (!adopt) return Report(() => st.ExportMachineReport(save), save);
+        if (!adopt)
+        {
+            // ⚠️ 纯报告也要躲开采集窗口（2026-12-10 审查）：它同样按档案通读一遍 EC 读命令。
+            //    采集的前提是"这段时间只有我们在动 EC"——一份并发的报告既会把外部读插进
+            //    观察窗（原厂写命令的抓包因此对不上号），也会把 `0x0207` 发到未验证的机器上。
+            //    这里不占 `_adoptBusy`（报告本身不改档案状态），只挡不抢。
+            if (st.Adopting || st.Observing)
+                return Conflict("采集/观察正在进行：这一轮结束前不出报告（约 40 秒；带引导时更久）");
+            return Report(() => st.ExportMachineReport(save), save);
+        }
 
         var probe = body["probe"] is JsonValue pv && pv.TryGetValue<bool>(out var pb) && pb;
         var seconds = (int)Math.Round(Num(body["seconds"]) ?? MachineAdopt.DefaultSeconds);

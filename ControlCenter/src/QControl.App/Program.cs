@@ -144,8 +144,9 @@ internal static class Program
                   --ui-toast <text>    截图时弹一条提示条（核位置会不会压住页面底部按钮）
                   --ui-dialog <kind>   截图时弹框拍进去：confirm / choose / gfx-confirm /
                                        gfx-confirm-unverified（未适配机型）/ guide /
-                                       vendor-notrunning / vendor-nowindow / vendor-stuck /
-                                       notes（更新说明弹窗）
+                                       vendor-notrunning / vendor-notinstalled / vendor-stale /
+                                       vendor-nowindow / vendor-readonly / vendor-stuck /
+                                       notes（更新说明弹窗）/ update-done / update-failed（更新结果卡）
                   --fake-vendor <s>    截图时假装原厂的存在形态：absent / stale / installed
                                        （拍"原厂已卸载"那一版界面用，只影响截图）
                   --flip               截图前在活窗口里切一次主题（验「切主题后是否跟着变」）

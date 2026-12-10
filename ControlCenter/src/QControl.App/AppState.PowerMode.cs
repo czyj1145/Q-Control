@@ -234,7 +234,10 @@ public sealed partial class AppState
             {
                 Console.WriteLine($"[perf] 电池上已手动切到 {mode}：插回适配器时不再恢复旧档");
                 _autoPerfBefore = null;
-                ClearAutoState();
+                // ⚠️ 只销"拔电"那笔账：`auto-switch.json` 是**两件事共用**的（见 AppState.AutoLink
+                //    的类注释）。盘上若是进程联动刚写下的 `reason="link"`，顺手删掉会让联动进程
+                //    退出后再也还不了档 —— 机器永久停在联动档，而且日志会谎报"用户手动切档"。
+                if (LoadAutoState() is { Reason: "ac" }) ClearAutoState();
             }
             return;
         }
@@ -267,8 +270,15 @@ public sealed partial class AppState
                 return;
             }
 
-            if (ApplyAutoMode(target, remembered, toBattery: false) == AutoWrite.Retry) return;
+            var outcome = ApplyAutoMode(target, remembered, toBattery: false);
+            if (outcome == AutoWrite.Retry) return;
             _autoPerfBefore = null;             // 一次性：成败都不再等下一次插拔
+            // ⚠️ 盘上那笔账要跟着一起结清（2026-12-10 审查）：`_autoPerfBefore` 一清空，
+            //    `RememberedBeforeBattery` 就改成回头看文件。留着它，这笔**已经作废**的旧账
+            //    会被下一次拔插当成"拔电前的那一档"再恢复一次，开机那条路也会再判一次 ——
+            //    上面 target==null 那一支已经按同一条规矩清了（"不然它会一直躺到下次开机"）。
+            //    写成功时 ApplyAutoMode 自己已经清过，重复清是幂等的。
+            if (fromFile) ClearAutoState();
             _acPlugged = true;
             return;
         }

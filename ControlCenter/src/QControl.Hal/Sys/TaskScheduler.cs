@@ -359,6 +359,7 @@ public static class TaskScheduler
     {
         error = "";
         object? com = null;
+        bool connected = false;
         try
         {
             var type = Type.GetTypeFromProgID("Schedule.Service");
@@ -371,6 +372,7 @@ public static class TaskScheduler
             dynamic svc = Activator.CreateInstance(type)!;
             com = (object)svc;
             svc.Connect();
+            connected = true;
             dynamic dir = svc.GetFolder(folder);
             dir.DeleteTask(name, 0);
             return true;
@@ -378,7 +380,14 @@ public static class TaskScheduler
         catch (Exception e)
         {
             error = e.Message;
-            // 任务不存在 = 已经是想要的状态，别把"删了个不存在的"报成失败
+
+            // ⚠️ "任务不存在 = 已经是想要的状态"这条**只在问得到之前提**（2026-12-10 审查）：
+            //    `Query` 在 COM 整个用不了时同样回 `Exists=false`（它分不出"没这个任务"和
+            //    "没法查"）。以前无条件 `return !Query(...).Exists`，于是计划任务服务被禁用、
+            //    连接被拒的机器上 Delete 报成功 —— 界面显示"开机自启已关闭"，任务其实还在，
+            //    而且这条谎还会盖掉真正的错误信息。连不上服务就照实失败。
+            if (!connected) return false;
+
             return !Query(folder, name).Exists;
         }
         finally

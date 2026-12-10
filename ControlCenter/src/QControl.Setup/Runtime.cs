@@ -160,10 +160,13 @@ internal static class DotnetRuntime
             return (local, false);
         }
 
-        var target = Path.Combine(Path.GetTempPath(), "qcontrol-windowsdesktop-runtime.exe");
-        if (File.Exists(target)) { try { File.Delete(target); } catch { /* 换个名字 */ } }
-        if (File.Exists(target))
-            target = Path.Combine(Path.GetTempPath(), "qcontrol-windowsdesktop-runtime-" + Guid.NewGuid().ToString("N") + ".exe");
+        // ⚠️ **每次都用随机名**（2026-12-10 审查）。以前先用写死的
+        //    `qcontrol-windowsdesktop-runtime.exe`、删不掉才换随机名：写死的那个名字谁都能预料，
+        //    而这个文件随后要被**提权执行** —— 提前在同一路径放一个链接（reparse point）或
+        //    占住句柄，就能让我们的下载写到别处 / 让提权后的进程去跑攻击者准备的文件。
+        //    随机名把这条预占位的路彻底断掉（临时目录本身仍是本用户私有，两道一起才够）。
+        var target = Path.Combine(Path.GetTempPath(),
+            "qcontrol-windowsdesktop-runtime-" + Guid.NewGuid().ToString("N") + ".exe");
 
         Download(target, progress, from, to, ct);
         return (target, true);

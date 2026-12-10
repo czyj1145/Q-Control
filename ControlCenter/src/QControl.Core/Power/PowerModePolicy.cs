@@ -36,9 +36,15 @@ public static class PowerModePolicy
     /// <summary>
     /// 电池上用户自己换了档（点界面上别的模式 / 按 FN+3）⇒ 之前记下的
     /// "插回电恢复成哪一档"应当作废：那是我们替他记的，他既然自己选了，就别再拿旧档覆盖他。
+    ///
+    /// ⚠️ 电池上"合法停留"的档有两个：<see cref="Office"/>（切换成功）和
+    /// <paramref name="remembered"/>（切换没成功或还没写）。<b>只排除办公档不够</b>
+    /// （2026-12-10 审查）：拔电后写 EC 失败时当前档仍是 remembered，旧判据会把它读成
+    /// "用户手动切档"，日志谎报、账也白销 —— 用户什么都没做。
     /// </summary>
     public static bool UserTookOver(string? currentMode, string? remembered)
-        => remembered is not null && currentMode is not null && currentMode != Office;
+        => remembered is not null && currentMode is not null
+           && currentMode != Office && currentMode != remembered;
 
     /// <summary>
     /// 开机时该恢复成哪一档（`perf.last_mode` 的回放规则）。null = 什么都不做。

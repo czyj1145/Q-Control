@@ -132,14 +132,20 @@ public static class BugcheckProbe
             using var p = Process.Start(psi);
             if (p is null) return CrashScan.Empty;
 
-            // 输出量很小（30 条事件，几十 KB），先整段读完再等退出不会撑爆管道
-            var text = p.StandardOutput.ReadToEnd();
+            // ⚠️ 两条流都必须**异步**排空（2026-12-10 审查）。旧写法先同步
+            //    `StandardOutput.ReadToEnd()`：它会一直阻塞到子进程自己关掉 stdout，
+            //    于是下面那个 3 秒超时**根本没机会生效** —— wevtutil 卡住（Event Log
+            //    服务挂起、日志很大时 /rd 扫很久）就等于把启动路径整条挂死。
+            //    另外 `RedirectStandardError = true` 却从不读 stderr：一旦写满管道缓冲区
+            //    （4 KB），子进程等我们读、我们等它退出，直接互等死锁。
+            var outTask = p.StandardOutput.ReadToEndAsync();
+            _ = p.StandardError.ReadToEndAsync();   // 只为排空管道，内容不参与判定
             if (!p.WaitForExit(timeoutMs))
             {
                 try { p.Kill(entireProcessTree: true); } catch { /* 退出路径不抛 */ }
                 return CrashScan.Empty;
             }
-            return Scan(text, since);
+            return Scan(outTask.GetAwaiter().GetResult(), since);
         }
         catch
         {

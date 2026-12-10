@@ -441,6 +441,23 @@ public sealed partial class AppState
             };
         }
 
+        // ⚠️ 另外两道闸 GmWmi 那边也管不到这里，缺一不可（2026-12-10 审查）：
+        //   · 关机途中 —— `PrepareShutdown` 只落 GmWmi 的 Gate，这个口子照发不误；
+        //   · 机器不可信 —— `Device.MachineTrusted` 不成立时整个程序的规矩是
+        //     "一个字节都不发（读也不发）"，而这里失败分支的 Probe() 是**写端口**。
+        if (_shuttingDown)
+        {
+            return new JsonObject { ["ok"] = false, ["error"] = ShutdownReason };
+        }
+        if (!_device.MachineTrusted)
+        {
+            return new JsonObject
+            {
+                ["ok"] = false,
+                ["error"] = "未适配机型：EC 通信已停用，直读 EC RAM 的调试口也在内。",
+            };
+        }
+
         var read = QControl.Hal.PawnIo.EcRamPort.ReadDetailed(0, 0x100);
         if (!read.Ok)
         {

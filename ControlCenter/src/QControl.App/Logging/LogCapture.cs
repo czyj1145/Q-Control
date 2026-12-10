@@ -28,9 +28,9 @@ internal readonly record struct CaptureExport(
 ///   · **全量日志照旧一直在写**（开机排障离不开它），这里只是"多切一份"，不改变 FileLog；
 ///   · 边界用**字节偏移**而不是时间戳过滤：日志行首只有 `HH:mm:ss.fff`，跨零点后
 ///     比时间会把 23:59 和 00:01 判反；偏移是精确且与内容无关的；
-///   · 偏移怕换文件：记录期间跨天或单日超 8 MB 触发轮转时，把旧文件从起点读到尾、
-///     新文件从 0 读到尾，原样拼成一段导出。轮转只发生在两次写入之间，拼接处是完整行；
-///     旧文件被清理或覆盖到认不出起点时如实报错，绝不给一份"看起来完整"的残缺文件；
+///   · 偏移怕换文件：FileLog 每次换文件时把"写到第几字节、落到哪一份"交过来（<see cref="NoteFileSwitch"/>），
+///     导出按这份清单逐段拼：起点那段从偏移读到尾，中间每段读全文，当前那段从 0 读到尾。
+///     只按起点和当前路径推会漏掉跨两次天的中间文件；清单里的任一段被清理或覆盖到认不出时如实报错；
 ///   · 状态放在**后端**（静态），所以关掉页面、刷新、隔几分钟再回来都还算数。
 ///   · 导出文件名用 `capture-` 前缀：FileLog 只清 `cc-*.log`（7 天），不会顺手删掉它。
 /// </summary>
@@ -43,6 +43,31 @@ internal static class LogCapture
     private static long _offset;
     private static DateTime _since;
     private static int _seq;
+
+    /// <summary>换文件时被收走的一段：原路径、换走时的长度、同日轮转时的归档路径。</summary>
+    private sealed record LogSegment(string Path, long Length, string? Archive);
+
+    // 换文件发生在 FileLog 的写锁里，这里只入队、不回读 FileLog/状态锁 —— 避免两把锁互等。
+    private static readonly object _segmentLock = new();
+    private static readonly List<LogSegment> _segments = new();
+
+    /// <summary>
+    /// FileLog 换文件时交来的已完成段。只有正在记录时才留着，导出按这个清单逐段拼。
+    /// </summary>
+    /// <param name="previous">换出文件的路径。</param>
+    /// <param name="length">换出那一刻文件写到了第几字节。</param>
+    /// <param name="archive">同日 8MB 轮转时原文件被搬到的路径；跨天换名时是 null。</param>
+    /// <param name="next">接下来写的文件路径。</param>
+    public static void NoteFileSwitch(string previous, long length, string? archive, string next)
+    {
+        lock (_segmentLock)
+        {
+            if (!_active) return;
+            // 归档失败时文件名没变、内容还在同一份里：这不是真的换段，记下来会拼出重复内容。
+            if (archive is null && string.Equals(previous, next, StringComparison.OrdinalIgnoreCase)) return;
+            _segments.Add(new LogSegment(previous, length, archive));
+        }
+    }
 
     /* ---- 自动记录 ----
        为什么要有：手动区间记录要求"问题发生时你人在现场按一下开始"。
@@ -226,16 +251,26 @@ internal static class LogCapture
 
         _seq++;
         _reason = auto ? reason : "";
-        Console.WriteLine(auto
-            ? $"===== 区间记录开始 #{_seq}（自动：{reason}）====="
-            : $"===== 区间记录开始 #{_seq} =====");
-
-        _active = true;
         _autoRunning = auto;
         _path = path;
         _offset = before;
         _since = DateTime.Now;
         _coolSince = default;
+
+        // ⚠️ 记录状态必须**先立起来，再写开始标记**（2026-12-10 审查）：那行标记同样经
+        //    FileLog 落盘，日志正好写到 8 MB 时它会触发轮转。旧顺序下轮转交来的
+        //    <see cref="NoteFileSwitch"/> 因 `_active` 还是 false 被直接丢掉，而 `_path`
+        //    指着已被 Move 走的旧文件 —— 这一段从开始就废了，导出必然报
+        //    「记录期间日志换了文件，但没有留下切换记录」。
+        lock (_segmentLock)
+        {
+            _segments.Clear();
+            _active = true;
+        }
+
+        Console.WriteLine(auto
+            ? $"===== 区间记录开始 #{_seq}（自动：{reason}）====="
+            : $"===== 区间记录开始 #{_seq} =====");
     }
 
     /// <summary>这条错误画出来的签名，最近 <see cref="ErrRepeatHold"/> 内没有被算过触发 ⇔ true。</summary>
@@ -304,25 +339,52 @@ internal static class LogCapture
         var started = _since;
         var seq = _seq;
         var auto = _autoRunning;
-        _active = false;
-        _autoRunning = false;
-
-        if (string.IsNullOrEmpty(path))
-        {
-            error = "日志文件还没建出来，没有内容可导出";
-            return false;
-        }
 
         // 先数一遍，把行数写进结束标记 —— 打开导出文件就能看到这段有多大。
         // ⚠️ 口径 = **内容行**（去掉开始标记那一行）：用户看到的"这段有多少行"
         //    不该把开发者自己写的边界行算进去；两端标记都还在文件里，但不算数。
-        if (!TryReadCaptured(path, from, out var body, out error)) return false;
+        LogSegment[] segments;
+        lock (_segmentLock) segments = _segments.ToArray();
+
+        if (string.IsNullOrEmpty(path))
+        {
+            _autoRunning = false;
+            lock (_segmentLock) _active = false;
+            error = "日志文件还没建出来，没有内容可导出";
+            return false;
+        }
+
+        if (!TryReadCaptured(path, from, segments, out var body, out error))
+        {
+            _autoRunning = false;
+            lock (_segmentLock) _active = false;
+            return false;
+        }
         var lines = Math.Max(0, CountLines(body) - 1);
 
         Console.WriteLine($"===== 区间记录结束 #{seq} · 内容 {lines} 行 =====");
 
+        // ⚠️ 收摊必须在**结束标记落盘之后**，而且路径与切换清单都要**重取**（2026-12-10 审查）：
+        //    旧写法在写这行标记之前就把 `_active` 置了 false，于是那一行触发的 8 MB 轮转
+        //    交来的 NoteFileSwitch 被丢掉，`path` 还指着已被 Move 走的旧文件 ——
+        //    第二次读必然撞上「日志文件被移走或清理了」，整段记录白录，而且此时
+        //    `_active` 已是 false，用户点第二次停止只会看到"现在没有在记录"。
+        _autoRunning = false;
+        lock (_segmentLock) _active = false;
+
+        path = FileLog.CurrentPath;
+        lock (_segmentLock) segments = _segments.ToArray();
+
+        // 结束标记那一行自己触发了轮转，而新那份文件还没建出来（目录忽然写不进去）：
+        // 照实报错，不能拿空路径去读。
+        if (string.IsNullOrEmpty(path))
+        {
+            error = "日志文件在收尾这一步换了位置却没建出来，没有内容可导出";
+            return false;
+        }
+
         // 再读一次：这次带上结束标记，导出文件的头尾都有关闭边界
-        if (!TryReadCaptured(path, from, out var all, out error)) return false;
+        if (!TryReadCaptured(path, from, segments, out var all, out error)) return false;
 
         var file = "";
         var target = "";
@@ -413,17 +475,79 @@ internal static class LogCapture
     // ================================================================ 工具
 
     /// <summary>
-    /// 读一段区间记录的全部原始字节。同一份文件直接读 [from, 末尾)；
-    /// 记录期间换了文件则把旧文件 [from, 末尾) 与新文件 [0, 末尾) 拼起来 ——
+    /// 读一段区间记录的全部原始字节。FileLog 每次换文件时交来一段清单，
+    /// 这里按清单顺序拼：起点 [from, 段尾)，中间每段全文，当前段 [0, 末尾)。
     /// 轮转只发生在两次写入之间，拼接处一定是完整行，不会切在半行上。
-    /// 跨天时旧文件保持原名；同日超 8 MB 时旧文件被 Move 成 .old.log。
-    /// 两个来源任一找不到，或旧文件被截短到起点之前，如实报错，不给残缺文件。
+    /// 清单里任一段找不到、被截短或被同名归档覆盖，都如实报错，不给残缺文件。
     /// </summary>
-    private static bool TryReadCaptured(string currentPath, long from,
+    private static bool TryReadCaptured(string currentPath, long from, LogSegment[] segments,
                                         out byte[] data, out string? error)
     {
         data = [];
         error = null;
+
+        if (segments.Length == 0)
+        {
+            if (!string.Equals(currentPath, _path, StringComparison.OrdinalIgnoreCase))
+            {
+                error = "记录期间日志换了文件，但没有留下切换记录；请重新开始记录";
+                return false;
+            }
+            if (!File.Exists(currentPath))
+            {
+                error = "日志文件被移走或清理了，没有内容可导出";
+                return false;
+            }
+            long len = 0;
+            try { len = new FileInfo(currentPath).Length; } catch { }
+            if (len < from)
+            {
+                error = "日志文件被外部截短/删过了，起点已失效；请重新开始记录";
+                return false;
+            }
+            data = ReadRange(currentPath, from, len);
+            return true;
+        }
+
+        var pieces = new List<byte[]>(segments.Length + 1);
+
+        // 起点段：同日轮转时原文件已搬进归档，按归档读；跨天换名时原路径还在。
+        var head = segments[0];
+        var headPath = head.Archive ?? head.Path;
+        if (!File.Exists(headPath))
+        {
+            error = "记录期间的起始日志被清理，起点已失效；请重新开始记录";
+            return false;
+        }
+        long headLen = 0;
+        try { headLen = new FileInfo(headPath).Length; } catch { }
+        if (headLen < head.Length || head.Length < from
+            || (head.Archive is not null && headLen != head.Length))
+        {
+            error = "起始日志被外部截短/覆盖，起点已失效；请重新开始记录";
+            return false;
+        }
+        pieces.Add(ReadRange(headPath, from, head.Length));
+
+        for (var i = 1; i < segments.Length; i++)
+        {
+            var seg = segments[i];
+            var path = seg.Archive ?? seg.Path;
+            if (!File.Exists(path))
+            {
+                error = "记录期间的一段日志被清理，导出会缺一段；请重新开始记录";
+                return false;
+            }
+            long len = 0;
+            try { len = new FileInfo(path).Length; } catch { }
+            // 归档名按天复用：同名文件被后一次轮转覆盖时长度会对不上，必须报错而不是拼错的内容。
+            if (len < seg.Length || (seg.Archive is not null && len != seg.Length))
+            {
+                error = "记录期间的一段日志被截短/覆盖，导出会缺一段；请重新开始记录";
+                return false;
+            }
+            pieces.Add(ReadRange(path, 0, seg.Length));
+        }
 
         if (!File.Exists(currentPath))
         {
@@ -432,40 +556,24 @@ internal static class LogCapture
         }
         long currentLen = 0;
         try { currentLen = new FileInfo(currentPath).Length; } catch { }
+        pieces.Add(ReadRange(currentPath, 0, currentLen));
 
-        if (string.Equals(currentPath, _path, StringComparison.OrdinalIgnoreCase))
+        long total = 0;
+        foreach (var piece in pieces) total += piece.Length;
+        // 拼不下就报失败，**不能交一份截了尾的**——那是"看起来完整"的残缺文件。
+        if (total > int.MaxValue)
         {
-            if (currentLen < from)
-            {
-                error = "日志文件被外部截短/删过了，起点已失效；请重新开始记录";
-                return false;
-            }
-            data = ReadRange(currentPath, from, currentLen);
-            return true;
-        }
-
-        var dir = Path.GetDirectoryName(_path) ?? "";
-        var oldPath = Path.Combine(dir, Path.GetFileNameWithoutExtension(_path) + ".old.log");
-        var source = File.Exists(_path) ? _path : File.Exists(oldPath) ? oldPath : null;
-        if (source is null)
-        {
-            error = "记录期间日志文件被清理，起点已失效；请重新开始记录";
+            error = "这段记录的内容超过单个内存缓冲上限，导出会缺一段；请分几次缩短记录区间";
+            data = [];
             return false;
         }
-
-        long oldLen = 0;
-        try { oldLen = new FileInfo(source).Length; } catch { }
-        if (oldLen < from)
+        data = new byte[(int)total];
+        var at = 0;
+        foreach (var piece in pieces)
         {
-            error = "日志文件被外部截短/覆盖，起点已失效；请重新开始记录";
-            return false;
+            Buffer.BlockCopy(piece, 0, data, at, piece.Length);
+            at += piece.Length;
         }
-
-        var head = ReadRange(source, from, oldLen);
-        var tail = ReadRange(currentPath, 0, currentLen);
-        data = new byte[head.Length + tail.Length];
-        Buffer.BlockCopy(head, 0, data, 0, head.Length);
-        Buffer.BlockCopy(tail, 0, data, head.Length, tail.Length);
         return true;
     }
 

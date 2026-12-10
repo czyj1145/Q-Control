@@ -333,7 +333,9 @@ public sealed partial class AppState
         string? err = null;
         try
         {
-            _ec.ReleaseToEc();
+            // ⚠️ 走引擎那把交回闸，别直接敲 EcHal（2026-12-10 审查）：另一条线程上
+            //    正在执行的飓风 / 曲线写入会在交回之后再把 UFA 钉回去，而这里已经报了"交给固件"。
+            _fan.ReleaseUnderGate();
             ok = true;
         }
         catch (Exception e)

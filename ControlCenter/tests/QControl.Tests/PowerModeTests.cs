@@ -61,6 +61,10 @@ public class PowerModePolicyTests
     public void 读不到当前档时不敢判成接管()
         => Assert.False(PowerModePolicy.UserTookOver(null, "game"));
 
+    [Fact]
+    public void 拔电切换没写成时不算用户接管()
+        => Assert.False(PowerModePolicy.UserTookOver("game", "game"));
+
     // ================================================================ 开机恢复上次档位
     // EC 的 APMD 不跨重启保持：不补这一枪，固件就按默认档位限 GPU 的 TGP
     // （G16 Pro 上是开机 100 W、点一次狂暴才 145 W）。

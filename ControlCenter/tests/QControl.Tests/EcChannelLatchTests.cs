@@ -133,6 +133,40 @@ public sealed class EcChannelLatchTests
     }
 
     [Fact]
+    public void 探通名额半路被挡_归还后还能再试()
+    {
+        // 探针放出去之后，那一发可能在任何一道闸门前被挡掉（EC 通道被别的实例占着 /
+        // 关机中 / 原厂在跑 / 断路器冷却）—— 命令根本没上通道，Success/Fail 都不会被调。
+        // 不归还 `_probing` 就是一次永久锁死：此后每条读都撞「探通往返在途」，
+        // 只有重启进程能恢复，而触发它的"冷却到点时原厂正好在跑"是会自己消退的（2026-12-10 修）。
+        var latch = Armed(pending: Task.CompletedTask);
+        var t = EcChannelLatch.FirstCooldownSeconds;
+
+        Assert.Null(latch.Allow(t, isWrite: false, out var probe));
+        Assert.True(probe);
+        Assert.True(latch.Probing);
+        Assert.NotNull(latch.Allow(t, isWrite: false, out _));       // 名额被占着，第二条读得等
+
+        latch.CancelProbe();
+
+        Assert.False(latch.Probing);
+        Assert.True(latch.Armed);                                     // 归还名额 ≠ 通道恢复
+        Assert.NotNull(latch.Allow(t - 1, isWrite: false, out var early));
+        Assert.False(early);                                          // 冷却**没被动**：没上通道就不算链路变差
+        Assert.Null(latch.Allow(t, isWrite: false, out var again));
+        Assert.True(again);                                           // 到点还能再放一条探针
+    }
+
+    [Fact]
+    public void 没拿到探通名额时归还无副作用()
+    {
+        var latch = Armed(pending: Task.CompletedTask);
+        latch.CancelProbe();                                          // 没放过探针也不该把闩锁解开
+        Assert.True(latch.Armed);
+        Assert.NotNull(latch.Allow(0, isWrite: false, out _));
+    }
+
+    [Fact]
     public void 冷却有上限()
     {
         var latch = Armed(pending: Task.CompletedTask);

@@ -8,7 +8,20 @@ namespace QControl.Hal.Wmi;
 
 /// <summary>EC 传输失败（长度不符 / 回显被抢 / WMI 异常）。</summary>
 public sealed class EcTransportException(string message, Exception? inner = null)
-    : Exception(message, inner);
+    : Exception(message, inner)
+{
+    /// <summary>
+    /// 这次失败是不是「命令**已经发出去了、但一个字节都没回来**」。
+    ///
+    /// ⚠️ 缺了这个标记，调用方只能靠"是不是 EcTransportException"来判"EC 没应答"，
+    /// 于是「原厂在跑」「通道被别的实例占着」「断路器冷却中」「没有管理员权限」
+    /// 这些**根本没往通道上发过东西**的失败也会被当成"这条命令在这台机器上不认"
+    /// —— `0x0207` 的熔断就是这么被误触发的，一熔断就是整个进程内永久停读（2026-12-10 审查）。
+    ///
+    /// 默认 false：只有 <see cref="GmWmi"/> 里"Put 之后没拿到应答"那条路才置 true。
+    /// </summary>
+    public bool NoResponse { get; init; }
+}
 
 /// <summary>一次往返的统计（累计值，调用方取差分）。</summary>
 public readonly record struct EcStats(long Count, double Seconds);
@@ -355,6 +368,8 @@ public sealed class GmWmi : IDisposable
 
         var tries = Math.Max(1, attempts ?? Attempts);
         var lastReason = "";
+        // 这一发有没有真的把命令 Put 上通道（`0x0207` 的熔断判据要靠它，见 EcTransportException.NoResponse）。
+        var attempt = new Attempt();
 
         // 等锁的耗时单独量一把（见下面 NoteLockWait）：界面线程要是卡在这把锁上，
         // 现象就是"窗口与托盘一起无响应"，而日志里只能看到"没有新行"。
@@ -364,6 +379,7 @@ public sealed class GmWmi : IDisposable
         //    锁永久留在这一条线程手里，之后所有来回合永久阻塞（2026-12-09 晚踩过：
         //    采样线程第一发就把锁留住，界面显示"数据未更新"，/api/status 也不出数）。
         var waitedFrom = NowSec;
+        var probeHeld = false;   // 闩锁给了探通名额、但这一发最终没能上通道 ⇒ 必须在 finally 里归还
         var contended = !Monitor.TryEnter(_lock);
         if (contended) Monitor.Enter(_lock);
         _holdThread = Environment.CurrentManagedThreadId;
@@ -385,9 +401,12 @@ public sealed class GmWmi : IDisposable
 
             var latchBlock = Channel.Allow(NowSec, isWrite, out var probe);
             if (probe)
+            {
+                probeHeld = true;
                 Console.Error.WriteLine(
                     "[ec] 通道闩锁：冷却到点，放一条读往返探通"
                     + (isWrite ? "（写仍被挡）" : ""));
+            }
             if (latchBlock is not null)
                 throw new EcTransportException(latchBlock);
 
@@ -417,7 +436,10 @@ public sealed class GmWmi : IDisposable
                 byte[] resp;
                 try
                 {
-                    resp = ExchangeOnceTimed(request);
+                    // 从这一行起，探通名额的成败一律由下面的 Channel.Success()/Fail() 收口，
+                    // finally 里不必（也不该）再归还它。
+                    probeHeld = false;
+                    resp = ExchangeOnceTimed(request, attempt);
                 }
                 catch (Exception e)
                 {
@@ -446,7 +468,12 @@ public sealed class GmWmi : IDisposable
                     if (Channel.Fail(NowSec, reason))
                         Console.Error.WriteLine(
                             $"[ec] 探通失败：通道仍不可用，{Channel.Cooldown:0} 秒后再试（{reason}）");
-                    throw new EcTransportException(reason, e);
+                    // `attempt.Sent` = Put 已经做过却没拿到应答 ⇒ 这才是"这条命令不回话"。
+                    // 没 Put 成功的那些（取不到实例 / 写不进缓冲区）不算，见 EcTransportException.NoResponse。
+                    throw new EcTransportException(reason, e)
+                    {
+                        NoResponse = attempt.Sent || e is EcTransportException { NoResponse: true },
+                    };
                 }
 
                 sw.Stop();
@@ -478,6 +505,13 @@ public sealed class GmWmi : IDisposable
         }
         finally
         {
+            // ⚠️ 探通名额必须在"根本没发出去"时归还（2026-12-10 审查）：
+            //    上面那些闸门（通道被占 / 已释放 / 关机中 / 原厂在跑 / 断路器冷却）一旦挡掉
+            //    那条被允为探针的读，`_probing` 会一直留在 true，而解除它只有
+            //    Channel.Success()/Fail() 两条 —— 两者都要求真的发过一趟往返。
+            //    于是此后每一条命令都撞「探通往返在途」，通道**永久锁死**，只有重启程序能恢复。
+            //    最典型的触发：冷却到点那一刻原厂控制中心正好在跑（GateHard 是**会自己消退**的）。
+            if (probeHeld) Channel.CancelProbe();
             _holdSince = 0;
             _holdThread = 0;
             Monitor.Exit(_lock);
@@ -792,13 +826,12 @@ public sealed class GmWmi : IDisposable
     /// 用全局标记会把它自己也挡死（2026-12-09 晚，改成可自愈时才允许出现探针）。
     /// </para>
     /// </summary>
-    private byte[] ExchangeOnceTimed(byte[] request)
+    private byte[] ExchangeOnceTimed(byte[] request, Attempt attempt)
     {
         // ⚠️ 必须用 LongRunning 独占线程，不能用 Task.Run（2026-12-09 复核新引入的 bug）：
         //    Exchange 是在 lock(_lock) 里同步等这一段的，本进程又到处用 Task.Run 跑 HTTP /
         //    UI 后台活。线程池一旦被占满，新任务可能 8 秒都没轮到执行 —— 那会把"线程池忙"
         //    误判成"EC 卡死"，而且这个任务稍后照样会发 Put（与闩锁的承诺相反）。
-        var attempt = new Attempt();
         var task = Task.Factory.StartNew(() => ExchangeOnce(request, attempt), CancellationToken.None,
                                          TaskCreationOptions.LongRunning, TaskScheduler.Default);
         if (task.Wait(ExchangeTimeoutMs))
@@ -817,7 +850,9 @@ public sealed class GmWmi : IDisposable
             + $"{(int)EcChannelLatch.FirstCooldownSeconds} 秒后用一条读探通（{Channel.Reason}）");
         // 那次调用迟早会抛（或被放弃）；不观察它的异常，别让它污染未观察异常回调。
         _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-        throw new EcTransportException(reason);
+        // 看门狗超时**一律算"发了没回"**：那条线程还在往下走，命令随时可能顶进通道，
+        // 这正是 `0x0207` 熔断要防的情形（`attempt.Sent` 在这里反而不可信 —— Put 阻塞中还没返回）。
+        throw new EcTransportException(reason) { NoResponse = true };
     }
 
     /// <summary>
@@ -827,6 +862,9 @@ public sealed class GmWmi : IDisposable
     private sealed class Attempt
     {
         public volatile bool Abandoned;
+
+        /// <summary>这一发有没有真的 <c>Put</c> 上通道（由工作线程写、<see cref="Exchange"/> 读）。</summary>
+        public volatile bool Sent;
     }
 
     private byte[] ExchangeOnce(byte[] request, Attempt attempt)
@@ -847,6 +885,9 @@ public sealed class GmWmi : IDisposable
         if (attempt.Abandoned) throw new EcTransportException("这一发已被看门狗放弃");
 
         mo.Put(BufferPutOptions);
+        // 命令此刻**已经在通道上了**：此后任何失败（拿不到实例 / 读不回缓冲区）都是
+        // "发出去没拿到应答"，而不是"根本没发"。这个区分决定 0x0207 要不要熔断。
+        attempt.Sent = true;
         // Put 之后必须换一只新实例读回（原对象的属性不保证刷新）。
         // 按路径定点 Get；路径失效时 GetFreshInstance 自己会回退到全枚举。
         var fresh = GetFreshInstance()

@@ -293,9 +293,18 @@ public sealed class FanCurveEngine : IDisposable
     private Dictionary<string, List<CurvePoint>> ModeCurvesOf(string slot)
     {
         var outDict = new Dictionary<string, List<CurvePoint>>(StringComparer.Ordinal);
-        foreach (var k in ModeKeys)
-            if (ModeBundle.FanCurve(_model.Presets, k, slot) is JsonArray { Count: > 0 } arr)
-                outDict[k] = ParseCurve(arr);
+        // ⚠️ 枚举必须在 SyncRoot **里面**（2026-12-10 审查）：`Presets` 是活的配置树，
+        //    采样线程和 HTTP 线程都从这里读，而界面保存 / 导入原厂曲线在锁内**原地**改
+        //    同一批 JsonArray。`JsonObject` 并发读写抛 InvalidOperationException ——
+        //    落在采样帧里整页降级成"断线"，落在 GET /api/fancurve 就是一条 500。
+        //    与 `Cfg` 注释里那条 2026-12-06 审查 B4 是同一类问题。
+        //    这里不必深拷贝：ParseCurve 出来的是新建的 List，锁外没人再碰那棵树。
+        lock (_model.SyncRoot)
+        {
+            foreach (var k in ModeKeys)
+                if (ModeBundle.FanCurve(_model.Presets, k, slot) is JsonArray { Count: > 0 } arr)
+                    outDict[k] = ParseCurve(arr);
+        }
         return outDict;
     }
 
@@ -1147,7 +1156,11 @@ public sealed class FanCurveEngine : IDisposable
             //
             // 只在"本次进程真的写过 UFA"（DutyApplied 非 null）时才交回：
             // 曲线从没开过 / 已经交回过的机器，一个字节都不该被我们碰。
-            if (release && _hw.DutyApplied is not null)
+            // ⚠️ `DutyApplied` 的判空必须在**闸内**（2026-12-10）：曲线刚起来、那笔首次写入
+            //    还卡在路上时，门外看到的 `DutyApplied` 仍是 null —— 在门外判就会整段跳过交回，
+            //    等写入落地后 EC 里照样钉着我们的值，而这一次停止已经结束、再没人交回
+            //    （退出程序 / `/api/app/quit` 走的正是这条，最坏结果是风扇一直停在曲线值上）。
+            if (release)
             {
                 try
                 {
@@ -1155,9 +1168,12 @@ public sealed class FanCurveEngine : IDisposable
                     // 交回值永远是最后落地的那一笔。
                     lock (_hwGate)
                     {
-                        if (_hw.DutyApplied is not null) _hw.ReleaseToEc();
+                        if (_hw.DutyApplied is not null)
+                        {
+                            _hw.ReleaseToEc();
+                            released = true;
+                        }
                     }
-                    released = true;
                 }
                 catch (Exception e)
                 {
@@ -1195,9 +1211,28 @@ public sealed class FanCurveEngine : IDisposable
         LastError = reason;
         LastDuty = null;
         LastDutyGpu = null;
+        // ⚠️ 第三路也要清（与 Stop 同一条规矩）：留着上一次的值，下次 Start 的第一拍
+        //    会拿它做迟滞比较 —— 落在迟滞带内就不写这一路，而同一帧里 CPU/GPU 的写入
+        //    又会顺手把 SYS 顶成"上一笔那个旧值"，于是它一直停在一个早就过期的目标上。
+        LastDutySys = null;
         Protecting = false;
         ProtectTemp = null;
         YieldHw = false;
+    }
+
+    /// <summary>
+    /// 交回固件，但和曲线 / 飓风的每一笔写入共用 <see cref="_hwGate"/>。
+    ///
+    /// <para>
+    /// 给硬件自救那条路用（<c>AppState.FanGuard.ReleaseToFirmware</c>）。它原来直接调
+    /// <c>EcHal.ReleaseToEc()</c>，不在这把闸里：交回落地后，另一条线程上正在执行的
+    /// <see cref="ApplyHwMax"/> 仍能把 UFA 重新钉住，而界面已经报了"风扇交给固件"
+    /// （2026-12-10 审查 —— 与 <see cref="Stop"/> 的交回是同一个失效模式，只是漏了这条路径）。
+    /// </para>
+    /// </summary>
+    public void ReleaseUnderGate()
+    {
+        lock (_hwGate) _hw.ReleaseToEc();
     }
 
     /// <summary>
@@ -1248,6 +1283,9 @@ public sealed class FanCurveEngine : IDisposable
 
         var was = YieldHw;
         YieldHw = on.Value;
+        // 进入本方法时的代际号：`Stop` 在交回前先 `_gen++`，所以它一变就说明
+        // 风扇已经还给固件了，这三处写入一律作废（见 _hwGate 的注释）。
+        var gen0 = _gen;
 
         try
         {
@@ -1271,10 +1309,19 @@ public sealed class FanCurveEngine : IDisposable
                     // LastDuty：上一轮写失败时后者已被更新成没写进去的值，退出飓风
                     // 就会把风扇钉在一个从未生效过的占空比上，而且曲线没跑时再也
                     // 没人把它纠正回来（2026-11-08 审查发现）。
-                    _hw.SetFans(MaxDuty, MaxDuty);
-                    LastDuty = MaxDuty;
-                    LastDutyGpu = MaxDuty;
-                    _lastWrite = _now();
+                    //
+                    // ⚠️ 必须和交回走同一把闸（2026-12-10 审查）：本方法由采样线程与热键线程调，
+                    //    `Stop(release:true)` 由 HTTP / 退出线程调。不过闸时，过完上面那句幂等判断、
+                    //    还没写 EC 的窗口里 Stop 可以整个跑完（UFA 已交回固件），这一笔再把两路
+                    //    钉回 100% —— 界面报「已交回」，风扇却还在满转，而引擎已停、再没人纠正。
+                    lock (_hwGate)
+                    {
+                        if (_gen != gen0) { YieldHw = was; return; }
+                        _hw.SetFans(MaxDuty, MaxDuty);
+                        LastDuty = MaxDuty;
+                        LastDutyGpu = MaxDuty;
+                        _lastWrite = _now();
+                    }
                 }
             }
             else if (was && !Running)
@@ -1301,10 +1348,14 @@ public sealed class FanCurveEngine : IDisposable
                     // 某一路没记到就拿另一路的已知值兜底：宁可少一个精确值，也不能把那一路
                     // 留在满转上（EC 拿到 UFA 后不会自己接管）。SYS 没记录时传 null，
                     // 让 EcHal 走它自己的规则（三风扇跟最热 / 两风扇写 255）。
-                    _hw.SetFans(_dutyBeforeMax ?? known, _dutyBeforeMaxGpu ?? known, _dutyBeforeMaxSys);
-                    LastDuty = _dutyBeforeMax ?? known;
-                    LastDutyGpu = _dutyBeforeMaxGpu ?? known;
-                    if (_dutyBeforeMaxSys is { } s0) LastDutySys = s0;
+                    lock (_hwGate)
+                    {
+                        if (_gen != gen0) { ClearBeforeMax(); return; }
+                        _hw.SetFans(_dutyBeforeMax ?? known, _dutyBeforeMaxGpu ?? known, _dutyBeforeMaxSys);
+                        LastDuty = _dutyBeforeMax ?? known;
+                        LastDutyGpu = _dutyBeforeMaxGpu ?? known;
+                        if (_dutyBeforeMaxSys is { } s0) LastDutySys = s0;
+                    }
                 }
                 else
                 {
@@ -1314,21 +1365,37 @@ public sealed class FanCurveEngine : IDisposable
                     if (prev is null) return;
                     var cpuBack = _dutyBeforeMax ?? prev;
                     var gpuBack = _dutyBeforeMaxGpu ?? prev;
-                    _hw.SetFans(cpuBack, gpuBack, _dutyBeforeMaxSys);
-                    LastDuty = cpuBack;
-                    LastDutyGpu = gpuBack;
-                    if (_dutyBeforeMaxSys is { } s1) LastDutySys = s1;
+                    // 同闸同判据（见上面 100% 那处的注释）：`Stop` 已经把 UFA 交回固件时，
+                    // 这一笔"恢复"会把风扇重新钉住，而且再没有循环会去纠正它。
+                    lock (_hwGate)
+                    {
+                        if (_gen != gen0) { ClearBeforeMax(); return; }
+                        _hw.SetFans(cpuBack, gpuBack, _dutyBeforeMaxSys);
+                        LastDuty = cpuBack;
+                        LastDutyGpu = gpuBack;
+                        if (_dutyBeforeMaxSys is { } s1) LastDutySys = s1;
+                    }
                 }
                 _lastWrite = _now();
-                _dutyBeforeMax = null;
-                _dutyBeforeMaxGpu = null;
-                _dutyBeforeMaxSys = null;
+                ClearBeforeMax();
             }
         }
         catch
         {
             // 按键路径不许抛：写失败时界面靠 `yielded` + 转速就能看出没生效
         }
+    }
+
+    /// <summary>
+    /// 销掉「进飓风前各路的转速」记录。
+    /// 退出恢复写完之后调；代际作废（`Stop` 已把风扇交回固件）时也调 ——
+    /// 留着它们，下一次退出会拿这份早就过期的记录去"恢复"，把已交回的风扇重新钉住。
+    /// </summary>
+    private void ClearBeforeMax()
+    {
+        _dutyBeforeMax = null;
+        _dutyBeforeMaxGpu = null;
+        _dutyBeforeMaxSys = null;
     }
 
     /// <summary>
@@ -1710,6 +1777,13 @@ public sealed class FanCurveEngine : IDisposable
 
     public void Dispose()
     {
+        // ⚠️ 走和停止曲线同一套收口（2026-12-10 审查）：以前这里只置 `_stop` + Join，
+        //    于是 ① `Running` 永远停在 true（`--ui-actions-selftest` 那类没调 Stop 的退出
+        //    路径快照会说谎），② 没有换代际号 —— 已经进了 Step 的那一轮在 Join 超时后
+        //    还能继续写 UFA，而 EC 句柄紧接着就被 Dispose 了。
+        //    `release:false` = **不在这里交回**：交回由每条退出路径自己按"关机要让路"的
+        //    口径先调 `Stop(release:true)`（见 Program.cs 的 ProcessExit / Ctrl+C 分支）。
+        try { Stop(release: false); } catch { /* 退出路径不抛 */ }
         _stop = true;
         try { _thread?.Join(1500); } catch { /* 不阻塞退出 */ }
     }

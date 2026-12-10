@@ -691,10 +691,15 @@ public sealed class EcHal : IDisposable
 
             return (ValueOf(sf, tSlot), ValueOf(sf, rSlot));
         }
-        catch (EcTransportException e)
+        catch (EcTransportException e) when (e.NoResponse)
         {
             // 采集这一发同样"没应答" ⇒ 熔断（见 _sysBlocked）：这条命令在这台机器上
             // 可能就是会让 EC 停住的那种，别为了补一段证据再敲一次。
+            //
+            // ⚠️ 只认 NoResponse（2026-12-10 审查）：`EcTransportException` 也用于
+            // 「关机中」「原厂在跑」「通道被另一个实例占着」「断路器冷却」「取不到 WMI 实例」
+            // —— 那些根本没往通道上发过东西。拿它当"这台不认 0x0207"会一次性永久停读 SYS，
+            // 而用户看到的只是"重启控制中心后重试一次"。
             _sysBlocked = e.Message;
             return null;
         }
@@ -819,12 +824,14 @@ public sealed class EcHal : IDisposable
                 // SYS 读不到不能把整份快照搞掉：CPU/GPU 两路是好的，曲线还要靠它们。
                 st["sys_error"] = e.Message;
 
-                // ★ 传输层失败 = 这条 `0x0207` **一个字节都没回**（超时 / COM 异常 / 半截帧）。
+                // ★ 传输层**且真的没应答** = 这条 `0x0207` 一个字节都没回（超时 / COM 异常）。
                 //   这条命令在原厂那里只对自己认得的 SKU 发 —— 别的固件可能压根没实现它，
                 //   甚至会在 EC 里等一个永远不来的条件（那就是关机卡住的来源）。
                 //   所以第一次没应答就切断：这一轮进程内永久停读 SYS。
                 //   ⚠️ 只有"没应答"才熔断：脏帧 / 全 0 帧说明 EC 回了话，照旧沿用。
-                if (e is EcTransportException)
+                //   ⚠️ 「通道被占 / 关机中 / 原厂在跑 / 断路器冷却」也抛 EcTransportException，
+                //      但那条命令根本没发出去 —— 拿它熔断等于被别人的活动永久停掉 SYS 路（2026-12-10）。
+                if (e is EcTransportException { NoResponse: true })
                 {
                     if (_sysBlocked is null)
                         Console.Error.WriteLine($"[ec] 0x{_ec.SysSub:X4} 没有得到应答（{e.Message}）："
@@ -1273,8 +1280,12 @@ public sealed class EcHal : IDisposable
         //    原厂非三风扇分支就是 `SetFanSpeedWMI(CPU, GPU, 255)`。
         //    ⚠️ `0x0205` 是**一帧三路**的命令，没法只发两路；255 就是固件语义里的
         //    "这一路别动"。绝不能少给一个槽位 —— 那一位是 0，而 0 = 停转。
-        if (sys is null)
-            d2 = _device().SysChannelAllowed ? Math.Max(d0, d1) : 255;
+        // ⚠️ 判据只看**机器**，不看调用方有没有传 sys（2026-12-10 审查）：
+        //    `POST /api/ec/fan` 直接调本方法，绕过了 `EcFanHardware` 那句
+        //    `if (ec.Fans < 3) sys = null`。只在 `sys is null` 时才套这条规则，
+        //    等于给未验证的机器留了一个"显式传个转速就能往 UFA3 写真值"的后门。
+        if (!_device().SysChannelAllowed) d2 = 255;
+        else if (sys is null) d2 = Math.Max(d0, d1);
 
         // ⚠️ 三个 UFA 落在哪个参数槽由机型档案 `ec.fan_slots` 决定
         //    （本机 = ["d0","a","d2"]，换机型只改 json，不动代码）。

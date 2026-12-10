@@ -143,25 +143,44 @@ public sealed partial class AppState
     {
         if (_autoStateRestored) return false;
         if (currentMode is null) return false;        // EC 这一拍没读到档位：再等
-        _autoStateRestored = true;
 
         if (LoadAutoState() is not { } st)
         {
+            _autoStateRestored = true;
             return false;
         }
 
-        // ⚠️ 拔电自动切档（`reason="ac"`）在**电池上重启程序**时不能撤销（2026-12-10 修）。
-        //    那笔账记的是"拔电前那一档"（通常是高性能档），在电池上把它还回去 =
-        //    纯电池供电下平白把机器拉回高性能档：多耗电、更热、更吵，而用户什么都没做。
-        //    更糟的是插回适配器那一刻的"恢复"从此没人做 —— `_autoPerfBefore` 只活在内存里，
-        //    重启后是空的，这笔账又被这里清掉了。
-        //    所以：仍用电池 ⇒ **留着这笔账**，交给 `WatchPowerSource` 的回插分支去还。
-        if (st.Reason == "ac" && plugged == false)
+        if (st.Reason == "ac")
         {
-            Console.WriteLine($"[auto] 上次（{st.At}）拔电自动切到「{ModeLabelOf(st.Target)}」后没来得及还回去；"
-                              + "现在仍在用电池，先不动它（插回适配器时再恢复）");
-            return false;
+            // ⚠️ 拔电自动切档（`reason="ac"`）在**电池上重启程序**时不能撤销（2026-12-10 修）。
+            //    那笔账记的是"拔电前那一档"（通常是高性能档），在电池上把它还回去 =
+            //    纯电池供电下平白把机器拉回高性能档：多耗电、更热、更吵，而用户什么都没做。
+            //    更糟的是插回适配器那一刻的"恢复"从此没人做 —— `_autoPerfBefore` 只活在内存里，
+            //    重启后是空的，这笔账又被这里清掉了。
+            //    所以：仍用电池 ⇒ **留着这笔账**，交给 `WatchPowerSource` 的回插分支去还。
+            if (plugged == false)
+            {
+                _autoStateRestored = true;
+                Console.WriteLine($"[auto] 上次（{st.At}）拔电自动切到「{ModeLabelOf(st.Target)}」后没来得及还回去；"
+                                  + "现在仍在用电池，先不动它（插回适配器时再恢复）");
+                return false;
+            }
+
+            // 读不到供电形态（`ACLineStatus` = 255 / `GetSystemPowerStatus` 失败：刚唤醒、
+            // ACPI 电池驱动重载）时**不能猜** —— 照"插着电"处理会把机器在电池上拉回高性能档，
+            // 正是上面那条要防的事。判不了就下一拍再看，只在开机窗口内等；超时按"不动硬件"收场，
+            // 账留着，交给回插分支（与电池上重启同一条路）。
+            if (plugged is null)
+            {
+                if (Environment.TickCount64 - _startedTick <= BootModeRestoreWindowMs) return false;
+                _autoStateRestored = true;
+                Console.WriteLine($"[auto] 上次（{st.At}）拔电自动切到「{ModeLabelOf(st.Target)}」后没来得及还回去；"
+                                  + "一直读不到供电形态，先不动它（插回适配器时再恢复）");
+                return false;
+            }
         }
+
+        _autoStateRestored = true;
 
         var want = ProcessLinkPolicy.RestoreTarget(currentMode, st.Target, st.Prev);
         if (want is null)

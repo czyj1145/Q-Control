@@ -554,6 +554,15 @@ internal static partial class FileLog
             // ⚠️ 用 Length 实时问，不用缓存的 _bytes —— 另一个进程可能刚写了很多。
             if (_appender is not null && today == _day && _appender.Length < MaxBytes) return;
 
+            // 换文件前先记下"哪一份写到这里为止、多少字节"。区间记录靠这条通知把每一段
+            // 都接上：只按起点和当前路径推，跨两次天就会漏掉中间那天（见 LogCapture）。
+            var previous = CurrentPath;
+            long previousLength = 0;
+            if (!string.IsNullOrEmpty(previous) && _appender is not null)
+            {
+                try { previousLength = _appender.Length; } catch { }
+            }
+
             var path = Path.Combine(_dir, $"cc-{today:yyyy-MM-dd}.log");
 
             // ⚠️ 按**磁盘实际大小**判断，不能用缓存的 _bytes：跨天时那是昨天那份的大小。
@@ -567,10 +576,12 @@ internal static partial class FileLog
             //    表现就是"超过上限还往里写"，日志无声地长到几个 G。
             DisposeAppender();
 
+            string? archive = null;
             if (rotate)
             {
-                try { File.Move(path, Path.Combine(_dir, $"cc-{today:yyyy-MM-dd}.old.log"), overwrite: true); }
-                catch { }
+                archive = Path.Combine(_dir, $"cc-{today:yyyy-MM-dd}.old.log");
+                try { File.Move(path, archive, overwrite: true); }
+                catch { archive = null; }   // 没搬成就还按原路径读，别报一个不存在的归档
             }
 
             try
@@ -585,6 +596,9 @@ internal static partial class FileLog
                 _dead = true;      // 目录忽然写不进去：如实让 Healthy 变 false，别装作还在记
                 DisposeAppender();
             }
+
+            if (!string.IsNullOrEmpty(previous))
+                LogCapture.NoteFileSwitch(previous, previousLength, archive, path);
         }
 
         private void PurgeLocked()

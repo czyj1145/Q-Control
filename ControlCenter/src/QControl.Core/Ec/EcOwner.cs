@@ -208,7 +208,17 @@ public sealed class EcOwner : IDisposable
         _disposed = true;
         _stop.Set();
 
-        try { _thread?.Join(1000); } catch { /* 线程已退 / 不允许 Join：都无所谓 */ }
+        // ⚠️ **只有确认持有线程已经退出，才销毁那两个事件**（2026-12-10 审查）。
+        //    `Join(1000)` 超时（线程被长时间抢占、或正卡在 ReleaseMutex）时，worker 随后还要
+        //    走 `finally { _decided.Set(); }`：对已 Dispose 的 ManualResetEventSlim 调 Set()
+        //    抛 ObjectDisposedException，而这个异常出自 finally，**同级 catch 拦不到**，
+        //    一路冒到线程根部 ⇒ 整个进程被未处理异常带走。
+        //    这两个事件没有内核句柄（除非有人取过 WaitHandle），晚点交给终结器无害；
+        //    相比之下"退出时把主进程炸掉"是不可接受的。
+        bool finished;
+        try { finished = _thread?.Join(1000) ?? true; } catch { finished = false; }
+        if (!finished) return;
+
         _stop.Dispose();
         _decided.Dispose();
         try { _mux?.Dispose(); } catch { }

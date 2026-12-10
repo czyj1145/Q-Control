@@ -110,9 +110,19 @@ internal static class Payload
         var parent = Path.GetDirectoryName(root);
         var leaf = Path.GetFileName(root);
         var suffix = ".new-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-        var stage = string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(leaf)
-            ? root + suffix
-            : Path.Combine(parent, leaf + suffix);
+
+        // ⚠️ "兄弟目录"这条路只在目标**确实有父目录**时成立（2026-12-10 审查）。
+        //    装到盘根（`C:\`）时 GetFileName 返回空串，旧兜底 `root + suffix` 把临时目录
+        //    建到了目标**里面** —— 于是 CleanStale 把解到一半的载荷当"上一版残留"删掉，
+        //    而 Commit 是在同一棵树里自己搬自己，两步法保证的"失败时目标一个字节没动"
+        //    当场失效。没有兄弟位置可借时就不玩两步法，直接解进目标（退回旧版行为）。
+        if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(leaf))
+        {
+            ExtractInto(root, progress, fromPercent, toPercent, ct);
+            return;
+        }
+
+        var stage = Path.Combine(parent, leaf + suffix);
 
         try
         {

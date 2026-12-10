@@ -216,6 +216,12 @@ internal sealed class UpdateDownload
             tag = _tag ?? "";
             expected = _expectedSha;
             verified = _verified;
+            // ⚠️ **在锁内就把状态占掉**（2026-12-10 审查）：`_state` 原来要等 `Process.Start`
+            //    回来才置 `installing`，而这把锁在那之前早就放了 —— 两个几乎同时到达的请求
+            //    （脚本重试 / 界面连点）都看到 `ready`，于是各自写一次交接标记、起一个提权安装器。
+            //    下面每条失败路径都会把状态写回去（idle / error / ready），占位不会漏在外面。
+            _state = "installing";
+            _error = null;
         }
 
         // ⚠️ 从"确认文件还在"这一刻起就把它锁住，一直握到安装器启动：
@@ -246,8 +252,12 @@ internal sealed class UpdateDownload
         // 之间有一段谁都能改它的窗口。所以这里必须**当场重算**，不能信下载那一刻的结论；
         // 没拿到官方校验和的一律拒绝自动提权 —— 那种情况下"文件是不是官方那份"根本无从判断。
         if (!verified || expected is not { Length: 64 })
+        {
+            // 上面已经把状态占成 `installing` 了，这条路必须放回去，否则包再也装不了。
+            lock (_gate) { _state = "ready"; }
             return Fail("发布没有提供 SHA256 校验和，已拒绝自动提权安装；"
                         + "请到发布页手动下载并核对 SHA256");
+        }
 
         string actual;
         try

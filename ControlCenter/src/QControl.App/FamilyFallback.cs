@@ -132,8 +132,13 @@ internal static class FamilyFallback
         // ⚠️ `calibratedForMachine` 同理，**故意不给**（默认 false）：SKU 只说"我属于这条产线的
         //    哪个档"，说不出"我是哪台机器"。给它 true 就等于让一台只靠 SKU 升上来的同模具机
         //    继承猎刃16 的 0x0207 信用 —— 隐星 G15 正是这样被算成三风扇的（2026-12-08 现场）。
+        // ⚠️ `trustKnown` 必须跟着 **current** 走（2026-12-10 审查）：这台的身份是真的判过
+        //    （SMBIOS + EC SKU），只是"没标定过"。丢掉它，`DenyHint` 就再也走不到
+        //    「此机型尚未完成适配…请执行一键采集」那一条，只剩一句含糊的"未适配、写入默认关闭"，
+        //    用户按提示找不到该做什么。`fromUserProfile` 则**故意不传**：升级换的是发布档案，
+        //    用户在采集向导里信任的是自己那份草案，不能顺手把新命令表也标成"本机采的、可自行开写"。
         var upgraded = new Device(profile.Raw, new MatchResult(fields, block), current.EcOverride,
-                                  extraLightsByProfile: false);
+                                  extraLightsByProfile: false, trustKnown: current.TrustKnown);
 
         if (upgraded.Ec.Fans >= 3 && current.Ec.Fans < 3)
         {

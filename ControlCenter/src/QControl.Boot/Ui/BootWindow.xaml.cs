@@ -139,7 +139,9 @@ internal partial class BootWindow : Window
         ShowProgress("正在检查运行环境…");
 
         // Progress<T> 在主线程构造 ⇒ 回调自动回到 UI 线程，不需要自己 Dispatcher.Invoke
-        var progress = new Progress<InstallerProgress>(p =>
+        // 按 `IProgress<T>` 持有：net48 的引用程序集上 `Progress<T>` 取不到 `Report`，
+        // 而这里既直接报状态、也把它交给 `EnsureInstalled`（那条本来就是接口参数）。
+        IProgress<InstallerProgress> progress = new Progress<InstallerProgress>(p =>
         {
             StatusText.Text = p.Text;
             Bar.Value = p.Percent;
@@ -179,7 +181,23 @@ internal partial class BootWindow : Window
         // 运行时齐了：把控制权交给主程序。这一步失败也要说清楚 ——
         // 否则又是"装了半天，双击还是没反应"。
         // 顺手补传感器驱动（绿色版没有安装器；装不上不影响启动，见 PawnIoSetup）。
-        Program.TryEnsurePawnIo();
+        //
+        // ⚠️ 必须离线程跑（2026-12-10 审查）：没装过 PawnIO 时这里会**自拉一个提权进程并
+        //    `WaitForExit(120_000)`**。放在 UI 线程上就是：UAC 窗口还弹不出来（消息泵正被
+        //    我们堵在这句等待里），界面显示"未响应"，用户只能强杀引导器 —— 而这一路紧接着
+        //    就要去启动主程序，杀掉它等于"装完运行时反而打不开控制中心"。
+        //    状态沿用 progress 那条（不换面板）：标题写的是"补齐运行环境"，此刻驱动只是顺带。
+        progress.Report(new InstallerProgress("正在准备传感器驱动（可能要确认一次授权）…", 100));
+        try
+        {
+            await Task.Run(Program.TryEnsurePawnIo);
+        }
+        catch (Exception ex)
+        {
+            // TryEnsurePawnIo 自己已经吞掉业务异常；这里只兜"后台线程起不来"这类，
+            // 且绝不能拦下主程序启动（驱动缺了只是少几行读数）。
+            Log.Error("PawnIO：补装流程异常（忽略，继续启动）：" + ex.Message);
+        }
 
         if (!Launcher.TryLaunch(_layout, _args, out var error))
         {

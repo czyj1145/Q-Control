@@ -211,11 +211,12 @@ internal static class RuntimeInstaller
             return (local, false);
         }
 
-        var target = Path.Combine(Path.GetTempPath(), "qcontrol-windowsdesktop-runtime.exe");
-        try { if (File.Exists(target)) File.Delete(target); } catch { /* 换个名字 */ }
-        if (File.Exists(target))
-            target = Path.Combine(Path.GetTempPath(),
-                "qcontrol-windowsdesktop-runtime-" + Guid.NewGuid().ToString("N") + ".exe");
+        // ⚠️ **每次都用随机名**（2026-12-10 审查，与安装器 Runtime.AcquireInstaller 同一条）：
+        //    写死的 `qcontrol-windowsdesktop-runtime.exe` 谁都能预料，而这个文件随后会被
+        //    **提权执行** —— 提前占住那个路径（或放个链接）就能把"我们刚下的安装包"换成
+        //    攻击者准备的东西。随机名 + 只有本用户可写的临时目录，两道一起才够。
+        var target = Path.Combine(Path.GetTempPath(),
+            "qcontrol-windowsdesktop-runtime-" + Guid.NewGuid().ToString("N") + ".exe");
 
         Download(target, progress, ct);
         return (target, true);

@@ -203,6 +203,14 @@ public partial class PerfView : UserControl
     private bool _plSyncing;
     private bool _plBusy;
 
+    /// <summary>
+    /// CPU 调校这一块**当前是不是真能操作**（通道不可用 / ThrottleStop 接管 ⇒ false）。
+    /// 由 <c>RenderCpuPower</c> 每渲染一次盖一次章，按钮的使能只读它 ——
+    /// 否则「应用 / 复位」的 <c>finally</c> 只能盲写 <c>IsEnabled = true</c>，
+    /// 把刚被置灰的按钮又点亮（2026-12-10 审查）。
+    /// </summary>
+    private bool _cpuTunable;
+
     /// <summary>外面三行配置正在切套：POST 走 Task.Run，不挡住 UI ⇒ 自己加锁防连点。</summary>
     private bool _cfgSwitching;
 
@@ -1192,6 +1200,7 @@ public partial class PerfView : UserControl
             VoltTabs.Opacity = 0.45;
             CpuApplyButton.IsEnabled = false;
             CpuResetButton.IsEnabled = false;
+            _cpuTunable = false;
 
             // 数值位置不摆一个"看起来能调"的瓦数 / mV（与亮度合盖时写"已合盖"同一口径）
             Pl1Value.Text = "不可用";
@@ -1217,6 +1226,7 @@ public partial class PerfView : UserControl
             VoltSlider.IsEnabled = false;
             CpuApplyButton.IsEnabled = false;
             CpuResetButton.IsEnabled = false;
+            _cpuTunable = false;
 
             // 只读快照：它此刻把值定在哪里。纯文字、没有可点的东西 —— 既填住了
             // 滑块撤走后的空缺，也让"被接管"这件事有据可查。读不到的那行不摆。
@@ -1264,6 +1274,7 @@ public partial class PerfView : UserControl
         foreach (var (_, seg) in _voltSeg) seg.IsEnabled = true;
         VoltTabs.Opacity = 1;
         CpuResetButton.IsEnabled = !_plBusy;
+        _cpuTunable = true;
 
         PlBlock.Visibility = hasPl ? Visibility.Visible : Visibility.Collapsed;
         VoltBlock.Visibility = hasVolt ? Visibility.Visible : Visibility.Collapsed;
@@ -1495,7 +1506,7 @@ public partial class PerfView : UserControl
 
     /// <summary>「应用」按钮只在真有改动时点亮 —— 灰着就是"没有要写的东西"，不用点。</summary>
     private void SyncApplyState()
-        => CpuApplyButton.IsEnabled = !_plBusy && HasPendingChanges();
+        => CpuApplyButton.IsEnabled = _cpuTunable && !_plBusy && HasPendingChanges();
 
     /// <summary>某一路该取的值：未应用的改动优先，其次 MSR 真值（读不到就 null）。</summary>
     private int? VoltOf(string plane)
@@ -1753,7 +1764,10 @@ public partial class PerfView : UserControl
         if (_cfgNames.TryGetValue(key, out var l2)) l2.Visibility = Visibility.Visible;
     }
 
-    private void CommitCfgRename(string key)
+    // ⚠️ 异步（2026-12-10 审查）：这个 POST 会同步落盘 model.json。原来直接在 UI 线程上
+    //    `_api.Post(...)`，磁盘一慢整窗就冻 —— 本文件其余写操作（切配置、改名之外的那些）
+    //    一律 `await Task.Run(...)`，只有这里漏了。
+    private async void CommitCfgRename(string key)
     {
         if (_cfgRenaming != key) return;      // 不在改名（或已取消）⇒ 一个字都不写
         _cfgRenaming = null;
@@ -1770,7 +1784,8 @@ public partial class PerfView : UserControl
         }
         if (name == label.Text) return;
 
-        var r = _api.Post("/api/power/cpu-config/name", new JsonObject { ["key"] = key, ["name"] = name });
+        var r = await Task.Run(() => _api.Post("/api/power/cpu-config/name",
+            new JsonObject { ["key"] = key, ["name"] = name }));
         if (r.Ok)
         {
             label.Text = name;
@@ -1900,7 +1915,11 @@ public partial class PerfView : UserControl
         finally
         {
             _plBusy = false;
-            CpuResetButton.IsEnabled = true;
+            // ⚠️ 不写死 <c>IsEnabled = true</c>（2026-12-10 审查）：这一次请求很可能正是在
+            //    "通道不可用 / ThrottleStop 接管"那两种状态下发的（后端照样回一个拒绝），
+            //    写死 true 会把刚置灰的按钮又点亮，而且要等下一拍渲染（5 秒）才灰回去。
+            //    真源只有一个：这一块的渲染路径盖的 <see cref="_cpuTunable"/>。
+            CpuResetButton.IsEnabled = _cpuTunable;
             SyncApplyState();
         }
     }
@@ -2137,16 +2156,38 @@ public partial class PerfView : UserControl
     /// ⚠️ 三种情况都要吞掉：窗口已经关掉（Dispatcher 停了 ⇒ BeginInvoke 抛）、
     ///    后台抛异常（Task 置为 Faulted）、页面已卸载。否则每次关窗都会在日志里
     ///    留一条"看起来像 bug"的异常。
+    ///
+    /// ⚠️ **同一类请求只渲染最新那一次**（2026-12-10 审查）。以前不排队：轮询每 5 拍刷一次
+    ///    超频卡，而 `/api/gpu/oc` 里含 NVML 往返，慢的时候几秒才回 —— 于是"先发后到"的旧快照
+    ///    会盖在新快照之后（`RenderOc` 还会带着 `_ocSyncing` 回填滑块），用户看到的是刚点完
+    ///    「应用」滑块又跳回几秒前的值。`lane` 由调用点的表达式自动生成，不同接口互不影响。
     /// </summary>
-    private void Offload<T>(Func<T> work, Action<T> render)
+    private void Offload<T>(Func<T> work, Action<T> render,
+                            [System.Runtime.CompilerServices.CallerArgumentExpression("work")] string lane = "")
     {
+        // 发起计数只在此处 +1；渲染侧的比较全在 Dispatcher 回调里做（UI 线程串行，无需加锁）
+        var mine = _offloadIssued.AddOrUpdate(lane, 1, (_, n) => n + 1);
         Task.Run(work).ContinueWith(t =>
         {
             if (t.Status != TaskStatus.RanToCompletion) return;
-            try { Dispatcher.BeginInvoke(new Action(() => render(t.Result))); }
+            try
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_offloadRendered.TryGetValue(lane, out var done) && done >= mine) return;
+                    _offloadRendered[lane] = mine;
+                    render(t.Result);
+                }));
+            }
             catch { /* 窗口已关，结果没地方放 */ }
         }, TaskScheduler.Default);
     }
+
+    /// <summary>每类后台读取已发起的次数（发起方可能不在 UI 线程 ⇒ 用并发字典）。</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _offloadIssued = new();
+
+    /// <summary>每类后台读取已渲染过的最大序号（只在 Dispatcher 回调里读写）。</summary>
+    private readonly Dictionary<string, int> _offloadRendered = new();
 
     private void RenderOc(GpuOcStateDto? dto)
     {

@@ -200,11 +200,22 @@ internal sealed class HotkeyService : IDisposable
     {
         _gmc = new WmiEventWatcher(GmcClass);
         if (!_gmc.Start(OnGmcEvent))
+        {
             _hotkeyError = _gmc.LastError;
+            // ⚠️ 必须落到日志里（2026-12-10 审查）：这两个错误原文只进 `/api/osd` 的 JSON，
+            //    而界面没有任何一处读它。订阅失败时用户按 FN 键毫无反应，既看不出是坏了、
+            //    也无从判断坏在哪 —— 项目口径是"报障要根因"，静默失败不合格。
+            Console.Error.WriteLine($"[hotkey] FN 事件订阅失败（{GmcClass}）：{_hotkeyError}"
+                                    + " —— 快捷键不会触发，性能模式/背光/风扇的按键联动全部失效");
+        }
 
         _cbwmi = new WmiEventWatcher(CbwmiClass);
         if (!_cbwmi.Start(OnCbwmiEvent))
+        {
             _cbwmiError = _cbwmi.LastError;
+            Console.Error.WriteLine($"[hotkey] 摄像头键订阅失败（{CbwmiClass}）：{_cbwmiError}"
+                                    + " —— 摄像头物理键不会有反应，其余 FN 组合键不受影响");
+        }
 
         // 基线在后台建：两次 EC 读约 0.9s，不能挡在启动路径上
         Task.Run(CaptureBaseline);

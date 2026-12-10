@@ -333,7 +333,9 @@ public partial class AboutView : UserControl
             danger: true);
         if (!ok) return;
 
-        var r = _api.Post("/api/app/settings", new JsonObject { ["ec_enabled"] = true });
+        // ⚠️ 别在 UI 线程上同步 POST（2026-12-10 审查）：这一条既落盘 model.json、
+        //    又要过 EC 写入开关，慢起来就是整窗没反应 —— 与重启那一步同样放后台。
+        var r = await Task.Run(() => _api.Post("/api/app/settings", new JsonObject { ["ec_enabled"] = true }));
         if (!r.Ok)
         {
             Toast(r.Why(Text(r.Raw?["error"]) ?? "打开 EC 写入失败"), false);

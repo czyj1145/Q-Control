@@ -96,6 +96,14 @@ public partial class SettingsView : UserControl
     private int _vendorSeq;
     /// <summary>最近一次 RenderVendor 看到的原厂进程数（按钮可用性重算用，不必再查 COM）。</summary>
     private int _vendorRunCount;
+    /// <summary>
+    /// 最近一次后台回读取到的原厂存在形态。OSD 那两项能不能选要用它，
+    /// 而**不能就地现查**：`LocalApi.VendorInstallState` 每次都是"计划任务 COM 查询 + 两条注册表读"，
+    /// 设置页每 5 秒在 UI 线程上跑一次就是白卡（2026-12-10 审查）。
+    /// 默认按"装了"处理 —— 与 <c>LocalApi</c> 没后端时同一条保守口径：宁可多摆两项可选。
+    /// </summary>
+    private QControl.Core.Devices.VendorPresence _vendorPresence
+        = QControl.Core.Devices.VendorPresence.Installed;
     private bool _syncing;
     private int _tick;
 
@@ -376,6 +384,11 @@ public partial class SettingsView : UserControl
     /// </param>
     private void RenderVendor(VendorStateDto? s, VendorPresence presence)
     {
+        // ⚠️ 缓存这份"存在形态"：`SyncOsdModeCombo` 也要它，而那里是 UI 线程上的渲染路径 ——
+        //    自己现查就是每 5 秒在 UI 线程上做一次计划任务 COM 查询 + 两条注册表读
+        //    （2026-12-10 审查）。这份值本来就是 <see cref="RefreshVendor"/> 在后台线程取回来的。
+        _vendorPresence = presence;
+
         if (s is null)
         {
             _vendorNow.Text = "读取失败：后端可能还没就绪";
@@ -587,7 +600,7 @@ public partial class SettingsView : UserControl
     /// </summary>
     private void SyncOsdModeCombo(string? saved)
     {
-        var vendorPresent = _api.VendorInstallState == QControl.Core.Devices.VendorPresence.Installed;
+        var vendorPresent = _vendorPresence == QControl.Core.Devices.VendorPresence.Installed;
 
         var want = string.IsNullOrEmpty(saved) ? "vendor_backlight" : saved;
         // 旧配置里可能还留着 vendor / vendor_backlight（后端写回之前的那一拍）：

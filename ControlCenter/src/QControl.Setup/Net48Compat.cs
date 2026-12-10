@@ -28,23 +28,34 @@ namespace QControl.Setup
         /// <summary>
         /// 等价于 .NET Core 的 <c>Path.GetRelativePath</c>（net48 没有）。
         ///
-        /// 用 Uri 做基准是最省事的可靠做法：两个绝对路径都变成 file:// URI 之后，
-        /// `MakeRelativeUri` 就是现成的相对路径算法（跨盘符时它会返回绝对路径，正好也是我们要的）。
+        /// <para>
+        /// ⚠️ **不能用 Uri 算**（旧实现就是 `MakeRelativeUri`，2026-12-10 审查改掉）：
+        /// URI 会做百分号转义、还会把 `#` 之后的内容当 fragment 切掉。目录名里真出现
+        /// `%` 或 `#` 时（用户名、`Program Files` 之外的自定义安装路径都可能），算出来的
+        /// 相对串和磁盘上的路径不一致 —— 而调用方拿它去比对载荷清单：对不上就判成
+        /// 「上一版残留」，**把本版该有的程序文件删掉**。
+        /// </para>
+        /// <para>
+        /// 四个调用点传进来的 <paramref name="path"/> 一律是 <paramref name="relativeTo"/>
+        /// 里面的条目（<c>EnumerateFiles</c> / <c>GetFiles</c> 出来的），所以"公共前缀截断"
+        /// 就是全部实际需要的语义；真不在其内（跨盘符、UNC 换主机）时回原样绝对路径，
+        /// 让调用方自己看得见"这不是我要的那个子路径"，而不是悄悄拿到一个 <c>..\..</c>。
+        /// </para>
         /// </summary>
         public static string GetRelativePath(string relativeTo, string path)
         {
             var from = Path.GetFullPath(relativeTo);
             var to = Path.GetFullPath(path);
 
-            if (!from.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
+            if (!from.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+                && !from.EndsWith(Path.AltDirectorySeparatorChar.ToString(), StringComparison.Ordinal))
                 from += Path.DirectorySeparatorChar;
 
-            var fromUri = new Uri(from);
-            var toUri = new Uri(to);
-            if (!string.Equals(fromUri.Scheme, toUri.Scheme, StringComparison.OrdinalIgnoreCase)) return to;
+            if (to.StartsWith(from, StringComparison.OrdinalIgnoreCase))
+                return to.Substring(from.Length)
+                         .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
-            var rel = Uri.UnescapeDataString(fromUri.MakeRelativeUri(toUri).ToString());
-            return rel.Replace('/', Path.DirectorySeparatorChar);
+            return to;
         }
 
         /// <summary>等价于 .NET Core 的 <c>Path.IsPathFullyQualified</c>（net48 没有）。</summary>
