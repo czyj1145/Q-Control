@@ -9,7 +9,7 @@
       ① 存储      —— 物理硬盘档案（型号/容量/总线·介质·健康/卷/温度·寿命/累计读写/固件·序列号）
       ② 电池      —— 电量 / 充放电功率 / 电压 / 满充容量 / 设计容量 / 健康度 / 剩余容量
       ③ 运行状态  —— 内存 / 虚拟内存 / 开机时长 / 网络速率 / 累计收发
-      ④ 机型配置  —— 四条 fancurve/fan 写参数滑块 + 恢复出厂 / EC 写入自检
+      ④ 机型配置  —— 四条 fancurve/fan 写参数滑块 + 恢复出厂
 
     ⚠️ 这一页**固定两列**：
        四张卡放三列必然空出一格。
@@ -135,11 +135,8 @@
               <!-- 按钮贴底 -->
               <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,12,0,0">
                 <Button x:Name="ResetButton" Content="恢复出厂" Style="{StaticResource MiniButtonDanger}"
-                        Margin="0,0,8,0" Click="Reset_Click"
+                        Click="Reset_Click"
                         ToolTip="清空 presets 里改过的所有数值，重新探测出厂基准；CPU 的功耗墙与欠压也按当前档的原厂值写回（六路电压回到不偏移）"/>
-                <Button x:Name="SelfTestButton" Content="EC 写入自检" Style="{StaticResource MiniButton}"
-                        Click="SelfTest_Click"
-                        ToolTip="写一次键盘背光档位再读回，判断 EC 写入到底生不生效"/>
               </StackPanel>
 
               <!-- 四条滑块 2×2（盒子由 code-behind 造：值/事件都要绑） -->

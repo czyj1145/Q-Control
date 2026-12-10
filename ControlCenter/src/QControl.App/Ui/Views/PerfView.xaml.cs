@@ -419,6 +419,18 @@ public partial class PerfView : UserControl
             else _perfWant = null;
         }
 
+        // 这台机器没有系统模式能力（档案没声明 perf_modes ⇒ 也就没声明 0x0300）：
+        // 标签不许停在「读取中…」—— 那是"还在读"的意思，而这台永远不会读到。
+        // 现场：七彩虹 隐星 G15 的档案只声明四条只读命令，性能档一条都没有。
+        // ⚠️ 措辞用「不支持」而不是「未标定」：后者说的是**整机**没标定过（顶栏那颗胶囊负责），
+        //    这里说的是**这一项功能**档案里没有 —— 两件事混成一句话会让人以为"有机型档案就该有"。
+        if (mode is null && !_hasPerf)
+        {
+            PerfState.Text = "不支持";
+            foreach (var button in _modeButtons.Values) button.IsOn = false;
+            return;
+        }
+
         if (mode is not null)
         {
             PerfState.Text = ModeLabel(mode);
@@ -502,6 +514,7 @@ public partial class PerfView : UserControl
 
         _hasPerf = hasPerf;
         ModesHost.Visibility = hasPerf ? Visibility.Visible : Visibility.Collapsed;
+        ModesNote.Visibility = hasPerf ? Visibility.Collapsed : Visibility.Visible;
         GfxBlock.Visibility = hasGfx ? Visibility.Visible : Visibility.Collapsed;
         if (hasGfx) BuildGfx(gfxCodes, verified, declared, accepted ?? []);
         SyncAutoRow();

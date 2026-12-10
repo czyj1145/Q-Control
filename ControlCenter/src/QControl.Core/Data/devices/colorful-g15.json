@@ -32,7 +32,7 @@
   "caps": {
     "kb_zones": 0,
     "keyboard_rgb": false,
-    "perf_modes": ["office", "game", "beast"]
+    "perf_modes": []
   },
   "notes": [
     "档案来源：2026-12-10 现场。机型 = COLORFUL G15 / 板号 G15 / BIOS DP141（2025-05-06）/ i7-13620H + RTX 5060 Laptop / 16 GB / 2560×1440 165 Hz；原厂注册表项目号 NL5，`0x0201` 回 a0=512（能力等级）、a2=58（SKU 0x3A）。",

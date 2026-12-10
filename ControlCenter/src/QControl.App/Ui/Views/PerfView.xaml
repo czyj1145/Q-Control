@@ -126,6 +126,13 @@
                 </Grid.ColumnDefinitions>
               </Grid>
 
+              <!-- 档案没有系统模式能力（`caps.perf_modes` 为空）时，这里原本留给三档按钮的位置
+                   会空出一大块。摆一句说明，不留纯空白：这台机器读不到当前档、也不提供切换。
+                   ⚠️ 文案不说"未适配"—— 顶栏胶囊已经说过了；这里只说这一块为什么没有东西。 -->
+              <TextBlock x:Name="ModesNote" Style="{StaticResource HintText}" Visibility="Collapsed"
+                         Margin="0,2,0,0" TextWrapping="Wrap"
+                         Text="这台机器没有可用的系统模式命令：读不到当前档位，也不提供切换。"/>
+
               <!-- 拔电自动切办公模式（原厂同款行为，真源 presets.perf.auto_office_on_battery）
                    ⚠️ 开关由 code-behind 造（见 BuildAutoRow）：SwitchButton 的"点击不改状态"
                       语义要求 IsOn 只由真值渲染，写死在 XAML 里就会被 WPF 的按钮状态带跑。

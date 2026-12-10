@@ -34,6 +34,10 @@ public partial class MainWindow : Window
     private sealed record PageMeta(string Title, string Desc);
 
     // 业务页（中间那组，等分剩余高度）；顺序 = 侧栏顺序
+    //
+    // ⚠️ 「背光」是**按机器**出现的：档案没有声明 `0x0100` 的机型（例：隐星 G15 —— 键盘
+    //    只有一条白光灯带、亮度只跟 Fn 键走，原厂控制中心里也没有这一页）整页不摆。
+    //    摆一个点进去只有一句说明的页面，比不摆更糟（见 <see cref="VisibleMainNav"/>）。
     private static readonly NavSpec[] MainNav =
     [
         new("dash", "总览", Icons.Dash),
@@ -43,6 +47,14 @@ public partial class MainWindow : Window
         new("sys", "系统", Icons.Sys),
         new("hw", "硬件", Icons.Hardware),
     ];
+
+    /// <summary>
+    /// 这台机器上真正要摆出来的业务页（顺序不变）。判据只有一条：
+    /// 背光页只在 <see cref="LocalApi.BacklightWritable"/> 为真时出现 ——
+    /// 也就是"档案里声明了 `0x0100`"。没声明的机器我们一个字节都不写，页面留着没有意义。
+    /// </summary>
+    private IEnumerable<NavSpec> VisibleMainNav
+        => MainNav.Where(n => n.Key != "light" || _api.BacklightWritable);
 
     // 底部固定区（顺序是用户定的：关于在设置上面）
     private static readonly NavSpec[] FootNav =
@@ -293,23 +305,9 @@ public partial class MainWindow : Window
 
         var current = AppState.AppVersion;
         var target = result.Version.TrimStart('v', 'V');
-        if (result.Ok && string.Equals(target, current, StringComparison.OrdinalIgnoreCase))
-        {
-            await UiDialog.ChooseAsync(
-                this,
-                "已更新到 " + current,
-                "新版本已经装好，控制中心自动重新启动了一次。\n"
-                + "功能与设置都在原处，不需要再做什么。",
-                [("ok", "知道了", true, false)]);
-            return;
-        }
-
-        await UiDialog.ChooseAsync(
-            this,
-            "自动更新没装成",
-            (string.IsNullOrEmpty(result.Error) ? "" : result.Error + "\n")
-            + "当前仍是 " + current + "，功能不受影响；可以稍后在「关于 › 检查更新」里重试。",
-            [("ok", "知道了", true, false)]);
+        var ok = result.Ok && string.Equals(target, current, StringComparison.OrdinalIgnoreCase);
+        await UiDialog.UpdateResultAsync(
+            this, ok, current, ok ? null : result.Error);
     }
 
     // ---------------------------------------------------------------- 窗口外观
@@ -465,11 +463,12 @@ public partial class MainWindow : Window
 
     private void BuildNav()
     {
-        for (var i = 0; i < MainNav.Length; i++)
+        var nav = VisibleMainNav.ToList();
+        for (var i = 0; i < nav.Count; i++)
         {
             // 每项占一个等高行 ⇒ 与 CSS 的 justify-content:space-evenly 同一个观感
             NavHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            var button = MakeNavButton(MainNav[i]);
+            var button = MakeNavButton(nav[i]);
             Grid.SetRow(button, i);
             NavHost.Children.Add(button);
         }
@@ -630,6 +629,10 @@ public partial class MainWindow : Window
     /// <summary>切页。internal 是因为 UiHost 要在"窗口已经开着"时把指定页顶上来。</summary>
     internal void ShowPage(string key)
     {
+        // 背光页在这台机器上不存在（档案没声明 0x0100，见 VisibleMainNav）⇒ 落到总览。
+        // 入口不止侧栏：--page light、上次停留的页、托盘菜单都会点名它。
+        if (key == "light" && !_api.BacklightWritable) key = "dash";
+
         if (!Meta.TryGetValue(key, out var meta)) return;
 
         // 切页是同步渲染（首次进页还要建整棵可视树）；卡住时这行说明是哪一页（见 UiHeartbeat）

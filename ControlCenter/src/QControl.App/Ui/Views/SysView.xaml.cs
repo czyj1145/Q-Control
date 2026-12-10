@@ -288,19 +288,6 @@ public partial class SysView : UserControl
                 ? null
                 : "这台机器还没有标定 EC 写入：参数可以看，但不会生效";
         }
-
-        // EC 写入自检走的是键盘背光（0x0100）：背光不接管的机器（例：隐星 G15，写一条会让它的
-        // EC 卡在半条命令上）连这个自检都不该点。按钮置灰 + 工具提示说清 —— 让它能点，
-        // 结果只会是一句"没做成"，然后用户去怀疑驱动或重装。
-        if (SelfTestButton is not null)
-        {
-            var canSelfTest = _api.BacklightWritable;
-            SelfTestButton.IsEnabled = canSelfTest;
-            SelfTestButton.ToolTip = canSelfTest
-                ? "短暂改一次键盘背光档位再读回，判断 EC 写入是否生效（随后自动还原）"
-                : "这台机器的键盘背光不接管（0x0100 会让它的 EC 卡住），写入自检不适用";
-            SelfTestButton.Opacity = canSelfTest ? 1.0 : 0.45;
-        }
     }
 
     // ---------------------------------------------------------------- 存储
@@ -680,64 +667,6 @@ public partial class SysView : UserControl
             LoadModelTag();
             LoadFanConfig();
         }
-    }
-
-    /// <summary>
-    /// EC 写入自检：短暂改一次键盘背光档位再读回，判断写入到底生不生效。
-    /// 说明放在点击时的确认框里（卡片内不留提示小字）。
-    /// </summary>
-    private async void SelfTest_Click(object sender, RoutedEventArgs e)
-    {
-        var go = await UiDialog.ConfirmAsync(this, "EC 写入自检",
-            "EC 写入自检会短暂改变键盘背光档位（随后自动还原）。\n\n"
-            + "用途：判断 EC 写入到底有没有生效。\n确认继续？",
-            "开始自检", "取消");
-        if (!go) return;
-
-        SelfTestButton.IsEnabled = false;
-        SelfTestButton.Content = "自检中…";
-        try
-        {
-            var result = await Task.Run(() => _api.Post("/api/ec/selftest", new JsonObject()));
-            var raw = result.Raw;
-            if (result.Ok && raw is not null)
-            {
-                var effective = raw["effective"] is JsonValue ev && ev.TryGetValue(out bool eb) && eb;
-                var before = raw["before"]?.ToString();
-                var wrote = raw["wrote"]?.ToString();
-                var readback = raw["readback"]?.ToString();
-                // 第二条提示：需要管理员权限 / 原档位没还回去 —— 两种都要单独再说一次
-                var note = raw["note"] is JsonValue nv && nv.TryGetValue(out string? nt)
-                           && !string.IsNullOrEmpty(nt) ? nt : null;
-                // 老版本后端没有 restored 字段，按"已还原"兼容；新版本明确 false 时不许再说已还原
-                var restored = raw["restored"] is not JsonValue rv || !rv.TryGetValue(out bool rb) || rb;
-
-                if (effective)
-                    // 有 note / restored=false 就说明"没还回去"，正句里别再说「已还原」
-                    Toast($"写入生效 ✓ 档位 {before}→{wrote}，读回 {readback}"
-                          + (note is null && restored ? "，已还原" : ""), true);
-                else
-                    Toast($"写入未生效 ✗ 写到 {wrote}，读回仍是 {readback}", false);
-
-                if (note is not null) _ = DelayedToast(note);
-            }
-            else
-            {
-                Toast(result.Why("自检失败"), false);
-            }
-        }
-        finally
-        {
-            SelfTestButton.IsEnabled = true;
-            SelfTestButton.Content = "EC 写入自检";
-        }
-    }
-
-    /// <summary>第二条提示隔 2800ms 再弹 —— 两条都要看得见。</summary>
-    private async Task DelayedToast(string text)
-    {
-        await Task.Delay(2800);
-        Toast(text, false);
     }
 
     // ================================================================ 小工具

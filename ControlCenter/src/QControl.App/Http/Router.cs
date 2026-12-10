@@ -66,7 +66,6 @@ internal static class Router
         ["/api/display/brightness"] = "内建屏亮度（0~100，WMI；无需管理员）",
         ["/api/fan/mode"] = "手动风扇开 / 关（manual ↔ auto）",
         // ---- EC 直写 ----
-        ["/api/ec/selftest"] = "写一次背光并读回，验证写入是否生效",
         ["/api/ec/fan"] = "手动风扇转速 cpu/gpu/sys（duty 钳 [30,100]；需先开启软件曲线）",
         ["/api/ec/fan-max"] = "最大转速：曲线开着→手动满转；关着→临时接管满转 / 再调一次交回固件",
         ["/api/ec/perf"] = "性能模式 APMD（高危，需先 arm）",

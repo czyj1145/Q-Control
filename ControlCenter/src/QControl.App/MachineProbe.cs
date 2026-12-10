@@ -455,7 +455,7 @@ internal static class MachineProbe
     /// <summary>
     /// 探针写在真实分区上（见 <see cref="ProbeAddr"/>），颜色必须带上这一区**当前**的颜色。
     /// 旧实现用裸 `SetBacklight(level, addr: …)` —— 默认白色，于是验证完档位虽然还回去了，
-    /// 被写的那一区却从用户的配色变成白色（2026-12-09 与「EC 写入自检」同类报障）。
+    /// 被写的那一区却从用户的配色变成白色（同类报障出现过不止一次）。
     /// 这里把分区颜色 / 灯效一并取出，下发时只改 level。
     /// </summary>
     private static ((int Addr, int[] Rgb) Zone, int? Effect)? ProbeZone(AppState st, int? addr)
