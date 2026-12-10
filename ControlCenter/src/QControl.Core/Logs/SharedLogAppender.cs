@@ -37,6 +37,17 @@ public sealed class SharedLogAppender : IDisposable
     /// </summary>
     private static readonly TimeSpan GateTimeout = TimeSpan.FromSeconds(2);
 
+    /// <summary>
+    /// 本进程因为拿不到跨进程写锁而放弃的行数（累计，不随开关/轮转清零）。
+    ///
+    /// 等锁超时时仍然 return true —— 不能让采样线程冻在日志锁上（见 GateTimeout）。
+    /// 但"少了几行"必须能被看见：界面与接口读这个计数，如实报出未落盘的行数。
+    /// </summary>
+    private static long _dropped;
+
+    /// <summary>本进程未落盘的日志行数（跨进程写锁超时导致）。</summary>
+    public static long DroppedLines => Interlocked.Read(ref _dropped);
+
     public SharedLogAppender(string path)
     {
         FilePath = System.IO.Path.GetFullPath(path);
@@ -79,8 +90,13 @@ public sealed class SharedLogAppender : IDisposable
                 }
 
                 // 没拿到锁就**别写**：不持锁的 Seek+Write 正是这个类要消灭的互相覆盖。
-                // 少一行日志，换采样线程不被冻住（见 GateTimeout 注释）。
-                if (!held) return true;
+                // 少一行日志，换采样线程不被冻住（见 GateTimeout 注释）；
+                // 仍返回 true 给调用方，但把丢弃计入 DroppedLines，让界面与接口看得见。
+                if (!held)
+                {
+                    Interlocked.Increment(ref _dropped);
+                    return true;
+                }
             }
 
             // 路径可能已经被**别的进程**轮转/清理掉了（它们 Dispose + Move + 新建），

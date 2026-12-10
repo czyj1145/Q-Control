@@ -28,8 +28,9 @@ internal readonly record struct CaptureExport(
 ///   · **全量日志照旧一直在写**（开机排障离不开它），这里只是"多切一份"，不改变 FileLog；
 ///   · 边界用**字节偏移**而不是时间戳过滤：日志行首只有 `HH:mm:ss.fff`，跨零点后
 ///     比时间会把 23:59 和 00:01 判反；偏移是精确且与内容无关的；
-///   · 偏移的代价是**怕换文件**：记录期间跨天或单日超 8 MB 触发轮转 ⇒ 起点失效。
-///     那种情况如实报错（并说明重开一段），绝不给一份"看起来完整"的残缺文件；
+///   · 偏移怕换文件：记录期间跨天或单日超 8 MB 触发轮转时，把旧文件从起点读到尾、
+///     新文件从 0 读到尾，原样拼成一段导出。轮转只发生在两次写入之间，拼接处是完整行；
+///     旧文件被清理或覆盖到认不出起点时如实报错，绝不给一份"看起来完整"的残缺文件；
 ///   · 状态放在**后端**（静态），所以关掉页面、刷新、隔几分钟再回来都还算数。
 ///   · 导出文件名用 `capture-` 前缀：FileLog 只清 `cc-*.log`（7 天），不会顺手删掉它。
 /// </summary>
@@ -306,36 +307,22 @@ internal static class LogCapture
         _active = false;
         _autoRunning = false;
 
-        // 记录期间换了文件（跨天 / 单日超 8MB 轮转）：偏移已经指不到原来的位置。
-        if (string.IsNullOrEmpty(path) || !File.Exists(path)
-            || !string.Equals(path, _path, StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrEmpty(path))
         {
-            error = "记录期间日志换了文件（跨天，或单日超过 8MB 轮转），这一段没法按偏移完整截取；"
-                    + "请重新开始记录";
-            return false;
-        }
-
-        long mid = 0;
-        try { mid = new FileInfo(path).Length; } catch { }
-        if (mid < from)
-        {
-            error = "日志文件被外部截短/删过了，起点已失效；请重新开始记录";
+            error = "日志文件还没建出来，没有内容可导出";
             return false;
         }
 
         // 先数一遍，把行数写进结束标记 —— 打开导出文件就能看到这段有多大。
         // ⚠️ 口径 = **内容行**（去掉开始标记那一行）：用户看到的"这段有多少行"
         //    不该把开发者自己写的边界行算进去；两端标记都还在文件里，但不算数。
-        var body = ReadRange(path, from, mid);
+        if (!TryReadCaptured(path, from, out var body, out error)) return false;
         var lines = Math.Max(0, CountLines(body) - 1);
 
         Console.WriteLine($"===== 区间记录结束 #{seq} · 内容 {lines} 行 =====");
 
-        long end = mid;
-        try { end = new FileInfo(path).Length; } catch { }
-
         // 再读一次：这次带上结束标记，导出文件的头尾都有关闭边界
-        var all = ReadRange(path, from, end);
+        if (!TryReadCaptured(path, from, out var all, out error)) return false;
 
         var file = "";
         var target = "";
@@ -424,6 +411,63 @@ internal static class LogCapture
     }
 
     // ================================================================ 工具
+
+    /// <summary>
+    /// 读一段区间记录的全部原始字节。同一份文件直接读 [from, 末尾)；
+    /// 记录期间换了文件则把旧文件 [from, 末尾) 与新文件 [0, 末尾) 拼起来 ——
+    /// 轮转只发生在两次写入之间，拼接处一定是完整行，不会切在半行上。
+    /// 跨天时旧文件保持原名；同日超 8 MB 时旧文件被 Move 成 .old.log。
+    /// 两个来源任一找不到，或旧文件被截短到起点之前，如实报错，不给残缺文件。
+    /// </summary>
+    private static bool TryReadCaptured(string currentPath, long from,
+                                        out byte[] data, out string? error)
+    {
+        data = [];
+        error = null;
+
+        if (!File.Exists(currentPath))
+        {
+            error = "日志文件被移走或清理了，没有内容可导出";
+            return false;
+        }
+        long currentLen = 0;
+        try { currentLen = new FileInfo(currentPath).Length; } catch { }
+
+        if (string.Equals(currentPath, _path, StringComparison.OrdinalIgnoreCase))
+        {
+            if (currentLen < from)
+            {
+                error = "日志文件被外部截短/删过了，起点已失效；请重新开始记录";
+                return false;
+            }
+            data = ReadRange(currentPath, from, currentLen);
+            return true;
+        }
+
+        var dir = Path.GetDirectoryName(_path) ?? "";
+        var oldPath = Path.Combine(dir, Path.GetFileNameWithoutExtension(_path) + ".old.log");
+        var source = File.Exists(_path) ? _path : File.Exists(oldPath) ? oldPath : null;
+        if (source is null)
+        {
+            error = "记录期间日志文件被清理，起点已失效；请重新开始记录";
+            return false;
+        }
+
+        long oldLen = 0;
+        try { oldLen = new FileInfo(source).Length; } catch { }
+        if (oldLen < from)
+        {
+            error = "日志文件被外部截短/覆盖，起点已失效；请重新开始记录";
+            return false;
+        }
+
+        var head = ReadRange(source, from, oldLen);
+        var tail = ReadRange(currentPath, 0, currentLen);
+        data = new byte[head.Length + tail.Length];
+        Buffer.BlockCopy(head, 0, data, 0, head.Length);
+        Buffer.BlockCopy(tail, 0, data, head.Length, tail.Length);
+        return true;
+    }
 
     /// <summary>
     /// 读 [from, to) 的原始字节。日志被我们自己的 writer 开着，

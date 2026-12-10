@@ -1838,7 +1838,15 @@ public partial class AboutView : UserControl
             : "没有在写 · " + (string.IsNullOrEmpty(offReason) ? "日志未启用" : offReason!);
         LogPath.ToolTip = path ?? log.Dir ?? "";
 
-        LogSize.Text = active ? Humanize.TryBytes(log.Bytes) : "";
+        // 写锁超时丢的行不置 Dead（Healthy 仍为真），只能靠这个计数如实显示：
+        // 日志少了几行，但控制线程没有被冻住 —— 两件事不能互相代替。
+        var dropped = log.DroppedLines ?? 0;
+        LogSize.Text = active
+            ? Humanize.TryBytes(log.Bytes) + (dropped > 0 ? $" · 未落盘 {dropped} 行" : "")
+            : dropped > 0 ? $"未落盘 {dropped} 行" : "";
+        LogSize.ToolTip = dropped > 0
+            ? $"本进程有 {dropped} 行日志因跨进程写锁超时未落盘；控制线程未被阻塞，行号不连续。"
+            : null;
         LogTail.Text = log.Tail is { Count: > 0 } tail
             ? string.Join("\n", tail)
             : active ? "（今天的日志文件还没有内容）"

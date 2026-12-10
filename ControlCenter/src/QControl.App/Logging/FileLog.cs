@@ -78,6 +78,12 @@ internal static partial class FileLog
     /// </summary>
     public static bool Healthy => _sink is { Dead: false };
 
+    /// <summary>
+    /// 本进程因为跨进程写锁超时而未落盘的行数（累计）。
+    /// 写锁超时时不阻塞采样线程，但"少了几行"必须能被调用方看见（接口与关于页）。
+    /// </summary>
+    public static long DroppedLines => SharedLogAppender.DroppedLines;
+
     /// <summary>日志目录（未启用也给"将来会写哪"）—— 界面「打开日志目录」用它。</summary>
     /// <remarks>
     /// 优先级：正挂着的 sink > **这次运行已经用过的目录** > 默认目录。

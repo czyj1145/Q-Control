@@ -555,6 +555,9 @@ public sealed partial class AppState
             {
                 ["active"] = Logging.FileLog.Active,
                 ["healthy"] = Logging.FileLog.Healthy,
+                // 等跨进程写锁超时而没落盘的行数（累计）。Healthy 说的是"还写得进去"，
+                // 两者不是一回事：写锁超时会丢行但不置 Dead，必须单列出来。
+                ["dropped_lines"] = Logging.FileLog.DroppedLines,
                 // 总开关（presets.log.enabled 的生效态）。`active` 说的是"句柄挂没挂上"，
                 // `enabled` 说的是"用户要不要写" —— 界面上的开关读这个，别拿 active 猜。
                 ["enabled"] = Logging.FileLog.Enabled,
