@@ -410,15 +410,21 @@ public sealed partial class AppState
     /// ⚠️ 精简档**必须**保留：`ec`（历史/熄灯/档位）、`perf`（拔电切档）、
     ///    `cpu` / `gpu` / `battery`（历史曲线与拔电判定）、`fan_hw_max` + `ApplyHwMax`（安全件）。
     /// </summary>
-    public JsonObject Status(bool full)
+    public JsonObject Status(bool full) => Status(full, null);
+
+    /// <summary>
+    /// <paramref name="coreReady"/> 在 EC 与 cpu/gpu 到位、但还没拼界面展示段之前调用：
+    /// 采样线程借此先记历史点，哪怕后面的磁盘 / WMI 段很慢也不会让曲线缺一段。
+    /// </summary>
+    public JsonObject Status(bool full, Action<JsonObject>? coreReady)
     {
         // EC 是跨进程共享的单槽缓冲区，本进程内也不能两个线程同时读 —— 采样线程
         // 与"手工调一次 Status"会互相顶掉命令。GmWmi 内部虽也串行化，但 _tick
         // 的轮转与慢变量的取值必须和整帧一致，所以在整帧这一层再加一道锁。
-        lock (_sampleLock) return BuildSnapshot(full);
+        lock (_sampleLock) return BuildSnapshot(full, coreReady);
     }
 
-    private JsonObject BuildSnapshot(bool full)
+    private JsonObject BuildSnapshot(bool full, Action<JsonObject>? coreReady)
     {
         _tick++;
         var dev = Current;
@@ -440,7 +446,9 @@ public sealed partial class AppState
         var perfReuse = !full && prev is { Full: false, Failed: false }
                         && Environment.TickCount64 - prev.StartedAt < PerfReuseAgeMs;
 
-        var snap = _sensors.Read(full);      // 全量 8 段 / 精简 3 段，见 StatusSnapshot.Read
+        // 先只读核心三段。展示段（磁盘 / WMI / 显示）放在 EC 与历史采样之后补，
+        // 烤机时那几段能拖到秒级，不能让它们挡住 EC 往返与曲线采样。
+        var snap = _sensors.Read(false);     // cpu / gpu / battery，见 StatusSnapshot.ReadCore
         var tSensors = Stopwatch.GetTimestamp();
 
         // ---- 供电形态 → 下一拍睡多久（见 AppState.SampleIntervalAcMs）----
@@ -468,10 +476,6 @@ public sealed partial class AppState
             if (pawn?.PkgPowerW() is { } pw) cpu["power"] = pw;
             if (pawn?.CpuVoltageV() is { } cv) cpu["voltage"] = cv;
         }
-
-        // ---- hwmon：电池功率 / 虚拟内存（都是原生读数）----
-        if (full) snap["hwmon"] = Hwmon(snap);
-
 
         // ---- EC ----
         // ⚠️ 「在线吗」不再每帧问一次 `Available()`（2026-11-02）：那一问本身是一次
@@ -544,6 +548,10 @@ public sealed partial class AppState
         //    也必须在 EC 之后（原生有值时这个函数一个字节都不动）。
         // ⚠️ 只补快照，不补 `EcHal.CachedStatus()` —— 风扇曲线的温度来源保持"只认 EC"。
         FillEcFromNative(snap);
+
+        // 历史点在这一刻记：EC / cpu / gpu 都已到位，后面慢速展示段再怎么拖都不会
+        // 让这一拍从曲线上消失（CPU 满载时那些段能把整拍拖到几秒）。
+        coreReady?.Invoke(snap);
 
         var tEc = Stopwatch.GetTimestamp();
 
@@ -658,6 +666,10 @@ public sealed partial class AppState
         // ---- 只给界面/诊断看的几段：精简档一个都不拼 ----
         if (full)
         {
+            // 展示段排在最后：它们的速度与 EC 通道、历史采样无关，慢时也不该挡前面那些。
+            snap["hwmon"] = Hwmon(snap);
+            _sensors.ReadFullExtras(snap);
+
             // 计划中的重启：有就报剩余秒数，没有就如实报 planned=false
             snap["reboot"] = RebootState();
 

@@ -195,6 +195,7 @@ public sealed partial class AppState
                     ["system"] = _sensors.UsSys,
                     ["display"] = _sensors.UsDisp,
                     ["disk"] = _sensors.UsDisk,
+                    ["extras"] = _sensors.UsExtras,
                     ["ec"] = UsEc,
                     ["perf"] = UsPerf,
                 },

@@ -854,10 +854,11 @@ public sealed partial class AppState : IDisposable
             var full = FullSnapshotDue();
             try
             {
-                var snap = Status(full);      // 内部已加锁；托盘态走精简档，见 AppState.Status
+                // 内部已加锁；托盘态走精简档，见 AppState.Status。
+                // 历史点借 coreReady 在 EC 到位后立刻记，不等后面慢速展示段。
+                var snap = Status(full, s => historyMs = AppendHistory(s));
                 _frame = new SnapshotFrame(snap, full, started);
                 if (full) _fullTicks++; else _leanTicks++;
-                historyMs = AppendHistory(snap);
 
                 // 硬件档案预热（2026-11-08，2026-12-05 改成"开过窗才采"）：静默采一次，
                 // 用户点开硬件页就是 0 毫秒。等快照就绪再采是硬要求 —— Collect 要读 status

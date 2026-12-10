@@ -34,68 +34,81 @@ public sealed class StatusSnapshot : IDisposable
     /// </summary>
     public JsonObject Read(bool full)
     {
-        if (!full)
-        {
-            var t0 = Stopwatch.GetTimestamp();
-            var cpu = _cpu.Read();
-            var t1 = Stopwatch.GetTimestamp();
-            var gpu = _gpu.Read();
-            var t2 = Stopwatch.GetTimestamp();
-            var batt = _sys.Battery();
-            var t3 = Stopwatch.GetTimestamp();
+        // 先读核心三段，再补展示段。调用方也可以只调 Read(false) + ReadFullExtras，
+        // 在两者之间先做历史采样与 EC 相关判定（见 AppState.Status.BuildSnapshot）。
+        var snap = ReadCore();
+        if (full) ReadFullExtras(snap);
+        return snap;
+    }
 
-            UsCpu = Elapsed(t0, t1);
-            UsGpu = Elapsed(t1, t2);
-            UsBatt = Elapsed(t2, t3);
-            UsMem = UsNet = UsSys = UsDisp = UsDisk = 0;
+    /// <summary>没人看也必须准的三段：cpu / gpu / battery。</summary>
+    private JsonObject ReadCore()
+    {
+        var t0 = Stopwatch.GetTimestamp();
+        var cpu = _cpu.Read();
+        var t1 = Stopwatch.GetTimestamp();
+        var gpu = _gpu.Read();
+        var t2 = Stopwatch.GetTimestamp();
+        var batt = _sys.Battery();
+        var t3 = Stopwatch.GetTimestamp();
 
-            return new JsonObject { ["cpu"] = cpu, ["gpu"] = gpu, ["battery"] = batt };
-        }
+        UsCpu = Elapsed(t0, t1);
+        UsGpu = Elapsed(t1, t2);
+        UsBatt = Elapsed(t2, t3);
+        UsMem = UsNet = UsSys = UsDisp = UsDisk = 0;
 
-        var a0 = Stopwatch.GetTimestamp();
-        var cpuFull = _cpu.Read();
-        var a1 = Stopwatch.GetTimestamp();
-        var gpuFull = _gpu.Read();
+        return new JsonObject { ["cpu"] = cpu, ["gpu"] = gpu, ["battery"] = batt };
+    }
+
+    /// <summary>
+    /// 只有界面会看的展示段。慢（磁盘 IOCTL / SMART、显示枚举）且与 EC 无关，
+    /// 所以排在核心采样之后：烤机时 CPU 满载，这些段能拖到秒级，不能让它们挡住
+    /// EC 往返与历史点。超过预算就跳过磁盘档案（只有硬件页用），保留空数组维持形状。
+    /// </summary>
+    public void ReadFullExtras(JsonObject snap)
+    {
+        var budget = Stopwatch.StartNew();
         var a2 = Stopwatch.GetTimestamp();
         var mem = _sys.Memory();
         var a3 = Stopwatch.GetTimestamp();
-        var bat = _sys.Battery();
-        var a4 = Stopwatch.GetTimestamp();
         var net = _sys.Network();
-        var a5 = Stopwatch.GetTimestamp();
+        var a4 = Stopwatch.GetTimestamp();
         var sys = _sys.System();
-        var a6 = Stopwatch.GetTimestamp();
+        var a5 = Stopwatch.GetTimestamp();
         var disp = DisplaySensors.Read();
-        var a7 = Stopwatch.GetTimestamp();
-        var disk = DiskInfo();
-        var a8 = Stopwatch.GetTimestamp();
+        var a6 = Stopwatch.GetTimestamp();
 
-        UsCpu = Elapsed(a0, a1);
-        UsGpu = Elapsed(a1, a2);
         UsMem = Elapsed(a2, a3);
-        UsBatt = Elapsed(a3, a4);
-        UsNet = Elapsed(a4, a5);
-        UsSys = Elapsed(a5, a6);
-        UsDisp = Elapsed(a6, a7);
-        UsDisk = Elapsed(a7, a8);
+        UsNet = Elapsed(a3, a4);
+        UsSys = Elapsed(a4, a5);
+        UsDisp = Elapsed(a5, a6);
 
-        return new JsonObject
+        snap["memory"] = mem;
+        snap["network"] = net;
+        snap["system"] = sys;
+        snap["display"] = disp;
+
+        if (budget.Elapsed.TotalMilliseconds > FullExtraBudgetMs)
         {
-            ["cpu"] = cpuFull,
-            ["gpu"] = gpuFull,
-            ["memory"] = mem,
-            ["battery"] = bat,
-            ["network"] = net,
-            ["system"] = sys,
-            ["display"] = disp,
-            ["disk_info"] = disk,
-        };
+            snap["disk_info"] = new JsonArray();
+            UsDisk = 0;
+            return;
+        }
+        var disk = DiskInfo();
+        UsDisk = Elapsed(a6, Stopwatch.GetTimestamp());
+        snap["disk_info"] = disk;
     }
+
+    /// <summary>展示段的耗时预算（毫秒）。正常一排远低于这个值；超了就跳过磁盘档案。</summary>
+    private const double FullExtraBudgetMs = 400;
 
     // ---------------------------------------------------------------- 拆账（/api/debug/mem 用）
 
     /// <summary>最近一帧里各子块的自耗时（微秒）。只为回答"26 ms/秒到底花在哪"，不参与逻辑。</summary>
     public long UsCpu, UsGpu, UsMem, UsBatt, UsNet, UsSys, UsDisp, UsDisk;
+
+    /// <summary>四个展示段合计耗时（磁盘跳过时为 0），用于分辨"慢在 EC 还是慢在展示段"。</summary>
+    public long UsExtras => UsMem + UsNet + UsSys + UsDisp + UsDisk;
 
     private static long Elapsed(long from, long to)
         => (long)((to - from) * 1_000_000.0 / Stopwatch.Frequency);
