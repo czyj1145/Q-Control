@@ -322,6 +322,10 @@ internal static class UiShot
             """,
                     "https://github.com/czyj1145/Q-Control/releases/tag/v0.2.0"),
             ]),
+        // 自动更新装完/没装成那张结果卡：真机上只有升级时才出现，截图模式单独留个入口
+        // （否则每次改卡片样式都得真升一次版本才能看图）。
+        "update-done" => UiDialog.UpdateResultAsync(window, true, "0.2.14", null, askStar: true),
+        "update-failed" => UiDialog.UpdateResultAsync(window, false, "0.2.13", "安装包校验失败：SHA256 不匹配"),
         _ => null,
     };
 

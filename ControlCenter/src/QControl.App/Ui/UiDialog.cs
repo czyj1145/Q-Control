@@ -4,6 +4,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using ShapePath = System.Windows.Shapes.Path;
 
 namespace QControl.App.Ui;
 
@@ -79,14 +80,6 @@ internal static class UiDialog
         }
 
         var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var overlay = window.Overlay;
-
-        // ---- 遮罩 ----
-        var mask = new Grid
-        {
-            Background = new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0)),
-            Focusable = true,       // 收 Esc
-        };
 
         // ---- 卡片 ----
         var card = new Border { Style = (Style)window.FindResource("DialogCard") };
@@ -106,11 +99,9 @@ internal static class UiDialog
             HorizontalAlignment = HorizontalAlignment.Right,
         };
 
-        void Finish(string? key)
-        {
-            overlay.Children.Remove(mask);
-            completion.TrySetResult(key);
-        }
+        // Finish 由下面的 Present 装好；按钮只可能在卡片上屏之后被点到，
+        // 所以这里先占个位、不必担心点击时它还是 null。
+        Action<string?>? finish = null;
 
         for (var i = 0; i < choices.Count; i++)
         {
@@ -126,7 +117,7 @@ internal static class UiDialog
                 IsDefault = choice.Primary,
                 IsCancel = choice.Key == "cancel",
             };
-            button.Click += (_, _) => Finish(choice.Key);
+            button.Click += (_, _) => finish?.Invoke(choice.Key);
             buttons.Children.Add(button);
 
             // 勾选门：没勾上主按钮就是灰的；勾/取消勾实时跟着开合
@@ -147,8 +138,32 @@ internal static class UiDialog
 
         stack.Children.Add(buttons);
         card.Child = stack;
-        mask.Children.Add(card);
 
+        finish = Present(window, card, completion);
+        return completion.Task;
+    }
+
+    /// <summary>
+    /// 铺遮罩、挂卡片、收 Esc，返回"结束这次询问"的委托。
+    /// 所有叠层对话框共用这一条路：遮罩吃点击 ⇒ 客观上就是模态；Esc = 取消。
+    /// </summary>
+    private static Action<string?> Present(
+        MainWindow window, Border card, TaskCompletionSource<string?> completion)
+    {
+        var overlay = window.Overlay;
+        var mask = new Grid
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0)),
+            Focusable = true,       // 收 Esc
+        };
+
+        void Finish(string? key)
+        {
+            overlay.Children.Remove(mask);
+            completion.TrySetResult(key);
+        }
+
+        mask.Children.Add(card);
         mask.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Escape) return;
@@ -164,7 +179,175 @@ internal static class UiDialog
 
         overlay.Children.Add(mask);
         mask.Focus();
+        return Finish;
+    }
 
+    /// <summary>
+    /// 静默更新后的结果卡。不是"又一颗确定框"：这一条是"刚才那次安装到底成没成"的唯一答复，
+    /// 所以做成状态卡 —— 徽章给结论、版本号给证据、正文只留一句要紧的话。
+    /// </summary>
+    /// <param name="ok">版本对上了才算成功，不能拿交接标记里的目标版本当既成事实。</param>
+    /// <param name="current">当前实际版本：成功时就是新版本，失败时如实报出旧版本。</param>
+    /// <param name="askStar">只在装成功时请求 Star；失败时别趁机要赞。</param>
+    public static Task<string?> UpdateResultAsync(
+        FrameworkElement ctx, bool ok, string current, string? error, bool askStar = false)
+    {
+        if (Window.GetWindow(ctx) is not MainWindow window)
+            return Task.FromResult<string?>(null);
+
+        var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var card = new Border
+        {
+            Style = (Style)window.FindResource("DialogCard"),
+            Padding = new Thickness(22, 20, 22, 18),
+        };
+        var stack = new StackPanel();
+
+        // ---- 头：状态徽章 + 结论 + 版本号 ----
+        var head = new Grid();
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var badge = new Border
+        {
+            Width = 42,
+            Height = 42,
+            CornerRadius = new CornerRadius(12),
+            Background = (Brush)window.FindResource(ok ? "OkSoftBrush" : "HotSoftBrush"),
+            Child = new ShapePath
+            {
+                Data = ok ? Icons.Check : Icons.Alert,
+                Width = 20,
+                Height = 20,
+                Stretch = Stretch.Uniform,
+                Stroke = (Brush)window.FindResource(ok ? "OkBrush" : "HotBrush"),
+                StrokeThickness = 2.1,
+                StrokeLineJoin = PenLineJoin.Round,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 0, 14, 0),
+        };
+        Grid.SetColumn(badge, 0);
+        head.Children.Add(badge);
+
+        var headline = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 1, 0, 0),
+        };
+        headline.Children.Add(new TextBlock
+        {
+            Text = ok ? "更新完成" : "这次没装上",
+            Style = (Style)window.FindResource("DialogTitle"),
+            FontSize = 16,
+        });
+        headline.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 8, 0, 0),
+            Children =
+            {
+                new Border
+                {
+                    Background = (Brush)window.FindResource("Panel2Brush"),
+                    BorderBrush = (Brush)window.FindResource(ok ? "OkBrush" : "HotBrush"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(7, 2, 7, 3),
+                    Child = new TextBlock
+                    {
+                        Text = "v" + current.TrimStart('v', 'V'),
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = (Brush)window.FindResource(ok ? "OkBrush" : "HotBrush"),
+                    },
+                },
+                new TextBlock
+                {
+                    Text = ok ? "已是最新版本" : "当前版本仍在运行",
+                    FontSize = 11.5,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(10, 0, 0, 0),
+                    Foreground = (Brush)window.FindResource("DimBrush"),
+                },
+            },
+        });
+        Grid.SetColumn(headline, 1);
+        head.Children.Add(headline);
+        stack.Children.Add(head);
+
+        // ---- 分隔 + 一句话正文 ----
+        stack.Children.Add(new Border
+        {
+            Height = 1,
+            Background = (Brush)window.FindResource("LineBrush"),
+            Margin = new Thickness(0, 18, 0, 0),
+        });
+        var wantStar = ok && askStar;
+        var body = wantStar
+            ? "给个Star吧！你的支持是我坚持下去的动力。"
+            : ok
+              ? "控制中心已自动重启并载入新版本，设置和配置都保持原样。"
+              : (string.IsNullOrWhiteSpace(error) ? "" : error.Trim() + "\n")
+                + "可以稍后在「关于 › 检查更新」里重试。";
+        stack.Children.Add(new TextBlock
+        {
+            Text = body,
+            Style = (Style)window.FindResource("DialogBody"),
+            Margin = new Thickness(0, 13, 0, 0),
+        });
+
+        // ---- 按钮：成功时多一颗 ghost 的「给个 Star」，「知道了」仍是默认 ----
+        // Finish 由下面的 Present 装好；按钮只可能在卡片上屏之后被点到。
+        Action<string?>? finish = null;
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 20, 0, 0),
+        };
+        if (wantStar)
+        {
+            var star = new Button
+            {
+                Style = (Style)window.FindResource("DialogGhostButton"),
+                Margin = new Thickness(0, 0, 8, 0),
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Children =
+                    {
+                        UiKit.Icon(Icons.Star, 13, 1.7),
+                        new TextBlock
+                        {
+                            Text = "给个 Star",
+                            Margin = new Thickness(6, 0, 0, 0),
+                            Foreground = (Brush)window.FindResource("TxtBrush"),
+                        },
+                    },
+                },
+            };
+            buttons.Children.Add(star);
+            star.Click += (_, _) => finish?.Invoke("star");
+        }
+
+        var button = new Button
+        {
+            Content = "知道了",
+            Style = (Style)window.FindResource("DialogPrimaryButton"),
+            IsDefault = true,
+        };
+        buttons.Children.Add(button);
+        card.Loaded += (_, _) => button.Focus();
+        stack.Children.Add(buttons);
+
+        card.Child = stack;
+        finish = Present(window, card, completion);
+        button.Click += (_, _) => finish?.Invoke("ok");
         return completion.Task;
     }
 

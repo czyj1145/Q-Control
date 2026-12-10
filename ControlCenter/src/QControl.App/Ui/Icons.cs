@@ -113,6 +113,15 @@ public static class Icons
     /// <summary>SVG #ic-refresh</summary>
     public static readonly Geometry Refresh = Make("M 20,11.5 A 8,8 0 1 0 17.4,17.8 M 20,5.5 L 20,11.5 L 14,11.5");
 
+    /// <summary>完成态的大对勾（更新完成卡片）。单独画而不是复用 Shield：徽章里要一眼看出是勾。</summary>
+    public static readonly Geometry Check = Make("M 5,12.4 L 9.9,17.2 L 19,6.8");
+
+    /// <summary>失败态的感叹号（更新没装成）。末段是圆头短笔，画出来就是一个点。</summary>
+    public static readonly Geometry Alert = Make("M 12,4.2 L 12,13.4 M 12,18.4 L 12.01,18.4");
+
+    /// <summary>五角星（更新完成卡片里"给个 Star"的按钮图标）。</summary>
+    public static readonly Geometry Star = Make("M 12,3 L 14.7,8.7 L 21,9.6 L 16.4,14.1 L 17.5,20.4 L 12,17.3 L 6.5,20.4 L 7.6,14.1 L 3,9.6 L 9.3,8.7 Z");
+
     /// <summary>SVG #ic-board</summary>
     public static readonly Geometry Board = Make("M 5.2,3 H 18.8 A 2.2,2.2 0 0 1 21,5.2 V 18.8 A 2.2,2.2 0 0 1 18.8,21 H 5.2 A 2.2,2.2 0 0 1 3,18.8 V 5.2 A 2.2,2.2 0 0 1 5.2,3 Z M 7.7,6.5 H 10.8 A 1.2,1.2 0 0 1 12,7.7 V 10.8 A 1.2,1.2 0 0 1 10.8,12 H 7.7 A 1.2,1.2 0 0 1 6.5,10.8 V 7.7 A 1.2,1.2 0 0 1 7.7,6.5 Z M 15.5,7.5 L 18,7.5 M 15.5,10 L 18,10 M 15.5,12.5 L 18,12.5 M 8,15 L 8,18 M 12,15 L 12,18 M 16,15 L 16,18");
 

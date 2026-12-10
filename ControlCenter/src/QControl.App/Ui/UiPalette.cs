@@ -205,6 +205,8 @@ internal sealed class UiPalette
         res["Acc2Brush"] = Solid(Acc2);
         res["OkBrush"] = Solid(Ok);
         res["Ok2Brush"] = Solid(Ok2);
+        // 成功态徽章的淡底（更新完成卡片）：跟 WarnSoftBrush 同一个透明度口径。
+        res["OkSoftBrush"] = Solid(WithAlpha(Ok, 0x1e));
         res["WarnBrush"] = Solid(Warn);
         // 警告块的淡底（确认框里的「未适配机型」那一段）：1px 描边 + 8% 填充太重，
         // 只铺底色、把描边留给左侧那根 3px 竖条。

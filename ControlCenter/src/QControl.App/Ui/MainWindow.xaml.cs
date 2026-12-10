@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
@@ -306,8 +307,28 @@ public partial class MainWindow : Window
         var current = AppState.AppVersion;
         var target = result.Version.TrimStart('v', 'V');
         var ok = result.Ok && string.Equals(target, current, StringComparison.OrdinalIgnoreCase);
-        await UiDialog.UpdateResultAsync(
-            this, ok, current, ok ? null : result.Error);
+        var picked = await UiDialog.UpdateResultAsync(
+            this, ok, current, ok ? null : result.Error, askStar: ok);
+        if (picked == "star") OpenStarPage();
+    }
+
+    /// <summary>
+    /// 从更新完成卡片跳到仓库页点 Star。地址取自 UpdateChecker 那份唯一真源，
+    /// 并且只放行 https —— 更新源被劫持时不能靠一张卡片把人送到别处。
+    /// </summary>
+    private void OpenStarPage()
+    {
+        var url = Updates.UpdateChecker.GitHubRepo;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https") return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true });
+            Toast("已在浏览器打开仓库页，Star 一下就收工", true);
+        }
+        catch (Exception ex)
+        {
+            Toast("打不开浏览器：" + ex.Message, false);
+        }
     }
 
     // ---------------------------------------------------------------- 窗口外观
