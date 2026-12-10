@@ -508,7 +508,7 @@ public sealed class GmWmi : IDisposable
         if (now - _lastFailLogAt < 15) return;
         _lastFailLogAt = now;
         var dir = isWrite ? "写" : "读";
-        var spent = seconds > 0 ? $" {seconds * 1000:0} ms" : "";
+        var spent = seconds > 0 ? $"（本次阻塞 {seconds * 1000:0} ms）" : "";
         Console.Error.WriteLine($"[ec] 往返失败 {CmdTable.Hex(sub)} {dir}{spent}：{reason}");
     }
 
@@ -804,9 +804,12 @@ public sealed class GmWmi : IDisposable
         if (task.Wait(ExchangeTimeoutMs))
             return task.GetAwaiter().GetResult();
 
-        var reason = $"EC 未响应：一次往返超过 {ExchangeTimeoutMs / 1000} 秒没有返回。"
-                     + "固件可能卡在一条命令上。控制中心会在冷却后自动用一条读重试，"
-                     + "反复出现时请拔电 30 秒后再启动本程序。";
+        // 8 秒是看门狗的判定阈值，不是这一次调用实际等了多久：Put 是同步 COM，
+        // 放弃等待后那条线程仍可能阻塞几分钟才抛。两件事分开说，免得日志里出现
+        // "往返失败 580720 ms：超过 8 秒没有返回" 这种自相矛盾的结论。
+        var reason = $"EC 未响应：超过 {ExchangeTimeoutMs / 1000} 秒未返回（看门狗判定阈值，"
+                     + "同步调用实际等待时间可能更长）。固件可能卡在一条命令上。"
+                     + "控制中心会在冷却后自动用一条读重试，反复出现时请拔电 30 秒后再启动本程序。";
         attempt.Abandoned = true;                 // 那条线程从此不许再动缓冲区
         Channel.Arm(reason, task, NowSec);
         Console.Error.WriteLine(

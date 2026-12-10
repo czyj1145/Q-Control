@@ -56,8 +56,11 @@ internal static class UiHeartbeat
     /// </summary>
     public static void Phase(string phase) => Volatile.Write(ref _phase, phase);
 
-    /// <summary>一轮刷新的收尾步骤。跨过它的那段间隔是定时器的正常等待，不是慢步骤。</summary>
-    private const string IdleStep = "刷新:空闲";
+    /// <summary>
+    /// 一轮工作的收尾步骤：跨过它们的间隔是等待定时器或用户操作，不是代码执行时间。
+    /// 定时器的 500 ms 与两次调色之间的间隔都会超过 300 ms 阈值，必须在这里截断。
+    /// </summary>
+    private static readonly string[] BoundarySteps = ["刷新:空闲", "背光:下发收尾"];
 
     /// <summary>
     /// 推进一步（同时更新 <see cref="Phase"/>，并进环形记录）。
@@ -74,18 +77,20 @@ internal static class UiHeartbeat
         Volatile.Write(ref _phase, step);
         Interlocked.Exchange(ref _lastStepMs, (long)(now * 1000));
 
-        // 走到本轮刷新的收尾步骤后，清掉计时基准：下一拍开头那次 Step 与它之间隔的是
-        // DispatcherTimer 的等待（稳态 500 ms），不是任何一段代码的执行时间。
-        // 拿 300 ms 阈值去判这段空闲，会在稳态下每 5 秒误报一条"刷新:空闲 用了 500 ms"。
-        // 清掉后 last == 0，下一拍不进入下面的判定；同一拍内部各步骤之间照常检测。
-        if (step == IdleStep) Interlocked.Exchange(ref _lastStepMs, 0);
+        // 收尾步骤之后清掉计时基准：下一次 Step 与它之间隔的是定时器等待或用户操作，
+        // 不是任何一段代码的执行时间。拿 300 ms 阈值去判，稳态下会每 5 秒误报一条
+        // "刷新:空闲 用了 500 ms"，调色时也会把两次操作之间的间隔记成慢步骤。
+        // 清掉后 last == 0，下一次不进入下面的判定；同一轮内部各步骤之间照常检测。
+        if (Array.IndexOf(BoundarySteps, step) >= 0) Interlocked.Exchange(ref _lastStepMs, 0);
 
         // 慢步骤：单段超过 300 ms 就记一行（限频 5 秒）。
         // 冻结通常不是突然发生的 —— 先是 46 ms 变成 300 ms、再变成几秒，那一行是退化曲线。
+        // 写 stdout 而不是 stderr：ERR 留给看门狗、往返失败这类真故障，
+        // 也避免观测行触发自动记录的 ERR 触发器。
         if (last > 0 && now - last / 1000.0 > 0.3 && now - _lastSlowLogged > 5)
         {
             _lastSlowLogged = now;
-            Console.Error.WriteLine($"[ui] 慢步骤：{prev} 用了 {(now - last / 1000.0) * 1000:0} ms");
+            Console.WriteLine($"[ui] 慢步骤：{prev} 用了 {(now - last / 1000.0) * 1000:0} ms");
         }
 
         var n = Interlocked.Increment(ref _stepCount);
