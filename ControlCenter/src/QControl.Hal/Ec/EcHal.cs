@@ -381,7 +381,7 @@ public sealed class EcHal : IDisposable
     /// 唯一的例外是**采集探针**（<see cref="OpenWriteProbe"/>）：它只替第一道门开一条缝
     /// （白名单子命令 + TTL），其余几道一个字都不放宽。
     /// </summary>
-    private void RequireWrite(EcCommand cmd)
+    private void RequireWrite(EcCommand cmd, bool escape = false)
     {
         // ★ 判定依据是**实际下发的组号**，不是子命令号，也不只是方向标记：
         //   `/api/ec/raw` 允许覆盖组号，`Read` 方向 + 写组一样会发出真实写帧
@@ -393,7 +393,10 @@ public sealed class EcHal : IDisposable
             throw new WriteDeniedException(deny);
 
         var dev = _device();
-        if (!dev.WritesAllowed && !ProbeAllows(cmd.Sub))
+        // ⚠️ escape 只放这一道（2026-12-10）：交还风扇是**恢复动作**，
+        //    "机型未验证"不该变成"永远交不回去"的理由。禁写名单 / 管理员 / 总闸 /
+        //    arm 四道门照样要走 —— 那几道是安全边界，不是"不确定"。
+        if (!escape && !dev.WritesAllowed && !ProbeAllows(cmd.Sub))
             throw new WriteDeniedException(dev.DenyHint());
 
         // 非管理员：WMI 会接受但不生效 ⇒ 拒绝（见 AdminWriteDeniedHint 的实测注释）
@@ -411,7 +414,9 @@ public sealed class EcHal : IDisposable
                 + "需要先二次确认授权（arm）；若刚刚确认过，可能是另一个操作同时用掉了那份授权，请重试。");
 
         // ⑥ 写入速率：熔断期一律不发（到点自动恢复，不需要人工干预）
-        if (!_storm.Allow(Now()))
+        //    ⚠️ escape（交还风扇）不受熔断限制：熔断恰恰是"EC 已经不舒服"的时候，
+        //    这时候更需要把风扇还给固件，而不是把它继续钉在我们的值上。
+        if (!escape && !_storm.Allow(Now()))
             throw new WriteDeniedException(_storm.BlockMessage(Now()));
     }
 
@@ -492,13 +497,13 @@ public sealed class EcHal : IDisposable
     ///    缓存更新成没写进去的值（界面显示 55%，EC 里其实还是上一次的转速）。
     /// </para>
     /// </summary>
-    private EcFrame Exchange(EcCommand cmd, double? gap = null)
+    private EcFrame Exchange(EcCommand cmd, double? gap = null, bool escape = false)
     {
         // 「这条算不算写」与我们实际发出去的组号必须一致（见 RequireWrite 的注释）。
         var isWrite = cmd.WritesTo(_ec);
         try
         {
-            RequireWrite(cmd);
+            RequireWrite(cmd, escape);
         }
         catch (WriteDeniedException e)
         {
@@ -519,7 +524,7 @@ public sealed class EcHal : IDisposable
         try
         {
             var frame = new EcFrame(_io.Exchange(req.ToArray(), group, cmd.Sub,
-                verifyEcho: verifyEcho, gap: gap, isWrite: isWrite));
+                verifyEcho: verifyEcho, gap: gap, isWrite: isWrite, escape: escape));
             if (isWrite) Record(cmd, EcWriteOutcome.Ok, frame.Hex, null);
             return frame;
         }
@@ -1098,11 +1103,12 @@ public sealed class EcHal : IDisposable
     /// 一次 arm 只够一次写（见 <see cref="Armed"/>），不会留下长期授权。
     /// </para>
     /// </summary>
-    public JsonObject SetFanControl(bool takeOver)
+    public JsonObject SetFanControl(bool takeOver, bool escape = false)
     {
         var sub = Sub("omcc");
         Arm(sub, ttl: 5);
-        var f = Exchange(EcCommand.Write(sub, EcArgs.FromD0(takeOver ? 1u : 0u)), _ec.MinGap);
+        var f = Exchange(EcCommand.Write(sub, EcArgs.FromD0(takeOver ? 1u : 0u)), _ec.MinGap,
+                         escape: escape);
         lock (_fanCtlLock) _fanControlTaken = takeOver;
 
         return new JsonObject
@@ -1143,10 +1149,26 @@ public sealed class EcHal : IDisposable
         {
             throw;
         }
-        catch
+        catch (EcTransportException)
         {
-            // 固件不认这条命令：不是致命错误，UFA 继续写。
-            lock (_fanCtlLock) _fanControlTaken = true;   // 别每拍都重试这条
+            throw;      // 已经是"通道这一发没成"，别把它再包一层
+        }
+        catch (Exception e)
+        {
+            // ⚠️ **失败就绝不能再写 UFA**（2026-12-10 改；旧写法是 catch 掉之后照样写）。
+            //
+            // 原厂 2026-12-09 抓包里 5 次接管全是 `0x0206=1` → `0x0205`，顺序是固件状态机
+            // 的要求。只写 UFA 不立标志 = 在 EC 里留一个"转速生效了、但没人声明接管"的
+            // 半状态：风扇钉在那个值上、原厂控制台启动时以为被第三方接管（风扇页初始化
+            // 走不通，表现是白屏）、关机时固件等一个不会来的交还（表现是关机慢）。
+            //
+            // 旧注释说"老机器可能不认 0x0206，UFA 依然是唯一可用的控制手段" —— 这个前提
+            // 站不住：0x0206 和 0x0205 同属 0xFB00 写组，认 UFA 的固件不会单独不认接管标志；
+            // 真不认的时候，写进去的 UFA 同样不生效。宁可这一次不接管（上层如实记失败），
+            // 也不能留半条状态在 EC 里。
+            throw new EcTransportException(
+                "风扇接管标志 0x0206=1 写不进去（" + e.Message + "）：已放弃本次下发，"
+                + "不在没有接管标志的情况下写转速。", e);
         }
     }
 
@@ -1187,12 +1209,15 @@ public sealed class EcHal : IDisposable
             throw new InvalidOperationException("机型档案没有声明 ec.cmd.fan，无法交回风扇");
 
         // ① 先清接管标志。这一步失败就整件事失败（理由见上面的失败语义）。
-        SetFanControl(false);           // 内部 arm；被拒时抛 WriteDeniedException
+        //    ⚠️ escape = true：交还是**恢复动作**，机型未验证那道闸门不该挡它，
+        //    否则采集一结束就再也没有第二次机会把风扇交回去（见 GmWmi.GateHard）。
+        //    「原厂在跑 / 关机中」那道硬闸门照样有效，绕不过。
+        SetFanControl(false, escape: true);   // 内部 arm；被拒时抛 WriteDeniedException
 
         // ② 三路 UFA 全写 0xFF（= 交回值）。按槽名写，与 SetFans 同一个映射。
         var args = EcArgs.Empty;
         foreach (var slot in _ec.FanSlots.Take(3)) args = args.With(slot, 0xFFu);
-        var f = Exchange(EcCommand.Write(fanSub, args), _ec.MinGap);
+        var f = Exchange(EcCommand.Write(fanSub, args), _ec.MinGap, escape: true);
 
         // 交回之后 EC 里不再有"我们钉的值"，对外别再报 DutyApplied
         _duty = [null, null, null];

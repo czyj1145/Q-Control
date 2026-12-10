@@ -409,8 +409,13 @@ public sealed partial class AppState : IDisposable
             Console.WriteLine("[ec] " + GmWmi.OwnerBusyMessage
                               + $"（互斥体 {io.EcOwnerName}）");
 
-        io.Gate = () => _shuttingDown ? ShutdownReason
-                          : _ecBlock ?? UntrustedEcNote();
+        // 两道闸门（2026-12-10 拆开）：
+        //   GateHard = 「原厂在跑 / 关机中」—— 通道真的被别人占着，连交还风扇也绕不过；
+        //   Gate     = 再加上「这台机型没验证过」—— 只挡普通收发，ReleaseToEc 用 escape 穿过去。
+        // 现场（隐星 G15）：采集里扫速把风扇写到 100%，采集一结束 AdoptStep 归零 ⇒ 闸门重新
+        // 落下 ⇒ 之后任何交还都被挡回，风扇钉死且没有第二次机会。拆开就是为了堵这个洞。
+        io.GateHard = () => _shuttingDown ? ShutdownReason : _ecBlock;
+        io.Gate = () => _ecBlock ?? UntrustedEcNote();
 
         _ec = new EcHal(io, () => Current, _model);
         _fanHw = new EcFanHardware(_ec);

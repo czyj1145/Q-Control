@@ -158,6 +158,29 @@ internal static class MachineAdopt
         //          那条自检测的是"读得多快"，前面写东西会让它测出的间隔不作数。
         var sweepOut = FanSweepProbe.Run(st, probe, stage, () => st.ObserveStopRequested);
         report["fan_sweep"] = sweepOut.Json.DeepClone();
+
+        // 扫速交还失败 ⇒ **再补一次**（2026-12-10）。
+        // 不补的后果：风扇钉在最后一档、`0x0206` 留在 EC 里，只有重启/睡眠唤醒能清；
+        // 而且采集一结束闸门就落下，之后再没有合法路径交还（ReleaseToEc 现在带 escape，
+        // 就是为了让这一次重试真的发得出去）。失败也要如实写进采集包。
+        if (sweepOut.Json["released"] is JsonValue relV && relV.TryGetValue<bool>(out var released) && !released)
+        {
+            try
+            {
+                st.Ec.ReleaseToEc();
+                sweepOut.Json["released"] = true;
+                sweepOut.Json["released_retry"] = true;
+                report["fan_sweep"] = sweepOut.Json.DeepClone();
+            }
+            catch (Exception e)
+            {
+                var ns = sweepOut.Json["notes"] as JsonArray ?? new JsonArray();
+                ns.Add("风扇交回固件重试仍失败（风扇可能停在最后一档，重启或睡眠唤醒可复位）：" + e.Message);
+                sweepOut.Json["notes"] = ns;
+                report["fan_sweep"] = sweepOut.Json.DeepClone();
+            }
+        }
+
         if (CancelAbort() is { } cancelled3) return cancelled3;
         if (ContendedAbort() is { } aborted2) return aborted2;
 
@@ -308,6 +331,47 @@ internal static class MachineAdopt
                         if (st.VendorEcAlive || st.ObserveStopRequested) break;
                         var left = Math.Max(0, (int)Math.Ceiling((waitUntil - DateTime.UtcNow).TotalSeconds));
                         stage($"请现在打开原厂控制中心 · 还剩 {left} 秒（打开后自动继续）…");
+                    }
+
+                    // ⚠️ **进程起来 ≠ 界面起来了**（2026-12-10，隐星 G15 现场）。
+                    //
+                    // 旧写法只等 `VendorEcAlive`：用户双击原厂，进程一秒内出现，这里立刻放行，
+                    // 紧接着 Observe 就用**高频轮询**压上去（当时是零 sleep，约 500 次/秒的
+                    // WMI 整类枚举），而原厂的主窗口还在初始化、正在做它自己的那几拍 EC 查询。
+                    // 两边的查询排在同一个 `WmiPrvSE` 队列里 —— 原厂界面就一直白屏不渲染。
+                    // 用户看到的就是「采集到要打开原厂的时候，原厂打不开」。
+                    //
+                    // 所以先等**主窗口真的画出来**（VendorUi == WindowReady），再多给它
+                    // 1.5 秒把启动期那几拍查询做完，然后才开始抓帧。
+                    const int uiWaitSeconds = 25;
+                    const int uiSettleMs = 1500;
+                    if (st.VendorEcAlive && !st.ObserveStopRequested)
+                    {
+                        var uiUntil = DateTime.UtcNow.AddSeconds(uiWaitSeconds);
+                        var uiReady = false;
+                        while (!st.ObserveStopRequested && DateTime.UtcNow < uiUntil)
+                        {
+                            if (st.VendorUi() == VendorUiState.WindowReady) { uiReady = true; break; }
+                            stage("原厂正在启动，等它的界面画出来再开始抓（这时压上去会把它顶成白屏）…");
+                            Thread.Sleep(500);
+                        }
+
+                        if (uiReady)
+                        {
+                            Thread.Sleep(uiSettleMs);   // 启动后还会连着读几拍 EC
+                        }
+                        else
+                        {
+                            // 25 秒还画不出界面 ⇒ 原厂自己已经不对劲了。这时候再拿轮询压上去，
+                            // 只会把"白屏"变成"白屏 + 卡死"，而且也抓不到任何写命令（它根本没在发）。
+                            // 宁可跳过引导、把原因如实写进报告。
+                            stage("原厂界面 25 秒没出来，跳过引导（不抓帧）…");
+                            selfCheck.Add(
+                                "引导原厂：进程起来了，但主窗口 " + uiWaitSeconds + " 秒没画出来，"
+                                + "已跳过抓帧。这通常说明原厂自己卡在启动上（EC 可能已经不响应）——"
+                                + "请退出原厂、拔电源长按 30 秒后再采一次。");
+                            observeSeconds = 0;
+                        }
                     }
                 }
                 finally

@@ -46,8 +46,15 @@ internal static class FanSweepProbe
     /// <summary>换档后等多久再采：风扇从 40% 到 100% 实测 2~4 秒（大惯量叶轮）。</summary>
     private const int HoldMs = 2600;
 
-    /// <summary>每帧间隔。与观察那一段的 250 ms 同量级，但这里只有十几帧，慢一点更稳。</summary>
-    private const int SampleMs = 320;
+    /// <summary>
+    /// 每帧间隔（2026-12-10：320 → 800）。
+    ///
+    /// 原厂读状态的实测节奏是 6.1~6.6 秒一次（2026-12-09 抓包，300 秒 35 帧）。
+    /// 320 ms 在这台 G15 上等于把 EC 的占用率抬到 10%（往返实测 25~46 ms），
+    /// 比原厂高一个数量级 —— 而扫速要的只是"这一档稳定后的转速"，不需要高频。
+    /// 800 ms × 7 帧仍然够 <see cref="FanLayoutAdvisor"/> 判形状（两档共 ~11 秒）。
+    /// </summary>
+    private const int SampleMs = 800;
 
     /// <summary>每一档采几帧。两档共 14 帧，够 <see cref="FanLayoutAdvisor"/> 判形状。</summary>
     private const int FramesPerStep = 7;
@@ -149,11 +156,28 @@ internal static class FanSweepProbe
         }
     }
 
-    /// <summary>能不能扫：只读 / 无写权限 / 非管理员 / 档案没有风扇命令，都不扫。</summary>
+    /// <summary>能不能扫：只读 / 未适配机型 / 无写权限 / 非管理员 / 档案没有风扇命令，都不扫。</summary>
     private static string? SkipReason(AppState st, bool requested)
     {
         if (!requested)
             return "只读采集：一个字节都不写，风扇扫速跳过（风扇偏移只能靠通用档案继承）。";
+
+        // ⚠️ **未适配机型一律不扫速**（2026-12-10 加，判据与 SysReadPolicy / EcReadGuard 同源）。
+        //
+        // 现场（2026-12-10，隐星 G15 / SKU 58 / 老固件）：用户点「一键采集」，程序在
+        // 这台没验证过的固件上第一次写风扇 —— `0x0206=1` 然后 `0x0205=100%` —— 采集过程中
+        // EC 卡死：读不到数据、原厂控制台打不开（白屏）、关机要长按电源键。
+        //
+        // `0x0205` 是**唯一会让风扇钉在一个值上的命令**：写进去之后固件不再按自己的曲线跑，
+        // 要交回必须 `0x0206=0` + 三路 UFA=`0xFF` 两条都成。一旦卡死在写的当口，这两条都发不出去。
+        // 收益（认出哪两个偏移是 fan1/fan2）远小于风险（用户得拔电）。
+        //
+        // 和 `0x0207` 一样的道理：**没证据就先不发**。要风扇偏移，等这台机器有了自己的档案
+        // （作者按实测给一份），别拿它的固件去赌。
+        if (!st.Current.MachineTrusted)
+            return "未适配机型（型号名没命中档案）：不写风扇。0x0205 会把转速钉住，"
+                   + "万一交不回去只能重启；等这台机器有了自己的档案再扫。";
+
         if (st.Ec.Spec.Sub("fan") <= 0)
             return "机型档案没有声明 ec.cmd.fan，没有可写的风扇命令。";
         if (st.Ec.Spec.Fans <= 0)

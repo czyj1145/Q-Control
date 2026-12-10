@@ -73,6 +73,26 @@ public sealed class GmWmi : IDisposable
     private readonly Stopwatch _sinceLastCall = Stopwatch.StartNew();
 
     private ManagementObject? _instance;
+
+    /// <summary>
+    /// **观察专用的常驻实例句柄**（只给 <see cref="PeekBuffer"/> 用）。
+    ///
+    /// <para>
+    /// 为什么单独一只、为什么不 Dispose（2026-12-10）：观察段是**零 sleep 的高频轮询**
+    /// （`MachineObserve.PeekSleepMs`，最长 150 秒），旧写法每拍都走
+    /// <see cref="FindInstance"/> —— 也就是每拍一次 `ManagementClass.GetInstances()`
+    /// 整类枚举 + 新建一个 `ManagementObject`（含属性字典，约 50 KB）+ Dispose。
+    /// 500 拍/秒 ≈ 25 MB/秒的原生与托管分配，而且这 500 次**整类枚举**打在
+    /// `WmiPrvSE` 上，和原厂控制中心的同步查询排同一个队列 —— 原厂界面卡住时，
+    /// 我们自己的轮询就是最可疑的邻居。
+    /// </para>
+    /// <para>
+    /// 改成"一只对象 + 每拍 Get 一次"之后：不枚举、不分配，每次只剩一次
+    /// `IWbemServices::Get`。实例路径在这台机器上稳定（类实例是单例），
+    /// `Get` 拿到的就是**这一时刻**的新值，语义与枚举后取第一个一致。
+    /// </para>
+    /// </summary>
+    private ManagementObject? _peekMo;
     /// <summary>
     /// 上一次成功拿到的 WMI 实例路径（含命名空间 + InstanceName）。
     /// 有了它就不必每拍再全枚举一遍类实例 —— 那是每拍分配 50 KB 里最大的一块。
@@ -183,6 +203,25 @@ public sealed class GmWmi : IDisposable
     /// </para>
     /// </summary>
     public Func<string?>? Gate { get; set; }
+
+    /// <summary>
+    /// **连"交还风扇"也要尊重**的闸门：原厂占用 EC、正在关机。
+    ///
+    /// <para>
+    /// 为什么要和 <see cref="Gate"/> 分成两道（2026-12-10）：`Gate` 里混着两种完全不同性质的
+    /// 拦截 —— 「原厂在跑 / 关机中」（**别人正在用这条通道**，我们再发就是往在途命令上顶）
+    /// 和 「这台机型没验证过」（**只是我们不确定，通道本身是空的**）。
+    /// 后者对"读"和"扫速"该拦，但对**把风扇还给固件**（<see cref="EcHal.ReleaseToEc"/>）
+    /// 绝不能拦：那是唯一能把机器恢复到固件自己控制权的动作。
+    /// </para>
+    /// <para>
+    /// 现场（2026-12-10，隐星 G15 / 未适配机型）：采集里扫速写了 `0x0205 = 100%`，
+    /// 采集一结束 `AdoptStep` 归零 ⇒ `Gate` 重新落下 ⇒ 之后任何 `ReleaseToEc` 都被挡回。
+    /// 于是风扇钉在 100%、`0x0206` 留在 EC 里，**没有任何合法路径能交还**，
+    /// 只能重启或睡眠唤醒。这道闸门就是给那条路开的口子。
+    /// </para>
+    /// </summary>
+    public Func<string?>? GateHard { get; set; }
 
     /// <summary>
     /// 上一条发出去的命令是不是写（决定这一条要等哪个间隔）。
@@ -309,7 +348,7 @@ public sealed class GmWmi : IDisposable
     /// <exception cref="EcTransportException">长度不符 / 回显始终被抢 / WMI 异常。</exception>
     public byte[] Exchange(byte[] request, ushort group, ushort sub,
                            bool verifyEcho, double? gap = null, int? attempts = null,
-                           bool isWrite = false)
+                           bool isWrite = false, bool escape = false)
     {
         if (request.Length != BufferSize)
             throw new ArgumentException($"请求缓冲区必须是 {BufferSize} 字节", nameof(request));
@@ -352,10 +391,18 @@ public sealed class GmWmi : IDisposable
             if (latchBlock is not null)
                 throw new EcTransportException(latchBlock);
 
-            // 外部闸门（原厂占用 EC）先于断路器：它不是链路故障，不进失败计数、不触发探针。
-            // 抛 EcTransportException 是为了让所有调用方走同一条"EC 现在不可用"的路径 ——
-            // 读路径据此整行隐藏、写路径如实回失败，绝不假装成功。
-            if (Gate?.Invoke() is { } blocked)
+            // 「原厂在跑 / 关机中」先判，**escape 也绕不过**：那时候通道真的被别人占着，
+            // 再发一条就是往人家在途的命令上顶第二条。这条没有例外。
+            if (GateHard?.Invoke() is { } hard)
+                throw new EcTransportException(hard);
+
+            // 外部闸门（原厂占用 EC / 机型未验证）先于断路器：它不是链路故障，不进失败计数、
+            // 不触发探针。抛 EcTransportException 是为了让所有调用方走同一条"EC 现在不可用"
+            // 的路径 —— 读路径据此整行隐藏、写路径如实回失败，绝不假装成功。
+            //
+            // escape = true 只给「把风扇还给固件」这一条路（ReleaseToEc）：那是恢复动作，
+            // 机型未验证不该成为"永远交不回去"的理由。理由见 GateHard 的注释。
+            if (!escape && Gate?.Invoke() is { } blocked)
                 throw new EcTransportException(blocked);
 
             // 断路器先于节流：断开时不光是"别发"，连那 0.45 s 的等待也不该白等 ——
@@ -958,19 +1005,34 @@ public sealed class GmWmi : IDisposable
     {
         lock (_lock)
         {
-            var mo = FindInstance()
-                ?? throw new EcTransportException("未找到 RW_GMWMI 实例（需要管理员权限？）");
+            var mo = _peekMo;
+            if (mo is null)
+            {
+                mo = _peekMo = FindInstance()
+                    ?? throw new EcTransportException("未找到 RW_GMWMI 实例（需要管理员权限？）");
+            }
+
             try
             {
-                var value = mo["BufferBytes"];
-                return AsBytes(value)
-                    ?? throw new EcTransportException(
-                        $"BufferBytes 类型未识别（{value?.GetType().Name ?? "null"}）");
+                // 同一个对象再 Get 一次 = 从 provider 重新取全部属性。
+                // 比 FindInstance() 省掉两件事：`GetInstances()` 的整类枚举，
+                // 以及每拍新建/销毁一个 ManagementObject（含属性字典，约 50 KB）。
+                mo.Get();
             }
-            finally
+            catch
             {
-                mo.Dispose();
+                // 实例被重建 / 路径过期：丢掉这只，重新枚举一次，下一拍继续走常驻路径。
+                try { _peekMo?.Dispose(); } catch { }
+                _peekMo = null;
+                mo = _peekMo = FindInstance()
+                    ?? throw new EcTransportException("未找到 RW_GMWMI 实例（需要管理员权限？）");
+                mo.Get();
             }
+
+            var value = mo["BufferBytes"];
+            return AsBytes(value)
+                ?? throw new EcTransportException(
+                    $"BufferBytes 类型未识别（{value?.GetType().Name ?? "null"}）");
         }
     }
 
@@ -981,6 +1043,8 @@ public sealed class GmWmi : IDisposable
         {
             _instance?.Dispose();
             _instance = null;
+            _peekMo?.Dispose();
+            _peekMo = null;
             _class?.Dispose();
             _class = null;
         }

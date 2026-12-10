@@ -38,12 +38,28 @@ internal static class MachineObserve
     /// </summary>
     public const int GuidedSeconds = 150;
 
-    /// <summary>两次 PeekBuffer 之间的休息（毫秒）。**0 = 不休息**。
+    /// <summary>
+    /// 两次 PeekBuffer 之间的休息（毫秒）。**0 = 不休息**。
     ///
+    /// <para>
     /// 原厂写帧在 BufferBytes 里的存活窗口只有几毫秒（2026-11-10 实测：60 秒抓到 21 条，
-    /// 采样 29792 次）。`PeekBuffer` 本身要约 2.5ms，再加 sleep 就成 3 倍间隔，
-    /// 命中率会掉一半 —— 观察窗口只有几十秒，宁可短时间吃满一个核也不能漏。</summary>
-    private const int PeekSleepMs = 0;
+    /// 采样 29792 次 ≈ 497 次/秒，即单拍 ~2 ms）。所以以前是**零 sleep 死循环** ——
+    /// 休息一次命中率就掉一半。
+    /// </para>
+    /// <para>
+    /// ⚠️ 2026-12-10 改成 5 ms，**前提是 <c>PeekBuffer</c> 也一起改便宜了**
+    /// （换成常驻实例句柄 + 每拍 `Get`，不再整类枚举、不再每拍新建 COM 对象）：
+    /// 单拍从 ~2 ms 掉到 ~0.3 ms，如果不加 sleep，循环会自己跑到 3000 次/秒 ——
+    /// 比改之前**更重**。加了 5 ms 之后是 ~190 次/秒（比原来的 497 降 2.6 倍），
+    /// 而单拍只占周期的 6%，几毫秒的帧照样抓得到。
+    /// </para>
+    /// <para>
+    /// 为什么值得降：这 500 次/秒的轮询打在 `WmiPrvSE` 上，和原厂控制中心的同步查询
+    /// 排同一个队列。原厂界面卡住（白屏）时，我们自己就是最可疑的邻居 —— 哪怕我们
+    /// 一个字节都没往 EC 发。
+    /// </para>
+    /// </summary>
+    private const int PeekSleepMs = 5;
 
     /// <summary>
     /// 跑一轮观察会话，返回 <c>observation</c> 段（抓到的写命令 + 会话元信息）。
