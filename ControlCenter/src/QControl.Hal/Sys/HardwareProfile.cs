@@ -215,10 +215,22 @@ public static class HardwareProfile
             if (ToDouble(p.GetValueOrDefault("AddressWidth")) is > 0 and var aw)
                 r.Add(Row("架构", $"{(int)aw} 位", adv: true));
 
-            // ⚠️ 只有**拿到值**才写这一行：null 与 false 意义完全不同
+            // ⚠️ 只有**拿到值**才写这一行：null 与 false 意义完全不同。
+            // 只看固件开关会误报：Hyper-V / VBS / WSL2 接管 VT-x 后
+            // VirtualizationFirmwareEnabled 反而变成 False，但虚拟化确实在运行。
             var vtf = p.GetValueOrDefault("VirtualizationFirmwareEnabled");
-            if (vtf is not null)
-                r.Add(Row("虚拟化", Truthy(vtf) ? "已启用" : "未启用", adv: true));
+            bool? hypervisor = null;
+            foreach (var c in Q("root\\cimv2",
+                         "SELECT HypervisorPresent FROM Win32_ComputerSystem",
+                         "HypervisorPresent").Take(1))
+            {
+                var hv = c.GetValueOrDefault("HypervisorPresent");
+                if (hv is not null) hypervisor = Truthy(hv);
+            }
+
+            if (VirtualizationState.Describe(
+                    vtf is null ? null : Truthy(vtf), hypervisor) is { } virt)
+                r.Add(Row("虚拟化", virt, adv: true));
 
             r.Add(Row("处理器 ID", S(p, "ProcessorId"), mono: true, adv: true));
         }
