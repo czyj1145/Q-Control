@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
+using QControl.Core.Sensors;
 
 namespace QControl.Hal.Nvml;
 
@@ -135,17 +136,17 @@ internal static class NvmlSensors
     {
         if (!NvmlOc.Instance.TryDevice(out var dev, out _)) return (null, null);
 
-        var now = Try(() =>
+        var now = SensorSanity.GpuPowerW(Try(() =>
         {
             Check(nvmlDeviceGetEnforcedPowerLimit(dev, out var mw), "读当前生效功耗墙");
             return Math.Round(mw / 1000.0, 2);
-        });
+        }));
 
-        var rated = Try(() =>
+        var rated = SensorSanity.GpuPowerW(Try(() =>
         {
             Check(nvmlDeviceGetPowerManagementDefaultLimit(dev, out var mw), "读默认功耗墙");
             return Math.Round(mw / 1000.0, 2);
-        });
+        }));
 
         return (now, rated);
     }

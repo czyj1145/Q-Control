@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using QControl.Core.Sensors;
 using QControl.Hal.Nvml;
 using QControl.Hal.Pdh;
 
@@ -118,15 +119,35 @@ public sealed class GpuSensors : IDisposable
     {
         // 快路：一次 NVML 读 = 几条驱动侧查询，微秒级，无进程
         var nv = NvmlSensors.Read();
-        if (nv is not null) return nv;
+        if (nv is not null) return Sanitize(nv);
 
         var smi = ReadBySmi();
-        if (smi["available"]?.GetValue<bool>() == true) return smi;
+        if (smi["available"]?.GetValue<bool>() == true) return Sanitize(smi);
 
         // 第三级：独显彻底读不到时改报核显（2026-11-07）。
         // 集显输出模式下系统里只剩核显这块适配器，总览页至少还能显示是谁、忙多少，
         // 而不是一句"不可用"。
         return ReadIntegrated();
+    }
+
+    /// <summary>
+    /// 四个数值读数统一过合理性判据。驱动把毫瓦当瓦报、或某台机器的 NVML 字段错位时
+    /// 会出现几千瓦的功耗、几百度的温度、超过 100% 的占用；这类值画出来就是贴顶的
+    /// 假曲线，按项目规矩整行隐藏。
+    /// </summary>
+    private static JsonObject Sanitize(JsonObject frame)
+    {
+        Check(frame, "power", SensorSanity.GpuPowerW);
+        Check(frame, "temp", SensorSanity.TemperatureC);
+        Check(frame, "usage", SensorSanity.Percent);
+        Check(frame, "clock", SensorSanity.ClockMhz);
+        return frame;
+    }
+
+    private static void Check(JsonObject frame, string key, Func<double?, double?> rule)
+    {
+        if (frame[key] is JsonValue value && value.TryGetValue<double>(out var read))
+            frame[key] = rule(read);
     }
 
     /// <summary>
