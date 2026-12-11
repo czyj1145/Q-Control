@@ -1572,6 +1572,12 @@ internal static class PostHandlers
             _ => null,
         };
 
+        // `guard` 整节只能走专用端点：那边有白名单（写错键名不会被当成"配上了"），
+        // 放开写入拦截还要管理员权限。从这里直写等于绕过这两道 —— 而本节每一个键
+        // 在 `/api/guard/config` 里都有对应位置，堵掉这条不影响任何能力。
+        if (path[0] == "guard")
+            return "guard 整节不是纯数据：请用 POST /api/guard/config（那边有键白名单与权限校验）";
+
         if (path.Count == 2 && EndpointOf(path[0], path[1]) is { } ep)
             return $"{path[0]}.{path[1]} 不是纯数据：改它要起停风扇曲线 / 重接风扇，请用 {ep}";
 
