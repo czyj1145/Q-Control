@@ -34,6 +34,17 @@ public sealed class PawnIoSensors : IDisposable
     private PawnIoModule? _msr;
     private PawnIoModule? _pch;
 
+    /// <summary>
+    /// 实例级串行锁。两件事都靠它：
+    ///   · 一个 PawnIO handle 只有一条命令通道（模块侧的语义），而采样线程与
+    ///     `GET /api/debug/pawnio`（还有采集包）会**同时**拿同一个实例去读；
+    ///   · 封装功耗是差分量，基线（<see cref="_lastEnergy"/> / <see cref="_lastEnergyAt"/>）
+    ///     必须跟着这次读一起更新 —— 没有这把锁时，诊断口那一次分会把采样线程的基线换掉，
+    ///     下一拍算出来的就是跨错窗口的瓦数（宁可少一拍，也不能给一个错数）。
+    /// 单次 ioctl 是微秒级，整段读锁在一起的代价可以忽略。
+    /// </summary>
+    private readonly object _io = new();
+
     private int _tjMax;                 // 0 = 还没读到
     private double _energyUnit = double.NaN;   // 焦耳/计数
     private int _powerDivisor = 8;             // 1 W = 多少计数（0x606 bits 3:0，默认按本机实测的 1/8 W）
@@ -85,12 +96,15 @@ public sealed class PawnIoSensors : IDisposable
     /// </summary>
     public int? CpuTempC()
     {
-        if (_closed || _msr is null || _tjMax <= 0) return null;
-        if (!_msr.TryReadMsr(MsrPackageThermStatus, out var v)) return null;
-        if (((v >> 31) & 1) == 0) return null;           // 有效位没置 ⇒ 这次读的是坏值
-        var delta = (int)((v >> 16) & 0x7F);
-        var t = _tjMax - delta;
-        return t is > 0 and <= 120 ? t : null;
+        lock (_io)
+        {
+            if (_closed || _msr is null || _tjMax <= 0) return null;
+            if (!_msr.TryReadMsr(MsrPackageThermStatus, out var v)) return null;
+            if (((v >> 31) & 1) == 0) return null;           // 有效位没置 ⇒ 这次读的是坏值
+            var delta = (int)((v >> 16) & 0x7F);
+            var t = _tjMax - delta;
+            return t is > 0 and <= 120 ? t : null;
+        }
     }
 
     /// <summary>
@@ -101,18 +115,21 @@ public sealed class PawnIoSensors : IDisposable
     /// </summary>
     public int? PchTempC()
     {
-        if (_closed || _pch is null || PchRoute == 0) return null;
-        if (!_pch.TryExecute("ioctl_read_raw", null, 2, out var o, out _)) return null;
-
-        var raw = o[0];
-        var route = (int)o[1];
-        var t = route switch
+        lock (_io)
         {
-            2 => (int)(raw & 0xFF),
-            1 => (int)Math.Round((raw >> 8) * 0.5 - 50),
-            _ => (int)(raw & 0xFF),
-        };
-        return t is > 0 and <= 120 ? t : null;
+            if (_closed || _pch is null || PchRoute == 0) return null;
+            if (!_pch.TryExecute("ioctl_read_raw", null, 2, out var o, out _)) return null;
+
+            var raw = o[0];
+            var route = (int)o[1];
+            var t = route switch
+            {
+                2 => (int)(raw & 0xFF),
+                1 => (int)Math.Round((raw >> 8) * 0.5 - 50),
+                _ => (int)(raw & 0xFF),
+            };
+            return t is > 0 and <= 120 ? t : null;
+        }
     }
 
     /// <summary>
@@ -121,43 +138,49 @@ public sealed class PawnIoSensors : IDisposable
     /// </summary>
     public double? PkgPowerW()
     {
-        if (_closed || _msr is null || double.IsNaN(_energyUnit)) return null;
-        if (!_msr.TryReadMsr(MsrPkgEnergyStatus, out var e)) return null;
-
-        var now = Stopwatch.GetTimestamp();
-        var cur = e & 0xFFFFFFFF;              // 走的是 32 位计数器
-
-        if (!_hasEnergy || _lastEnergyAt == 0)
+        lock (_io)
         {
+            if (_closed || _msr is null || double.IsNaN(_energyUnit)) return null;
+            if (!_msr.TryReadMsr(MsrPkgEnergyStatus, out var e)) return null;
+
+            var now = Stopwatch.GetTimestamp();
+            var cur = e & 0xFFFFFFFF;              // 走的是 32 位计数器
+
+            if (!_hasEnergy || _lastEnergyAt == 0)
+            {
+                _lastEnergy = cur;
+                _lastEnergyAt = now;
+                _hasEnergy = true;
+                return null;                        // 这一拍只建基线
+            }
+
+            var dt = (now - _lastEnergyAt) / (double)Stopwatch.Frequency;
+            if (dt < 0.2) return null;              // 太近了，噪声大
+
+            var dE = (cur - _lastEnergy) & 0xFFFFFFFF;   // 计数器回绕也成立
             _lastEnergy = cur;
             _lastEnergyAt = now;
-            _hasEnergy = true;
-            return null;                        // 这一拍只建基线
+
+            var watts = dE * _energyUnit / dt;
+            return watts is > 0 and < 400 ? Math.Round(watts, 1) : null;
         }
-
-        var dt = (now - _lastEnergyAt) / (double)Stopwatch.Frequency;
-        if (dt < 0.2) return null;              // 太近了，噪声大
-
-        var dE = (cur - _lastEnergy) & 0xFFFFFFFF;   // 计数器回绕也成立
-        _lastEnergy = cur;
-        _lastEnergyAt = now;
-
-        var watts = dE * _energyUnit / dt;
-        return watts is > 0 and < 400 ? Math.Round(watts, 1) : null;
     }
 
     /// <summary>PL1 / PL2（瓦特）。读不到返回 null（旧机器可能不支持 0x610）。</summary>
     public (int Pl1, int Pl2)? ReadPowerLimits()
     {
-        if (_closed || _msr is null) return null;
-        if (!_msr.TryReadMsr(MsrPkgPowerLimit, out var v)) return null;
+        lock (_io)
+        {
+            if (_closed || _msr is null) return null;
+            if (!_msr.TryReadMsr(MsrPkgPowerLimit, out var v)) return null;
 
-        // ⚠️ 单位分母用 0x606 bits 3:0（构造时已记进 _powerDivisor），**别硬编码 /8**
-        //    （2026-11-29 修：这里原来写死 8，换到单位不同的机型，诊断口报的瓦数就是错的）。
-        var pl = QControl.Core.Power.PkgPowerLimitBits.Decode(v, _powerDivisor);
-        return pl.Pl1Watts is > 0 and < 400 && pl.Pl2Watts is > 0 and < 400
-            ? (pl.Pl1Watts, pl.Pl2Watts)
-            : null;
+            // ⚠️ 单位分母用 0x606 bits 3:0（构造时已记进 _powerDivisor），**别硬编码 /8**
+            //    （2026-11-29 修：这里原来写死 8，换到单位不同的机型，诊断口报的瓦数就是错的）。
+            var pl = QControl.Core.Power.PkgPowerLimitBits.Decode(v, _powerDivisor);
+            return pl.Pl1Watts is > 0 and < 400 && pl.Pl2Watts is > 0 and < 400
+                ? (pl.Pl1Watts, pl.Pl2Watts)
+                : null;
+        }
     }
 
     /// <summary>
@@ -169,21 +192,27 @@ public sealed class PawnIoSensors : IDisposable
     /// </summary>
     public double? CpuVoltageV()
     {
-        if (_closed || _msr is null) return null;
-        if (!_msr.TryReadMsr(MsrPerfStatus, out var v)) return null;
-        var vid = (int)((v >> 32) & 0xFFFF);
-        if (vid == 0) return null;
-        var volts = vid / 8192.0;
-        return volts is > 0.2 and < 2.0 ? Math.Round(volts, 3) : null;
+        lock (_io)
+        {
+            if (_closed || _msr is null) return null;
+            if (!_msr.TryReadMsr(MsrPerfStatus, out var v)) return null;
+            var vid = (int)((v >> 32) & 0xFFFF);
+            if (vid == 0) return null;
+            var volts = vid / 8192.0;
+            return volts is > 0.2 and < 2.0 ? Math.Round(volts, 3) : null;
+        }
     }
 
     public void Dispose()
     {
-        if (_closed) return;
-        _closed = true;
-        _msr?.Dispose();
-        _pch?.Dispose();
-        _msr = null;
-        _pch = null;
+        lock (_io)
+        {
+            if (_closed) return;
+            _closed = true;
+            _msr?.Dispose();
+            _pch?.Dispose();
+            _msr = null;
+            _pch = null;
+        }
     }
 }

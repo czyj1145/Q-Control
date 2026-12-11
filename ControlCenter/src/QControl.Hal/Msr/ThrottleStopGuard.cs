@@ -74,6 +74,7 @@ public static class ThrottleStopGuard
 
     private const uint TH32CS_SNAPPROCESS = 0x00000002;
     private const int MAX_PATH = 260;
+    private const int ErrorNoMoreFiles = 18;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct PROCESSENTRY32W
@@ -114,21 +115,30 @@ public static class ThrottleStopGuard
         try
         {
             var entry = new PROCESSENTRY32W();
-            entry.dwSize = (uint)Marshal.SizeOf<PROCESSENTRY32W>();
+            var size = (uint)Marshal.SizeOf<PROCESSENTRY32W>();
+            entry.dwSize = size;
 
             if (!Process32FirstW(snap, ref entry)) return FallbackNames();
-            do
+            while (true)
             {
                 if (!string.IsNullOrEmpty(entry.szExeFile)) names.Add(entry.szExeFile);
+
+                // dwSize 每轮都要重填：系统不保证它在 Next 之后还是原值
+                entry.dwSize = size;
+                if (Process32NextW(snap, ref entry)) continue;
+
+                // 只有 NO_MORE_FILES 才是"扫完了"。别的错误码是**半截枚举**，直接拿去判
+                // "没在跑"等于漏掉了排在后面的 ThrottleStop ⇒ 它明明开着却不拦，
+                // 我们写完 MSR 又被它改回去（界面就成了"改了没生效"）。
+                return Marshal.GetLastWin32Error() == ErrorNoMoreFiles
+                    ? names
+                    : FallbackNames();
             }
-            while (Process32NextW(snap, ref entry));
         }
         finally
         {
             CloseHandle(snap);
         }
-
-        return names;
     }
 
     /// <summary>快照打不开时的退路（旧实现）。只在异常路径上用，慢也无所谓。</summary>

@@ -125,10 +125,14 @@ public static class CameraSwitch
         // 现在按 found（含被禁用的节点）判：一台都认不到才算"没有摄像头"，
         // 认到了却没开成属于另一种失败，得说另一种话。
         var noDevice = found == 0;
-        var stillOff = on && !isOn;
+        // 回读必须和**目标状态**比，不能只判"想开却没开成"：
+        // 以前 on=false（关）这一侧没有任何判据，8 轮耗尽或禁用静默无效时
+        // failed 为空、isOn 仍为 true ⇒ ok:true，OSD 报"已关闭"而摄像头还活着。
+        // 这是隐私相关的假报，比"多报一次失败"严重得多。
+        var notAsWanted = isOn != on;
         return new JsonObject
         {
-            ["ok"] = failed.Count == 0 && !noDevice && !stillOff,
+            ["ok"] = failed.Count == 0 && !noDevice && !notAsWanted,
             ["on"] = isOn,
             ["found"] = found,
             ["changed"] = changed,
@@ -136,7 +140,10 @@ public static class CameraSwitch
             ["error"] = failed.Count > 0
                 ? string.Join("；", failed.Take(3))
                 : (noDevice ? "没有找到摄像头设备"
-                            : (stillOff ? "设备认到了，但没能启用（可能需要管理员权限）" : null)),
+                            : (notAsWanted
+                                ? (on ? "设备认到了，但没能启用（可能需要管理员权限）"
+                                      : "设备还在位，禁用没生效（可能需要管理员权限）")
+                                : null)),
         };
     }
 
