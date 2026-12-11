@@ -303,8 +303,11 @@ public static class Autostart
         if (!TaskScheduler.Query(@"\", TaskName).Exists)
             return (false, "注册返回成功但查不到任务（计划任务服务异常？）");
 
-        DeleteRun();          // 任务已经能拉起，别留 Run 项造成双启
-        return (true, "已开启：登录时以最高权限静默启动（计划任务 · 无控制台窗口）");
+        // 任务已经能拉起，顺手清掉老 Run 项（留着会双启）。清不掉并不影响"自启已开"这件事，
+        // 但这句必须如实：那条入口还在，开机仍会被它多拉起一次。
+        return (true, DeleteRun()
+            ? "已开启：登录时以最高权限静默启动（计划任务 · 无控制台窗口）"
+            : "已开启：登录时以最高权限静默启动（计划任务 · 无控制台窗口）；旧的启动项未能清除，开机可能同时拉起两份，可在系统的「登录时启动」项里删掉");
     }
 
     /// <summary>
@@ -369,8 +372,10 @@ public static class Autostart
 
             if (ReadRun() is not null)
             {
-                DeleteRun();
-                return (true, "计划任务已在，清掉遗留的 Run 项（避免双启）");
+                // 说"清掉了"之前得真清掉：这一句会进日志，留着旧入口等于开机起两份。
+                return DeleteRun()
+                    ? (true, "计划任务已在，清掉遗留的 Run 项（避免双启）")
+                    : (true, "计划任务已在，但遗留的 Run 项没能清掉，开机可能双启");
             }
             return (false, "已是计划任务，无需改动");
         }
