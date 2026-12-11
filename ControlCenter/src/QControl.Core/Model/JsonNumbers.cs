@@ -55,6 +55,23 @@ public static class JsonNumbers
     }
 
     /// <summary>
+    /// 读一个 16 位无符号整数。**小数一律拒绝**，绝不静默截断。
+    ///
+    /// ⚠️ EC 调试口 / arm 口原来只判 `0~65535` 就 `(ushort)` 强转：`768.9` 会变成 768。
+    ///    用户以为 arm 的是一条命令、实际授权的是另一条；`args` 早就有同样的整数校验，
+    ///    命令号与组号没理由例外（本轮审查）。
+    /// </summary>
+    public static bool TryUInt16(JsonNode? node, out ushort value)
+    {
+        value = 0;
+        if (Of(node) is not { } d) return false;
+        if (!double.IsFinite(d) || d < 0 || d > ushort.MaxValue) return false;
+        if (d != Math.Truncate(d)) return false;
+        value = (ushort)d;
+        return true;
+    }
+
+    /// <summary>
     /// 按装箱类型试取。顺序按"项目里实际会出现的类型"排：解析来的 JSON 数字是
     /// JsonElement（`TryGetValue&lt;double&gt;` 直接支持），我们写回去的
     /// `JsonValue.Create(...)` 则是 int / long / double / decimal 这几种。

@@ -383,9 +383,10 @@ internal static class PostHandlers
     private static ApiResponse EcArm(ApiRequest req, AppState st)
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
-        if (Num(body["cmd"]) is not { } cmd || cmd is < 0 or > 0xFFFF)
-            return BadRequest("非法 cmd（0~65535）");
-        return Ok(st.Ec.Arm((ushort)cmd));
+        // 小数一律拒绝：arm 一条命令却授权另一条，比直接报错难查得多。
+        if (!JsonNumbers.TryUInt16(body["cmd"], out var cmd))
+            return BadRequest("非法 cmd（0~65535 的整数）");
+        return Ok(st.Ec.Arm(cmd));
     }
 
     private static ApiResponse EcFan(ApiRequest req, AppState st)
@@ -991,10 +992,10 @@ internal static class PostHandlers
     private static ApiResponse EcRaw(ApiRequest req, AppState st)
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
-        // ⚠️ 必须卡范围：`(ushort)66053` 会静默回绕成 0x0205（风扇写）—— arm 并下发
-        //    的就不是同一条命令，排障结论会完全错，调试口还能借此绕过 /api/ec/fan 的闸。
-        if (Num(body["sub"]) is not { } sub || sub is < 0 or > 0xFFFF)
-            return BadRequest("非法 sub（0~65535）");
+        // ⚠️ 必须卡范围与整数性：`(ushort)66053` 会静默回绕成 0x0205（风扇写），
+        //    `768.9` 会静默截断成 768 —— arm / 下发的都不是请求里那条命令。
+        if (!JsonNumbers.TryUInt16(body["sub"], out var sub))
+            return BadRequest("非法 sub（0~65535 的整数）");
 
         var args = new uint[8];
         if (body["args"] is JsonArray arr)
@@ -1009,16 +1010,18 @@ internal static class PostHandlers
                 args[i] = (uint)v;
             }
 
-        var group = OptInt(body["group"]);
+        ushort? overrideGroup = null;
+        if (body["group"] is not null)
+        {
+            if (!JsonNumbers.TryUInt16(body["group"], out var groupCode))
+                return BadRequest("非法 group（0~65535 的整数）");
+            overrideGroup = groupCode;
+        }
         var gap = Num(body["gap"]);
         // gap 最终会变成 GmWmi.Throttle 里的 Thread.Sleep 秒数，而 HTTP handler 是同步执行的
         // （没有超时）：不设上界时，一个带令牌的请求就能把工作线程挂住任意时长，
         // 连优雅退出都要等它醒来。采集探针实测最大只用 50 ms，这里给 5 秒上限留足余量。
         if (gap is { } gapValue) gap = Math.Clamp(gapValue, 0, 5);
-
-        // 组号同样是 `(ushort)` 强转：66053 会回绕成 0x0205 —— 与上面 sub 同一个坑。
-        if (group is { } gRaw && gRaw is < 0 or > 0xFFFF)
-            return BadRequest("非法 group（0~65535）");
 
         // 方向：**显式 `read: true|false` 优先**（2026-11-22 加），否则按组号 / 档案只读表推。
         //
@@ -1027,7 +1030,6 @@ internal static class PostHandlers
         // 一发就把键盘灯关掉（我 2026-11-22 就这么把自己的灯灭了，还以为是"读回全 0"）。
         // 光看回包看不出区别，因为写命令的回包本来就是"数据区不变"。
         var explicitRead = body["read"] is JsonValue rv && rv.TryGetValue<bool>(out var rb) ? rb : (bool?)null;
-        var overrideGroup = group is null ? (ushort?)null : (ushort)group.Value;
         var readGroup = st.Ec.Spec.ReadGroup;
 
         // ⚠️ `read:true` + 非读组 = "标着读、实际发写帧"：方向标记会骗过守卫，
@@ -1041,18 +1043,18 @@ internal static class PostHandlers
         var isRead = explicitRead
                      ?? (overrideGroup is { } g
                          ? g == readGroup
-                         : st.Ec.Spec.ReadOnly.Contains((ushort)sub));
+                         : st.Ec.Spec.ReadOnly.Contains(sub));
 
         // ⚠️ 读方向必须过 `EcReadGuard`（2026-12-10 审查）。这个调试口能指定**任意** sub，
         //    而 `0x0400` 是"连读都不读"的 EC RAM 测试区、`0x0207` 在没被证明三风扇的机器上
         //    不是回空帧而是让整条 ACPI EC 事务链一起等超时（现场：采集一开始就读不到，
         //    之后关机要长按电源键、拔电 30 秒）。采集 / 报告 / 采样那几条路都过了这道门，
         //    调试口不能是唯一的例外 —— 它对 127.0.0.1 上所有拿到令牌的进程都开着。
-        if (isRead && !EcReadGuard.Allowed((ushort)sub, st.Current.SysChannelAllowed))
+        if (isRead && !EcReadGuard.Allowed(sub, st.Current.SysChannelAllowed))
             return BadRequest(
-                (ushort)sub == EcReadGuard.Forbidden
-                    ? $"0x{(ushort)sub:X4} 是 EC RAM 测试区：连读都不读，调试口也不例外。"
-                    : $"0x{(ushort)sub:X4}（SYS 第三路）只发给验证过有三风扇的机器；"
+                sub == EcReadGuard.Forbidden
+                    ? $"0x{sub:X4} 是 EC RAM 测试区：连读都不读，调试口也不例外。"
+                    : $"0x{sub:X4}（SYS 第三路）只发给验证过有三风扇的机器；"
                       + "这台机器的档案没有证明这一点。");
 
         // 背光命令的"空参数写"一律拒绝：那是关灯，不是查询。
@@ -1092,7 +1094,7 @@ internal static class PostHandlers
         }
 
         var command = new EcCommand(
-            (ushort)sub,
+            sub,
             isRead ? EcDirection.Read : EcDirection.Write,
             parsed,
             overrideGroup);
