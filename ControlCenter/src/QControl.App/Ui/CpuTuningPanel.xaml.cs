@@ -191,7 +191,15 @@ internal partial class CpuTuningPanel : UserControl
     /// ⚠️ 真值由托管方传进来（那一拍本来就读过一次）：这里再自己读一回，等于在 UI 线程上
     ///    多跑一次 MSR + 进程快照，而拿到的还是同一份数据。
     /// </summary>
-    public void RefreshTsState(LocalApi.CpuPowerInfo p) => ApplyLockState(p);
+    public void RefreshTsState(LocalApi.CpuPowerInfo p)
+    {
+        // ⚠️ 作废在途的 Reload（2026-12-11 异步化引入）：这一拍的 TS 状态翻转是刚探到的真值，
+        //    而 Reload 已是后台读 —— 它可能早在翻转之前就发出去了。那一帧晚到时若不拦住，
+        //    Render 会把翻转前的旧状态再画一遍：TS 明明已接管，滑块/按钮却又被解锁。
+        //    这里只让旧帧作废，**不**重拉配置：重拉会冲掉用户拖了但没点「应用」的草稿。
+        _reloadSeq++;
+        ApplyLockState(p);
+    }
 
     /// <summary>
     /// 三套配置各一行：与电源计划完全同款的 Button 样式（PlanRow / PlanRowOn），
@@ -495,6 +503,13 @@ internal partial class CpuTuningPanel : UserControl
             if (_rows.TryGetValue(key, out var btn))
                 btn.IsEnabled = p.CpuEnabled && !_busy && !tsOn;
 
+        // 通道暂时读不到也**不锁死编辑区**：配置可以先改，通道恢复后再写入
+        // （2026-12-03 用户：「不要让用户调不了 PL1/PL2，又没办法手动恢复」）。
+        // 只有 TS 接管 / 总开关关着才禁用 —— 那两种是明确的"现在别动"。
+        // ⚠️ 先算出来再给下面各处用：原来这句排在滑块赋值之后，Pl1/Pl2 滑块拿到的是
+        //    上一拍的 _canEdit —— TS 刚接管时编辑区与按钮都灰了，唯独滑块还是活的。
+        _canEdit = p.CpuEnabled && !tsOn;
+
         var key2 = AppState.CpuConfigKeys.Contains(_active) ? _active : "c1";
         var name2 = (p.Configs?[key2] is JsonObject co ? Str(co, "name") : null)
                     ?? AppState.CpuConfigLabel(key2);
@@ -504,10 +519,6 @@ internal partial class CpuTuningPanel : UserControl
         Pl1Slider.IsEnabled = _canEdit && hasWallBase;
         Pl2Slider.IsEnabled = _canEdit && hasWallBase;
 
-        // 通道暂时读不到也**不锁死编辑区**：配置可以先改，通道恢复后再写入
-        // （2026-12-03 用户：「不要让用户调不了 PL1/PL2，又没办法手动恢复」）。
-        // 只有 TS 接管 / 总开关关着才禁用 —— 那两种是明确的"现在别动"。
-        _canEdit = p.CpuEnabled && !tsOn;
         EditBlock.IsEnabled = _canEdit;
         ResetButton.IsEnabled = _canEdit && !_busy;
 
