@@ -49,7 +49,10 @@ public sealed partial class AppState
     // ================================================================ 配置
 
     /// <summary>`presets.perf.link` 整块（缺省 = null ⇒ 功能不存在）。</summary>
-    private JsonObject? LinkCfg => _model.Get("perf", "link") as JsonObject;
+    /// ⚠️ 取**副本**：<c>ModelStore.Get</c> 给的是活引用，而 <c>Set(["perf","link",…])</c> 是原地改
+    ///    那棵对象 —— 采样拍在锁外读它，撞上一次写入就可能读到半棵（新增键时字典还会扩容）。
+    ///    这三个读取方都只读不写，克隆一份最省事。
+    private JsonObject? LinkCfg => _model.Get("perf", "link")?.DeepClone() as JsonObject;
 
     public bool LinkEnabled => Truthy(LinkCfg?["enabled"]);
 

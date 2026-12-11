@@ -747,8 +747,11 @@ public sealed partial class AppState
         }
 
         // 分区数按机型声明裁（0 = 没声明 ⇒ 不裁，与 BacklightZones 的口径一致）
-        var backlight = _model.Presets["backlight"] as JsonObject;
-        var profile = BacklightModes.ForMode(_model.Presets, key, BacklightZones.Sanitize(dev.KbZones));
+        // ⚠️ 读配置要持 SyncRoot（HTTP 线程 / 另一条重放可能正在改这棵树，而 ForMode 会枚举）：
+        //    锁外读撞上并发写就是 `Collection was modified`，这一档当轮写不进去。
+        BacklightProfile? profile;
+        lock (_model.SyncRoot)
+            profile = BacklightModes.ForMode(_model.Presets, key, BacklightZones.Sanitize(dev.KbZones));
         // 已经确认"键盘只有亮度"的机型：**配置里残留的分区表一律作废**。
         // `Sanitize(kb_zones = 0)` 回的是 0，而 0 在 ForMode 里的语义是"不裁" —— 一台前身是
         // 三区机型（或配置文件从别的机器拷来）的机器会照着那张表把颜色写进它不存在的分区。
@@ -814,9 +817,11 @@ public sealed partial class AppState
 
             // 落地"当前生效"：`presets.backlight` 的 effect/zones 语义就是"EC 里现在是这个"
             var wrote = 0;
-            if (backlight is not null)
+            lock (_model.SyncRoot)
             {
-                lock (_model.SyncRoot)
+                // ⚠️ 节点在锁内现取：`presets` 的根会被热重载 / 恢复出厂换掉，
+                //    锁外拿到的引用会把这笔写进一棵已经没人读的老树（改了却没落盘）。
+                if (_model.Presets["backlight"] is JsonObject backlight)
                 {
                     wrote = BacklightModes.WriteSection(backlight, profile);
                     _model.Save();
@@ -1107,12 +1112,14 @@ public sealed partial class AppState
     private string? EnsureOemCustomProfile()
     {
         var maxZones = BacklightZones.Sanitize(Current.KbZones);
-        if (BacklightModes.ForMode(_model.Presets, "custom", maxZones) is not null) return null;
-
-        var backlight = _model.Presets["backlight"] as JsonObject;
         var addrs = Current.ExtraLightAddrs;
-        var oem = BacklightModes.OemCustomDefault(backlight, maxZones,
-            hasLogo: addrs.ContainsKey("logo"), hasTail: addrs.ContainsKey("tail"));
+        BacklightProfile? oem;
+        lock (_model.SyncRoot)
+        {
+            if (BacklightModes.ForMode(_model.Presets, "custom", maxZones) is not null) return null;
+            oem = BacklightModes.OemCustomDefault(_model.Presets["backlight"] as JsonObject, maxZones,
+                hasLogo: addrs.ContainsKey("logo"), hasTail: addrs.ContainsKey("tail"));
+        }
         return oem is null ? null : WriteProfileForMode("custom", oem);
     }
 
@@ -1124,9 +1131,10 @@ public sealed partial class AppState
     {
         if (BacklightModes.Key(mode) is not { } key) return null;
 
-        var backlight = _model.Presets["backlight"] as JsonObject;
-        var snapshot = BacklightModes.Snapshot(backlight, level,
-            BacklightZones.Sanitize(Current.KbZones));
+        BacklightProfile? snapshot;
+        lock (_model.SyncRoot)
+            snapshot = BacklightModes.Snapshot(_model.Presets["backlight"] as JsonObject, level,
+                BacklightZones.Sanitize(Current.KbZones));
         return snapshot is null ? null : WriteProfileForMode(key, snapshot);
     }
 

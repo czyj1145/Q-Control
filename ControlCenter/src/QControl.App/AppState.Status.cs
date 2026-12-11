@@ -304,6 +304,11 @@ public sealed partial class AppState
     /// <summary>采样线程统计：全量 / 精简各走了多少拍（诊断用）。</summary>
     public (int Full, int Lean) SnapshotTickCounts => (_fullTicks, _leanTicks);
 
+    /// <summary>现算出来的那一帧全量，给同一秒内并发的调用方共用（见 <see cref="CachedFullStatus"/>）。</summary>
+    private readonly object _demandLock = new();
+    private JsonObject? _demandFrame;
+    private long _demandAt;
+
     /// <summary>
     /// 给"必须拿到全量"的调用方（HTTP `/api/status`、诊断、报表）：
     /// 缓存是精简档就**现算一帧全量**，并顺手把需求窗口续上。
@@ -315,7 +320,19 @@ public sealed partial class AppState
     {
         if (_frame is { Full: true } f) return f.Node;
         DemandFullSnapshot();
-        return Status();
+
+        lock (_demandLock)
+        {
+            // 缓存里没有全量帧 ⇒ 就在这次调用里现算一帧（展示段冷页时是秒级）。
+            // 并发的 `/api/status` 各自排着队现算一遍，32 个名额能把后端拖住几十秒；
+            // 同一秒内的后来者直接复用刚算出的这一帧 —— 它比平时那份缓存帧还新。
+            // ⚠️ 共用即"只读"：调用方不许改这棵树（与 <see cref="CachedFrame"/> 同一条规矩）。
+            if (_demandFrame is { } d && Environment.TickCount64 - _demandAt < 1000) return d;
+            var snap = Status();
+            _demandFrame = snap;
+            _demandAt = Environment.TickCount64;
+            return snap;
+        }
     }
 
 
