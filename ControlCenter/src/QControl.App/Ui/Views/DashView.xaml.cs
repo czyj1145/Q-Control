@@ -116,9 +116,15 @@ public partial class DashView : UserControl
         // ⚠️ 2026-11-02 起未标定机型这一格由原生通道兜底（后端 AppState.Readings），
         //    数值是真的、来源不是 EC —— 悬停说清楚，别让人以为已经认识这台机器的 EC。
         _cpuTemp.Set(ec?.CpuTemp is long t ? t.ToString(CultureInfo.InvariantCulture) + " °C" : null);
-        _cpuTemp.Value.ToolTip = status.Device?.Caps?.EcRead == true
-            ? null
-            : "本机 EC 读数偏移未标定：这个温度来自本机原生通道（不是 EC 原生读数）";
+        // ⚠️ 只在 `device` 段真的在的时候才改这句提示（2026-12-11）：首帧可能是精简帧
+        //    （见 LocalApi.Status），那时 `device` 为 null —— 照旧写会先闪一句
+        //    "本机 EC 偏移未标定"，对已标定的机器是假话。留空 = 沿用上一帧的提示。
+        if (status.Device is not null)
+        {
+            _cpuTemp.Value.ToolTip = status.Device.Caps?.EcRead == true
+                ? null
+                : "本机 EC 读数偏移未标定：这个温度来自本机原生通道（不是 EC 原生读数）";
+        }
         _cpuFreq.Set(cpu?.FreqMhz is double f && f > 0
             ? (f / 1000).ToString("F2", CultureInfo.InvariantCulture) + " GHz"
             : null);

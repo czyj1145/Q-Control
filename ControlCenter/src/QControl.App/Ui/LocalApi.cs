@@ -42,6 +42,20 @@ internal sealed class LocalApi
     private JsonObject? _lastStatusNode;
     private StatusDto? _lastStatusDto;
 
+    /// <summary>本次界面会话里见过**全量帧**没有（首帧兜底的闸门，见 <see cref="Status"/>）。</summary>
+    private bool _sawFull;
+
+    /// <summary>精简帧最长能老多久还允许当首帧画（毫秒）。见 <see cref="Status"/>。</summary>
+    private const long PartialMaxAgeMs = 3000;
+
+    /// <summary>
+    /// 最近一次 <see cref="Status"/> 交出去的是不是**精简帧**（缺展示段）。
+    ///
+    /// 界面靠它决定"要不要继续用 150 ms 的快节奏等全量帧"（见 `MainWindow.MarkFirstData`）：
+    /// 精简帧只够画温度/转速/占用，展示段还在路上，这时候切回 1 秒就会让补全慢半秒。
+    /// </summary>
+    public bool LastWasPartial { get; private set; }
+
     // 历史曲线同理：版本号没动就用上次的 DTO（见 History() 的注释）
     private long _lastHistVersion = -1;
     private HistoryDto? _lastHistory;
@@ -166,16 +180,53 @@ internal sealed class LocalApi
     /// ⚠️ 2026-11-02 起采样线程在**没人看的时候**只拼精简档（见 `AppState.DemandFullSnapshot`）。
     ///    所以这里先续上需求窗口、再要求"缓存必须是全量帧"：宁可让界面显示一帧
     ///    "读取中…"（≤1 个采样拍），也不能把缺段的快照渲染出去（那会像字段丢了）。
+    ///
+    /// ⚠️ 2026-12-11 修订上面那一条（用户报「后台挂久了，点开界面数据要等很久才出现」）：
+    ///    "≤1 个采样拍"这个前提**不成立** —— 首帧那一拍要补的展示段（hwmon / 磁盘 IOCTL /
+    ///    WMI 内存·网络·显示 / device / env）在托盘常驻期间一次都没跑过，页早被
+    ///    `MemTrim` 换出（实测关窗后工作集 185 → 1.9 MB），得逐页缺页拉回来，
+    ///    再叠上两发 EC 的 0.45 s 节流 ⇒ 首帧 1~7 秒都见过。
+    ///    而缓存里那份**精简帧**是热的（`ec` / `cpu` / `gpu` / `battery` / `perf`），
+    ///    总览页与顶栏要的全在里面。所以：**本次界面会话还没见过全量帧时，允许精简帧先上屏**，
+    ///    展示段随全量帧补（界面那边 `MarkFirstData(partial)` 会继续用 150 ms 的探针等它）。
+    ///
+    /// ⚠️ 只在**首帧**这么干（`_sawFull`）：一旦见过全量帧，之后某拍若退回精简档
+    ///    （需求窗口断了 / 采样卡了），照旧回 null 等下一拍 —— 那时界面上已经有完整的数，
+    ///    拿一份缺段的帧去覆盖它才是真的"字段丢了"。
+    ///
+    /// ⚠️ 还要调用方**点名允许**（<paramref name="allowPartial"/>），默认不许。
+    ///    目前只有总览页允许：精简帧里有它要的全部字段（`ec` / `cpu` / `gpu` / `perf`）。
+    ///    别的页不行 —— 系统页会拿 `device.writes_allowed` 画「可写/只读」徽章、
+    ///    拿 `disk_info` 画硬盘卡，缺了就会先闪一下"只读 / 未读到"，
+    ///    那是本项目最不能出现的"界面在骗人"。宁可让它多等半秒。
     /// </summary>
-    public StatusDto? Status()
+    /// <param name="allowPartial">这一拍允许用精简帧当首帧吗（见上）。</param>
+    public StatusDto? Status(bool allowPartial = false)
     {
         if (_state is null) return null;
         _state.DemandFullSnapshot();
-        // 采样线程还没出第一帧（或当前帧是精简档）⇒ 返回 null（界面显示"读取中…"）。
-        // 绝不能在这里退化成 CachedStatus() 的"现算"分支：那会当场读 EC（0.45s 节流），
-        // 表现就是"窗口刚打开时卡半秒"。
-        if (!_state.HasFullStatus) return null;
-        var node = _state.CachedStatus();
+
+        // 绝不能退化成 CachedStatus() 的"现算"分支：那会当场读 EC（0.45s 节流），
+        // 表现就是"窗口刚打开时卡半秒"。只读采样线程已经发布的那一帧。
+        LastWasPartial = false;
+        if (_state.CachedFrame is not { } frame) return null;
+
+        if (!frame.Full)
+        {
+            if (!allowPartial) return null;
+            // 见过全量帧之后不再接受缺段的帧（见上面第二条注释）。
+            if (_sawFull) return null;
+            // 太旧 = 采样线程卡住了（或刚被 Interrupt）：宁可继续「读取中…」。
+            // 3 秒 = 电池上最长的一拍（2 s）+ 一次抖动的余量；再放宽就是"拿旧温度当现在"。
+            if (frame.AgeMs > PartialMaxAgeMs) return null;
+            LastWasPartial = true;
+        }
+        else
+        {
+            _sawFull = true;
+        }
+
+        var node = frame.Node;
         if (ReferenceEquals(node, _lastStatusNode) && _lastStatusDto is not null) return _lastStatusDto;
         try
         {

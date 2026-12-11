@@ -276,6 +276,31 @@ public sealed partial class AppState
     /// <summary>缓存帧是不是全量拼的。界面靠它决定"要不要先显示读取中"。</summary>
     public bool HasFullStatus => _frame is { Full: true };
 
+    /// <summary>
+    /// 最近一帧快照的**只读引用**（可能是精简档）+ 它是哪一档 + 有多旧。null = 采样线程还没出过帧。
+    ///
+    /// 2026-12-11 加，给界面首帧用：用户报「后台挂久了，点开界面数据要等很久才出现」。
+    /// 根因不是窗口画得慢（构造 300~500 ms），而是**界面在等一帧全量**：
+    /// `LocalApi.Status()` 见不到全量帧就回 null，整页停在「读取中…」，而全量帧要走
+    /// 展示段（hwmon / 磁盘 IOCTL / WMI 内存·网络·显示 / device / env）—— 那些段在
+    /// 托盘常驻时**一拍都没跑过**，页早被 `MemTrim` 换出去了（实测关窗后工作集 185 → 1.9 MB），
+    /// 首帧得把它们逐页缺页拉回来，再叠上两发 EC 的 0.45 s 节流，秒级很常见。
+    /// 而缓存里那份精简帧（`ec` / `cpu` / `gpu` / `battery` / `perf`）本来就是热的 ——
+    /// 总览页与顶栏要的全在里面。所以让它先上屏，展示段随全量帧补。
+    ///
+    /// ⚠️ 只暴露**引用**，调用方不许改它（采样线程下一次发布前它就是那一帧的正文）。
+    /// ⚠️ `AgeMs` 必须给：帧旧到没意义时（采样线程卡住）宁可继续显示「读取中…」，
+    ///    也不能把十分钟前的温度当现在画上去 —— 那正是本项目最忌讳的"界面在骗人"。
+    /// </summary>
+    internal (JsonObject Node, bool Full, long AgeMs)? CachedFrame
+    {
+        get
+        {
+            if (_frame is not { } f) return null;
+            return (f.Node, f.Full, Environment.TickCount64 - f.StartedAt);
+        }
+    }
+
     /// <summary>采样线程统计：全量 / 精简各走了多少拍（诊断用）。</summary>
     public (int Full, int Lean) SnapshotTickCounts => (_fullTicks, _leanTicks);
 

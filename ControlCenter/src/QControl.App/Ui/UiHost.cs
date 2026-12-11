@@ -52,6 +52,16 @@ internal static class UiHost
         // 界面一开就停掉"空闲归还工作集"：窗口开着时 trim 会让下一次重建 UI 缺页。
         MemTrim.NoteUiOpen();
 
+        // 先把"要全量快照"这件事抛出去，**再**起界面线程（2026-12-11）。
+        //
+        // 为什么这一行是免费的：构造窗口要 300~500 ms（XAML 解析 + 建导航 + 首绘），
+        // 这段时间采样线程本来在睡（拍与拍之间），等窗口 Loaded 之后界面才第一次
+        // 喊需求 —— 那半秒就白等了。现在把它提前到起线程之前，等窗口能画的时候
+        // 全量帧多半已经在缓存里（首帧那一拍要补的展示段见 LocalApi.Status 的注释）。
+        // ⚠️ 只是把需求窗口续上 + 叫醒采样线程（`AppState.DemandFullSnapshot`），
+        //    不改采样频率、不读 EC：界面真的开起来之后由 `LocalApi.KeepUiAlive` 接着续。
+        try { state?.DemandFullSnapshot(); } catch { /* 叫醒失败不影响开窗 */ }
+
         MainWindow? existing;
         lock (Gate)
         {

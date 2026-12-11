@@ -131,18 +131,65 @@ public partial class MainWindow : Window
     private bool _firstData;
 
     /// <summary>
+    /// 精简帧已经上屏过（首帧兜底，见 <see cref="LocalApi.Status"/>）。
+    /// 与 <see cref="_firstData"/> 分开：那个是"真数据到了、节奏可以回到 1 秒"，
+    /// 这个是"温度/转速已经能看见了、只是展示段还没到"。
+    /// </summary>
+    private bool _firstPaint;
+
+    /// <summary>精简帧上屏的那一刻（毫秒，自窗口构造起算）。用来记"展示段补齐花了多久"。</summary>
+    private long _firstPaintMs;
+
+    /// <summary>
+    /// 等全量帧的截止时刻（`TickCount64`）。过了它就强制把节奏收回 1 秒。
+    ///
+    /// 为什么要有：精简帧上屏之后仍按 150 ms 探，是为了全量帧一到立刻补全；
+    /// 但万一采样线程长时间出不了全量帧（EC 卡住 / 让位给原厂），
+    /// 150 ms 就等于每秒 6.7 次整页刷新 —— 白烧 CPU，还看不出任何变化。
+    /// 3 秒够覆盖"首帧那一拍 + 一次抖动"，之后按 1 秒走（数据仍是精简帧，只是补得慢）。
+    /// </summary>
+    private long _warmupDeadline;
+
+    /// <summary>
     /// 首帧到手：切回 1 秒节奏，并打一行开窗耗时。
     ///
     /// 这一行是"打开界面多久出数"的**唯一**判据（构造 / Show / 首帧三段分开记），
     /// 以后有人问"能不能再快点"，先看这三个数再动手。
+    ///
+    /// ⚠️ 2026-12-11 起首帧可能是**精简帧**（<paramref name="partial"/>，见
+    ///    <see cref="LocalApi.Status"/>）：那时**不切**回 1 秒 —— 全量帧还在路上，
+    ///    150 ms 的探针留着，补全才能在到达的那一下立刻上屏，而不是等到下一个整秒。
     /// </summary>
-    private void MarkFirstData(bool hasData = true)
+    private void MarkFirstData(bool hasData = true, bool partial = false)
     {
         if (_firstData) return;
+
+        if (partial)
+        {
+            if (!_firstPaint)
+            {
+                _firstPaint = true;
+                _firstPaintMs = _openClock.ElapsedMilliseconds;
+                Console.WriteLine($"[ui] 首帧(精简) {_firstPaintMs} ms"
+                                  + " —— 温度/转速/占用先上屏，展示段随全量帧补全");
+            }
+            // 兜底：全量帧迟迟不来时别让 150 ms 空转（见 _warmupDeadline）。
+            if (Environment.TickCount64 > _warmupDeadline)
+            {
+                _firstData = true;
+                _timer.Interval = IdleTick;
+                Console.WriteLine("[ui] 全量帧 3 秒内没到，刷新节奏先收回 1 秒（展示段暂缺）");
+            }
+            return;
+        }
+
         _firstData = true;
         _timer.Interval = IdleTick;
         Console.WriteLine(hasData
             ? $"[ui] 开窗耗时：构造 {_ctorMs} ms / 首帧起画 {_loadedMs} ms / 出数 {_openClock.ElapsedMilliseconds} ms"
+              + (_firstPaint
+                  ? $"（精简帧 {_firstPaintMs} ms 先上屏，展示段 +{_openClock.ElapsedMilliseconds - _firstPaintMs} ms 补齐）"
+                  : "")
             : $"[ui] 开窗耗时：构造 {_ctorMs} ms / 首帧起画 {_loadedMs} ms（没有数据源，按读不到渲染）");
     }
 
@@ -253,6 +300,8 @@ public partial class MainWindow : Window
 
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = WarmupTick };
         _timer.Tick += OnTick;
+        // 等全量帧的截止时刻从这里起算（见 _warmupDeadline 的注释）。
+        _warmupDeadline = Environment.TickCount64 + 3000;
 
         // 界面心跳（见 UiHeartbeat）：1 秒一跳，卡住时后台那条线程会留下"卡了多久 + 卡在哪一步"。
         // ⚠️ 用 Send 优先级、独立于刷新定时器：刷新那套在忙的时候本来就会拖慢，
@@ -812,7 +861,10 @@ public partial class MainWindow : Window
         // 下面每一段都打一个步骤标记：界面线程卡死之后，只有这些标记能说明"停在哪一段之后"
         //（见 UiHeartbeat；一个 Phase 分不清"卡在这一段里"与"下一段根本没开始"）。
         UiHeartbeat.Step("刷新:读快照");
-        var status = _api.HasState ? _api.Status() : null;
+        // ⚠️ 只有总览页允许拿"精简帧"当首帧（见 LocalApi.Status）：它要的字段精简帧里全有。
+        //    别的页不许 —— 系统页会先闪一下"只读 / 未读到"（缺 device / disk_info），
+        //    宁可多等半秒，也不能让界面说一句假话。
+        var status = _api.HasState ? _api.Status(allowPartial: _current == "dash") : null;
         UiHeartbeat.Step("刷新:顶栏");
         UpdateChips(status);
         UiHeartbeat.Step("刷新:页面");
@@ -820,8 +872,10 @@ public partial class MainWindow : Window
 
         // 拿到第一帧真数据 ⇒ 回到 1 秒一拍（之前是 150ms 的"等首帧"节奏，见 WarmUp）
         // ⚠️ 没有数据源（截图 / 自检 / 初始化失败）时也要收住节奏，否则它一直 150ms 空转。
+        // ⚠️ 2026-12-11：首帧可能是精简帧（见 LocalApi.Status）。那时只是"先有数可看"，
+        //    节奏继续留在 150ms 等全量帧 —— 否则补全要多等半秒到一秒。
         UiHeartbeat.Step("刷新:首帧");
-        if (status is not null) MarkFirstData();
+        if (status is not null) MarkFirstData(partial: _api.LastWasPartial);
         else if (!_api.HasState) MarkFirstData(hasData: false);
 
         // auto 模式下才真的读注册表；其它模式这行什么都不做
@@ -920,7 +974,8 @@ public partial class MainWindow : Window
     }
 
     /// <summary>刚切进来的页立刻刷一帧（各页自己决定要不要这份快照）。</summary>
-    private void RefreshCurrent() => Push(_api.HasState ? _api.Status() : null);
+    private void RefreshCurrent()
+        => Push(_api.HasState ? _api.Status(allowPartial: _current == "dash") : null);
 
     /// <summary>
     /// 把这一秒的快照交给**当前页**，其它页一律不碰。
