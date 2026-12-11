@@ -27,7 +27,15 @@ internal sealed class MiniHttpServer
     private const int MaxBodyBytes = 4 * 1024 * 1024;
     private static readonly TimeSpan IoTimeout = TimeSpan.FromSeconds(15);
 
+    /// <summary>
+    /// 同时在处理的请求上限。原来每条连接都无条件 <c>Task.Run</c>，半截请求头能占 15 秒；
+    /// 本机任意进程开几千条连接（无需权限）就能把内存和线程池吃光，连带界面轮询失效。
+    /// 超出的连接直接关掉：调用方会立刻看到连接被拒，而不是所有请求一起变慢。
+    /// </summary>
+    private const int MaxConcurrentRequests = 32;
+
     private readonly TcpListener _listener;
+    private readonly SemaphoreSlim _slots = new(MaxConcurrentRequests);
     private readonly Func<ApiRequest, ApiResponse> _handler;
 
     /// <summary>写入口的管理员凭据（null = 纯桩模式 / 自检，不做校验）。见 <see cref="ApiAuth"/>。</summary>
@@ -61,7 +69,18 @@ internal sealed class MiniHttpServer
             catch (ObjectDisposedException) { return; }          // 正常停机
             catch (SocketException) { continue; }                // 瞬时错误，继续接
 
-            _ = Task.Run(() => HandleAsync(client));
+            // 先占处理名额再接下一条：名额满了就让连接留在 OS 的 listen backlog 里，
+            // 不能无限起任务 —— 每条最多占 15 秒，几千条足以拖垮本进程。
+            if (!await _slots.WaitAsync(0).ConfigureAwait(false))
+            {
+                client.Dispose();
+                continue;
+            }
+            _ = Task.Run(async () =>
+            {
+                try { await HandleAsync(client).ConfigureAwait(false); }
+                finally { _slots.Release(); }
+            });
         }
     }
 

@@ -108,6 +108,12 @@ internal static class RuntimeDownload
     /// <summary>连上服务器（拿到响应头）的等待上限。以前是无限等，一次失败要 21 秒。</summary>
     private const int ConnectTimeoutSeconds = 10;
 
+    /// <summary>
+    /// 传输阶段的**单块 inactivity 上限**（不是整包总时限）：慢网 57 MB 可以下很久，
+    /// 但服务器发完响应头就不吐数据时必须能自己走开，换下一个地址。
+    /// </summary>
+    private const int ReadTimeoutSeconds = 20;
+
     /// <summary>版本清单是小文件，等这么久还不来就换下一个域名（慢网 1.1 MB 也要十几秒）。</summary>
     private const int MetadataTimeoutSeconds = 15;
 
@@ -268,8 +274,14 @@ internal static class RuntimeDownload
         {
             if (!resp.IsSuccessStatusCode) throw new HttpStatusException((int)resp.StatusCode);
 
-            // 响应头到了 ⇒ 服务器确实在答；后面的慢速传输交给 ReadWriteTimeout 兜
+            // 响应头到了 ⇒ 服务器确实在答。连接阶段的 CTS 到此为止；
+            // ⚠️ 传输阶段原来**没有任何看门狗**：HttpCompletionOption.ResponseHeadersRead
+            //    下的同步 Stream.Read 既不认 HttpClient.Timeout，也不认 CancellationToken。
+            //    服务器发完头就停住（CDN 半开 / 代理挂起）时这一层会永久阻塞，
+            //    界面上点「取消」也没有用。现在每读一块都挂一个 20 秒 inactivity 看门狗，
+            //    只掐住卡住的那一发；慢网正常下载照旧不受总时长限制。
             handshake.CancelAfter(Timeout.Infinite);
+            using var readWatchdog = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
             var total = resp.Content.Headers.ContentLength ?? 0;
             using var src = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
@@ -278,11 +290,30 @@ internal static class RuntimeDownload
             var buffer = new byte[128 * 1024];
             long done = 0;
             var lastPercent = -1;
+            var readTimeout = TimeSpan.FromSeconds(ReadTimeoutSeconds);
 
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                var read = src.Read(buffer, 0, buffer.Length);
+                int read;
+                var reading = src.ReadAsync(buffer, 0, buffer.Length, readWatchdog.Token);
+                try
+                {
+                    // Task.Wait(TimeSpan) 会在 readWatchdog 超时时返回 false；
+                    //  faults 由 AggregateException 装进来，这里拆回原始异常交给 Fetch 记原因。
+                    if (!reading.Wait(readTimeout))
+                    {
+                        readWatchdog.Cancel();          // 掐掉挂在 socket 上的那一次读
+                        try { reading.Wait(500); } catch { /* 观察掉取消异常，别留未观测任务 */ }
+                        throw new TimeoutException(
+                            $"下载 {ReadTimeoutSeconds} 秒没有收到数据，改用下一个地址");
+                    }
+                    read = reading.GetAwaiter().GetResult();
+                }
+                catch (AggregateException e) when (e.InnerExceptions.Count == 1)
+                {
+                    throw e.InnerExceptions[0];
+                }
                 if (read <= 0) break;
                 dst.Write(buffer, 0, read);
                 done += read;

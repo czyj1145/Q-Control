@@ -698,7 +698,9 @@ public sealed partial class AppState
             // 只写"温度≥90°C 或出现错误"那种含混说法，用户会以为阈值算错了（2026-11-08 报障）。
             ["auto_reason"] = s.AutoRunning ? s.Reason : null,
             ["seq"] = s.Seq,
-            ["since"] = s.Active ? s.Since.ToString("yyyy-MM-dd HH:mm:ss") : null,
+            // 界面按 InvariantCulture 解析这个字段（AboutView 的计时起点）；
+            // 用当前区域写、用固定区域读，在非公历区域（如 th-TH）会解析失败。
+            ["since"] = s.Active ? s.Since.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) : null,
             ["seconds"] = s.Active ? (int)Math.Max(0, (DateTime.Now - s.Since).TotalSeconds) : 0,
         };
         if (s.LastAt is { } at)
@@ -709,7 +711,7 @@ public sealed partial class AppState
                 ["path"] = s.LastPath,
                 ["lines"] = s.LastLines,
                 ["bytes"] = s.LastBytes,
-                ["at"] = at.ToString("yyyy-MM-dd HH:mm:ss"),
+                ["at"] = at.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
             };
         }
         return outObj;

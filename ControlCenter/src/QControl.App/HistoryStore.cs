@@ -105,6 +105,8 @@ internal static class HistoryStore
             catch (Exception e)
             {
                 FailLocked("写历史采样失败：" + e.Message);
+                // 这一拍并没有落盘：如实回 false，调用方不会把失败当成功计时。
+                return false;
             }
             return true;
         }

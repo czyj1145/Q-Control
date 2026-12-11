@@ -104,4 +104,14 @@ public class ColorMathTests
     [InlineData(2.0, 255)]      // 钳住上界
     public void 取整规则(double v, int want)
         => Assert.Equal(want, ColorMath.ToByte(v));
+
+    [Fact]
+    public void 非有限强度不会产生越界字节()
+    {
+        // (int)Math.Clamp(NaN, 0, 255) == int.MinValue；这种数进 EC 就是乱写灯色。
+        Assert.Equal(0, ColorMath.ToByte(double.NaN));
+        Assert.Equal(0, ColorMath.ToByte(double.PositiveInfinity));
+        Assert.Equal(0, ColorMath.ToByte(double.NegativeInfinity));
+        Assert.Equal((0, 0, 0), ColorMath.HsvToRgb(30, double.NaN, 1));
+    }
 }

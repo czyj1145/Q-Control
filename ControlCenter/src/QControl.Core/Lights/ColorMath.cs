@@ -51,5 +51,12 @@ public static class ColorMath
     }
 
     /// <summary>0~1 的强度 → 0~255 字节（钳住越界，银行家舍入）。</summary>
-    public static int ToByte(double v) => (int)Math.Clamp(Math.Round(v * 255), 0, 255);
+    public static int ToByte(double v)
+    {
+        // Math.Clamp(NaN, 0, 255) 仍然是 NaN，(int)NaN 在 unchecked 上下文会变成
+        // int.MinValue —— 调色盘把这种值收成 byte 只会得到 0，色块路径却会把它
+        // 当 RGB 下发。非有限数统一按 0（黑）处理，绝不让越界字节走到 EC。
+        if (!double.IsFinite(v)) return 0;
+        return (int)Math.Clamp(Math.Round(v * 255), 0, 255);
+    }
 }
