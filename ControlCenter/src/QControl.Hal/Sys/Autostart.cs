@@ -61,10 +61,19 @@ public static class Autostart
     private static readonly string[] LegacyTaskNames = ["ColorfulControlCenter"];
     private const string LegacyRunName = "ColorfulControlCenter";
 
-    /// <summary>自启是否开着。计划任务优先，读不到再看注册表。</summary>
+    /// <summary>
+    /// 自启是否开着。计划任务优先，读不到再看注册表。
+    ///
+    /// ⚠️ 任务**存在** ≠ 开机**起得来**：被禁用（在任务计划程序里停过、或被安全软件置灰）的
+    ///    任务照样在列表里，但一次都不会触发 —— 只看 `Exists` 就成了"界面说自启已开、开机什么都没有"。
+    ///    `Enabled == null` 是"读不到"（拿不到属性），按在位处理，不猜成关。
+    /// </summary>
     public static bool IsOn()
-        => TaskScheduler.Query(@"\", TaskName).Exists
-           || ReadRun() is { Length: > 0 };
+    {
+        var (exists, enabled) = TaskScheduler.Query(@"\", TaskName);
+        if (exists && enabled != false) return true;
+        return ReadRun() is { Length: > 0 };
+    }
 
     /// <summary>老的 Run 项值（诊断用；正常形态下应该为空）。</summary>
     public static string? RunValue() => ReadRun();
@@ -340,11 +349,18 @@ public static class Autostart
     private static (bool Changed, string Detail) EnsureDefaultCore(bool userTurnedOff,
                                                                     AutostartCommand cmd)
     {
-        if (TaskScheduler.Query(@"\", TaskName).Exists)
+        var (exists, enabled) = TaskScheduler.Query(@"\", TaskName);
+        if (exists)
         {
             // 任务在，不代表它还起得来 —— 升级可能把它的目标 exe 删了（见 RepairDeadEntry）
             var repaired = RepairDeadEntry(cmd);
             if (repaired is not null) return (true, repaired);
+
+            // 被禁用（在任务计划程序里停过 / 被安全软件置灰）：开机什么都不会起。
+            // 这里**不**擅自重新注册 —— 停用是人在程序外面做的动作，替它改回去等于拿
+            // "我们觉得该开"盖过用户的选择。把话说白，用户在设置里重开一次即可恢复。
+            if (enabled == false)
+                return (false, "计划任务存在但已被禁用：开机不会启动（在设置里重新开启自启可恢复）");
 
             // 老任务缺「崩溃后自动重启」/「不再空闲时不停止」（2026-11-02 / 2026-12-04 加的设置）
             // —— 补齐一次，之后幂等跳过
@@ -391,7 +407,7 @@ public static class Autostart
     {
         if (!IsAdmin()) return null;
 
-        var (exe, _) = TaskScheduler.ActionCommand(@"\", TaskName);
+        var exe = TaskTarget();
         if (string.IsNullOrEmpty(exe)) return null;                       // 读不到就别猜
         if (CopyIdentity.SamePath(exe, cmd.Exe)) return null;
 
@@ -406,13 +422,26 @@ public static class Autostart
         if (!TaskScheduler.Register(@"\", TaskName, BuildTaskXml(cmd), Who(), out var err))
             return $"自启任务指向 {exe}（不是本程序这份），但改不回来：{err}";
 
-        var (now, _) = TaskScheduler.ActionCommand(@"\", TaskName);
+        var now = TaskTarget();
         if (!CopyIdentity.SamePath(now, cmd.Exe))
             return $"自启任务改指向 {cmd.Exe} 后回读不一致（现值：{now ?? "读不到"}）";
 
         return otherCopy
             ? $"自启任务原本指向另一份副本（{exe}），已改指向当前这份（{cmd.Exe}）"
             : $"自启任务原本指向已废弃的 {Path.GetFileName(exe)}，已改指向 {Path.GetFileName(cmd.Exe)}";
+    }
+
+    /// <summary>
+    /// 自启任务当前指向的 exe（动作路径 + <c>WorkingDirectory</c> 拼全）；读不到返回 null = "不知道"。
+    ///
+    /// ⚠️ 为什么不能直接用动作里的 Path：任务动作经常只写文件名，目录记在 WorkingDirectory
+    ///    （见 <see cref="TaskScheduler.QueryTarget"/>）。裸文件名是按**本进程当前目录**解析的，
+    ///    活着的入口会被判成"已消失"，然后被我们改掉。
+    /// </summary>
+    private static string? TaskTarget()
+    {
+        var (_, _, exe, workDir) = TaskScheduler.QueryTarget(@"\", TaskName);
+        return QControl.Core.Devices.VendorGuidePlan.CombinePath(exe, workDir);
     }
 
     /// <summary>
@@ -453,6 +482,17 @@ public static class Autostart
         var needIdle = idleNow != false;
 
         if (!needRestart && !needIdle) return null;        // 已经是新策略
+
+        // ⚠️ 补设置是**整份 XML 重注册**，动作也跟着换成 cmd。所以动手前必须确认
+        //    任务指向的还是本程序这一份（读不到也算不确认）—— 否则就绕过了
+        //    <see cref="RepairDeadEntry"/> 那条"指向别的程序一律不动"的边界，
+        //    等于每次启动都把用户改过的开机程序偷偷换回来。
+        var target = TaskTarget();
+        if (string.IsNullOrEmpty(target) || !CopyIdentity.SamePath(target, cmd.Exe))
+        {
+            Console.Error.WriteLine("[autostart] 自启任务的目标读不到或不是本程序这份，跳过补设置");
+            return null;
+        }
 
         // 注册失败就放弃：下次以管理员启动会再试一次。
         if (!TaskScheduler.Register(@"\", TaskName, BuildTaskXml(cmd), Who(), out var regErr))
