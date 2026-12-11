@@ -254,6 +254,14 @@ public sealed class GmWmi : IDisposable
     private double? _burstGap;
 
     /// <summary>
+    /// 当前写批**点名**的子命令号（批内第一条写）。写批快通道只对它有效 ——
+    /// 否则批次进行中，另一条线程恰好要写**别的**命令（曲线那一发 0x0205 最常见），
+    /// 就会被当成批内连发按 20ms 灌出去，而"写批"从来只承诺同一命令的多条连发。
+    /// 与 <see cref="_burstGap"/> 同生命周期，只在 <see cref="_lock"/> 内读写。
+    /// </summary>
+    private ushort? _burstSub;
+
+    /// <summary>
     /// 单次 WMI 操作的上限。⚠️ 只设 `ConnectionOptions.Timeout` / `Scope.Options` **不管
     /// `Put()` 和 `GetInstances()`**：它们是同步阻塞调用，返回前一直占着调用线程。
     /// 采样线程一旦卡在这里，`fancurve` 的 `_hwGate`、`AppState` 的 `Lock` 跟着全卡住，
@@ -715,7 +723,11 @@ public sealed class GmWmi : IDisposable
     /// </summary>
     public IDisposable WriteBurst(double gap)
     {
-        lock (_lock) _burstGap = Math.Clamp(gap, 0.001, 5.0);
+        lock (_lock)
+        {
+            _burstGap = Math.Clamp(gap, 0.001, 5.0);
+            _burstSub = null;             // 批内第一条写点名哪条命令，由 Throttle 记
+        }
         return new BurstScope(this);
     }
 
@@ -724,7 +736,7 @@ public sealed class GmWmi : IDisposable
     {
         public void Dispose()
         {
-            lock (io._lock) io._burstGap = null;
+            lock (io._lock) { io._burstGap = null; io._burstSub = null; }
         }
     }
 
@@ -733,7 +745,8 @@ public sealed class GmWmi : IDisposable
     ///
     /// 等多久取决于**上一条**命令和这一条的方向：
     /// <code>
-    ///   在写批里、这一条是写 ⇒ 批间隔（burst_gap，本机 20ms）  ← 一次操作的多条写
+    ///   在写批里、且是批内点名的那条写 ⇒ 批间隔（burst_gap，标定值 20ms）  ← 一次操作的多条写
+    ///   在写批里、但写的是**别的**命令 ⇒ 按普通写间隔（写批不替它开路）
     ///   写 → 写（同一子命令）  ⇒ burst_gap                    ← 用户连着拖/连点同一条命令
     ///   写 → 写（不同子命令）  ⇒ 写间隔（max(DefaultGap, MinGap)）
     ///   读 → 写               ⇒ 0（不等）                      ← 2026-11-15 放开，见下
@@ -765,8 +778,8 @@ public sealed class GmWmi : IDisposable
     private void Throttle(double? gap, bool isWrite, ushort sub)
     {
         double g;
-        if (isWrite && _burstGap is { } burst)
-            // 显式写批：背靠背发。但 EC 被写拖慢时**取消连发** —— 那一批里的第二条
+        if (isWrite && _burstGap is { } burst && (_burstSub ??= sub) == sub)
+            // 背靠背发。但 EC 被写拖慢时**取消连发** —— 那一批里的第二条
             // 正好是"往还在等握手的通道上顶命令"（见 NoteRoundTrip 的写降速）。
             g = Math.Max(burst, SlowWriteGapNow());
         else if (isWrite && _lastWasWrite)

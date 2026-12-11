@@ -147,7 +147,12 @@ public sealed class EcSpec
     /// </summary>
     public IReadOnlySet<ushort> EchoVerified { get; }
 
-    private static readonly string[] DefaultFanSlots = ["d0", "a", "d2"];
+    /// <summary>
+    /// 三路 UFA 的通用槽位表（档案没写 `ec.fan_slots` 时按它兜底）。
+    /// 对外可见是给写侧用的：档案只列其中一两路时，没点名的那一路按 255（= 这一路别动）
+    /// 补齐，不能留 0（0 = 停转）—— 见 <c>EcHal.FanUfa</c>。
+    /// </summary>
+    public static readonly string[] GenericFanSlots = ["d0", "a", "d2"];
 
     public EcSpec(JsonNode? data)
     {
@@ -205,7 +210,7 @@ public sealed class EcSpec
         var slots = new List<string>();
         if (o["fan_slots"] is JsonArray sa)
             foreach (var n in sa) if (Str(n) is { Length: > 0 } s) slots.Add(s);
-        FanSlots = slots.Count > 0 ? slots : DefaultFanSlots;
+        FanSlots = slots.Count > 0 ? slots : GenericFanSlots;
 
         var ro = new HashSet<ushort>();
         if (o["read_only"] is JsonArray roa)

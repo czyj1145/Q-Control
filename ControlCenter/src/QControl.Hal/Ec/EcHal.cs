@@ -922,15 +922,17 @@ public sealed class EcHal : IDisposable
     }
 
     /// <summary>
-    /// 按机型档案的 layout 读状态里的单个字段。
-    /// ⚠️ 不要写死偏移 —— 换机型就错，而且是"读错寄存器当温度"那种错。
-    /// 档案没标定就直接抛，让上层走"读不到 → 整行隐藏"。
+    /// 按机型档案的 layout 读状态里的单个字段。**长度按档案声明走 <see cref="ValueOf"/>**，
+    /// 与 <see cref="ReadStatus"/> 同一个口径：档案把 `backlight_level` 标成 1 字节时，
+    /// 整读 4 字节会把固件留在高位的脏数据算进数值（自检于是拿一个假"原档位"去比较，
+    /// 报"写入未生效 / 没还原"）。现有档案的 layout 全是 4 字节，两种读法逐字节一致。
+    /// ⚠️ 档案没标定就直接抛，让上层走"读不到 → 整行隐藏"。
     /// </summary>
     private uint ReadStatusField(string key)
     {
         if (!_ec.Layout.TryGetValue(key, out var slot))
             throw new InvalidOperationException($"机型档案没有定义 {key} 的读数偏移");
-        return Exchange(EcCommand.Read(Sub("status"))).U32(slot.Offset);
+        return ValueOf(Exchange(EcCommand.Read(Sub("status"))), slot);
     }
 
     /// <summary>读 EC 的 APMD（当前性能模式值）。读组无副作用。</summary>
@@ -1180,6 +1182,28 @@ public sealed class EcHal : IDisposable
     }
 
     /// <summary>
+    /// 铺一帧三路 UFA（`0x0205` 是一帧三路的命令，少给一路 = 那一路写 0 = **停转**）。
+    ///
+    /// <para>
+    /// 先用通用槽表整体填 **255**（= 这一路别动），再按档案 `ec.fan_slots` 覆盖点名的那几路。
+    /// 为什么要这一步：`EcArgs.Empty` 是全 0，而档案的 `fan_slots` 可以被「一键采集」按
+    /// 原厂实际写帧改短（<c>AdoptGuide</c> 观察到几路就写几路）—— 少列的那一路于是被写成 0。
+    /// 采集报告对用户承诺的正是"没写到的按 255 处理"，写侧必须做同一件事。
+    /// </para>
+    /// <para>
+    /// 档案三路齐全时（现有机型都是），逐字节行为与改动前完全一致。
+    /// </para>
+    /// </summary>
+    private EcArgs FanUfa(params uint[] duties)
+    {
+        var args = EcArgs.Empty;
+        foreach (var slot in EcSpec.GenericFanSlots) args = args.With(slot, 255u);
+        var slots = _ec.FanSlots.Take(duties.Length).ToList();
+        for (var i = 0; i < slots.Count; i++) args = args.With(slots[i], duties[i]);
+        return args;
+    }
+
+    /// <summary>
     /// **把风扇交回 EC 固件**（`POST /api/fancurve/enabled {enabled:false}` 的落点）。
     ///
     /// <para>
@@ -1222,8 +1246,7 @@ public sealed class EcHal : IDisposable
         SetFanControl(false, escape: true);   // 内部 arm；被拒时抛 WriteDeniedException
 
         // ② 三路 UFA 全写 0xFF（= 交回值）。按槽名写，与 SetFans 同一个映射。
-        var args = EcArgs.Empty;
-        foreach (var slot in _ec.FanSlots.Take(3)) args = args.With(slot, 0xFFu);
+        var args = FanUfa(0xFF, 0xFF, 0xFF);
         var f = Exchange(EcCommand.Write(fanSub, args), _ec.MinGap, escape: true);
 
         // 交回之后 EC 里不再有"我们钉的值"，对外别再报 DutyApplied
@@ -1288,14 +1311,10 @@ public sealed class EcHal : IDisposable
         else if (sys is null) d2 = Math.Max(d0, d1);
 
         // ⚠️ 三个 UFA 落在哪个参数槽由机型档案 `ec.fan_slots` 决定
-        //    （本机 = ["d0","a","d2"]，换机型只改 json，不动代码）。
+        //    （通用表 = ["d0","a","d2"]，换机型只改 json，不动代码）。
         //    按槽名写入，而不是按位置传参 —— 位置参数下 d1 会被 a 覆盖，
         //    表现为"左风扇满转、右风扇不动"，编译期发现不了。
-        var slots = _ec.FanSlots.Take(3).ToList();
-        var duties = new[] { d0, d1, d2 };
-        var args = EcArgs.Empty;
-        for (var i = 0; i < slots.Count && i < duties.Length; i++)
-            args = args.With(slots[i], (uint)duties[i]);
+        var args = FanUfa((uint)d0, (uint)d1, (uint)d2);
 
         // 先标控制权再写 UFA（参考实现 TakeoverFan 的顺序：0x0206=1 → 0x0205）。
         // 这一步只在本次进程**第一次**下发时真发一次，之后是纯内存判断。
@@ -1372,12 +1391,8 @@ public sealed class EcHal : IDisposable
         if (fanSub < 0)
             throw new InvalidOperationException("机型档案没有声明 ec.cmd.fan，无法下发最大转速");
 
-        var slots = _ec.FanSlots.Take(3).ToList();
         int[] duties = _device().SysChannelAllowed ? [100, 100, 100] : [100, 100, 255];
-
-        var args = EcArgs.Empty;
-        for (var i = 0; i < slots.Count && i < duties.Length; i++)
-            args = args.With(slots[i], (uint)duties[i]);
+        var args = FanUfa((uint)duties[0], (uint)duties[1], (uint)duties[2]);
 
         // ⚠️ 顺序与参考实现一致：先标接管，再写 UFA（见 EnsureFanControl）。
         EnsureFanControl();
@@ -1757,7 +1772,9 @@ public sealed class EcHal : IDisposable
         }
         else if (!skipUnchanged)
         {
-            work = list;
+            // 补齐成三元组再下发：下面按 rgb[0..2] 取值，而调用方的分区颜色来自
+            // HTTP 请求体（`/api/ec/backlight` 的 zones），短数组在这里直接越界抛。
+            work = list.Select(z => (z.Addr, Normalize(z.Rgb))).ToList();
         }
         else
         {
