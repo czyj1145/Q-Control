@@ -136,6 +136,12 @@ public static class EcRamPort
                 Thread.Sleep(2);
             }
 
+            // ⚠️ 没抢到 Access_EC 就**到此为止**：下面两条是会改 EC 会话状态的命令，
+            //    ACPI.sys 的事务跑到一半时插进去，打断的是它那条（读可以脏一次，写不行）。
+            //    本类开头"拿不到也别死等"的前提是只做读，别把它当成写端口的通行证。
+            if (!ecLock.Held)
+                return sb.Append("; 0x83/0x84 未尝试（没拿到 Access_EC，写端口会打断 ACPI 的事务）").ToString();
+
             // 状态 bit3 = burst 模式。恒 1 说明上一次会话把 burst 开着没关（或端口根本不是 EC）。
             // 试着发 BD_EC(0x83) 关掉，再看状态是否回落。
             if (WritePort(mod, PortStatus, 0x83, out var wb))

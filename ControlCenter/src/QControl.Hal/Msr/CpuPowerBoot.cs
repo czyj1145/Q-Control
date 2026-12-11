@@ -51,19 +51,34 @@ public static class CpuPowerBoot
     /// <summary>确保通道就绪：先看模块能不能装，不行就启动已存在的 PawnIO 服务再试。</summary>
     public static bool EnsureDriver() => MsrAccess.EnsureDriver();
 
-    /// <summary>上次由 Q-Control 写入的功耗墙（null = 从没设过）。</summary>
+    /// <summary>
+    /// 上次由 Q-Control 写入的功耗墙（null = 从没设过）。
+    ///
+    /// ⚠️ **重放前过一遍边界**（与配置解析同一口径 <see cref="CpuPowerLimit.ParsePl1"/>，只防硬顶）：
+    ///    这份 JSON 落在 ProgramData 里，手改或半截写入不能让 0x610 拿到一个 15 位装不下的数 ——
+    ///    位域那边只掩码不报错，超范围会被截成另一个完全不同的墙。
+    /// </summary>
     public static (int Pl1, int Pl2)? Load()
     {
         var v = Journal.Committed;
-        return v.Pl1W is { } x && v.Pl2W is { } y ? (x, y) : null;
+        return v.Pl1W is { } x && v.Pl2W is { } y
+            ? (CpuPowerLimit.ParsePl1(x), CpuPowerLimit.ParsePl2(y))
+            : null;
     }
 
-    /// <summary>上次由 Q-Control 写入的六路电压偏移（某一路没写过就是 null）。</summary>
+    /// <summary>
+    /// 上次由 Q-Control 写入的六路电压偏移（某一路没写过就是 null）。
+    /// 越界一律钳回 <see cref="CpuVoltageLimit"/> 的允许区间：**加压（正值）重放路径上也不给**。
+    /// </summary>
     public static (int? Core, int? Cache, int? Gt, int? GtUnslice, int? Sa, int? ECache) LoadVoltages()
     {
         var v = Journal.Committed;
-        return (v.CoreMv, v.CacheMv, v.GtMv, v.GtUnsliceMv, v.SaMv, v.ECacheMv);
+        return (Mv(v.CoreMv), Mv(v.CacheMv), Mv(v.GtMv),
+                Mv(v.GtUnsliceMv), Mv(v.SaMv), Mv(v.ECacheMv));
     }
+
+    private static int? Mv(int? milliVolts)
+        => milliVolts is { } m ? CpuVoltageLimit.Clamp(m) : null;
 
     /// <summary>
     /// 记住这次写入的功耗墙。**与电压共用同一个文件**，所以走"读-改-写"合并，
