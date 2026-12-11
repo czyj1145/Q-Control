@@ -15,8 +15,8 @@ public sealed class SystemSensors
 {
     private readonly object _lock = new();
     private (double At, ulong Total)? _lastNet;
-    private (double At, double Wh)? _fullWhCache;
-    private (double At, double Wh)? _designWhCache;
+    private (double At, double? Wh)? _fullWhCache;
+    private (double At, double? Wh)? _designWhCache;
 
     /// <summary>
     /// `BatteryStatus` 的 WMI 结果缓存（2026-11-02 加）。
@@ -273,7 +273,12 @@ public sealed class SystemSensors
                 }
             }
             catch { }
-            return _fullWhCache?.Wh;
+
+            // **没查到也要按 TTL 记账**：只缓存命中的话，驱动不报静态表的机器就每拍重发
+            // 这条 root\wmi 查询 —— 而且是在 _lock 里，连带把 Network / BatteryStatus 一起拖住。
+            // 沿用上一次的值（没有就 null），只是不再每拍去撞。
+            _fullWhCache = (now, _fullWhCache?.Wh);
+            return _fullWhCache.Value.Wh;
         }
     }
 
@@ -313,7 +318,10 @@ public sealed class SystemSensors
                 }
             }
             catch { }
-            return _designWhCache?.Wh;
+
+            // 同 FullChargedWh：没读到也按 TTL 退避，别每拍重发这条 WMI（详见那里的注释）
+            _designWhCache = (now, _designWhCache?.Wh);
+            return _designWhCache.Value.Wh;
         }
     }
 
