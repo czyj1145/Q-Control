@@ -44,6 +44,9 @@ internal partial class CpuTuningPanel : UserControl
     private bool _syncing;
     private bool _busy;
 
+    /// <summary>已发起的"拉真值"序号：只渲染最新那一次（见 <see cref="Reload"/>）。只在 UI 线程自增。</summary>
+    private int _reloadSeq;
+
     /// <summary>当前这组控件能不能改（总开关 / TS / 通道状态），由 ApplyLockState 维护。</summary>
     private bool _canEdit;
 
@@ -185,12 +188,10 @@ internal partial class CpuTuningPanel : UserControl
     /// 只同步 TS 接管带来的**启用态 / 提示行**，不重拉配置、不回填滑块。
     /// ⚠️ 别拿 <see cref="Reload"/> 代替：TS 启停是外面每拍探到的状态翻转，
     ///    用 Reload 会把用户拖了但还没点「应用」的滑块冲回已存值（2026-11-29）。
+    /// ⚠️ 真值由托管方传进来（那一拍本来就读过一次）：这里再自己读一回，等于在 UI 线程上
+    ///    多跑一次 MSR + 进程快照，而拿到的还是同一份数据。
     /// </summary>
-    public void RefreshTsState()
-    {
-        if (_api is null) return;
-        ApplyLockState(_api.CpuPower());
-    }
+    public void RefreshTsState(LocalApi.CpuPowerInfo p) => ApplyLockState(p);
 
     /// <summary>
     /// 三套配置各一行：与电源计划完全同款的 Button 样式（PlanRow / PlanRowOn），
@@ -344,11 +345,61 @@ internal partial class CpuTuningPanel : UserControl
         }
     }
 
-    /// <summary>从后端拉一次真值，刷新三行 + 编辑区。</summary>
+    /// <summary>
+    /// 从后端拉一次真值（后台），回来交给 <see cref="Render"/> 刷新三行 + 编辑区。
+    ///
+    /// ⚠️ **异步**（2026-12-11）：`CpuPower()` 这条链要开 PawnIO 句柄读 MSR、拍一次进程快照
+    ///    判 ThrottleStop，通道退避时几百毫秒起 —— 以前整块挂在 UI 线程上，
+    ///    进视图、切完配置、点「重读通道」都各冻一下（同 AboutView.xaml.cs 那条规矩）。
+    /// ⚠️ 只渲染**最后发起**那次：切套紧挨着轮询时，先发后到的旧快照会把刚写回的值盖掉，
+    ///    界面就成了"点了应用没生效"。
+    /// </summary>
     private void Reload()
     {
         if (_api is null) return;
-        var p = _api.CpuPower();
+        var api = _api;
+        var mine = ++_reloadSeq;
+        Run(api.CpuPower, p =>
+        {
+            if (mine != _reloadSeq) return;   // 后面还有一拍在路上 ⇒ 这份作废
+            Render(p);
+        });
+    }
+
+    /// <summary>
+    /// 后台跑一趟，回 UI 线程收尾。
+    /// 窗口已经关了（Dispatcher 停了）就静默丢弃，不然每次关窗都会在日志里留一条像 bug 的异常；
+    /// 后台抛异常走 <paramref name="fail"/>，免得按钮永久停在禁用态、连逃生口都没了。
+    /// </summary>
+    private void Run<T>(Func<T> work, Action<T> done, Action? fail = null)
+    {
+        Task.Run(work).ContinueWith(t =>
+        {
+            var ok = t.Status == TaskStatus.RanToCompletion;
+            var value = ok ? t.Result : default!;
+            try
+            {
+                Dispatcher.BeginInvoke(new Action(() => { if (ok) done(value); else fail?.Invoke(); }));
+            }
+            catch { /* 窗口已关，结果没地方放 */ }
+        }, TaskScheduler.Default);
+    }
+
+    /// <summary>写这一套配置：期间占住 <c>_busy</c>（挡连点、置灰按钮），回执后解锁并重拉真值。</summary>
+    private void Write<T>(Func<T> work, Action<T> done)
+    {
+        _busy = true;
+        void Finish()
+        {
+            _busy = false;
+            Reload();
+        }
+        Run(work, r => { done(r); Finish(); }, Finish);
+    }
+
+    /// <summary>拿到真值后刷新三行 + 编辑区（只在 UI 线程调用）。</summary>
+    private void Render(LocalApi.CpuPowerInfo p)
+    {
         _active = p.ActiveConfig ?? "c1";
 
         // ⚠️ 这里的滑块编辑的是**这一套配置**，不是"CPU 此刻的读数"（2026-11-29 用户报
@@ -591,16 +642,23 @@ internal partial class CpuTuningPanel : UserControl
         }
         if (name == label.Text || _api is null) return;
 
-        var r = _api.Post("/api/power/cpu-config/name", new JsonObject { ["key"] = key, ["name"] = name });
-        if (!r.Ok)
-        {
-            Notice?.Invoke(r.Why("改名失败"), false);
-            return;
-        }
-
-        label.Text = name;
-        ConfigRenamed?.Invoke(key, name);
-        Notice?.Invoke($"已改名为「{name}」", true);
+        var api = _api;
+        // ⚠️ 后台写（同 PerfView.CommitCfgRename）：这个 POST 同步落盘 model.json，
+        //    磁盘一慢整窗就冻 —— 而它挂在 LostFocus / 点空白 / 窗口失活三条路上，最容易撞上。
+        //    不走 Write<>：改名不动配置数值，重拉一次真值会把用户拖了没应用的滑块冲回已存值。
+        Run(() => api.Post("/api/power/cpu-config/name", new JsonObject { ["key"] = key, ["name"] = name }),
+            r =>
+            {
+                if (!r.Ok)
+                {
+                    Notice?.Invoke(r.Why("改名失败"), false);
+                    return;
+                }
+                label.Text = name;
+                ConfigRenamed?.Invoke(key, name);
+                Notice?.Invoke($"已改名为「{name}」", true);
+            },
+            () => Notice?.Invoke("改名失败：没写进去。", false));
     }
 
     /// <summary>
@@ -610,51 +668,36 @@ internal partial class CpuTuningPanel : UserControl
     private void Retry_Click(object sender, RoutedEventArgs e)
     {
         if (_api is null || _busy) return;
-        _busy = true;
+        var api = _api;
         RetryButton.IsEnabled = false;
-        try
+        Write(() => api.RecoverCpuChannel(), p =>
         {
-            var p = _api.RecoverCpuChannel();
             var ok = p.PlAvailable || p.VoltAvailable || p.MmioPl2 is not null;
             Notice?.Invoke(ok
                 ? "通道已重新打开。"
                 : "通道仍不可用：" + (p.TuneReason ?? "原因未知") + "（驱动没装或不是管理员时只能重装 PawnIO）。", ok);
-        }
-        finally
-        {
-            _busy = false;
-            Reload();
-        }
+        });
     }
 
     /// <summary>点行 = 切到那一套（立即写 MSR）。</summary>
     private void SwitchTo(string key)
     {
         if (_busy || _api is null || key == _active) return;
-        _busy = true;
-        try
-        {
-            var r = _api.Post("/api/power/cpu-config", new JsonObject { ["active"] = key });
-            if (!r.Ok) Notice?.Invoke(r.Why("切换失败"), false);
-        }
-        finally
-        {
-            _busy = false;
-            Reload();
-        }
+        var api = _api;
+        Write(() => api.Post("/api/power/cpu-config", new JsonObject { ["active"] = key }),
+              r => { if (!r.Ok) Notice?.Invoke(r.Why("切换失败"), false); });
     }
 
     /// <summary>把滑块写进 CPU，并记进当前这套配置。</summary>
     private void Apply_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
+        var api = _api;
 
-        // 防线：TS 在跑时按钮已是灰的，这条只为挡住"回车 / 连点"这类绕过路径
-        if (_api.CpuPower().TsRunning)
-        {
-            Notice?.Invoke("ThrottleStop 正在运行：先退出它，再在这里调整。", false);
-            return;
-        }
+        // 防线：TS 在跑时按钮已是灰的，这条只为挡住"回车 / 连点"这类绕过路径。
+        // ⚠️ 这一读跟着写入一起放后台（见 Write）：CpuPower() 要开句柄读 MSR + 拍进程快照，
+        //    同步点在 UI 线程上就是"点一下应用冻一下"。后端写入侧本来就拦着 TS（同一份守卫），
+        //    这里只是提前给一句人话，所以取"发起写入那一刻"的值，不取界面上一拍前的旧状态。
 
         // ⚠️ 只提交**偏离基线**的字段（2026-11-29 用户报「TS 的配置怎么显示在我们的 CPU
         //    配置里」的另一半）：以前是全量提交，用户只动 PL1，滑块上那六路欠压（往往还是
@@ -703,69 +746,66 @@ internal partial class CpuTuningPanel : UserControl
             return;
         }
 
-        _busy = true;
+        var key = _active;
+        var name = _nameLabels.TryGetValue(key, out var l) ? l.Text : key;
         ApplyButton.IsEnabled = false;
-        try
-        {
-            var r = _api.Post("/api/power/cpu-config", body);
-            var name = _nameLabels.TryGetValue(_active, out var l) ? l.Text : _active;
-            // ⚠️ 别写进 StateLine：那一行常态是收起的（只在 TS 接管 / 总开关关着时露脸），
-            //    写进去等于"点了没反应"。操作回执一律走 Notice（托管方弹提示条）。
-            Notice?.Invoke(r.Ok ? $"已写进「{name}」并生效。" : r.Why("应用失败"), r.Ok);
-        }
-        finally
-        {
-            _busy = false;
-            Reload();
-        }
+        // null = 这一拍发现 ThrottleStop 在跑 ⇒ 一个字都不写（后端同样会拒，这里给的是人话）
+        Write<ActResult?>(() => api.CpuPower().TsRunning ? null : api.Post("/api/power/cpu-config", body),
+            r =>
+            {
+                if (r is not { } res)
+                {
+                    Notice?.Invoke("ThrottleStop 正在运行：先退出它，再在这里调整。", false);
+                    return;
+                }
+                // ⚠️ 别写进 StateLine：那一行常态是收起的（只在 TS 接管 / 总开关关着时露脸），
+                //    写进去等于"点了没反应"。操作回执一律走 Notice（托管方弹提示条）。
+                Notice?.Invoke(res.Ok ? $"已写进「{name}」并生效。" : res.Why("应用失败"), res.Ok);
+            });
     }
 
     /// <summary>这一套回到初始值（c1/c2/c3 = 档案里的 110/55/35 W），欠压归零；没有初始墙值就只归零欠压。</summary>
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
+        var api = _api;
+        var key = _active;
+        var name = _nameLabels.TryGetValue(key, out var l) ? l.Text : key;
 
-        var p = _api.CpuPower();
-        int? d1 = p.DefaultPl1, d2 = p.DefaultPl2;
-        var hasDefaults = d1 is not null && d2 is not null;
-        // 初始值本身若是一对非法墙（档案写坏 / 别的机型实测值写反了），也不能照着写进去。
-        var defaultPairError = hasDefaults ? CpuPowerLimit.PairError(d1!.Value, d2!.Value) : null;
-        var writeWalls = hasDefaults && defaultPairError is null;
-
-        // ⚠️ 没配过初始墙的机型（档案没实测值、也没开机观测到固件墙）不是"不能复位"：
-        //    项目口径是「恢复默认/恢复出厂只归零欠压、不动墙」—— 这里也一样。
-        //    没墙值就只发六路 0，别把复位按钮整块废掉（2026-11-29）。
-        var body = new JsonObject { ["key"] = _active };
-        if (writeWalls)
-        {
-            body["pl1_w"] = d1;
-            body["pl2_w"] = d2;
-        }
-        body["core_mv"] = 0;
-        body["cache_mv"] = 0;
-        body["e_cache_mv"] = 0;
-        body["gt_mv"] = 0;
-        body["gt_unslice_mv"] = 0;
-        body["sa_mv"] = 0;
-
-        _busy = true;
         ResetButton.IsEnabled = false;
-        try
+        Write(() =>
         {
-            var r = _api.Post("/api/power/cpu-config", body);
-            var name = _nameLabels.TryGetValue(_active, out var l) ? l.Text : _active;
+            var p = api.CpuPower();
+            int? d1 = p.DefaultPl1, d2 = p.DefaultPl2;
+            var hasDefaults = d1 is not null && d2 is not null;
+            // 初始值本身若是一对非法墙（档案写坏 / 别的机型实测值写反了），也不能照着写进去。
+            var defaultPairError = hasDefaults ? CpuPowerLimit.PairError(d1!.Value, d2!.Value) : null;
+            var writeWalls = hasDefaults && defaultPairError is null;
+
+            // ⚠️ 没配过初始墙的机型（档案没实测值、也没开机观测到固件墙）不是"不能复位"：
+            //    项目口径是「恢复默认/恢复出厂只归零欠压、不动墙」—— 这里也一样。
+            //    没墙值就只发六路 0，别把复位按钮整块废掉（2026-11-29）。
+            var body = new JsonObject { ["key"] = key };
+            if (writeWalls)
+            {
+                body["pl1_w"] = d1;
+                body["pl2_w"] = d2;
+            }
+            body["core_mv"] = 0;
+            body["cache_mv"] = 0;
+            body["e_cache_mv"] = 0;
+            body["gt_mv"] = 0;
+            body["gt_unslice_mv"] = 0;
+            body["sa_mv"] = 0;
+
+            var r = api.Post("/api/power/cpu-config", body);
             var okNote = writeWalls
                 ? $"「{name}」已回到初始值 {d1} / {d2} W，欠压归零。"
                 : defaultPairError is not null
                     ? $"「{name}」六路欠压已归零（初始值 PL2 低于 PL1，功耗墙保持当前值）。"
                     : $"「{name}」六路欠压已归零（本机没有初始墙值，功耗墙保持当前值）。";
-            Notice?.Invoke(r.Ok ? okNote : r.Why("复位失败"), r.Ok);
-        }
-        finally
-        {
-            _busy = false;
-            Reload();
-        }
+            return (ok: r.Ok, note: r.Ok ? okNote : r.Why("复位失败"));
+        }, v => Notice?.Invoke(v.note, v.ok));
     }
 
     // 总开关**不在这里**（2026-11-29 用户要求从详情里去掉）：它只在外面「系统模式」卡上，

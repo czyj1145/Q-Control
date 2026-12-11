@@ -1117,7 +1117,7 @@ public partial class PerfView : UserControl
             if (_panelTsOn != p.TsRunning)
             {
                 _panelTsOn = p.TsRunning;
-                CpuPanel.RefreshTsState();
+                CpuPanel.RefreshTsState(p);
             }
         }
         else
@@ -1835,21 +1835,27 @@ public partial class PerfView : UserControl
     /// </summary>
     private void CpuEntry_Click(object sender, MouseButtonEventArgs e)
     {
-        var st = _api.CpuPower();
-        if (!st.CpuEnabled)
+        // ⚠️ 异步（同本文件其余读）：CpuPower() 要开句柄读 MSR + 拍一次进程快照，
+        //    原来同步点在鼠标事件里，通道退避那几十秒一点就卡整窗。
+        //    lane 显式给名：工作表达式和 RefreshCpuPower 写成一样会共用去重槽，
+        //    轮询先发后到时这次点击的判定会被自己丢掉（= 点了没反应）。
+        Offload(() => _api.CpuPower(), st =>
         {
-            Toast("CPU 配置总开关已关闭：先打开开关", false);
-            return;
-        }
-        // ⚠️ TS 在跑 ⇒ 也不让进（2026-11-29 21:34 用户：「改成详细也不能点」）：里面每个控件
-        //    都是灰的，进去只能白跑。IsHitTestVisible 已挡住鼠标，这里再兜一次键盘 / 代码路径。
-        if (st.TsRunning)
-        {
-            Toast("ThrottleStop 正在运行：先退出它，再进 CPU 调校", false);
-            return;
-        }
-        SysModeView.Visibility = Visibility.Collapsed;
-        CpuPanel.Visibility = Visibility.Visible;   // IsVisibleChanged 里会拉一次真值
+            if (!st.CpuEnabled)
+            {
+                Toast("CPU 配置总开关已关闭：先打开开关", false);
+                return;
+            }
+            // ⚠️ TS 在跑 ⇒ 也不让进（2026-11-29 21:34 用户：「改成详细也不能点」）：里面每个控件
+            //    都是灰的，进去只能白跑。IsHitTestVisible 已挡住鼠标，这里再兜一次键盘 / 代码路径。
+            if (st.TsRunning)
+            {
+                Toast("ThrottleStop 正在运行：先退出它，再进 CPU 调校", false);
+                return;
+            }
+            SysModeView.Visibility = Visibility.Collapsed;
+            CpuPanel.Visibility = Visibility.Visible;   // IsVisibleChanged 里会拉一次真值
+        }, lane: "cpu-entry");
     }
 
     private void CpuPanel_Back(object? sender, EventArgs e)
