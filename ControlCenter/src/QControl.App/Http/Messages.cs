@@ -21,7 +21,9 @@ internal sealed record ApiRequest(string Method, string Path, string Query, stri
 /// ⚠️ 以前这个头**无条件写 1**，于是真机模式下拿到的真数据（`/api/status`、
 /// `/api/gpu/info` …）也被标成"桩"，谁拿它判断数据真伪就会全信错。
 /// </param>
-internal sealed record ApiResponse(int Status, string ContentType, byte[] Body, bool IsStub = false)
+/// <param name="Allow">405 的 `Allow` 响应头（这条路径到底支持哪些方法）。其余状态用不到。</param>
+internal sealed record ApiResponse(int Status, string ContentType, byte[] Body, bool IsStub = false,
+                                   string? Allow = null)
 {
     public const string JsonContentType = "application/json; charset=utf-8";
 
@@ -83,6 +85,19 @@ internal sealed record ApiResponse(int Status, string ContentType, byte[] Body, 
 
     public static ApiResponse BadRequest(string error)
         => Json(JsonSerializer.Serialize(new { ok = false, error }, JsonOptions), 400);
+
+    /// <summary>
+    /// 路径注册了、但方法不对（405）。`Allow` 头必须一起给 —— 只回状态码的话，
+    /// 调用方只能靠猜"是不是路由没注册"，排障会跑偏。
+    /// </summary>
+    public static ApiResponse MethodNotAllowed(string method, string path, string allow)
+        => new(405, JsonContentType,
+               Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+               {
+                   ok = false,
+                   error = $"{method} {path} 不支持这个方法（可用：{allow}）",
+               }, JsonOptions)),
+               Allow: allow);
 
     /// <summary>
     /// 请求来源不可信（跨站 `Origin` / 可疑 `Host` / 非 JSON 的 POST）。

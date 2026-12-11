@@ -68,6 +68,14 @@ internal sealed class MiniHttpServer
             }
             catch (ObjectDisposedException) { return; }          // 正常停机
             catch (SocketException) { continue; }                // 瞬时错误，继续接
+            catch (Exception ex)
+            {
+                // 别的异常（名额信号量被释放、监听器状态异常）漏出去，这个循环就**静默死掉**：
+                // 端口还开着、进程还活着，但再也不接连接 —— 界面只说「后端未响应」，
+                // 日志里一个字都没有。宁可留一行痕迹再停。
+                Console.WriteLine("[http] 接连接循环异常退出：" + ex);
+                return;
+            }
 
             // 先占处理名额再接下一条：名额满了就让连接留在 OS 的 listen backlog 里，
             // 不能无限起任务 —— 每条最多占 15 秒，几千条足以拖垮本进程。
@@ -79,6 +87,7 @@ internal sealed class MiniHttpServer
             _ = Task.Run(async () =>
             {
                 try { await HandleAsync(client).ConfigureAwait(false); }
+                catch (Exception ex) { Console.WriteLine("[http] 处理连接时出错：" + ex); }
                 finally { _slots.Release(); }
             });
         }
@@ -179,13 +188,19 @@ internal sealed class MiniHttpServer
     }
 
     private static ApiResponse InternalError(Exception ex)
+    {
+        // ⚠️ 500 不能只出现在响应里：以前这条路径一条日志都不留，界面只说"内部错误"，
+        //    而堆栈没人见过。现在每次都落一行（FileLog 的 tee 包着 Console.Out）。
+        try { Console.WriteLine("[http] 内部错误：" + ex); } catch { /* 控制台没了不影响回包 */ }
+
         // ⚠️ 用序列化器拼，别手插字符串：ex.Message 里的引号 / 反斜杠 / 换行
         //    会把 JSON 拼坏，客户端拿到的是解析失败而不是一条能读的错误。
-        => ApiResponse.Json(
+        return ApiResponse.Json(
             JsonSerializer.Serialize(
                 new { ok = false, error = "内部错误：" + ex.GetType().Name + ": " + ex.Message },
                 ApiResponse.JsonOptions),
             500);
+    }
 
     // ---------------------------------------------------------------- 读请求
 
@@ -240,6 +255,11 @@ internal sealed class MiniHttpServer
         }
 
         var contentLength = 0;
+        // ⚠️ 只认 Content-Length。带 Transfer-Encoding 的请求一律 400：我们不解析分块体，
+        //    放行的话它会走"没有 Content-Length ⇒ 空体"那条路，把一个带体的 POST
+        //    当成空 body 交给写接口（与下面 Content-Length 非法同一类问题）。
+        if (headers.ContainsKey("Transfer-Encoding"))
+            throw new BadRequestException("不支持 Transfer-Encoding");
         if (headers.TryGetValue("Content-Length", out var clText))
         {
             // ⚠️ 非法 / 负数一律拒绝，不能静默按 0 处理：那会把"声明了 500 字节"的请求
@@ -434,6 +454,8 @@ internal sealed class MiniHttpServer
         // 只有真正回桩样本时才说"这是桩"：无条件写 1 会让真机模式下的真数据
         // 也被标注成桩（`/api/gpu/info` 以前正是这样，消费者没法分辨新旧）。
         head.Append(res.IsStub ? "X-CC-Stub: 1\r\n" : "X-CC-Stub: 0\r\n");
+        // 405 必须带 Allow：只回状态码的话，调用方分不清"方法不对"和"路由没注册"。
+        if (res.Allow is { Length: > 0 } allow) head.Append("Allow: ").Append(allow).Append("\r\n");
         head.Append("\r\n");
 
         var headBytes = Encoding.Latin1.GetBytes(head.ToString());

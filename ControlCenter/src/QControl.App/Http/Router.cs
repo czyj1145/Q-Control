@@ -184,8 +184,24 @@ internal static class Router
             // 不单独回 404 —— 排错时 `curl -I` 是最常用的手段，回 404 会让人以为路由没注册。
             "GET" or "HEAD" => RouteGet(req, stubs),
             "POST" => RoutePost(req),
-            _ => ApiResponse.NotFoundHtml(),
+            _ => RouteOther(req),
         };
+    }
+
+    /// <summary>
+    /// 路径注册了但方法不对 ⇒ 405 + `Allow`；路径压根没有 ⇒ 404。
+    ///
+    /// 以前一律回 404：`curl -X PUT /api/status` 拿到的和"没这条路由"一模一样，
+    /// 排障时会把人引到"路由表漏登"那条错路上。
+    /// </summary>
+    private static ApiResponse RouteOther(ApiRequest req)
+    {
+        var get = GetStubs.ContainsKey(req.Path);
+        var post = PostEndpoints.ContainsKey(req.Path);
+        if (!get && !post) return ApiResponse.NotFoundHtml();
+
+        var allow = (get ? "GET, HEAD" : "") + (get && post ? ", " : "") + (post ? "POST" : "");
+        return ApiResponse.MethodNotAllowed(req.Method, req.Path, allow);
     }
 
     private static ApiResponse RouteGet(ApiRequest req, StubData stubs)
