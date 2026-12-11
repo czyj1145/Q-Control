@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 using Microsoft.Win32;
@@ -139,6 +140,11 @@ public static partial class PowerPlans
     [DllImport("kernel32.dll")]
     private static extern IntPtr LocalFree(IntPtr mem);
 
+    /// <summary>读方案 / 子组 / 设置项的显示名；子组与设置项给 NULL 就是问**方案**本身的名字。</summary>
+    [DllImport("powrprof.dll", CharSet = CharSet.Unicode)]
+    private static extern uint PowerReadFriendlyName(IntPtr root, ref Guid scheme,
+        IntPtr sub, IntPtr setting, StringBuilder? buffer, ref uint length);
+
     /// <summary>
     /// 当前活动方案的 GUID —— **进程内一次调用**，不起 `powercfg`。
     ///
@@ -158,6 +164,42 @@ public static partial class PowerPlans
         catch
         {
             return null;    // 老系统 / 接口不可用：交给老路
+        }
+    }
+
+    /// <summary>`ERROR_MORE_DATA` —— 问尺寸时的正常返回（缓冲不够，但 required 已填好）。</summary>
+    private const uint ErrorMoreData = 234;
+
+    /// <summary>
+    /// 当前活动方案的**显示名**（跟随系统语言）。读不到返回 null，调用方整行不显示。
+    ///
+    /// 为什么不解析注册表的 `FriendlyName`：系统自带方案在那儿是
+    /// `@C:\WINDOWS\system32\powrprof.dll,-15,Balanced` 这种 MUI 资源引用（见 <see cref="SourceOf"/>），
+    /// 直接摆到界面上就是一串路径。`PowerReadFriendlyName` 由系统解好，省掉这层猜测。
+    ///
+    /// 也不用 <see cref="List"/>：它要起 `powercfg` 进程，而这个名字是硬件采集里顺手读的一路，
+    /// 走 powrprof 是进程内一次调用。
+    /// </summary>
+    public static string? ActiveSchemeName()
+    {
+        if (ActiveScheme() is not { } guid) return null;
+        try
+        {
+            // 第一轮给空缓冲拿**字节数**（含结尾 NUL），第二轮才真读。
+            var len = 0u;
+            var sizing = PowerReadFriendlyName(IntPtr.Zero, ref guid, IntPtr.Zero, IntPtr.Zero, null, ref len);
+            if (sizing is not (0 or ErrorMoreData) || len < 4) return null;
+
+            var buf = new StringBuilder((int)(len / 2 + 2));
+            if (PowerReadFriendlyName(IntPtr.Zero, ref guid, IntPtr.Zero, IntPtr.Zero, buf, ref len) != 0)
+                return null;
+
+            var name = buf.ToString().Trim();
+            return name.Length > 0 ? name : null;
+        }
+        catch
+        {
+            return null;   // 接口不可用（理论上不会，powrprof 从 Vista 起就有）
         }
     }
 

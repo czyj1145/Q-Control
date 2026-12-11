@@ -137,11 +137,13 @@ public static class HardwareProfile
             r.Add(Row("主板序列号", S(b, "SerialNumber"), mono: true, adv: true));
         }
 
-        if (status?["power_plan"] is JsonObject gp)
-        {
-            var nm = Str(gp["name"]) ?? Str(gp["active"]);
-            if (!string.IsNullOrEmpty(nm)) r.Add(Row("电源计划", nm, adv: true));
-        }
+        // 电源计划：`/api/status` 的契约里**没有**这一路（快照只有 perf / gfx_mode），
+        // 只等 status 带名字的话这一行永远不出现。名字直接问 powrprof —— 进程内一次调用，
+        // 不起 powercfg，也不用解析注册表里那种 MUI 资源引用。
+        var plan = status?["power_plan"] is JsonObject gp
+            ? FallbackNonEmpty(gp["name"], gp["active"])
+            : PowerPlans.ActiveSchemeName() ?? "";
+        if (plan.Length > 0) r.Add(Row("电源计划", plan, adv: true));
 
         // ⚠️ 必须用 `model.FactorySpecs`（= model.json **顶层**的 factory_specs 根），
         //    不能用 `Get("factory_specs")`：`ModelStore.Get()` 是从 **presets 起**找路径的
@@ -592,8 +594,9 @@ public static class HardwareProfile
             var c = cfg.GetValueOrDefault(SafeInt(a.GetValueOrDefault("Index")));
 
             var ip = "";
+            // WMI 的字符串数组**允许夹空元素**（驱动没填的那一格），直接 .Contains 会整条查询抛掉。
             if (c?.GetValueOrDefault("IPAddress") is string[] ips)
-                ip = ips.FirstOrDefault(x => !x.Contains(':')) ?? "";
+                ip = ips.FirstOrDefault(x => x is not null && !x.Contains(':')) ?? "";
 
             var sp = SafeInt(a.GetValueOrDefault("Speed"));
             // ⚠️ 别用 NetEnabled 判连接：它只表示"网卡没在设备管理器里被禁用"，
@@ -655,7 +658,7 @@ public static class HardwareProfile
             foreach (var code in gfx.Select(kv => kv.Key).OrderBy(SafeInt))
             {
                 if (gfx[code] is not JsonObject e) continue;
-                var nm = Str(e["short"]) ?? Str(e["name"]);
+                var nm = FallbackNonEmpty(e["short"], e["name"]);
                 if (!string.IsNullOrEmpty(nm)) g.Add($"{nm} {code}");
             }
             if (g.Count > 0)
@@ -770,6 +773,16 @@ public static class HardwareProfile
 
     private static string Str(JsonNode? n)
         => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+
+    /// <summary>
+    /// 主键取不到文本时用备选键。<see cref="Str"/> 的失败值是空串（不是 null），
+    /// 所以这种兜底不能用 <c>??</c>——那样备选永远轮不上，整行会直接消失。
+    /// </summary>
+    private static string FallbackNonEmpty(JsonNode? primary, JsonNode? alternate)
+    {
+        var p = Str(primary);
+        return p.Length > 0 ? p : Str(alternate);
+    }
 
     /// <summary>
     /// 把任意标量节点转成界面文本（字符串原样、数字不带引号）。
