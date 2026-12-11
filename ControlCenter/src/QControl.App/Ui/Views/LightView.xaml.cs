@@ -1649,8 +1649,9 @@ public partial class LightView : UserControl
                     return true;
                 }
 
-                var dt3d = result.Raw?["dt3d"] is JsonValue dv && dv.TryGetValue<long>(out var d) ? d : (long?)null;
-                if (okMessage is not null) Toast(dt3d is null ? okMessage : $"{okMessage}（DT3D={dt3d}）", true);
+                // 回包里确实有 dt3d，但那是 EC 那一字节的原始十六进制（effect<<4|level），
+                // 拖一次亮度就弹一次机器码不是回执；要看它去 --probe-backlight（EcProbe 会打）。
+                if (okMessage is not null) Toast(okMessage, true);
                 RenderEffectTag();
                 return true;
             }
