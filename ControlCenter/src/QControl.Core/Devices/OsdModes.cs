@@ -1,7 +1,7 @@
 namespace QControl.Core.Devices;
 
 /// <summary>
-/// 提示条（OSD）归属模式的取值。`ui.osd_mode` 就是这四个之一。
+/// 提示条（OSD）归属模式的取值。`ui.osd_mode` 就是这五个之一。
 ///
 /// <para>
 /// 定义在 Core 是因为它同时被 <c>QControl.App.Osd.OsdWindow</c>（画不画）与
@@ -23,6 +23,13 @@ public static class OsdModes
     /// <summary>两边都画（媒体键钩子也挂）。</summary>
     public const string Both = "both";
 
+    /// <summary>
+    /// 关闭：谁都不画。我们一条都不弹，原厂 OSD 服务也停掉 —— 与
+    /// <see cref="Vendor"/>（原厂画、我们不画）和 <see cref="Ours"/>（我们画、原厂不画）
+    /// 都不同。媒体键钩子不挂。
+    /// </summary>
+    public const string Off = "off";
+
     public static bool IsValid(string? mode)
-        => mode is Vendor or VendorBacklight or Ours or Both;
+        => mode is Vendor or VendorBacklight or Ours or Both or Off;
 }

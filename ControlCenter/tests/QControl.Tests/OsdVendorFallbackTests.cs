@@ -21,7 +21,8 @@ public class OsdVendorFallbackTests
     [Theory]
     [InlineData(OsdModes.Ours)]
     [InlineData(OsdModes.Both)]
-    public void 我们自己画的模式不需要降级(string mode)
+    [InlineData(OsdModes.Off)]
+    public void 我们自己画或关闭的模式不需要降级(string mode)
     {
         Assert.False(OsdVendorFallback.ShouldFallback(mode, VendorPresence.Absent));
         Assert.False(OsdVendorFallback.ShouldFallback(mode, VendorPresence.Stale));
@@ -60,7 +61,7 @@ public class OsdVendorFallbackTests
     }
 
     [Fact]
-    public void 四个模式取值与OsdWindow保持同一份()
+    public void 五个模式取值与OsdWindow保持同一份()
     {
         // App 里的 OsdWindow.ModeXxx 直接引用这几个常量 —— 抄错一个，
         // "读配置"与"判降级"就会对不上（vendor_backlight 拼错就永远不降级）。
@@ -68,7 +69,9 @@ public class OsdVendorFallbackTests
         Assert.Equal("vendor_backlight", OsdModes.VendorBacklight);
         Assert.Equal("ours", OsdModes.Ours);
         Assert.Equal("both", OsdModes.Both);
+        Assert.Equal("off", OsdModes.Off);
         Assert.True(OsdModes.IsValid(OsdModes.VendorBacklight));
+        Assert.True(OsdModes.IsValid(OsdModes.Off));
         Assert.False(OsdModes.IsValid("vendor-backlight"));
     }
 }

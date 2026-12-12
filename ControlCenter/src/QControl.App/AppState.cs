@@ -425,10 +425,10 @@ public sealed partial class AppState : IDisposable
         // OSD 是"锦上添花"：窗口建不起来也照跑后端（Available=false 会如实反映到 /api/osd）
         _osd = new OsdWindow
         {
-            // 模式决定"谁弹"（见 OsdWindow.Mode）：全原厂 / 原厂+背光 / 全我们 / 两边都弹。
+            // 模式决定"谁弹"（见 OsdWindow.Mode）：全原厂 / 原厂+背光 / 全我们 / 两边都弹 / 关闭。
             // 由 ApplyOsdMode 在 Start 里统一应用（含原厂 OSD 服务的启停与媒体键钩子）。
             Mode = ReadOsdMode(),
-            Enabled = ReadOsdMode() != OsdWindow.ModeVendor,
+            Enabled = ReadOsdMode() is not (OsdWindow.ModeVendor or OsdWindow.ModeOff),
             // 配色跟界面主题走：交一个**现读**的委托，每次弹出时读一次 presets.ui.theme，
             // auto 的"跟随系统"由 OsdPalette/ThemeIntent 现算（与托盘菜单同一套路子）。
             ThemeToken = () => Str(_model.Get("ui", "theme")),

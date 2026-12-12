@@ -72,8 +72,8 @@ public partial class SettingsView : UserControl
     private readonly TextBlock _osdDesc;
 
     /// <summary>
-    /// 提示条归属四选一（2026-11-25 用户定）。原厂 OSD 是单体进程，**按不了单个键**，
-    /// 所以只能在这四个粒度上选；文案要让人一眼看出"另一边的代价"。
+    /// 提示条归属五选一（2026-12-12 加「关闭」）。原厂 OSD 是单体进程，**按不了单个键**，
+    /// 所以只能在这几个粒度上选；文案要让人一眼看出"另一边的代价"。
     /// </summary>
     private static readonly (string Key, string Label)[] OsdModes =
     [
@@ -81,6 +81,7 @@ public partial class SettingsView : UserControl
         ("vendor", "只用原厂"),
         ("ours", "只用我们"),
         ("both", "两边都弹"),
+        ("off", "关闭"),
     ];
 
     private readonly SwitchButton _winLockSwitch;
@@ -161,7 +162,7 @@ public partial class SettingsView : UserControl
             "开着时跟随 Windows 的浅色/深色设置（马上生效）",
             _themeAutoSwitch).Root);
 
-        // FN 提示条改成四选一（2026-11-25）：原厂控制中心也会弹它自己那套，
+        // FN 提示条五选一（2026-12-12 加「关闭」）：原厂控制中心也会弹它自己那套，
         // 用户要求能选"谁显示"。默认「原厂为主，只补背光」—— 原厂没有背光那张图。
         _osdModeCombo = new ComboBox { Style = (Style)FindResource("Select") };
         foreach (var (key, label) in OsdModes)
@@ -584,6 +585,7 @@ public partial class SettingsView : UserControl
             "vendor" => "已切换：全用原厂（背光无提示）",
             "vendor_backlight" => "已切换：原厂 + 补背光",
             "ours" => "已切换：只用我们（原厂 OSD 已停）",
+            "off" => "已切换：关闭提示条（两边都不弹）",
             _ => "已切换：两边都弹",
         };
         SaveAsync(new JsonObject { ["osd_mode"] = key }, tip);

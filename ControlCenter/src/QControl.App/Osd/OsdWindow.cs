@@ -95,12 +95,13 @@ internal sealed class OsdWindow : IDisposable
     public Func<string?>? ThemeToken { get; set; }
 
     /// <summary>
-    /// 提示条归属模式（`presets.ui.osd_mode`，2026-11-25 用户定的四选一）：
+    /// 提示条归属模式（`presets.ui.osd_mode`，2026-12-12 起五选一）：
     /// <list type="bullet">
     /// <item><c>vendor</c> —— 全交给原厂，我们一条都不弹（连背光也不弹）</item>
     /// <item><c>vendor_backlight</c> —— 原厂为主，我们只补它没有的**键盘背光**（默认）</item>
     /// <item><c>ours</c> —— 全部由我们画；原厂 OSD 服务会被停掉（否则双弹）</item>
     /// <item><c>both</c> —— 两边都弹，不做任何让位</item>
+    /// <item><c>off</c> —— 谁都不弹；原厂 OSD 服务停掉，媒体键钩子也不挂</item>
     /// </list>
     /// 原厂那套是单体进程，**按不了单个键**，所以只能按这个粒度选。
     /// </summary>
@@ -112,6 +113,7 @@ internal sealed class OsdWindow : IDisposable
     public const string ModeVendorBacklight = QControl.Core.Devices.OsdModes.VendorBacklight;
     public const string ModeOurs = QControl.Core.Devices.OsdModes.Ours;
     public const string ModeBoth = QControl.Core.Devices.OsdModes.Both;
+    public const string ModeOff = QControl.Core.Devices.OsdModes.Off;
 
     /// <summary>模式取值是否合法（HTTP/配置层用它挡脏值）。</summary>
     public static bool ValidMode(string? mode) => QControl.Core.Devices.OsdModes.IsValid(mode);
@@ -123,6 +125,7 @@ internal sealed class OsdWindow : IDisposable
     private bool YieldToVendor(string kind) => Mode switch
     {
         ModeVendor => true,                                 // 全交给原厂：一条都不画
+        ModeOff => true,                                    // 关闭：谁都不画（Enabled 也是 false，双保险）
         ModeVendorBacklight => kind != BacklightKind,       // 只补原厂没有的背光
         _ => false,                                         // ours / both：都画
     };
@@ -260,7 +263,7 @@ internal sealed class OsdWindow : IDisposable
         // 按模式让位（见 Mode）。判断放在最前面，连位图都不渲 ——
         // 让位时不该有任何可观测的动作。
         // ⚠️ 这里**没有"我自己改的就不让位"的例外**（2026-11-30 用户定）：
-        //    「提示条归属」那四个选项就是唯一裁决，谁也不许绕。
+        //    「提示条归属」那五个选项就是唯一裁决，谁也不许绕。
         if (YieldToVendor(kind)) return false;
 
         lock (_lock) _pending = new OsdSpec(kind ?? "", title ?? "", subtitle ?? "", tone, level, steps);

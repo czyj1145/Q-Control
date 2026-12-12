@@ -63,8 +63,8 @@ public sealed partial class AppState
             // 设置页拿这个位把「EC 控制」置灰并提示去采集（2026-12-08）。
             ["device_trusted"] = dev.MachineTrusted,
             ["device_name"] = dev.Name,
-            // FN 快捷键提示条（OSD）：`osd` 是老布尔（兼容用），`osd_mode` 是真正的四选一
-            ["osd"] = ReadOsdMode() != OsdWindow.ModeVendor,
+            // FN 快捷键提示条（OSD）：`osd` 是老布尔（兼容用），`osd_mode` 是真正的五选一
+            ["osd"] = ReadOsdMode() is not (OsdWindow.ModeVendor or OsdWindow.ModeOff),
             ["osd_mode"] = ReadOsdMode(),
             ["vendor_kill_on_start"] = Truthy(_model.Get(JsonValue.Create(false), "vendor", "kill_on_start")),
             ["vendor_block_autostart"] = Truthy(_model.Get(JsonValue.Create(false), "vendor", "block_autostart")),
@@ -294,20 +294,21 @@ public sealed partial class AppState
             outObj["theme"] = t;
         }
 
-        // ---- 提示条归属（presets.ui.osd_mode；2026-11-25 四选一）----
+        // ---- 提示条归属（presets.ui.osd_mode；2026-12-12 起五选一）----
         // vendor           全交给原厂（我们一条都不画）
         // vendor_backlight 原厂为主，我们只补它没有的键盘背光（默认）
         // ours             全部我们画；原厂 OSD 服务会被停掉，否则两边都弹
         // both             两边都弹
+        // off              谁都不画；原厂 OSD 服务也停掉
         if (body["osd_mode"] is JsonValue mv && mv.TryGetValue<string>(out var osdMode)
             && OsdWindow.ValidMode(osdMode))
         {
             Save(["ui", "osd_mode"], JsonValue.Create(osdMode));
             // 老字段同步一份：降级到旧版本时行为不至于突变
-            Save(["ui", "osd"], JsonValue.Create(osdMode != OsdWindow.ModeVendor));
+            Save(["ui", "osd"], JsonValue.Create(osdMode is not (OsdWindow.ModeVendor or OsdWindow.ModeOff)));
             ApplyOsdMode();
             outObj["osd_mode"] = osdMode;
-            outObj["osd"] = osdMode != OsdWindow.ModeVendor;
+            outObj["osd"] = osdMode is not (OsdWindow.ModeVendor or OsdWindow.ModeOff);
             if (_osdModeError is { Length: > 0 }) outObj["osd_mode_error"] = _osdModeError;
         }
 
@@ -773,7 +774,7 @@ public sealed partial class AppState
     ///
     /// ⚠️ 原厂那套是**单体进程**，按不了单个键，所以只能在这四个粒度上选：
     /// <list type="bullet">
-    /// <item>`ours` 必须把 `hkosdservice` 停掉，否则同一个键两边都画；</item>
+    /// <item>`ours` / `off` 必须把 `hkosdservice` 停掉：前者避免同一个键两边都画，后者是谁都不弹；</item>
     /// <item>其余三种都要确保它在跑（`sc start` 对已运行返回 1056，算成功）；</item>
     /// <item>媒体键钩子只在「归我们」的模式（`ours` / `both`）装，别的时候不挂全局钩子。</item>
     /// </list>
@@ -798,8 +799,9 @@ public sealed partial class AppState
         }
 
         _osd.Mode = mode;
-        // 「全交给原厂」= 我们一条都不画（连背光也没有 —— 原厂本来就没那张图，这是这个模式的代价）
-        _osd.Enabled = mode != OsdWindow.ModeVendor;
+        // 「全交给原厂」/「关闭」= 我们一条都不画
+        // （前者连背光也没有 —— 原厂本来就没那张图，这是那个模式的代价）
+        _osd.Enabled = mode is not (OsdWindow.ModeVendor or OsdWindow.ModeOff);
 
         // 服务不存在时**一条都不发**：以前照样去敲 `sc stop/start`，拿到 1060 / 1053 之后
         // 把"原厂服务不存在"记成一条错误，界面上挂一条黄条 —— 明明一切正常。
@@ -813,14 +815,17 @@ public sealed partial class AppState
 
         try
         {
-            var r = mode == OsdWindow.ModeOurs
+            // 「关闭」和「只用我们」一样要把原厂 OSD 服务停掉：
+            // 前者是谁都不弹，后者是只让我们弹 —— 留着原厂服务都会多弹一套。
+            var r = mode is OsdWindow.ModeOurs or OsdWindow.ModeOff
                 ? VendorStartup.StopService()
                 : VendorStartup.StartService();
 
             // 老配置里"抑制自启"写的是 `Start=4（已禁用）`，那会连手动启动一起禁掉（sc 报 1058）。
             // 抑制的正确语义是"开机别自己回来"，手动仍该能起 —— 这里顺手把它改回 manual，
             // 否则用户开着抑制又选了"只用原厂"，提示条就永远亮不起来。
-            if (!r.Ok && mode != OsdWindow.ModeOurs && r.Detail.Contains("1058", StringComparison.Ordinal))
+            if (!r.Ok && mode is not (OsdWindow.ModeOurs or OsdWindow.ModeOff)
+                && r.Detail.Contains("1058", StringComparison.Ordinal))
             {
                 var fix = VendorStartup.SetServiceStart("demand");
                 if (fix.Ok)
@@ -1188,9 +1193,10 @@ public sealed partial class AppState
         //    而提示条可能正指着原厂画（`只用原厂` / `原厂 + 补背光` / `两边都弹`）。
         //    不补这一步的话，用户点一下「退出原厂软件」，FN 提示条就跟着哑了 ——
         //    那既不是他要的（他要的是关掉那个抢 EC 的界面/守护），也不符合设置里的选择。
-        //    ApplyOsdMode 会按模式决定：依赖原厂就 `sc start` 拉回来，`只用我们` 则保持停。
+        //    ApplyOsdMode 会按模式决定：依赖原厂就 `sc start` 拉回来，
+        //    `只用我们` / `关闭` 则保持停。
         var mode = ReadOsdMode();
-        var needsVendor = mode != OsdWindow.ModeOurs;
+        var needsVendor = mode is not (OsdWindow.ModeOurs or OsdWindow.ModeOff);
         ApplyOsdMode();
         r["osd_mode"] = mode;
         r["osd_service_kept"] = needsVendor && _osdModeError is null;
