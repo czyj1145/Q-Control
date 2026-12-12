@@ -81,6 +81,9 @@ internal static class Program
         var selftest = argv.Contains("--selftest");
 
         // 界面相关开关（界面只有 WPF 一种）
+        // ⚠️ `uiPage` 只是**本次启动**的落点：更新完成 / 提权重启的纸条、命令行 --page。
+        //    它一次性用完就作废旧（见下面 startupPage），托盘左键与 UiSignal 一律不带页 ——
+        //    否则那次意图会钉在常驻进程的闭包里，关窗再开一直被拽回关于页。
         var uiPage = ArgValue(argv, "--page");
         var shotPath = ArgValue(argv, "--ui-shot");
         var shotTheme = ArgValue(argv, "--theme");
@@ -689,6 +692,12 @@ internal static class Program
                           || StartModeIsTray(state)) && !hasOpenRequest;
         var wantTray = !argv.Contains("--no-tray");
 
+        // 启动页只给"进程起来时自动打开的那一次窗口"用。托盘 / UiSignal 叫醒窗口
+        // 必须传 null：MainWindow 会按 presets.ui.start_page 重新落页。
+        // 曾把 uiPage 直接交给这两个回调：一次更新提示（或提权重启）把它设成 about 之后，
+        // 常驻进程里每次关窗再开都回关于页，只有退托盘重启才恢复。
+        var startupPage = uiPage;
+
         var sw = Stopwatch.StartNew();
 
         // 写入口的管理员凭据（2026-12-06 审查 S2）：本机任意进程都能打 loopback，
@@ -777,7 +786,7 @@ internal static class Program
 
         // 「把窗口叫出来」的信号口：已经在跑的实例监听它（第二个进程双击 exe 时用它，
         // 见 Ui/UiSignal.cs）。托盘左键与信号走同一个 OpenUi，行为一致。
-        UiSignal.Listen(port, () => OpenUi(state, port, uiPage));
+        UiSignal.Listen(port, () => OpenUi(state, port, null));
 
         // ------------------------------------------------------------ 托盘
         TrayIcon? tray = null;
@@ -800,7 +809,7 @@ internal static class Program
             };
 
             tray = TrayIcon.Start(
-                onOpen: () => OpenUi(state, port, uiPage),
+                onOpen: () => OpenUi(state, port, null),
                 onQuit: RequestQuit,
                 setAutostart: on =>
                 {
@@ -911,7 +920,7 @@ internal static class Program
         }
         else
         {
-            OpenUi(state, port, uiPage);
+            OpenUi(state, port, startupPage);
         }
 
         Console.WriteLine($" 启动耗时 {sw.ElapsedMilliseconds} ms");
