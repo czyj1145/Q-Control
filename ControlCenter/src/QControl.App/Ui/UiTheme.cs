@@ -106,6 +106,15 @@ internal static class UiTheme
     public static ThemeMode ManualOpposite()
         => Palette == UiPalette.Dark ? ThemeMode.Light : ThemeMode.Dark;
 
+    /// <summary>
+    /// 关闭「跟随系统」时用的那一档：**钉在当前生效的配色上，不翻色**。
+    /// 跟随时 Windows 是浅色就固定浅色、是深色就固定深色 —— 用户要的是"停在眼前这一档"，
+    /// 不是"切到反色"。以前的 `ManualOpposite()` 在跟随状态下正好给反色，关掉跟随
+    /// 就跳到白天/黑夜，与文案「已固定为当前外观」不符。
+    /// </summary>
+    public static ThemeMode ManualCurrent()
+        => Palette == UiPalette.Light ? ThemeMode.Light : ThemeMode.Dark;
+
     /// <summary>auto 模式下由主窗口每秒调一次：系统主题变了就重刷。</summary>
     public static void PollSystem()
     {

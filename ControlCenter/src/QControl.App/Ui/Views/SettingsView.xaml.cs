@@ -566,8 +566,8 @@ public partial class SettingsView : UserControl
         if (_syncing) return;
         var want = !_themeAutoSwitch.IsOn;
 
-        // 打开 = 跟随系统；关掉 = 钉在当前生效的那一档
-        var next = want ? ThemeMode.Auto : UiTheme.ManualOpposite();
+        // 打开 = 跟随系统；关掉 = 钉在当前生效的那一档（不是翻到反色）
+        var next = want ? ThemeMode.Auto : UiTheme.ManualCurrent();
         if (UiTheme.SetMode(next)) _api.SaveTheme(UiTheme.Token(next));
         SyncThemeViews();
         Toast(want ? "已跟随系统外观：Windows 切换深浅色时界面马上跟着变" : "已固定为当前外观", true);
