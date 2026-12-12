@@ -1,0 +1,164 @@
+{
+  "id": "colorful-g16",
+  "name": "七彩虹 隐星 G16",
+  "vendor": "COLORFUL / 七彩虹",
+  "mold": "Quanta NL5（隐星 G16）",
+  "verified": true,
+  "writes_allowed": true,
+  "calibrated_for": {
+    "system_product": [
+      "^G16$"
+    ]
+  },
+  "priority": 125,
+  "match_codes": [
+    "G16"
+  ],
+  "match": {
+    "any": [
+      {
+        "system_product": [
+          "^G16$"
+        ],
+        "system_vendor": [
+          "COLORFUL|七彩虹"
+        ]
+      },
+      {
+        "board_product": [
+          "^G16$"
+        ],
+        "system_vendor": [
+          "COLORFUL|七彩虹"
+        ]
+      },
+      {
+        "vendor_registry": [
+          "^NL5$"
+        ],
+        "system_product": [
+          "^G16$"
+        ]
+      }
+    ]
+  },
+  "ec": {
+    "wmi_namespace": "root\\WMI",
+    "wmi_class": "RW_GMWMI",
+    "wmi_instance": "ACPI\\PNP0C14\\0x1_0",
+    "read_group": "0xFA00",
+    "write_group": "0xFB00",
+    "min_gap": 0.2,
+    "read_gap": 0.02,
+    "burst_gap": 0.02,
+    "kb_trunk_addr": 6,
+    "fans": 2,
+    "fans_by_gpu": {
+      "RTX\\s*50": 3,
+      "RTX\\s*40": 2
+    },
+    "gfx_modes": [
+      1,
+      2,
+      3
+    ],
+    "layout_verified": true,
+    "layout": {
+      "cpu_temp": [
+        4,
+        4
+      ],
+      "gpu_temp": [
+        8,
+        4
+      ],
+      "fan1_rpm": [
+        12,
+        4
+      ],
+      "fan2_rpm": [
+        16,
+        4
+      ],
+      "backlight_level": [
+        20,
+        4
+      ]
+    },
+    "sys_layout": {
+      "sys_temp": [
+        4,
+        1
+      ],
+      "fan3_rpm": [
+        8,
+        2
+      ]
+    },
+    "cmd": {
+      "status": "0x0200",
+      "sku": "0x0201",
+      "read_perf": "0x0202",
+      "gfx": "0x0203",
+      "hsre": "0x0204",
+      "fan": "0x0205",
+      "omcc": "0x0206",
+      "perf": "0x0300",
+      "backlight": "0x0100",
+      "gpu_info": "0x0207",
+      "sys_info": "0x0207"
+    },
+    "fan_slots": [
+      "d0",
+      "a",
+      "d2"
+    ],
+    "read_only": [
+      "0x0200",
+      "0x0201",
+      "0x0202",
+      "0x0203",
+      "0x0207",
+      "0x0400"
+    ],
+    "echo_verified": [
+      "0x0200"
+    ],
+    "dangerous": {
+      "0x0300": "性能模式：该分支无条件执行 ECWT(APMD)，发一次就把模式改掉",
+      "0x0206": "写 OMCC（原厂标志位，影响官方控制台行为）",
+      "0x0100": "键盘背光：写 LKBA/LKBB/LKBG/LKBR/LKBL/WKCL",
+      "0x0204": "HSRE（原厂证据指向屏幕高刷开关，非散热策略；未实测，勿用）",
+      "0x0205": "手动风扇转速 UFA1/UFA2/UFA3",
+      "0x0203": "显卡模式 GFXT（写组 0xFB00 才生效；重启后生效）"
+    },
+    "confirm_required": [
+      "0x0300",
+      "0x0206",
+      "0x0203"
+    ]
+  },
+  "caps": {
+    "fan_manual": true,
+    "fan_curve": true,
+    "perf_modes": [
+      "office",
+      "game",
+      "beast"
+    ],
+    "keyboard_rgb": true,
+    "kb_zones": 3
+  },
+  "notes": [
+    "身份：七彩虹 隐星 G16 = COLORFUL / 板号 G16 / BIOS AMI DP121（2025-04-23）/ i7-14650HX + RTX 5060 Laptop；原厂控制中心注册表项目号落在 NL5 下。采集包 adopt-G16-20261212-211733 由本机「一键采集」产出。",
+    "共用 NL5 固件的证据：0x0201 回 a0=512（能力等级）、a2=0x38（SKU 56）；0x0200 布局与 G16 Pro 逐项一致（cpu 4 / gpu 8 / fan1 12 / fan2 16 / 背光 20，读回 50 / 35 / 2005 / 1894 / 2）；0x0300 写 0/1/2 读回全一致并恢复原档；0x0100 写 0/2 档（分区 5）后 status@20 读回一致并恢复；风扇扫速两档（100 / 40）14 个样本，写完已交回固件。",
+    "**风扇路数按显卡世代判**（`ec.fans_by_gpu`）：隐星 G16 的 50 系是三风扇、40 系是两风扇，而两代机器的 SMBIOS 型号名（G16）与 `0x0201` 的 SKU（0x38）完全一样 —— 只有显卡型号分得开。所以 `ec.fans` 默认写 2（40 系与取不到显卡名时的安全值），命中 `RTX 50` 才升到 3。三风扇时命令表声明 `gpu_info` / `sys_info`（0x0207）—— 第三路的温度与转速只能从这条命令读；两风扇时这两条不会发（`Device.SysChannelAllowed` 要求 `fans >= 3` 且路数来自档案声明或这条显卡规则）。⚠️ 采集时按两风扇处理、**没有读过** 0x0207：50 系那台第一次跑要确认 SYS 圈有读数、EC 不掉线；万一被问卡了（关机要长按、读不到数据），拔电 30 秒后把 `gpu_info` / `sys_info` 两条摘掉即可。",
+    "**不声明 `fans_by_sku`**：这台 SKU 是 0x38，与两风扇的隐星 G16 Pro 相同 ⇒ 按 SKU 判路数会把 G16 Pro 认成三风扇。路数只由型号名（`^G16$`）+ 显卡世代判，家族表里那三个 SKU（0x33/0x34/0x35）不动。",
+    "键盘：三区彩色，原厂写帧的地址是 3/4/5、灯效 1/3/6/7、档位 2 ⇒ kb_zones 3、keyboard_rgb true；分区方向按家族实测（左 A=5 / 中 B=4 / 右 C=3）。`kb_trunk_addr: 6`（整条键盘一条命令）沿用家族，未在本机确认。",
+    "**不声明独立灯珠**：观察里原厂除了 3/4/5 还写到地址 7、8（反编译的 LEDCtrl.REG_LED 里分别是尾灯与 Logo），作者核对后按「与 G16 Pro 一致」处理 —— 这台不摆 Logo / 尾灯两行。若后续肉眼确认确有独立灯，再把地址写进 `kb_extra_lights`。",
+    "显卡三档：按作者确认与 G16 Pro 同一套口径列 [1,2,3]。采集时 0x0203 读到 2、系统里看不到核显，与「当前在独显直连」一致，不据此改档位数。",
+    "风扇归属（fan1←CPU / fan2←GPU）按 G16 Pro 口径；加 45 秒负载两路转速没被推起来，不影响这条口径。第三路（SYS）的名字只在三风扇那台上出现。",
+    "时序用本机实测：读间隔 0 ms 零失败（20 次）⇒ 建议 10 ms，档案取 20 ms；背光单条 23 ms、三条连发建议 12 ms ⇒ burst_gap 取 20 ms。回显只认 0x0200。",
+    "为什么不并进 `quanta-nl5`：家族档案是两风扇、不读 0x0207，而 50 系这台要第三路 —— 路数是能力差异，必须单独一份档案；型号名与 G16 Pro 只差一个 Pro，靠 `^G16$` 与 `^G16\\s*Pro$` 分开认。"
+  ]
+}

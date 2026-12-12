@@ -49,6 +49,18 @@ public sealed partial class AppState : IDisposable
     /// </summary>
     private NvmlOc? _nvml;
     private NvmlOc Nvml => _nvml ??= NvmlOc.Instance;
+
+    /// <summary>
+    /// 显卡名（NVML 原样字符串，取不到给空串）。只为档案 `ec.fans_by_gpu` 判风扇路数用 ——
+    /// 同一型号不同代显卡的风扇数不同，SMBIOS 与 SKU 都分不开。
+    /// 失败一律返回空串：判不出路数就保持档案默认，不抛。
+    /// </summary>
+    private static string GpuNameForFans()
+    {
+        try { return NvmlOc.Instance.Capability()["name"]?.GetValue<string>() ?? ""; }
+        catch { return ""; }
+    }
+
     private readonly EcHal _ec;
     private readonly FanCurveEngine _fan;
 
@@ -394,6 +406,18 @@ public sealed partial class AppState : IDisposable
             _device = family;
             Console.WriteLine($"[device] EC SKU 认领到专用档案：{family.Id}"
                               + $"（依据 {string.Join(" / ", family.MatchedBy)}）");
+        }
+
+        // 显卡世代定风扇路数（档案 `ec.fans_by_gpu`，2026-12-12）：同一型号、同一个 SKU 也可能
+        // 装不同代显卡，风扇数跟着显卡走 —— 隐星 G16 的 50 系三风扇、40 系两风扇，SMBIOS 型号名
+        // 与 `0x0201` 的 SKU 完全一样，只有显卡分得开。
+        // ⚠️ 必须在造 EcHal **之前**定下来：路数一路带进风扇引擎与 `0x0207` 的闸门。
+        // ⚠️ 取不到显卡名就保持档案默认（档案默认写成两风扇）：宁可少画一路 SYS，
+        //    也不对一台两风扇的固件去问 `0x0207`。
+        if (_device.Ec.FansByGpu.Count > 0 && GpuNameForFans() is { Length: > 0 } gpuName
+            && _device.Ec.ApplyGpu(gpuName) is { } gpuFans)
+        {
+            Console.WriteLine($"[device] 按显卡定为 {gpuFans} 路风扇（{gpuName}）");
         }
 
         // ⚠️ 主传输层必须在 SKU 升级**之后**才构造（2026-12-08 回归修复）：

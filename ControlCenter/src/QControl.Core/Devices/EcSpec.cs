@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using QControl.Core.Ec;
 using QControl.Core.Model;
 
@@ -79,6 +80,21 @@ public sealed class EcSpec
     /// **空 = 不做自动判定**，`fans` 就是最终值（未标定的模具行为一个字都不变）。
     /// </summary>
     public IReadOnlyDictionary<uint, int> FansBySku { get; }
+
+    /// <summary>
+    /// 显卡型号 → 风扇路数（档案 `ec.fans_by_gpu`，键是正则、值是路数，按声明顺序取第一条命中）。
+    ///
+    /// <para>
+    /// 为什么需要它：同一型号、同一个 SKU 也可能装不同代显卡，而风扇数跟着显卡走 ——
+    /// 隐星 G16 的 50 系是三风扇、40 系是两风扇，SMBIOS 型号名与 `0x0201` 的 SKU 完全一样，
+    /// 只有显卡型号分得开。**空 = 不做自动判定**，`fans` 就是最终值。
+    /// </para>
+    /// <para>
+    /// 档案默认值应当写成**少的那个**（两风扇）：取不到显卡名时宁可少画一路 SYS，
+    /// 也不对一台两风扇的固件去问 `0x0207`。
+    /// </para>
+    /// </summary>
+    public IReadOnlyList<(Regex Pattern, int Fans)> FansByGpu { get; }
 
     /// <summary>
     /// 这台机器**允许出现在界面上的显卡模式**（档案 `ec.gfx_modes`，1=混合 / 2=独显直连 / 3=集显输出）。
@@ -195,6 +211,18 @@ public sealed class EcSpec
         }
         FansBySku = bySku;
 
+        var byGpu = new List<(Regex, int)>();
+        if (o["fans_by_gpu"] is JsonObject fgo)
+        {
+            foreach (var (k, v) in fgo)
+            {
+                if (k.Length == 0 || !TryInt(v, out var n) || n is < 1 or > 4) continue;
+                try { byGpu.Add((new Regex(k, RegexOptions.IgnoreCase), n)); }
+                catch (ArgumentException) { /* 正则写坏当没写：一条坏的不能把整份表废掉 */ }
+            }
+        }
+        FansByGpu = byGpu;
+
         Layout = ParseLayout(o["layout"]);
         LayoutVerified = Bool(o["layout_verified"]) && Layout.Count > 0;
 
@@ -267,6 +295,32 @@ public sealed class EcSpec
         Fans = n;
         FansSource = "sku";
         return true;
+    }
+
+    /// <summary>
+    /// 按显卡型号定风扇路数（档案 `ec.fans_by_gpu`）。命中且与当前值不同才改，
+    /// 返回改成的路数；null = 没声明 / 取不到显卡名 / 没命中 / 与当前一致。
+    ///
+    /// <para>
+    /// 与 <see cref="ApplySku"/> 的区别在"证据强度"：SKU 只说属于这条产线的哪个档，
+    /// 所以按 SKU 判上来的三路**不碰第三路**；而这张表是作者按机型配置写的
+    /// （同型号 50 系三风扇 / 40 系两风扇），判出来的路数算档案声明 —— 见
+    /// `Device.SysChannelAllowed`。
+    /// </para>
+    /// </summary>
+    public int? ApplyGpu(string? gpuName)
+    {
+        if (string.IsNullOrWhiteSpace(gpuName)) return null;
+
+        foreach (var (pattern, n) in FansByGpu)
+        {
+            if (n == Fans || !pattern.IsMatch(gpuName)) continue;
+            Fans = n;
+            FansSource = "gpu";
+            return n;
+        }
+
+        return null;
     }
 
     /// <summary>`/api/device` 里的 ec 块（十六进制大写，与早先实现一字不差）。</summary>

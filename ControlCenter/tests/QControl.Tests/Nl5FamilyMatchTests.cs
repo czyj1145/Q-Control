@@ -991,4 +991,124 @@ public class Nl5FamilyMatchTests
 
         Assert.Equal("quanta-gmwmi-generic", DeviceResolver.Resolve(ident, null, null).Id);
     }
+
+    // ---- 七彩虹 隐星 G16（2026-12-12 采集包 adopt-G16-20261212-211733）----
+
+    private static JsonObject G16Ident() => new()
+    {
+        ["system_vendor"] = "COLORFUL",
+        ["system_product"] = "G16",
+        ["system_version"] = "Type1Version",
+        ["system_family"] = "G16",
+        ["board_vendor"] = "COLORFUL",
+        ["board_product"] = "G16",
+        ["bios_vendor"] = "AMI",
+        ["bios_version"] = "DP121",
+        ["acpi_pnp0c14"] = new JsonArray("0x1", "CBWMI", "DSarDev", "TestDev"),
+        ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+        ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+    };
+
+    [Fact]
+    public void 隐星G16按显卡定路数_50系三风扇读第三路()
+    {
+        // 采集包 identity 原样：厂商 COLORFUL、型号名与板号 G16、BIOS DP121、注册表 NL5。
+        // 读侧布局与 G16 Pro 逐项一致；写侧 0x0300 写 0/1/2 读回全一致、0x0100 写 0/2 档后
+        // status@20 读回一致。同型号两代显卡风扇数不同（50 系三风扇 / 40 系两风扇），
+        // 而 SMBIOS 与 SKU 完全一样 ⇒ 路数按显卡世代判，档案默认写两风扇。
+        var dev = DeviceResolver.Resolve(G16Ident(), null, null);
+
+        Assert.Equal("colorful-g16", dev.Id);
+        Assert.Equal("七彩虹 隐星 G16", dev.Name);
+        Assert.True(dev.Verified);
+        Assert.True(dev.CalibratedForMachine);
+        Assert.True(dev.MachineTrusted);
+        Assert.True(dev.WritesAllowed);
+        Assert.True(dev.BacklightWritable);
+        Assert.Equal(3, dev.KbZones);
+        // 还没问显卡：默认两风扇，第三路一条都不发
+        Assert.Equal(2, dev.Ec.Fans);
+        Assert.False(dev.SysChannelAllowed);
+
+        // 50 系 ⇒ 三风扇，第三路放行
+        Assert.Equal(3, dev.Ec.ApplyGpu("NVIDIA GeForce RTX 5060 Laptop GPU"));
+        Assert.Equal("gpu", dev.Ec.FansSource);
+        Assert.Equal(3, dev.Caps()["fan_count"]!.GetValue<int>());
+        Assert.True(dev.SysChannelAllowed);
+        Assert.True(SysReadPolicy.ShouldRead(
+            dev.MachineTrusted, dev.SysChannelAllowed,
+            dev.Ec.SysSub >= 0, dev.Ec.SysLayout.Count > 0));
+        // 观察里写到地址 7/8，但作者按「与 G16 Pro 一致」处理 ⇒ 不摆独立灯珠
+        Assert.Empty(dev.ExtraLightAddrs);
+        Assert.Equal([1, 2, 3], dev.Caps()["gfx_modes"]!.AsArray()
+                                      .Select(x => x!.GetValue<int>()).ToArray());
+    }
+
+    [Fact]
+    public void 隐星G16的40系是两风扇_不碰第三路()
+    {
+        // 40 系那台是双风扇：显卡规则把它钉在 2，0x0207 一条都不发。
+        var dev = DeviceResolver.Resolve(G16Ident(), null, null);
+
+        Assert.Null(dev.Ec.ApplyGpu("NVIDIA GeForce RTX 4060 Laptop GPU"));
+        Assert.Equal(2, dev.Ec.Fans);
+        Assert.False(dev.SysChannelAllowed);
+    }
+
+    [Fact]
+    public void 取不到显卡名时保持两风扇_不碰第三路()
+    {
+        // NVML 没起来 / 机器没独显：判不出世代就按安全值走，宁可少画一路 SYS。
+        var dev = DeviceResolver.Resolve(G16Ident(), null, null);
+
+        Assert.Null(dev.Ec.ApplyGpu(""));
+        Assert.Null(dev.Ec.ApplyGpu(null));
+        Assert.Equal(2, dev.Ec.Fans);
+        Assert.False(dev.SysChannelAllowed);
+    }
+
+    [Fact]
+    public void G16不按SKU认路数_SKU与两风扇的G16Pro相同()
+    {
+        // 这台 SKU 也是 0x38（56），与 G16 Pro 一模一样：一旦把 0x38 写进 fans_by_sku，
+        // 两风扇的 G16 Pro 就会被按 SKU 认成三风扇、多画一路恒 0 的 SYS。
+        var ec = DeviceResolver.AllProfiles.First(p => p.Id == "colorful-g16").Raw["ec"]!.AsObject();
+
+        Assert.Null(ec["fans_by_sku"]);
+        Assert.NotNull(ec["fans_by_gpu"]);      // 路数只走显卡世代这一条
+        Assert.Null(DeviceResolver.ProfileBySku(0x38));
+    }
+
+    [Fact]
+    public void G16与G16Pro互不串档()
+    {
+        var g16 = DeviceResolver.Resolve(G16Ident(), null, null);
+        Assert.Equal("colorful-g16", g16.Id);
+        Assert.Equal(2, g16.Ec.Fans);           // 未问显卡前的安全值
+
+        var g16pro = DeviceResolver.Resolve(new JsonObject
+        {
+            ["system_vendor"] = "COLORFUL",
+            ["system_product"] = "G16 Pro",
+            ["board_product"] = "NLXB",
+            ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        }, null, null);
+
+        Assert.Equal("quanta-nl5", g16pro.Id);
+        Assert.Equal(2, g16pro.Ec.Fans);
+        Assert.False(g16pro.SysChannelAllowed);
+        // 家族档案没有显卡规则 ⇒ 5070 Ti 也升不到三风扇
+        Assert.Null(g16pro.Ec.ApplyGpu("NVIDIA GeForce RTX 5070 Ti Laptop GPU"));
+    }
+
+    [Fact]
+    public void 别家厂商叫G16不许认成隐星()
+    {
+        var ident = G16Ident();
+        ident["system_vendor"] = "ASUS";
+        ident.Remove("vendor_registry");
+
+        Assert.Equal("quanta-gmwmi-generic", DeviceResolver.Resolve(ident, null, null).Id);
+    }
 }

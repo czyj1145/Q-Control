@@ -96,7 +96,13 @@ public sealed class Device
     ///
     /// <para>
     /// 三个条件全中才算：**本机可信**（见 <see cref="MachineTrusted"/>）∧ **档案自己声明了三风扇**
-    /// （`FansSource == "profile"` 且 `Fans >= 3`）。
+    /// （`Fans >= 3` 且 `FansSource` 是 `profile` 或 `gpu`）。
+    /// </para>
+    /// <para>
+    /// `gpu` 为什么算声明（2026-12-12）：同一型号、同一个 SKU 也可能装不同代显卡，风扇数跟着显卡走
+    /// —— 隐星 G16 的 50 系三风扇、40 系两风扇，SMBIOS 与 SKU 完全一样。这张映射是作者按机型
+    /// 配置写的（`ec.fans_by_gpu`），判出来的是"这台装了什么显卡"，比 SKU 的"属于哪个档"更接近硬件事实。
+    /// 按 SKU 判上来的（`sku`）仍然不算。
     /// </para>
     /// <para>
     /// 为什么这么严（2026-12-08）：`0x0207` 是原厂"按 SKU 有条件才发"的命令，
@@ -111,7 +117,9 @@ public sealed class Device
     /// </para>
     /// </summary>
     public bool SysChannelAllowed
-        => SysReadable && Ec.Fans >= 3 && string.Equals(Ec.FansSource, "profile", StringComparison.Ordinal);
+        => SysReadable && Ec.Fans >= 3
+           && (string.Equals(Ec.FansSource, "profile", StringComparison.Ordinal)
+               || string.Equals(Ec.FansSource, "gpu", StringComparison.Ordinal));
     /// <summary>档案层面的写入许可（未写则跟随 verified）。**不是**最终判据。</summary>
     public bool ProfileWrites { get; }
     public EcSpec Ec { get; }
