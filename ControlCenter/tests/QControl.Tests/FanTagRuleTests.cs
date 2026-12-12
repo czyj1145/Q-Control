@@ -111,4 +111,30 @@ public class FanTagRuleTests
         Assert.Equal(FanTagKind.Loading, Decide(statusLoaded: false, enabled: false, running: true));
         Assert.Equal(FanTagKind.EcFailed, Decide(ecPresent: false, enabled: false, running: true));
     }
+
+    // ---- 「飓风」标签：判据是写了满转，不是 FMAX 镜像 ----
+
+    [Fact]
+    public void 点了最大转速_写了满转_显示飓风()
+        => Assert.True(FanTagRule.HurricaneApplied(oemMax: true, yielded: false, lastDuty: 100, maxDuty: 100));
+
+    [Fact]
+    public void FN1飓风且最后一笔写到上限_显示飓风()
+        => Assert.True(FanTagRule.HurricaneApplied(oemMax: false, yielded: true, lastDuty: 100, maxDuty: 100));
+
+    [Fact]
+    public void FN1镜像为真但引擎没写满转_不显示飓风()
+    {
+        // 现场：镜像=1 时转速仍可能只有 3200 —— 挂"飓风"就是假话
+        Assert.False(FanTagRule.HurricaneApplied(oemMax: false, yielded: true, lastDuty: 59, maxDuty: 100));
+        Assert.False(FanTagRule.HurricaneApplied(oemMax: false, yielded: true, lastDuty: null, maxDuty: 100));
+    }
+
+    [Fact]
+    public void 没按FN1但温度保护把转速顶到上限_不显示飓风()
+        => Assert.False(FanTagRule.HurricaneApplied(oemMax: false, yielded: false, lastDuty: 100, maxDuty: 100));
+
+    [Fact]
+    public void 满转判据缺上限配置时保守不显示()
+        => Assert.False(FanTagRule.HurricaneApplied(oemMax: false, yielded: true, lastDuty: 100, maxDuty: null));
 }

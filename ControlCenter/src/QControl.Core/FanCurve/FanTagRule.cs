@@ -52,6 +52,26 @@ public enum FanTagKind
 /// </summary>
 public static class FanTagRule
 {
+    /// <summary>
+    /// 卡头第二个标签「飓风」要不要显示：判据是**我们真的把 UFA 写到了 MaxDuty**，
+    /// 不是 FMAX 镜像（WMI2Event 里"FN+1 按过"）—— 镜像=1 时实测转速可能只有 3200，
+    /// 挂"飓风"就是假话（2026-11-25 因此撤掉了那个标签）。
+    ///
+    /// 写入事实有两个来源：
+    /// <list type="bullet">
+    /// <item>临时满转（未开曲线点了「最大转速」）：`EcHal.OemFanMax`，EC 里钉着 100；</item>
+    /// <item>FN+1 飓风且曲线/手动接管中：`YieldHw` 为真，且引擎最后一笔确实写到了 MaxDuty。</item>
+    /// </list>
+    /// 用 `yielded + duty==max` 而不是镜像，也能挡住「按了 FN+1 但曲线没在跑、固件自己在转」
+    /// 那种情况——那时最后写入值不一定是 MaxDuty，就不挂这个标签。
+    /// </summary>
+    public static bool HurricaneApplied(bool oemMax, bool yielded, long? lastDuty, long? maxDuty)
+    {
+        if (oemMax) return true;
+        if (!yielded || maxDuty is null || lastDuty is null) return false;
+        return lastDuty.Value >= maxDuty.Value;
+    }
+
     public static FanTagKind Decide(
         bool statusLoaded,
         bool ecPresent,

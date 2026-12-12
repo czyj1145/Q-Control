@@ -70,12 +70,16 @@
               </StackPanel>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+              <!-- 「飓风 Max」按**写了满转**显示（不是 FMAX 镜像）：镜像=1 时实测转速可能只有
+                   3200，那时挂"飓风"是假话（2026-11-25 因此撤掉）。判据在 FanTagRule，
+                   用 oemMax 或「YieldHw 且最后一笔写到 max_duty」。没写就不显示这颗标签。 -->
+              <Border x:Name="HurricaneBox" Style="{StaticResource CardTagHot}" Visibility="Collapsed"
+                      Margin="0,0,8,0">
+                <TextBlock x:Name="HurricaneTag" Text="飓风 Max" Style="{StaticResource CardTagTextHot}"/>
+              </Border>
               <Border Style="{StaticResource CardTag}">
                 <TextBlock x:Name="FanModeTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
               </Border>
-              <!-- 卡头只有一个标签（2026-11-25 用户让删掉「飓风 Max / 固件自动」那半个）：
-                   FMAX 镜像只说"FN+1 按过"，实测镜像=1 时转速仍可能只有 3200，
-                   挂着"飓风"就是在说假话；满转与否看两个风扇图案里的读数即可。 -->
             </StackPanel>
           </Grid>
 

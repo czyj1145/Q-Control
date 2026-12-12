@@ -404,8 +404,9 @@ public partial class CoolView : UserControl
         }
         else PchBlock.Visibility = Visibility.Collapsed;
 
-        // ⚠️ 卡头不再显示 FN+1 的「飓风 Max / 固件自动」标签（2026-11-25 用户让删）：        //    FMAX 镜像只说"FN+1 按过"，实测镜像=1 时转速仍可能只有 3252/3511，
-        //    挂着"飓风"就是在说假话。满转与否直接看下面两个风扇图案的数字。
+        // ⚠️ 「飓风 Max」标签按**写了满转**显示（2026-12-12 加回），不看 FMAX 镜像：
+        //    镜像只说"FN+1 按过"，实测镜像=1 时转速仍可能只有 3252/3511，挂"飓风"是假话。
+        //    判据在 FanTagRule.HurricaneApplied：oemMax，或 YieldHw 且引擎最后一笔写到 max_duty。
         //    `fan_hw_max` 本身还要留着 —— 曲线的 `ApplyHwMax` / OSD 都靠它。
 
         // 「手动 / 自动」开关：真值只看 fancurve 的 mode
@@ -529,6 +530,17 @@ public partial class CoolView : UserControl
                 FanModeTag.ToolTip = "曲线没在运行，看曲线区的状态标签";
             }
         }
+
+        // 「飓风 Max」只在确实把转速写到上限时出现（判据见 Core.FanTagRule）。
+        // ⚠️ 用引擎的 yielded + 最后一笔 duty，不用 fan_hw_max 镜像：镜像只说按键按过。
+        var hurricane = FanTagRule.HurricaneApplied(
+            oemMax: status?.FanOemMax == true,
+            yielded: _fan?.Yielded == true,
+            lastDuty: LongOf(_fan?.DutyCpu) ?? LongOf(_fan?.Duty),
+            maxDuty: _fan?.MaxDuty);
+        HurricaneBox.Visibility = hurricane ? Visibility.Visible : Visibility.Collapsed;
+        HurricaneTag.ToolTip = "控制中心已把三路转速写到上限（UFA=100），实测满转约 5000 RPM。"
+                             + "此标签按实际写入判定：只按过 FN+1、引擎没写满转时不会出现。";
     }
 
     /// <summary>曲线自己的两个徽标 + 保存状态（renderFcState / renderFcBind）。</summary>
