@@ -817,4 +817,178 @@ public class Nl5FamilyMatchTests
         Assert.NotEqual("machenike-l16", dev.Id);
         Assert.False(dev.MachineTrusted);
     }
+
+    // ---- 七彩虹 橘宝 R16 Pro（2026-12-12 采集包 adopt-R16-Pro-20261212-114304）----
+
+    private static JsonObject R16ProIdent() => new()
+    {
+        ["system_vendor"] = "COLORFIRE",
+        ["system_product"] = "R16 Pro",
+        ["system_version"] = "Type1Version",
+        ["system_family"] = "R16 Pro",
+        ["board_vendor"] = "COLORFIRE",
+        ["board_product"] = "R16 Pro",
+        ["bios_vendor"] = "American Megatrends Inc.",
+        ["bios_version"] = "DP118",
+        ["acpi_pnp0c14"] = new JsonArray("0x1", "CBWMI", "LGWMI"),
+        ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+        ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+    };
+
+    [Fact]
+    public void 橘宝R16Pro落到自己的档案_三区键盘与写权限()
+    {
+        // 采集包里的 identity 原样：厂商 COLORFIRE、型号名与板号 R16 Pro、BIOS DP118（AMI）、
+        // 原厂注册表项目号 NL5。读侧布局与 G16 Pro 逐项一致；写侧 0x0300 写 0/1/2 读回全一致、
+        // 0x0100 写 0/2 档后 status@20 读回一致 ⇒ 这台是标定过的，不是借参考机的信用。
+        var dev = DeviceResolver.Resolve(R16ProIdent(), null, null);
+
+        Assert.Equal("colorfire-r16-pro", dev.Id);
+        Assert.Equal("七彩虹 橘宝 R16 Pro", dev.Name);   // 型号名与档案名重复的部分不再括注
+        Assert.True(dev.Verified);
+        Assert.True(dev.CalibratedForMachine);
+        Assert.True(dev.MachineTrusted);
+        Assert.True(dev.WritesAllowed);
+        Assert.True(dev.BacklightWritable);              // 三区彩色键盘，0x0100 照发
+        Assert.Equal(3, dev.KbZones);
+        Assert.Equal(2, dev.Ec.Fans);
+        Assert.False(dev.SysChannelAllowed);             // 两风扇 ⇒ 0x0207 一条都不发
+        // 观察里原厂写到地址 7/8（尾灯 / Logo 位），但没人肉眼确认过 ⇒ 不声明，
+        // 界面也就不会画两个可能不存在的灯。
+        Assert.Empty(dev.ExtraLightAddrs);
+        // 用户确认原厂控制台三档显卡齐全 ⇒ 三张卡都摆（与 G16 Pro 同口径）
+        Assert.Equal([1, 2, 3], dev.Caps()["gfx_modes"]!.AsArray()
+                                      .Select(x => x!.GetValue<int>()).ToArray());
+        Assert.True(dev.Caps()["gfx_switch"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void 橘宝R16Pro不声明第三路_不声明独立灯珠_不按SKU猜风扇()
+    {
+        var ec = DeviceResolver.AllProfiles.First(p => p.Id == "colorfire-r16-pro").Raw["ec"]!.AsObject();
+
+        Assert.Null(ec["cmd"]!["sys_info"]);
+        Assert.Null(ec["cmd"]!["gpu_info"]);
+        Assert.Null(ec["kb_extra_lights"]);
+        Assert.Null(ec["fans_by_sku"]);
+        // AMD 平台：不搬 Intel DPTF 的按档 PL1
+        Assert.Null(DeviceResolver.AllProfiles.First(p => p.Id == "colorfire-r16-pro").Raw["power"]);
+    }
+
+    [Fact]
+    public void 原厂注册表键没了_橘宝R16Pro仍靠型号名认出来()
+    {
+        var ident = R16ProIdent();
+        ident.Remove("vendor_registry");
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("colorfire-r16-pro", dev.Id);
+        Assert.True(dev.MachineTrusted);
+    }
+
+    [Fact]
+    public void 别家厂商叫R16Pro不许认成橘宝()
+    {
+        // `R16 Pro` 这种型号名别家也可能用；只认「COLORFIRE / 七彩虹 + R16 Pro」这一档。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "ASUS",
+            ["system_product"] = "R16 Pro",
+            ["board_product"] = "R16 Pro",
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        };
+
+        Assert.Equal("quanta-gmwmi-generic", DeviceResolver.Resolve(ident, null, null).Id);
+    }
+
+    // ---- 七彩虹 隐星 G15 24（2026-12-12 采集包 adopt-G15-24-20261212-125418）----
+    // 与 2026-12-10 那台 G15 不是同一台机器（型号名、板号、BIOS 版本与厂商、显卡、SKU 都不同），
+    // 但能力表逐项相同 ⇒ 并进 colorful-g15，不另立档案。
+
+    private static JsonObject G1524Ident() => new()
+    {
+        ["system_vendor"] = "COLORFUL",
+        ["system_product"] = "G15 24",
+        ["system_version"] = "Type1Version",
+        ["system_family"] = "G15 24",
+        ["board_vendor"] = "COLORFUL",
+        ["board_product"] = "G15 24",
+        ["bios_vendor"] = "COLORFUL",
+        ["bios_version"] = "DQ131",
+        ["acpi_pnp0c14"] = new JsonArray("0x1", "CBWMI", "DSarDev", "TestDev"),
+        ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+        ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+    };
+
+    [Fact]
+    public void 隐星G15_24落进G15档案_同样不接管背光()
+    {
+        // 采集包 identity 原样：厂商 COLORFUL、型号名与板号 G15 24、BIOS DQ131、注册表 NL5。
+        // 写侧：0x0300 写 0/1/2 读回全一致；背光那条写下去 EC 8 秒不返回、之后 status 读不到
+        // （与 2026-12-10 那台 G15 同一现象）⇒ 命令表里没有 0x0100，键盘能力整块不声明。
+        var dev = DeviceResolver.Resolve(G1524Ident(), null, null);
+
+        Assert.Equal("colorful-g15", dev.Id);
+        Assert.Equal("七彩虹 隐星 G15（G15 24）", dev.Name);   // 括注本机型号，看得出是哪台
+        Assert.True(dev.Verified);
+        Assert.True(dev.CalibratedForMachine);
+        Assert.True(dev.MachineTrusted);
+        Assert.True(dev.WritesAllowed);
+        Assert.False(dev.BacklightWritable);             // 0x0100 不在命令表里
+        Assert.Equal(0, dev.KbZones);
+        Assert.False(dev.Caps()["keyboard_rgb"]!.GetValue<bool>());
+        Assert.Equal(2, dev.Ec.Fans);
+        Assert.False(dev.SysChannelAllowed);
+        // 键盘能力按用户确认的 G15 同口径：背光只有键盘、只能调亮度（无分区、无独立灯珠）
+        Assert.Empty(dev.ExtraLightAddrs);
+        // 用户确认原厂控制台三档显卡齐全
+        Assert.Equal([1, 2, 3], dev.Caps()["gfx_modes"]!.AsArray()
+                                      .Select(x => x!.GetValue<int>()).ToArray());
+    }
+
+    [Fact]
+    public void G15档案不声明会把EC卡住的那两条命令()
+    {
+        var ec = DeviceResolver.AllProfiles.First(p => p.Id == "colorful-g15").Raw["ec"]!.AsObject();
+
+        Assert.Null(ec["cmd"]!["backlight"]);
+        Assert.Null(ec["cmd"]!["sys_info"]);
+        Assert.Null(ec["cmd"]!["gpu_info"]);
+        Assert.Null(ec["kb_trunk_addr"]);
+        Assert.Null(ec["backlight_mode"]);
+    }
+
+    [Fact]
+    public void 两台G15落同一份档案_名字能分出是哪台()
+    {
+        // 两台机器型号名差一个「24」，板号与 BIOS 也不同（DP141 / DQ131）：
+        // 档案合成一份，但界面与报告里必须还能分出是哪台（靠 calibrated_for 命中后的括注）。
+        var g15 = DeviceResolver.Resolve(new JsonObject
+        {
+            ["system_vendor"] = "COLORFUL",
+            ["system_product"] = "G15",
+            ["board_product"] = "G15",
+            ["bios_version"] = "DP141",
+            ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        }, null, null);
+
+        Assert.Equal("colorful-g15", g15.Id);
+        Assert.Equal("七彩虹 隐星 G15", g15.Name);   // 型号名与档案名重复，不括注
+
+        var g1524 = DeviceResolver.Resolve(G1524Ident(), null, null);
+        Assert.Equal("colorful-g15", g1524.Id);
+        Assert.NotEqual(g15.Name, g1524.Name);
+    }
+
+    [Fact]
+    public void 别家厂商叫G15_24不许认成隐星()
+    {
+        var ident = G1524Ident();
+        ident["system_vendor"] = "ASUS";
+        ident.Remove("vendor_registry");
+
+        Assert.Equal("quanta-gmwmi-generic", DeviceResolver.Resolve(ident, null, null).Id);
+    }
 }

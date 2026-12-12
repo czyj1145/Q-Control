@@ -1,0 +1,87 @@
+{
+  "id": "colorfire-r16-pro",
+  "name": "七彩虹 橘宝 R16 Pro",
+  "vendor": "COLORFIRE / 七彩虹",
+  "mold": "Quanta NL5（橘宝 R16 Pro）",
+  "verified": true,
+  "writes_allowed": true,
+  "calibrated_for": {
+    "system_product": ["^R16\\s*Pro$"]
+  },
+  "display_names": {
+    "^R16\\s*Pro$": "橘宝 R16 Pro"
+  },
+  "priority": 120,
+  "match_codes": ["R16 Pro"],
+  "match": {
+    "any": [
+      { "system_product": ["^R16\\s*Pro$"], "system_vendor": ["COLORFIRE|七彩虹"] },
+      { "board_product": ["^R16\\s*Pro$"], "system_vendor": ["COLORFIRE|七彩虹"] },
+      { "vendor_registry": ["^NL5$"], "system_product": ["^R16\\s*Pro$"] }
+    ]
+  },
+  "ec": {
+    "wmi_namespace": "root\\WMI",
+    "wmi_class": "RW_GMWMI",
+    "wmi_instance": "ACPI\\PNP0C14\\0x1_0",
+    "read_group": "0xFA00",
+    "write_group": "0xFB00",
+    "min_gap": 0.2,
+    "read_gap": 0.02,
+    "burst_gap": 0.02,
+    "kb_trunk_addr": 6,
+    "fans": 2,
+    "gfx_modes": [1, 2, 3],
+    "layout_verified": true,
+    "layout": {
+      "cpu_temp": [4, 4],
+      "gpu_temp": [8, 4],
+      "fan1_rpm": [12, 4],
+      "fan2_rpm": [16, 4],
+      "backlight_level": [20, 4]
+    },
+    "cmd": {
+      "status": "0x0200",
+      "sku": "0x0201",
+      "read_perf": "0x0202",
+      "gfx": "0x0203",
+      "hsre": "0x0204",
+      "fan": "0x0205",
+      "omcc": "0x0206",
+      "perf": "0x0300",
+      "backlight": "0x0100"
+    },
+    "fan_slots": ["d0", "a", "d2"],
+    "read_only": ["0x0200", "0x0201", "0x0202", "0x0203", "0x0400"],
+    "echo_verified": ["0x0200"],
+    "dangerous": {
+      "0x0300": "性能模式：该分支无条件执行 ECWT(APMD)，发一次就把模式改掉",
+      "0x0206": "写 OMCC（原厂标志位，影响官方控制台行为）",
+      "0x0100": "键盘背光：写 LKBA/LKBB/LKBG/LKBR/LKBL/WKCL",
+      "0x0204": "HSRE（原厂证据指向屏幕高刷开关，非散热策略；未实测，勿用）",
+      "0x0205": "手动风扇转速 UFA1/UFA2",
+      "0x0203": "显卡模式 GFXT（写组 0xFB00 才生效；重启后生效）"
+    },
+    "confirm_required": ["0x0300", "0x0206", "0x0203"]
+  },
+  "caps": {
+    "fan_count": 2,
+    "fan_manual": true,
+    "fan_curve": true,
+    "perf_modes": ["office", "game", "beast"],
+    "keyboard_rgb": true,
+    "kb_zones": 3
+  },
+  "notes": [
+    "身份：COLORFIRE R16 Pro（七彩虹 COLORFIRE / 橘宝这条产品线）= 板号 R16 Pro、BIOS AMI DP118（2026-01-12）、AMD 锐龙 7 8745HX + RTX 5070 Ti Laptop；原厂控制中心注册表项目号落在 NL5 下。采集包 adopt-R16-Pro-20261212-114304 由本机「一键采集」产出。",
+    "共用 NL5 固件的证据：0x0201 回 a0=512（能力等级）、a2=0x3E（SKU 62）；0x0200 布局与 G16 Pro 逐项一致（cpu 4 / gpu 8 / fan1 12 / fan2 16 / 背光 20，读回 73 / 43 / 2409 / 2291 / 2）；0x0300 写 0/1/2 读回全一致并已恢复原档；0x0100 写 0/2 档（分区 5）后 status@20 读回一致并已恢复。",
+    "键盘：三区彩色，原厂写帧的地址是 3/4/5、灯效 3、档位 1/2 ⇒ kb_zones 3、keyboard_rgb true；分区方向按家族实测（左 A=5 / 中 B=4 / 右 C=3）。`kb_trunk_addr: 6`（整条键盘一条命令）沿用家族，未在本机确认。",
+    "**不声明独立灯珠**：观察里原厂除了 3/4/5 还写到地址 7、8（反编译的 LEDCtrl.REG_LED 里分别是尾灯与 Logo），但没有人肉眼确认过这台真有这两颗灯 —— 写进 `kb_extra_lights` 会在界面上画出两个可能不存在的灯。确认后再加。",
+    "风扇按 G16 Pro 口径：两路 `fans: 2`、`fan_manual` / `fan_curve` 照开、fan1←CPU / fan2←GPU、UFA3 只写 255；命令表里不声明 `gpu_info` / `sys_info`（0x0207 一个字节都不发）。采集时加 45 秒负载两路转速只变了 -3 转（基线约 2300），没把温度推到拐点，不影响这条口径。",
+    "**显卡三档**：用户确认原厂控制台三档齐全 ⇒ `ec.gfx_modes` 列 [1,2,3]，界面按白名单画三张卡。0x0203 读到 2 时核显（Radeon 610M）与独显同时在场（可能刚写过还没重启），这只说明当前档位，与档位数无关。",
+    "与 G16 Pro 的差别：用户核对后确认没有功能差异（性能三档 / 手动风扇与曲线 / 三区背光 / 显卡三档 / 温转速偏移同一套）。单独一份档案只为把型号名写进 `calibrated_for`，不借家族档案的信用。",
+    "**为什么不并进 `quanta-nl5`**（与 `colorful-g15` 收 G15 24 的做法不同）：这台是 AMD 平台，家族档案里的 `power.dptf_pl1_by_mode`（Intel DPTF 按档维护的 PL1，办公 35 / 游戏 55 / 狂暴 110）对它不成立 —— 并进去会让性能页把 Intel 的参考值挂到 AMD 机器上；时序也是本机实测（读 10 ms / 连发 12 ms），与家族的 50 ms 不同。两项都属于档案级差异，不是功能增减，所以留在自己的档案里。",
+    "时序用本机实测：读间隔 0 ms 零失败（20 次）⇒ 建议 10 ms，档案取 20 ms；背光单条约 459 ms、三条连发（间隔 2 ms）155 ms 发完且读回一致 ⇒ burst_gap 取 20 ms。回显只认 0x0200（回帧前 4 字节 = group+sub）。",
+    "AMD 平台，不写 `power.dptf_pl1_by_mode`：那是 Intel DPTF 在本机的实测值（办公 35 / 游戏 55 / 狂暴 110），不往别的平台搬。"
+  ]
+}

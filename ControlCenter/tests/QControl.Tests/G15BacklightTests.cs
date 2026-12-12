@@ -128,6 +128,8 @@ public class G15BacklightTests
     public void 不写backlight_mode的档案仍然允许写背光()
     {
         // 默认值是"允许"—— 这条不能改：别的机型（NL5 / 猎刃16 / ZERO）都靠它。
+        // 例外是「命令表里压根没有 0x0100」的机型（colorful-g15，含 G15 24）：
+        // 它不是靠状态键关掉背光，而是没有那条命令（2026-12-12 G15 24 采集时同样卡死）。
         foreach (var p in DeviceResolver.AllProfiles.Where(p => p.Id != "colorful-g15"))
             Assert.True(new Device(p.Raw).BacklightWritable, p.Id + " 不该被这条新开关波及");
     }
