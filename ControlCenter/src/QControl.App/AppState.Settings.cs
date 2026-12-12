@@ -311,8 +311,12 @@ public sealed partial class AppState
             if (_osdModeError is { Length: > 0 }) outObj["osd_mode_error"] = _osdModeError;
         }
 
-        // 兼容老的布尔开关（`{"osd":false}`）：折算成两个模式，语义与以前一致
-        if (body["osd"] is JsonValue ov && ov.TryGetValue<bool>(out var osdOn))
+        // 兼容老的布尔开关（`{"osd":false}`）：折算成两个模式，语义与以前一致。
+        // ⚠️ 只有请求里**没有**显式 `osd_mode` 时才认老布尔（2026-12-12）：
+        //    `AppSettings()` 会把 osd_mode 折算成 osd 回给界面，ours / both /
+        //    vendor_backlight 在老布尔里全是 true —— 整包回传时照老布尔折算，
+        //    就会把「只用我们」悄悄改回「原厂 + 补光」（用户实测到的自动切换）。
+        if (body["osd_mode"] is null && body["osd"] is JsonValue ov && ov.TryGetValue<bool>(out var osdOn))
         {
             var folded = osdOn ? OsdWindow.ModeVendorBacklight : OsdWindow.ModeVendor;
             Save(["ui", "osd_mode"], JsonValue.Create(folded));

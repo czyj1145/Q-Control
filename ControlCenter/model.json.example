@@ -366,6 +366,7 @@
       "start_mode": "window",
       "theme": "dark",
       "osd": true,
+      "osd_mode": "vendor_backlight",
       "osd_fan": false,
       "av_exclusion": {
         "at": 0,
