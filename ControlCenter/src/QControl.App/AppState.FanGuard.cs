@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using QControl.Core.FanCurve;
+using QControl.Core.Safety;
 
 namespace QControl.App;
 
@@ -103,34 +104,31 @@ public sealed partial class AppState
     /// </summary>
     private bool GuardEnabled => GuardCfg?["enabled"] is { } n ? Truthy(n) : true;
 
-    /// <summary>把用户写在配置里的阈值套进判定器（每拍现读，记事本改完即生效）。</summary>
+    /// <summary>
+    /// 把用户写在配置里的阈值套进判定器（每拍现读，记事本改完即生效）。
+    /// 边界与关系统一交给 Core 的 FanGuardConfig：这张表是手改的，原始值直接赋值
+    /// 会让 hot_frozen_s=0 这类手误变成"反复交回风扇"的抖动源（2026-12-13 审查）。
+    /// </summary>
     private void ApplyGuardConfig()
     {
         var g = GuardCfg;
         if (g is null) return;
-        if (Num(g["hot_temp"]) is { } ht) _fanGuard.HotTemp = ht;
-        if (Num(g["hot_rpm"]) is { } hr) _fanGuard.HotRpm = (int)Math.Round(hr);
-        if (Num(g["hot_frozen_s"]) is { } hf) _fanGuard.HotFrozenSeconds = hf;
-        if (Num(g["frozen_s"]) is { } fz) _fanGuard.FrozenSeconds = fz;
-        if (Num(g["temp_swing"]) is { } ts) _fanGuard.TempSwing = ts;
-        // 摆动判据的转速门槛：不同模具的待机下限差很多（本机 2311–2400），
-        // 定低了会把"停在下限"当卡死，定高了会漏掉真的没在吹。按机型调这一个键。
-        if (Num(g["swing_max_rpm"]) is { } sm) _fanGuard.SwingMaxRpm = Math.Clamp((int)Math.Round(sm), 0, 8000);
-        if (Num(g["cooldown_s"]) is { } cd) _fanGuard.CooldownSeconds = cd;
-        if (Num(g["max_attempts"]) is { } ma) _fanGuard.MaxAttempts = Math.Clamp((int)Math.Round(ma), 0, 5);
-        // 转速抖动容差：不同模具的转速读数跳动幅度差很多（有的 ±10，有的 ±80），
-        // 太紧会让"卡住"永远攒不满窗口，太松会把正常调速当成卡住。按机型调这一个键即可。
-        if (Num(g["rpm_tol"]) is { } rt) _fanGuard.RpmTolerance = Math.Clamp((int)Math.Round(rt), 5, 600);
-        if (Num(g["response_s"]) is { } rs) _fanGuard.ResponseSeconds = rs;
+        FanGuardConfig.Apply(_fanGuard, g, out var notes);
 
-        // ---- 风险模型（2026-11-19）：判据不只看"卡了多久"，还看"现在多危险" ----
-        // 温度越低越不急着动手（<risk_temp 干脆不判），温度越高、升温越快越早介入。
-        if (Num(g["risk_temp"]) is { } rk) _fanGuard.RiskTemp = rk;
-        if (Num(g["danger_temp"]) is { } dg) _fanGuard.DangerTemp = dg;
-        if (Num(g["danger_frozen_s"]) is { } df) _fanGuard.DangerFrozenSeconds = df;
-        if (Num(g["min_frozen_s"]) is { } mf) _fanGuard.MinFrozenSeconds = mf;
-        if (Num(g["rise_warn"]) is { } rw) _fanGuard.RiseRateWarn = rw;
+        // 每拍都会套一次：只在纠正结论变化时写一行，别把日志刷满。
+        var note = string.Join("；", notes);
+        if (note.Length > 0 && note != _fanGuardCfgNote)
+        {
+            _fanGuardCfgNote = note;
+            Console.Error.WriteLine("[fanguard] 配置被纠正：" + note);
+        }
+        else if (note.Length == 0)
+        {
+            _fanGuardCfgNote = null;
+        }
     }
+
+    private string? _fanGuardCfgNote;
 
     /// <summary>
     /// 采样线程每拍调一次（在 <see cref="HealFanCurve"/> 之后 —— 自救自己会重新 Start，
