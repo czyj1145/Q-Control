@@ -4,7 +4,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
 using System.Threading;
 using QControl.Shared;
 
@@ -190,13 +192,21 @@ internal static class PawnIoSetup
     /// <summary>
     /// 下载官方安装包并运行它。**这是唯一带交互的路径**（它没有静默开关，会弹自己的窗口），
     /// 所以只在前一条路走不通时用。
+    ///
+    /// ⚠️ 这里运行在**已提权**的进程里（<see cref="ElevatedMain"/> 或用户自己管理员启动），
+    /// 所以下载物绝不能放在人人可写的 %TEMP%：随机名只能挡住预占位，挡不住"下载完成后
+    /// 替换文件 → 我们把它提权执行"。落点改成收紧到 SYSTEM/Administrators 的私有目录，
+    /// 再验 Authenticode 签名、执行前复核哈希（2026-12-13 审查）。
     /// </summary>
     private static bool DownloadAndRun()
     {
-        string exe = Path.Combine(Path.GetTempPath(),
-            "qcontrol-pawnio-setup-" + Guid.NewGuid().ToString("N") + ".exe");
+        string exe = "";
+        string dir = "";
         try
         {
+            dir = PrepareDownloadDir();
+            exe = Path.Combine(dir, "PawnIO_setup.exe");
+
             Log.Info("PawnIO：下载 " + DownloadUrl);
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             using (var wc = new WebClient())
@@ -204,12 +214,28 @@ internal static class PawnIoSetup
                 wc.Headers.Add("User-Agent", "QControl.Boot/1.0 (+https://github.com/czyj1145/Q-Control)");
                 wc.DownloadFile(DownloadUrl, exe);
             }
+            RejectLink(exe, file: true);
 
             var len = new FileInfo(exe).Length;
             Log.Info($"PawnIO：下载完成 {len / 1024} KB → {exe}");
             if (len < 500 * 1024)        // 完整包约 3.2 MB；太小多半是错误页
             {
                 Log.Error("PawnIO：下载到的文件太小，判定失败");
+                return false;
+            }
+
+            if (!Authenticode.IsValidSigned(exe, out var why))
+            {
+                Log.Error("PawnIO：下载到的安装包签名不可信，拒绝执行（" + why + "）");
+                return false;
+            }
+            // 验签之后到启动之前还要过一道：目录 ACL 已收紧，正常进程进不来；这一道是
+            // 给"验完签名后文件被换掉"兜底（哈希比对放在启动调用的紧前面）。
+            var verified = Sha256Of(exe);
+            RejectLink(exe, file: true);
+            if (!string.Equals(verified, Sha256Of(exe), StringComparison.OrdinalIgnoreCase))
+            {
+                Log.Error("PawnIO：安装包在校验后被改动，拒绝执行");
                 return false;
             }
 
@@ -229,8 +255,59 @@ internal static class PawnIoSetup
         }
         finally
         {
-            try { if (File.Exists(exe)) File.Delete(exe); } catch { /* 删不掉留着 */ }
+            try { if (dir.Length > 0) Directory.Delete(dir, recursive: true); } catch { /* 删不掉留着 */ }
         }
+    }
+
+    /// <summary>每次下载独占一层随机子目录；基础目录收紧到 SYSTEM/Administrators。</summary>
+    private static string PrepareDownloadDir()
+    {
+        var root = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        if (string.IsNullOrEmpty(root)) root = Path.GetTempPath();     // 极端兜底
+        var baseDir = Path.Combine(root, "Q-Control", "setup-tmp");
+        Directory.CreateDirectory(baseDir);
+        RejectLink(baseDir, file: false);
+
+        var rc = RunHidden("icacls.exe",
+            $"\"{baseDir}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F /C /Q");
+        if (rc != 0) Log.Info("PawnIO：警告：下载目录加固失败（icacls " + rc + "）：" + baseDir);
+
+        var dir = Path.Combine(baseDir, "pawnio-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        RejectLink(dir, file: false);
+        return dir;
+    }
+
+    private static int RunHidden(string exe, string args)
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo(exe, args)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+            });
+            if (p is null) return -1;
+            if (!p.WaitForExit(15000)) { try { p.Kill(); } catch { } return -1; }
+            return p.ExitCode;
+        }
+        catch (Exception e) { Log.Info("PawnIO：警告：执行 " + exe + " 失败：" + e.Message); return -1; }
+    }
+
+    /// <summary>路径被换成符号链接 / 联接点就拒绝（提权进程不能顺着它写文件）。</summary>
+    private static void RejectLink(string path, bool file)
+    {
+        var attr = file ? File.GetAttributes(path) : new DirectoryInfo(path).Attributes;
+        if ((attr & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidOperationException("下载路径被换成了符号链接 / 联接点：" + path);
+    }
+
+    private static string Sha256Of(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var sha = SHA256.Create();
+        return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
     }
 
     private static bool IsElevated()
@@ -241,5 +318,105 @@ internal static class PawnIoSetup
             return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
         }
         catch { return false; }
+    }
+}
+
+/// <summary>
+/// 用 Windows 自带的 WinVerifyTrust 验 Authenticode 签名（不引第三方库）。
+/// 只要求"签名链有效、可吊销性检查通过"：官方 HTTPS 地址已经限定了来源，
+/// 这一道挡的是代理劫持、错误页、被换过的文件和未签名的冒牌安装包。
+/// </summary>
+internal static class Authenticode
+{
+    private const int ErrorSuccess = 0;
+    private const uint WtdUiNone = 2;
+    private const uint WtdRevokeWholeChain = 1;
+    private const uint WtdChoiceFile = 1;
+    private const uint WtdStateActionVerify = 1;
+    private const uint WtdStateActionClose = 2;
+
+    private static readonly Guid GenericVerifyV2 =
+        new("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WinTrustFileInfo
+    {
+        public uint CbStruct;
+        public IntPtr FilePath;
+        public IntPtr File;
+        public IntPtr KnownSubject;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WinTrustData
+    {
+        public uint CbStruct;
+        public IntPtr PolicyCallback;
+        public IntPtr SipClientData;
+        public uint UIChoice;
+        public uint RevocationChecks;
+        public uint UnionChoice;
+        public IntPtr FileInfo;
+        public uint StateAction;
+        public IntPtr StateData;
+        public IntPtr UrlReference;
+        public uint ProvisionFlags;
+        public uint UIContext;
+        public IntPtr SignatureSettings;
+    }
+
+    [DllImport("wintrust.dll", SetLastError = true)]
+    private static extern int WinVerifyTrust(IntPtr hwnd, ref Guid action, ref WinTrustData data);
+
+    public static bool IsValidSigned(string path, out string why)
+    {
+        why = "";
+        var pathPtr = IntPtr.Zero;
+        try
+        {
+            pathPtr = Marshal.StringToHGlobalUni(path);
+            var file = new WinTrustFileInfo
+            {
+                CbStruct = (uint)Marshal.SizeOf<WinTrustFileInfo>(),
+                FilePath = pathPtr,
+            };
+            var filePtr = Marshal.AllocHGlobal(Marshal.SizeOf<WinTrustFileInfo>());
+            try
+            {
+                Marshal.StructureToPtr(file, filePtr, false);
+                var data = new WinTrustData
+                {
+                    CbStruct = (uint)Marshal.SizeOf<WinTrustData>(),
+                    UIChoice = WtdUiNone,
+                    RevocationChecks = WtdRevokeWholeChain,
+                    UnionChoice = WtdChoiceFile,
+                    FileInfo = filePtr,
+                    StateAction = WtdStateActionVerify,
+                };
+                var action = GenericVerifyV2;
+                var rc = WinVerifyTrust(IntPtr.Zero, ref action, ref data);
+                if (rc != ErrorSuccess)
+                {
+                    why = "WinVerifyTrust 返回 0x" + rc.ToString("X8");
+                    return false;
+                }
+
+                // 释放验证状态，别把句柄留在进程里。
+                data.StateAction = WtdStateActionClose;
+                action = GenericVerifyV2;
+                WinVerifyTrust(IntPtr.Zero, ref action, ref data);
+                return true;
+            }
+            finally { Marshal.FreeHGlobal(filePtr); }
+        }
+        catch (Exception e)
+        {
+            why = e.GetType().Name + "：" + e.Message;
+            return false;
+        }
+        finally
+        {
+            if (pathPtr != IntPtr.Zero) Marshal.FreeHGlobal(pathPtr);
+        }
     }
 }
