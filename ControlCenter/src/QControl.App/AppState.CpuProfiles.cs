@@ -102,8 +102,10 @@ public sealed partial class AppState
             var r = fw is { } w
                 ? PowerPlans.SetCpuLimit(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0, recordWrites: false)
                 : PowerPlans.SetCpuLimit(null, null, 0, 0, 0, 0, 0, 0, recordWrites: false);
-            var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
-
+            var okRaw = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+            var voltKept = r["volt_follow_kept"] is JsonArray ka && ka.Count > 0;
+            // 只交了电压、而那几路因为"不知道本次开机的固件基线"没写 ⇒ 不是失败（电压保持原值）。
+            var ok = okRaw || (voltKept && fw is null);
             lock (_cpuGate)
             {
                 _cpuApplied = null;      // 下次再开时强制重放
@@ -111,7 +113,6 @@ public sealed partial class AppState
             }
             // 写不进去就如实说：总开关已经关了（配置不再重放），但硬件这一刻还是旧值。
             // 「不偏移」没落成写入（不知道本次开机的固件基线）时也要说清：电压保持当前值。
-            var voltKept = r["volt_follow_kept"] is JsonArray ka && ka.Count > 0;
             if (ok)
                 Console.WriteLine((fw is { } done
                     ? $"[cpu] 总开关已关：交回固件墙 {done.Pl1} / {done.Pl2} W，欠压回到固件值"
@@ -350,6 +351,22 @@ public sealed partial class AppState
                 recordWrites: false);
 
             var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+
+            // 「不偏移」那几路因为**不知道本次开机的固件基线**而没写：这不是失败，
+            // 也没得重试（基线要下次开机第一次启动才采）—— 记成"已套用"，只留一行说明，
+            // 否则采样线程每 30 秒报一次同样的错（2026-12-13 实测刷屏）。
+            var keptFollow = r["volt_follow_kept"] is JsonArray ka && ka.Count > 0;
+            var voltWritten = r["volt_written"] is JsonValue vw && vw.TryGetValue<bool>(out var w) && w;
+            if (!ok && keptFollow && !voltWritten && !wallsComplete)
+            {
+                _cpuApplied = key;
+                _cpuLastError = null;
+                Console.WriteLine($"[cpu] 「{CpuConfigLabel(key)}」的六路都是「不偏移」，"
+                                  + "本次开机没采到固件基线 ⇒ 电压保持当前值（下次开机第一次启动会采到，"
+                                  + "那时会回到固件值而不是清零）");
+                return;
+            }
+
             if (ok)
             {
                 _cpuApplied = key;

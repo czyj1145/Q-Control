@@ -268,6 +268,15 @@ public static class CpuPowerBoot
         var volt = LoadVoltages();
         if (pl is null && volt is (null, null, null, null, null, null)) return (false, false);
 
+        // ⚠️ ThrottleStop 在跑就让路（与 SetCpuLimit 同一条规矩）：它守着同一批 MSR 按自己的
+        //    profile 回写，我们这一笔要么几秒后被改回、要么在它下次回写之前把它的偏移短暂盖掉。
+        //    开机自启 / 睡眠唤醒这两条路以前不查它 —— 那正是"还会不会和 TS 冲突"的答案（2026-12-13）。
+        if (ThrottleStopGuard.IsRunning())
+        {
+            Console.WriteLine("[cpu] 重放跳过：ThrottleStop 正在运行（功耗墙与电压由它接管，我们一个字节都不写）");
+            return (true, false);
+        }
+
         if (!EnsureDriver()) return (false, false);
 
         var applied = false;
