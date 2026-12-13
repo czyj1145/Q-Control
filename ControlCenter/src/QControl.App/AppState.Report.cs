@@ -845,6 +845,12 @@ public sealed partial class AppState
 
     public void Dispose()
     {
+        // 正常退出（托盘退出 / POST /api/app/quit）⇒ 记下"用户不打算让它跑"。
+        // 这一位是**看护任务**的判据：少了它，用户每次点「退出」都会在 2 分钟内被拉起来。
+        // ⚠️ 自救重启**例外**：那时我们要它被重新拉起，PrepareShutdown(why) 已经写过 true，
+        //    这里再写 false 会让看护任务在下一分钟把新实例判成"不该在跑"。
+        if (!_selfHealRestarting) HealBook.WriteWanted(false);
+
         // 两阶段提交：正常退出（/api/app/quit、关窗口）主动提交，别让"关个程序"
         // 在下次启动时被当成"上次写入没确认"而回退。硬杀/断电才该留下 pending。
         try { QControl.Hal.Msr.CpuPowerBoot.CommitNow(); } catch { /* 退出路径不抛 */ }

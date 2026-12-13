@@ -67,9 +67,14 @@ internal static class Program
         else if (!FileLog.PrefEnabled(Paths.FindModel(modelPathArg)))
             FileLog.Skip("日志总开关已关闭");
         else if (FileLog.Attach(ArgValue(argv, "--log")) is not null)
+        {
             // 启动横幅放在这里而不是 Attach 里：Attach 也会被"重新打开总开关"调，
             // 那时写"进程启动"是假话（见 FileLog.Attach 的注）。
-            FileLog.Note($"===== 进程启动 pid={Environment.ProcessId} 参数={string.Join(' ', argv)} =====");
+            // ⚠️ 看护模式（--watchdog）不写这一行：它每 2 分钟被任务拉起一次，写横幅就是刷屏；
+            //    它只在**真的动手**（结束 / 拉起）时才留日志，正常时一行都不写。
+            if (!argv.Contains("--watchdog"))
+                FileLog.Note($"===== 进程启动 pid={Environment.ProcessId} 参数={string.Join(' ', argv)} =====");
+        }
 
         // 老快捷方式可能还带着 `--elevate`（升级后的 .lnk 不一定来得及重建）：
         // 主程序默认就要提权、默认就开窗，留它对语义没有影响，但摘掉能保证后面
@@ -79,6 +84,17 @@ internal static class Program
         var port = int.TryParse(ArgValue(argv, "--port"), out var p) ? p : DefaultPort;
         var fixturesDir = Paths.FindFixtures(ArgValue(argv, "--fixtures"));
         var selftest = argv.Contains("--selftest");
+
+        // ------------------------------------------------------------ 看护模式（--watchdog）
+        //
+        // 由计划任务 `QControl Watchdog` 每 2 分钟拉起一次：只探测 8765 有没有应答，
+        // 没有就把常驻进程重启（见 Watchdog）。这是**进程内自救救不了的那种卡死**的兜底：
+        // 界面线程与后端同时被阻塞时，进程里没有任何可信的执行环境。
+        //
+        // ⚠️ 必须排在这里（AppState 构造、自我提权之前）：它不建数据源、不占端口、不碰 EC，
+        //    也不该为了一次探测去弹 UAC（已加进 ElevationPlan.ReadOnlyModes）。
+        if (argv.Contains("--watchdog"))
+            return Watchdog.Run(port, Path.GetDirectoryName(Paths.FindModel(modelPathArg)));
 
         // 界面相关开关（界面只有 WPF 一种）
         // ⚠️ `uiPage` 只是**本次启动**的落点：更新完成 / 提权重启的纸条、命令行 --page。
@@ -165,6 +181,8 @@ internal static class Program
                   --import-pack <file> 把用户发来的采集包（logs\adopt-*.json）转成机型档案
                                        可配 --out <dir> / --force / --allow-write / --dry-run
                   --autostart-selftest 用临时名字验证计划任务/注册表读写后退出
+                  --watchdog            看护模式（由计划任务每 2 分钟调用一次）：探测本机 8765，
+                                        不应答就重启常驻实例；正常时静默退出
                   --gpu-oc-selftest    读 NVML 能力/状态，写 +50/+100 再复位（要管理员）
                   --elevate            已废弃（老快捷方式兼容）：默认行为本来就是提权 + 开窗
                   --elevated           内部标记：本进程是提权重启出来的（防止反复提权）

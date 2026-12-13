@@ -23,6 +23,7 @@ namespace QControl.App;
 internal static class AutostartCheck
 {
     private const string TempTask = "QControl.Selftest";
+    private const string TempWdTask = "QControl.WatchdogSelftest";
     private const string TempRun = "QControlSelftest";
 
     public static int Run(int port)
@@ -42,6 +43,9 @@ internal static class AutostartCheck
         Console.WriteLine($"  真实任务存在     : {(task.Exists ? "是" : "否")}"
                           + (task.Exists ? $"（启用：{task.Enabled}）" : ""));
         Console.WriteLine($"  Run 项           : {Autostart.RunValue() ?? "（空）"}");
+        var wd = Scheduler.Query(@"\", Autostart.WatchdogTaskName);
+        Console.WriteLine($"  看护任务         : {(wd.Exists ? "存在" : "**没有**（卡死时没有进程外兜底）")}"
+                          + (wd.Exists ? $"（启用：{wd.Enabled}）" : ""));
         Console.WriteLine($"  IsOn()           : {(Autostart.IsOn() ? "开" : "关")}");
         // 任务"存在"和"起得来"是两件事：升级后指向的目标 exe 可能已经不在了
         var (taskExe, taskArgs) = Scheduler.ActionCommand(@"\", Autostart.TaskName);
@@ -133,6 +137,60 @@ internal static class AutostartCheck
                 Console.WriteLine("  [FAIL] 删除失败：" + delErr);
                 failed++;
             }
+        }
+
+        // ---- [2b] 看护任务的 XML（每 2 分钟探测 + 短执行时限）----
+        //
+        // 为什么单独验：看护任务的 XML 里有 `<Repetition>` 与 `<ExecutionTimeLimit>` 两段
+        // 自启任务没有的东西 —— 元素名或位置写错时 Windows 是**静默忽略**的：任务建得出来、
+        // 一次都不会按周期跑，而这件事在"卡死那天"之前没有任何表象。
+        // 同样用临时名字，注册 → 回读 → 删除，不碰真实入口。
+        Console.WriteLine();
+        Console.WriteLine("[2b] 看护任务 XML（临时任务名）");
+        var wdCmd = Autostart.WatchdogCommand(port);
+        Console.WriteLine($"    exe / args     : {wdCmd.Exe} {wdCmd.Args}");
+        var wdXml = Autostart.BuildWatchdogTaskXml(wdCmd, runLevel);
+        if (Scheduler.Register(@"\", TempWdTask, wdXml, who, out var wdErr))
+        {
+            Console.WriteLine($"  [ OK ] RegisterTask 成功（{runLevel}）");
+            if (Scheduler.Query(@"\", TempWdTask).Exists)
+            {
+                Console.WriteLine("  [ OK ] 回读：任务存在");
+
+                // 关键：**周期**必须活到任务属性里。写错位置（比如 <Repetition> 放到 Trigger 外面）
+                // Windows 静默忽略 —— 任务建得出来，但只在 StartBoundary 那一次跑过，之后再也不跑。
+                // 那时"看护任务存在"是真的，而"卡死有人救"是假的。
+                var xmlBack = Scheduler.DefinitionXml(@"\", TempWdTask);
+                var intervalOk = xmlBack is not null
+                                 && xmlBack.Contains($"<Interval>PT{Autostart.WatchdogIntervalMin}M</Interval>",
+                                                     StringComparison.OrdinalIgnoreCase);
+                if (intervalOk)
+                    Console.WriteLine($"  [ OK ] 周期回读：每 {Autostart.WatchdogIntervalMin} 分钟（Repetition 生效）");
+                else
+                {
+                    Console.WriteLine("  [FAIL] 周期没写进任务定义：看护只会在建任务那一刻跑一次"
+                                      + "（卡死时没人救）");
+                    failed++;
+                }
+
+                if (Scheduler.Delete(@"\", TempWdTask, out var wdDelErr) && !Scheduler.Query(@"\", TempWdTask).Exists)
+                    Console.WriteLine("  [ OK ] 已删除，回读确认不存在");
+                else
+                {
+                    Console.WriteLine("  [FAIL] 删除临时看护任务失败：" + wdDelErr);
+                    failed++;
+                }
+            }
+            else
+            {
+                Console.WriteLine("  [FAIL] 回读：任务不存在（COM 说成功但系统里没有）");
+                failed++;
+            }
+        }
+        else
+        {
+            Console.WriteLine("  [FAIL] 看护任务 RegisterTask 失败：" + wdErr);
+            failed++;
         }
 
         // ---- [3] 注册表 Run 往返 ----

@@ -596,6 +596,138 @@ public static class Autostart
 </Task>
 """;
 
+    // ------------------------------------------------------------ 看护任务
+
+    /// <summary>
+    /// 「看护」计划任务名。与自启任务**分开**：触发方式（每 2 分钟）与时限（5 分钟）都不同，
+    /// 混在一起改自启的语义会牵动看护，反之亦然。
+    /// </summary>
+    public const string WatchdogTaskName = "QControl Watchdog";
+
+    /// <summary>看护周期（分钟）。见 <see cref="BuildWatchdogTaskXml"/>。</summary>
+    public const int WatchdogIntervalMin = 2;
+
+    /// <summary>
+    /// 看护任务要拉起的命令行：`&lt;exe&gt; --watchdog --port N`（只探测与重启，不提权、不建 AppState）。
+    /// </summary>
+    public static AutostartCommand WatchdogCommand(int port)
+    {
+        var dir = BuildDir();
+        return new AutostartCommand(Path.Combine(dir, MainExeName), $"--watchdog --port {port}", dir);
+    }
+
+    /// <summary>
+    /// 看护任务的 XML：每 <see cref="WatchdogIntervalMin"/> 分钟跑一次
+    /// `--watchdog`，它只做一件事 —— 探测本机 8765 有没有应答，没有就重启常驻进程。
+    ///
+    /// <para>
+    /// 为什么必须有这条（进程内自救覆盖不到的最后一种卡死）：界面线程与后端线程同时被
+    /// 阻塞时，进程里**没有任何**可信的执行环境 —— 连后台线程的 Dispatcher 回调都排不上队、
+    /// HTTP 也不应答，我们自己既没法判断也没法动手。只有进程外的东西能救。
+    /// </para>
+    ///
+    /// <para>
+    /// 与自启任务的三处差别，都是有意的：
+    /// <list type="bullet">
+    /// <item>时间触发 + 重复间隔（自启是登录触发）：登录之后就不管了的那种任务救不了运行期卡死；</item>
+    /// <item>执行时限 5 分钟（自启是 `PT0S` 无限制）：看护进程只该活几十秒，卡住就让它被收掉；</item>
+    /// <item>`MultipleInstancesPolicy=IgnoreNew` 不变，但 `<Hidden>true</Hidden>`：
+    ///   它是背景任务，不该出现在用户的"任务计划程序"列表里添乱。</item>
+    /// </list>
+    /// </para>
+    /// </summary>
+    public static string BuildWatchdogTaskXml(AutostartCommand cmd,
+                                              string runLevel = "HighestAvailable") => $"""
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Q-Control 控制中心看护（每 {WatchdogIntervalMin} 分钟探测一次，无应答则重启常驻进程）</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <Repetition>
+        <Interval>PT{WatchdogIntervalMin}M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>2020-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{Xml(Who())}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>{runLevel}</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>true</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{Xml(cmd.Exe)}</Command>
+      <Arguments>{Xml(cmd.Args)}</Arguments>
+      <WorkingDirectory>{Xml(cmd.WorkingDir)}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+""";
+
+    /// <summary>
+    /// 幂等注册看护任务（已是同一条命令就一个字节都不改）。**只有管理员能成** ——
+    /// `HighestAvailable` 非管理员注册不了，调用方据此记一行说明，不当成未知错误。
+    ///
+    /// <para>
+    /// 回读是硬要求（与 <see cref="Set"/> 同一条纪律）：COM 返回成功但系统里查不到的
+    /// 情况真出现过，而"看护任务没装上"这件事本身没有任何表象 —— 只有卡死那天才会发现。
+    /// </para>
+    /// </summary>
+    public static (bool Ok, string Detail) EnsureWatchdogTask(int port)
+    {
+        var cmd = WatchdogCommand(port);
+
+        // 已经指向同一条命令就不动它（每次启动都重注册会在日志里刷一行，还会重置触发计时）
+        var (exists, enabled) = TaskScheduler.Query(@"\", WatchdogTaskName);
+        if (exists)
+        {
+            var (exe, args) = TaskScheduler.ActionCommand(@"\", WatchdogTaskName);
+            if (string.Equals(exe, cmd.Exe, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(args, cmd.Args, StringComparison.Ordinal))
+            {
+                return enabled == false
+                    ? (false, "看护任务存在但被禁用（在任务计划程序里重新启用一次即可）")
+                    : (true, "已存在且指向本程序");
+            }
+        }
+
+        if (!IsAdmin())
+            return (false, "注册看护任务需要管理员：本次没装（管理员启动一次就会装好）");
+
+        if (!TaskScheduler.Register(@"\", WatchdogTaskName, BuildWatchdogTaskXml(cmd), Who(), out var err))
+            return (false, "注册失败：" + err);
+
+        var (ok2, enabled2) = TaskScheduler.Query(@"\", WatchdogTaskName);
+        if (!ok2) return (false, "注册回执成功但系统里查不到这个任务");
+        return enabled2 == false
+            ? (false, "任务已注册但处于禁用状态")
+            : (true, "已注册：" + cmd.Exe + " " + cmd.Args);
+    }
+
     private static string Who()
     {
         var user = Environment.UserName;

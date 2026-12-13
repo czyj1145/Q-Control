@@ -562,6 +562,10 @@ public sealed partial class AppState : IDisposable
         Console.WriteLine(why is null
             ? "[quit] 系统关机 / 注销：已停止 EC 通信，采样线程收尾中"
             : $"[quit] 自救重启（{why}）：已停止 EC 通信，采样线程收尾中");
+
+        // 系统关机 / 注销 ⇒ 这台机器上不该再拉起常驻实例，看护任务看到这一位就不再动它。
+        // ⚠️ 自救重启（why 非 null）**不能**写 false：那时我们正要它被拉起来。
+        if (why is null) HealBook.WriteWanted(false);
     }
 
     /// <summary>

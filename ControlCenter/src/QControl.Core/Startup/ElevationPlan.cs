@@ -49,6 +49,7 @@ public static class ElevationPlan
         "--show",
         "--selftest", "--ui-shot", "--ui-actions-selftest", "--autostart-selftest",
         "--ui-reopen-selftest", "--ui-fit-selftest", "--ui-refresh-selftest",
+        "--watchdog",
         "--import-pack",
         ElevatedFlag, NoElevateFlag,
     ];

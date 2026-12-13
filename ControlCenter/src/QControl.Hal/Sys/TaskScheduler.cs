@@ -18,6 +18,41 @@ namespace QControl.Hal.Sys;
 public static class TaskScheduler
 {
     /// <summary>
+    /// 读回任务定义的 **XML 原文**（`ITaskDefinition.XmlText`）。读不到回 null。
+    ///
+    /// <para>
+    /// 用途只有一个：验证"XML 里写了的东西真的成了任务的属性"。`<Repetition>`、`<ExecutionTimeLimit>`
+    /// 这类元素**不**在 `Query` / `QueryTarget` 的返回里，而写错位置时 Windows 是静默忽略的 ——
+    /// 任务照样建得出来、一次都不会按周期跑，现实里要到"卡死那天没人救"才会发现。
+    /// </para>
+    /// </summary>
+    public static string? DefinitionXml(string folder, string name)
+    {
+        try
+        {
+            var type = Type.GetTypeFromProgID("Schedule.Service");
+            if (type is null) return null;
+
+            dynamic svc = Activator.CreateInstance(type)!;
+            try
+            {
+                svc.Connect();
+                dynamic dir = svc.GetFolder(folder);
+                dynamic task = dir.GetTask(name);
+                return (string?)task.Definition.XmlText;
+            }
+            finally
+            {
+                try { System.Runtime.InteropServices.Marshal.ReleaseComObject(svc); } catch { /* 不抛 */ }
+            }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// 查任务。`folder` 传 `"\\"` 表示根目录。
     /// 返回 `(是否存在, 是否启用)`；任务不存在时 `Enabled` 为 null ——
     /// 界面靠这个区分「没有这个任务」和「任务被禁用了」。
