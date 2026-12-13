@@ -81,6 +81,71 @@ public static class CpuPowerBoot
         => milliVolts is { } m ? CpuVoltageLimit.Clamp(m) : null;
 
     /// <summary>
+    /// 本次开机**固件（BIOS / 开机时别的工具）写进 0x150 的六路偏移**（null = 还没采到）。
+    ///
+    /// 用途只有一个：把配置里的 0（「不偏移」）落成"回到固件值"，而不是真的写 0 ——
+    /// 写 0 会把用户在 BIOS 里设的 -50 mV 静默抹掉（见 `CpuVoltageLimit.ResolveWrite`）。
+    /// </summary>
+    public static CpuFirmwareOffsets? FirmwareOffsets => Journal.FirmwareOffsets;
+
+    /// <summary>
+    /// 采一次「固件基线」：**本次开机第一次启动**、ThrottleStop 没在跑、六路都读得到才采。
+    ///
+    /// <para>
+    /// 时机必须在 `ApplySaved`（开机重放）**之前**：重放会把我们自己的值写进 0x150，
+    /// 之后读到的就不是固件值了 —— 那等于把"我们的设定"当成基线，基线也就没有意义。
+    /// </para>
+    /// <para>
+    /// 判"第一次启动"用 uptime 回退（同 <see cref="BootSession"/>）：同一开机里第二次启动
+    /// uptime 一定更大 ⇒ 不采（寄存器里可能已经是重放进去的值）。TS 在跑时不采 ——
+    /// 那是它的 profile，不是固件值，抄下来就成了"我们的基线是 -125"。
+    /// </para>
+    /// </summary>
+    public static bool CaptureFirmwareOffsets()
+    {
+        var upSec = Environment.TickCount64 / 1000;
+        var lastUptime = Journal.FirmwareOffsetsUptimeSec;
+        if (!BootSession.IsFresh(upSec, lastUptime))
+        {
+            Console.WriteLine(lastUptime is null
+                ? $"[cpu] 固件基线跳过：本次开机已经运行 {upSec / 60} 分钟，此刻 0x150 里的值"
+                  + "可能已经是别人（或我们自己上一版）写进去的，不能当固件值 —— 下次开机第一次启动再采"
+                : "[cpu] 固件基线跳过：本次开机已经采过（这次读到的可能就是我们重放进去的值）");
+            return false;
+        }
+
+        if (ThrottleStopGuard.IsRunning())
+        {
+            Console.WriteLine("[cpu] 固件基线跳过：ThrottleStop 正在运行，此刻 0x150 里是它的设定");
+            return false;
+        }
+
+        if (!EnsureDriver())
+        {
+            Console.WriteLine("[cpu] 固件基线跳过：MSR 通道不可用");
+            return false;
+        }
+
+        if (FivrOffset.ReadAll() is not { Complete: true } v)
+        {
+            Console.WriteLine("[cpu] 固件基线跳过：六路没全读到（缺的那几路之后一律按「不动」处理）");
+            return false;
+        }
+
+        var fw = new CpuFirmwareOffsets(v.Core, v.Cache, v.Gt, v.GtUnslice, v.Sa, v.ECache);
+        Journal.SetFirmwareOffsets(fw, upSec, DateTimeOffset.Now);
+        Console.WriteLine("[cpu] 记下本次开机的固件电压基线："
+                          + $"Core {MvText(fw.Core)} / P Cache {MvText(fw.Cache)} / E Cache {MvText(fw.ECache)}"
+                          + $" / GT {MvText(fw.Gt)} / GT Unslice {MvText(fw.GtUnslice)} / SA {MvText(fw.Sa)}"
+                          + "（配置里的「不偏移」= 回到这些值，不是清零）");
+        return true;
+
+        static string MvText(int? mv) => mv is { } m
+            ? CpuVoltageLimit.Label(m)
+            : "未知";
+    }
+
+    /// <summary>
     /// 记住这次写入的功耗墙。**与电压共用同一个文件**，所以走"读-改-写"合并，
     /// 不能整个覆盖 —— 覆盖会把上次记的电压抹掉，开机就只剩 PL 被重放。
     /// </summary>
@@ -209,6 +274,10 @@ public static class CpuPowerBoot
 
         if (pl is { } v && PkgPowerLimitMsr.Write(v.Pl1, v.Pl2).Ok) applied = true;
 
+        // ⚠️ 存着的 0 = 「不偏移」= 回到本次开机的固件基线，**不是**写 0：
+        //    写 0 会把 BIOS 里设的偏移抹掉（见 CpuVoltageLimit.ResolveWrite）。
+        //    基线不知道（这次没采到 / 那一路没读到）⇒ 这一路不写。
+        var fw = FirmwareOffsets;
         foreach (var (plane, mv) in new[]
                  {
                      (FivrPlane.Core, volt.Core),
@@ -219,10 +288,26 @@ public static class CpuPowerBoot
                      (FivrPlane.ECache, volt.ECache),
                  })
         {
-            if (mv is not { } m) continue;
-            if (FivrOffset.Write(plane, m).Ok) applied = true;
+            if (CpuVoltageLimit.ResolveWrite(mv, FirmwareOf(fw, plane)) is not { } target) continue;
+            if (FivrOffset.Write(plane, target).Ok) applied = true;
         }
 
         return (true, applied);
+    }
+
+    /// <summary>基线里这一路的值（null = 不知道，写入侧就不动它）。</summary>
+    internal static int? FirmwareOf(CpuFirmwareOffsets? fw, FivrPlane plane)
+    {
+        if (fw is not { } f) return null;
+        return plane switch
+        {
+            FivrPlane.Core => f.Core,
+            FivrPlane.Cache => f.Cache,
+            FivrPlane.Gt => f.Gt,
+            FivrPlane.GtUnslice => f.GtUnslice,
+            FivrPlane.Sa => f.Sa,
+            FivrPlane.ECache => f.ECache,
+            _ => null,
+        };
     }
 }

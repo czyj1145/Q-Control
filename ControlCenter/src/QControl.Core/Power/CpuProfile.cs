@@ -92,15 +92,21 @@ public sealed record CpuProfile(
         // 提交了的字段：优先写后读回的真值（固件可能钳过），读不到就退回用户请求值，再退回旧值。
         // 没提交的字段：一律沿用旧值，绝不碰读回的 MSR 全量值。
         int? Pick(int? old, int? read, int? want) => read ?? want ?? old;
+
+        // ⚠️ 电压的 0 是**语义值**，不是"写到寄存器里的那个 0"：0 = 不叠加我们的偏移
+        //    （= 回到本次开机的固件基线）。写完后读回来的是固件那一份（例如 BIOS 设的 -50），
+        //    存读回值就等于把 -50 抄成这套配置的固定值 —— 以后 BIOS 改成 -80，重放还会压回 -50。
+        //    所以提交了 0 就存 0（2026-12-13）。
+        int? PickMv(int? old, int? read, int? want) => want is 0 ? 0 : Pick(old, read, want);
         return new CpuProfile(
             Pl1W: requested.Pl1W is null ? saved?.Pl1W : Pick(saved?.Pl1W, readback.Pl1W, requested.Pl1W),
             Pl2W: requested.Pl2W is null ? saved?.Pl2W : Pick(saved?.Pl2W, readback.Pl2W, requested.Pl2W),
-            CoreMv: requested.CoreMv is null ? saved?.CoreMv : Pick(saved?.CoreMv, readback.CoreMv, requested.CoreMv),
-            CacheMv: requested.CacheMv is null ? saved?.CacheMv : Pick(saved?.CacheMv, readback.CacheMv, requested.CacheMv),
-            ECacheMv: requested.ECacheMv is null ? saved?.ECacheMv : Pick(saved?.ECacheMv, readback.ECacheMv, requested.ECacheMv),
-            GtMv: requested.GtMv is null ? saved?.GtMv : Pick(saved?.GtMv, readback.GtMv, requested.GtMv),
-            GtUnsliceMv: requested.GtUnsliceMv is null ? saved?.GtUnsliceMv : Pick(saved?.GtUnsliceMv, readback.GtUnsliceMv, requested.GtUnsliceMv),
-            SaMv: requested.SaMv is null ? saved?.SaMv : Pick(saved?.SaMv, readback.SaMv, requested.SaMv));
+            CoreMv: requested.CoreMv is null ? saved?.CoreMv : PickMv(saved?.CoreMv, readback.CoreMv, requested.CoreMv),
+            CacheMv: requested.CacheMv is null ? saved?.CacheMv : PickMv(saved?.CacheMv, readback.CacheMv, requested.CacheMv),
+            ECacheMv: requested.ECacheMv is null ? saved?.ECacheMv : PickMv(saved?.ECacheMv, readback.ECacheMv, requested.ECacheMv),
+            GtMv: requested.GtMv is null ? saved?.GtMv : PickMv(saved?.GtMv, readback.GtMv, requested.GtMv),
+            GtUnsliceMv: requested.GtUnsliceMv is null ? saved?.GtUnsliceMv : PickMv(saved?.GtUnsliceMv, readback.GtUnsliceMv, requested.GtUnsliceMv),
+            SaMv: requested.SaMv is null ? saved?.SaMv : PickMv(saved?.SaMv, readback.SaMv, requested.SaMv));
     }
 
     /// <summary>界面那句「本档已套用 55 W / 157 W · Core -100 mV」用的一行摘要（缺项不写）。

@@ -1635,7 +1635,8 @@ internal static class PostHandlers
         // ⚠️ 恢复出厂也要把 **CPU 调校**交回去（2026-11-28 用户：点了恢复出厂，功耗墙与欠压
         //    还是我手调的值）。presets 重置只是把配置树清了 —— MSR 0x610 / 0x150 里那一套还在跑，
         //    而且 MSR 是易失的、没人会因为"配置回默认"去重写它。
-        //    ⇒ 按当前档的原厂墙写回、六路电压归 0。只做整棵 reset（只重置 fan 节不该碰 CPU）。
+        //    ⇒ 按当前档的原厂墙写回、六路偏移回到固件（BIOS）值（传 0 = 不偏移，落成基线，
+        //    不是清零 —— 见 CpuVoltageLimit.ResolveWrite）。只做整棵 reset（只重置 fan 节不该碰 CPU）。
         if (string.IsNullOrEmpty(section))
         {
             try

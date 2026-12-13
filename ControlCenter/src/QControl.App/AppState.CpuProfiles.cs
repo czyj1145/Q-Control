@@ -80,7 +80,7 @@ public sealed partial class AppState
     public bool CpuConfigEnabled
         => _model.Get("cpu", "enabled") is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
-    /// <summary>切总开关：开 = 立刻套用当前那套；关 = 交回固件墙 + 欠压归零。返回最新状态。</summary>
+    /// <summary>切总开关：开 = 立刻套用当前那套；关 = 交回固件墙 + 偏移电压回到固件值。返回最新状态。</summary>
     public JsonObject SetCpuConfigEnabled(bool enabled)
     {
         _model.Set(["cpu", "enabled"], JsonValue.Create(enabled));
@@ -91,9 +91,13 @@ public sealed partial class AppState
         }
         else
         {
-            // 交回固件：机器级墙来自档案或开机观测；没有就只归零电压，不猜墙。
-            // 写的是 0 电压 + 固件墙，不会把机器写崩 ⇒ 不落"待确认"日志（否则关个总开关
-            // 也留一个 pending，60 秒内重启又被当成崩溃）。
+            // 交回固件：机器级墙来自档案或开机观测；没有就只把电压交回固件，不猜墙。
+            // ⚠️ 传的 0 是「不偏移」，落到硬件上是**回到本次开机的固件基线**（BIOS 写进 0x150
+            //    的那份），不是真的写 0 —— 写 0 会把用户在 BIOS 里设的 -50 mV 抹掉。
+            //    基线没采到（同一开机的第二次启动 / TS 在跑）时那几路一律不动，见
+            //    `CpuVoltageLimit.ResolveWrite` 与 `PowerPlans.SetCpuLimit`。
+            // 不会把机器写崩 ⇒ 不落"待确认"日志（否则关个总开关也留一个 pending，
+            // 60 秒内重启又被当成崩溃）。
             var fw = FirmwarePl();
             var r = fw is { } w
                 ? PowerPlans.SetCpuLimit(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0, recordWrites: false)
@@ -106,10 +110,13 @@ public sealed partial class AppState
                 _cpuLastError = null;
             }
             // 写不进去就如实说：总开关已经关了（配置不再重放），但硬件这一刻还是旧值。
+            // 「不偏移」没落成写入（不知道本次开机的固件基线）时也要说清：电压保持当前值。
+            var voltKept = r["volt_follow_kept"] is JsonArray ka && ka.Count > 0;
             if (ok)
-                Console.WriteLine(fw is { } done
-                    ? $"[cpu] 总开关已关：交回固件墙 {done.Pl1} / {done.Pl2} W，欠压归零"
-                    : "[cpu] 总开关已关：欠压归零（没有固件墙记录，墙保持当前值）");
+                Console.WriteLine((fw is { } done
+                    ? $"[cpu] 总开关已关：交回固件墙 {done.Pl1} / {done.Pl2} W，欠压回到固件值"
+                    : "[cpu] 总开关已关：欠压回到固件值（没有固件墙记录，墙保持当前值）")
+                    + (voltKept ? "（没有本次开机的固件电压基线：电压保持当前值，没有被清零）" : ""));
             else
                 Console.Error.WriteLine("[cpu] 总开关已关，但交回固件失败："
                     + (r["error"] is JsonValue ev && ev.TryGetValue<string>(out var s)
@@ -158,6 +165,9 @@ public sealed partial class AppState
     /// 该套的**初始值 / 复位值**：**配置 1 = 高功耗档**（2026-11-29 用户定：「默认高功耗的配置 1」），
     /// 依次 c1 / c2 / c3 取机型档案里 beast / game / office 三档的实测 PL1（本机 110 / 55 / 35），
     /// PL2 取机器级固件墙。没有档案实测值就退回固件墙（三套会一样）；都没有 ⇒ null（不猜）。
+    ///
+    /// ⚠️ 六路欠压给的是 0，含义是「不偏移」—— 落到硬件上是**回到本次开机的固件基线**
+    ///    （用户在 BIOS 里设的偏移照旧生效），不是清零（见 <see cref="CpuVoltageLimit.ResolveWrite"/>）。
     ///
     /// ⚠️ 三套与档位**只是"初始值"同源**，之后互不相干：切模式不会改动它们。
     /// ⚠️ 顺序是**固定的 1→2→3（功耗从高到低）**，不按当前值动态排 —— 用户明确要"默认高功耗在上"，
@@ -321,6 +331,9 @@ public sealed partial class AppState
             // 墙必须**成对**写：只存了一头时，另一头会被写入通道拿当前 MSR 值补齐，
             // 补出来的那对可能不合法（这套存 110 W、当前 PL2 只有 80 W）⇒ 整对都被拒，
             // 连这套的欠压也白写。缺一头就只写电压，功耗墙保持当前值（没存过就不猜）。
+            //
+            // ⚠️ 六路里的 0 = 「不偏移」= 回到固件基线（本机 BIOS 设的偏移），不是清零；
+            //    基线不知道时那几路不动（见 CpuVoltageLimit.ResolveWrite）。
             //
             // ⚠️ recordWrites: false —— 这里写的是**用户早就存好、已经确认过**的那套配置
             //    （开机重放 / 唤醒后补回 / 切套 / 打开总开关）。记一笔 pending 会凭空造出一个

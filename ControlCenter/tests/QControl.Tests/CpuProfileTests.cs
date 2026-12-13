@@ -130,6 +130,21 @@ public class CpuProfileTests
     }
 
     [Fact]
+    public void 提交不偏移时存0而不是读回的固件基线()
+    {
+        // BIOS 里是 -50：写「不偏移」落成 -50，读回也是 -50。
+        // 但配置要存 0（= 跟随固件），否则以后 BIOS 改成 -80，重放还会压回 -50。
+        var saved = new CpuProfile(110, 157, -100);
+        var readback = new CpuProfile(110, 157, -50);
+
+        var merged = CpuProfile.MergeSaved(saved, readback, new CpuProfile(CoreMv: 0));
+
+        Assert.Equal(0, merged.CoreMv);
+        Assert.Equal(157, merged.Pl2W);        // 没提交的那几路照旧
+        Assert.Null(merged.CacheMv);
+    }
+
+    [Fact]
     public void 读回失败时保留旧值不许拿null抹掉配置()
     {
         var saved = new CpuProfile(55, 157, -50);

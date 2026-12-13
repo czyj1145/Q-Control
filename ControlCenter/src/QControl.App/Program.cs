@@ -519,6 +519,12 @@ internal static class Program
                 // 给没有记 `power.firmware_pl` 的机型当默认值。
                 state.CaptureBootStockPl();
 
+                // 固件**电压**基线（2026-12-13）：同样必须在 ApplySaved 之前 —— 重放会把
+                // 我们自己的偏移写进 0x150，之后再读就不是固件值了。它只读、不写硬件；
+                // 用途是把配置里的「不偏移（0）」落成"回到固件值"，而不是清零
+                // （清零会把 BIOS 里设的 -50 mV 抹掉）。
+                if (!ephemeralInstance) QControl.Hal.Msr.CpuPowerBoot.CaptureFirmwareOffsets();
+
                 // CPU 调校从"按系统模式"改成"三套自选"（2026-11-29）：
                 // 先把旧的 `perf.modes.*.cpu` 搬成 c1/c2/c3（幂等），再把键位统一成
                 // "配置 1 = 高功耗"（老机器整套对调 c1↔c3），最后补齐空着的套。

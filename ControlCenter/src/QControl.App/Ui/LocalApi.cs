@@ -364,7 +364,11 @@ internal sealed class LocalApi
         // MCHBAR（BIOS/DPTF 维护的那份 PL）的 PL2，W。null = 读不到。
         // 与 Pl2（MSR 0x610 的现值）是两份：ThrottleStop 只改 MSR，不改这份 ⇒
         // 配置里没存 PL2 时，界面用这一份当起点，不要拿 MSR 里别人留下的值冒充固件墙。
-        int? MmioPl2 = null);
+        int? MmioPl2 = null,
+        // 本次开机**固件（BIOS / XTU）写进 0x150 的六路偏移**（mV）：
+        // `{core, cache, e_cache, gt, gt_unslice, sa}`；null = 还没采到。
+        // 界面上「不偏移」= 回到这份值（不是清零），要把它讲给用户听。
+        JsonObject? BiosOffsets = null);
 
     /// <summary>
     /// 这台机器的**固件功耗墙**（机器级一对）。null = 档案没记、也还没观测到。
@@ -404,7 +408,8 @@ internal sealed class LocalApi
                 n["active"] is JsonValue av2 && av2.TryGetValue<string>(out var ac2) ? ac2 : null,
                 n["configs"] as JsonObject,
                 Bool("cpu_enabled") ?? false,
-                Int("mmio_pl2_w"));
+                Int("mmio_pl2_w"),
+                n["bios_offsets"] as JsonObject);
         }
         catch
         {

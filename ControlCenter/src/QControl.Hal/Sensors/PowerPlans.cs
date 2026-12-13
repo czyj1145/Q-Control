@@ -355,6 +355,10 @@ public static partial class PowerPlans
             ["gt_unslice_offset_mv"] = volt?.GtUnslice,
             ["sa_offset_mv"] = volt?.Sa,
             ["e_cache_offset_mv"] = volt?.ECache,
+            // 本次开机**固件（BIOS / XTU）写进 0x150 的偏移**：界面用它把「不偏移」讲清楚 ——
+            // 配置里的 0 是"不叠加我们的偏移"，落成的就是这份值，不是清零。
+            // null = 还没采到（同一开机的第二次启动不会再采，见 CpuPowerBoot.CaptureFirmwareOffsets）。
+            ["bios_offsets"] = OffsetsJson(QControl.Hal.Msr.CpuPowerBoot.FirmwareOffsets),
         };
     }
 
@@ -433,6 +437,8 @@ public static partial class PowerPlans
         int? wroteCore = null, wroteCache = null, wroteGt = null,
              wroteGtUnslice = null, wroteSa = null, wroteECache = null;
         var wroteAnyVolt = false;
+        // 请求 0（不偏移）但不知道固件基线 ⇒ 这几路**不动**（不去清零）。回包要如实说。
+        var keptFollow = new List<string>();
 
         // 某一路失败**不能**直接返回：前面已经写进硬件的平面必须照样记账，
         // 否则持久化记录与硬件真实状态脱节（下次开机就按旧值重放）——
@@ -454,7 +460,20 @@ public static partial class PowerPlans
             if (voltFailed) break;      // 已经失败过：后面的不再往下写，免得一路失败带走一片
 
             var v = QControl.Core.Power.CpuVoltageLimit.Clamp(mv);
-            var (okV, _, errV) = QControl.Hal.Msr.FivrOffset.Write(plane, v);
+
+            // ⚠️ 0 = 「不偏移」= 回到本次开机的固件基线（BIOS 在 0x150 里写的那份），
+            //    **不是**往寄存器里写 0 —— 写 0 会把用户在 BIOS 里设的 -50 mV 静默抹掉
+            //    （2026-12-13 用户问的正是这条）。基线不知道就这一路不动。
+            var target = QControl.Core.Power.CpuVoltageLimit.ResolveWrite(
+                v, QControl.Hal.Msr.CpuPowerBoot.FirmwareOf(
+                       QControl.Hal.Msr.CpuPowerBoot.FirmwareOffsets, plane));
+            if (target is not { } write)
+            {
+                keptFollow.Add(PlaneName(plane));
+                continue;
+            }
+
+            var (okV, _, errV) = QControl.Hal.Msr.FivrOffset.Write(plane, write);
             if (!okV)
             {
                 voltFailed = true;
@@ -463,6 +482,8 @@ public static partial class PowerPlans
             }
 
             wroteAnyVolt = true;
+            // ⚠️ 记的是**请求值**（0 = 跟随固件），不是落成的基线值：基线每次开机都可能不同
+            //    （BIOS 里改了偏移），存死基线会让重放永远拿旧数覆盖它。
             switch (plane)
             {
                 case QControl.Hal.Msr.FivrPlane.Core: wroteCore = v; break;
@@ -514,7 +535,9 @@ public static partial class PowerPlans
                 ["pl_available"] = false,
                 ["source"] = "pawnio",
             };
-            if (!wroteAnyVolt) result["error"] = "读不到 MSR 0x610";
+            if (!wroteAnyVolt) result["error"] = keptFollow.Count > 0
+                ? "「不偏移」没有落成写入：不知道本次开机固件在 0x150 里写的是多少。电压保持当前值。"
+                : "读不到 MSR 0x610";
         }
         else if (pl1Watts is null && pl2Watts is null)
         {
@@ -535,7 +558,11 @@ public static partial class PowerPlans
                 ["source"] = "pawnio",
                 ["walls_untouched"] = true,
             };
-            if (!wroteAnyVolt) result["error"] = "没有可写的项";
+            if (!wroteAnyVolt) result["error"] = keptFollow.Count > 0
+                ? "「不偏移」没有落成写入：不知道本次开机固件在 0x150 里写的是多少"
+                  + "（开机后第一次启动会自动采一次；ThrottleStop 在跑时采不到）。"
+                  + "电压保持当前值，没有被清零。"
+                : "没有可写的项";
         }
         else if (now.Locked)
         {
@@ -589,6 +616,37 @@ public static partial class PowerPlans
         //    六路欠压其实已经生效了。调用方（CpuConfigSet）据此仍要保存电压，否则下一次
         //    重放会按旧配置把刚写进去的电压冲掉（2026-11-29）。
         result["volt_written"] = wroteAnyVolt;
+        // 请求了「不偏移」但不知道本次开机的固件基线 ⇒ 这几路一个字节都没动（不去清零）。
+        if (keptFollow.Count > 0)
+            result["volt_follow_kept"] = new JsonArray(
+                keptFollow.Select(p => (JsonNode?)JsonValue.Create(p)).ToArray());
         return result;
+    }
+
+    /// <summary>回包里报"哪一路没动"用的名字（与配置键 / 界面一致）。</summary>
+    private static string PlaneName(QControl.Hal.Msr.FivrPlane plane) => plane switch
+    {
+        QControl.Hal.Msr.FivrPlane.Core => "core",
+        QControl.Hal.Msr.FivrPlane.Cache => "cache",
+        QControl.Hal.Msr.FivrPlane.Gt => "gt",
+        QControl.Hal.Msr.FivrPlane.GtUnslice => "gt_unslice",
+        QControl.Hal.Msr.FivrPlane.Sa => "sa",
+        QControl.Hal.Msr.FivrPlane.ECache => "e_cache",
+        _ => "?",
+    };
+
+    /// <summary>固件基线 → 界面用的 JSON（null = 没采到）。键名与配置字段一致。</summary>
+    private static JsonObject? OffsetsJson(QControl.Core.Power.CpuFirmwareOffsets? fw)
+    {
+        if (fw is not { } f) return null;
+        return new JsonObject
+        {
+            ["core"] = f.Core,
+            ["cache"] = f.Cache,
+            ["e_cache"] = f.ECache,
+            ["gt"] = f.Gt,
+            ["gt_unslice"] = f.GtUnslice,
+            ["sa"] = f.Sa,
+        };
     }
 }

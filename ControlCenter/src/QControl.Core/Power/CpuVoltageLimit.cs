@@ -33,6 +33,33 @@ public static class CpuVoltageLimit
         return milliVolts;
     }
 
+    /// <summary>
+    /// 配置里的值 → **真正该写进 MSR 0x150 的值**。
+    ///
+    /// <para>
+    /// `0` 的含义是「不叠加我们的偏移」，**不是**「把偏移清成 0」—— 这两件事在硬件上完全不同：
+    /// 用户可能在 BIOS 里已经设了 -50 mV（或先前用 XTU / ThrottleStop 设过），固件开机时把那组
+    /// 偏移写进 0x150；我们再写一个 0，就等于把别人的欠压静默抹掉（电压升高、温度上去，
+    /// 用户只会觉得"开了你们的软件就变热了"）。`FivrOffset` 的类注释早就写了这条规矩，
+    /// 但写入侧一直把 0 当真值发下去。
+    /// </para>
+    ///
+    /// <para>
+    /// 所以：0 一律落成**本次开机的固件基线** <paramref name="firmwareMv"/>（见
+    /// `CpuPowerBoot.CaptureFirmwareOffsets`）；基线不知道（没采到 / 读到空）⇒ 返回 null，
+    /// 这一路**不动** —— 宁可"不偏移"暂时等于当前值，也不去猜该写什么。
+    /// </para>
+    /// </summary>
+    /// <param name="requested">用户存的 / 界面上提交的值（mV，≤0）。</param>
+    /// <param name="firmwareMv">本次开机第一次读到的该路偏移（= 固件/BIOS 的值）；null = 不知道。</param>
+    public static int? ResolveWrite(int? requested, int? firmwareMv)
+    {
+        if (requested is not { } want) return null;      // 没给 = 不动
+        var v = Clamp(want);
+        if (v != 0) return v;                            // 明确的欠压：照写
+        return firmwareMv is { } fw ? Clamp(fw) : null;   // 不偏移：回到固件基线，不知道就不动
+    }
+
     /// <summary>界面上的值文案（`-125 mV`；0 说成「不偏移」更好懂）。</summary>
     public static string Label(int milliVolts)
         => milliVolts == 0

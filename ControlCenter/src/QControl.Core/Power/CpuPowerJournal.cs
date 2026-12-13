@@ -140,6 +140,67 @@ public sealed class CpuPowerJournal
         get { lock (_lock) return CpuPowerValues.From(Read()); }
     }
 
+    /// <summary>
+    /// 本次开机**固件（BIOS / 开机时别的工具）写进 0x150 的六路偏移**（null = 还没采到）。
+    ///
+    /// 与 `committed` 那套值互不相干：那份是"我们写下去、下次开机要重放的"，这份是
+    /// "开机时硬件本来就是多少"。我们的「不偏移（0）」要落成这份值，而不是清零
+    /// （见 <see cref="CpuVoltageLimit.ResolveWrite"/>）。
+    /// </summary>
+    public CpuFirmwareOffsets? FirmwareOffsets
+    {
+        get
+        {
+            lock (_lock)
+            {
+                if (Read()?["firmware_offsets"] is not JsonObject o) return null;
+                var v = new CpuFirmwareOffsets(
+                    I(o, "core"), I(o, "cache"), I(o, "gt"),
+                    I(o, "gt_unslice"), I(o, "sa"), I(o, "e_cache"));
+                return v.IsEmpty ? null : v;
+            }
+        }
+    }
+
+    /// <summary>采这份基线时的系统 uptime（秒）。用来判"这次开机我们是不是已经采过了"。</summary>
+    public long? FirmwareOffsetsUptimeSec
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return Read()?["firmware_offsets_uptime_sec"] is JsonValue v
+                       && v.TryGetValue<long>(out var sec) ? sec : null;
+            }
+        }
+    }
+
+    /// <summary>记下这份基线（**只覆盖有值的那几路**，读不到的那一路保持原样）。</summary>
+    public void SetFirmwareOffsets(CpuFirmwareOffsets v, long uptimeSec, DateTimeOffset wall)
+    {
+        lock (_lock)
+        {
+            var n = Read() ?? new JsonObject();
+            if (n["firmware_offsets"] is not JsonObject o)
+            {
+                o = new JsonObject();
+                n["firmware_offsets"] = o;
+            }
+            if (v.Core is { } c1) o["core"] = c1;
+            if (v.Cache is { } c2) o["cache"] = c2;
+            if (v.Gt is { } c3) o["gt"] = c3;
+            if (v.GtUnslice is { } c4) o["gt_unslice"] = c4;
+            if (v.Sa is { } c5) o["sa"] = c5;
+            if (v.ECache is { } c6) o["e_cache"] = c6;
+            o["at"] = wall.ToString("yyyy-MM-dd HH:mm:ss");
+            n["firmware_offsets_uptime_sec"] = uptimeSec;
+            Write(n);
+        }
+    }
+
+    private static int? I(JsonObject o, string key)
+        => o[key] is JsonValue v && v.TryGetValue<int>(out var i) ? i : null;
+
     /// <summary>现在有没有一笔没确认的写入。</summary>
     public bool Pending
     {

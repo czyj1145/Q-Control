@@ -493,6 +493,46 @@ internal partial class CpuTuningPanel : UserControl
     }
 
     /// <summary>
+    /// 「偏移电压」标题下那一行：**固件（BIOS / XTU）已经写进 0x150 的偏移**。
+    ///
+    /// 为什么必须有这行（2026-12-13）：滑块拉到 0 时界面写「不偏移」，但那**不是**
+    /// "电压偏移是 0" —— BIOS 里设了 -50 mV 的话，硬件上就是 -50（我们只是不叠加）。
+    /// 不说清的话，用户会以为软件把他的偏移抹掉了（或者反过来，以为软件在骗人）。
+    /// 基线没采到时也说明白：这时那几路不会被改，保持当前值。
+    /// </summary>
+    private void SetBiosLine(LocalApi.CpuPowerInfo p)
+    {
+        var parts = new List<string>(3);
+        if (p.BiosOffsets is { } o)
+        {
+            foreach (var (plane, label, _) in VoltPlanes)
+            {
+                if (o[plane] is JsonValue v && v.TryGetValue<int>(out var mv) && mv != 0)
+                    parts.Add($"{label} {CpuVoltageLimit.Label(mv)}");
+            }
+        }
+
+        if (parts.Count > 0)
+        {
+            BiosLine.Text = $"固件（BIOS）已写入的偏移：{string.Join(" · ", parts)}。"
+                            + "这里的「不偏移」= 不叠加我们的偏移、仍按这些值跑，不是把它们清零。";
+            BiosLine.Visibility = Visibility.Visible;
+            return;
+        }
+
+        // 没采到基线（同一开机的第二次启动 / 那次 TS 在跑）：说清"不偏移"此刻意味着"不动"
+        if (p.CpuEnabled && p.VoltAvailable && p.BiosOffsets is null)
+        {
+            BiosLine.Text = "还没采到本次开机的固件电压基线：此时「不偏移」不会去写电压（保持当前值）。"
+                            + "重启一次、先启动本程序即可采到。";
+            BiosLine.Visibility = Visibility.Visible;
+            return;
+        }
+
+        BiosLine.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>
     /// 只刷新「能不能改」和那行说明 —— 滑块 / 基线 / 配置行文字都不动，
     /// 这样 TS 启停不会把没应用的草稿冲掉。
     /// </summary>
@@ -563,6 +603,7 @@ internal partial class CpuTuningPanel : UserControl
                 : $"当前在用「{name2}」。读不到固件那份上限（实际值以 CPU 里的 MSR 为准）。";
 
         // ⚠️ ApplyButton 不在这里直给：PL2 低于 PL1 时即使通道可用也不能点「应用」
+        SetBiosLine(p);
         RefreshPlPairState();
     }
 
@@ -775,7 +816,7 @@ internal partial class CpuTuningPanel : UserControl
             });
     }
 
-    /// <summary>这一套回到初始值（c1/c2/c3 = 档案里的 110/55/35 W），欠压归零；没有初始墙值就只归零欠压。</summary>
+    /// <summary>这一套回到初始值（c1/c2/c3 = 档案里的 110/55/35 W），偏移电压回到固件（BIOS）的值；没有初始墙值就只复位电压。</summary>
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
@@ -811,10 +852,10 @@ internal partial class CpuTuningPanel : UserControl
 
             var r = api.Post("/api/power/cpu-config", body);
             var okNote = writeWalls
-                ? $"「{name}」已回到初始值 {d1} / {d2} W，欠压归零。"
+                ? $"「{name}」已回到初始值 {d1} / {d2} W，偏移电压回到固件值。"
                 : defaultPairError is not null
-                    ? $"「{name}」六路欠压已归零（初始值 PL2 低于 PL1，功耗墙保持当前值）。"
-                    : $"「{name}」六路欠压已归零（本机没有初始墙值，功耗墙保持当前值）。";
+                    ? $"「{name}」偏移电压已回到固件值（初始值 PL2 低于 PL1，功耗墙保持当前值）。"
+                    : $"「{name}」偏移电压已回到固件值（本机没有初始墙值，功耗墙保持当前值）。";
             return (ok: r.Ok, note: r.Ok ? okNote : r.Why("复位失败"));
         }, v => Notice?.Invoke(v.note, v.ok));
     }
