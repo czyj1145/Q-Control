@@ -703,6 +703,31 @@ public class Nl5FamilyMatchTests
         Assert.True(dev.MachineTrusted);
     }
 
+    [Theory]
+    [InlineData("QNLYS Series")]
+    // 2026-12-13 issue #6：同系列另一台 BIOS 只报 `QNLYS`。原先 calibrated_for 只收 Series 那种写法，
+    // 这台 match 命中、型号名却不算标定过 ⇒ EC 全停、界面显示未适配，用户又交了一份采集包。
+    [InlineData("QNLYS")]
+    public void 神舟QNLYS不带Series也落进NL5档案_并算这台标定过(string product)
+    {
+        // 只剩 SMBIOS（原厂注册表键被清掉）：厂商 Hasee + 系列名，两种写法都要认。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "Hasee Computer",
+            ["system_product"] = product,
+            ["board_product"] = product,
+            ["bios_version"] = "SP261",
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("quanta-nl5", dev.Id);
+        Assert.True(dev.MachineTrusted);          // 型号名在 calibrated_for 里 ⇒ EC 准入开着
+        Assert.Equal(2, dev.Ec.Fans);
+        Assert.False(dev.SysChannelAllowed);      // 两风扇 ⇒ 不读 0x0207、UFA3 只写 255
+    }
+
     [Fact]
     public void 别家厂商叫QNLYS不许认成NL5()
     {
@@ -712,6 +737,22 @@ public class Nl5FamilyMatchTests
         {
             ["system_vendor"] = "MECHREVO",
             ["system_product"] = "QNLYS Series",
+            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+        };
+
+        Assert.Null(DeviceMatcher.Match(Nl5(), ident));
+        Assert.Equal("quanta-gmwmi-generic", DeviceResolver.Resolve(ident, null, null).Id);
+    }
+
+    [Fact]
+    public void 别家厂商叫QNLYS不带Series也不许认成NL5()
+    {
+        // 放宽正则只放宽写法，不放宽厂商：`QNLYS` 三个字谁都能填进 SMBIOS。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "MECHREVO",
+            ["system_product"] = "QNLYS",
+            ["board_product"] = "QNLYS",
             ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
         };
 
