@@ -555,7 +555,7 @@ public static partial class PowerPlans
                 ["source"] = "pawnio",
                 ["walls_untouched"] = true,
             };
-            if (!wroteAnyVolt && !zeroOnly) result["error"] = "没有可写的项";
+            if (!wroteAnyVolt && !zeroOnly) result["error"] = "没有可写入的项";
         }
         else if (now.Locked)
         {

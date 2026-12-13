@@ -112,14 +112,14 @@ public sealed partial class AppState
             // 写不进去就如实说：总开关已经关了（配置不再重放），但硬件这一刻还是旧值。
             if (ok)
                 Console.WriteLine((fw is { } done
-                    ? $"[cpu] 总开关已关：交回固件墙 {done.Pl1} / {done.Pl2} W；偏移电压不写（「不偏移」= 不干预）"
-                    : "[cpu] 总开关已关：偏移电压不写（「不偏移」= 不干预；没有固件墙记录，墙保持当前值）")
-                    + (voltKept ? "，硬件保持当前偏移" : ""));
+                    ? $"[cpu] 总开关已关闭：交回固件功耗墙 {done.Pl1} / {done.Pl2} W；偏移电压不写入（「不偏移」表示不干预）"
+                    : "[cpu] 总开关已关闭：偏移电压不写入（无固件功耗墙记录，功耗墙维持当前值）")
+                    + (voltKept ? "；硬件维持当前偏移" : ""));
             else
-                Console.Error.WriteLine("[cpu] 总开关已关，但交回固件失败："
+                Console.Error.WriteLine("[cpu] 总开关已关闭，交回固件失败："
                     + (r["error"] is JsonValue ev && ev.TryGetValue<string>(out var s)
                         ? s : r.ToJsonString())
-                    + "（硬件保持当前值；总开关关着，下次开机也不重放）");
+                    + "（硬件维持当前值；总开关关闭期间不会重放）");
         }
         return CpuLimitState();
     }
@@ -357,11 +357,11 @@ public sealed partial class AppState
                 // 六路都是「不偏移」+ 墙只存了一头 ⇒ 这一拍其实一个字节都没写。
                 // 说清"没写"而不是说"已套用"，否则日志和硬件对不上。
                 Console.WriteLine(!wallsComplete && !voltWritten
-                    ? $"[cpu] 「{CpuConfigLabel(key)}」的六路都是「不偏移」⇒ 电压不写；"
-                      + "功耗墙只存了一头，保持当前值（这一拍没有写任何 MSR）"
+                    ? $"[cpu] 「{CpuConfigLabel(key)}」的六路偏移均为「不偏移」，不执行写入；"
+                      + "功耗墙仅存单侧，维持当前值（本次未写入任何 MSR）"
                     : wallsComplete
                         ? $"[cpu] 已套用「{CpuConfigLabel(key)}」：{p.Summary()}"
-                        : $"[cpu] 已套用「{CpuConfigLabel(key)}」的欠压：这套的功耗墙只存了一头，墙保持当前值（{p.Summary()}）");
+                        : $"[cpu] 已套用「{CpuConfigLabel(key)}」的偏移电压：该套功耗墙仅存单侧，功耗墙维持当前值（{p.Summary()}）");
                 return;
             }
 

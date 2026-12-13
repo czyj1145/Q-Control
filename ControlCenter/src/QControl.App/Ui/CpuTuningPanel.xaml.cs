@@ -513,8 +513,8 @@ internal partial class CpuTuningPanel : UserControl
 
         if (parts.Count > 0)
         {
-            BiosLine.Text = $"固件（BIOS）已写入的偏移：{string.Join(" · ", parts)}。"
-                            + "这里的「不偏移」= 这一路不写，仍按这些值跑。";
+            BiosLine.Text = $"固件（BIOS）已写入的电压偏移：{string.Join(" · ", parts)}。"
+                            + "选择「不偏移」时不写入该项，偏移由固件维持。";
             BiosLine.Visibility = Visibility.Visible;
             return;
         }
@@ -843,10 +843,10 @@ internal partial class CpuTuningPanel : UserControl
 
             var r = api.Post("/api/power/cpu-config", body);
             var okNote = writeWalls
-                ? $"「{name}」已回到初始值 {d1} / {d2} W；偏移电压不动（「不偏移」= 不写）。"
+                ? $"「{name}」已恢复初始值 {d1} / {d2} W；偏移电压保持不变。"
                 : defaultPairError is not null
-                    ? $"「{name}」偏移电压不动（「不偏移」= 不写；初始值 PL2 低于 PL1，功耗墙保持当前值）。"
-                    : $"「{name}」偏移电压不动（「不偏移」= 不写；本机没有初始墙值，功耗墙保持当前值）。";
+                    ? $"「{name}」偏移电压保持不变（初始值 PL2 低于 PL1，功耗墙维持当前值）。"
+                    : $"「{name}」偏移电压保持不变（本机无初始功耗墙记录，功耗墙维持当前值）。";
             return (ok: r.Ok, note: r.Ok ? okNote : r.Why("复位失败"));
         }, v => Notice?.Invoke(v.note, v.ok));
     }
