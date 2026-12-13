@@ -164,7 +164,12 @@ public sealed class SelfHealBookTests : IDisposable
         });
 
         var reopened = SelfHealBook.Open(_dir);
-        Assert.Equal(Writes, reopened.RecentCount(t0.AddMinutes(30)));
+        // ⚠️ 用带内容的断言：这条在**全量并发跑**时偶发多记一条（单独跑永远过），
+        //    失败时得能看见账本里到底写了什么 —— 是重复时刻还是别人写的，别靠猜。
+        var counted = reopened.RecentCount(t0.AddMinutes(30));
+        Assert.True(counted == Writes,
+            $"并发记账条数不对：期望 {Writes}，实际 {counted}。账本："
+            + File.ReadAllText(Path.Combine(_dir, "state", "selfheal.json")));
         Assert.True(reopened.ReadWanted(fallback: false));  // Note 写下的 wanted 不能被日志节流盖掉
 
         var stateDir = Path.Combine(_dir, "state");
