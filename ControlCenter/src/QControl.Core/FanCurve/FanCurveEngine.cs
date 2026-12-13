@@ -107,8 +107,21 @@ public sealed class FanCurveEngine : IDisposable
     public double? LastTemp { get; private set; }
     public double? LastTempCpu { get; private set; }
     public double? LastTempGpu { get; private set; }
-    /// <summary>第三路（SYS）最近一次用上的温度。</summary>
+    /// <summary>
+    /// 第三路（SYS）最近一次用上的温度。
+    /// </summary>
     public double? LastTempSys { get; private set; }
+
+    /// <summary>
+    /// a2 被判成"固件拿 CPU/GPU 温度填的字节"（判别见 <see cref="Step"/>）。
+    ///
+    /// <para>
+    /// 判成镜像时 `temp_sys` 给的是"曲线实际用的那个温度"（CPU/GPU 里更热的一路），
+    /// **不是 SYS 传感器读数**。界面据此不再把它标成 SYS 温度 —— 环下面只留「SYS 风扇」。
+    /// </para>
+    /// <para>样本还不够时（没出现过"CPU 与 GPU 明显不同"的拍）一律当可信，别抢先下结论。</para>
+    /// </summary>
+    public bool SysTempEcho => _sysEchoHits >= SysEchoHits && _sysOwnHits * 4 <= _sysEchoHits;
     public string? LastError { get; private set; }
 
     private double _lastWrite;
@@ -1587,7 +1600,7 @@ public sealed class FanCurveEngine : IDisposable
                 if (sysRaw == cpu || sysRaw == gpu) _sysEchoHits++;
                 else _sysOwnHits++;
             }
-            var sysEcho = _sysEchoHits >= SysEchoHits && _sysOwnHits * 4 <= _sysEchoHits;
+            var sysEcho = SysTempEcho;
             if (sysEcho && !_sysEchoLogged)
             {
                 _sysEchoLogged = true;
@@ -1820,6 +1833,10 @@ public sealed class FanCurveEngine : IDisposable
             //    判定为镜像（或读不到）时是 CPU/GPU 里更热那一路 —— 界面上 SYS 曲线那个
             //    交点必须跟实际算的一样，否则用户会看到"曲线按 A 画、风扇按 B 转"。
             ["temp_sys"] = LastTempSys ?? _hw.SysTemp(TimeSpan.FromSeconds(TempFreshSeconds)),
+            // false = 这个数不是 SYS 传感器读数（a2 被判定为镜像，取的是 CPU/GPU 更热那一路）。
+            // 界面拿它决定环下面那行要不要标成"SYS xx °C" —— 判成镜像时只留「SYS 风扇」，
+            // 不拿 CPU 的温度冒充 SYS 温度（项目铁律：宁慢也不显示错的）。
+            ["sys_temp_trusted"] = !SysTempEcho,
             ["min_duty"] = MinDuty,
             ["max_duty"] = MaxDuty,
             ["hysteresis"] = Hysteresis,

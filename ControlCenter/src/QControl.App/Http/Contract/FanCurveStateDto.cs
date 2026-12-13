@@ -74,6 +74,7 @@ public sealed class FanCurveStateDto
     [JsonPropertyName("stuck_duty")] public long? StuckDuty { get; init; }
     // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住
     [JsonPropertyName("switch")] public JsonElement? Switch { get; init; }
+    [JsonPropertyName("sys_temp_trusted")] public bool? SysTempTrusted { get; init; }
     [JsonPropertyName("temp")] public long? Temp { get; init; }
     [JsonPropertyName("temp_cpu")] public long? TempCpu { get; init; }
     [JsonPropertyName("temp_gpu")] public long? TempGpu { get; init; }

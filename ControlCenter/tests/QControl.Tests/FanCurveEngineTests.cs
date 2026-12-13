@@ -1174,6 +1174,8 @@ public sealed class FanCurveEngineTests
         Assert.Equal(75, e.LastDutySys);
         var call = Assert.Single(hw.Calls);
         Assert.Equal(75, call.Sys);                  // 三路同帧下发，各算各的
+        Assert.False(e.SysTempEcho);                 // 与另两路都不等 ⇒ 当真传感器
+        Assert.True(e.State()["sys_temp_trusted"]!.GetValue<bool>());
     }
 
     [Fact]
@@ -1220,6 +1222,10 @@ public sealed class FanCurveEngineTests
         Assert.Equal(82, e.LastTempSys);
         Assert.Equal(90, e.LastDutySys);
         Assert.Equal(90, hw.Calls[^1].Sys);
+
+        // 判成镜像 ⇒ 对外说清"这个数不是 SYS 传感器读数"，界面据此不标成 SYS 温度
+        Assert.True(e.SysTempEcho);
+        Assert.False(e.State()["sys_temp_trusted"]!.GetValue<bool>());
     }
 
     [Fact]

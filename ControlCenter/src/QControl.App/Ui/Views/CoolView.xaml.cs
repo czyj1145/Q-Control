@@ -402,7 +402,10 @@ public partial class CoolView : UserControl
         // 取不到就退回「CPU 风扇」这种标签，不写假温度。
         _fan1.SetTemp(ec?.CpuTemp);
         _fan2.SetTemp(ec?.GpuTemp);
-        _fan3.SetTemp(_fan?.TempSys);
+        // ⚠️ SYS 那一路的 a2 在部分机型上是"固件拿 GPU 温度填的字节"（引擎判定
+        //    `sys_temp_trusted=false`），`temp_sys` 这时给的是曲线实际用的最热那路温度。
+        //    那种数不能标成 SYS 温度 —— 环下面只留「SYS 风扇」，不拿 CPU/GPU 冒充。
+        _fan3.SetTemp(_fan?.SysTempTrusted == false ? null : _fan?.TempSys);
 
         // PCH 走 PawnIO 的 IntelPCHThermal；取不到只藏这一截（同一行里还有「保护」，
         // 行本身必须留着，见 XAML 注释：这两项共一行是为了不把散热页顶出滚动条）。
