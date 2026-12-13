@@ -149,6 +149,20 @@ public sealed class Device
         => QControl.Core.Power.CpuFirmwarePl.DptfPl1Of(Raw["power"], modeKey);
 
     /// <summary>
+    /// 原厂那几条电源方案的 GUID（`power.oem_plans`）。空表 = 档案没记 ⇒ 切档时改用
+    /// 「名字在映射里 + 来源是厂商 + 同名唯一」兜底（判据在 <see cref="QControl.Core.Power.PowerPlanFollow"/>）。
+    ///
+    /// 为什么按 GUID 而不是按名字：GUID 是方案的身份，名字可以被复制、被改成同名 ——
+    /// 用户复制一份原厂方案再起个一样的名字，名字与 GUID 就对不上了，只有 GUID 还认得出来。
+    /// 本机（广达 NL5）这三条来自原厂随包的 `office.pow / Gaming.pow / HighPerformance.pow`，
+    /// 盒里的方案 GUID 与装完后 `powercfg /list` 一致（见 `PowerPlanFollow` 的说明）。
+    /// </summary>
+    public IReadOnlyList<Guid> OemPlanGuids
+        => _oemPlanGuids ??= QControl.Core.Power.PowerPlanFollow.OemGuids(Raw["power"]);
+
+    private IReadOnlyList<Guid>? _oemPlanGuids;
+
+    /// <summary>
     /// 键盘之外的独立灯珠（`ec.kb_extra_lights`，名字 → EC 0x0100 槽位地址）。
     /// 目前只认 `logo` / `tail`；**当前只有猎刃16 声明了 Logo**，没有机型声明尾灯。
     /// 它们**不属于键盘 A/B/C 分区**，不进 `caps.kb_zones`；没声明的机型返回空表。

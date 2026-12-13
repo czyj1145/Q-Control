@@ -162,7 +162,8 @@ internal sealed class HotkeyService : IDisposable
     private string? _cbwmiError;
 
     public HotkeyService(EcHal ec, FanCurveEngine fan, ModelStore model, OsdWindow osd,
-                         Func<bool> vendorUiRunning, Func<bool>? probing = null)
+                         Func<bool> vendorUiRunning, Func<bool>? probing = null,
+                         Func<IReadOnlyList<Guid>>? oemPlanGuids = null)
     {
         _ec = ec;
         _fan = fan;
@@ -170,7 +171,14 @@ internal sealed class HotkeyService : IDisposable
         Osd = osd;
         _vendorUiRunning = vendorUiRunning;
         _probing = probing ?? (static () => false);
+        _oemPlanGuids = oemPlanGuids ?? (static () => []);
     }
+
+    /// <summary>
+    /// 原厂方案的 GUID 白名单（机型档案 `power.oem_plans`）：FN 换档时判「当前计划是不是原厂那条」
+    /// 用，与界面按钮 / 后端自动切档同一个判据（<see cref="QControl.Core.Power.PowerPlanFollow"/>）。
+    /// </summary>
+    private readonly Func<IReadOnlyList<Guid>> _oemPlanGuids;
 
     /// <summary>
     /// 采集/观察是否正在进行（`AdoptStep &gt; 0 || Observing`）。
@@ -1003,14 +1011,16 @@ internal sealed class HotkeyService : IDisposable
             //    同一个档位会因为触发路径不同（按 FN / 点界面 / 拔电自动切）落到不同计划，
             //    排障时对不上时间线（2026-11-26 审查）。
             var candidates = plans.OfType<JsonObject>()
-                .Select(p => (S(p["guid"]), S(p["name"])))
+                .Select(p => new QControl.Core.Power.PlanRow(S(p["guid"]), S(p["name"]), S(p["source"])))
                 .ToList();
 
             var modeNames = QControl.Core.Power.PowerPlanFollow.ModePlanNames(
                 _model.Get("perf", "modes")?.DeepClone());
-            if (!QControl.Core.Power.PowerPlanFollow.ShouldFollow(candidates, active, modeNames)) return;
+            if (!QControl.Core.Power.PowerPlanFollow.ShouldFollow(
+                    candidates, active, modeNames, _oemPlanGuids()))
+                return;
 
-            var guid = PowerPlans.PickByName(candidates, want, active, out _);
+            var guid = PowerPlans.PickByName(candidates.Select(c => (c.Guid, c.Name)), want, active, out _);
             if (string.IsNullOrEmpty(guid)) return;
             if (string.Equals(guid, active, StringComparison.OrdinalIgnoreCase)) return;
 

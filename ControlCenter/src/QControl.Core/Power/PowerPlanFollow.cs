@@ -3,30 +3,37 @@ using QControl.Core.Model;
 
 namespace QControl.Core.Power;
 
+/// <summary>电源计划列表里的一行（`powercfg /list` 的一份：GUID / 名字 / 来源）。</summary>
+/// <param name="Source">`system` = Windows 自带（名字是 MUI 资源引用），`vendor` = 写死的文本（厂商或别的程序建的）。</param>
+public readonly record struct PlanRow(string? Guid, string? Name, string? Source);
+
 /// <summary>
 /// 「切系统模式时，Windows 电源计划要不要跟着切」—— 纯判断，不碰系统。
 ///
-/// 为什么要有这一层（2026-12-13）：以前切档**无条件**把电源计划也切成该档映射的那条
-/// （`presets.perf.modes[档].plan`）。用户手上若是 Windows 自带的「平衡 / 节能」或自己
-/// 在控制面板里建的方案，点一下档位卡、按一次 FN+3、或者拔插适配器，都会把它换掉 ——
-/// 那几样是用户自己选的，不该被档位覆盖。
+/// 规则（2026-12-13）：只有**原厂那几条方案本身**才跟着档位切；别的（Windows 自带平衡 / 节能、
+/// 用户自己新建的方案 —— 即使名字起得跟原厂一模一样）一律保留不动。
 ///
-/// 现在的规则（系统模式与电源计划解耦）：
-///   · 当前计划是**原厂那三条**（办公 / 游戏 / 高性能，也就是档位映射自己的那套）
-///     ⇒ 跟着档位切：这三条本来就是按档切换用的，不切反而对不上；
-///   · 当前计划是别的（系统自带平衡 / 节能、用户自建）⇒ 电源计划一个字节都不动，
-///     只切 EC 的档位。
+/// 判据分两层，先身份后兜底：
+/// <list type="number">
+/// <item><b>身份</b>：机型档案 `power.oem_plans` 记着原厂方案的 GUID（原厂随包的
+///   `office.pow / Gaming.pow / HighPerformance.pow` 里带的就是这几条，与装完后
+///   `powercfg /list` 一致）。当前方案 GUID 在其中 ⇒ 跟；不在 ⇒ 不跟，名字一概不看。
+///   名字相同**不是**证据：复制一份原厂方案再改成同名，GUID 就是新的。</item>
+/// <item><b>兜底</b>（档案没记 GUID，或记的那几条在当前系统里一条都找不到）：名字在档位映射里、
+///   来源是厂商、并且这个名字只有一条厂商方案。用户另建同名方案 ⇒ 同一个名字下会有两条，
+///   于是不跟 —— 这正是"同名也不能误切"的那条线。</item>
+/// </list>
 ///
-/// 判据为什么是**名字**而不是 `PowerPlans.SourceOf` 的来源标记：那个标记按注册表
-/// `FriendlyName` 的形态猜（`@…powrprof.dll,-15,Balanced` = 系统，写死文本 = 厂商），
-/// 用户在控制面板里「新建方案」得到的也是写死文本 ⇒ 会被认成厂商的。
-/// 用「名字在档位映射里」判断，只认这一套真正按档切换的计划，自建方案不会被误切。
-///
-/// ⚠️ 读不到当前计划（列表里找不到、名字为空）⇒ 一律**不跟**（保持现状）。
-///    与「读不到就按默认态动硬件」那条线相反的方向：拿不准时不动用户的东西。
+/// ⚠️ 为什么不用 `PowerPlans.SourceOf` 单独当判据：那个标记按注册表 `FriendlyName` 的形态猜
+///    （`@…powrprof.dll,-15,Balanced` = 系统，写死文本 = 厂商），用户新建的方案也是写死文本。
+///    它只能区分"系统自带还是别人建的"，区分不了"原厂的还是自己建的"。
+/// ⚠️ 读不到当前方案（GUID 缺失、列表里找不到、来源缺失）⇒ 一律**不跟**：拿不准时不动用户的东西。
 /// </summary>
 public static class PowerPlanFollow
 {
+    /// <summary>`powercfg /list` 里"非 Windows 自带"的来源标记（见 `PowerPlans.SourceOf`）。</summary>
+    public const string VendorSource = "vendor";
+
     /// <summary>
     /// 档位映射里的计划名（`perf.modes[office|game|beast].plan`）。
     /// 去空白、丢空值、按序去重（模式键的顺序，日志里读起来稳定）。
@@ -52,49 +59,84 @@ public static class PowerPlanFollow
     }
 
     /// <summary>
-    /// 当前计划是不是「按档切换的那套」。
-    ///
-    /// <paramref name="plans"/> = `powercfg /list` 出来的 (GUID, 名字) 列表；
-    /// <paramref name="activeGuid"/> = 正在用的那条；
-    /// <paramref name="modePlanNames"/> = <see cref="ModePlanNames"/> 的结果（或任何非空名字集合）。
-    ///
-    /// 返回 false 的四种情形都当「保持现状」：映射里没有计划名、当前 GUID 读不到、
-    /// 当前 GUID 不在列表里、名字不在映射里（或名字为空）。
+    /// 原厂方案的 GUID 白名单（机型档案 `power.oem_plans`，字符串数组）。
+    /// 坏值（不是 GUID）、重复项都丢掉；档案没记就给空表 ⇒ 走兜底判据。
     /// </summary>
-    public static bool ShouldFollow(IEnumerable<(string? Guid, string? Name)> plans,
-                                    string? activeGuid,
-                                    IEnumerable<string?> modePlanNames)
+    public static List<Guid> OemGuids(JsonNode? power)
     {
-        var managed = Normalize(modePlanNames);
-        if (managed.Count == 0) return false;
+        var list = new List<Guid>(3);
+        if (power is not JsonObject o || o["oem_plans"] is not JsonArray arr) return list;
 
-        return IsManaged(ActiveName(plans, activeGuid), managed);
+        foreach (var n in arr)
+        {
+            if (n is not JsonValue v || !v.TryGetValue<string>(out var s)) continue;
+            if (!Guid.TryParse(s?.Trim(), out var g) || list.Contains(g)) continue;
+            list.Add(g);
+        }
+        return list;
     }
 
     /// <summary>
-    /// 当前计划的名字（列表里 GUID 对得上的那一行）。找不到返回 null —— 调用方据此
-    /// 把日志写成「读不到当前计划」，而不是拿第一条凑。
+    /// 当前方案的名字（列表里 GUID 对得上的那一行）。找不到返回 null —— 调用方据此把日志写成
+    /// 「读不到当前方案」，而不是拿第一条凑。
     /// </summary>
-    public static string? ActiveName(IEnumerable<(string? Guid, string? Name)> plans, string? activeGuid)
-    {
-        if (string.IsNullOrWhiteSpace(activeGuid)) return null;
+    public static string? ActiveName(IEnumerable<PlanRow> plans, string? activeGuid)
+        => RowOf(plans, activeGuid)?.Name?.Trim();
 
-        var want = activeGuid.Trim();
-        foreach (var (guid, name) in plans)
-        {
-            if (string.Equals(guid?.Trim(), want, StringComparison.OrdinalIgnoreCase)) return name?.Trim();
-        }
+    /// <summary>
+    /// 当前方案是不是「原厂那套」。
+    /// </summary>
+    /// <param name="plans">`powercfg /list` 的全量列表。</param>
+    /// <param name="activeGuid">正在用的那条。</param>
+    /// <param name="modePlanNames"><see cref="ModePlanNames"/> 的结果（兜底判据用）。</param>
+    /// <param name="oemPlanGuids">机型档案 `power.oem_plans`（原厂方案的 GUID 白名单）。</param>
+    public static bool ShouldFollow(IEnumerable<PlanRow> plans,
+                                    string? activeGuid,
+                                    IEnumerable<string?> modePlanNames,
+                                    IReadOnlyCollection<Guid>? oemPlanGuids = null)
+    {
+        var rows = plans as IReadOnlyList<PlanRow> ?? plans.ToList();
+
+        // ---- ① 身份：白名单里的 GUID 只要还在这台机器的列表里，就只认 GUID ----
+        // （一条都找不到 ⇒ 系统重装过 / 换了厂商构建，白名单过期了，落到兜底）
+        if (oemPlanGuids is { Count: > 0 } && rows.Any(r => IsIn(r.Guid, oemPlanGuids)))
+            return IsIn(activeGuid, oemPlanGuids);
+
+        // ---- ② 兜底：名字在映射里、来源是厂商、且这个名字只有一条厂商方案 ----
+        var managed = Normalize(modePlanNames);
+        if (managed.Count == 0) return false;
+
+        var active = RowOf(rows, activeGuid);
+        if (active is not { } row || !IsVendor(row.Source)) return false;
+        if (!IsManaged(row.Name, managed)) return false;
+
+        // 同名的厂商方案只能有一条。用户另建同名方案后这里会是 2 ⇒ 不跟（分不清哪条是原厂的，
+        // 那就不动）。系统自带的同名方案不算 —— 它的来源是 `system`，不会进来。
+        var sameName = rows.Count(r => IsVendor(r.Source) && NameEq(r.Name, row.Name));
+        return sameName == 1;
+    }
+
+    private static PlanRow? RowOf(IEnumerable<PlanRow> plans, string? guid)
+    {
+        if (string.IsNullOrWhiteSpace(guid)) return null;
+        var want = guid.Trim();
+        foreach (var r in plans)
+            if (string.Equals(r.Guid?.Trim(), want, StringComparison.OrdinalIgnoreCase)) return r;
         return null;
     }
 
-    /// <summary>名字是否属于这套受管计划（忽略大小写与两端空白；空名字一律 false）。</summary>
-    public static bool IsManaged(string? name, IReadOnlyList<string> managedNames)
+    private static bool IsIn(string? guid, IReadOnlyCollection<Guid> set)
+        => Guid.TryParse(guid?.Trim(), out var g) && set.Contains(g);
+
+    private static bool IsVendor(string? source)
+        => string.Equals(source?.Trim(), VendorSource, StringComparison.OrdinalIgnoreCase);
+
+    private static bool NameEq(string? a, string? b)
+        => !string.IsNullOrWhiteSpace(a) && string.Equals(a.Trim(), b?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsManaged(string? name, IReadOnlyList<string> managedNames)
         => !string.IsNullOrWhiteSpace(name)
            && managedNames.Contains(name.Trim(), StringComparer.OrdinalIgnoreCase);
-
-    /// <summary><see cref="ShouldFollow"/> 的补口：名字直接给，不去列表里找 GUID。</summary>
-    public static bool ShouldFollowName(string? activeName, IEnumerable<string?> modePlanNames)
-        => IsManaged(activeName, Normalize(modePlanNames));
 
     private static List<string> Normalize(IEnumerable<string?> names)
     {

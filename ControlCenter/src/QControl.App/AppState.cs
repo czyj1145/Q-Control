@@ -465,7 +465,9 @@ public sealed partial class AppState : IDisposable
             () => VendorRunning().Any(n => string.Equals(
                 n?.GetValue<string>(), "ControlCenter.exe", StringComparison.OrdinalIgnoreCase)),
             // 采集/观察期间 FN 热键只提示不动作：那两下都会写 EC，会把正在采的帧带偏。
-            () => AdoptStep > 0 || Observing);
+            () => AdoptStep > 0 || Observing,
+            // FN 换档后要不要跟电源计划：只有原厂那几条本身才跟（档案 power.oem_plans）。
+            () => Current.OemPlanGuids);
 
         _keyWatch = new Osd.KeyWatch(_osd);
         _mediaKeys = new Osd.MediaKeyWatch(_osd);

@@ -419,22 +419,24 @@ public sealed partial class AppState
             // 同名多条时由 PickByName 给确定性答案（本机「高性能」就有两条，见那个函数的注释）。
             // 以前的写法是"遇到第一个同名就 break" ⇒ 切到哪条取决于 powercfg 的输出顺序。
             var candidates = plans["plans"] is JsonArray list
-                ? list.OfType<JsonObject>().Select(po => (Str(po["guid"]), Str(po["name"]))).ToList()
+                ? list.OfType<JsonObject>()
+                      .Select(po => new PlanRow(Str(po["guid"]), Str(po["name"]), Str(po["source"])))
+                      .ToList()
                 : [];
 
-            // 系统模式与电源计划解耦：当前计划不是原厂那三条（系统自带平衡 / 节能、用户自建）
-            // ⇒ 只切 EC 档位，电源计划一个字节都不动。
-            if (!PowerPlanFollow.ShouldFollow(candidates, active, ModePlanNames()))
+            // 系统模式与电源计划解耦：只有当前方案是**原厂那几条本身**才跟着切，别的（系统自带
+            // 平衡 / 节能、用户自建 —— 名字起得一样也不算）一个字节都不动。
+            if (!PowerPlanFollow.ShouldFollow(candidates, active, ModePlanNames(), Current.OemPlanGuids))
             {
                 var cur = PowerPlanFollow.ActiveName(candidates, active);
                 Console.WriteLine(cur is null
                     ? $"[perf] 读不到当前电源计划，保留不动（只切了「{ModeLabelOf(modeKey)}」）"
-                    : $"[perf] 当前电源计划是「{cur}」，不在原厂那三条里，保留不动"
+                    : $"[perf] 当前电源计划是「{cur}」，不是原厂那条，保留不动"
                       + $"（只切了「{ModeLabelOf(modeKey)}」，原有计划名「{want}」）");
                 return;
             }
 
-            var guid = PowerPlans.PickByName(candidates, want, active, out var matches);
+            var guid = PowerPlans.PickByName(candidates.Select(c => (c.Guid, c.Name)), want, active, out var matches);
 
             if (guid is null)
             {

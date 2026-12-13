@@ -644,12 +644,14 @@ public partial class PerfView : UserControl
             var plans = _api.Plans();
             if (plans is null) return (true, null, plan);
 
-            var candidates = (plans.Plans ?? []).Select(x => (x.Guid, x.Name)).ToList();
-            var activeName = PowerPlanFollow.ActiveName(candidates, plans.Active);
+            var candidates = (plans.Plans ?? [])
+                .Select(x => new PlanRow(x.Guid, x.Name, x.Source))
+                .ToList();
 
-            // 2026-12-13：系统模式与电源计划解耦。当前计划不是原厂那三条（办公 / 游戏 / 高性能）
-            // ⇒ 保留用户自己那条，只切 EC 档位。判据与后端 `SyncPlanFor` 是同一个函数。
-            if (!PowerPlanFollow.ShouldFollowName(activeName, _api.PerfPlanNames()))
+            // 2026-12-13：系统模式与电源计划解耦。只有当前方案是原厂那几条**本身**（GUID 对得上，
+            // 见机型档案的 power.oem_plans）才跟着切；系统自带、用户自建哪怕同名也不动。
+            // 判据与后端 SyncPlanFor 是同一个函数。
+            if (!PowerPlanFollow.ShouldFollow(candidates, plans.Active, _api.PerfPlanNames(), _api.OemPlanGuids()))
             {
                 plan = PlanOutcome.Kept;
                 return (true, null, plan);
@@ -658,7 +660,8 @@ public partial class PerfView : UserControl
             // 同名多条（本机「高性能」有两条）由 PickByName 定：正在用的 > 系统自带 > 第一条。
             // 后端 SyncPlanFor 用的是同一个函数 —— 手动点按钮和自动跟档必须挑同一条，
             // 否则同一台机器上「点了按钮」和「切了档位」会落到两个不同计划上。
-            var guid = QControl.Hal.Sensors.PowerPlans.PickByName(candidates, want, plans.Active, out _);
+            var guid = QControl.Hal.Sensors.PowerPlans.PickByName(
+                candidates.Select(c => (c.Guid, c.Name)), want, plans.Active, out _);
             if (guid is null) return (true, null, plan);   // 没有同名计划：Missing
 
             // 已经是这个计划就别再 setactive：语义上是空操作，但 Windows 会整套重放
@@ -681,7 +684,7 @@ public partial class PerfView : UserControl
     private static string PlanNote(PlanOutcome plan) => plan switch
     {
         PlanOutcome.Switched => "电源计划已切换",
-        PlanOutcome.Kept => "电源计划保持不变（当前不是原厂计划）",
+        PlanOutcome.Kept => "电源计划保持不变（当前不是原厂方案）",
         PlanOutcome.Failed => "电源计划切换失败（详见日志）",
         _ => "没找到同名电源计划",
     };
@@ -2596,8 +2599,8 @@ public partial class PerfView : UserControl
                 Content = content,
                 Style = (Style)FindResource("ModeCard"),
                 Margin = new Thickness(0),
-                // 2026-12-13：电源计划不再是"必跟"（只有当前是原厂那套才跟），文案别写成无条件
-                ToolTip = "往 EC 的 APMD 下发该档位；当前用的是原厂电源计划时，一并切到该档对应的那条",
+                // 2026-12-13：电源计划不再是"必跟"（只有当前那条是原厂方案本身才跟），文案别写成无条件
+                ToolTip = "往 EC 的 APMD 下发该档位；当前用的是原厂那条方案时，一并切到该档对应的那条",
             };
             var number = spec.Number;
             button.Click += (_, _) => OnModeClick(spec.Key, number);

@@ -534,6 +534,12 @@ internal sealed class LocalApi
         => QControl.Core.Model.ModeBundle.Keys.Select(k => PerfPlan(k)).ToList();
 
     /// <summary>
+    /// 原厂方案的 GUID 白名单（机型档案 `power.oem_plans`）。空表 = 档案没记 ⇒ 判据走兜底。
+    /// </summary>
+    public IReadOnlyList<Guid> OemPlanGuids()
+        => _state?.Current.OemPlanGuids ?? [];
+
+    /// <summary>
     /// 显卡模式的名字（model.json 的 presets.gfx.modes[码]）。
     /// 三档语义已实测标定，配置缺失时有兜底 —— 不会露出空字符串。
     /// </summary>
