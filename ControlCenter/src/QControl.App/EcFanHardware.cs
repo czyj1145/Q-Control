@@ -117,6 +117,13 @@ internal sealed class EcFanHardware(EcHal ec) : IFanHardware
         return st is null ? null : Pick(st, "sys_temp");
     }
 
+    /// <summary>
+    /// 这台机器到底有没有第三路（`Device.SysChannelAllowed`）—— 与读 `0x0207`、写 UFA3
+    /// 是**同一个判据**（档案自己声明三风扇、路数来源 profile/gpu、本机可信）。
+    /// 引擎靠它在 SYS 温度读不到时决定要不要退化成 CPU/GPU 里更热那一路。
+    /// </summary>
+    public bool HasSysChannel => ec.SysChannelAllowed;
+
     private static double? Pick(JsonObject st, string key)
     {
         if (st[key] is not System.Text.Json.Nodes.JsonValue v) return null;

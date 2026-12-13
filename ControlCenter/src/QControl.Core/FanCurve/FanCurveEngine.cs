@@ -1549,6 +1549,22 @@ public sealed class FanCurveEngine : IDisposable
             // max(CPU,GPU)，两风扇机型直接 255（= 忽略），都是既有行为，一个字节都不变。
             var sys = _hw.SysTemp(TimeSpan.FromSeconds(TempFreshSeconds));
             var sysOk = sys is { } s && s > TempValidLo && s < TempValidHi;
+
+            // ⚠️ SYS 温度读不到就**退化成 CPU / GPU 里更热那一路的温度**（2026-12-13 用户定）。
+            //
+            // 现场形态：三风扇机上 `0x0207` 的 a2 读不出有效温度（`fan3_rpm` 却有值），
+            // 于是 `sysControlled` 永远为假 ⇒ SYS 曲线怎么改都不动，而 UFA3 被 EcHal
+            // 写成 max(CPU,GPU) —— 低负载下正好等于曲线首点的转速，看起来像"卡在第一个点"。
+            // 退化之后 SYS 至少跟着最热那一路在跑，比一条死曲线强。
+            //
+            // ⚠️ 只有**这台机器真有第三路**（`HasSysChannel`）才退化：两风扇机上
+            //    `curve_sys` 常常是导入原厂曲线时顺手写进来的（`debug_sys_curve` 那套），
+            //    让它"控制"等于对外报一个永远写不下去的 duty（`EcHal` 里 UFA3 恒 255）。
+            if (!sysOk && _hw.HasSysChannel)
+            {
+                sys = MaxOf(cpuOk ? cpu : null, gpuOk ? gpu : null);
+                sysOk = sys is not null;
+            }
             var sysCurve = CurveSys;
             var sysControlled = sysOk && sysCurve.Count > 0;
 
@@ -1558,7 +1574,8 @@ public sealed class FanCurveEngine : IDisposable
             LastTempGpu = gpuOk ? gpu : null;
             // ⚠️ `LastTempSys` 的语义是"**被 SYS 曲线用上的**温度"，只在那一路真受控时才有值。
             //    `ReleaseDuty()` 靠它决定交回时写不写第三路；没有 curve_sys 就不该有值。
-            //    界面要显示的"当前 SYS 温度"另走 `State()` 里的兜底读（不占这个字段）。
+            //    注意它**可能是上面那条退化温度**（CPU/GPU 里更热那一路）—— 那正是曲线
+            //    当时用的数，交回时按它算也是对的。
             LastTempSys = sysControlled ? sys : null;
             LastTemp = LastTempCpu;                 // 兼容字段 = CPU 那一路
             _lastTempAt = _now();                   // 交回时的"新鲜度"从这一刻算（见 ReleaseDuty）
@@ -1754,6 +1771,9 @@ public sealed class FanCurveEngine : IDisposable
             // 界面的 SYS 曲线编辑器只有这一个温度来源（CPU/GPU 另有状态卡），
             // 否则用户还没建 SYS 曲线时只能看到 "--"。读的是 `CachedStatus`，不发 WMI。
             // ⚠️ 这不改变控制：`duty_sys` 仍由 `CurveSys` 是否为空决定（见 Step）。
+            // ⚠️ 曲线在跑、而 SYS 温度读不到时，这里给的是 Step 用的那条退化温度
+            //    （CPU/GPU 里更热那一路）—— 界面上 SYS 曲线那个交点必须跟实际算的一样，
+            //    否则用户会看到"曲线按 A 画、风扇按 B 转"。
             ["temp_sys"] = LastTempSys ?? _hw.SysTemp(TimeSpan.FromSeconds(TempFreshSeconds)),
             ["min_duty"] = MinDuty,
             ["max_duty"] = MaxDuty,

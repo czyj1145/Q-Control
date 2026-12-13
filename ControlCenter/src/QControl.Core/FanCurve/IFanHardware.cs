@@ -92,6 +92,20 @@ public interface IFanHardware
     /// </para>
     /// </summary>
     double? SysTemp(TimeSpan maxAge) => null;
+
+    /// <summary>
+    /// 这台机器**到底有没有第三路**（`Device.SysChannelAllowed`：档案自己声明三风扇、
+    /// 路数来源是 profile/gpu，且本机可信）。
+    ///
+    /// <para>
+    /// 引擎用它决定两件事：① 温度读不到时能不能退化成 CPU/GPU 里更热那一路（见
+    /// <c>FanCurveEngine.Step</c>）；② 要不要为第三路算目标值。
+    /// 没有第三路的机器上 `curve_sys` 可能是导入原厂曲线时顺手写进来的，
+    /// 让它"控制"等于对外报一个永远写不下去的 duty（UFA3 恒 255）。
+    /// </para>
+    /// <para>默认 false（= 没有第三路）：两风扇机型与测试桩不用改。</para>
+    /// </summary>
+    bool HasSysChannel => false;
 }
 
 /// <summary>

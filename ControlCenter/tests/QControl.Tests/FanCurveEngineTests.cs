@@ -64,6 +64,13 @@ public sealed class FanCurveEngineTests
         public double? Gpu { get; set; }
         /// <summary>第三路温度；默认 null = 两风扇机型，引擎不该控制 SYS。</summary>
         public double? Sys { get; set; }
+
+        /// <summary>
+        /// 这台机器有没有第三路（`Device.SysChannelAllowed`）。SYS 那组用例都按三风扇机配，
+        /// 所以默认 true；要测"两风扇机 + 导入原厂曲线顺手写进来的 curve_sys"就显式关掉。
+        /// </summary>
+        public bool HasSysChannel { get; set; } = true;
+
         public Exception? ThrowOnWrite { get; set; }
 
         public void SetFans(int? cpu, int? gpu, int? sys = null)
@@ -1220,6 +1227,55 @@ public sealed class FanCurveEngineTests
         Assert.True(e.Step());
         Assert.Equal([55], hw.Writes);               // CPU 仍按 60°C = 55%
         Assert.Empty(hw.SysWrites);                  // SYS 已回到底层兜底
+    }
+
+    [Fact]
+    public void SYS温度读不到时退化用CPU和GPU里更热那一路()
+    {
+        // 现场形态：三风扇机上 0x0207 的 a2 读不出有效温度（fan3_rpm 却有值）。
+        // 以前这一路直接不控制 ⇒ SYS 曲线怎么改都不动，UFA3 被写成 max(CPU,GPU)。
+        var (e, hw, _) = Make(tweak: fan => fan["curve_sys"] = SysCurve());
+        hw.Cpu = 82;                                 // 比 GPU(55) 热
+        hw.Gpu = 55;
+        hw.Sys = null;
+
+        Assert.True(e.Step());
+
+        Assert.Equal([90], hw.SysWrites);            // SYS 曲线@82°C = 90（用的是 CPU 那侧的温度）
+        Assert.Equal(82, e.LastTempSys);
+        Assert.Equal(90, e.LastDutySys);
+        Assert.Equal(90, Assert.Single(hw.Calls).Sys);
+    }
+
+    [Fact]
+    public void SYS温度读不到时取更热的GPU()
+    {
+        var (e, hw, _) = Make(tweak: fan => fan["curve_sys"] = SysCurve());
+        hw.Cpu = 55;
+        hw.Gpu = 82;                                 // 这次是 GPU 更热
+        hw.Sys = null;
+
+        Assert.True(e.Step());
+
+        Assert.Equal([90], hw.SysWrites);
+        Assert.Equal(82, e.LastTempSys);
+    }
+
+    [Fact]
+    public void 没有第三路的机器不为SYS算目标()
+    {
+        // 两风扇机上 curve_sys 常常是导入原厂曲线时顺手写进来的（debug_sys_curve 那套）。
+        // 让它"控制"等于对外报一个永远写不下去的 duty —— EcHal 里 UFA3 恒 255。
+        var (e, hw, _) = Make(tweak: fan => fan["curve_sys"] = SysCurve());
+        hw.HasSysChannel = false;
+        hw.Sys = null;
+
+        Assert.True(e.Step());
+
+        Assert.Empty(hw.SysWrites);
+        Assert.Null(e.LastTempSys);
+        Assert.Null(e.LastDutySys);
+        Assert.Null(hw.Calls[^1].Sys);
     }
 
 }

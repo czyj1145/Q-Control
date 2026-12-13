@@ -185,6 +185,18 @@ public sealed class EcHal : IDisposable
     /// <summary>机型档案声明的风扇路数（0 = 未声明）。给"第三路要不要下发"这类判断用。</summary>
     public int Fans => _ec.Fans;
 
+    /// <summary>
+    /// 这台机器**允不允许碰第三路**（读 `0x0207`、给 UFA3 下发目标转速）——
+    /// 直接转 <see cref="Devices.Device.SysChannelAllowed"/>。
+    ///
+    /// <para>
+    /// 为什么单独暴露：`Fans >= 3` 不等于"有第三路"（靠 SKU 判上来的三路不算，
+    /// 见 2026-12-08 的判定）。曲线引擎要用同一个判据决定 SYS 温度读不到时
+    /// 能不能退化成 CPU/GPU 里更热那一路，别让它自己再猜一遍。
+    /// </para>
+    /// </summary>
+    public bool SysChannelAllowed => _device().SysChannelAllowed;
+
     public bool WritesEnabled => _writesEnabled;
 
     /// <summary>
