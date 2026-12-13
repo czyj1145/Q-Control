@@ -345,6 +345,15 @@ internal sealed class LocalApi
     /// `Vendor` = `intel` / `amd` / `other` / null（认不出来）：AMD 上 PL 与欠压**必然**都不可用，
     /// 界面据此说「不支持 AMD」，而不是含混地说「通道不可用」（见 <see cref="QControl.Core.Power.CpuVendors"/>）。
     /// </summary>
+    /// <summary>
+    /// 截图专用：假装 Intel XTU 在跑（`--ui-shot --fake-xtu`）。
+    ///
+    /// 与 <see cref="FakeVendorPresence"/> 同一套口子：这台机器没装 XTU，"XTU 接管"那一版
+    /// 界面（卡头标签、整块置灰、面板说明行）否则永远拍不到。只在截图线程里赋值，截完即退出；
+    /// **不参与写入决策**（真正的让路在后端守卫里）。
+    /// </summary>
+    internal static bool? FakeXtuRunning;
+
     public sealed record CpuPowerInfo(
         bool PlAvailable, int? Pl1, int? Pl2, bool Locked,
         bool VoltAvailable, int? CoreMv, int? CacheMv, int? GtMv, int? GtUnsliceMv,
@@ -368,7 +377,10 @@ internal sealed class LocalApi
         // 本次开机**固件（BIOS / XTU）写进 0x150 的六路偏移**（mV）：
         // `{core, cache, e_cache, gt, gt_unslice, sa}`；null = 还没采到。
         // 界面用它把「不偏移」讲清楚 —— 那是"这一路不写"，硬件仍按这份值跑。
-        JsonObject? BiosOffsets = null);
+        JsonObject? BiosOffsets = null,
+        // Intel XTU 是否在跑（主程序或 XTU3SERVICE 服务进程）：与 TsRunning 同口径，
+        // 只用于把 CPU 配置整块置灰并说清原因 —— 写入侧另有守卫。
+        bool XtuRunning = false);
 
     /// <summary>
     /// 这台机器的**固件功耗墙**（机器级一对）。null = 档案没记、也还没观测到。
@@ -394,7 +406,7 @@ internal sealed class LocalApi
             var n = _state?.CpuLimitState() ?? QControl.Hal.Sensors.PowerPlans.CpuLimitState();
             int? Int(string k) => n[k] is JsonValue v && v.TryGetValue<int>(out var i) ? i : null;
             bool? Bool(string k) => n[k] is JsonValue v && v.TryGetValue<bool>(out var i) ? i : null;
-            return new CpuPowerInfo(
+            var info = new CpuPowerInfo(
                 Bool("pl_available") == true, Int("pl1_w"), Int("pl2_w"),
                 Bool("locked") == true,
                 Bool("volt_available") == true,
@@ -409,7 +421,11 @@ internal sealed class LocalApi
                 n["configs"] as JsonObject,
                 Bool("cpu_enabled") ?? false,
                 Int("mmio_pl2_w"),
-                n["bios_offsets"] as JsonObject);
+                n["bios_offsets"] as JsonObject,
+                Bool("xtu_running") == true);
+
+            // 截图演练（--fake-xtu）：只改这份 DTO 的显示，不碰后端状态。
+            return FakeXtuRunning is { } fake ? info with { XtuRunning = fake } : info;
         }
         catch
         {

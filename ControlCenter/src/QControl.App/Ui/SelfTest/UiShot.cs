@@ -26,9 +26,14 @@ internal static class UiShot
 {
     public static int Run(AppState? state, string outPath, string? page, string? theme,
                           int width, int height, int waitMs, string? dialog = null, bool flip = false,
-                          string? toast = null, string? fakeVendor = null, bool cpuTuning = false)
+                          string? toast = null, string? fakeVendor = null, bool cpuTuning = false,
+                          bool fakeXtu = false)
     {
         var exit = 1;
+
+        // 截图专用：假装 Intel XTU 在跑（"XTU 接管"那一版界面）。只改 DTO 的显示字段，
+        // 不碰后端守卫 —— 这台机器没装 XTU，否则那一版永远拍不到。
+        LocalApi.FakeXtuRunning = fakeXtu ? true : null;
 
         // 截图专用：假装原厂不在（见 LocalApi.FakeVendorPresence）。本机装着原厂，
         // "卸载后"那一版界面（OSD 两项置灰、门槛少两段文案）否则永远拍不到。

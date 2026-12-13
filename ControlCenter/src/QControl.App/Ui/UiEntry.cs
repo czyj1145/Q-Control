@@ -65,7 +65,8 @@ internal static class UiEntry
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static int Shot(AppState? state, string path, string? page, string? theme,
                            int width, int height, int waitMs, string? dialog, bool flip,
-                           string? toast = null, string? fakeVendor = null, bool cpuTuning = false)
+                           string? toast = null, string? fakeVendor = null, bool cpuTuning = false,
+                           bool fakeXtu = false)
         => SelfTest.UiShot.Run(state, path, page, theme, width, height, waitMs, dialog, flip, toast,
-                               fakeVendor, cpuTuning);
+                               fakeVendor, cpuTuning, fakeXtu);
 }

@@ -82,7 +82,7 @@
               <Border x:Name="TsTag" Style="{StaticResource CardTag}" Margin="0,0,8,0"
                       Visibility="Collapsed"
                       ToolTip="ThrottleStop 正在运行：它按自己的设定持续守着功耗墙与电压，本页这两项暂时改不了。退出 ThrottleStop 后自动恢复。">
-                <TextBlock Text="TS 接管" Style="{StaticResource CardTagText}"
+                <TextBlock x:Name="TsTagText" Text="TS 接管" Style="{StaticResource CardTagText}"
                            Foreground="{DynamicResource WarnBrush}"/>
               </Border>
               <Border Style="{StaticResource CardTag}">

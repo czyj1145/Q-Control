@@ -530,16 +530,18 @@ internal partial class CpuTuningPanel : UserControl
     private void ApplyLockState(LocalApi.CpuPowerInfo p)
     {
         var tsOn = p.TsRunning;
+        var xtuOn = p.XtuRunning;
+        var locked = tsOn || xtuOn;      // 两个工具写的是同一批 MSR，任一个在跑都得让路
         foreach (var key in AppState.CpuConfigKeys)
             if (_rows.TryGetValue(key, out var btn))
-                btn.IsEnabled = p.CpuEnabled && !_busy && !tsOn;
+                btn.IsEnabled = p.CpuEnabled && !_busy && !locked;
 
         // 通道暂时读不到也**不锁死编辑区**：配置可以先改，通道恢复后再写入
         // （2026-12-03 用户：「不要让用户调不了 PL1/PL2，又没办法手动恢复」）。
-        // 只有 TS 接管 / 总开关关着才禁用 —— 那两种是明确的"现在别动"。
+        // 只有 TS / XTU 接管、或总开关关着才禁用 —— 那两种是明确的"现在别动"。
         // ⚠️ 先算出来再给下面各处用：原来这句排在滑块赋值之后，Pl1/Pl2 滑块拿到的是
         //    上一拍的 _canEdit —— TS 刚接管时编辑区与按钮都灰了，唯独滑块还是活的。
-        _canEdit = p.CpuEnabled && !tsOn;
+        _canEdit = p.CpuEnabled && !locked;
 
         var key2 = AppState.CpuConfigKeys.Contains(_active) ? _active : "c1";
         var name2 = (p.Configs?[key2] is JsonObject co ? Str(co, "name") : null)
@@ -562,11 +564,15 @@ internal partial class CpuTuningPanel : UserControl
         // 常态不占地方；只有"这条通道现在不按你的安排走"时才占一行说明
         // 配置没存过墙不再占这一行：数值旁已经标了「固件」，那是一句信息、不是故障。
         // 只有"现在这条通道不按你的安排走"（TS 接管 / 总开关关 / 读不到）才露脸。
-        StateLine.Visibility = p.TsRunning || !p.CpuEnabled || !hasWallBase || !msrOk
+        StateLine.Visibility = locked || !p.CpuEnabled || !hasWallBase || !msrOk
             ? Visibility.Visible : Visibility.Collapsed;
-        if (p.TsRunning)
-            StateLine.Text = "ThrottleStop 正在运行：功耗墙与欠压由它接管 —— 下面显示的是你这一套配置自己存的值，"
+        if (tsOn)
+            StateLine.Text = "ThrottleStop 正在运行：功耗墙与偏移电压由它接管 —— 下面显示的是你这一套配置自己存的值，"
                              + "不是它此刻的设定。想在这里调，先退出它。";
+        else if (xtuOn)
+            StateLine.Text = "Intel XTU 正在运行（XTU3SERVICE）：功耗墙与偏移电压由它接管 —— "
+                             + "这里写入的值会被它随后改回，界面显示的是你这一套配置自己存的值。"
+                             + "想在这里调，先退出 XTU（含它的后台服务）。";
         else if (!p.CpuEnabled)
             StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
         else if (!msrOk)
@@ -792,16 +798,24 @@ internal partial class CpuTuningPanel : UserControl
         var key = _active;
         var name = _nameLabels.TryGetValue(key, out var l) ? l.Text : key;
         ApplyButton.IsEnabled = false;
-        // null = 这一拍发现 ThrottleStop 在跑 ⇒ 一个字都不写（后端同样会拒，这里给的是人话）
-        Write<ActResult?>(() => api.CpuPower().TsRunning ? null : api.Post("/api/power/cpu-config", body),
-            r =>
+        // null = 这一拍发现 ThrottleStop / XTU 在跑 ⇒ 一个字都不写（后端同样会拒，这里给的是人话）
+        Write<(ActResult? Res, bool Ts, bool Xtu)>(() =>
             {
-                if (r is not { } res)
+                var p = api.CpuPower();
+                return p.TsRunning || p.XtuRunning
+                    ? (null, p.TsRunning, p.XtuRunning)
+                    : (api.Post("/api/power/cpu-config", body), false, false);
+            },
+            v =>
+            {
+                if (v.Res is not { } res)
                 {
-                    Notice?.Invoke("ThrottleStop 正在运行：先退出它，再在这里调整。", false);
+                    Notice?.Invoke(v.Ts
+                        ? "ThrottleStop 正在运行：请先退出它，再在此调整。"
+                        : "Intel XTU 正在运行（含 XTU3SERVICE 服务）：请先退出，再在此调整。", false);
                     return;
                 }
-                // ⚠️ 别写进 StateLine：那一行常态是收起的（只在 TS 接管 / 总开关关着时露脸），
+                // ⚠️ 别写进 StateLine：那一行常态是收起的（只在接管 / 总开关关着时露脸），
                 //    写进去等于"点了没反应"。操作回执一律走 Notice（托管方弹提示条）。
                 Notice?.Invoke(res.Ok ? $"已写进「{name}」并生效。" : res.Why("应用失败"), res.Ok);
             });

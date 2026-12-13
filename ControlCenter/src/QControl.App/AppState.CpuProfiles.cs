@@ -69,6 +69,16 @@ public sealed partial class AppState
     public bool TsRunning => QControl.Hal.Msr.ThrottleStopGuard.IsRunning();
 
     /// <summary>
+    /// Intel XTU 是否在跑（主程序或 XTU3SERVICE 服务进程）—— 同样**只用于界面提示**。
+    ///
+    /// 它与我们写同一批 MSR（0x150 / 0x610），在应用配置 / 系统恢复时重写自己那份；
+    /// 写入侧已在 `SetCpuLimit` 里拒绝（不靠界面置灰兜底）。
+    /// ⚠️ 它的常驻形态是**服务**：只开过界面、早退出了也可能还在跑，所以按进程前缀判，
+    ///    不能看窗口在不在。
+    /// </summary>
+    public bool XtuRunning => QControl.Hal.Msr.XtuGuard.IsRunning();
+
+    /// <summary>
     /// CPU 配置总开关（**默认关**，2026-11-29 用户定：「CPU 配置应该默认关闭，默认配置一」）。
     ///
     /// 关着时**一个字节都不往 MSR 写**：采样线程直接返回、开机 / 唤醒重放也不跑
@@ -519,6 +529,8 @@ public sealed partial class AppState
         o["cpu_enabled"] = CpuConfigEnabled;
         // TS 在跑 ⇒ 界面把 CPU 配置那几块置灰（只读不写；进程检测只用于显示，不参与写入判定）
         o["ts_running"] = TsRunning;
+        // XTU 同理（它的常驻形态是 XTU3SERVICE 服务进程，窗口关掉也还在）
+        o["xtu_running"] = XtuRunning;
         o["dptf_pl1_ref_w"] = mode is null ? null : Current.DptfPl1For(mode);
         o["mmio_pl2_w"] = live?.Pl2Watts;
 

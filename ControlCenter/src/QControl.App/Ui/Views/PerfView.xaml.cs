@@ -1105,7 +1105,7 @@ public partial class PerfView : UserControl
     {
         // 诊断：这一块的内容只在**变化时**打一行（5 秒一趟，别刷日志）。
         // 2026-11-28 排「PL1/PL2 一直显示读取中」用的：能一眼分开"没读到"与"读到了没渲染"。
-        var sig = $"{p.Vendor}/{p.PlAvailable}/{p.Pl1}/{p.Pl2}/{p.VoltAvailable}/{p.TsRunning}/{p.TuneReason}";
+        var sig = $"{p.Vendor}/{p.PlAvailable}/{p.Pl1}/{p.Pl2}/{p.VoltAvailable}/{p.TsRunning}/{p.XtuRunning}/{p.TuneReason}";
         if (sig != _cpuSig)
         {
             _cpuSig = sig;
@@ -1145,19 +1145,30 @@ public partial class PerfView : UserControl
 
         SyncCpuState(p);
 
-        // 卡片右上角那个橙色「TS 接管」标签：只要它在跑就点亮（哪怕 MSR 也读不到，
+        // 卡片右上角那个橙色「TS / XTU 接管」标签：只要对方在跑就点亮（哪怕 MSR 也读不到，
         // 那更该让人知道页面上少的那两块是被谁拿走的）。同时运行的兼容，不是依赖。
-        var tsTag = p.TsRunning ? Visibility.Visible : Visibility.Collapsed;
+        var tagOn = p.TsRunning || p.XtuRunning;
+        var tsTag = tagOn ? Visibility.Visible : Visibility.Collapsed;
         if (TsTag.Visibility != tsTag) TsTag.Visibility = tsTag;
+        if (tagOn)
+        {
+            TsTagText.Text = p.TsRunning ? "TS 接管" : "XTU 接管";
+            TsTag.ToolTip = p.TsRunning
+                ? "ThrottleStop 正在运行：它按自己的设定持续守着功耗墙与偏移电压，本页这两项暂时改不了。退出 ThrottleStop 后自动恢复。"
+                : "Intel XTU 正在运行（含 XTU3SERVICE 服务）：它会在应用配置或系统恢复时改写功耗墙与偏移电压，"
+                  + "本页这两项暂时改不了。退出 XTU 后自动恢复。";
+        }
 
-        // 面板开着时同步 TS 状态（面板只在"变成可见"时自己拉一次真值）
+        // 面板开着时同步接管状态（面板只在"变成可见"时自己拉一次真值）
         // ⚠️ 只同步启用态 / 提示行，别用 Refresh()（= 全量 Reload）：那会把用户拖了
         //    但还没点「应用」的滑块冲回已存值（2026-11-29）。
+        // ⚠️ 判据是"有没有被接管"（TS 或 XTU），不是只看 TS：XTU 起来时面板同样要立刻置灰。
+        var driveTaken = p.TsRunning || p.XtuRunning;
         if (CpuPanel.Visibility == Visibility.Visible)
         {
-            if (_panelTsOn != p.TsRunning)
+            if (_panelTsOn != driveTaken)
             {
-                _panelTsOn = p.TsRunning;
+                _panelTsOn = driveTaken;
                 CpuPanel.RefreshTsState(p);
             }
         }
@@ -1183,24 +1194,32 @@ public partial class PerfView : UserControl
         //    "看着能操作、其实一定失败"比一片灰更误导。卡头那颗橙色「TS 接管」标签照旧
         //    说明原因，灰只表示"现在改不了"，不表示这块废了。
         var tsOn = p.TsRunning;
-        // ⚠️ TS 在跑 ⇒ 连「详细 ›」也不让点（2026-11-29 21:34 用户：「改成详细也不能点」，
+        // ⚠️ Intel XTU 与 TS 是同一类"另一个主人"：它常驻的是 XTU3SERVICE 服务进程，
+        //    界面上看不见窗口，但每次它应用配置 / 系统恢复都会把我们的写入改回去。
+        var xtuOn = p.XtuRunning;
+        var locked = driveTaken;
+        // ⚠️ TS / XTU 在跑 ⇒ 连「详细 ›」也不让点（2026-11-29 21:34 用户：「改成详细也不能点」，
         //    推翻当天早些时候"别拦门、进去看看"的那条）：进去看到的每个控件都是灰的，
         //    放人进去只是白跑一趟。总开关关掉同款处理。
-        var cpuLocked = !p.CpuEnabled || tsOn;
+        var cpuLocked = !p.CpuEnabled || locked;
         CpuDetailLink.IsHitTestVisible = !cpuLocked;
         CpuDetailLink.Opacity = cpuLocked ? 0.4 : 1.0;
         // 三行的灰来自 PlanRow 模板的禁用触发器（IsEnabled=false 时整行 0.45），
         // 这里**只管标题**那一行 —— 别再给 CfgRows 叠一层 opacity，叠加会暗到看不见字。
-        CpuEntryLabel.Opacity = cpuLocked || tsOn ? 0.45 : 1.0;
-        CpuCfgSwitch.IsEnabled = !tsOn;
+        CpuEntryLabel.Opacity = cpuLocked ? 0.45 : 1.0;
+        CpuCfgSwitch.IsEnabled = !locked;
         CpuCfgSwitch.ToolTip = tsOn
-            ? "ThrottleStop 正在运行：它守着功耗墙与电压，这里改了也会被它改回 —— 先退出它"
-            : "CPU 配置总开关：关掉就交回固件墙，不再按配置写 CPU";
+            ? "ThrottleStop 正在运行：它守着功耗墙与偏移电压，这里改了也会被它改回 —— 请先退出"
+            : xtuOn
+                ? "Intel XTU 正在运行（XTU3SERVICE）：它会在应用配置或系统恢复时改写同一批 MSR —— 请先退出"
+                : "CPU 配置总开关：关闭后交回固件功耗墙，不再按配置写 CPU";
         CpuDetailLink.ToolTip = tsOn
-            ? "ThrottleStop 正在运行：CPU 配置整块只读（连这里也进不去），先退出它"
-            : !p.CpuEnabled
-                ? "CPU 配置总开关已关闭：先打开开关"
-                : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）";
+            ? "ThrottleStop 正在运行：CPU 配置整块只读（连这里也进不去），请先退出"
+            : xtuOn
+                ? "Intel XTU 正在运行：CPU 配置整块只读（连这里也进不去），请先退出 XTU"
+                : !p.CpuEnabled
+                    ? "CPU 配置总开关已关闭：请先打开开关"
+                    : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）";
         // 外面这张卡能"看 + 切"三套配置（但不能调数值，调数值要进详细视图）。
         if (p.Configs is { } cfgAll)
         {
@@ -1215,7 +1234,7 @@ public partial class PerfView : UserControl
                 var p2 = Int(c, "pl2_w");
                 _cfgVals[key].Text = p1 is { } w1 ? w1 + (p2 is { } w2 ? " / " + w2 : "") + " W" : "—";
                 btn.Style = (Style)FindResource(key == _activeConfig ? "PlanRowOn" : "PlanRow");
-                btn.IsEnabled = p.CpuEnabled && !tsOn;   // 总开关关掉 / TS 在跑 ⇒ 都不能切
+                btn.IsEnabled = p.CpuEnabled && !locked;   // 总开关关掉 / TS、XTU 在跑 ⇒ 都不能切
             }
         }
 
@@ -1887,11 +1906,16 @@ public partial class PerfView : UserControl
                 Toast("CPU 配置总开关已关闭：先打开开关", false);
                 return;
             }
-            // ⚠️ TS 在跑 ⇒ 也不让进（2026-11-29 21:34 用户：「改成详细也不能点」）：里面每个控件
+            // ⚠️ TS / XTU 在跑 ⇒ 也不让进（2026-11-29 21:34 用户：「改成详细也不能点」）：里面每个控件
             //    都是灰的，进去只能白跑。IsHitTestVisible 已挡住鼠标，这里再兜一次键盘 / 代码路径。
             if (st.TsRunning)
             {
-                Toast("ThrottleStop 正在运行：先退出它，再进 CPU 调校", false);
+                Toast("ThrottleStop 正在运行：请先退出，再进入 CPU 调校", false);
+                return;
+            }
+            if (st.XtuRunning)
+            {
+                Toast("Intel XTU 正在运行（含 XTU3SERVICE 服务）：请先退出，再进入 CPU 调校", false);
                 return;
             }
             SysModeView.Visibility = Visibility.Collapsed;
@@ -2025,8 +2049,9 @@ public partial class PerfView : UserControl
     /// </summary>
     private void SyncCpuState(LocalApi.CpuPowerInfo p)
     {
-        CpuStateBox.Visibility = p.TsRunning ? Visibility.Collapsed : Visibility.Visible;
-        if (p.TsRunning) return;
+        // 另一个主人接管时这里让位：卡头由「TS 接管 / XTU 接管」那颗标签说明原因。
+        CpuStateBox.Visibility = p.TsRunning || p.XtuRunning ? Visibility.Collapsed : Visibility.Visible;
+        if (p.TsRunning || p.XtuRunning) return;
 
         string text;
         string? tip = null;

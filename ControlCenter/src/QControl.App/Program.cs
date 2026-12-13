@@ -159,6 +159,7 @@ internal static class Program
                   --page <key>         打开时停在指定页：dash/perf/cool/light/sys/hw/about/set
                   --ui-shot <png>      渲染一张界面截图后退出（截图即冒烟，见 Ui/SelfTest/UiShot.cs）
                   --ui-cpu-tuning     截图时直接进 CPU 调校详情（配合 --page perf）
+                  --fake-xtu          截图时假装 Intel XTU 在跑（拍「XTU 接管」那一版界面）
                   --ui-shot-target <n> 截图时让背光页停在某颗灯珠上：logo / tail（联动开关按选中切换）
                   --tray-menu-shot <png> 把托盘右键菜单渲成 <png>-dark / -light 两张后退出
                   --osd-shot <png>     把 OSD 卡片渲成 <png>-dark / -light 两张后退出
@@ -676,7 +677,7 @@ internal static class Program
         if (shotPath is not null)
         {
             var code = UiEntry.Shot(state, shotPath, uiPage, shotTheme, shotWidth, shotHeight, shotWait, shotDialog, shotFlip, shotToast,
-                                    ArgValue(argv, "--fake-vendor"), shotCpuTuning);
+                                    ArgValue(argv, "--fake-vendor"), shotCpuTuning, argv.Contains("--fake-xtu"));
             try { state?.Fan.Stop(release: true); } catch { /* 退出路径不抛 */ }
             state?.Dispose();
             return code;

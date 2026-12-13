@@ -120,6 +120,12 @@ public static class CpuPowerBoot
             return false;
         }
 
+        if (XtuGuard.IsRunning())
+        {
+            Console.WriteLine("[cpu] 固件基线跳过：Intel XTU 正在运行，此刻 0x150 里是它的设定");
+            return false;
+        }
+
         if (!EnsureDriver())
         {
             Console.WriteLine("[cpu] 固件基线跳过：MSR 通道不可用");
@@ -274,6 +280,13 @@ public static class CpuPowerBoot
         if (ThrottleStopGuard.IsRunning())
         {
             Console.WriteLine("[cpu] 重放跳过：ThrottleStop 正在运行（功耗墙与电压由它接管，我们一个字节都不写）");
+            return (true, false);
+        }
+
+        // XTU 同理：它会在应用配置 / 系统恢复时重写同一批 MSR，我们这一笔随后会被改回。
+        if (XtuGuard.IsRunning())
+        {
+            Console.WriteLine("[cpu] 重放跳过：Intel XTU 正在运行（功耗墙与偏移电压由它接管，我们一个字节都不写）");
             return (true, false);
         }
 
