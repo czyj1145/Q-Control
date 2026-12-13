@@ -124,6 +124,9 @@ internal static class Program
         var shotToast = ArgValue(argv, "--ui-toast");
         // 截图前在活窗口里切一次主题（暗↔亮）：验证"切主题后界面有没有跟着变"。
         var shotFlip = argv.Contains("--flip");
+        // 截图时直接进 CPU 调校详情（--ui-cpu-tuning）：那张面板没有独立页键，
+        // 平时只能点「详细 ›」进去 —— 版式回归（偏移电压那几行 + 固件说明）得能反复拍。
+        var shotCpuTuning = argv.Contains("--ui-cpu-tuning");
         // 托盘菜单元图（暗/亮各一张）：菜单是分层窗口，走不了 --ui-shot，只能直接渲位图。
         var menuShot = ArgValue(argv, "--tray-menu-shot");
         // OSD 卡片元图（暗/亮各一张）：同理，OSD 是分层窗口 + 位图，只能直接渲。
@@ -155,6 +158,7 @@ internal static class Program
                   --show               只把已知实例的界面叫到前台，然后退出（不起后端、不提权）
                   --page <key>         打开时停在指定页：dash/perf/cool/light/sys/hw/about/set
                   --ui-shot <png>      渲染一张界面截图后退出（截图即冒烟，见 Ui/SelfTest/UiShot.cs）
+                  --ui-cpu-tuning     截图时直接进 CPU 调校详情（配合 --page perf）
                   --ui-shot-target <n> 截图时让背光页停在某颗灯珠上：logo / tail（联动开关按选中切换）
                   --tray-menu-shot <png> 把托盘右键菜单渲成 <png>-dark / -light 两张后退出
                   --osd-shot <png>     把 OSD 卡片渲成 <png>-dark / -light 两张后退出
@@ -672,7 +676,7 @@ internal static class Program
         if (shotPath is not null)
         {
             var code = UiEntry.Shot(state, shotPath, uiPage, shotTheme, shotWidth, shotHeight, shotWait, shotDialog, shotFlip, shotToast,
-                                    ArgValue(argv, "--fake-vendor"));
+                                    ArgValue(argv, "--fake-vendor"), shotCpuTuning);
             try { state?.Fan.Stop(release: true); } catch { /* 退出路径不抛 */ }
             state?.Dispose();
             return code;

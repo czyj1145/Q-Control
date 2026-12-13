@@ -1899,6 +1899,18 @@ public partial class PerfView : UserControl
         }, lane: "cpu-entry");
     }
 
+    /// <summary>
+    /// 截图用（`--ui-cpu-tuning`）：直接进 CPU 调校详情，**不走点击那条路**。
+    /// 那条路会先看总开关 / ThrottleStop，截图机不一定开着 —— 而版式回归恰恰需要拍到它。
+    /// 只切可见性 + 拉一次真值，不写任何配置、不碰硬件。
+    /// </summary>
+    internal void OpenCpuTuningForShot()
+    {
+        SysModeView.Visibility = Visibility.Collapsed;
+        CpuPanel.Visibility = Visibility.Visible;
+        CpuPanel.Refresh();
+    }
+
     private void CpuPanel_Back(object? sender, EventArgs e)
     {
         CpuPanel.Visibility = Visibility.Collapsed;
