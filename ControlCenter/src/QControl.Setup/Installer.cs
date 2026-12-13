@@ -660,18 +660,37 @@ internal static class Installer
     /// 这里先建目录、再用 icacls 断开继承并只授 SYSTEM + Administrators 完全控制，
     /// 本机其他用户对脚本连写都写不进去。加固失败也继续（至少不在 %TEMP% 里）。
     /// </summary>
-    private static string ScriptDir()
+    private static string ScriptDir(string? runId = null)
     {
         var root = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         if (string.IsNullOrEmpty(root)) root = Path.GetTempPath();     // 极端兜底
         var dir = Path.Combine(root, "Q-Control", "setup-tmp");
+
+        // ProgramData\Q-Control 对普通用户是可写的。若 setup-tmp 被预先换成联接点，
+        // 提权的 icacls 与后面的脚本写入都会落到攻击者指定的位置 ⇒ 提权执行他的代码。
         Directory.CreateDirectory(dir);
+        RejectLink(dir);
 
         // S-1-5-18 = SYSTEM，S-1-5-32-544 = Administrators（SID 不随系统语言变）
         var rc = RunHidden("icacls.exe",
             $"\"{dir}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F /C /Q", 15000);
         if (rc != 0) Log.Warn($"清理脚本目录加固失败（icacls 返回 {rc}）：{dir}");
-        return dir;
+        if (runId is null) return dir;
+
+        // ⚠️ 每次脚本独占一层随机子目录。脚本结尾的 rd "%~dp0" 只删自己这一层：
+        // 共用一层时，删安装目录的脚本与删占用文件的脚本并发，先结束的那个会把
+        // 另一个仍在逐行读取的脚本所在目录删掉，后一个常常半路停住、清理没做完。
+        var run = Path.Combine(dir, "run-" + runId);
+        Directory.CreateDirectory(run);
+        RejectLink(run);
+        return run;
+    }
+
+    /// <summary>路径已经是链接 / 联接点就拒绝（提权进程不能顺着它写脚本）。</summary>
+    private static void RejectLink(string path)
+    {
+        if ((new DirectoryInfo(path).Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new SetupException("清理脚本目录被换成了符号链接 / 联接点，已拒绝写脚本：" + path);
     }
 
     /// <summary>写一个临时 .cmd 并在隐藏窗口里放它自己跑（脚本末尾会把自己也删掉）。</summary>
@@ -679,8 +698,11 @@ internal static class Installer
     {
         try
         {
-            var dir = ScriptDir();
-            var cmd = Path.Combine(dir, prefix + Guid.NewGuid().ToString("N") + ".cmd");
+            var id = Guid.NewGuid().ToString("N");
+            var dir = ScriptDir(id);
+            var cmd = Path.Combine(dir, prefix + id + ".cmd");
+            // 加固之后再核一次：目录在检查与写盘之间被人换成链接的窗口里，宁可不写。
+            RejectLink(dir);
             File.WriteAllText(cmd, content, Encoding.Default);   // cmd.exe 认的是 OEM 代码页
 
             var psi = new ProcessStartInfo("cmd.exe")
