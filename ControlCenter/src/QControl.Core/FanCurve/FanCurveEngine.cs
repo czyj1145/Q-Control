@@ -45,6 +45,17 @@ public sealed class FanCurveEngine : IDisposable
     /// </summary>
     public const double TempFreshSeconds = 10.0;
 
+    /// <summary>
+    /// 判 SYS 温度"是不是镜像"要求 CPU 与 GPU 至少差这么多度（见 <see cref="Step"/>）。
+    ///
+    /// 两路差不多时 a2 等于谁都说明不了问题 —— 凉机三路都停在 45 上下，相等是常态，
+    /// 拿那种样本判会得出完全相反的结论。
+    /// </summary>
+    public const double SysEchoDelta = 5.0;
+
+    /// <summary>判镜像至少要这么多拍"CPU/GPU 明显不同"的样本（约 3 秒）。</summary>
+    public const int SysEchoHits = 3;
+
     private readonly IFanHardware _hw;
     private readonly ModelStore _model;
     private readonly Func<double> _now;          // Unix 秒
@@ -112,6 +123,15 @@ public sealed class FanCurveEngine : IDisposable
     /// </summary>
     private double _lastTempAt;
     private int _failStreak;
+
+    /// <summary>
+    /// SYS 温度"是镜像"的票数 / 例外票数（见 <see cref="Step"/> 里那段判别）。
+    /// 只在 CPU 与 GPU 明显不同的样本上投票，跨 Start/Stop 保留 —— 机器不会中途换。
+    /// </summary>
+    private int _sysEchoHits;
+    private int _sysOwnHits;
+    /// <summary>判定结果只播报一次，别每秒刷一行日志。</summary>
+    private bool _sysEchoLogged;
     private int _gen;
     private volatile bool _stop;
     private Thread? _thread;
@@ -1547,25 +1567,47 @@ public sealed class FanCurveEngine : IDisposable
             // 第三路（SYS）：温度来自另一条子命令（0x0207 a2），而**控制**要额外满足
             // "配置里有 curve_sys"。没配就是不控制 —— 此时 EcHal.On 三风扇机型让 SYS 跟
             // max(CPU,GPU)，两风扇机型直接 255（= 忽略），都是既有行为，一个字节都不变。
-            var sys = _hw.SysTemp(TimeSpan.FromSeconds(TempFreshSeconds));
-            var sysOk = sys is { } s && s > TempValidLo && s < TempValidHi;
+            var sysRaw = _hw.SysTemp(TimeSpan.FromSeconds(TempFreshSeconds));
+            var sysRawOk = sysRaw is { } s0 && s0 > TempValidLo && s0 < TempValidHi;
 
-            // ⚠️ SYS 曲线的温度取 **SYS / CPU / GPU 三路里最热的那个**（2026-12-13 现场定）。
+            // ---- 先判 a2 到底是"独立 SYS 传感器"还是"固件拿另一路温度填的字节" ----
             //
-            // 为什么不能只听 a2：这批广达三风扇机上 `0x0207` 的 a2 **恒等于 GPU 温度**
-            // （两风扇 NL5 上早就观察到 a2 镜像 GPU，现在确认三风扇机也一样）。只听它 ⇒
-            // CPU 明明比 GPU 热十几度，SYS 还是按 GPU 那个数在跑，用户看到的是
-            // 「SYS 温度跟着 GPU、CPU 再热也不跟」。
+            // 现场（2026-12-13，隐星 G16 采集包）：CPU 60/61℃、GPU 47/48℃ 时，a2 四次采样
+            // **全部等于 GPU 温度**（47/47、48/48、48/48、47/47）—— 这个字节就是 GPU 温度的副本。
+            // 只听它 ⇒ CPU 比 GPU 热十几度，SYS 还是按 GPU 那个数在跑。
             //
-            // 取最热那一路是**安全方向**：第三路本来就是散热兜底，按更热的数跑只会更凉、
-            // 不会更热；a2 真的是一颗独立 SYS 传感器、且它最热时，仍然按它算。
+            // 怎么区分（只有一种可靠样本）：**CPU 与 GPU 明显不同**的那几拍。两路差不多时
+            // a2 等于谁都说明不了问题（凉机三路都停在 45 上下，相等是常态）。
+            //   · 这种样本里 a2 恒等于其中一路 ⇒ 是镜像（固件拿那一路填的）；
+            //   · a2 与两路都不等 ⇒ 是真的独立传感器，照旧按它自己的温度算。
+            // 判据要求"镜像样本占压倒多数"（≥3 拍且 ≥4 倍于例外），容忍两帧读取时差
+            // 造成的偶发 1℃ 不一致。
+            if (sysRawOk && cpuOk && gpuOk && Math.Abs(cpu!.Value - gpu!.Value) >= SysEchoDelta)
+            {
+                if (sysRaw == cpu || sysRaw == gpu) _sysEchoHits++;
+                else _sysOwnHits++;
+            }
+            var sysEcho = _sysEchoHits >= SysEchoHits && _sysOwnHits * 4 <= _sysEchoHits;
+            if (sysEcho && !_sysEchoLogged)
+            {
+                _sysEchoLogged = true;
+                Console.WriteLine("[fancurve] SYS 温度判定：0x0207 的 a2 恒等于 CPU/GPU 温度"
+                                  + $"（{_sysEchoHits} 拍镜像 / {_sysOwnHits} 拍例外），"
+                                  + "按三路里最热那一路调速");
+            }
+
+            var sys = sysRaw;
+            var sysOk = sysRawOk;
+
+            // ⚠️ 镜像 / 读不到 ⇒ 退到 **CPU 与 GPU 里更热的那一路**；真传感器 ⇒ 照旧用它。
+            //    取最热是**安全方向**：第三路本来就是散热兜底，按更热的数跑只会更凉、不会更热。
             //
             // ⚠️ 只有**这台机器真有第三路**（`HasSysChannel`）才这么算：两风扇机上
             //    `curve_sys` 常常是导入原厂曲线时顺手写进来的（`debug_sys_curve` 那套），
             //    让它"控制"等于对外报一个永远写不下去的 duty（`EcHal` 里 UFA3 恒 255）。
-            if (_hw.HasSysChannel)
+            if (_hw.HasSysChannel && (!sysOk || sysEcho))
             {
-                sys = MaxOf(MaxOf(sysOk ? sys : null, cpuOk ? cpu : null), gpuOk ? gpu : null);
+                sys = MaxOf(cpuOk ? cpu : null, gpuOk ? gpu : null);
                 sysOk = sys is not null;
             }
             var sysCurve = CurveSys;
@@ -1577,8 +1619,8 @@ public sealed class FanCurveEngine : IDisposable
             LastTempGpu = gpuOk ? gpu : null;
             // ⚠️ `LastTempSys` 的语义是"**被 SYS 曲线用上的**温度"，只在那一路真受控时才有值。
             //    `ReleaseDuty()` 靠它决定交回时写不写第三路；没有 curve_sys 就不该有值。
-            //    注意它**可能是上面那条"三路里最热"的温度** —— 那正是曲线当时用的数，
-            //    交回时按它算也是对的。
+            //    真传感器时它是 a2；判定为镜像（或 a2 读不到）时它是 CPU/GPU 里更热那一路 ——
+            //    那正是曲线当时用的数，交回时按它算也是对的。
             LastTempSys = sysControlled ? sys : null;
             LastTemp = LastTempCpu;                 // 兼容字段 = CPU 那一路
             _lastTempAt = _now();                   // 交回时的"新鲜度"从这一刻算（见 ReleaseDuty）
@@ -1774,9 +1816,9 @@ public sealed class FanCurveEngine : IDisposable
             // 界面的 SYS 曲线编辑器只有这一个温度来源（CPU/GPU 另有状态卡），
             // 否则用户还没建 SYS 曲线时只能看到 "--"。读的是 `CachedStatus`，不发 WMI。
             // ⚠️ 这不改变控制：`duty_sys` 仍由 `CurveSys` 是否为空决定（见 Step）。
-            // ⚠️ 曲线在跑时，这里给的是 Step 用的那条温度（SYS/CPU/GPU 三路里最热的那个）——
-            //    界面上 SYS 曲线那个交点必须跟实际算的一样，否则用户会看到
-            //    "曲线按 A 画、风扇按 B 转"。
+            // ⚠️ 曲线在跑时，这里给的是 Step 实际用的那条温度：a2 是真传感器时就是 a2，
+            //    判定为镜像（或读不到）时是 CPU/GPU 里更热那一路 —— 界面上 SYS 曲线那个
+            //    交点必须跟实际算的一样，否则用户会看到"曲线按 A 画、风扇按 B 转"。
             ["temp_sys"] = LastTempSys ?? _hw.SysTemp(TimeSpan.FromSeconds(TempFreshSeconds)),
             ["min_duty"] = MinDuty,
             ["max_duty"] = MaxDuty,

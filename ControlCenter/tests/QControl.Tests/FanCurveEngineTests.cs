@@ -1165,7 +1165,7 @@ public sealed class FanCurveEngineTests
     public void 第三路按自己的曲线和自己的温度独立调速()
     {
         var (e, hw, _) = Make(tweak: fan => fan["curve_sys"] = SysCurve());
-        hw.Sys = 70;                                 // SYS 是三路里最热的（CPU 60 / GPU 55）
+        hw.Sys = 70;                                 // 与 CPU(60)/GPU(55) 都不同 ⇒ 判成真传感器
 
         Assert.True(e.Step());
 
@@ -1177,45 +1177,71 @@ public sealed class FanCurveEngineTests
     }
 
     [Fact]
-    public void CPU升速时SYS按最热温度重算而不是抄CPU的占空比()
+    public void 真传感器时CPU升速不改SYS的目标()
     {
         // 两条老坑合起来：① `EcHal.SetFans(sys: null)` 不是"别动第三路" —— 三风扇机型会
-        // 把它改成 max(CPU, GPU)，所以 SYS 必须**始终带上自己的目标值**；② SYS 的目标
-        // 来自 SYS 曲线，不是 CPU 的占空比（这里 CPU 95%、SYS 90%，两个数不一样）。
+        // 把它改成 max(CPU, GPU)，所以 SYS 必须**始终带上自己的目标值**；② a2 是真传感器时
+        // 就按它自己的温度算，CPU 热到 82 也不该把 SYS 的 75% 顶成 95%。
         var (e, hw, now) = Make(tweak: fan => fan["curve_sys"] = SysCurve());
-        hw.Sys = 70;                                 // 三路里最热：SYS 曲线@70°C = 75
+        hw.Sys = 70;                                 // SYS 曲线@70°C = 75
         Assert.True(e.Step());
         Assert.Equal(75, Assert.Single(hw.Calls).Sys);
 
-        // CPU 升到 82（比 SYS 的 70 更热）⇒ 曲线温度取最热那一路 = 82。
+        // CPU 60 → 82（曲线 55 → 95，远超迟滞）；SYS 温度不动、且它与 CPU/GPU 都不等 ⇒ 仍是真传感器
         hw.Cpu = 82;
         now[0] += 10;                                // 过掉 min_interval
         Assert.True(e.Step());
 
         var call = hw.Calls[^1];
-        Assert.Equal(95, call.Cpu);                  // CPU 曲线@82°C
+        Assert.Equal(95, call.Cpu);
         Assert.Null(call.Gpu);                       // GPU 没变 ⇒ 仍传 null，保持 EC 当前值
-        Assert.Equal(90, call.Sys);                  // SYS 曲线@82°C，不是 CPU 的 95
-        Assert.Equal(90, e.LastDutySys);
-        Assert.Equal(82, e.LastTempSys);
+        Assert.Equal(75, call.Sys);                  // SYS 仍是它自己的目标，没被 CPU 顶掉
+        Assert.Equal(75, e.LastDutySys);
+        Assert.Equal(70, e.LastTempSys);
     }
 
     [Fact]
-    public void SYS温度恒等于GPU时按CPU更热的那个算()
+    public void SYS温度恒等于GPU时判成镜像并按CPU更热的那个算()
     {
-        // 现场形态：三风扇机上 0x0207 的 a2 恒等于 GPU 温度 —— CPU 比 GPU 高十几度，
-        // SYS 还是按 GPU 那个数在跑（用户报"CPU 更热也跟 GPU"）。
-        var (e, hw, _) = Make(tweak: fan => fan["curve_sys"] = SysCurve());
+        // 现场形态（隐星 G16 采集包）：CPU 60/61℃、GPU 47/48℃，a2 四拍全部等于 GPU 温度。
+        // 判别要几拍"CPU 与 GPU 明显不同"的样本才下结论，所以这里连走三拍。
+        var (e, hw, now) = Make(tweak: fan => fan["curve_sys"] = SysCurve());
         hw.Cpu = 82;
         hw.Gpu = 55;
         hw.Sys = 55;                                 // a2 镜像 GPU
 
-        Assert.True(e.Step());
+        Assert.True(e.Step());                       // 第 1 拍：还没判出来，先按 a2
+        now[0] += 10;
+        Assert.True(e.Step());                       // 第 2 拍
+        now[0] += 10;
+        Assert.True(e.Step());                       // 第 3 拍：判成镜像
 
-        Assert.Equal([90], hw.SysWrites);            // SYS 曲线@82°C = 90（用的是 CPU 的温度）
+        Assert.Equal(90, hw.SysWrites[^1]);          // SYS 曲线@82°C = 90（用的是 CPU 的温度）
         Assert.Equal(82, e.LastTempSys);
-        Assert.Equal(90, Assert.Single(hw.Calls).Sys);
+        Assert.Equal(90, e.LastDutySys);
+        Assert.Equal(90, hw.Calls[^1].Sys);
     }
+
+    [Fact]
+    public void CPU与GPU温度接近时不判镜像()
+    {
+        // 两路差不多时 a2 等于谁都说明不了问题（凉机三路都停在 45 上下），不能据此判镜像。
+        var (e, hw, now) = Make(tweak: fan => fan["curve_sys"] = SysCurve());
+        hw.Cpu = 58;
+        hw.Gpu = 57;                                 // 差 1℃，样本没有判别力
+        hw.Sys = 57;
+
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.True(e.Step());
+            now[0] += 10;
+        }
+
+        // 没判成镜像 ⇒ 仍按 a2 的 57℃：SYS 曲线@57°C = 55.5 → 银行家舍入 56
+        Assert.Equal(57, e.LastTempSys);
+        Assert.Equal(56, e.LastDutySys);
+    }
+
 
     [Fact]
     public void 没有SYS曲线时第三路交给底层兜底()
