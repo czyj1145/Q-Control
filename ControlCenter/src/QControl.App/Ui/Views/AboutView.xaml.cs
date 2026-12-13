@@ -408,7 +408,7 @@ public partial class AboutView : UserControl
             // 那一步用户没法预防，我们至少让他能粘回来（提示里会说明，不做暗地里的搬运）。
             try { Clipboard.SetText(_adoptIssueBody ?? ""); } catch { /* 剪贴板被占着就算了 */ }
 
-            Toast("已打开提交页：把刚选中的 .json 拖进去（摘要在剪贴板，正文丢了就粘回去）", true);
+            Toast("已打开提交页：把刚选中的 .json 拖进去 —— 没有附件无法适配（摘要在剪贴板）", true);
         }
         catch (Exception ex)
         {
@@ -422,9 +422,15 @@ public partial class AboutView : UserControl
     /// <summary>
     /// 提交页正文。**只写适配需要的、且不含隐私的**：机型名、程序版本、采集结论、
     /// 文件名（不带完整路径 —— 路径里有用户名）。
+    ///
+    /// 未适配机型额外列三行**硬件实物**（2026-12-13）：风扇几把、键盘之外有没有独立灯珠、
+    /// 键盘是不是分区背光。这三项 EC 永远自报不出来 —— 风扇只有"转起来才看得见的计数"，
+    /// Logo / 尾灯是否物理存在、分区边界都在机身上。以前正文只问"原厂能不能调风扇"，
+    /// 作者接到包仍得回帖追问一轮，或者把一个不存在的灯写进档案（机械师曙光16 那次靠用户
+    /// 口头确认）。已适配机型不谈这些：那台机器的档案已经定稿，这一份包只用于回归对照。
     /// </summary>
     private static string IssueBody(JsonObject? raw, bool probe, bool layoutVerified,
-                                    QControl.Core.Devices.VendorPresence presence)
+                                    QControl.Core.Devices.VendorPresence presence, bool trusted)
     {
         var name = Text(raw?["name"]);
         var samples = raw?["samples"]?.ToJsonString() ?? "?";
@@ -449,16 +455,32 @@ public partial class AboutView : UserControl
                 : $"性能档 {(perf ? "读回一致" : "没对上")} / 键盘背光 {(light ? "读回一致" : "没对上")} / 风扇按设计未验证");
         }
 
+        if (!trusted)
+        {
+            // 先把程序这边认到的路数摆出来（没有就不编），再问机身实物。
+            var seen = IntOf(raw?["fan_rpm"]?["count"]);
+            var declared = IntOf(raw?["fan_rpm"]?["declared"]);
+            var fanLine = seen > 0 ? $"EC 采样看到 {seen} 路" : "EC 扫速没认出几路";
+            if (declared > 0 && declared != seen) fanLine += $"、档案声明 {declared} 路";
+
+            sb.AppendLine();
+            sb.AppendLine("**硬件实物**（这三项 EC 不会自报，只能照机身回答，决定档案怎么写）：");
+            sb.AppendLine("- 风扇：" + fanLine + " —— 机身实际有几把？含不归 EC 管的那把（电源 / 侧出风）。");
+            sb.AppendLine("- 灯：键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？有的话在原厂里能单独改颜色吗？");
+            sb.AppendLine("- 键盘：背光能不能分区改色（左中右各一种）？还是只有亮度档、整块同色？");
+            // 原厂那条并进同一张清单（2026-12-13）：它原先单独挂在末尾当「可选补充」，
+            // 与上面三问并列时像可答可不答；实际上它回答的是同一件事 —— 这台机器的能力边界。
+            sb.AppendLine(presence == QControl.Core.Devices.VendorPresence.Installed
+                ? "- 原厂：原厂 ControlCenter 里风扇页与三档性能模式是否可用（有页面但调节无效也算不可用）？"
+                : "- 原厂：这台机器没装原厂控制中心（或只卸载了一半），档位 / 分区 / 槽位没法对着原厂确认 —— 以前装过吗？");
+        }
+
         sb.AppendLine();
-        sb.AppendLine("**采集包**：`logs\\adopt-*.json` 已在本机资源管理器中选中，请把它拖到下面"
-                      + "（这一个文件就够：采集结论 + 逐帧采样 + 写命令的读回值都在里面）。");
-        sb.AppendLine();
-        // 卸载了原厂的机器上，"原厂能不能正常调风扇 / 切性能模式"是个问不到的问题 ——
-        // 改成问"以前装过吗"，作者据此判断该不该按同模具别的机器复核。
-        sb.AppendLine(presence == QControl.Core.Devices.VendorPresence.Installed
-            ? "另外想补充的（可选）：这台机器上原厂 ControlCenter 能不能正常调风扇 / 切性能模式？"
-            : "另外想补充的（可选）：这台机器没装原厂控制中心（或只卸载了一半），"
-              + "档位 / 分区 / 槽位没法对着原厂确认 —— 它以前装过吗？有印象的话写一句。");
+        // 这一句是硬要求：没有附件就没有逐帧证据，作者判不了 SKU 与偏移。
+        // 别写成"可选"或给兜底渠道 —— 那会让人以为只贴摘要也能适配。
+        sb.AppendLine("**采集包（必须上传，否则无法适配）**：`logs\\adopt-*.json` 已在本机资源管理器中选中，"
+                      + "把它拖到下面 —— 采集结论、逐帧采样、写命令的读回值都在这一个文件里，"
+                      + "正文里的摘要不足以核对 SKU 与偏移。");
         return sb.ToString();
     }
 
@@ -561,7 +583,8 @@ public partial class AboutView : UserControl
             _adoptPackPath = Text(result.Raw?["pack"]);
             _adoptIssueTitle = "[机型适配] " + (Text(result.Raw?["name"]) ?? id) + " 采集包";
             _adoptIssueBody = IssueBody(result.Raw, probe, verified,
-                                        await Task.Run(() => _api.VendorInstallState));
+                                        await Task.Run(() => _api.VendorInstallState),
+                                        _api.MachineTrusted);
 
             // 观察被跳过时一定要明说：用户等了引导弹窗却一次没出现，
             // 只说「已生成档案」会让人以为程序没让他操作就自己适配完了。
