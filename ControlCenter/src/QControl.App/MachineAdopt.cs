@@ -636,7 +636,15 @@ internal static class MachineAdopt
                   + $"运行 {st.Current.Id} 判 {st.Ec.Spec.Fans} 路，身份 {identDevice.Id} 判 "
                   + $"{identDevice.Ec.Fans} 路，0x0207 也读不到任何 SYS 读数 ⇒ 草案按 {declaredFans} 路写。"
                   + "这条正是「档案认错机型」的现场：不要照运行期界面上的路数写档案。"
-                : "运行档案与身份判定一致。",
+                : st.Ec.Spec.Fans == identDevice.Ec.Fans
+                    ? "运行档案与身份判定一致。"
+                    // ⚠️ 路数不等但**不是**认错机型（2026-12-13）：`ec.fans_by_gpu` 是按本机实际
+                    //    显卡抬上去的（隐星 G16 的 50 系三风扇 / 40 系两风扇），而身份判定那一份
+                    //    只看档案默认值 ⇒ 永远比运行期少一路。这里必须说清，别让作者照着
+                    //    agree=false 去改档案。
+                    : $"运行档案 {st.Ec.Spec.Fans} 路（来源 {st.Ec.Spec.FansSource ?? "profile"}）"
+                      + $"，身份档案 {identDevice.Ec.Fans} 路 —— 差值来自按显卡定路数的规则"
+                      + "（ec.fans_by_gpu），不是认错机型。草案按运行期这一份写。",
         };
 
         // SYS 第三路单独一块：它不在 0x0200 帧里，采样那一套**结构上看不到它**，
