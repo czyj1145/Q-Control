@@ -211,6 +211,18 @@ internal sealed class LocalApi
         LastWasPartial = false;
         if (_state.CachedFrame is not { } frame) return null;
 
+        // ★ 采样线程拼快照失败的那一拍（`Status(full)` 抛了，见 AppState.Loop 的 catch）
+        //   **一律当"这一拍没有数据"**，绝不把它当一帧发出去。
+        //
+        // 为什么（2026-12-13 用户报「睡一夜起来整页停在读取中…、点什么都没反应」）：
+        // 那种帧的内容只有 `{"error": "..."}`，反序列化成 DTO 之后**每个字段都是 null** ——
+        // 页面于是把已经画好的数字全部抹成「读取中…」/「--」，而这一拍每半秒来一次，
+        // 抹一次、画一次都轮不上：用户看到的就是"界面还在、数字永远不出来"。
+        // 而失败原因只在内存里，日志里一个字都没有（那时 catch 是静默的）。
+        // 现在：帧失败 = 界面保留上一份好数据，顶栏由 `SnapshotFreshness` 的
+        // `Failed` 挂出「⚠ 采样失败」（见 MainWindow.UpdateStaleChip），如实说清。
+        if (frame.Failed) return null;
+
         if (!frame.Full)
         {
             if (!allowPartial) return null;

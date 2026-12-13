@@ -69,13 +69,13 @@ public sealed class StatusSnapshot : IDisposable
     {
         var budget = Stopwatch.StartNew();
         var a2 = Stopwatch.GetTimestamp();
-        var mem = _sys.Memory();
+        Seg(snap, "memory", _sys.Memory);
         var a3 = Stopwatch.GetTimestamp();
-        var net = _sys.Network();
+        Seg(snap, "network", _sys.Network);
         var a4 = Stopwatch.GetTimestamp();
-        var sys = _sys.System();
+        Seg(snap, "system", _sys.System);
         var a5 = Stopwatch.GetTimestamp();
-        var disp = DisplaySensors.Read();
+        Seg(snap, "display", DisplaySensors.Read);
         var a6 = Stopwatch.GetTimestamp();
 
         UsMem = Elapsed(a2, a3);
@@ -83,21 +83,58 @@ public sealed class StatusSnapshot : IDisposable
         UsSys = Elapsed(a4, a5);
         UsDisp = Elapsed(a5, a6);
 
-        snap["memory"] = mem;
-        snap["network"] = net;
-        snap["system"] = sys;
-        snap["display"] = disp;
-
         if (budget.Elapsed.TotalMilliseconds > FullExtraBudgetMs)
         {
             snap["disk_info"] = new JsonArray();
             UsDisk = 0;
             return;
         }
-        var disk = DiskInfo();
+        Seg(snap, "disk_info", DiskInfo);
         UsDisk = Elapsed(a6, Stopwatch.GetTimestamp());
-        snap["disk_info"] = disk;
     }
+
+    /// <summary>
+    /// 读一段展示数据并挂进快照；**这一段抛异常只让它自己缺席**，不影响其它段、更不影响整帧。
+    ///
+    /// <para>
+    /// 为什么必须逐段隔离（2026-12-13 用户报「睡一夜起来整页停在读取中…、点什么都没反应」）：
+    /// 展示段走的是 WMI / PDH / 磁盘 IOCTL —— 长时间待机、显卡进 D3、驱动重新枚举之后，
+    /// 它们中**任意一段**都可能一直抛（曾经是整帧一起废）。
+    /// 而界面拿快照的规矩是"必须是全量帧"，于是一段坏了就等于**整页永远没有数据**：
+    /// 数字不出来、按钮全是初始态、点下去什么都不会发生，只有重启进程才恢复。
+    /// 现在：坏的那一段整键缺席（界面按"这一段读不到"处理，与精简帧同一条路），
+    /// 其它段、EC、历史采样一切照常，并且日志里留一行带原因的证据。
+    /// </para>
+    /// </summary>
+    private static void Seg(JsonObject snap, string key, Func<JsonNode?> read)
+    {
+        try
+        {
+            if (read() is { } node) snap[key] = node;
+        }
+        catch (Exception e)
+        {
+            NoteSegFail(key, e);
+        }
+    }
+
+    /// <summary>同一个展示段每 60 秒最多抱怨一行（这一段可能会每拍都失败）。</summary>
+    private static void NoteSegFail(string key, Exception e)
+    {
+        var now = Environment.TickCount64;
+        lock (SegLogGate)
+        {
+            if (SegLogAt.TryGetValue(key, out var last) && now - last < 60_000) return;
+            SegLogAt[key] = now;
+        }
+        Console.Error.WriteLine(
+            $"[sample] 展示段 {key} 读取失败（这一帧里这一段缺席，其它段照常）："
+            + $"{e.GetType().Name}: {e.Message}");
+    }
+
+    private static readonly object SegLogGate = new();
+    private static readonly Dictionary<string, long> SegLogAt = new(StringComparer.Ordinal);
+
 
     /// <summary>展示段的耗时预算（毫秒）。正常一排远低于这个值；超了就跳过磁盘档案。</summary>
     private const double FullExtraBudgetMs = 400;

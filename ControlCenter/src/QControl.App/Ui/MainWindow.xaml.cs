@@ -150,6 +150,18 @@ public partial class MainWindow : Window
     /// </summary>
     private long _warmupDeadline;
 
+    /// <summary>上一次刷新走完的时刻（`TickCount64`）。自救巡查用它判"刷新停了多久"，见 <see cref="SelfHealTick"/>。</summary>
+    private long _lastTickAt = Environment.TickCount64;
+
+    /// <summary>连续跳过了多少拍刷新（窗口被判为没人看），见 <see cref="OnTick"/> 的早退分支。</summary>
+    private int _skippedTicks;
+
+    /// <summary>上一次为"暂停刷新"记日志的时刻（`TickCount64`）。</summary>
+    private long _skipLoggedAt;
+
+    /// <summary>上一次为"强制补一帧"记日志的时刻（`TickCount64`），见 <see cref="SelfHealTick"/>。</summary>
+    private long _healLoggedAt;
+
     /// <summary>
     /// 首帧到手：切回 1 秒节奏，并打一行开窗耗时。
     ///
@@ -298,7 +310,15 @@ public partial class MainWindow : Window
             ? startPage
             : _api.SavedStartPage is { } saved && Meta.ContainsKey(saved) ? saved : "dash");
 
-        _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = WarmupTick };
+        // ⚠️ 优先级必须是 Normal，**不能是 Background**（2026-12-13 改）：
+        //    `Background` 的语义是"等所有更高优先级的工作都清空了再跑"，而 WPF 的
+        //    合成 / 动画 / 布局每帧都在投 Normal 以上的工作 ⇒ 只要界面里有一处持续动画
+        //    （叶轮、脉动、滚动），这条刷新时钟就会被**无限期饿着**。
+        //    表现不是"卡死"（界面线程的心跳在 Send 优先级上照跳、窗口照拖），而是
+        //    **页面永远停在打开那一刻的样子**：数字「读取中…」、按钮全是初始态、
+        //    点下去什么都不会发生，日志里一个字都没有，只有重启进程才恢复。
+        //    刷新是界面的唯一数据源，它该比渲染更早拿到机会。
+        _timer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = WarmupTick };
         _timer.Tick += OnTick;
         // 等全量帧的截止时刻从这里起算（见 _warmupDeadline 的注释）。
         _warmupDeadline = Environment.TickCount64 + 3000;
@@ -309,6 +329,9 @@ public partial class MainWindow : Window
         UiHeartbeat.Start();
         _beat = new DispatcherTimer(DispatcherPriority.Send) { Interval = TimeSpan.FromSeconds(1) };
         _beat.Tick += (_, _) => UiHeartbeat.Beat();
+        // 同一条心跳节拍上再挂一个"刷新有没有跑"的巡查（见 SelfHealTick）：
+        // 它在 Send 优先级、与刷新那条定时器互不相干，是刷新停摆时唯一还能自救的东西。
+        _beat.Tick += (_, _) => SelfHealTick();
         _beat.Start();
 
         UiTheme.Changed += OnThemeChanged;
@@ -337,7 +360,18 @@ public partial class MainWindow : Window
             _timer.Stop();
             DetachTheme();
         };
-        StateChanged += (_, _) => SyncMaximizeGlyph();
+        StateChanged += (_, _) =>
+        {
+            SyncMaximizeGlyph();
+            // 还原 / 最小化两个方向都立刻对齐一次：还原时页面要马上有数（不等下一整拍），
+            // 最小化时 `Watched()` 一判就走早退分支（不续全量需求，采样回精简档）。
+            // ⚠️ 不能只靠刷新定时器：它最坏要等一整拍，而"点了还原、页面还是读取中"
+            //    正是用户看得见的延迟。见 OnTick 的判据注释。
+            OnTick(null, EventArgs.Empty);
+        };
+        // 被点一下 / 从别的窗口切回来 = 一定有人在看：立刻补一帧。
+        // 这同时是"窗口状态被判成最小化、其实人正看着"那条误判的自愈入口（见 Watched）。
+        Activated += (_, _) => OnTick(null, EventArgs.Empty);
     }
 
     /// <summary>
@@ -848,12 +882,25 @@ public partial class MainWindow : Window
         // ⚠️ 最小化 = 没人在看（2026-12-09）：不续全量快照的需求窗口，采样线程回到精简档
         //    （那才是"窗口关着"的本意），顶栏与页面也一并不刷 —— 反正看不见。
         //    只留两件与可见性无关的事：引导弹窗是独立窗口，可能正开着；更新徽章降频对一次。
-        if (WindowState == WindowState.Minimized)
+        //
+        // ⚠️ 判据是 `Watched()` 而不是单看 WindowState（2026-12-13）：窗口状态在某些
+        //    窗口时序下会与"实际看不看得见"不一致，而这条早退是**静默**的 ——
+        //    一旦误判，页面就永远停在打开那一刻（数字「读取中…」、点什么都没反应），
+        //    日志里连一行都没有。所以：被点过/切到前台（IsActive）一律照刷，
+        //    并且连续跳过够久要留一行证据（见下面的 _skippedTicks）。
+        if (!Watched())
         {
             SyncGuideWindow();
             if (++_badgeTicks % 8 == 0) SyncUpdateBadge();
+            if (++_skippedTicks == 60 && Environment.TickCount64 - _skipLoggedAt >= 300_000)
+            {
+                _skipLoggedAt = Environment.TickCount64;
+                Console.WriteLine($"[ui] 窗口被判为最小化已 60 拍，暂停刷新"
+                                  + $"（WindowState={WindowState} / IsActive={IsActive} / IsVisible={IsVisible}）");
+            }
             return;
         }
+        _skippedTicks = 0;
 
         // 窗口开着还在看 = 采样线程要继续出全量快照（关窗后走精简档）
         _api.KeepUiAlive();
@@ -865,6 +912,11 @@ public partial class MainWindow : Window
         //    别的页不许 —— 系统页会先闪一下"只读 / 未读到"（缺 device / disk_info），
         //    宁可多等半秒，也不能让界面说一句假话。
         var status = _api.HasState ? _api.Status(allowPartial: _current == "dash") : null;
+        // 拿不到数据（采样这一拍失败 / 全量帧还没到）时也要把 150 ms 的探针收住：
+        // 空转 6.7 次/秒只会白烧 CPU，而且这一拍本来就没有新东西可画。
+        // 收住不影响恢复 —— 数据一到就是下一拍的事（500 ms）。
+        if (status is null && Environment.TickCount64 > _warmupDeadline && _timer.Interval != IdleTick)
+            _timer.Interval = IdleTick;
         UiHeartbeat.Step("刷新:顶栏");
         UpdateChips(status);
         UiHeartbeat.Step("刷新:页面");
@@ -900,6 +952,43 @@ public partial class MainWindow : Window
             Toast(crashNote, ok: false, ms: 8000);
         }
         UiHeartbeat.Step("刷新:空闲");
+        _lastTickAt = Environment.TickCount64;
+    }
+
+    /// <summary>
+    /// 「有人在看吗」—— 这一拍该不该刷新的唯一判据。
+    ///
+    /// 最小化 = 没人看（采样线程据此回到精简档，见 `AppState.DemandFullSnapshot`）；
+    /// 但**被点过 / 刚被切到前台**（<see cref="UIElement.IsActive"/>) 时一定有人看，
+    /// 这时即使窗口状态还写着最小化也照刷 —— 那正是 2026-12-13 用户报的那个形态：
+    /// 「窗口能拖能最小化、标题正常，页面却永远停在读取中…、点什么都没反应」。
+    /// </summary>
+    private bool Watched() => WindowState != WindowState.Minimized || IsActive;
+
+    /// <summary>
+    /// 刷新时钟的**自救巡查**（挂在 1 秒心跳节拍上，Send 优先级）。
+    ///
+    /// 为什么需要（2026-12-13）：界面的全部数据都从 <see cref="OnTick"/> 进来，而它只由
+    /// 一条 DispatcherTimer 驱动。那条时钟一旦被饿住（Background 优先级 + 持续动画）、
+    /// 或者被"最小化"早退误判，页面就**永久**停在打开那一刻：数字「读取中…」、
+    /// 按钮全是初始态、点下去连命令都不会发出去，而界面线程本身是活的（心跳照跳、
+    /// 窗口照拖），日志里也一个字都没有 —— 用户唯一的出路是退出重开。
+    /// 这条巡查只看一件事：**窗口有人看着，却已经 3 秒没刷新** ⇒ 强制补一帧并留一行日志。
+    /// </summary>
+    private void SelfHealTick()
+    {
+        if (!Watched()) return;
+
+        var gap = Environment.TickCount64 - _lastTickAt;
+        if (gap < 3000) return;
+
+        if (Environment.TickCount64 - _healLoggedAt >= 60_000)
+        {
+            _healLoggedAt = Environment.TickCount64;
+            Console.Error.WriteLine($"[ui] 刷新已停 {gap / 1000} 秒（窗口可见）⇒ 强制补一帧"
+                                    + $"（WindowState={WindowState} / IsActive={IsActive}）");
+        }
+        OnTick(null, EventArgs.Empty);
     }
 
     /// <summary>

@@ -292,12 +292,12 @@ public sealed partial class AppState
     /// ⚠️ `AgeMs` 必须给：帧旧到没意义时（采样线程卡住）宁可继续显示「读取中…」，
     ///    也不能把十分钟前的温度当现在画上去 —— 那正是本项目最忌讳的"界面在骗人"。
     /// </summary>
-    internal (JsonObject Node, bool Full, long AgeMs)? CachedFrame
+    internal (JsonObject Node, bool Full, bool Failed, long AgeMs)? CachedFrame
     {
         get
         {
             if (_frame is not { } f) return null;
-            return (f.Node, f.Full, Environment.TickCount64 - f.StartedAt);
+            return (f.Node, f.Full, f.Failed, Environment.TickCount64 - f.StartedAt);
         }
     }
 
@@ -709,26 +709,37 @@ public sealed partial class AppState
         if (full)
         {
             // 展示段排在最后：它们的速度与 EC 通道、历史采样无关，慢时也不该挡前面那些。
-            snap["hwmon"] = Hwmon(snap);
-            _sensors.ReadFullExtras(snap);
+            //
+            // ⚠️ **逐段隔离**（2026-12-13 用户报「睡一夜起来整页停在读取中…、点什么都没反应」）：
+            //    这一段里全是 WMI / PDH / 磁盘 IOCTL / 驱动查询 —— 长时间待机、显卡进 D3、
+            //    驱动重新枚举之后，其中某一段可能一直抛。以前一处抛就把**整拍**作废，
+            //    而界面拿快照的规矩是「必须是全量帧」⇒ 全量帧永远出不来 ⇒ 整页永远没有数据：
+            //    数字停在「读取中…」、按钮都是初始态、点下去什么都不发生，只有重启进程能恢复，
+            //    而且日志里一个字都没有。现在一段坏只让它自己缺席（界面按"这一段读不到"处理），
+            //    EC 读数、历史采样、其它段全部照常，并由 TrySeg 留一行带原因的证据。
+            TrySeg("hwmon", () => snap["hwmon"] = Hwmon(snap));
+            TrySeg("extras", () => _sensors.ReadFullExtras(snap));
 
             // 计划中的重启：有就报剩余秒数，没有就如实报 planned=false
-            snap["reboot"] = RebootState();
+            TrySeg("reboot", () => snap["reboot"] = RebootState());
 
             snap["vendor"] = _vendor?.DeepClone();
 
-            snap["device"] = dev.Summary();
-            // 显卡模式备忘（`state\gfx-modes.json`，见 GfxModeMemo）：accepted/rejected 是兼容字段，
-            // 目前没有运行时写入方（0x0203 回读是上次开机的 SAPD，不能当证据）；
-            // acknowledged 才是未适配机型勾选门的依据。
-            // ⚠️ 三个键**恒存在**（空数组也发）：契约往返靠它们对齐，别按需省略。
-            if (snap["device"] is JsonObject devObj)
+            TrySeg("device", () =>
             {
-                devObj["gfx_modes_accepted"] = Modes(GfxMemo?.Accepted(MachineKey));
-                devObj["gfx_modes_rejected"] = Modes(GfxMemo?.Rejected(MachineKey));
-                devObj["gfx_modes_acknowledged"] = GfxMemo?.IsAcknowledged(MachineKey) == true;
-            }
-            snap["env"] = _ec.EnvInfo();
+                snap["device"] = dev.Summary();
+                // 显卡模式备忘（`state\gfx-modes.json`，见 GfxModeMemo）：accepted/rejected 是兼容字段，
+                // 目前没有运行时写入方（0x0203 回读是上次开机的 SAPD，不能当证据）；
+                // acknowledged 才是未适配机型勾选门的依据。
+                // ⚠️ 三个键**恒存在**（空数组也发）：契约往返靠它们对齐，别按需省略。
+                if (snap["device"] is JsonObject devObj)
+                {
+                    devObj["gfx_modes_accepted"] = Modes(GfxMemo?.Accepted(MachineKey));
+                    devObj["gfx_modes_rejected"] = Modes(GfxMemo?.Rejected(MachineKey));
+                    devObj["gfx_modes_acknowledged"] = GfxMemo?.IsAcknowledged(MachineKey) == true;
+                }
+            });
+            TrySeg("env", () => snap["env"] = _ec.EnvInfo());
         }
 
         // ⚠️ 报的是**最终写许可**（机型 ∧ 用户总闸），不是进程内部那道 `_writesEnabled`
@@ -781,6 +792,37 @@ public sealed partial class AppState
 
         return outObj;
     }
+
+    /// <summary>
+    /// 跑一段「只有界面看得见」的展示段：**这一段失败只让它自己缺席，绝不作废整拍**。
+    ///
+    /// 为什么不能让它作废整拍：界面拿快照的规矩是"必须是全量帧"（见 LocalApi.Status），
+    /// 所以一次全量拼装失败 = 界面这一拍没有数据；若失败是持续的（长期待机后某条
+    /// WMI / IOCTL 通道坏掉就是这样），界面就**永远**没有数据 —— 只剩一个能拖动的窗口。
+    /// 见调用点的长注释。
+    /// </summary>
+    private static void TrySeg(string name, Action act)
+    {
+        try { act(); }
+        catch (Exception e) { NoteSegFail(name, e); }
+    }
+
+    /// <summary>同一个展示段每 60 秒最多记一行（它可能每拍都失败，不许把日志刷满）。</summary>
+    private static void NoteSegFail(string name, Exception e)
+    {
+        var now = Environment.TickCount64;
+        lock (SegLogGate)
+        {
+            if (SegLogAt.TryGetValue(name, out var last) && now - last < 60_000) return;
+            SegLogAt[name] = now;
+        }
+        Console.Error.WriteLine(
+            $"[sample] 展示段 {name} 拼装失败（这一帧里这一段缺席，其它段与 EC 照常）："
+            + $"{e.GetType().Name}: {e.Message}");
+    }
+
+    private static readonly object SegLogGate = new();
+    private static readonly Dictionary<string, long> SegLogAt = new(StringComparer.Ordinal);
 
     /// <summary>
     /// 把 EC 链路状态挂进快照的 `ec` 段（断路器）。

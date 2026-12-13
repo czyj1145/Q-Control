@@ -932,6 +932,18 @@ public sealed partial class AppState : IDisposable
                 // 出错的这一帧**替换** cache 而不是保留旧值，否则界面会拿一帧多年前的数字
                 // 装作还在更新。界面看到 error 会显示断线。
                 _frame = new SnapshotFrame(new JsonObject { ["error"] = e.Message }, full, started, Failed: true);
+
+                // ★ 这一行以前**不存在**，于是"整拍拼装一直失败"在日志里一个字都没有
+                //   （2026-12-13 用户报「睡一夜起来整页停在读取中…、点什么都没反应」，
+                //    事后从日志里查不出任何原因）。失败必须留证据，60 秒最多一行。
+                if (Environment.TickCount64 - _beatFailLoggedAt >= 60_000)
+                {
+                    _beatFailLoggedAt = Environment.TickCount64;
+                    Console.Error.WriteLine(
+                        $"[sample] 这一拍拼快照失败（{(full ? "全量" : "精简")}档）："
+                        + $"{e.GetType().Name}: {e.Message}"
+                        + " —— 界面这一拍没有数据，会保留上一份并挂「采样失败」");
+                }
             }
 
             // 曲线自愈：每 30 拍（≈30 秒）试一次，和采样同频，不另起线程
@@ -1042,6 +1054,9 @@ public sealed partial class AppState : IDisposable
     private const int SlowTickMs = 8_000;
 
     private long _slowLoggedAt;
+
+    /// <summary>上一次为"这一拍拼快照失败"记日志的时刻（`TickCount64`），见 <see cref="Loop"/> 的 catch。</summary>
+    private long _beatFailLoggedAt;
 
     /// <summary>上一拍结束的时刻（`Environment.TickCount64`）。</summary>
     private long _lastLoopEnd = Environment.TickCount64;
