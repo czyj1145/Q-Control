@@ -144,8 +144,8 @@ public sealed class CpuPowerJournal
     /// 本次开机**固件（BIOS / 开机时别的工具）写进 0x150 的六路偏移**（null = 还没采到）。
     ///
     /// 与 `committed` 那套值互不相干：那份是"我们写下去、下次开机要重放的"，这份是
-    /// "开机时硬件本来就是多少"。我们的「不偏移（0）」要落成这份值，而不是清零
-    /// （见 <see cref="CpuVoltageLimit.ResolveWrite"/>）。
+    /// "开机时硬件本来就是多少"。用途只有界面说明 —— 配置里的「不偏移」= 不写这一路，
+    /// 硬件仍按这份值跑（见 <see cref="CpuVoltageLimit.ResolveWrite"/>）。
     /// </summary>
     public CpuFirmwareOffsets? FirmwareOffsets
     {

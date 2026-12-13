@@ -437,8 +437,8 @@ public static partial class PowerPlans
         int? wroteCore = null, wroteCache = null, wroteGt = null,
              wroteGtUnslice = null, wroteSa = null, wroteECache = null;
         var wroteAnyVolt = false;
-        // 请求 0（不偏移）但不知道固件基线 ⇒ 这几路**不动**（不去清零）。回包要如实说。
-        var keptFollow = new List<string>();
+        // 请求值是 0（「不偏移」）⇒ 这几路**一个字节都不写**（也不清零）。回包要如实说。
+        var zeroSkipped = new List<string>();
 
         // 某一路失败**不能**直接返回：前面已经写进硬件的平面必须照样记账，
         // 否则持久化记录与硬件真实状态脱节（下次开机就按旧值重放）——
@@ -461,15 +461,11 @@ public static partial class PowerPlans
 
             var v = QControl.Core.Power.CpuVoltageLimit.Clamp(mv);
 
-            // ⚠️ 0 = 「不偏移」= 回到本次开机的固件基线（BIOS 在 0x150 里写的那份），
-            //    **不是**往寄存器里写 0 —— 写 0 会把用户在 BIOS 里设的 -50 mV 静默抹掉
-            //    （2026-12-13 用户问的正是这条）。基线不知道就这一路不动。
-            var target = QControl.Core.Power.CpuVoltageLimit.ResolveWrite(
-                v, QControl.Hal.Msr.CpuPowerBoot.FirmwareOf(
-                       QControl.Hal.Msr.CpuPowerBoot.FirmwareOffsets, plane));
-            if (target is not { } write)
+            // ⚠️ 0（「不偏移」）= **什么都不写**。以前发 0 会把 BIOS / XTU / TS 设的偏移
+            //    抹掉（电压升高、温度上去），而且每次开机重放都再清一遍（2026-12-13 用户定）。
+            if (QControl.Core.Power.CpuVoltageLimit.ResolveWrite(v) is not { } write)
             {
-                keptFollow.Add(PlaneName(plane));
+                zeroSkipped.Add(PlaneName(plane));
                 continue;
             }
 
@@ -482,8 +478,7 @@ public static partial class PowerPlans
             }
 
             wroteAnyVolt = true;
-            // ⚠️ 记的是**请求值**（0 = 跟随固件），不是落成的基线值：基线每次开机都可能不同
-            //    （BIOS 里改了偏移），存死基线会让重放永远拿旧数覆盖它。
+            // 记的就是写进去的那个负值（0 在上面已经跳过了，永远走不到这里）。
             switch (plane)
             {
                 case QControl.Hal.Msr.FivrPlane.Core: wroteCore = v; break;
@@ -525,19 +520,21 @@ public static partial class PowerPlans
                             + voltError,
             };
         }
+        // 「不偏移」那几路一个字节都没写 —— 这是**正常结果**（用户要的就是"不干预"），
+        // 不能报成失败：否则界面上点「应用」会得到一句错，采样线程也会每 30 秒重试一次。
+        var zeroOnly = !wroteAnyVolt && zeroSkipped.Count > 0;
+
         // ---- 2. PL1 / PL2 ----
         JsonObject result;
         if (cur is not { } now)
         {
             result = new JsonObject
             {
-                ["ok"] = wroteAnyVolt,
+                ["ok"] = wroteAnyVolt || zeroOnly,
                 ["pl_available"] = false,
                 ["source"] = "pawnio",
             };
-            if (!wroteAnyVolt) result["error"] = keptFollow.Count > 0
-                ? "「不偏移」没有落成写入：不知道本次开机固件在 0x150 里写的是多少。电压保持当前值。"
-                : "读不到 MSR 0x610";
+            if (!wroteAnyVolt && !zeroOnly) result["error"] = "读不到 MSR 0x610";
         }
         else if (pl1Watts is null && pl2Watts is null)
         {
@@ -548,7 +545,7 @@ public static partial class PowerPlans
             //    "没传墙"≠"把当前墙写一遍"，这两件事必须分开。
             result = new JsonObject
             {
-                ["ok"] = wroteAnyVolt,
+                ["ok"] = wroteAnyVolt || zeroOnly,
                 ["pl_available"] = true,
                 ["pl1_w"] = now.Pl1Watts,
                 ["pl2_w"] = now.Pl2Watts,
@@ -558,11 +555,7 @@ public static partial class PowerPlans
                 ["source"] = "pawnio",
                 ["walls_untouched"] = true,
             };
-            if (!wroteAnyVolt) result["error"] = keptFollow.Count > 0
-                ? "「不偏移」没有落成写入：不知道本次开机固件在 0x150 里写的是多少"
-                  + "（开机后第一次启动会自动采一次；ThrottleStop 在跑时采不到）。"
-                  + "电压保持当前值，没有被清零。"
-                : "没有可写的项";
+            if (!wroteAnyVolt && !zeroOnly) result["error"] = "没有可写的项";
         }
         else if (now.Locked)
         {
@@ -616,10 +609,10 @@ public static partial class PowerPlans
         //    六路欠压其实已经生效了。调用方（CpuConfigSet）据此仍要保存电压，否则下一次
         //    重放会按旧配置把刚写进去的电压冲掉（2026-11-29）。
         result["volt_written"] = wroteAnyVolt;
-        // 请求了「不偏移」但不知道本次开机的固件基线 ⇒ 这几路一个字节都没动（不去清零）。
-        if (keptFollow.Count > 0)
-            result["volt_follow_kept"] = new JsonArray(
-                keptFollow.Select(p => (JsonNode?)JsonValue.Create(p)).ToArray());
+        // 请求了「不偏移」的那几路：一个字节都没写（不是失败，也不清零）。
+        if (zeroSkipped.Count > 0)
+            result["volt_zero_skipped"] = new JsonArray(
+                zeroSkipped.Select(p => (JsonNode?)JsonValue.Create(p)).ToArray());
         return result;
     }
 

@@ -367,7 +367,7 @@ internal sealed class LocalApi
         int? MmioPl2 = null,
         // 本次开机**固件（BIOS / XTU）写进 0x150 的六路偏移**（mV）：
         // `{core, cache, e_cache, gt, gt_unslice, sa}`；null = 还没采到。
-        // 界面上「不偏移」= 回到这份值（不是清零），要把它讲给用户听。
+        // 界面用它把「不偏移」讲清楚 —— 那是"这一路不写"，硬件仍按这份值跑。
         JsonObject? BiosOffsets = null);
 
     /// <summary>

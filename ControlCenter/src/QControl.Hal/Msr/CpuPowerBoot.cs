@@ -83,8 +83,8 @@ public static class CpuPowerBoot
     /// <summary>
     /// 本次开机**固件（BIOS / 开机时别的工具）写进 0x150 的六路偏移**（null = 还没采到）。
     ///
-    /// 用途只有一个：把配置里的 0（「不偏移」）落成"回到固件值"，而不是真的写 0 ——
-    /// 写 0 会把用户在 BIOS 里设的 -50 mV 静默抹掉（见 `CpuVoltageLimit.ResolveWrite`）。
+    /// 现在**只用于界面说明**（"BIOS 里已经是多少，我们的「不偏移」不会去动它"）：
+    /// 写入侧对 0 的做法是什么都不写（见 `CpuVoltageLimit.ResolveWrite`），不再回写这份值。
     /// </summary>
     public static CpuFirmwareOffsets? FirmwareOffsets => Journal.FirmwareOffsets;
 
@@ -137,7 +137,7 @@ public static class CpuPowerBoot
         Console.WriteLine("[cpu] 记下本次开机的固件电压基线："
                           + $"Core {MvText(fw.Core)} / P Cache {MvText(fw.Cache)} / E Cache {MvText(fw.ECache)}"
                           + $" / GT {MvText(fw.Gt)} / GT Unslice {MvText(fw.GtUnslice)} / SA {MvText(fw.Sa)}"
-                          + "（配置里的「不偏移」= 回到这些值，不是清零）");
+                          + "（只用于界面说明：本程序的「不偏移」= 不写电压，不覆盖这些值）");
         return true;
 
         static string MvText(int? mv) => mv is { } m
@@ -283,10 +283,8 @@ public static class CpuPowerBoot
 
         if (pl is { } v && PkgPowerLimitMsr.Write(v.Pl1, v.Pl2).Ok) applied = true;
 
-        // ⚠️ 存着的 0 = 「不偏移」= 回到本次开机的固件基线，**不是**写 0：
-        //    写 0 会把 BIOS 里设的偏移抹掉（见 CpuVoltageLimit.ResolveWrite）。
-        //    基线不知道（这次没采到 / 那一路没读到）⇒ 这一路不写。
-        var fw = FirmwareOffsets;
+        // ⚠️ 存着的 0 = 「不偏移」= **不写**这一路（写 0 会把 BIOS 里设的偏移抹掉，
+        //    见 CpuVoltageLimit.ResolveWrite）。所以重放时 0 一律跳过。
         foreach (var (plane, mv) in new[]
                  {
                      (FivrPlane.Core, volt.Core),
@@ -297,26 +295,10 @@ public static class CpuPowerBoot
                      (FivrPlane.ECache, volt.ECache),
                  })
         {
-            if (CpuVoltageLimit.ResolveWrite(mv, FirmwareOf(fw, plane)) is not { } target) continue;
+            if (CpuVoltageLimit.ResolveWrite(mv) is not { } target) continue;
             if (FivrOffset.Write(plane, target).Ok) applied = true;
         }
 
         return (true, applied);
-    }
-
-    /// <summary>基线里这一路的值（null = 不知道，写入侧就不动它）。</summary>
-    internal static int? FirmwareOf(CpuFirmwareOffsets? fw, FivrPlane plane)
-    {
-        if (fw is not { } f) return null;
-        return plane switch
-        {
-            FivrPlane.Core => f.Core,
-            FivrPlane.Cache => f.Cache,
-            FivrPlane.Gt => f.Gt,
-            FivrPlane.GtUnslice => f.GtUnslice,
-            FivrPlane.Sa => f.Sa,
-            FivrPlane.ECache => f.ECache,
-            _ => null,
-        };
     }
 }
