@@ -12,6 +12,24 @@ namespace QControl.Hal.Ec;
 public sealed class WriteDeniedException(string message) : Exception(message);
 
 /// <summary>
+/// 「一键采集」里 `0x0207` 的一拍读数（见 <see cref="EcHal.ReadSysOneShot"/>）。
+///
+/// <para>
+/// 除了按档案偏移解出来的 SYS 温度 / 转速，还带上**同一拍的 CPU / GPU 温度**和**整帧原始字节**：
+/// a2 到底是不是一颗独立的 SYS 温度传感器，只能靠"它跟同拍的 GPU 温度是不是一模一样"来判
+/// （现场形态：三风扇机上 a2 恒等于 GPU 温度，CPU 更热也不跟）。整帧 hex 则留给作者按
+/// 实际字节重推偏移 —— 采集包里宁可多一段证据，也别让下一轮继续猜。
+/// </para>
+/// </summary>
+/// <param name="TempC">按 `ec.sys_layout.sys_temp` 解出来的 SYS 温度。</param>
+/// <param name="Rpm">按 `ec.sys_layout.fan3_rpm` 解出来的 SYS 转速。</param>
+/// <param name="CpuC">同一拍 `0x0200` 帧里的 CPU 温度；没有参照帧时为 null。</param>
+/// <param name="GpuC">同一拍 `0x0200` 帧里的 GPU 温度；没有参照帧时为 null。</param>
+/// <param name="Frame">`0x0207` 那一帧的原始字节（hex），供复核偏移。</param>
+public readonly record struct SysProbeSample(
+    long TempC, long Rpm, long? CpuC, long? GpuC, string Frame);
+
+/// <summary>
 /// EC 读写与守卫：读 / 写 / arm / 钳位。
 ///
 /// **安全规矩（三条，缺一条就出过事故）**：
@@ -664,7 +682,7 @@ public sealed class EcHal : IDisposable
     /// 所以由用户明确发起时放行一次。熔断过（<see cref="_sysBlocked"/>）就不再试。
     /// </para>
     /// </summary>
-    public (long TempC, long Rpm)? ReadSysOneShot()
+    public SysProbeSample? ReadSysOneShot()
     {
         if (_ec.SysSub < 0 || _ec.SysLayout.Count == 0) return null;
         if (_sysBlocked is not null) return null;      // 已经证明这台不回话：采集也别再敲
@@ -701,7 +719,17 @@ public sealed class EcHal : IDisposable
                 sf = again;
             }
 
-            return (ValueOf(sf, tSlot), ValueOf(sf, rSlot));
+            // ⚠️ 顺手把**同一拍的 CPU/GPU 温度**和**整帧原始字节**带出去（2026-12-13）：
+            //    a2 到底是不是 SYS 温度，只有在采集包里能跟同拍的 CPU/GPU 温度并排比
+            //    才判得出来（现场形态：a2 恒等于 GPU 温度）。参照帧本来就读了，不额外发命令。
+            long? cpuC = null, gpuC = null;
+            if (reference is { } r0)
+            {
+                if (_ec.Layout.TryGetValue("cpu_temp", out var cs)) cpuC = ValueOf(r0, cs);
+                if (_ec.Layout.TryGetValue("gpu_temp", out var gs)) gpuC = ValueOf(r0, gs);
+            }
+
+            return new SysProbeSample(ValueOf(sf, tSlot), ValueOf(sf, rSlot), cpuC, gpuC, sf.Hex);
         }
         catch (EcTransportException e) when (e.NoResponse)
         {

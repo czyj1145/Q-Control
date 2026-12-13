@@ -256,7 +256,16 @@ internal static class MachineAdopt
                 probe3Clock += 1.2;
                 sysTicks++;
                 sysVerdict = probe3.Observe(probe3Clock, one.TempC, one.Rpm);
-                sysSamples.Add(new JsonObject { ["temp_c"] = one.TempC, ["rpm"] = one.Rpm });
+                // 同拍的 CPU / GPU 温度 + 整帧 hex 一起记（2026-12-13）：a2 是不是 SYS 温度，
+                // 只能靠"它跟同拍的 GPU 温度是否一模一样"判，见报告 sys_fan.mirrors_gpu。
+                sysSamples.Add(new JsonObject
+                {
+                    ["temp_c"] = one.TempC,
+                    ["rpm"] = one.Rpm,
+                    ["cpu_c"] = one.CpuC,
+                    ["gpu_c"] = one.GpuC,
+                    ["frame"] = one.Frame,
+                });
             }
             // 判出第三路就抬到三路：路数是"结论"不是"猜"，实测/固件自报都算证据。
             if (sysVerdict == ThirdFanVerdict.HasThirdFan) declaredFans = Math.Max(declaredFans, 3);
@@ -632,6 +641,13 @@ internal static class MachineAdopt
 
         // SYS 第三路单独一块：它不在 0x0200 帧里，采样那一套**结构上看不到它**，
         // 所以必须单独把「读到了什么、按什么判」写进包里，作者复核时才对得上账。
+        //
+        // ⚠️ a2 到底是不是 SYS 温度（2026-12-13）：同拍对照 —— 所有采样里 a2 都等于
+        //    同一帧的 GPU 温度，就说明这个字节是固件拿 GPU 温度填的，不是独立传感器。
+        //    现场就是这台：CPU 比 GPU 热十几度，a2 仍然跟着 GPU 走。
+        var gpuPaired = sysSamples.OfType<JsonObject>().Where(o => o["gpu_c"] is not null).ToList();
+        var sysMirrorsGpu = gpuPaired.Count >= 2
+                            && gpuPaired.All(o => Num(o["temp_c"]) == Num(o["gpu_c"]));
         report["sys_fan"] = new JsonObject
         {
             ["readable"] = sysReadable,
@@ -640,17 +656,21 @@ internal static class MachineAdopt
             ["verdict"] = sysVerdict == ThirdFanVerdict.HasThirdFan ? "has_third_fan" : "no_evidence",
             ["ticks"] = sysSamples.Count,
             ["flat"] = sysFlat,
+            ["mirrors_gpu"] = sysMirrorsGpu,
             ["declared_by_running"] = st.Ec.Spec.Fans,
             ["samples"] = sysSamples.DeepClone(),
             ["note"] = !sysReadable
                 ? "档案没声明 ec.cmd.sys_info / sys_layout ⇒ 这台读不出第三路，只能按转速采样数到的路数走。"
-                : sysVerdict == ThirdFanVerdict.HasThirdFan
-                    ? "0x0207 的 a3 连续读到可信 SYS 转速 ⇒ 这台确实有第三路。"
-                    : sysFlat
-                        ? "0x0207 连续几拍温度与转速全 0 ⇒ 这台固件没有 SYS 语义（不是「风扇没转」："
-                          + "有独立 SYS 温度传感器的机器不会读到 0 ℃）。运行档案若声明三路，是认错机型。"
-                        : "0x0207 的 a3 要连续两次落在 300~8000 RPM 才算有第三路；"
-                          + "风扇当时没转就判不出来 —— 这是「不猜硬件」的代价。",
+                : sysMirrorsGpu
+                    ? "0x0207 的 a2 与同拍 GPU 温度完全一致 ⇒ 这个字节是固件拿 GPU 温度填的，"
+                      + "不是独立的 SYS 温度传感器。SYS 曲线按「SYS / CPU / GPU 三路里最热」的温度跑。"
+                    : sysVerdict == ThirdFanVerdict.HasThirdFan
+                        ? "0x0207 的 a3 连续读到可信 SYS 转速 ⇒ 这台确实有第三路。"
+                        : sysFlat
+                            ? "0x0207 连续几拍温度与转速全 0 ⇒ 这台固件没有 SYS 语义（不是「风扇没转」："
+                              + "有独立 SYS 温度传感器的机器不会读到 0 ℃）。运行档案若声明三路，是认错机型。"
+                            : "0x0207 的 a3 要连续两次落在 300~8000 RPM 才算有第三路；"
+                              + "风扇当时没转就判不出来 —— 这是「不猜硬件」的代价。",
         };
 
         // 独立灯珠（Logo / 尾灯）单独一块：采集**只能**证明"这些 0x0100 地址被原厂写过"，
