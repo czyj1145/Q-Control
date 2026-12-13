@@ -1,9 +1,9 @@
 using System.Text.Json.Nodes;
 
-namespace QControl.App;
+namespace QControl.Core.Safety;
 
 /// <summary>一次"要不要自救重启"的裁决。</summary>
-internal enum HealVerdict
+public enum HealVerdict
 {
     /// <summary>现在就可以重启。</summary>
     Go,
@@ -15,7 +15,7 @@ internal enum HealVerdict
     Stop,
 }
 
-internal readonly record struct HealDecision(HealVerdict Verdict, TimeSpan WaitFor, int Attempts);
+public readonly record struct HealDecision(HealVerdict Verdict, TimeSpan WaitFor, int Attempts);
 
 /// <summary>
 /// 「卡死自救」的**跨进程账本**（`&lt;配置目录&gt;\state\selfheal.json`）。
@@ -42,13 +42,13 @@ internal readonly record struct HealDecision(HealVerdict Verdict, TimeSpan WaitF
 /// 宁可多救一次，也不能因为账本坏了就看着程序卡死不动。
 /// </para>
 /// </summary>
-internal sealed class SelfHealBook
+public sealed class SelfHealBook
 {
     /// <summary>一小时内允许的立即自救次数（之后开始退避）。</summary>
     private const int ImmediateAttempts = 2;
 
     /// <summary>一小时内最多自救几次（到上限就停手）。</summary>
-    private const int MaxAttemptsPerHour = 6;
+    public const int MaxAttemptsPerHour = 6;
 
     /// <summary>退避步长（分钟）：第 3 次等 10 分钟，第 4 次 20 分钟，第 5 次起 30 分钟。</summary>
     private const int BackoffStepMin = 10;
@@ -101,6 +101,16 @@ internal sealed class SelfHealBook
         return wait <= TimeSpan.Zero
             ? new HealDecision(HealVerdict.Go, TimeSpan.Zero, n)
             : new HealDecision(HealVerdict.Wait, wait, n);
+    }
+
+    /// <summary>窗口内已经自救过几次（给"要不要告诉用户已经停手"用）。</summary>
+    public int RecentCount(DateTimeOffset now) => Recent(now).Count;
+
+    /// <summary>最近一次自救的时刻（null = 一小时内没救过）。</summary>
+    public DateTimeOffset? LastAttempt(DateTimeOffset now)
+    {
+        var times = Recent(now);
+        return times.Count == 0 ? null : times[^1];
     }
 
     /// <summary>记一次自救（调用方在真的动手之前调）。</summary>

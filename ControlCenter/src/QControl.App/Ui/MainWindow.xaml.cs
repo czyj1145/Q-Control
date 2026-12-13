@@ -83,6 +83,9 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _beat;
     /// <summary>「上次崩溃已自动关闭超频 / 降压」的提示只弹一次（每个界面会话）。</summary>
     private bool _crashNoteShown;
+
+    /// <summary>「上一次运行卡到停止自救」这条进场提示已经弹过（见 AppState.SelfHealNote）。</summary>
+    private bool _selfHealNoteShown;
     private readonly Dictionary<string, ToggleButton> _nav = new();
 
     /// <summary>
@@ -950,6 +953,15 @@ public partial class MainWindow : Window
             _crashNoteShown = true;
             UiHeartbeat.Step("刷新:崩溃提示");
             Toast(crashNote, ok: false, ms: 8000);
+        }
+
+        // 上一次运行卡到"停止自救"了（见 AppState.SelfHealNote）：同样进场弹一次。
+        // 这条比"崩没崩"更重要 —— 停手意味着自动重启已经不再兜底，用户必须知道要反馈。
+        if (!_selfHealNoteShown && _api.SelfHealNote is { Length: > 0 } healNote)
+        {
+            _selfHealNoteShown = true;
+            UiHeartbeat.Step("刷新:自救提示");
+            Toast(healNote, ok: false, ms: 12_000);
         }
         UiHeartbeat.Step("刷新:空闲");
         _lastTickAt = Environment.TickCount64;

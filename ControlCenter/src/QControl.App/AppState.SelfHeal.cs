@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using QControl.Core.Safety;
 
 namespace QControl.App;
 
@@ -65,39 +66,123 @@ public sealed partial class AppState
         // "用户要它跑"这一位是看护任务的判据：没有它，用户点一次「退出」就会在两分钟内
         // 被看护拉起来（见 SelfHealBook 的 wanted）。
         HealBook.WriteWanted(true);
-        EnsureWatchdogTask();
+        EnsureWatchdogTask(announce: true);
 
         new Thread(SelfHealWatch) { IsBackground = true, Name = "selfheal" }.Start();
     }
 
+    /// <summary>看护任务的最后一次结论（只在结论变化时写日志，见 <see cref="EnsureWatchdogTask"/>）。</summary>
+    private string? _watchdogNote;
+
+    /// <summary>上一次为"看护任务没装上"写日志的时刻（`TickCount64`）：非管理员下每 10 分钟都会失败一次。</summary>
+    private long _watchdogFailLoggedAt;
+
     /// <summary>
     /// 幂等装好看护任务（每 2 分钟探一次 8765，无应答就重启常驻进程）。
     ///
-    /// 失败只记一行：非管理员注册不了 `HighestAvailable` 任务，那是权限的物理边界，
-    /// 不是缺陷 —— 用户用管理员启动一次就会装好。
+    /// <para>
+    /// 启动时调一次，运行期**每 10 分钟再核一次**（见 <see cref="SelfHealWatch"/>）：
+    /// 任务被别人删掉（清理软件、手动删、系统还原）之后，原来只能等下次重启程序才补回来 ——
+    /// 而"没有看护"这件事没有任何表象，真到同时卡死那天才发现没人救。
+    /// </para>
+    /// <para>
+    /// ⚠️ 只补"不见了"这一种：任务**被禁用**属于用户的明确动作（在任务计划程序里停过），
+    ///    这里如实记一行，不擅自重新启用。
+    /// </para>
+    /// <para>
+    /// ⚠️ 日志只在结论**变化**时写：这条每 10 分钟跑一次，每次都写就是一天一百多行同样的字。
+    ///    失败（非管理员注册不了 `HighestAvailable`，那是权限边界不是缺陷）额外限频 1 小时。
+    /// </para>
     /// </summary>
-    private void EnsureWatchdogTask()
+    /// <param name="announce">true = 启动那一次，结论没变也要写一行（它是本次运行的基准）。</param>
+    private void EnsureWatchdogTask(bool announce)
     {
         if (!BootModeRestoreAllowed) return;    // 截图 / 自检 / 采集辅助进程不装
+
+        string note;
+        bool ok;
         try
         {
-            var (ok, detail) = Hal.Sys.Autostart.EnsureWatchdogTask(Port);
-            Console.WriteLine((ok ? "[watchdog] 看护任务：" : "[watchdog] 看护任务没装上：") + detail);
+            (ok, note) = Hal.Sys.Autostart.EnsureWatchdogTask(Port);
         }
         catch (Exception e)
         {
-            Console.WriteLine("[watchdog] 看护任务没装上：" + e.Message);
+            ok = false;
+            note = "检查失败：" + e.Message;
         }
+
+        var changed = !string.Equals(note, _watchdogNote, StringComparison.Ordinal);
+        _watchdogNote = note;
+
+        if (!ok)
+        {
+            // 失败每 10 分钟会重复一次：1 小时内只写一行（结论变化时立即写）
+            if (!changed && Environment.TickCount64 - _watchdogFailLoggedAt < 3_600_000) return;
+            _watchdogFailLoggedAt = Environment.TickCount64;
+            Console.WriteLine("[watchdog] 看护任务没装上：" + note);
+            return;
+        }
+
+        if (announce || changed) Console.WriteLine("[watchdog] 看护任务：" + note);
     }
 
-    /// <summary>每 5 秒看一眼"后端还出不出帧"。判据见 <see cref="StallRestartSeconds"/>。</summary>
+    /// <summary>
+    /// 每 5 秒看一眼"后端还出不出帧"，顺带每 10 分钟核一次看护任务。
+    /// 判据见 <see cref="StallRestartSeconds"/>。
+    /// </summary>
     private void SelfHealWatch()
     {
+        var ticks = 0;
         while (_running)
         {
             try { Thread.Sleep(5000); } catch (ThreadInterruptedException) { }
             if (!_running) return;
             try { CheckBackendStall(); } catch { /* 自救巡查本身不许拖垮任何东西 */ }
+
+            // 每 120 拍（≈10 分钟）核一次看护任务还在不在（见 EnsureWatchdogTask）
+            if (++ticks % 120 == 0)
+            {
+                try { EnsureWatchdogTask(announce: false); } catch { /* 同上 */ }
+            }
+        }
+    }
+
+    /// <summary>给界面的一句话：上一次运行连续卡死到"停止自救"时才非空（见 SelfHealBook）。</summary>
+    private string? _selfHealNoteCache;
+    private bool _selfHealNoteDone;
+
+    /// <summary>
+    /// 上一次运行是不是**已经卡到停手**了（一小时内自救次数到了上限）。
+    ///
+    /// <para>
+    /// 为什么要有：停手之后如果只在日志里写一行，用户看到的就是"程序又能用了但不知道
+    /// 上一轮出过什么事"—— 而这条恰恰是他该反馈的唯一线索。所以新实例起来第一件事
+    /// 就是把这件事**弹到界面上**（见 MainWindow 的进场提示）。
+    /// </para>
+    /// <para>
+    /// ⚠️ 只算一次并缓存：界面每拍都会问（见 MainWindow.OnTick），而这个判断要读一次账本文件 ——
+    ///    账本在本次进程里只会在"自己又救了一次"时变化，那时页面已经不需要这条提示了。
+    /// </para>
+    /// </summary>
+    public string SelfHealNote
+    {
+        get
+        {
+            if (_selfHealNoteDone) return _selfHealNoteCache ?? "";
+            _selfHealNoteDone = true;
+            try
+            {
+                var n = HealBook.RecentCount(DateTimeOffset.Now);
+                _selfHealNoteCache = n >= SelfHealBook.MaxAttemptsPerHour
+                    ? $"上一次运行连续卡死 {n} 次，自动重启已停止：请把日志发给作者"
+                      + "（关于 › 日志 › 打开日志目录），这一版才能修掉它"
+                    : "";
+            }
+            catch
+            {
+                _selfHealNoteCache = "";
+            }
+            return _selfHealNoteCache ?? "";
         }
     }
 

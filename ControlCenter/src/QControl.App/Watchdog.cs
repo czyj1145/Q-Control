@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using QControl.Core.Safety;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;

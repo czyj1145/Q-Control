@@ -469,6 +469,16 @@ internal sealed class LocalApi
     public string? CrashDemoteNote => _state?.CrashDemoteNote;
 
     /// <summary>
+    /// 上一次运行是否卡到"停止自救"了（空 = 正常）。进场弹一次，见
+    /// <see cref="AppState.SelfHealNote"/>。
+    ///
+    /// 为什么单列一条：连续卡死说明还有没修掉的缺陷，而"停手"这个决定本身必须在界面上
+    /// 说得出来 —— 只写日志等于没告诉用户，他既不知道出过事，也不知道该反馈什么。
+    /// ⚠️ 纯内存（AppState 侧算一次并缓存），可以在每秒 tick 里调。
+    /// </summary>
+    public string SelfHealNote => _state?.SelfHealNote ?? "";
+
+    /// <summary>
     /// 区间记录的现状（手动 / 自动那两格）—— 关于页在**可见时每 2 秒**对齐一次。
     ///
     /// 为什么需要：自动档什么时候开一段、什么时候收，都不是用户点的；页面只在切进来时
