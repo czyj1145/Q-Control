@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace QControl.Core.Safety;
@@ -63,17 +65,59 @@ public sealed class SelfHealBook
 
     private readonly string? _path;
 
-    private SelfHealBook(string? path) => _path = path;
+    /// <summary>
+    /// 跨进程门的名字（按账本绝对路径派生）。两个执行者（常驻实例与看护任务）共用这本账，
+    /// 读—改—写必须整体串行，否则一次 `Note` 会被另一边的 `AllowLog` 盖掉。
+    /// </summary>
+    private readonly string? _gateName;
+
+    private SelfHealBook(string? path)
+    {
+        _path = path;
+        _gateName = path is null ? null : "QControl.SelfHealBook."
+            + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                Path.GetFullPath(path)))).AsSpan(0, 32).ToString();
+    }
 
     /// <summary>按配置目录打开账本（<paramref name="configDir"/> 为 null/空 ⇒ 内存账本，不落盘）。</summary>
     public static SelfHealBook Open(string? configDir)
         => new(string.IsNullOrEmpty(configDir) ? null : Path.Combine(configDir, "state", "selfheal.json"));
 
+    /// <summary>
+    /// 在同一份账本上串行执行「读 → 改 → 写」。命名互斥拿不到（平台不支持 / 权限被限）时
+    /// 退化为不加锁，但落盘本身仍是原子的，最坏只是丢一次计数，不会写坏整份账本。
+    /// </summary>
+    private void Locked(Action body) => Locked(() => { body(); return true; });
+
+    private T Locked<T>(Func<T> body)
+    {
+        if (_gateName is null) return body();
+
+        Mutex? gate = null;
+        var held = false;
+        try
+        {
+            try { gate = new Mutex(false, _gateName); }
+            catch { return body(); }
+
+            try { held = gate.WaitOne(); }
+            catch (AbandonedMutexException) { held = true; }   // 上一个持有者死了：账归我们
+            catch { return body(); }
+
+            return body();
+        }
+        finally
+        {
+            if (held) { try { gate!.ReleaseMutex(); } catch { /* 进程退出途中的清理 */ } }
+            gate?.Dispose();
+        }
+    }
+
     /// <summary>"用户要不要它在跑"。读不到按 <paramref name="fallback"/>（启动路径传 true，看护传 false）。</summary>
-    public bool ReadWanted(bool fallback) => Read()?.Wanted ?? fallback;
+    public bool ReadWanted(bool fallback) => Locked(() => Read()?.Wanted ?? fallback);
 
     /// <summary>记下"Intent"：true = 应该有一个常驻实例在跑；false = 用户/系统打算让它停。</summary>
-    public void WriteWanted(bool wanted)
+    public void WriteWanted(bool wanted) => Locked(() =>
     {
         try
         {
@@ -84,10 +128,10 @@ public sealed class SelfHealBook
         {
             Console.Error.WriteLine("[selfheal] 账本没写成（不影响运行）：" + e.Message);
         }
-    }
+    });
 
     /// <summary>现在能不能自救（政策见类注释）。</summary>
-    public HealDecision Ask(DateTimeOffset now)
+    public HealDecision Ask(DateTimeOffset now) => Locked(() =>
     {
         var times = Recent(now);
         var n = times.Count;
@@ -101,20 +145,20 @@ public sealed class SelfHealBook
         return wait <= TimeSpan.Zero
             ? new HealDecision(HealVerdict.Go, TimeSpan.Zero, n)
             : new HealDecision(HealVerdict.Wait, wait, n);
-    }
+    });
 
     /// <summary>窗口内已经自救过几次（给"要不要告诉用户已经停手"用）。</summary>
-    public int RecentCount(DateTimeOffset now) => Recent(now).Count;
+    public int RecentCount(DateTimeOffset now) => Locked(() => Recent(now).Count);
 
     /// <summary>最近一次自救的时刻（null = 一小时内没救过）。</summary>
-    public DateTimeOffset? LastAttempt(DateTimeOffset now)
+    public DateTimeOffset? LastAttempt(DateTimeOffset now) => Locked<DateTimeOffset?>(() =>
     {
         var times = Recent(now);
         return times.Count == 0 ? null : times[^1];
-    }
+    });
 
     /// <summary>记一次自救（调用方在真的动手之前调）。</summary>
-    public void Note(DateTimeOffset now)
+    public void Note(DateTimeOffset now) => Locked(() =>
     {
         try
         {
@@ -128,7 +172,7 @@ public sealed class SelfHealBook
         {
             Console.Error.WriteLine("[selfheal] 自救时刻没记上（下次可能重复自救）：" + e.Message);
         }
-    }
+    });
 
     /// <summary>
     /// 这一类提示现在能不能写日志（同类 30 分钟内只写一行）。
@@ -136,7 +180,7 @@ public sealed class SelfHealBook
     /// 为什么需要：看护任务每 2 分钟被拉起一次。处于"退避中 / 已停手"时它每轮都会得出
     /// 同一个结论，不节流就是一天几百行同样的字 —— 那会把真正有用的日志淹掉。
     /// </summary>
-    public bool AllowLog(string kind, DateTimeOffset now, TimeSpan gap = default)
+    public bool AllowLog(string kind, DateTimeOffset now, TimeSpan gap = default) => Locked(() =>
     {
         if (gap == default) gap = TimeSpan.FromMinutes(30);
         var rec = Read() ?? new Record(true, [], null, default);
@@ -144,7 +188,7 @@ public sealed class SelfHealBook
         try { Save(rec with { LastLogKind = kind, LastLogAt = now }); }
         catch { /* 节流记录写不上就允许写日志，宁可多一行 */ }
         return true;
-    }
+    });
 
     /// <summary>窗口内的自救时刻（升序）。</summary>
     private List<DateTimeOffset> Recent(DateTimeOffset now)
@@ -207,6 +251,19 @@ public sealed class SelfHealBook
             // default 表示没有记录（写 null 而不是 0001 年那种假时间）
             ["log_at"] = rec.LastLogAt == default ? null : rec.LastLogAt.ToString("O"),
         };
-        File.WriteAllText(_path, o.ToJsonString());
+        // 原子写：常驻实例与看护任务共读共写这一份，普通 WriteAllText 会让对方读到半截 JSON；
+        // 读不到就按"没记录"处理 ⇒ 退避被绕过、重启节奏被放大。名字带 GUID 避免两个写者
+        // 撞同一个临时文件（与 CpuPowerJournal.Write 同一条规矩）。
+        var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(tmp, o.ToJsonString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(tmp, _path, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* 临时文件留着不影响账本 */ }
+            throw;
+        }
     }
 }

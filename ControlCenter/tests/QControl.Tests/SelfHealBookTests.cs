@@ -146,6 +146,52 @@ public sealed class SelfHealBookTests : IDisposable
     }
 
     [Fact]
+    public void 两个执行者同时记账不互相覆盖()
+    {
+        // 常驻实例（Note）与看护任务（AllowLog）共用这一份文件。读—改—写若不串行，
+        // 后写回去的那份会带着对方写之前的旧记录 ⇒ 自救次数被抹掉，退避失效。
+        var resident = Book();
+        var watchdog = SelfHealBook.Open(_dir);             // 模拟另一个进程里的那份实例
+        // 生产里 Note 的时间来自 Now（单调递增）；测试并发时统一用同一拍，避免乱序时间
+        // 被 Recent() 当作"未来样本"剔除 —— 那测的是乱序，不是并发。
+        var t0 = At("2026-12-13 16:00:00");
+        const int Writes = 6;
+
+        Parallel.For(0, Writes * 2, i =>
+        {
+            if (i % 2 == 0) resident.Note(t0);
+            else watchdog.AllowLog("wait", t0.AddSeconds(10));
+        });
+
+        var reopened = SelfHealBook.Open(_dir);
+        Assert.Equal(Writes, reopened.RecentCount(t0.AddMinutes(30)));
+        Assert.True(reopened.ReadWanted(fallback: false));  // Note 写下的 wanted 不能被日志节流盖掉
+
+        var stateDir = Path.Combine(_dir, "state");
+        Assert.Empty(Directory.EnumerateFiles(stateDir, "selfheal.json.*.tmp"));
+    }
+
+    [Fact]
+    public void 并发记账后账本仍是完整JSON()
+    {
+        var a = Book();
+        var b = SelfHealBook.Open(_dir);
+        var t0 = At("2026-12-13 16:00:00");
+
+        Parallel.For(0, 40, i =>
+        {
+            var book = i % 2 == 0 ? a : b;
+            book.Note(t0.AddSeconds(i));
+            book.WriteWanted(i % 3 != 0);
+        });
+
+        var path = Path.Combine(_dir, "state", "selfheal.json");
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        Assert.True(doc.RootElement.TryGetProperty("times", out var arr));
+        Assert.NotEmpty(arr.EnumerateArray());
+    }
+
+    [Fact]
     public void 同类提示三十分钟内只写一行_换了类别立刻写()
     {
         var book = Book();
