@@ -1200,7 +1200,7 @@ public partial class PerfView : UserControl
         var locked = driveTaken;
         // ⚠️ TS / XTU 在跑 ⇒ 连「详细 ›」也不让点（2026-11-29 21:34 用户：「改成详细也不能点」，
         //    推翻当天早些时候"别拦门、进去看看"的那条）：进去看到的每个控件都是灰的，
-        //    放人进去只是白跑一趟。总开关关掉同款处理。
+        //    放人进去只是白跑一趟。总开关关掉同款处理。XTU 与 TS 口径一致。
         var cpuLocked = !p.CpuEnabled || locked;
         CpuDetailLink.IsHitTestVisible = !cpuLocked;
         CpuDetailLink.Opacity = cpuLocked ? 0.4 : 1.0;
@@ -1906,8 +1906,9 @@ public partial class PerfView : UserControl
                 Toast("CPU 配置总开关已关闭：先打开开关", false);
                 return;
             }
-            // ⚠️ TS / XTU 在跑 ⇒ 也不让进（2026-11-29 21:34 用户：「改成详细也不能点」）：里面每个控件
-            //    都是灰的，进去只能白跑。IsHitTestVisible 已挡住鼠标，这里再兜一次键盘 / 代码路径。
+            // ⚠️ TS / XTU 在跑 ⇒ 都不让进（2026-11-29 21:34 用户：「改成详细也不能点」；2026-12-13
+            //    用户更正 XTU 与 TS 完全一致）：里面每个控件都是灰的，进去只能白跑。
+            //    IsHitTestVisible 已挡住鼠标，这里再兜一次键盘 / 代码路径。
             if (st.TsRunning)
             {
                 Toast("ThrottleStop 正在运行：请先退出，再进入 CPU 调校", false);
