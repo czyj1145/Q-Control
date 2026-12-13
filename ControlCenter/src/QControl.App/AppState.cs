@@ -584,6 +584,10 @@ public sealed partial class AppState : IDisposable
         };
         _sampler.Start();
 
+        // 采样线程看门狗（只起一次：`Start()` 由 `_sampler is not null` 挡重入）：
+        // 线程**死掉**就重新拉起来，见 <see cref="SamplerWatchdog"/>。
+        new Thread(SamplerWatchdog) { IsBackground = true, Name = "sampler-watch" }.Start();
+
         // FN 热键监听：两个 WMI 事件类，纯只读，不影响原厂软件
         _hotkey.Start();
 
@@ -860,6 +864,55 @@ public sealed partial class AppState : IDisposable
         try { _fan.Start(); } catch { /* 自愈失败静默等下一轮 */ }
     }
 
+
+    /// <summary>上一次为"采样线程不在、已重新拉起"记日志的时刻（`TickCount64`）。</summary>
+    private long _samplerReviveLoggedAt;
+
+    /// <summary>
+    /// 采样线程看门狗：**线程不在了就重新拉起来**（每 5 秒看一眼）。
+    ///
+    /// <para>
+    /// 为什么需要：采样这一条线程是界面、历史曲线、硬件防护、拔插切档、开机/唤醒重放
+    /// 共用的唯一时钟。而 <see cref="Loop"/> 里只要有一处异常漏出内层 try，线程就**静默结束**——
+    /// `_running` 仍是 true，没有任何人会再起一条：界面从此拿到不到新帧（保留上一份、
+    /// 顶栏挂"数据未更新"），出路只有退出重开。看门狗把这条出路从"重开"改成"自己接上"。
+    /// </para>
+    /// <para>
+    /// ⚠️ 只处理"线程不在了"（<c>IsAlive == false</c>），**不处理"活着但卡住"**：
+    ///    卡住通常是某一发 EC 往返没回来，那种情况下再起一条会与卡着的那条抢同一条
+    ///    通道（跨进程只有一条，见 EcOwner），只会把"一条半条命令"变成两条。
+    ///    卡住有它自己的证据与恢复路径（`[sample] 这一拍花了 N 秒`、EcChannelLatch）。
+    /// </para>
+    /// <para>
+    /// ⚠️ 关机路径（<see cref="PrepareShutdown"/>）先把 `_running` 置 false，这里的循环
+    ///    看到它就退出，不会在关机途中把线程又拉起来。
+    /// </para>
+    /// </summary>
+    private void SamplerWatchdog()
+    {
+        while (_running)
+        {
+            try { Thread.Sleep(5000); } catch (ThreadInterruptedException) { }
+            if (!_running) return;
+            if (_sampler is { IsAlive: true }) continue;
+
+            var revived = new Thread(Loop)
+            {
+                IsBackground = true,
+                Name = "sampler",
+                Priority = ThreadPriority.BelowNormal,
+            };
+            _sampler = revived;
+            revived.Start();
+
+            if (Environment.TickCount64 - _samplerReviveLoggedAt >= 60_000)
+            {
+                _samplerReviveLoggedAt = Environment.TickCount64;
+                Console.Error.WriteLine("[sample] 采样线程已结束（不在运行），已重新拉起："
+                                        + "界面与历史曲线会自己接上，无需重开程序");
+            }
+        }
+    }
 
     private void Loop()
     {
