@@ -115,11 +115,11 @@ public partial class CoolView : UserControl
         _api = api;
         InitializeComponent();
 
-        _fan1 = new FanDial("CPU 风扇");
-        _fan2 = new FanDial("GPU 风扇");
+        _fan1 = new FanDial("CPU");
+        _fan2 = new FanDial("GPU");
         // 第三路先建好但藏起来：两风扇机型上多一个空圆环就是假数据。
         // 显不显示由 RenderCaps 按 caps.fan_count 决定（见 _hasFan3）。
-        _fan3 = new FanDial("SYS 风扇") { Visibility = Visibility.Collapsed };
+        _fan3 = new FanDial("SYS") { Visibility = Visibility.Collapsed };
         _spacer3 = new Border { Width = 15, Visibility = Visibility.Collapsed };
         FansHost.Children.Add(_fan1);
         FansHost.Children.Add(new Border { Width = 15 });
@@ -393,6 +393,16 @@ public partial class CoolView : UserControl
         _fan1.SetRpm(ec?.Fan1Rpm);
         _fan2.SetRpm(ec?.Fan2Rpm);
         _fan3.SetRpm(LongOf(ec?.Fan3Rpm));
+
+        // 环下面那行标签写温度（2026-12-13 用户要求：散热页原来一个温度都看不到）。
+        // 三路各听各的，与曲线/原厂语义一致：
+        //   CPU / GPU 取 EC 快照的 cpu_temp / gpu_temp —— 正是曲线插值用的那两个数
+        //   （cpu_temp 已优先 DTS，见 StatusEcDto）；
+        //   SYS 只有 0x0207 那一帧里有，走 fancurve 的 temp_sys（引擎的兜底读与它同源）。
+        // 取不到就退回「CPU 风扇」这种标签，不写假温度。
+        _fan1.SetTemp(ec?.CpuTemp);
+        _fan2.SetTemp(ec?.GpuTemp);
+        _fan3.SetTemp(_fan?.TempSys);
 
         // PCH 走 PawnIO 的 IntelPCHThermal；取不到只藏这一截（同一行里还有「保护」，
         // 行本身必须留着，见 XAML 注释：这两项共一行是为了不把散热页顶出滚动条）。

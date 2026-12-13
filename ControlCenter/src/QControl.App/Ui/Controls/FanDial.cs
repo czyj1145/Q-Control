@@ -12,6 +12,10 @@ namespace QControl.App.Ui.Controls;
 /// 结构：竖 StackPanel = [ 圆盘 Grid + 名字 ]。
 /// 圆盘 Grid 从下往上：<see cref="RingGauge"/>（轨道 + 内盘 + 进度弧）→ 叶轮 → 读数。
 ///
+/// ⚠️ 下方那行标签**写的是温度**（2026-12-13 用户要求）：环里已经是转速，散热页原来
+///    一个温度都看不到 —— 标签改成「CPU 76 °C」，一眼能对上"这一路在给谁散热"。
+///    读不到温度时退回「CPU 风扇」（宁慢也不显示错的，不留 0 °C / -- 这种假读数）。
+///
 /// ⚠️ 满量程**不再写死**（2026-12-03）：EC 没有"最大转速"字段，刻度只能靠观察 ——
 ///    由 <see cref="SetScale"/> 传入（App 层记日常采样里见过的峰值，没超过 5000 就是 5000）。
 ///    以前写死 4845（本机 100% 占空比两路峰值 5026/4845 取较低那路），改装更大风扇时会顶格。
@@ -28,6 +32,8 @@ internal sealed class FanDial : StackPanel
     private readonly RotateTransform _spin = new(0, 0.5, 0.5);
     private readonly TextBlock _value;
     private readonly TextBlock _caption;
+    /// <summary>这一路是谁（CPU / GPU / SYS）。标签按它拼「名字 + 温度」。</summary>
+    private readonly string _name;
 
     /// <summary>
     /// 叶轮那支**永不重建**的时钟（见 <see cref="Spin"/>）。转速变化只改它的
@@ -42,8 +48,9 @@ internal sealed class FanDial : StackPanel
     private long _rpm;
 
 
-    public FanDial(string caption, double size = 123)
+    public FanDial(string name, double size = 123)
     {
+        _name = name;
         Orientation = Orientation.Vertical;
         HorizontalAlignment = HorizontalAlignment.Center;
 
@@ -133,7 +140,9 @@ internal sealed class FanDial : StackPanel
 
         _caption = new TextBlock
         {
-            Text = caption,
+            // 初始就是「名字 + 风扇」：第一拍温度还没来（或这一路读不到）时，
+            // 标签仍然说得出"这个圈是谁"，而不是留一个光秃秃的「CPU」。
+            Text = name + " 风扇",
             FontSize = 11.5,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 8, 0, 0),
@@ -161,6 +170,28 @@ internal sealed class FanDial : StackPanel
         _ring.Value = ok ? Math.Min(100, rpm!.Value / _rpmMax * 100) : 0;
         _rpm = ok ? rpm!.Value : 0;
         Spin(_rpm);
+    }
+
+    /// <summary>
+    /// 写一次温度（标签那行）：「CPU 风扇」→「CPU 76 °C」。
+    ///
+    /// <para>
+    /// 散热页原来只有转速、一个温度都没有 —— 想知道"这台风扇在给谁散热、现在多少度"
+    /// 得跳回总览页。温度就贴在环下面，和环里的转速是同一路（CPU 听 CPU、GPU 听 GPU、
+    /// SYS 听 SYS），与原厂曲线的分路语义一致。
+    /// </para>
+    /// <para>
+    /// ⚠️ null / 0 一律退回「CPU 风扇」：0 ℃ 在运行中的机器上不是真读数（SYS 那一字节
+    ///    读不到时就是 0 或越界，见 EcHal 的量程兜底），写个 0 °C 上去就是显示错的。
+    /// </para>
+    /// </summary>
+    public void SetTemp(double? celsius)
+    {
+        var text = celsius is { } c && c > 0
+            ? _name + " " + c.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " °C"
+            : _name + " 风扇";
+        if (text == _caption.Text) return;      // 每秒都写，值没变别动 UI
+        _caption.Text = text;
     }
 
     /// <summary>
