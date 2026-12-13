@@ -811,8 +811,29 @@ public sealed class EcHal : IDisposable
                         //   SYS 温度 0~125 ℃、转速 0~12000 RPM。
                         // 越界就整条丢掉，让界面画 "--" —— 项目铁律：宁可少一路，不显示错的。
                         // 注意：**不要**因为"它和 GPU 温度一样"就丢（三风扇机上 SYS 贴着 GPU 是正常的）。
-                        if (key is "sys_temp" && v > 125) continue;
-                        if (key.Contains("rpm", StringComparison.Ordinal) && v > 12000) continue;
+                        //
+                        // ⚠️ 0 也算越界（2026-12-13）：运行中的机器不会有 0 ℃ 的 SYS 温度，
+                        //    那是"这个字节不是温度"的形态（偏移写到别的槽 / 固件没填）。
+                        //    与引擎同口径 —— `FanCurveEngine` 只认 `> TempValidLo` 的读数。
+                        //
+                        // ⚠️ 丢掉必须留证据（2026-12-13 现场）：SYS 温度无效 ⇒ 曲线引擎
+                        //    **不控制第三路**（`Step` 要 `temp_sys` 有效才写 UFA3），此时
+                        //    `EcHal.SetFans(sys: null)` 让 UFA3 跟 `max(CPU, GPU)` ——
+                        //    低负载下 CPU/GPU 都停在曲线首点，于是 SYS 转速恰好等于首点转速，
+                        //    界面上表现为「第三个圈有转速、SYS 曲线怎么改都不动」，
+                        //    与「这一路没配曲线」长得一模一样，分不出根因。
+                        //    原始值记进 `sys_temp_raw`：a2=0 说明偏移错到空字节、a2>125 说明
+                        //    这个字节不是温度。**只在越界时出现**，正常机型看不到这个键。
+                        if (key is "sys_temp" && (v == 0 || v > 125))
+                        {
+                            st["sys_temp_raw"] = v;
+                            continue;
+                        }
+                        if (key.Contains("rpm", StringComparison.Ordinal) && v > 12000)
+                        {
+                            st["fan3_rpm_raw"] = v;
+                            continue;
+                        }
 
                         st[key] = v;
                     }
