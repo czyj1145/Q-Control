@@ -902,6 +902,28 @@ public class Nl5FamilyMatchTests
         Assert.Equal("quanta-gmwmi-generic", DeviceResolver.Resolve(ident, null, null).Id);
     }
 
+    [Fact]
+    public void 蓝天版的R16Pro不许认成橘宝()
+    {
+        // 同一个型号名，5060 / 5070 是蓝天（Clevo）模具：EC 不是广达这套，
+        // 既没有 RW_GMWMI，原厂注册表也没有 NL5 ⇒ 落到 unsupported，一个字节都不发。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "COLORFIRE",
+            ["system_product"] = "R16 Pro",
+            ["board_product"] = "R16 Pro",
+            ["bios_vendor"] = "INSYDE",
+            ["bios_version"] = "1.07.05",
+            ["vendor_registry"] = new JsonObject { ["CLEVO"] = true },
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.NotEqual("colorfire-r16-pro", dev.Id);
+        Assert.False(dev.MachineTrusted);
+        Assert.False(dev.SysChannelAllowed);
+    }
+
     // ---- 七彩虹 隐星 G15 24（2026-12-12 采集包 adopt-G15-24-20261212-125418）----
     // 与 2026-12-10 那台 G15 不是同一台机器（型号名、板号、BIOS 版本与厂商、显卡、SKU 都不同），
     // 但能力表逐项相同 ⇒ 并进 colorful-g15，不另立档案。
