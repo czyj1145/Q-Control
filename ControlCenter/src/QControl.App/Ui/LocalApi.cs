@@ -505,6 +505,13 @@ internal sealed class LocalApi
             ? s : null;
 
     /// <summary>
+    /// 三档映射的计划名 —— 判「当前计划是不是原厂那套」用（<see cref="QControl.Core.Power.PowerPlanFollow"/>）。
+    /// 键序固定，所以日志里的顺序稳定；空值由判据那边丢掉。
+    /// </summary>
+    public List<string?> PerfPlanNames()
+        => QControl.Core.Model.ModeBundle.Keys.Select(k => PerfPlan(k)).ToList();
+
+    /// <summary>
     /// 显卡模式的名字（model.json 的 presets.gfx.modes[码]）。
     /// 三档语义已实测标定，配置缺失时有兜底 —— 不会露出空字符串。
     /// </summary>

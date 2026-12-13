@@ -977,7 +977,13 @@ internal sealed class HotkeyService : IDisposable
         return diff;
     }
 
-    /// <summary>切档后把 Windows 电源计划切到该档位配置的那一个（找不到/已是它则什么都不做）。</summary>
+    /// <summary>
+    /// 切档后把 Windows 电源计划切到该档位配置的那一个（找不到/已是它则什么都不做）。
+    ///
+    /// 2026-12-13 起**有条件**：当前用的计划不在原厂那套（办公 / 游戏 / 高性能）里就保留不动 ——
+    /// 用户按 FN 换了档，不该把手里的「平衡」「节能」或自建方案一起换掉。
+    /// 判据与界面按钮 / 后端自动切档是同一个函数（<see cref="QControl.Core.Power.PowerPlanFollow"/>）。
+    /// </summary>
     private void FollowPowerPlan(string key)
     {
         static string? S(JsonNode? n)
@@ -999,6 +1005,11 @@ internal sealed class HotkeyService : IDisposable
             var candidates = plans.OfType<JsonObject>()
                 .Select(p => (S(p["guid"]), S(p["name"])))
                 .ToList();
+
+            var modeNames = QControl.Core.Power.PowerPlanFollow.ModePlanNames(
+                _model.Get("perf", "modes")?.DeepClone());
+            if (!QControl.Core.Power.PowerPlanFollow.ShouldFollow(candidates, active, modeNames)) return;
+
             var guid = PowerPlans.PickByName(candidates, want, active, out _);
             if (string.IsNullOrEmpty(guid)) return;
             if (string.Equals(guid, active, StringComparison.OrdinalIgnoreCase)) return;

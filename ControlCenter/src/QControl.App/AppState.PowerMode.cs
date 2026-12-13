@@ -402,6 +402,9 @@ public sealed partial class AppState
     /// <summary>
     /// 跟着档位切 Windows 电源计划（`presets.perf.modes[档].plan`）。
     /// 失败只记日志：计划没切到位不该把"模式已切好"这件事报成失败。
+    ///
+    /// 2026-12-13 起**有条件**：当前用的计划不在原厂那套（档位映射自己那三条）里就保留不动 ——
+    /// 判据在 <see cref="PowerPlanFollow"/>，与界面 / FN 键两条路同一个函数。
     /// </summary>
     private void SyncPlanFor(string modeKey)
     {
@@ -418,6 +421,18 @@ public sealed partial class AppState
             var candidates = plans["plans"] is JsonArray list
                 ? list.OfType<JsonObject>().Select(po => (Str(po["guid"]), Str(po["name"]))).ToList()
                 : [];
+
+            // 系统模式与电源计划解耦：当前计划不是原厂那三条（系统自带平衡 / 节能、用户自建）
+            // ⇒ 只切 EC 档位，电源计划一个字节都不动。
+            if (!PowerPlanFollow.ShouldFollow(candidates, active, ModePlanNames()))
+            {
+                var cur = PowerPlanFollow.ActiveName(candidates, active);
+                Console.WriteLine(cur is null
+                    ? $"[perf] 读不到当前电源计划，保留不动（只切了「{ModeLabelOf(modeKey)}」）"
+                    : $"[perf] 当前电源计划是「{cur}」，不在原厂那三条里，保留不动"
+                      + $"（只切了「{ModeLabelOf(modeKey)}」，原有计划名「{want}」）");
+                return;
+            }
 
             var guid = PowerPlans.PickByName(candidates, want, active, out var matches);
 
@@ -443,6 +458,15 @@ public sealed partial class AppState
             Console.Error.WriteLine("[perf] 切电源计划异常：" + e.Message);
         }
     }
+
+    /// <summary>
+    /// 档位映射里的计划名（`perf.modes[档].plan`）—— 判"当前计划是不是原厂那套"用。
+    ///
+    /// 取**副本**：`Get` 给的是活引用，而切档 / 采集会在别的线程原地改这棵树
+    /// （遍历一棵正在被改的 `JsonObject` 会读到半棵）。
+    /// </summary>
+    private List<string> ModePlanNames()
+        => PowerPlanFollow.ModePlanNames(_model.Get("perf", "modes")?.DeepClone());
 
     /// <summary>目标档位在配置里的 APMD 值（读回校验用；没有配置就给 null = 不做数值比对）。</summary>
     private int? ApmdOf(string modeKey)

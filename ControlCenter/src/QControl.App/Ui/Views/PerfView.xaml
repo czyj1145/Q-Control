@@ -158,7 +158,7 @@
               <Slider x:Name="BrightSlider" Style="{StaticResource RangeSlider}"
                       Minimum="0" Maximum="100" SmallChange="1" LargeChange="10"
                       Margin="0,6,0,0"
-                      ToolTip="笔记本内建屏的亮度（0~100）。亮度记在当前电源计划上 —— 切模式会回到目标计划自己的值。外接显示器不走这套接口，这里调不到它；合盖时内建屏断电，调了也看不见"/>
+                      ToolTip="笔记本内建屏的亮度（0~100）。亮度记在当前电源计划上 —— 切模式且计划跟着换时，亮度会变成目标计划自己的值。外接显示器不走这套接口，这里调不到它；合盖时内建屏断电，调了也看不见"/>
             </StackPanel>
 
             <!-- ③ CPU 配置（2026-11-29）：这张卡不直接调 CPU，只保留"看 + 切"的小节 ——
@@ -315,9 +315,11 @@
               </Grid>
             </StackPanel>
 
-            <!-- ④ 电源计划（原来「电源与电池」卡并进来的，与切模式联动的那一份） -->
+            <!-- ④ 电源计划（原来「电源与电池」卡并进来的。2026-12-13 起与切模式**解耦**：
+                 只有当前计划是原厂那三条（办公 / 游戏 / 高性能）时才跟着档位换） -->
             <StackPanel Grid.Row="6">
-              <TextBlock Text="电源计划" Style="{StaticResource RowLabel}" Margin="0,0,0,6"/>
+              <TextBlock Text="电源计划" Style="{StaticResource RowLabel}" Margin="0,0,0,6"
+                         ToolTip="切系统模式时，只有当前用的是原厂那几条计划（办公 / 游戏 / 高性能）才会跟着换；系统自带或自己新建的方案保持不变。"/>
               <StackPanel x:Name="PlansHost"/>
             </StackPanel>
           </Grid>

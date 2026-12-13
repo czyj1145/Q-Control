@@ -578,7 +578,7 @@ public partial class PerfView : UserControl
 
         // 三个请求串成一条（arm → 写 EC → 切计划），中间夹着 EC 通道 0.45s 节流，
         // 所以整段丢后台，UI 上只留"按钮禁用"这一个反馈。
-        var (ecHit, error, planHit) = await Task.Run(() => SwitchMode(number, want));
+        var (ecHit, error, plan) = await Task.Run(() => SwitchMode(number, want));
 
         if (!ecHit)
         {
@@ -592,7 +592,7 @@ public partial class PerfView : UserControl
         PerfState.Text = ModeLabel(key);
         foreach (var (name, button) in _modeButtons) button.IsOn = name == key;
 
-        Toast($"{ModeLabel(key)}：EC 已下发 · 电源计划{(planHit ? "已切换" : "未找到同名")}", true);
+        Toast($"{ModeLabel(key)}：EC 已下发 · {PlanNote(plan)}", true);
 
         // 与按 FN 键同一条反馈（OSD 由后端弹，失败也不影响切换结果）。
         // ⚠️ `quiet: true`：这个端点 `ok:false` 是**正常态** —— OSD 让位原厂
@@ -623,45 +623,83 @@ public partial class PerfView : UserControl
     }
 
     /// <summary>
-    /// 后台线程上跑完整条写链。返回值 = (EC 是否写成功, 失败原因, 电源计划是否切到位)。
+    /// 后台线程上跑完整条写链。返回值 = (EC 是否写成功, 失败原因, 电源计划去了哪)。
     /// ⚠️ 电源计划只在 **EC 确实切成功** 后才跟：让两边保持在同一个状态上，
     ///    而不是"计划是新档、EC 还是旧档"。
     /// </summary>
-    private (bool EcHit, string? Error, bool PlanHit) SwitchMode(int number, string want)
+    private (bool EcHit, string? Error, PlanOutcome Plan) SwitchMode(int number, string want)
     {
         // 0x0300 属高危命令（无条件写 APMD）：先 arm 授权，再下发。
         // 「已经在位的档位再点一次 = 强制重写」是刻意保留的语义（固件把功耗墙调走后
         // 用户靠再点一次压回来），别优化成幂等。
         var armed = _api.Post("/api/ec/arm", new JsonObject { ["cmd"] = 0x0300 });
-        if (!armed.Ok) return (false, armed.Why("授权失败"), false);
+        if (!armed.Ok) return (false, armed.Why("授权失败"), PlanOutcome.Missing);
 
         var written = _api.Post("/api/ec/perf", new JsonObject { ["mode"] = number });
-        if (!written.Ok) return (false, written.Why("写入失败"), false);
+        if (!written.Ok) return (false, written.Why("写入失败"), PlanOutcome.Missing);
 
-        var planHit = false;
+        var plan = PlanOutcome.Missing;
         try
         {
             var plans = _api.Plans();
+            if (plans is null) return (true, null, plan);
+
+            var candidates = (plans.Plans ?? []).Select(x => (x.Guid, x.Name)).ToList();
+            var activeName = PowerPlanFollow.ActiveName(candidates, plans.Active);
+
+            // 2026-12-13：系统模式与电源计划解耦。当前计划不是原厂那三条（办公 / 游戏 / 高性能）
+            // ⇒ 保留用户自己那条，只切 EC 档位。判据与后端 `SyncPlanFor` 是同一个函数。
+            if (!PowerPlanFollow.ShouldFollowName(activeName, _api.PerfPlanNames()))
+            {
+                plan = PlanOutcome.Kept;
+                return (true, null, plan);
+            }
+
             // 同名多条（本机「高性能」有两条）由 PickByName 定：正在用的 > 系统自带 > 第一条。
             // 后端 SyncPlanFor 用的是同一个函数 —— 手动点按钮和自动跟档必须挑同一条，
             // 否则同一台机器上「点了按钮」和「切了档位」会落到两个不同计划上。
-            var guid = plans is null
-                ? null
-                : QControl.Hal.Sensors.PowerPlans.PickByName(
-                    (plans.Plans ?? []).Select(x => (x.Guid, x.Name)), want, plans.Active, out _);
-            if (guid is not null)
-            {
-                // 已经是这个计划就别再 setactive：语义上是空操作，但 Windows 会整套重放
-                planHit = guid == plans!.Active
-                          || _api.Post("/api/power/plan", new JsonObject { ["guid"] = guid }).Ok;
-            }
+            var guid = QControl.Hal.Sensors.PowerPlans.PickByName(candidates, want, plans.Active, out _);
+            if (guid is null) return (true, null, plan);   // 没有同名计划：Missing
+
+            // 已经是这个计划就别再 setactive：语义上是空操作，但 Windows 会整套重放
+            if (guid == plans.Active) return (true, null, PlanOutcome.Switched);
+
+            plan = _api.Post("/api/power/plan", new JsonObject { ["guid"] = guid }).Ok
+                ? PlanOutcome.Switched
+                : PlanOutcome.Failed;
         }
         catch
         {
             // 计划那边失败不该把"模式已切好"这件事报成失败
+            plan = PlanOutcome.Failed;
         }
 
-        return (true, null, planHit);
+        return (true, null, plan);
+    }
+
+    /// <summary>Toast 里那句话（三种"没切"必须能区分开，否则用户只能猜）。</summary>
+    private static string PlanNote(PlanOutcome plan) => plan switch
+    {
+        PlanOutcome.Switched => "电源计划已切换",
+        PlanOutcome.Kept => "电源计划保持不变（当前不是原厂计划）",
+        PlanOutcome.Failed => "电源计划切换失败（详见日志）",
+        _ => "没找到同名电源计划",
+    };
+
+    /// <summary>切档之后 Windows 电源计划的去向。</summary>
+    private enum PlanOutcome
+    {
+        /// <summary>切到了该档映射的那条（或本来就在那条上）。</summary>
+        Switched,
+
+        /// <summary>当前计划不是原厂那套 ⇒ 保留用户手里的那条。</summary>
+        Kept,
+
+        /// <summary>当前是原厂那套，但列表里没有该档映射的同名计划。</summary>
+        Missing,
+
+        /// <summary>找到了，setactive 却没成功（只记日志，不把"模式已切好"报成失败）。</summary>
+        Failed,
     }
 
     // ================================================================ 显卡模式（写）
@@ -2558,7 +2596,8 @@ public partial class PerfView : UserControl
                 Content = content,
                 Style = (Style)FindResource("ModeCard"),
                 Margin = new Thickness(0),
-                ToolTip = "往 EC 的 APMD 下发该档位并同步切换 Windows 电源计划",
+                // 2026-12-13：电源计划不再是"必跟"（只有当前是原厂那套才跟），文案别写成无条件
+                ToolTip = "往 EC 的 APMD 下发该档位；当前用的是原厂电源计划时，一并切到该档对应的那条",
             };
             var number = spec.Number;
             button.Click += (_, _) => OnModeClick(spec.Key, number);
