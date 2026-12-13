@@ -10,6 +10,7 @@ using QControl.Core.History;
 using QControl.App.HotKey;
 using QControl.App.Mem;
 using QControl.App.Osd;
+using QControl.App.Ui;
 using QControl.Core.Model;
 using QControl.Hal.Ec;
 using QControl.Hal.Nvml;
@@ -547,14 +548,20 @@ public sealed partial class AppState : IDisposable
     /// ⚠️ 与正常「退出」不同：正常退出仍要交回风扇（见 Dispose），那是在闸门之外单独判的。
     /// </para>
     /// </summary>
-    public void PrepareShutdown()
+    /// <param name="why">
+    /// 非 null = 这不是系统关机，而是**自救重启**（见 <see cref="SelfHealRestart"/>）：
+    /// 同样要停手 EC，但日志不能写成"系统关机"——那是假话，事后会误导排查。
+    /// </param>
+    public void PrepareShutdown(string? why = null)
     {
         if (_shuttingDown) return;
         _shuttingDown = true;
         _running = false;
         try { _sampler?.Interrupt(); } catch { /* 关机路径不抛 */ }
         try { _wake.Set(); } catch { /* 同上 */ }
-        Console.WriteLine("[quit] 系统关机 / 注销：已停止 EC 通信，采样线程收尾中");
+        Console.WriteLine(why is null
+            ? "[quit] 系统关机 / 注销：已停止 EC 通信，采样线程收尾中"
+            : $"[quit] 自救重启（{why}）：已停止 EC 通信，采样线程收尾中");
     }
 
     /// <summary>
@@ -587,6 +594,11 @@ public sealed partial class AppState : IDisposable
         // 采样线程看门狗（只起一次：`Start()` 由 `_sampler is not null` 挡重入）：
         // 线程**死掉**就重新拉起来，见 <see cref="SamplerWatchdog"/>。
         new Thread(SamplerWatchdog) { IsBackground = true, Name = "sampler-watch" }.Start();
+
+        // 进程级自救（见 AppState.SelfHeal.cs）：后端久不出帧 / 界面线程卡死 ⇒ 自己重启。
+        // 界面那一路由心跳看门狗回调进来；两路共用同一个"只触发一次 + 10 分钟防抖"。
+        UiHeartbeat.OnFatalStall = SelfHealRestart;
+        StartSelfHeal();
 
         // FN 热键监听：两个 WMI 事件类，纯只读，不影响原厂软件
         _hotkey.Start();
@@ -868,6 +880,9 @@ public sealed partial class AppState : IDisposable
     /// <summary>上一次为"采样线程不在、已重新拉起"记日志的时刻（`TickCount64`）。</summary>
     private long _samplerReviveLoggedAt;
 
+    /// <summary>至少完整跑过一拍（见 <see cref="Loop"/> 的末尾）。进程级自救从这一刻起才判"后端卡住"。</summary>
+    private volatile bool _frameSeen;
+
     /// <summary>
     /// 采样线程看门狗：**线程不在了就重新拉起来**（每 5 秒看一眼）。
     ///
@@ -1086,6 +1101,9 @@ public sealed partial class AppState : IDisposable
             // 记下这一拍真正结束的时刻，下一拍用它判断"墙钟有没有出现长空档"（见 WakeGapMs）。
             // 放在 wait 之后：睡眠发生在 WaitOne 里面，睡着的那段时间就会体现在下一个 gap 上。
             _lastLoopEnd = Environment.TickCount64;
+            // 至少完成过一拍：进程级自救（AppState.SelfHeal.cs）从这一刻起才判"后端卡住"。
+            // 启动阶段本来就可能慢（EC 未就绪、原厂占用要等 90 秒），不能当卡死重启。
+            if (!_frameSeen) _frameSeen = true;
         }
     }
 

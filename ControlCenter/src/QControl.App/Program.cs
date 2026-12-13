@@ -1158,8 +1158,11 @@ internal static class Program
     /// <summary>
     /// 请求退出。**延迟 200 ms 再真正退**：立刻关监听会让这次 HTTP 响应断在半路，
     /// 调用方（stop.cmd / 界面）就拿不到结果，只能靠超时猜。
+    ///
+    /// ⚠️ 也供进程级自救使用（见 AppState.SelfHeal.cs）：自救要先起一个 4 秒后拉起的
+    ///    子进程、再走这条退出路径，200 ms 的延迟正好留出日志刷盘与托盘摘除的时间。
     /// </summary>
-    private static void RequestQuit()
+    internal static void RequestQuit()
         => _ = Task.Delay(200).ContinueWith(
             _ => _quitEvent?.Set(), System.Threading.Tasks.TaskScheduler.Default);
 

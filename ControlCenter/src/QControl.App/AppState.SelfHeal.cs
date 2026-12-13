@@ -1,0 +1,205 @@
+using System.Diagnostics;
+
+namespace QControl.App;
+
+/// <summary>
+/// AppState 分片：**进程级自救** —— 卡住之后就自己回到能用的状态，不让用户去点退出重开。
+///
+/// <para>
+/// 两条触发路径，都是"卡死"这个事实的判据，而不是猜测：
+/// <list type="number">
+/// <item><b>后端</b>：采样帧这么久没有落地（见 <see cref="StallRestartSeconds"/>）——
+///   采样线程是界面、历史、防护、拔电切档共用的唯一时钟，它一停，界面上所有数字都是死的；</item>
+/// <item><b>界面</b>：界面线程的心跳断了足够久（<see cref="Ui.UiHeartbeat.FatalSeconds"/>），
+///   由心跳看门狗回调进来（接线在 Program）。那种状态下连 Dispatcher.BeginInvoke 都排不上队，
+///   进程内没有任何办法让它重新开始跑。</item>
+/// </list>
+/// </para>
+///
+/// <para>
+/// 为什么是"重启进程"而不是"重启那条线程"：卡住的线程在进程内没有安全的了结手段
+/// （.NET 不允许中止线程，强行杀会留下半条 EC 命令）。而本程序的退出路径本身是安全的 ——
+/// 先落 EC 闸门、再交回风扇（0x0206=0 + UFA=0xFF）、摘托盘、停 HTTP —— 重启比自己动手干净。
+/// </para>
+///
+/// <para>
+/// ⚠️ **三次护栏**，缺一条就可能变成重启风暴：
+/// ① 一个进程只触发一次（<see cref="_selfHealFired"/>）；
+/// ② 跨进程 10 分钟只允许一次（`state\selfheal.json`）—— 卡死真要是我们没修好的 bug，
+///   没有这条就会变成"每隔几秒重启一次"，那比卡死更糟；
+/// ③ 只对常驻实例生效（<see cref="BootModeRestoreAllowed"/>）：截图 / 自检 / 采集辅助进程
+///    本来就不该动整个进程。
+/// </para>
+/// </summary>
+public sealed partial class AppState
+{
+    /// <summary>
+    /// 采样帧多久没落地就算"后端卡住"（秒）。180 秒远超一次正常往返的最坏情况
+    /// （EC 看门狗 8 秒、写批 1.4 秒、慢拍日志阈值 8 秒），到了这个数只可能是线程停在了
+    /// 某处不该停的地方。
+    /// </summary>
+    private const int StallRestartSeconds = 180;
+
+    /// <summary>跨进程的重启防抖：这段时间内只自救一次（十年的现场都不需要更频繁）。</summary>
+    private static readonly TimeSpan RestartCooldown = TimeSpan.FromMinutes(10);
+
+    /// <summary>本进程已经触发过自救（0/1）。只触发一次，见类注释的护栏①。</summary>
+    private int _selfHealFired;
+
+    /// <summary>自救记录的落盘位置（`&lt;配置目录&gt;\state\selfheal.json`）。null = 配置目录拿不到。</summary>
+    private string? SelfHealStampPath
+    {
+        get
+        {
+            var dir = Path.GetDirectoryName(_model.Path);
+            return string.IsNullOrEmpty(dir) ? null : Path.Combine(dir, "state", "selfheal.json");
+        }
+    }
+
+    /// <summary>起后台自救巡查线程（<see cref="Start"/> 里调，只起一次）。</summary>
+    public void StartSelfHeal()
+    {
+        new Thread(SelfHealWatch) { IsBackground = true, Name = "selfheal" }.Start();
+    }
+
+    /// <summary>每 5 秒看一眼"后端还出不出帧"。判据见 <see cref="StallRestartSeconds"/>。</summary>
+    private void SelfHealWatch()
+    {
+        while (_running)
+        {
+            try { Thread.Sleep(5000); } catch (ThreadInterruptedException) { }
+            if (!_running) return;
+            try { CheckBackendStall(); } catch { /* 自救巡查本身不许拖垮任何东西 */ }
+        }
+    }
+
+    private void CheckBackendStall()
+    {
+        // 只常驻实例管：截图 / 自检 / 采集辅助进程不该动整个程序
+        if (!BootModeRestoreAllowed) return;
+        // 启动阶段不判：冷启动可能等 EC 就绪 / 让位原厂（最多 90 秒），那段时间慢是正常的。
+        // 判据从"至少完整跑过一拍"起算，见 AppState.Loop 末尾。
+        if (!_frameSeen) return;
+        if (SnapshotFreshness is not { } f) return;   // 还没起第一帧：不归这里判
+        if (f.Failed) return;                         // 帧在出、只是这一拍内容失败：界面自己会说
+
+        var seconds = f.AgeMs / 1000;
+        if (seconds < StallRestartSeconds) return;
+
+        SelfHealRestart($"后端采样已经 {seconds} 秒没有出帧（界面上的读数与历史都停在那之前）");
+    }
+
+    /// <summary>
+    /// 卡死自救的唯一入口：**先留证据，再让程序自己重启**。
+    ///
+    /// <para>
+    /// 顺序是有讲究的：① 落 EC 闸门（<see cref="PrepareShutdown"/>，之后一条命令都不发）、
+    /// ② 起一个延迟 4 秒的重新拉起进程、③ 让主循环走正常退出（摘托盘 → 交回风扇 → 停 HTTP）。
+    /// 延迟 4 秒是为了等我们真的退出：端口 8765 与 EC 通道所有权都在我们这个进程手里。
+    /// </para>
+    /// </summary>
+    /// <param name="why">给日志与用户看的原因原文（要能独立看懂）。</param>
+    internal void SelfHealRestart(string why)
+    {
+        // 只常驻实例管（截图 / 自检 / 采集辅助进程不该动整个程序）
+        if (!BootModeRestoreAllowed) return;
+
+        if (Interlocked.Exchange(ref _selfHealFired, 1) == 1) return;
+
+        var stamp = SelfHealStampPath;
+        if (stamp is not null && RecentSelfHeal(stamp) is { } ago)
+        {
+            Console.Error.WriteLine($"[selfheal] {why}，但 {ago:0} 分钟前刚刚自救过一次："
+                                    + "这次不再重启（连续卡死说明是缺陷，反复重启只会更糟），请退出程序后告诉我这个问题");
+            return;
+        }
+
+        Console.Error.WriteLine($"[selfheal] {why} ⇒ 自动重启控制中心："
+                                + "先交回风扇转速与 EC 控制权，再重新拉起（这次会话的历史曲线会重新开始）");
+        WriteSelfHealStamp(stamp);
+
+        if (!TrySpawnRelauncher(out var error) && error is not null)
+            Console.Error.WriteLine("[selfheal] 重新拉起的进程没起来：" + error);
+
+        PrepareShutdown(why);       // 闸门落下：之后一条 EC 命令都不发（日志写明是自救重启）
+        Program.RequestQuit();      // 主循环收尾（摘托盘 / 交回风扇 / 停 HTTP / 退出）
+    }
+
+    /// <summary>
+    /// 起一个**延迟 6 秒**的重新拉起（脱离本进程，我们退出之后它才开始干活）。
+    ///
+    /// <para>
+    /// 为什么不用计划任务 `QControl`：任务里登记的是"单实例"，而我们这一刻**还在跑** ——
+    /// 立刻触发会被判成"已在运行"而拒掉（`schtasks /run` 与 COM 的 Run 都是这个语义）。
+    /// 所以改成"等 6 秒再起本进程的可执行文件"。
+    /// </para>
+    /// <para>
+    /// ⚠️ 必须带 `--takeover`：万一我们这时还没让出 8765（卡在风扇交回或托盘收尾），
+    ///    不带它的话新实例会走"已有实例在跑 ⇒ 只把界面叫出来然后自己退出"那条路 ——
+    ///    等我们退出之后就没有任何进程在管硬件了。带它会走端口交棒：请旧实例自己退出、
+    ///    等端口真空再接管（见 Program.HandoverPort，最多等 8 秒）。
+    /// </para>
+    /// <para>
+    /// ⚠️ 6 秒不是随手取的：退出路径最坏要等风扇交回（三路 0x0205，约 1.4 秒）+ HTTP 收尾，
+    ///    再留一倍余量。太短会让新实例撞上"端口还占着"。
+    /// </para>
+    /// </summary>
+    private bool TrySpawnRelauncher(out string? error)
+    {
+        error = null;
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(exe)) { error = "拿不到本进程的可执行文件路径"; return false; }
+
+            // timeout 是 Windows 自带的（不依赖 ping 那种土办法）；start 让子进程与 cmd 解耦，
+            // 我们退出不会把它一起带走。
+            var args = "/c timeout /t 6 /nobreak >nul & start \"\" \"" + exe + "\""
+                       + " --tray --port " + Port + " --takeover";
+
+            Process.Start(new ProcessStartInfo("cmd.exe", args)
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory,
+            });
+            return true;
+        }
+        catch (Exception e)
+        {
+            error = e.Message;
+            return false;
+        }
+    }
+
+    /// <summary>上次自救距今多少分钟（null = 没有记录 / 读不到 —— 读不到按"没有"处理，宁可救）。</summary>
+    private static double? RecentSelfHeal(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var text = File.ReadAllText(path).Trim();
+            if (!DateTimeOffset.TryParse(text, out var at)) return null;
+            var ago = (DateTimeOffset.Now - at).TotalMinutes;
+            return ago >= 0 && ago < RestartCooldown.TotalMinutes ? ago : (double?)null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>记下这次自救的时刻（本地时间带时区）。失败只影响防抖，不影响自救本身。</summary>
+    private static void WriteSelfHealStamp(string? path)
+    {
+        if (path is null) return;
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(path, DateTimeOffset.Now.ToString("O"));
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine("[selfheal] 自救记录没写成（下次可能重复自救）：" + e.Message);
+        }
+    }
+}

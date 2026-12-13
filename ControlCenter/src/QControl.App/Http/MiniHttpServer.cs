@@ -43,6 +43,12 @@ internal sealed class MiniHttpServer
 
     public int Port { get; }
 
+    /// <summary>接连接循环里被救回来的非致命异常次数（诊断用，见 <see cref="AcceptLoopAsync"/>）。</summary>
+    private int _acceptErrors;
+
+    /// <summary>接连接循环累计救回多少次（&gt;0 说明这条路以前会静默死掉）。</summary>
+    public int AcceptErrors => Volatile.Read(ref _acceptErrors);
+
     public MiniHttpServer(int port, Func<ApiRequest, ApiResponse> handler, ApiAuth? auth = null)
     {
         Port = port;
@@ -70,11 +76,15 @@ internal sealed class MiniHttpServer
             catch (SocketException) { continue; }                // 瞬时错误，继续接
             catch (Exception ex)
             {
-                // 别的异常（名额信号量被释放、监听器状态异常）漏出去，这个循环就**静默死掉**：
-                // 端口还开着、进程还活着，但再也不接连接 —— 界面只说「后端未响应」，
-                // 日志里一个字都没有。宁可留一行痕迹再停。
-                Console.WriteLine("[http] 接连接循环异常退出：" + ex);
-                return;
+                // 别的异常（名额信号量被释放、监听器状态异常）以前是**直接 return** ——
+                // 循环静默死掉：端口还开着、进程还活着，但再也不接连接，界面只说
+                // 「后端未响应」，日志里只剩一行。现在退一步：记一行、等一秒再接着接。
+                // 只有当监听器本身也废了（下面再下一次就抛 ObjectDisposed）才真退出。
+                Console.Error.WriteLine("[http] 接连接循环异常（1 秒后继续接）：" + ex);
+                Interlocked.Increment(ref _acceptErrors);
+                try { await Task.Delay(1000).ConfigureAwait(false); }
+                catch { return; }
+                continue;
             }
 
             // 先占处理名额再接下一条：名额满了就让连接留在 OS 的 listen backlog 里，

@@ -32,6 +32,22 @@ internal static class UiHeartbeat
     /// <summary>滞后多少秒算"卡住"。1 秒一拍的心跳，5 秒已经极不正常。</summary>
     private const double StallSeconds = 5;
 
+    /// <summary>
+    /// 卡到多少秒就交给**进程级自救**（自动重启程序）。30 秒是一次真卡死：正常的重排版 /
+    /// 一次大 GC / 磁盘抖动都在秒级，连着 30 秒心跳排不上队只有一种解释 —— 界面线程被同步
+    /// 阻塞了，而进程内没有任何办法让它重新开始跑。
+    /// </summary>
+    public const double FatalSeconds = 30;
+
+    /// <summary>
+    /// 卡到 <see cref="FatalSeconds"/> 时的回调（只回调一次；由 Program 接上"自动重启"）。
+    /// 参数是给日志用的原因原文。**不在这里自己动手**：界面层不该决定进程要不要重启。
+    /// </summary>
+    internal static Action<string>? OnFatalStall;
+
+    private static bool _fatalFired;
+
+
     /// <summary>轮询间隔（秒）。</summary>
     private const double PollSeconds = 2;
 
@@ -169,12 +185,31 @@ internal static class UiHeartbeat
                         ? $"[ui] 已写下卡死现场：{dmp}（dotnet-dump analyze 可看 clrstack -all）"
                         : $"[ui] 写卡死现场失败：{why}");
                 }
+
+                // 卡到 FatalSeconds 还没恢复 ⇒ 交给进程级自救（自动重启程序，见 Program 接线）。
+                // 为什么必须重启而不是"再等等"：界面线程被同步阻塞之后，进程内连
+                // Dispatcher.BeginInvoke 都排不上队 —— 没有任何方法能让它重新开始跑。
+                // ⚠️ 只回调一次：重启是有代价的（风扇会交回固件一次），不许反复触发。
+                if (!_fatalFired && Now - stalledSince >= FatalSeconds)
+                {
+                    _fatalFired = true;
+                    try
+                    {
+                        OnFatalStall?.Invoke(
+                            $"界面线程 {Now - stalledSince:0} 秒没有心跳（最后一步：{Volatile.Read(ref _phase)}）");
+                    }
+                    catch (Exception e)
+                    {
+                        Console.Error.WriteLine("[ui] 自救回调失败：" + e.Message);
+                    }
+                }
             }
             else if (stalledSince >= 0)
             {
                 Console.Error.WriteLine(
                     $"[ui] 界面线程恢复：卡了 {(Now - stalledSince):0} 秒（恢复前最后一步：{Volatile.Read(ref _phase)}）");
                 stalledSince = -1;
+                _fatalFired = false;      // 自己活过来了：下次再卡还能自救
             }
         }
     }
