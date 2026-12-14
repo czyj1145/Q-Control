@@ -237,6 +237,20 @@ public sealed partial class AppState
     private const int PerfReuseAgeMs = 1200;
 
     /// <summary>
+    /// 上一次**真的从 EC 读回 APMD** 的时刻（`TickCount64` 毫秒；0 = 本进程还没读过）。
+    ///
+    /// ⚠️ 复用的年龄基线必须是它，不能是"上一帧的 `StartedAt`"（2026-12-14 用户报
+    ///    「把界面切到后台，切性能模式灯光就停在某一档不动」的根因）：
+    ///    上一帧的 `StartedAt` 每拍都在刷新，两拍间隔只要小于 <see cref="PerfReuseAgeMs"/>
+    ///    就永远满足"上一拍刚读过" ⇒ 复用**无限接力**，档位再也不从 EC 刷新。
+    ///    实测：界面切到后台（没人要全量帧）之后，`status.perf.mode` 钉死在最后那次
+    ///    全量帧读到的档位十几秒不动（区间记录心跳一路打旧档），背光按档重放因此
+    ///    一直看不到"档位变了"；一开窗立刻恢复（全量帧真读一次）。
+    ///    吃这一帧的不止背光：风扇曲线的档位绑定、拔电切档的目标档位都读它。
+    /// </summary>
+    private long _perfReadAt;
+
+    /// <summary>
     /// EC 读失败那一拍沿用上次读数的年龄上限（2026-11-19）。
     ///
     /// 只给界面/历史用，风扇曲线等控制路径走各自的实时读数，不受影响。
@@ -485,8 +499,11 @@ public sealed partial class AppState
         var fastFirst = full && prev is { Full: false }
                          && _ec.CachedStatus(EcFastReuseAge) is not null;
         // 精简档档位复用：只省 EC 往返，控制路径（热键/自动切档/写后读回）不碰这里。
+        // ⚠️ 年龄从 `_perfReadAt`（上次真读 APMD）算，**不是**上一帧的 `StartedAt`：
+        //    后者每拍刷新，两拍间隔小于 1.2 秒时复用会无限接力、档位再不刷新
+        //    （见 `_perfReadAt` 的注释）。
         var perfReuse = !full && prev is { Full: false, Failed: false }
-                        && Environment.TickCount64 - prev.StartedAt < PerfReuseAgeMs;
+                        && Environment.TickCount64 - Volatile.Read(ref _perfReadAt) < PerfReuseAgeMs;
 
         // 先只读核心三段。展示段（磁盘 / WMI / 显示）放在 EC 与历史采样之后补，
         // 烤机时那几段能拖到秒级，不能让它们挡住 EC 往返与曲线采样。
@@ -615,6 +632,8 @@ public sealed partial class AppState
             try
             {
                 var apmd = _ec.ReadPerfApmd();
+                // 真读成功才续复用窗口（见 `_perfReadAt`）
+                Interlocked.Exchange(ref _perfReadAt, Environment.TickCount64);
                 var (key, value) = _ec.PerfModeKey(apmd);
                 snap["perf"] = new JsonObject { ["mode"] = key, ["apmd"] = value };
                 // 曲线绑模式：每秒把 EC 真值喂给引擎（原厂控制中心 / Fn 键改模式也生效）。
