@@ -754,19 +754,26 @@ public partial class CoolView : UserControl
         FansHost.Visibility = fans ? Visibility.Visible : Visibility.Collapsed;
         LeftBlock.Visibility = fans || contended ? Visibility.Visible : Visibility.Collapsed;
 
-        // 没有任何写操作 ⇒ 得有一句话说明"为什么这里啥也没有"
+        // 没有任何写操作 ⇒ 得有一句话说明"为什么这里啥也没有"。
+        // 三种原因必须分开说，否则会把「这台固件不支持」说成「设置里关掉了」：
+        //   · 写总闸关着            ⇒ 用户在设置里关的；
+        //   · 总闸开着、档案没这两项 ⇒ 这台固件不提供（原厂控制中心同样没有这一项，
+        //                              2026-12-13 隐星 G15 24 现场：0x0205 写 100% 转速不动）；
+        //   · 偏移没标定            ⇒ 采集一次即可。
         var noWrites = !manual && !curve;
         CoolNote.Visibility = noWrites ? Visibility.Visible : Visibility.Collapsed;
-        CoolNote.Text = native
-            ? "EC 写入已在「设置 · EC 控制」里关闭：风扇曲线与手动控制暂时不显示，读数照常"
-            : fans
-                ? "本机 EC 偏移未标定：当前读数来自通用布局，未必与本机一致；"
-                  + "「关于 · 机型适配」采集一次后自动改用标定值"
-                : temps
-                    ? "本机 EC 偏移未标定，暂未读到风扇转速：转速与风扇控制暂时没有"
-                      + "（温度仍在总览页与历史曲线里）"
-                    : "本机 EC 偏移未标定，暂时读不到温度与转速；"
-                      + "「关于 · 机型适配」采集一次后即可标定";
+        CoolNote.Text = native && caps.Writes == true
+            ? "本机固件不提供风扇转速控制（原厂控制中心也没有这一项）：转速与温度照常显示"
+            : native
+                ? "EC 写入已在「设置 · EC 控制」里关闭：风扇曲线与手动控制暂时不显示，读数照常"
+                : fans
+                    ? "本机 EC 偏移未标定：当前读数来自通用布局，未必与本机一致；"
+                      + "「关于 · 机型适配」采集一次后自动改用标定值"
+                    : temps
+                        ? "本机 EC 偏移未标定，暂未读到风扇转速：转速与风扇控制暂时没有"
+                          + "（温度仍在总览页与历史曲线里）"
+                        : "本机 EC 偏移未标定，暂时读不到温度与转速；"
+                          + "「关于 · 机型适配」采集一次后即可标定";
     }
 
     /// <summary>两路转速有没有（来自 EC 读数）。</summary>

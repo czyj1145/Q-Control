@@ -965,9 +965,10 @@ public class Nl5FamilyMatchTests
         Assert.False(dev.SysChannelAllowed);
     }
 
-    // ---- 七彩虹 隐星 G15 24（2026-12-12 采集包 adopt-G15-24-20261212-125418）----
-    // 与 2026-12-10 那台 G15 不是同一台机器（型号名、板号、BIOS 版本与厂商、显卡、SKU 都不同），
-    // 但能力表逐项相同 ⇒ 并进 colorful-g15，不另立档案。
+    // ---- 七彩虹 隐星 G15 24（2026-12-12 / 2026-12-13 两份采集包）----
+    // 与 2026-12-10 那台 G15 的型号名、板号、BIOS、显卡、SKU 都不同，但作者口径是
+    // 「G15 24 就是 G15」：一台机器、一份档案，能力表逐项相同 ⇒ 并进 colorful-g15。
+    // 2026-12-13 那份包里 0x0205 写 100% 转速没动，只作排查线索（见档案 notes），不据此分家。
 
     private static JsonObject G1524Ident() => new()
     {
@@ -1020,29 +1021,6 @@ public class Nl5FamilyMatchTests
         Assert.Null(ec["cmd"]!["gpu_info"]);
         Assert.Null(ec["kb_trunk_addr"]);
         Assert.Null(ec["backlight_mode"]);
-    }
-
-    [Fact]
-    public void 两台G15落同一份档案_名字能分出是哪台()
-    {
-        // 两台机器型号名差一个「24」，板号与 BIOS 也不同（DP141 / DQ131）：
-        // 档案合成一份，但界面与报告里必须还能分出是哪台（靠 calibrated_for 命中后的括注）。
-        var g15 = DeviceResolver.Resolve(new JsonObject
-        {
-            ["system_vendor"] = "COLORFUL",
-            ["system_product"] = "G15",
-            ["board_product"] = "G15",
-            ["bios_version"] = "DP141",
-            ["vendor_registry"] = new JsonObject { ["NL5"] = true },
-            ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
-        }, null, null);
-
-        Assert.Equal("colorful-g15", g15.Id);
-        Assert.Equal("七彩虹 隐星 G15", g15.Name);   // 型号名与档案名重复，不括注
-
-        var g1524 = DeviceResolver.Resolve(G1524Ident(), null, null);
-        Assert.Equal("colorful-g15", g1524.Id);
-        Assert.NotEqual(g15.Name, g1524.Name);
     }
 
     [Fact]

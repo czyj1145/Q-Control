@@ -307,6 +307,10 @@ public sealed partial class AppState
         if (Observing) return false;                 // 采集期间不碰 EC
         if (!_ec.WritesEnabled) return false;
         if (!Current.WritesAllowed) return false;
+        // 档案里没有风扇写命令 = 这台固件不认 UFA（2026-12-14 隐星 G15 24：`0x0205` 写 100%
+        // 转速不动、原厂也没有风扇转速项）⇒ 「交回固件 / 软件接管」两条自救都发不出去，
+        // 硬走只会每次卡死都记一条"交回命令被拒"。判定照做（告警有意义），动作不做。
+        if (_ec.Spec.Sub("fan") < 0) return false;
         return _ec.IsAdmin();
     }
 
