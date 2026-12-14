@@ -50,6 +50,12 @@ internal sealed class TrayIcon : IDisposable
 
     /// <summary>用户恢复（动键鼠 / 电源键）。</summary>
     private const uint PbtApmResumeSuspend = 0x0007;
+
+    /// <summary>
+    /// 从"关键挂起"恢复（电池耗尽自动休眠那种）。这一条**不伴随** AUTOMATIC ——
+    /// 只认 AUTOMATIC 的话，恰恰是"长时间没电放着"这一类恢复收不到。
+    /// </summary>
+    private const uint PbtApmResumeCritical = 0x0006;
     private const int IdcArrow = 32512;
 
     // ---- Shell_NotifyIcon ----
@@ -465,7 +471,9 @@ internal sealed class TrayIcon : IDisposable
                 // 睡眠 / 休眠恢复：进程内存原样回来（休眠也一样），闸门状态也原样回来 ——
                 // 所以这里要无条件核对一次"会话是不是已经恢复了"，而不是只在收到 ENDSESSION
                 // 取消时才知道（休眠恢复根本不会补发那条取消）。
-                if (wParam == (IntPtr)PbtApmResumeAutomatic || wParam == (IntPtr)PbtApmResumeSuspend)
+                if (wParam == (IntPtr)PbtApmResumeAutomatic
+                    || wParam == (IntPtr)PbtApmResumeSuspend
+                    || wParam == (IntPtr)PbtApmResumeCritical)
                 {
                     try { _onResume?.Invoke(); } catch { /* 同上 */ }
                 }

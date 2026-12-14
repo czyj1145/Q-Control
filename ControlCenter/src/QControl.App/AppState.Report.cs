@@ -845,6 +845,11 @@ public sealed partial class AppState
 
     public void Dispose()
     {
+        // 先立"已退出"：那道兜底核对的计时器是**独立线程**，它只要看到 `_shuttingDown`
+        // 为真就会调 ResumeFromSleep 把采样线程重新拉起来 —— 而下面马上要把 EC 句柄关掉。
+        // 置了这一位，恢复路径（托盘电源广播 / 兜底核对）就都不会再动了。
+        _disposed = true;
+
         // 正常退出（托盘退出 / POST /api/app/quit）⇒ 记下"用户不打算让它跑"。
         // 这一位是**看护任务**的判据：少了它，用户每次点「退出」都会在 2 分钟内被拉起来。
         // ⚠️ 自救重启**例外**：那时我们要它被重新拉起，PrepareShutdown(why) 已经写过 true，
@@ -877,6 +882,8 @@ public sealed partial class AppState
         }
         // 插电探测只是线程池定时器，先收掉；它不持有 EC / 传感器句柄。
         try { _acProbe?.Dispose(); } catch { /* 退出路径不抛 */ }
+        // 兜底核对同理：留着它只会在退出过程中再触发一次（`_disposed` 已经挡住实际动作）。
+        try { _resumeProbe?.Dispose(); } catch { /* 退出路径不抛 */ }
         _fan.Dispose();
         _sensors.Dispose();
         _ec.Dispose();

@@ -74,8 +74,16 @@ public sealed partial class AppState
 
         if (_selfHealLoop is not { IsAlive: true })
         {
-            _selfHealLoop = new Thread(SelfHealWatch) { IsBackground = true, Name = "selfheal" };
-            _selfHealLoop.Start();
+            // 与采样线程共用同一把锁并复检：恢复路径来自托盘线程与兜底核对两处，
+            // 同时进来会各起一条巡查线程（两条都在探看护任务、各自记账）。
+            lock (_loopsLock)
+            {
+                if (_selfHealLoop is not { IsAlive: true })
+                {
+                    _selfHealLoop = new Thread(SelfHealWatch) { IsBackground = true, Name = "selfheal" };
+                    _selfHealLoop.Start();
+                }
+            }
         }
     }
 

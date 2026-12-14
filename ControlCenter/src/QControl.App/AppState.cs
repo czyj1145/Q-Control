@@ -296,8 +296,18 @@ public sealed partial class AppState : IDisposable
     /// <summary>采样线程看门狗（见 <see cref="SamplerWatchdog"/>；可被 <see cref="EnsureBackgroundLoops"/> 重起）。</summary>
     private Thread? _samplerWatch;
 
-    /// <summary>起 / 重起后台循环的串行锁（托盘线程与 60 秒核对会同时进来，见 <see cref="EnsureBackgroundLoops"/>）。</summary>
+    /// <summary>起 / 重起后台循环的串行锁（托盘线程与那道兜底核对会同时进来，见 <see cref="EnsureBackgroundLoops"/>）。</summary>
     private readonly object _loopsLock = new();
+
+    /// <summary>
+    /// 已经走过 <see cref="Dispose"/>（正常退出 / 自救重启收尾）。
+    ///
+    /// 为什么要这一位：<see cref="Dispose"/> 把 EC 句柄、传感器句柄都关掉了，而
+    /// <see cref="ResumeFromSleep"/> 那条恢复路径是**从计时器线程**进来的 —— 用户在一次
+    /// 「关机询问被取消」之后立刻点托盘退出，兜底计时器随后到期，会把 `_running` 拉回 true
+    /// 并重新起采样线程：那几条线程手里只有已关闭的句柄，退出也会被拖住。
+    /// </summary>
+    private volatile bool _disposed;
 
     /// <summary>
     /// 「有需求了，别睡到下个整拍」的唤醒信号（<see cref="Loop"/> 的睡眠用它等）。
@@ -575,22 +585,42 @@ public sealed partial class AppState : IDisposable
         // ⚠️ 自救重启（why 非 null）**不能**写 false：那时我们正要它被拉起来。
         if (why is null) HealBook.WriteWanted(false);
 
-        // 第二道保险：这次"结束会话"如果**没有真的结束**（休眠被取消、或被行取消，
-        // 或者恢复时没收到电源广播），进程还活着、闸门却落着 —— 那就是"界面能开、功能全失效"。
-        // 判据很简单：真的关机 / 注销时这个进程会被系统结束，60 秒后还活着就说明没结束。
-        // 正好也覆盖休眠：进程被冻结在计时里，醒来那一拍计时早就过期，会立刻恢复。
+        // 第二道保险：这次"结束会话"如果**没有真的结束**（休眠被取消、或者恢复时没收到
+        // 电源广播），进程还活着、闸门却落着 —— 那就是"界面能开、功能全失效"。
+        //
+        // ⚠️ 等待时间**不能短**（这里 5 分钟，最初写的是 60 秒，那是错的）：
+        //    QUERYENDSESSION 只是**询问**阶段，我们同意之后 Windows 还要等其它进程，
+        //    真到 ENDSESSION 可能很久 —— 用户现场本来就是"关机时间长、要长按电源 30 秒"。
+        //    60 秒会把"正在关机"误判成"没结束"：抬起闸门、重开采样线程，采样线程接着读 EC，
+        //    恰恰把本来就在等的 ACPI 事务链又占住 ⇒ 关机更卡。这正是这条兜底要避免的事。
+        //    而休眠 / 睡眠不受影响：进程在计时里被冻结，醒来那一拍计时早已过期，会立刻触发。
         if (why is null)
         {
-            _resumeProbe ??= new System.Threading.Timer(_ =>
-            {
-                if (!_shuttingDown) return;
-                try { ResumeFromSleep("会话结束请求已过 60 秒而进程仍在运行（休眠被取消 / 恢复）"); }
-                catch { /* 恢复路径不抛 */ }
-            }, null, 60_000, Timeout.Infinite);
+            // 每次结束请求都要**重置**这枚一次性计时器：它触发一次就失效，
+            // 用 `??=` 只建一次的话，第二次「关机询问被取消」就没有兜底了。
+            _resumeProbe ??= new System.Threading.Timer(_ => ResumeProbeFired(), null,
+                                                       ResumeProbeMs, Timeout.Infinite);
+            try { _resumeProbe.Change(ResumeProbeMs, Timeout.Infinite); }
+            catch { /* 已释放（退出路径）：那就不需要兜底了 */ }
         }
     }
 
-    /// <summary>「会话结束请求之后进程还活着」的那次核对（见 <see cref="PrepareShutdown"/>）。</summary>
+    /// <summary>兜底核对要等多久（见 <see cref="PrepareShutdown"/> 里那段"为什么不能短"）。</summary>
+    private const int ResumeProbeMs = 5 * 60_000;
+
+    /// <summary>
+    /// 「会话结束请求之后进程还活着」的那次核对（见 <see cref="PrepareShutdown"/>）。
+    ///
+    /// 真的关机 / 注销时这个进程会被系统结束，等满了还活着才说明这次结束没成。
+    /// </summary>
+    private void ResumeProbeFired()
+    {
+        if (_disposed || !_shuttingDown) return;   // 已经退出 / 闸门早就抬起来了：什么都不用做
+        try { ResumeFromSleep($"结束会话的请求已经过去 {ResumeProbeMs / 60_000} 分钟而进程仍在运行（休眠被取消 / 已醒来）"); }
+        catch { /* 恢复路径不抛 */ }
+    }
+
+    /// <summary>那道兜底核对的计时器（见 <see cref="ResumeProbeFired"/>；每次结束请求都重置）。</summary>
     private System.Threading.Timer? _resumeProbe;
 
     /// <summary>
@@ -923,14 +953,22 @@ public sealed partial class AppState : IDisposable
             if (!_running) return;
             if (_sampler is { IsAlive: true }) continue;
 
-            var revived = new Thread(Loop)
+            // 与 EnsureBackgroundLoops（会话恢复那条路）共用同一把锁并**在锁里复检**：
+            // 两边都"看到不在了就新建"的话会各起一条采样线程，两条同时读同一条 EC 通道。
+            lock (_loopsLock)
             {
-                IsBackground = true,
-                Name = "sampler",
-                Priority = ThreadPriority.BelowNormal,
-            };
-            _sampler = revived;
-            revived.Start();
+                if (_disposed) return;                          // 正在退出：别再起线程
+                if (_sampler is { IsAlive: true }) continue;     // 等锁的这会儿被别处拉起来了
+
+                var revived = new Thread(Loop)
+                {
+                    IsBackground = true,
+                    Name = "sampler",
+                    Priority = ThreadPriority.BelowNormal,
+                };
+                _sampler = revived;
+                revived.Start();
+            }
 
             if (Environment.TickCount64 - _samplerReviveLoggedAt >= 60_000)
             {
@@ -958,9 +996,12 @@ public sealed partial class AppState : IDisposable
     /// <param name="first">true = 本次进程第一次启动（要接界面心跳自救、装看护任务）。</param>
     private void EnsureBackgroundLoops(bool first)
     {
+        // 退出已经走过 Dispose（句柄都关了）⇒ 一条都不许再起，见 _disposed 的注释。
+        if (_disposed) return;
+
         _running = true;
 
-        // 恢复路径可能同时来自托盘线程（电源广播）与那道 60 秒核对，两边都调这里 ——
+        // 恢复路径可能同时来自托盘线程（电源广播）与那道兜底核对，两边都调这里 ——
         // 不串行的话会各起一条采样线程，两条线程同时读 EC 就是通道争用的老事故。
         lock (_loopsLock)
         {
@@ -1009,6 +1050,10 @@ public sealed partial class AppState : IDisposable
     /// </summary>
     public void ResumeFromSleep(string where)
     {
+        // 已经退出（Dispose 走过）：这条恢复路径是计时器 / 托盘线程进来的，
+        // 那时句柄都关了，再抬闸门只会让退出过程起一堆注定失败的线程。
+        if (_disposed) return;
+
         var wasShutdown = _shuttingDown;
         var wasRunning = _running;
         _shuttingDown = false;
