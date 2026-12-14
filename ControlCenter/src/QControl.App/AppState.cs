@@ -587,36 +587,35 @@ public sealed partial class AppState : IDisposable
 
         // 第二道保险：这次"结束会话"如果**没有真的结束**（休眠被取消、或者恢复时没收到
         // 电源广播），进程还活着、闸门却落着 —— 那就是"界面能开、功能全失效"。
-        //
-        // ⚠️ 等待时间**不能短**（这里 5 分钟，最初写的是 60 秒，那是错的）：
-        //    QUERYENDSESSION 只是**询问**阶段，我们同意之后 Windows 还要等其它进程，
-        //    真到 ENDSESSION 可能很久 —— 用户现场本来就是"关机时间长、要长按电源 30 秒"。
-        //    60 秒会把"正在关机"误判成"没结束"：抬起闸门、重开采样线程，采样线程接着读 EC，
-        //    恰恰把本来就在等的 ACPI 事务链又占住 ⇒ 关机更卡。这正是这条兜底要避免的事。
-        //    而休眠 / 睡眠不受影响：进程在计时里被冻结，醒来那一拍计时早已过期，会立刻触发。
+        // 判据（含"为什么窗口不能短"）见 ResumeGatePolicy —— 它是纯逻辑，有单测钉着。
         if (why is null)
         {
             // 每次结束请求都要**重置**这枚一次性计时器：它触发一次就失效，
             // 用 `??=` 只建一次的话，第二次「关机询问被取消」就没有兜底了。
+            Volatile.Write(ref _shutdownAt, Environment.TickCount64);
             _resumeProbe ??= new System.Threading.Timer(_ => ResumeProbeFired(), null,
-                                                       ResumeProbeMs, Timeout.Infinite);
-            try { _resumeProbe.Change(ResumeProbeMs, Timeout.Infinite); }
+                                                       ResumeGatePolicy.WaitMs, Timeout.Infinite);
+            try { _resumeProbe.Change(ResumeGatePolicy.WaitMs, Timeout.Infinite); }
             catch { /* 已释放（退出路径）：那就不需要兜底了 */ }
         }
     }
 
-    /// <summary>兜底核对要等多久（见 <see cref="PrepareShutdown"/> 里那段"为什么不能短"）。</summary>
-    private const int ResumeProbeMs = 5 * 60_000;
+    /// <summary>闸门落下的时刻（`TickCount64`；0 = 本进程还没落过）。见 <see cref="ResumeProbeFired"/>。</summary>
+    private long _shutdownAt;
 
     /// <summary>
     /// 「会话结束请求之后进程还活着」的那次核对（见 <see cref="PrepareShutdown"/>）。
     ///
     /// 真的关机 / 注销时这个进程会被系统结束，等满了还活着才说明这次结束没成。
+    /// 判据本身在 <see cref="ResumeGatePolicy"/>：阈值与三个条件都在那里，单测钉住 ——
+    /// 这条逻辑原来埋在 AppState 里（要 EC / 硬件才能构造），改错了没有任何测试会红。
     /// </summary>
     private void ResumeProbeFired()
     {
-        if (_disposed || !_shuttingDown) return;   // 已经退出 / 闸门早就抬起来了：什么都不用做
-        try { ResumeFromSleep($"结束会话的请求已经过去 {ResumeProbeMs / 60_000} 分钟而进程仍在运行（休眠被取消 / 已醒来）"); }
+        var since = Volatile.Read(ref _shutdownAt);
+        if (since <= 0) return;
+        if (!ResumeGatePolicy.ShouldResume(_shuttingDown, _disposed, Environment.TickCount64 - since)) return;
+        try { ResumeFromSleep($"结束会话的请求已经过去 {ResumeGatePolicy.WaitMs / 60_000} 分钟而进程仍在运行（休眠被取消 / 已醒来）"); }
         catch { /* 恢复路径不抛 */ }
     }
 
