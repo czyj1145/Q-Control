@@ -156,6 +156,45 @@ public class GfxModeMemoTests
     }
 
     [Fact]
+    public void 两个实例各自记的确认不会互相覆盖()
+    {
+        // 绿色版被拷成两份同时跑时，写盘互斥只挡住原子替换，挡不住"各自拿着旧快照写回"。
+        // 先写的那台必须还在，否则用户会看到"明明勾过又要勾"。
+        var path = TempFile();
+        try
+        {
+            var a = new GfxModeMemo(path);
+            var b = new GfxModeMemo(path);
+
+            Assert.True(a.Acknowledge("machine|A"));
+            Assert.True(b.Acknowledge("machine|B"));
+
+            var reopened = new GfxModeMemo(path);
+            Assert.True(reopened.IsAcknowledged("machine|A"));
+            Assert.True(reopened.IsAcknowledged("machine|B"));
+        }
+        finally { Cleanup(path); }
+    }
+
+    [Fact]
+    public void 两个实例各自记的档位结论不会互相覆盖()
+    {
+        var path = TempFile();
+        try
+        {
+            var a = new GfxModeMemo(path);
+            var b = new GfxModeMemo(path);
+
+            Assert.True(a.Record("machine", 1, accepted: true));
+            Assert.True(b.Record("machine", 2, accepted: true));
+
+            var reopened = new GfxModeMemo(path);
+            Assert.Equal([1, 2], reopened.Accepted("machine"));
+        }
+        finally { Cleanup(path); }
+    }
+
+    [Fact]
     public void 文件坏了当作没记过()
     {
         var path = TempFile();

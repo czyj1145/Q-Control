@@ -35,13 +35,43 @@ public sealed class GfxModeMemo
 
     private readonly object _lock = new();
     private readonly string _path;
+    private readonly string _muxName;
     private JsonObject _machines = new();
 
     public GfxModeMemo(string path)
     {
         _path = path;
-        Load();
+        _muxName = "QControl-GfxMemo-"
+                   + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path)))[..16];
+        Load(resetOnFailure: true);
     }
+
+    /// <summary>
+    /// 跨进程串行化**整个读—改—写**。原来只有写盘那一步拿了互斥：绿色版被拷成两份时，
+    /// 两个实例各拿自己那份旧内存快照写回，后写的会把先写的确认整条抹掉 —— 用户看到的是
+    /// 「这台机器明明勾过，过一会儿又要勾」（2026-12-14 审查）。
+    /// </summary>
+    private T WithLock<T>(Func<T> body)
+    {
+        Mutex? mux = null;
+        var held = false;
+        try
+        {
+            try { mux = new Mutex(false, _muxName); }
+            catch { return body(); }                       // 平台/权限不允许命名互斥：仍按原子写盘
+            try { held = mux.WaitOne(); }
+            catch (AbandonedMutexException) { held = true; } // 上一个持有者死了：账归我们
+            catch { return body(); }
+            return body();
+        }
+        finally
+        {
+            if (held) { try { mux!.ReleaseMutex(); } catch { } }
+            mux?.Dispose();
+        }
+    }
+
+    private void WithLock(Action body) => WithLock(() => { body(); return true; });
 
     /// <summary>备忘文件的完整路径（日志里打出来，用户报障时能直接找到）。</summary>
     public string Path => _path;
@@ -68,12 +98,13 @@ public sealed class GfxModeMemo
     }
 
     /// <summary>记下"这台机器已经勾选承认过"。已经记过就不写盘。返回真的写了才 true。</summary>
-    public bool Acknowledge(string? key)
+    public bool Acknowledge(string? key) => WithLock(() =>
     {
         if (string.IsNullOrWhiteSpace(key)) return false;
 
         lock (_lock)
         {
+            ReloadFromDisk();
             if (IsAcknowledged(key)) return false;
 
             var row = _machines[key] is JsonObject old ? (JsonObject)old.DeepClone() : new JsonObject();
@@ -85,7 +116,7 @@ public sealed class GfxModeMemo
             Save();
             return true;
         }
-    }
+    });
 
     /// <summary>
     /// 记下一个档位的结论（诊断/手工维护备忘用；运行时不调用，原因见类型注释）。
@@ -93,12 +124,13 @@ public sealed class GfxModeMemo
     /// 接受后自动从 rejected 里摘掉，反之亦然。与上次结论相同就不写盘。
     /// 返回真的写了才 true。
     /// </summary>
-    public bool Record(string? key, int mode, bool accepted)
+    public bool Record(string? key, int mode, bool accepted) => WithLock(() =>
     {
         if (string.IsNullOrWhiteSpace(key) || mode is < 1 or > 3) return false;
 
         lock (_lock)
         {
+            ReloadFromDisk();
             var row = _machines[key] is JsonObject old ? (JsonObject)old.DeepClone() : new JsonObject();
             var acceptedNow = Ints(row["accepted"]);
             var rejectedNow = Ints(row["rejected"]);
@@ -124,18 +156,19 @@ public sealed class GfxModeMemo
             Save();
             return true;
         }
-    }
+    });
 
     /// <summary>忘掉一台（诊断/测试用）。</summary>
-    public bool Forget(string? key)
+    public bool Forget(string? key) => WithLock(() =>
     {
         if (string.IsNullOrWhiteSpace(key)) return false;
         lock (_lock)
         {
+            ReloadFromDisk();
             if (_machines.Remove(key)) { Save(); return true; }
             return false;
         }
-    }
+    });
 
     // ---------------------------------------------------------------- 内部
 
@@ -165,7 +198,7 @@ public sealed class GfxModeMemo
     private static JsonArray Array(List<int> modes)
         => new(modes.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray());
 
-    private void Load()
+    private void Load(bool resetOnFailure)
     {
         try
         {
@@ -181,10 +214,14 @@ public sealed class GfxModeMemo
         }
         catch
         {
-            // 文件坏了 / 不是合法 JSON ⇒ 当作"什么都没记过"。绝不在读路径上抛。
-            _machines = new JsonObject();
+            // 构造时坏文件 = 什么都没记过；改写到一半读失败则保留内存里的那份，
+            // 别把别的进程刚写好的记录也一起丢掉。读路径绝不抛。
+            if (resetOnFailure) _machines = new JsonObject();
         }
     }
+
+    /// <summary>在跨进程锁内重读磁盘，避免拿旧快照覆盖别人的记录。</summary>
+    private void ReloadFromDisk() => Load(resetOnFailure: false);
 
     private void Save()
     {
@@ -201,27 +238,16 @@ public sealed class GfxModeMemo
                 ["machines"] = _machines.DeepClone(),
             };
 
-            // 跨进程串行化：绿色版可能被拷成两份同时跑，两个实例都来写这份备忘。
-            // 名字只取路径哈希（十六进制），不带路径里的非法字符。
-            var muxName = "QControl-GfxMemo-"
-                          + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(_path)))[..16];
-            using var mux = new Mutex(false, muxName);
-            try { mux.WaitOne(); }
-            catch (AbandonedMutexException) { /* 上一个进程崩了，接管即可 */ }
-
-            try
+            // 跨进程锁由调用方（WithLock）持有，覆盖"重读 → 改 → 写"整段，不只保护替换这一步。
+            // 先写临时文件再替换：写一半掉电别把旧记录毁掉。
+            // 临时名带 GUID —— 固定 `.tmp` 会被另一个实例同时写花。
+            var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
             {
-                // 先写临时文件再替换：写一半掉电别把旧记录毁掉。
-                // 临时名带 GUID —— 固定 `.tmp` 会被另一个实例同时写花。
-                var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                }), new UTF8Encoding(false));
-                File.Move(tmp, _path, overwrite: true);
-            }
-            finally { mux.ReleaseMutex(); }
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            }), new UTF8Encoding(false));
+            File.Move(tmp, _path, overwrite: true);
         }
         catch
         {
