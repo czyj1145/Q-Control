@@ -143,7 +143,7 @@ internal static class MachineAdopt
             combined.AddRange(loadOut.Baseline);
             combined.AddRange(loadOut.Loaded);
             combined.AddRange(loadOut.Recovery);
-            advice = EcLayoutAdvisor.WithMissingTemps(advice, EcLayoutAdvisor.Advise(combined),
+            advice = EcLayoutAdvisor.WithLoadTemps(advice, EcLayoutAdvisor.Advise(combined),
                                                       loadOut.Loaded.Count);
         }
 

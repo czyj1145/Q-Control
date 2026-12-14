@@ -13,8 +13,9 @@ public class EcLayoutAdvisorTests
         LayoutGuess[]? guesses = null,
         Dictionary<string, (int, int)>? layout = null,
         string[]? notes = null,
-        bool verified = false)
-        => new([],
+        bool verified = false,
+        OffsetStat[]? stats = null)
+        => new(stats ?? [],
                guesses ?? [],
                layout ?? new Dictionary<string, (int, int)>(StringComparer.Ordinal),
                notes ?? [], verified, []);
@@ -36,7 +37,7 @@ public class EcLayoutAdvisorTests
                              "值域 48~53（幅度 5），与 显卡温度 相关 0.82")],
             new Dictionary<string, (int, int)>(StringComparer.Ordinal) { ["gpu_temp"] = (8, 4) });
 
-        var r = EcLayoutAdvisor.WithMissingTemps(steady, loaded, 116);
+        var r = EcLayoutAdvisor.WithLoadTemps(steady, loaded, 116);
 
         Assert.Equal((8, 4), r.Layout["gpu_temp"]);
         // 同一偏移只能剩一条结论，而且是更具体的那条
@@ -58,7 +59,7 @@ public class EcLayoutAdvisorTests
             [new LayoutGuess("gpu_temp", "status", 12, "high", "值域 48~53，与 显卡温度 相关 0.9")],
             new Dictionary<string, (int, int)>(StringComparer.Ordinal) { ["gpu_temp"] = (12, 4) });
 
-        var r = EcLayoutAdvisor.WithMissingTemps(steady, loaded, 116);
+        var r = EcLayoutAdvisor.WithLoadTemps(steady, loaded, 116);
 
         Assert.Contains(r.Guesses, g => g.Field == "temp" && g.Offset == 8);
         Assert.Contains(r.Guesses, g => g.Field == "gpu_temp" && g.Offset == 12);
@@ -74,7 +75,7 @@ public class EcLayoutAdvisorTests
             [new LayoutGuess("cpu_temp", "status", 8, "high", "值域 60~78，与 CPU 温度 相关 0.88")],
             new Dictionary<string, (int, int)>(StringComparer.Ordinal) { ["cpu_temp"] = (8, 4) });
 
-        var r = EcLayoutAdvisor.WithMissingTemps(steady, loaded, 116);
+        var r = EcLayoutAdvisor.WithLoadTemps(steady, loaded, 116);
 
         Assert.Equal((8, 4), r.Layout["cpu_temp"]);
         Assert.DoesNotContain(r.Guesses, g => g.Field == "temp");
@@ -97,7 +98,7 @@ public class EcLayoutAdvisorTests
         // 同一个包里 layout_verified = true、layout 里两路温度都在。
         var steady = Advice(notes: [StaleNote]);
 
-        var r = EcLayoutAdvisor.WithMissingTemps(steady, GpuFromLoad(), 116);
+        var r = EcLayoutAdvisor.WithLoadTemps(steady, GpuFromLoad(), 116);
 
         Assert.True(r.LayoutVerified);
         Assert.DoesNotContain(r.Notes, n => n.Contains("layout_verified 保持 false"));
@@ -120,7 +121,7 @@ public class EcLayoutAdvisorTests
     {
         // 推断层看不到档案：只读采集不覆盖已有档案，档案里本来就有那一项的话读数照旧。
         // 原来写死"缺的那路读数不会出现"，而 23:03 那份包里的 profile_draft 就带着 cpu_temp@4。
-        var r = EcLayoutAdvisor.WithMissingTemps(Advice(), GpuFromLoad(), 116);
+        var r = EcLayoutAdvisor.WithLoadTemps(Advice(), GpuFromLoad(), 116);
 
         var note = r.Notes.Single(n => n.StartsWith("只认出了", StringComparison.Ordinal));
         Assert.Contains("显卡温度", note);
@@ -204,5 +205,93 @@ public class EcLayoutAdvisorTests
         Assert.False(r.LayoutVerified);
         Assert.Equal(24, r.Layout["fan1_rpm"].Offset);
         Assert.Contains(r.Notes, n => n.StartsWith("一路温度都没高置信认出来", StringComparison.Ordinal));
+    }
+
+    // ---------------------------------------------------------------- 负载段补强（2026-12-14）
+
+    /// <summary>稳态段那条只有「数值对得上」的 CPU 温度结论（隐星 G15 24 那份报告的原文）。</summary>
+    private static LayoutAdvice SteadyCpuMedium()
+        => Advice(
+            [new LayoutGuess("cpu_temp", "status", 4, "medium",
+                "CPU 温度逐帧对得上：16 帧里 10 帧差 ≤4°C、这些帧中位差 1.5°C（整体中位差 2.5°C，"
+                + "值域 55~55；这条不看相关性 —— 温度几乎不动的采样里相关系数不可靠）"
+                + "；但这段采样里 EC 这一路一次没变 —— 只证明数值对得上，没证明它会跟着温度走")],
+            new Dictionary<string, (int, int)>(StringComparer.Ordinal) { ["cpu_temp"] = (4, 4) },
+            verified: true);
+
+    [Fact]
+    public void 负载段把只有数值对齐的温度结论补强()
+    {
+        // 2026-12-14 隐星 G15 24：空闲窗口里 status@4 一直是 55（EC 报的是平滑值），
+        // 只够「数值对得上」⇒ medium；同一份采集的负载段里它从 55 升到 87（CPU 91 ℃）。
+        // 证据早就在包里，报告却还留着"没证明它会跟着温度走"。
+        var loaded = Advice(
+            [new LayoutGuess("cpu_temp", "status", 4, "high",
+                "加了 173 帧的 CPU 负载（温度 +13℃），这一路从 55 升到 87")],
+            new Dictionary<string, (int, int)>(StringComparer.Ordinal) { ["cpu_temp"] = (4, 4) });
+
+        var r = EcLayoutAdvisor.WithLoadTemps(SteadyCpuMedium(), loaded, 173);
+
+        var g = r.Guesses.Single(x => x.Field == "cpu_temp");
+        Assert.Equal("high", g.Confidence);
+        Assert.Contains("负载段证实", g.Why);
+        Assert.Contains("55 升到 87", g.Why);          // 负载段那条原始理由必须留着
+        Assert.Contains(r.Notes, n => n.StartsWith("负载段补强", StringComparison.Ordinal));
+        Assert.Equal((4, 4), r.Layout["cpu_temp"]);     // 偏移不许动
+    }
+
+    [Fact]
+    public void 负载段不比原结论强时一个字都不改()
+    {
+        // 只升不降：负载段给的是 medium、原结论是 high ⇒ 保持原样（连 notes 都不加）。
+        var steady = Advice(
+            [new LayoutGuess("cpu_temp", "status", 4, "high", "值域 55~87，与 CPU 温度 相关 0.9")],
+            new Dictionary<string, (int, int)>(StringComparer.Ordinal) { ["cpu_temp"] = (4, 4) },
+            verified: true);
+        var loaded = Advice(
+            [new LayoutGuess("cpu_temp", "status", 4, "medium", "加了 20 帧的 CPU 负载")],
+            new Dictionary<string, (int, int)>(StringComparer.Ordinal) { ["cpu_temp"] = (4, 4) });
+
+        var r = EcLayoutAdvisor.WithLoadTemps(steady, loaded, 20);
+
+        Assert.Same(steady, r);
+    }
+
+    [Fact]
+    public void 补强只认同一个偏移()
+    {
+        // 稳态段把 CPU 温度认在 @4，负载段认在 @8 —— 两个偏移，不是同一件事，
+        // 不许拿 @8 的结论去改 @4（那会把偏移换掉，风扇曲线从此读错寄存器）。
+        var loaded = Advice(
+            [new LayoutGuess("cpu_temp", "status", 8, "high", "加了 173 帧的 CPU 负载，这一路从 50 升到 80")],
+            new Dictionary<string, (int, int)>(StringComparer.Ordinal) { ["cpu_temp"] = (8, 4) });
+
+        var r = EcLayoutAdvisor.WithLoadTemps(SteadyCpuMedium(), loaded, 173);
+
+        Assert.Equal((4, 4), r.Layout["cpu_temp"]);
+        var g = r.Guesses.Single(x => x.Field == "cpu_temp" && x.Offset == 4);
+        Assert.Equal("medium", g.Confidence);
+        Assert.DoesNotContain(r.Notes, n => n.StartsWith("负载段补强", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void 负载段只认出泛温度时摘掉那句没证明会跟着温度走的旧话()
+    {
+        // 负载时两路参照一起抬，@4 与显卡温度相关 0.92、与 CPU 也高 ⇒ 只留一条泛字段 temp。
+        // 这一路确实动了，所以「没证明它会跟着温度走」已经过期；但身份仍按空闲窗口的数值对齐
+        // 判成 CPU 温度，置信度与偏移都不许动。
+        var loaded = Advice(
+            [new LayoutGuess("temp", "status", 4, "medium",
+                "值域 55~87（幅度 32），与 显卡温度 相关 0.92；也像温度，但该路已经有了更确定的候选")],
+            stats: [new OffsetStat("status", 4, 55, 87, 32, 0.71, 0.83, 0.92)]);
+
+        var r = EcLayoutAdvisor.WithLoadTemps(SteadyCpuMedium(), loaded, 204);
+
+        var g = r.Guesses.Single(x => x.Field == "cpu_temp");
+        Assert.Equal("medium", g.Confidence);          // 身份没变，置信度也不许抬
+        Assert.Equal((4, 4), r.Layout["cpu_temp"]);    // 偏移没动
+        Assert.DoesNotContain("没证明它会跟着温度走", g.Why);
+        Assert.Contains("55~87", g.Why);               // 负载段的实测值域要写进去
+        Assert.Contains(r.Notes, n => n.StartsWith("负载段回答了", StringComparison.Ordinal));
     }
 }

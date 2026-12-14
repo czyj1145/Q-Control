@@ -90,6 +90,15 @@ public static class EcLayoutAdvisor
     public const int MinSamples = 6;
 
     /// <summary>
+    /// 「这一段里 EC 这一路一次没变，证明不了它会跟着温度走」那句。
+    ///
+    /// 抽成常量是为了**能把它摘掉**：负载段一旦证明这一路会动，这句话就过期了，
+    /// 留着会变成同一行里"没证明"与"动起来了"自相矛盾（2026-12-14 隐星 G15 24 现场）。
+    /// </summary>
+    private const string StaticOnlyClause =
+        "；但这段采样里 EC 这一路一次没变 —— 只证明数值对得上，没证明它会跟着温度走";
+
+    /// <summary>
     /// 标准槽：偏移 → 档案里的字段长度。顺序即输出顺序。
     ///
     /// 这 5 个是本机 NL5（以及大部分广达模具）放温度/转速/背光的地方，**一切判据都以它为准**。
@@ -469,69 +478,151 @@ public static class EcLayoutAdvisor
     }
 
     /// <summary>
-    /// 用「加 CPU 负载那一段」的推断**补缺**温度字段（只补没认出来的，不覆盖已有结论）。
+    /// 用「加 CPU 负载那一段」的推断**补缺并补强**温度字段。
     ///
     /// 为什么要这一步：稳态采样经常在"机器闲着"的 20 秒里跑完 —— 温度几乎不动，
     /// 相关性算不出来（真机上表现为"温度偏移没认出，跑点负载重采更好"）。而加负载那一段
     /// 把 CPU 功耗拉高了几十瓦，哪怕风扇压住了温升，功耗与温度的动态范围也比空载清楚得多。
     /// 同一份采集里已经有这段数据，不用它等于让用户为了"有负载"再采一次。
     ///
-    /// 只补缺的理由：已有结论是**更早、更完整**的一段采样算出来的，两者冲突时不该被覆盖；
+    /// <para>
+    /// **补缺**：稳态段一个都没认出来、负载段认出来的，直接并进布局。
+    /// </para>
+    /// <para>
+    /// **补强**（2026-12-14 加）：稳态段认出来了、但只有「数值逐帧对得上」那条证据（`medium`，
+    /// 报告会附一句"这段采样里 EC 这一路一次没变"），而负载段能回答这个疑问 —— 就补上去。
+    /// 分两种：
+    /// <list type="number">
+    /// <item>负载段把它认成了同一路、且更强 ⇒ 换掉那条结论（`medium` → `high`）；</item>
+    /// <item>负载段只认成泛字段 `temp`（负载时两路参照一起抬，分不出是哪一路）⇒ 字段与偏移都不动，
+    /// 只把「这一路在负载里确实动了」写进理由与报告 —— 身份仍按空闲窗口的数值对齐结论。</item>
+    /// </list>
+    /// 现场是隐星 G15 24：空闲窗口里 `status@4` 一直是 55（EC 报的是**平滑值**，空闲时几乎不动），
+    /// 只够对上"CPU 45~56"；同一份采集的负载段里它从 55 升到 87（CPU 91 ℃）、恢复段 84~87 滞后。
+    /// 证据早就在包里，报告却还留着"只证明数值对得上" —— 作者照着这句话去复核，等于白跑一趟。
+    /// 只升不降：`extra` 不比原结论强就一个字都不动。
+    /// </para>
+    ///
+    /// 已有结论与补进来的冲突时以原结论为准（更早、更完整的一段采样算出来的），
     /// 补进来的字段会在 notes 里写明出处。
     /// </summary>
-    public static LayoutAdvice WithMissingTemps(LayoutAdvice advice, LayoutAdvice extra, int loadFrames)
+    public static LayoutAdvice WithLoadTemps(LayoutAdvice advice, LayoutAdvice extra, int loadFrames)
     {
         var layout = new Dictionary<string, (int, int)>(advice.Layout, StringComparer.Ordinal);
         var guesses = advice.Guesses.ToList();
         var notes = advice.Notes.ToList();
         var missing = advice.Missing.ToList();
         var added = new List<string>();
+        var upgraded = new List<string>();
+        var movedOnly = new List<string>();
 
         foreach (var field in (string[])["cpu_temp", "gpu_temp"])
         {
-            if (layout.ContainsKey(field)) continue;
-            if (!extra.Layout.TryGetValue(field, out var slot)) continue;
-
-            layout[field] = slot;
-            added.Add(field);
-            var g = extra.Guesses.FirstOrDefault(x => x.Field == field);
-            if (g is not null)
+            if (!layout.TryGetValue(field, out var slot))
             {
-                // 同一个偏移原来可能被记成**泛字段** `temp`（"与 CPU、显卡都相关，分不清是哪一路"）。
-                // 现在负载那段把它认成了具体某一路 ⇒ 泛结论已被取代，必须撤回 —— 否则同一份报告里
-                // status@8 会同时印着"分不清是哪一路"和"[high] 显卡温度"（2026-11-23 23:03 真机）。
-                // 只撤**同一个 (命令, 偏移)** 的那条：别的偏移上的"也像温度"是独立证据，留着。
-                guesses.RemoveAll(x => x.Field == "temp" && x.Cmd == g.Cmd && x.Offset == g.Offset);
-                guesses.Add(g with { Why = g.Why + "；由「加 CPU 负载」那一段补充" });
+                if (!extra.Layout.TryGetValue(field, out var extraSlot)) continue;
+
+                layout[field] = extraSlot;
+                added.Add(field);
+                var g = extra.Guesses.FirstOrDefault(x => x.Field == field);
+                if (g is not null)
+                {
+                    // 同一个偏移原来可能被记成**泛字段** `temp`（"与 CPU、显卡都相关，分不清是哪一路"）。
+                    // 现在负载那段把它认成了具体某一路 ⇒ 泛结论已被取代，必须撤回 —— 否则同一份报告里
+                    // status@8 会同时印着"分不清是哪一路"和"[high] 显卡温度"（2026-11-23 23:03 真机）。
+                    // 只撤**同一个 (命令, 偏移)** 的那条：别的偏移上的"也像温度"是独立证据，留着。
+                    guesses.RemoveAll(x => x.Field == "temp" && x.Cmd == g.Cmd && x.Offset == g.Offset);
+                    guesses.Add(g with { Why = g.Why + "；由「加 CPU 负载」那一段补充" });
+                }
+
+                var label = field == "cpu_temp" ? "CPU 温度" : "显卡温度";
+                missing.RemoveAll(m => m.StartsWith(label, StringComparison.Ordinal));
+                continue;
             }
 
-            var label = field == "cpu_temp" ? "CPU 温度" : "显卡温度";
-            missing.RemoveAll(m => m.StartsWith(label, StringComparison.Ordinal));
+            // 已有结论：只有在**同一个 (命令, 偏移)** 上拿到了更强的结论才换。
+            var offset = slot.Item1;
+            var old = guesses.FirstOrDefault(x => x.Field == field && x.Offset == offset);
+            if (old is null) continue;
+
+            var better = extra.Guesses.FirstOrDefault(
+                x => x.Field == field && x.Cmd == old.Cmd && x.Offset == old.Offset);
+            if (better is not null && Rank(better.Confidence) > Rank(old.Confidence))
+            {
+                guesses.Remove(old);
+                guesses.Add(better with
+                {
+                    Why = better.Why.Replace(StaticOnlyClause, "")
+                          + "；空闲窗口里它几乎不动（EC 报的是平滑值），是负载段证实它会跟着温度走",
+                });
+                upgraded.Add(field);
+                continue;
+            }
+
+            // 负载段没把它认成同一路（常见：负载时两路参照一起抬，@4 与显卡温度相关 0.92、
+            // 与 CPU 也高，分不出是哪一路 ⇒ 只留一条泛字段 temp），但它确实**动起来了**。
+            // 结论里的字段与置信度都不动（身份还是靠空闲窗口的数值对齐判的），只把
+            // 「这段采样里一次没变」这个疑问用负载段回答掉。
+            var moved = extra.Guesses.FirstOrDefault(
+                x => x.Field == "temp" && x.Cmd == old.Cmd && x.Offset == offset
+                     && Rank(x.Confidence) > 0);
+            if (moved is null) continue;
+
+            var stat = extra.Stats.FirstOrDefault(x => x.Cmd == old.Cmd && x.Offset == offset);
+            var range = stat is null
+                ? "动起来了"
+                : $"{stat.Min:0}~{stat.Max:0}（幅度 {stat.Delta:0}）";
+            guesses.Remove(old);
+            guesses.Add(old with
+            {
+                Why = old.Why.Replace(StaticOnlyClause, "")
+                      + $"；负载段里这一路 {range} —— 会跟着温度走，空闲窗口不动是 EC 报的平滑值，"
+                      + "不是这一路不变",
+            });
+            movedOnly.Add($"{old.Cmd}@{offset}");
         }
 
-        if (added.Count == 0) return advice;
+        if (added.Count == 0 && upgraded.Count == 0 && movedOnly.Count == 0) return advice;
 
         // 补上之后，稳态那段"没有任何偏移像温度 / 跑个负载再采一次"就不成立了 ——
         // 不清掉的话同一份报告里会同时写着「温度偏移：这段采样里没有任何偏移像温度」
         // 和「用加 CPU 负载那一段补上了 gpu_temp」，用户只能理解为程序坏了（2026-11-14 实测）。
-        missing.RemoveAll(m => m.StartsWith("温度偏移", StringComparison.Ordinal));
-        notes.RemoveAll(n => n.StartsWith("没有偏移落在 15~130", StringComparison.Ordinal)
-                          || n.StartsWith("温度候选最多只变化了", StringComparison.Ordinal));
-        // 补进来的温度会让 Verified 变 true ⇒「一路温度都没高置信认出来 ⇒ layout_verified
-        // 保持 false」这句**立刻过期**（MergeTail 早就在撤，这里漏了：2026-11-23 23:03 那份
-        // 报告一边写"保持 false、不显示温度"，一边在同一个包里把 layout_verified 记成 true）。
-        notes = WithoutStaleVerifiedNote(notes);
+        if (added.Count > 0)
+        {
+            missing.RemoveAll(m => m.StartsWith("温度偏移", StringComparison.Ordinal));
+            notes.RemoveAll(n => n.StartsWith("没有偏移落在 15~130", StringComparison.Ordinal)
+                              || n.StartsWith("温度候选最多只变化了", StringComparison.Ordinal));
+            // 补进来的温度会让 Verified 变 true ⇒「一路温度都没高置信认出来 ⇒ layout_verified
+            // 保持 false」这句**立刻过期**（MergeTail 早就在撤，这里漏了：2026-11-23 23:03 那份
+            // 报告一边写"保持 false、不显示温度"，一边在同一个包里把 layout_verified 记成 true）。
+            notes = WithoutStaleVerifiedNote(notes);
 
-        // 同理：「只认出了显卡温度…」这句是稳态采样那一刻的判断，现在那一路已经由负载段补上了。
-        // 按**补完之后**的事实重写，别让结论停在旧状态。
-        notes.RemoveAll(n => n.StartsWith("只认出了", StringComparison.Ordinal));
-        var hasCpu = layout.ContainsKey("cpu_temp");
-        var hasGpu = layout.ContainsKey("gpu_temp");
-        if (hasCpu ^ hasGpu) notes.Add(OnlyOneNote(hasCpu ? "CPU 温度" : "显卡温度"));
+            // 同理：「只认出了显卡温度…」这句是稳态采样那一刻的判断，现在那一路已经由负载段补上了。
+            // 按**补完之后**的事实重写，别让结论停在旧状态。
+            notes.RemoveAll(n => n.StartsWith("只认出了", StringComparison.Ordinal));
+            var hasCpu = layout.ContainsKey("cpu_temp");
+            var hasGpu = layout.ContainsKey("gpu_temp");
+            if (hasCpu ^ hasGpu) notes.Add(OnlyOneNote(hasCpu ? "CPU 温度" : "显卡温度"));
 
-        notes.Add("稳态采样没认出 " + string.Join(" / ", added)
-                  + "，用「加 CPU 负载」那一段补上了（" + loadFrames + " 帧、负载期间 CPU 功耗明显抬高）："
-                  + "那一段温度动起来了，EC 读数与外部参照逐帧对得上；稳态那 20 秒反而太恒、没有可用的变化。");
+            notes.Add("稳态采样没认出 " + string.Join(" / ", added)
+                      + "，用「加 CPU 负载」那一段补上了（" + loadFrames + " 帧、负载期间 CPU 功耗明显抬高）："
+                      + "那一段温度动起来了，EC 读数与外部参照逐帧对得上；稳态那 20 秒反而太恒、没有可用的变化。");
+        }
+
+        if (upgraded.Count > 0)
+        {
+            notes.Add("负载段补强了 " + string.Join(" / ", upgraded.Select(f => f == "cpu_temp" ? "CPU 温度" : "显卡温度"))
+                      + " 的结论（" + loadFrames + " 帧负载）：它原来只有「空闲窗口里数值逐帧对得上」这条证据，"
+                      + "现在由负载段证实会跟着温度走 —— EC 报的是平滑值，空闲时几乎不动，"
+                      + "拿它跟逐帧的瞬时温度比会误判成「这个字段不会变」。");
+        }
+
+        if (movedOnly.Count > 0)
+        {
+            notes.Add("负载段回答了 " + string.Join(" / ", movedOnly)
+                      + " 那个疑问（" + loadFrames + " 帧负载）：这一路在负载里确实动了，"
+                      + "空闲窗口不动只是因为 EC 报的是平滑值 —— 字段与偏移按空闲窗口的数值对齐结论不变。");
+        }
 
         var verified = advice.LayoutVerified
                        || layout.ContainsKey("cpu_temp") || layout.ContainsKey("gpu_temp");
@@ -545,6 +636,14 @@ public static class EcLayoutAdvisor
             LayoutVerified = verified,
         };
     }
+
+    /// <summary>置信度排序：low &lt; medium &lt; high。合并时只认「更强」，不认「不同」。</summary>
+    private static int Rank(string confidence) => confidence switch
+    {
+        "high" => 2,
+        "medium" => 1,
+        _ => 0,
+    };
 
     /// <summary>
     /// 用"加 CPU 负载看哪路转速起来"的结论**重排**风扇：`fan1_rpm` 恒为 CPU 风扇。
@@ -687,7 +786,7 @@ public static class EcLayoutAdvisor
                     var why = $"{label}逐帧对得上：{n} 帧里 {close} 帧差 ≤{closeLimit:0}°C、这些帧中位差 {closeMed:0.0}°C"
                               + $"（整体中位差 {allMed:0.0}°C，值域 {ec.Min():0}~{ec.Max():0}；"
                               + "这条不看相关性 —— 温度几乎不动的采样里相关系数不可靠）"
-                              + (moved ? "" : "；但这段采样里 EC 这一路一次没变 —— 只证明数值对得上，没证明它会跟着温度走");
+                              + (moved ? "" : StaticOnlyClause);
                     var guess = new LayoutGuess(field, cmd, offsets[idx].Offset, moved ? "high" : "medium", why);
                     if (!best.TryGetValue(field, out var cur) || closeMed < cur.Score)
                         best[field] = (guess, closeMed);
