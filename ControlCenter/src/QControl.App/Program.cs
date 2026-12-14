@@ -874,7 +874,11 @@ internal static class Program
                 out var trayError,
                 // 关机 / 重启 / 注销：先把 EC 闸门落下、打断采样，再让 Windows 继续。
                 // 顺序在这里是硬要求 —— 见 TrayIcon._onShutdown 与 AppState.PrepareShutdown。
-                onShutdown: () => state?.PrepareShutdown());
+                onShutdown: () => state?.PrepareShutdown(),
+                // 会话**没有**真的结束（休眠被取消 / 从睡眠、休眠回到原会话）⇒ 抬闸门、恢复采样。
+                // 与上一条是一对：只落不抬，长睡眠（走休眠这条会话结束路径）之后会永久停在
+                // "正在关机"那一档（2026-12-14 反馈：醒来托盘回来了但功能全失效）。
+                onResume: () => state?.ResumeFromSleep("系统从睡眠 / 休眠恢复"));
 
             if (tray is null)
                 Console.Error.WriteLine("[WARN] 托盘图标没起来：" + trayError

@@ -41,6 +41,15 @@ internal sealed class TrayIcon : IDisposable
     /// <summary>关机 / 重启 / 注销**开始前**广播的系统消息。必须立刻回应，不能在里面等任何东西。</summary>
     private const uint WmQueryEndSession = 0x0011;
     private const uint WmEndSession = 0x0016;
+
+    /// <summary>电源广播（睡眠 / 恢复都走它）。</summary>
+    private const uint WmPowerBroadcast = 0x0218;
+
+    /// <summary>自动恢复（系统自己醒来：休眠 / 睡眠 / 被唤醒）。</summary>
+    private const uint PbtApmResumeAutomatic = 0x0012;
+
+    /// <summary>用户恢复（动键鼠 / 电源键）。</summary>
+    private const uint PbtApmResumeSuspend = 0x0007;
     private const int IdcArrow = 32512;
 
     // ---- Shell_NotifyIcon ----
@@ -71,6 +80,15 @@ internal sealed class TrayIcon : IDisposable
     /// </para>
     /// </summary>
     private readonly Action? _onShutdown;
+
+    /// <summary>
+    /// 会话**没有**真的结束（休眠被取消 / 从睡眠、休眠回到原会话）时回调：
+    /// 把关机让路时落下的 EC 闸门抬起来、恢复采样（见 AppState.ResumeFromSleep）。
+    ///
+    /// ⚠️ 与 <see cref="_onShutdown"/> 是**一对**：只落不抬，长睡眠（会走休眠这条会话结束
+    ///    路径）之后就永久停在"正在关机"那一档 —— 界面能开、功能全失效（2026-12-14）。
+    /// </summary>
+    private readonly Action? _onResume;
     private readonly Func<bool, (bool Ok, string Detail)> _setAutostart;
     /// <summary>Win 键锁的**实际**状态（钩子装着没有），不是配置里写的值。</summary>
     private readonly Func<bool> _winKeyLocked;
@@ -102,7 +120,8 @@ internal sealed class TrayIcon : IDisposable
                      Func<bool> winKeyLocked,
                      Func<bool, (bool Ok, string Detail)> setWinKeyLock,
                      Func<string?> themeToken,
-                     Action? onShutdown)
+                     Action? onShutdown,
+                     Action? onResume)
     {
         _onOpen = onOpen;
         _onQuit = onQuit;
@@ -111,6 +130,7 @@ internal sealed class TrayIcon : IDisposable
         _setWinKeyLock = setWinKeyLock;
         _themeToken = themeToken;
         _onShutdown = onShutdown;
+        _onResume = onResume;
     }
 
     // ---------------------------------------------------------------- 对外
@@ -140,7 +160,8 @@ internal sealed class TrayIcon : IDisposable
                                   Func<bool, (bool Ok, string Detail)> setWinKeyLock,
                                   Func<string?> themeToken,
                                   out string? error,
-                                  Action? onShutdown = null)
+                                  Action? onShutdown = null,
+                                  Action? onResume = null)
     {
         TrayIcon? created = null;
         string? failure = null;
@@ -156,7 +177,7 @@ internal sealed class TrayIcon : IDisposable
         {
             try
             {
-                created = new TrayIcon(onOpen, onQuit, setAutostart, winKeyLocked, setWinKeyLock, themeToken, onShutdown);
+                created = new TrayIcon(onOpen, onQuit, setAutostart, winKeyLocked, setWinKeyLock, themeToken, onShutdown, onResume);
                 if (!created.CreateWindowAndIcon())
                 {
                     // 建不起来：把原因带出去，线程直接结束（没有消息循环要收）
@@ -428,9 +449,27 @@ internal sealed class TrayIcon : IDisposable
                 return new IntPtr(1);      // 1 = 允许关机
 
             case WmEndSession:
+                // wParam = 0：这次结束**没成**（别的程序拦了 / 用户取消了休眠 / 系统放弃）。
+                // 那时必须把刚落下的闸门抬回来 —— 只落不抬的话进程会一直卡在"正在关机"：
+                // 界面能开、所有 EC 读写被挡，长睡眠（走休眠这条会话结束路径）之后就是这个形态。
+                if (wParam == IntPtr.Zero)
+                {
+                    try { _onResume?.Invoke(); } catch { /* 恢复路径不抛 */ }
+                    return IntPtr.Zero;
+                }
                 // 已经定局（同一批里 query 可能没到，比如别处先同意了）：再幂等地收一次。
                 try { _onShutdown?.Invoke(); } catch { /* 同上 */ }
                 return IntPtr.Zero;
+
+            case WmPowerBroadcast:
+                // 睡眠 / 休眠恢复：进程内存原样回来（休眠也一样），闸门状态也原样回来 ——
+                // 所以这里要无条件核对一次"会话是不是已经恢复了"，而不是只在收到 ENDSESSION
+                // 取消时才知道（休眠恢复根本不会补发那条取消）。
+                if (wParam == (IntPtr)PbtApmResumeAutomatic || wParam == (IntPtr)PbtApmResumeSuspend)
+                {
+                    try { _onResume?.Invoke(); } catch { /* 同上 */ }
+                }
+                return DefWindowProc(hWnd, msg, wParam, lParam);
         }
         return DefWindowProc(hWnd, msg, wParam, lParam);
     }

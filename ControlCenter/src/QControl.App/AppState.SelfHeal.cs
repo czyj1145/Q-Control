@@ -60,16 +60,27 @@ public sealed partial class AppState
     private SelfHealBook HealBook
         => _healBook ??= SelfHealBook.Open(Path.GetDirectoryName(_model.Path));
 
-    /// <summary>起后台自救巡查线程 + 记下"用户要它在跑" + 幂等装好看护任务（只起一次）。</summary>
-    public void StartSelfHeal()
+    /// <summary>起自救巡查线程 + 记下"用户要它在跑" + 幂等装好看护任务（可重入：线程活着就不动它）。</summary>
+    /// <param name="announce">
+    /// true = 本次进程第一次启动（看护任务的结论不管变没变都写一行，它是基线）；
+    /// false = 会话恢复时补起（只在结论变化时写，免得每次唤醒都多一行同样的字）。
+    /// </param>
+    public void StartSelfHeal(bool announce = true)
     {
         // "用户要它跑"这一位是看护任务的判据：没有它，用户点一次「退出」就会在两分钟内
         // 被看护拉起来（见 SelfHealBook 的 wanted）。
         HealBook.WriteWanted(true);
-        EnsureWatchdogTask(announce: true);
+        EnsureWatchdogTask(announce);
 
-        new Thread(SelfHealWatch) { IsBackground = true, Name = "selfheal" }.Start();
+        if (_selfHealLoop is not { IsAlive: true })
+        {
+            _selfHealLoop = new Thread(SelfHealWatch) { IsBackground = true, Name = "selfheal" };
+            _selfHealLoop.Start();
+        }
     }
+
+    /// <summary>自救巡查线程（见 <see cref="SelfHealWatch"/>；会话恢复时可被重起）。</summary>
+    private Thread? _selfHealLoop;
 
     /// <summary>看护任务的最后一次结论（只在结论变化时写日志，见 <see cref="EnsureWatchdogTask"/>）。</summary>
     private string? _watchdogNote;

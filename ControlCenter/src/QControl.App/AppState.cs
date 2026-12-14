@@ -293,6 +293,12 @@ public sealed partial class AppState : IDisposable
     private Thread? _sampler;
     private volatile bool _running;
 
+    /// <summary>采样线程看门狗（见 <see cref="SamplerWatchdog"/>；可被 <see cref="EnsureBackgroundLoops"/> 重起）。</summary>
+    private Thread? _samplerWatch;
+
+    /// <summary>起 / 重起后台循环的串行锁（托盘线程与 60 秒核对会同时进来，见 <see cref="EnsureBackgroundLoops"/>）。</summary>
+    private readonly object _loopsLock = new();
+
     /// <summary>
     /// 「有需求了，别睡到下个整拍」的唤醒信号（<see cref="Loop"/> 的睡眠用它等）。
     ///
@@ -568,7 +574,24 @@ public sealed partial class AppState : IDisposable
         // 系统关机 / 注销 ⇒ 这台机器上不该再拉起常驻实例，看护任务看到这一位就不再动它。
         // ⚠️ 自救重启（why 非 null）**不能**写 false：那时我们正要它被拉起来。
         if (why is null) HealBook.WriteWanted(false);
+
+        // 第二道保险：这次"结束会话"如果**没有真的结束**（休眠被取消、或被行取消，
+        // 或者恢复时没收到电源广播），进程还活着、闸门却落着 —— 那就是"界面能开、功能全失效"。
+        // 判据很简单：真的关机 / 注销时这个进程会被系统结束，60 秒后还活着就说明没结束。
+        // 正好也覆盖休眠：进程被冻结在计时里，醒来那一拍计时早就过期，会立刻恢复。
+        if (why is null)
+        {
+            _resumeProbe ??= new System.Threading.Timer(_ =>
+            {
+                if (!_shuttingDown) return;
+                try { ResumeFromSleep("会话结束请求已过 60 秒而进程仍在运行（休眠被取消 / 恢复）"); }
+                catch { /* 恢复路径不抛 */ }
+            }, null, 60_000, Timeout.Infinite);
+        }
     }
+
+    /// <summary>「会话结束请求之后进程还活着」的那次核对（见 <see cref="PrepareShutdown"/>）。</summary>
+    private System.Threading.Timer? _resumeProbe;
 
     /// <summary>
     /// 起后台采样线程。**必须在开始服务前调**，否则第一帧要等 1 秒。
@@ -587,24 +610,7 @@ public sealed partial class AppState : IDisposable
         // 所以放在 Start（构造函数里 Device 还没解析完）。
         PurgeExtraKbZones();
 
-        _running = true;
-        _sampler = new Thread(Loop)
-        {
-            IsBackground = true,
-            Name = "sampler",
-            // 采样会读 EC（含 0.45s 人为节流），给点余量但别和 UI 抢
-            Priority = ThreadPriority.BelowNormal,
-        };
-        _sampler.Start();
-
-        // 采样线程看门狗（只起一次：`Start()` 由 `_sampler is not null` 挡重入）：
-        // 线程**死掉**就重新拉起来，见 <see cref="SamplerWatchdog"/>。
-        new Thread(SamplerWatchdog) { IsBackground = true, Name = "sampler-watch" }.Start();
-
-        // 进程级自救（见 AppState.SelfHeal.cs）：后端久不出帧 / 界面线程卡死 ⇒ 自己重启。
-        // 界面那一路由心跳看门狗回调进来；两路共用同一个"只触发一次 + 10 分钟防抖"。
-        UiHeartbeat.OnFatalStall = SelfHealRestart;
-        StartSelfHeal();
+        EnsureBackgroundLoops(first: true);
 
         // FN 热键监听：两个 WMI 事件类，纯只读，不影响原厂软件
         _hotkey.Start();
@@ -933,6 +939,87 @@ public sealed partial class AppState : IDisposable
                                         + "界面与历史曲线会自己接上，无需重开程序");
             }
         }
+    }
+
+    /// <summary>
+    /// 起（或**重新**起）跟随进程生命周期的三条后台循环：采样、采样线程看门狗、进程级自救巡查。
+    ///
+    /// <para>
+    /// 为什么要能"重新起"（2026-12-14）：关机 / 休眠让路时 <see cref="PrepareShutdown"/> 会把
+    /// `_running` 置 false，三条循环随即各自退出。而休眠经常被取消、或醒来仍在同一个会话里 ——
+    /// 那时没有任何路径把它们拉回来，界面照常、EC 通信却永久停着（见
+    /// <see cref="ResumeFromSleep"/>）。所以启动与"会话没结束"两处共用这一个入口。
+    /// </para>
+    /// <para>
+    /// 幂等：线程还活着（<c>IsAlive</c>）就不动它，只在真的不在了才新建 —— 取消关机的窗口里
+    /// 循环可能还没来得及退出，重复起一条会让两个采样线程抢同一条 EC 通道。
+    /// </para>
+    /// </summary>
+    /// <param name="first">true = 本次进程第一次启动（要接界面心跳自救、装看护任务）。</param>
+    private void EnsureBackgroundLoops(bool first)
+    {
+        _running = true;
+
+        // 恢复路径可能同时来自托盘线程（电源广播）与那道 60 秒核对，两边都调这里 ——
+        // 不串行的话会各起一条采样线程，两条线程同时读 EC 就是通道争用的老事故。
+        lock (_loopsLock)
+        {
+            if (_sampler is not { IsAlive: true })
+            {
+                _sampler = new Thread(Loop)
+                {
+                    IsBackground = true,
+                    Name = "sampler",
+                    // 采样会读 EC（含 0.45s 人为节流），给点余量但别和 UI 抢
+                    Priority = ThreadPriority.BelowNormal,
+                };
+                _sampler.Start();
+            }
+
+            // 采样线程看门狗：线程**死掉**就重新拉起来，见 SamplerWatchdog。
+            if (_samplerWatch is not { IsAlive: true })
+            {
+                _samplerWatch = new Thread(SamplerWatchdog) { IsBackground = true, Name = "sampler-watch" };
+                _samplerWatch.Start();
+            }
+        }
+
+        // 进程级自救（见 AppState.SelfHeal.cs）：后端久不出帧 / 界面线程卡死 ⇒ 自己重启。
+        // 界面那一路由心跳看门狗回调进来；两路共用同一个"只触发一次 + 退避"。
+        UiHeartbeat.OnFatalStall = SelfHealRestart;
+        StartSelfHeal(announce: first);
+    }
+
+    /// <summary>
+    /// 会话**没有**真的结束（休眠被取消 / 从睡眠、休眠回到原会话）⇒ 把关机让路时落下的闸门抬起来。
+    ///
+    /// <para>
+    /// 为什么必须有（2026-12-14 反馈的根因）：长睡眠会让 Windows 走「休眠 / 结束会话」这条路 ——
+    /// 托盘图标先被系统收走（过一两秒又还回来），而我们收到 WM_QUERYENDSESSION 就把 EC 闸门
+    /// **永久**落下、采样线程也停掉。休眠一旦被取消、或醒来仍在同一会话，`_shuttingDown` 与
+    /// `_running` 就停在"正在关机"那一档：界面照常能开，但每一次 EC 读写都被
+    /// "系统正在关机，已停止 EC 通信"挡掉 ⇒ 功能全失效、设置不生效，只有退出重开能恢复。
+    /// 短睡眠（S3）不发 ENDSESSION，所以"短时间没什么事"。
+    /// </para>
+    /// <para>
+    /// 只抬闸门与恢复循环，**不在这一拍补灯 / 补档位**：真正的唤醒补写仍由
+    /// <see cref="DetectResume"/> 按"墙钟 − 醒着的时间"的跳变触发（采样恢复后的第一拍就会跑到），
+    /// 这样"取消关机但没睡"的场景不会白白多写一次 EC。
+    /// </para>
+    /// </summary>
+    public void ResumeFromSleep(string where)
+    {
+        var wasShutdown = _shuttingDown;
+        var wasRunning = _running;
+        _shuttingDown = false;
+
+        EnsureBackgroundLoops(first: false);
+
+        if (wasShutdown || !wasRunning)
+            Console.WriteLine($"[resume] {where}：会话并没有结束"
+                              + (wasShutdown ? "，EC 闸门已重新打开" : "")
+                              + (wasRunning ? "" : "，采样与自救巡查已恢复")
+                              + "（不需要退出重开）");
     }
 
     private void Loop()
