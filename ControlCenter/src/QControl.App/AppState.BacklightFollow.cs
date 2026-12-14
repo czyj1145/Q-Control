@@ -56,20 +56,40 @@ public sealed partial class AppState
     private string? _blMissingLogged;
 
     /// <summary>
-    /// 挂起中的「启动恢复」目标档（受 <see cref="_blFollowLock"/> 保护；null = 没有挂起的）。
+    /// 「上一次运行结束前最后知道的键盘亮度」（`state\backlight.json`；null = 没有记录）。
     ///
-    /// 为什么要挂起：进程启动第一拍读到的 EC 亮度**不可信** —— EC 刚上电时 `0x0100` 可能回
-    /// 一帧全零（2026-11-19 就踩过"首帧亮度是 0 把办公档写成 level 0"）。用那一拍的 0 判
-    /// 「用户关着灯」会把开机恢复直接挡掉（2026-11-21 重启后仍红着，就是这条），
-    /// 所以首帧读到 0 / 读不到时先记下来，等下一拍拿到可信读数再决定。
+    /// 为什么必须落盘：睡过 / 冷启动之后 EC 的 `0x0100` 亮度被重置成 **0**，而"0"在旧判据里
+    /// 等于"用户关机前把灯关着" —— 于是醒来一盏黑键盘，只有再点一次亮度才回来
+    /// （2026-12-14 反馈）。真正能回答"他是不是关着灯"的只有**上一次运行时的真值**，
+    /// 那必须跨进程记住。判据见 <see cref="BacklightBootPolicy"/>。
     /// </summary>
-    private string? _blBootPending;
+    private int? _blLastKnownLevel;
 
-    /// <summary>启动恢复已经等了几拍（见 <see cref="_blBootPending"/>）。</summary>
-    private int _blBootWaits;
+    /// <summary>`_blLastKnownLevel` 是否已经从盘上读过（只在第一次问的时候读）。</summary>
+    private bool _blLastLevelLoaded;
 
-    /// <summary>启动恢复最多等几拍再下结论（插电 500ms/拍 ≈ 2s；电池 2s/拍 ≈ 8s）。</summary>
-    private const int BootWaitTicks = 4;
+    /// <summary>本次会话里**见过灯亮着**（EC 报 &gt;0，或我们自己写过 &gt;0）。亮度自愈的前提。</summary>
+    private volatile bool _blSeenLit;
+
+    /// <summary>用户从外部把灯关掉了（FN 灯键 / 原厂软件）。他关的灯，我们不许自己点回来。</summary>
+    private volatile bool _blUserOff;
+
+    /// <summary>连续读到 EC 亮度为 0 的拍数（见 <see cref="HealBacklightIfLost"/>）。</summary>
+    private int _blLostTicks;
+
+    /// <summary>上一次亮度自愈的时刻 / 一小时内自愈次数（`TickCount64`）。</summary>
+    private long _blHealAt;
+    private long _blHealWindowAt;
+    private int _blHealCount;
+
+    /// <summary>亮度自愈：连续多少拍读到 0 才动手（插电 500ms/拍 ≈ 2.5s，电池 2s/拍 ≈ 10s）。</summary>
+    private const int LostTicks = 5;
+
+    /// <summary>亮度自愈的最小间隔（毫秒）：写完 EC 到读数回响有延迟，别自己跟自己打架。</summary>
+    private const int HealGapMs = 60_000;
+
+    /// <summary>一小时内最多补几次（超过就是硬件/固件层面的问题，只记一行等反馈）。</summary>
+    private const int HealMaxPerHour = 6;
 
     /// <summary>
     /// 采集 / 观察期间**没排上队**的重放目标档（受 <see cref="_blFollowLock"/> 保护）。
@@ -250,12 +270,17 @@ public sealed partial class AppState
                     return;
                 }
 
-                // 睡过 / 读不到基线（老版本写的会话文件）：按老路子挂起一拍，
-                // 等可信读数判断用户是不是自己关着灯（见 TryBootApply）。
-                lock (_blFollowLock) { _blBootPending = bootTarget; _blBootWaits = 0; }
-                Console.WriteLine($"[light] 启动恢复：首拍 EC 亮度 = "
-                                  + $"{(ecLevel?.ToString() ?? "读不到")}，下一拍确认后补"
-                                  + $"「{BacklightModes.Label(bootTarget)}」的档案");
+                // 睡过 / 读不到基线（老版本写的会话文件）：EC 的亮度读数**不能当证据**，
+                // EC 被重新初始化之后它本来就是 0（见 BacklightBootPolicy）。
+                // 判据改成"上次运行结束前灯是不是亮着"—— 那一位是跨进程记住的真值。
+                var (light, why) = BacklightBootPolicy.ShouldLight(LastKnownBacklightLevel());
+                if (!light)
+                {
+                    Console.WriteLine($"[light] 启动恢复「{BacklightModes.Label(bootTarget)}」不点亮：{why}");
+                    return;
+                }
+                Console.WriteLine($"[light] 启动恢复「{BacklightModes.Label(bootTarget)}」：{why}");
+                ScheduleBacklightApply(bootTarget, BootReplayWhy);
                 return;
             }
 
@@ -267,77 +292,146 @@ public sealed partial class AppState
 
         if (!changed)
         {
-            // 挂起的启动恢复先处理（它可能会写 EC，写完进静默期，这一拍的亮度就不该再采信）
-            TryBootApply(ecLevel);
             // 档位没变 ⇒ 这一拍的 EC 亮度可以放心当成"这一档现在的亮度"去记。
             ObserveBacklightLevel(key, ecLevel);
-            return;
+        }
+        else
+        {
+            // 原厂的「自定义接管」优先级最高：系统档变了，但重放的还是第四套 custom
+            var target = BacklightModes.ReplayKey(key, BacklightCustomOverride);
+            if (target is not null) ScheduleBacklightApply(target);
         }
 
-        // 档位变了 ⇒ 正常切档路径接管，挂起的启动恢复作废（不然会多写一次旧档）
-        lock (_blFollowLock) { _blBootPending = null; _blBootWaits = 0; }
-
-        // 原厂的「自定义接管」优先级最高：系统档变了，但重放的还是第四套 custom
-        var target = BacklightModes.ReplayKey(key, BacklightCustomOverride);
-        if (target is not null) ScheduleBacklightApply(target);
+        // 亮度自愈（2026-12-14）：链路都在，但 EC 里的亮度被重置成 0 而我们没补上的情形。
+        // 放在最后、两条路径都过它 —— 它是"最后一道"，不该被上面的分支顺序漏掉。
+        try { HealBacklightIfLost(key, ecLevel); } catch { /* 自愈不许影响采样 */ }
     }
 
     /// <summary>
-    /// 处理挂起的「启动恢复」：等 EC 亮度给出**可信**读数再决定点不点亮。
-    /// <list type="bullet">
-    /// <item>读到 &gt;0：灯亮着，EC 里却是上电默认色 ⇒ 重放目标档档案。</item>
-    /// <item>连续 <see cref="BootWaitTicks"/> 拍都读到 0 且**不是刚开机**：关机前用户用 FN 关着灯
-    ///   ⇒ 不点亮，放弃。</item>
-    /// <item>刚开机（<see cref="FreshBootMs"/> 窗口内）：不管读到什么都补一次 —— 那一帧 0 是
-    ///   EC 上电还没就绪回的，不是用户关灯。</item>
-    /// <item>一直读不到（null）且等够拍数：EC 没就绪 / 不可用，还是试一次 ——
-    ///   否则键盘只能一直亮着上电默认的红。写不成的真实原因由 ApplyBacklightForMode 自己报。</item>
-    /// </list>
+    /// 亮度自愈：EC 报 0、档案要亮着、这次会话里**见过它亮着**、并且**不是用户关的**
+    /// ⇒ 重放一次（每分钟最多一次，一小时最多 <see cref="HealMaxPerHour"/> 次）。
+    ///
+    /// <para>
+    /// 为什么需要（2026-12-14 反馈）：睡眠唤醒后 EC 把 `0x0100` 重置成 0，而唤醒补写可能被
+    /// 「自动熄灭」挡掉、或唤醒检测没触发（现代待机 / 休眠醒来进程才起来）—— 那就再没有任何
+    /// 路径去补，键盘一直黑着，用户只能自己去点一次亮度。这条巡查与风扇的 `HealFanCurve`
+    /// 同一个思路：**状态与应该的样子不一致，就自己纠正回来**。
+    /// </para>
+    ///
+    /// <para>
+    /// 三条刹车，缺一条就会变成"用户关灯后它自己又亮"：
+    /// ① <see cref="_blSeenLit"/>：本次会话必须先见过它亮着 —— 冷启动就黑着的（用户睡觉前关的灯）
+    ///    不在此列，那由启动恢复的 <see cref="BacklightBootPolicy"/> 判；
+    /// ② <see cref="_blUserOff"/>：外面把它关掉的（FN 灯键 / 原厂软件）就是他想要关，不许点回来；
+    /// ③ <see cref="_autoOffBy"/>：自动熄灭正关着灯时更不许点亮（那是省电与"别半夜亮灯"的规矩）。
+    /// </para>
     /// </summary>
-    private void TryBootApply(int? ecLevel)
+    private void HealBacklightIfLost(string key, int? ecLevel)
     {
-        // 采集 / 观察期间读到的亮度不可信（通道刚被放开、帧可能还在填）⇒ 不判"灯是不是关着"，
-        // 挂着的补色等采集结束再判。否则连续 4 拍空读就会被判成"关机前灯是关着的"，
-        // 这次开机恢复永远丢掉（而且是在用户正看着采集进度的时候）。
-        if (Adopting || Observing) return;
+        if (ecLevel is not { } lv) return;                  // 读不到：不知道，不动
+        if (lv > 0) { _blLostTicks = 0; return; }           // 亮着：正常
 
-        string? target = null;
-        var giveUp = false;
+        if (!_blSeenLit) return;                            // 没见过它亮着：不猜
+        if (_blUserOff) return;                             // 用户关的：不点
+        if (_autoOffBy != 0) return;                        // 自动熄灭关着：不点
+        if (Adopting || Observing) return;                  // 采集窗口里一条都不写
+        if (Volatile.Read(ref _blApplyBusy) == 1) return;   // 重放正在飞：等它落地再看
+        if (++_blLostTicks < LostTicks) return;             // 连续几拍都 0 才算数（避开写完的回响）
+        _blLostTicks = 0;
 
-        lock (_blFollowLock)
+        // 这一档的档案本来就该亮着才补（关着灯是用户的偏好，不是故障）
+        int? want;
+        lock (_model.SyncRoot)
+            want = BacklightModes.ForMode(_model.Presets, key, BacklightZones.Sanitize(Current.KbZones))?.Level;
+        if (want is not > 0) return;
+
+        var now = Environment.TickCount64;
+        if (now - _blHealAt < HealGapMs) return;
+
+        if (now - _blHealWindowAt > 3_600_000) { _blHealWindowAt = now; _blHealCount = 0; }
+        if (_blHealCount >= HealMaxPerHour)
         {
-            if (_blBootPending is null) return;
-            _blBootWaits++;
-
-            // 开机早期：EC 的亮度读数不可用（0 / 读不到都是它还没就绪），别拿它当"关着灯"
-            var freshBoot = Environment.TickCount64 < FreshBootMs;
-            var ready = freshBoot
-                        || ecLevel is > 0
-                        || (ecLevel is null && _blBootWaits >= BootWaitTicks);
-            if (ready)
-            {
-                target = _blBootPending;
-                _blBootPending = null;
-            }
-            else if (_blBootWaits >= BootWaitTicks)
-            {
-                _blBootPending = null;
-                giveUp = true;
-            }
-            else
-            {
-                return;     // 再等一拍（首拍读数可能是 EC 还没就绪的 0）
-            }
-        }
-
-        if (giveUp)
-        {
-            Console.WriteLine($"[light] 启动恢复：EC 亮度连续 {BootWaitTicks} 拍都是 0"
-                              + "（关机前灯是关着的）⇒ 不点亮，保持关灯");
+            if (_blHealCount++ == HealMaxPerHour)
+                Console.Error.WriteLine("[light] 亮度自愈已经补了 " + HealMaxPerHour
+                                        + " 次仍然回到 0：不再写（反复写只会掩盖固件层面的问题），"
+                                        + "请把日志发给作者");
             return;
         }
 
-        if (target is not null) ScheduleBacklightApply(target, BootReplayWhy);
+        _blHealAt = now;
+        _blHealCount++;
+        Console.WriteLine($"[light] 亮度自愈：「{BacklightModes.Label(key)}」档案是 {want} 而 EC 报 0"
+                          + "（本次会话里见过它亮着，且不是用户关的）⇒ 重放一次");
+        ScheduleBacklightApply(key, "亮度自愈");
+    }
+
+    /// <summary>
+    /// 上一次运行结束前最后知道的键盘亮度（`state\backlight.json` 的 `level`，null = 没有记录）。
+    ///
+    /// 只在第一次问的时候读盘，之后用内存里的值 —— 它每拍都会被
+    /// <see cref="ObserveBacklightLevel"/> 更新，不需要反复读文件。
+    /// </summary>
+    private int? LastKnownBacklightLevel()
+    {
+        if (_blLastLevelLoaded) return _blLastKnownLevel;
+        _blLastLevelLoaded = true;
+
+        var path = LastBacklightStatePath;
+        if (path is null) return null;
+        try
+        {
+            if (!File.Exists(path)) return null;
+            if (JsonNode.Parse(File.ReadAllText(path)) is not JsonObject o) return null;
+            if (o["level"] is JsonValue v && v.TryGetValue<int>(out var lv) && lv is >= 0 and <= 2)
+                _blLastKnownLevel = lv;
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine("[light] 上次亮度记录读不到（按没有记录处理）：" + e.Message);
+        }
+        return _blLastKnownLevel;
+    }
+
+    /// <summary>`state\backlight.json` 的位置（null = 配置目录拿不到）。</summary>
+    private string? LastBacklightStatePath
+    {
+        get
+        {
+            var dir = Path.GetDirectoryName(_model.Path);
+            return string.IsNullOrEmpty(dir) ? null : Path.Combine(dir, "state", "backlight.json");
+        }
+    }
+
+    /// <summary>
+    /// 记下"现在键盘这个亮度是用户要的"（跨进程）。只在与内存里的值不同时落盘。
+    ///
+    /// ⚠️ **0 也要记**（与"亮度档案不记 0"是两件事）：这一份回答的是"他上一次是不是关着灯"，
+    ///    关灯正是最有价值的一条 —— 少了它，睡醒/开机就只能靠猜（见 BacklightBootPolicy）。
+    /// </summary>
+    private void NoteLastKnownLevel(int? level)
+    {
+        if (level is not { } lv || lv is < 0 or > 2) return;
+        if (_blLastLevelLoaded && _blLastKnownLevel == lv) return;
+        _blLastKnownLevel = lv;
+        _blLastLevelLoaded = true;
+
+        var path = LastBacklightStatePath;
+        if (path is null) return;
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(path, new JsonObject
+            {
+                ["level"] = lv,
+                ["at"] = DateTimeOffset.Now.ToString("O"),
+            }.ToJsonString());
+        }
+        catch (Exception e)
+        {
+            // 写不上只影响"下次睡醒怎么判"，不影响本次行为
+            Console.Error.WriteLine("[light] 上次亮度记录没写成：" + e.Message);
+        }
     }
 
     /// <summary>
@@ -375,6 +469,15 @@ public sealed partial class AppState
         if (prev is not { } p || Math.Abs(skew - p) < ResumeJumpMs) return;
 
         Console.WriteLine("[light] 检测到睡眠唤醒：EC 会把灯效重置成上电默认色，稍后补回当前档的档案");
+
+        // ⚠️ 唤醒后的第一拍亮度读数**不当成用户动作**：EC 刚被重新初始化，它报的 0 是"EC 丢了"，
+        // 不是"用户按 FN 关了灯"。清掉基线 —— 否则这一拍会被判成外部改动，进而被记成
+        // "用户关的灯"（亮度自愈于是不敢补）和"上次是关着的"（下次启动不点亮）。
+        lock (_blFollowLock)
+        {
+            _prevEcLevel = null;
+            _blUserOff = false;
+        }
 
         // 唤醒同样会把 `0x0205` 钉的转速清掉、可能连 `0x0206` 的接管标志一起清，
         // 所以风扇侧的进程内状态必须跟着作废（只清内存，不写 EC；见 EcHal.OnSystemResume）。
@@ -476,6 +579,11 @@ public sealed partial class AppState
     {
         if (level is not { } lv || lv is < 0 or > 2) return;
 
+        // 见它亮过 = 亮度自愈的前提（`_blSeenLit`）。**不在这里落盘**：
+        // 这里的读数可能是我们刚写完的回响、或唤醒后 EC 还没就绪的 0，
+        // 只有下面判成"外部改的"才写成"用户要的亮度"（见 NoteLastKnownLevel 的调用点）。
+        if (lv > 0) _blSeenLit = true;
+
         // ① **先更新这一拍的观测基线，再判"是不是外部改的"**（2026-11-19 13:41 事故）。
         //    老实现拿「这一档档案的 level ≠ EC level」就写盘：开自定义接管时档案是 50%，
         //    EC 里还挂着刚才狂暴档的 100%，采样拍就把 100% 当成用户意图写进自定义档案，
@@ -492,9 +600,17 @@ public sealed partial class AppState
         }
         if (!BacklightLevelWatch.IsExternalChange(prev, lv, sinceWrite)) return;
 
-        // **0 永远不记**：关灯（FN 灯键 / 自动熄灯 / 手工关）是临时动作，不是"这一档的亮度偏好"。
-        // 记进去的后果就是切到这一档键盘直接黑着 —— 2026-11-19 实测踩到：首帧 EC 亮度恰好是 0，
-        // 把「办公」档写成了 level 0。档位记忆只在"真的亮着"的时候才成立（同理界面的 _lastLevel）。
+        // 到这里 = 这一拍的变化是**外部改的**（FN 灯键 / 原厂软件）。两件事，顺序不能换：
+        // ① 记"用户关的灯"这一位（亮度自愈据此不把灯点回来）；
+        // ② 记"现在他要的亮度"到盘上（睡醒 / 开机时据此判他上次是不是关着灯）。
+        _blUserOff = lv == 0;
+        NoteLastKnownLevel(lv);
+
+        // **0 永远不记进档位档案**：关灯（FN 灯键 / 自动熄灯 / 手工关）是临时动作，不是"这一档的
+        // 亮度偏好"。记进去的后果就是切到这一档键盘直接黑着 —— 2026-11-19 实测踩到：首帧 EC
+        // 亮度恰好是 0，把「办公」档写成了 level 0。档位记忆只在"真的亮着"的时候才成立。
+        // （⚠️ 与上面 NoteLastKnownLevel 的区别：那一份回答的是"他上一次是不是关着灯"，
+        //   正是关灯才有值的记录；这一份是"这一档的亮度偏好"，关灯不属于偏好。）
         if (lv == 0) return;
 
         var key = BacklightModes.ReplayKey(perfKey, BacklightCustomOverride);
@@ -839,6 +955,15 @@ public sealed partial class AppState
                 _blAppliedKey = key;
                 _blApplyNote = null;
             }
+
+            // 刚把它写成亮着 ⇒ 自愈的前提成立（否则"这次会话从没见过它亮"会让自愈永远不动）；
+            // 同时把"用户要的亮度"记到盘上 —— 这一份是睡醒/开机时判"上次是不是关着灯"的证据。
+            if (profile.Level is > 0)
+            {
+                _blSeenLit = true;
+                _blUserOff = false;
+            }
+            NoteLastKnownLevel(profile.Level);
 
             Console.WriteLine($"[light] {why}「{BacklightModes.Label(key)}」：已重放该档灯效"
                               + $"（灯效 {profile.Effect} / 档位 {profile.Level} / {wrote} 个分区）");
