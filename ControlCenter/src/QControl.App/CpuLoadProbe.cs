@@ -252,7 +252,9 @@ internal static class CpuLoadProbe
         {
             try
             {
-                var h = Process.GetCurrentProcess().Handle;
+                // 进程对象自带一份句柄：用完必须释放，别留给终结器（同 AppState.Debug / MemTrim）
+                using var me = Process.GetCurrentProcess();
+                var h = me.Handle;
                 var cur = new State { Version = 1 };
                 if (GetProcessInformation(h, ProcessPowerThrottling, ref cur, (uint)Marshal.SizeOf<State>()))
                     _originalMask = cur.StateMask & ExecutionSpeed;
@@ -280,8 +282,9 @@ internal static class CpuLoadProbe
             _wasThrottled = false;
             try
             {
+                using var me = Process.GetCurrentProcess();
                 var s = new State { Version = 1, ControlMask = ExecutionSpeed, StateMask = _originalMask };
-                SetProcessInformation(Process.GetCurrentProcess().Handle,
+                SetProcessInformation(me.Handle,
                                       ProcessPowerThrottling, ref s, (uint)Marshal.SizeOf<State>());
             }
             catch { /* 还原失败最多是继续满载，不影响正确性 */ }
