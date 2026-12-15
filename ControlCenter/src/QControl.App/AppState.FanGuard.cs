@@ -345,21 +345,29 @@ public sealed partial class AppState
             err = string.IsNullOrWhiteSpace(e.Message) ? "交回命令被拒" : e.Message;
         }
 
+        // ⚠️ 交回成功 ≠ 曲线重新接管成功。旧写法把 Start 失败只记进 `err`、`ok` 仍是 true：
+        //    结果 `last_rescue_ok` 报 true、日志还写「曲线已重新接管」，而曲线其实停着
+        //    （只能等 30 秒后的自愈重试）—— 2026-12-15 审查。
+        var restartFailed = false;
         if (ok && wasRunning)
         {
             try
             {
                 var r = _fan.Start();
                 if (r["ok"]?.GetValue<bool>() != true)
+                {
+                    restartFailed = true;
                     err = r["error"]?.GetValue<string>() ?? "重新接管失败";
+                }
             }
             catch (Exception e)
             {
+                restartFailed = true;
                 err = e.Message;
             }
         }
 
-        RecordRescue(ok, "release", err);
+        RecordRescue(ok && !restartFailed, "release", err);
 
         var what = $"{FanName(v.Fan)} {v.Rpm ?? 0} RPM（{ReasonText(v.Reason)}，{v.FrozenSeconds:0} 秒）";
         var attempt = $"{_fanGuard.Attempts}/{_fanGuard.MaxAttempts}";
@@ -370,9 +378,11 @@ public sealed partial class AppState
             _guardEscalateNext = true;
             _fanGuard.Accelerate(NowSec);
 
+            var how = !wasRunning ? "（0x0206=0 + UFA=0xFF）"
+                : restartFailed ? "（0x0206=0 + UFA=0xFF），但曲线没能重新接管：" + err
+                : "（0x0206=0 + UFA=0xFF），曲线已重新接管";
             Console.WriteLine($"[fanguard] 自救（第 {attempt} 次·交回固件）：{what} → 已交回 EC 固件"
-                              + (wasRunning ? "（0x0206=0 + UFA=0xFF），曲线已重新接管" : "（0x0206=0 + UFA=0xFF）")
-                              + "；30 秒内转速还不跟就改由控制中心接管");
+                              + how + "；30 秒内转速还不跟就改由控制中心接管");
         }
         else
         {

@@ -318,6 +318,13 @@ internal sealed class TrayIcon : IDisposable
         if (!AddIcon())
         {
             _error = "Shell_NotifyIcon(NIM_ADD) 失败：" + Marshal.GetLastWin32Error();
+            // 这个分支 Start() 会把 created 置空、不会走 RemoveIcon：图标句柄必须在这里还掉，
+            // 否则每次托盘注册失败都漏一个 HICON（2026-12-15 审查）。
+            if (_hicon != IntPtr.Zero)
+            {
+                try { DestroyIcon(_hicon); } catch { }
+                _hicon = IntPtr.Zero;
+            }
             DestroyWindow(_hwnd);
             _hwnd = IntPtr.Zero;
             return false;
