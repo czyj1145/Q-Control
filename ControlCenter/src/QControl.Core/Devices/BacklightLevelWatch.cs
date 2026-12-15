@@ -48,15 +48,22 @@ public static class BacklightLevelWatch
         => wokeAtMs > 0 && nowMs >= wokeAtMs && nowMs - wokeAtMs < WakeGraceMs;
 
     /// <summary>
+    /// 这一刻的上下文本身是不是"EC 亮度变化不能当用户意图"：锁屏、熄屏、刚醒来的宽限期、
+    /// 或者自动熄灯正在关灯 / 关着灯（那是我们自己写的 0，不是用户按 FN）。
+    /// </summary>
+    public static bool IsSuppressedContext(bool locked, bool displayOff, bool inWakeGrace, bool autoOffActive)
+        => locked || displayOff || inWakeGrace || autoOffActive;
+
+    /// <summary>
     /// 完整判据：这一拍 EC 亮度的变化能不能当作"用户从外部改的"（FN 灯键 / 原厂软件）。
     ///
-    /// 锁屏、熄屏、以及刚解锁 / 刚亮屏的宽限期内一律不认 —— 那时 EC 报的 0 是系统把背光
-    /// 重置了（锁屏 / 熄屏 / 睡眠唤醒），不是用户关灯。认错了的后果不是"灯不亮"这么简单：
+    /// 锁屏、熄屏、刚解锁 / 刚亮屏的宽限期、以及自动熄灯生效期间一律不认 —— 那时 EC 报的 0
+    /// 是系统或我们自己把背光清零了，不是用户关灯。认错了的后果不是"灯不亮"这么简单：
     /// 还会把「用户关灯」这一位立起来（亮度自愈从此不敢补），并把 `state\backlight.json`
     /// 写成 0（下次启动按"上次关着灯"跳过），只能靠人工按 FN 或重启程序才能亮回来。
     /// </summary>
     public static bool IsUserChange(int? prev, int now, long? sinceWriteMs,
-        bool locked, bool displayOff, bool inWakeGrace, int quietMs = QuietMs)
-        => !locked && !displayOff && !inWakeGrace
+        bool locked, bool displayOff, bool inWakeGrace, bool autoOffActive = false, int quietMs = QuietMs)
+        => !IsSuppressedContext(locked, displayOff, inWakeGrace, autoOffActive)
            && IsExternalChange(prev, now, sinceWriteMs, quietMs);
 }

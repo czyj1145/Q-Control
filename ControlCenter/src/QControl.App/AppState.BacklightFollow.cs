@@ -314,8 +314,10 @@ public sealed partial class AppState
         if (!changed)
         {
             // 档位没变 ⇒ 这一拍的 EC 亮度可以放心当成"这一档现在的亮度"去记。
-            // 锁屏 / 熄屏 / 刚醒来的宽限期内只更新基线，不当成用户意图（见 ObserveBacklightContext）。
-            ObserveBacklightLevel(key, ecLevel, locked || displayOff || inGrace);
+            // 锁屏 / 熄屏 / 刚醒来的宽限期 / 自动熄灯生效期间只更新基线，不当成用户意图。
+            var suppressed = BacklightLevelWatch.IsSuppressedContext(
+                locked, displayOff, inGrace, autoOffActive: _autoOffBy != 0);
+            ObserveBacklightLevel(key, ecLevel, suppressed);
         }
         else
         {
@@ -656,8 +658,8 @@ public sealed partial class AppState
     ///   ③ 自动熄灯期间不记 —— 那时候的 0 是"临时关灯"，不是这一档的偏好。
     /// </summary>
     /// <param name="suppressed">
-    /// 锁屏 / 熄屏 / 刚醒来的宽限期内：这一拍 EC 亮度的变化**不当作**用户外部操作
-    /// （那是系统把背光重置了），只更新观测基线。见 <see cref="ObserveBacklightContext"/>。
+    /// 锁屏 / 熄屏 / 刚醒来的宽限期 / 自动熄灯生效期间：这一拍 EC 亮度的变化**不当作**用户外部操作
+    /// （那是系统或我们自己把背光清零了），只更新观测基线。见 <see cref="ObserveBacklightContext"/>。
     /// </param>
     private void ObserveBacklightLevel(string perfKey, int? level, bool suppressed)
     {
@@ -683,16 +685,19 @@ public sealed partial class AppState
             sinceWrite = _blLastEcWriteAt is { } at ? Environment.TickCount64 - at : null;
         }
 
-        // ② 锁屏 / 熄屏 / 刚醒来：EC 的 2→0 是它把亮度清零了，不是用户按 FN 关灯。
-        //    只更新了上面的基线就回去 —— 不立 `_blUserOff`、不把 `backlight.json` 写成 0、
-        //    不记进档位档案。漏掉这一条就是 2026-12-15 的现场：灯暗掉后再也点不回来，
-        //    重启程序也因为"上次关着灯"继续跳过。
+        // ② 锁屏 / 熄屏 / 刚醒来 / 自动熄灯生效期间：EC 的 2→0 是系统或我们自己把亮度清零了，
+        //    不是用户按 FN 关灯。只更新了上面的基线就回去 —— 不立 `_blUserOff`、不把
+        //    `backlight.json` 写成 0、不记进档位档案。
+        //    ⚠️ 自动熄灯那条（2026-12-15 补）：熄灯是我们自己发的 0，写批跨几个采样拍、
+        //    或电池档 2 秒一拍落在 1.5 秒静默期之外时，采样拍会把它当成"外部改成 0" ——
+        //    于是 `_blUserOff` 被立起来（自愈从此不补）、`backlight.json` 写成 0（下次启动
+        //    按"上次关着灯"跳过），灯暗掉后只能重启程序。
         if (suppressed)
         {
             if (prev is { } p && p != lv && Environment.TickCount64 - _blSuppressedLoggedAt >= 60_000)
             {
                 _blSuppressedLoggedAt = Environment.TickCount64;
-                Console.WriteLine($"[light] 锁屏 / 熄屏 / 刚唤醒期间 EC 亮度 {p} → {lv}："
+                Console.WriteLine($"[light] 锁屏 / 熄屏 / 刚唤醒 / 自动熄灯期间 EC 亮度 {p} → {lv}："
                                   + "不记作用户操作（不是 FN 键，亮着的话亮度自愈会补回来）");
             }
             return;

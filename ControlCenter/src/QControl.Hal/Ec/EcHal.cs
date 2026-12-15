@@ -996,6 +996,16 @@ public sealed class EcHal : IDisposable
         return ValueOf(Exchange(EcCommand.Read(Sub("status"))), slot);
     }
 
+    /// <summary>
+    /// 现读一次 EC 里的键盘背光档位（0/1/2）。机型档案没定义该字段或读失败时抛。
+    ///
+    /// 为什么要有它（自动熄灯恢复）：恢复前要确认"灯是不是已经被用户自己点亮了"，不能用
+    /// 采样快照缓存 —— 快照可能是熄灯写落地之前那一拍读到的旧档位，会把"灯还黑着"误判成
+    /// "用户已经点亮"，于是清掉自动熄灯状态一个字节都不写，键盘一直黑着直到重启程序。
+    /// </summary>
+    public int ReadBacklightLevel()
+        => (int)Math.Clamp(ReadStatusField("backlight_level"), 0u, 2u);
+
     /// <summary>读 EC 的 APMD（当前性能模式值）。读组无副作用。</summary>
     /// <param name="gap">
     /// 显式间隔（秒）。只给"写后读回"用：那时上一条是写，通道按写间隔等，

@@ -91,6 +91,19 @@ public class BacklightLevelWatchTests
     }
 
     [Fact]
+    public void 自动熄灯生效期间_EC的零不算用户关灯()
+    {
+        // 熄灯是我们自己发的 0：写批跨拍 / 电池档采样落在静默期外时，不能被记成用户按了 FN
+        Assert.False(BacklightLevelWatch.IsUserChange(2, 0, 10_000,
+            locked: false, displayOff: false, inWakeGrace: false, autoOffActive: true));
+        Assert.True(BacklightLevelWatch.IsSuppressedContext(
+            locked: false, displayOff: false, inWakeGrace: false, autoOffActive: true));
+        // 自动熄灯不在时照旧认用户关灯
+        Assert.True(BacklightLevelWatch.IsUserChange(2, 0, 10_000,
+            locked: false, displayOff: false, inWakeGrace: false, autoOffActive: false));
+    }
+
+    [Fact]
     public void 唤醒宽限期边界()
     {
         Assert.False(BacklightLevelWatch.InWakeGrace(10_000, 0));              // 还没醒过

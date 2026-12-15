@@ -600,6 +600,9 @@ internal static class PostHandlers
                 // 用户亲自写了一次背光 ⇒ 作废"自动熄灯"的状态与在飞的熄灯/恢复写入
                 // （否则下一次有输入时会把用户刚点亮的灯按旧档位再写一遍）
                 st.NotifyBacklightUserWrite();
+                // 把「用户关灯」标记与跨进程「上次亮度」同步成这次明确选择
+                // （自己的写进静默期，采样拍不会替它补记；缺了这笔试就停在旧值）
+                st.NoteBacklightUserLevel(level);
                 MirrorBacklightProfile(st, body, level);
                 // 同一套颜色同步进原厂 LED 注册表：原厂 daemon 开机按那边的值重放灯效，
                 // 不镜像的话下一次它启动就把刚调的颜色盖回注册表里的旧色（本机是纯红）。
@@ -630,6 +633,7 @@ internal static class PostHandlers
             if (OptInt(body["addr"]) is { } addr) st.Model.Set(["backlight", "addr"], JsonValue.Create(addr));
             st.Model.Save();
             st.NotifyBacklightUserWrite();
+            st.NoteBacklightUserLevel(level);
             MirrorBacklightProfile(st, body, level);
             st.MirrorOemLedAll(st.LiveBacklightKey());
         }
@@ -720,6 +724,7 @@ internal static class PostHandlers
             if (effect is not null) st.Model.Set(["backlight", "effect"], JsonValue.Create(effect.Value));
             st.Model.Save();
             st.NotifyBacklightUserWrite();
+            st.NoteBacklightUserLevel(level);
             MirrorBacklightProfile(st, body, level);
             // ⚠️ 无分区机型内部会直接返回（见 AppState.BacklightFollow.MirrorOemLedAll）：
             //    那套注册表键是 NL5 那代原厂程序的存档格式，不替别的板子猜。

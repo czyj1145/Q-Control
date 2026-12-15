@@ -275,14 +275,20 @@ public sealed partial class AppState
             {
                 // 熄灯期间灯被别的路径点亮了（FN+2 / 界面）⇒ 不覆盖用户的动作，
                 // 这次恢复也不用再记着（用户已经自己做完了）。
-                var now = CurrentBacklightLevel(_cache);
-                // ⚠️ 读不到 EC 真值（now == null）**不等于**"用户已经点亮"（2026-12-08 审查）：
-                //    解锁那一拍若正好撞上 EC 读失败（原厂占用 / 断路器冷却 / EC 忙），
-                //    旧写法会在这里销账，而键盘还黑着 —— 此后 AutoOffRule 不再要求恢复，
-                //    TurnOffBacklightAsync 也因等级为 0 不再触发，用户只能自己按 FN+2。
-                //    只有明确读到 >0 才认作用户自己开回来了；读到 0 或读不到都继续走恢复，
-                //    写失败路径本来就有 30 秒冷却，不会把 EC 命令队列刷爆。
-                if (now is > 0) { ClearAutoOffState(); return; }
+                // ⚠️ 必须**现读 EC**（2026-12-15 修）：原来读的是采样快照 `_cache`，而它可能
+                //    是熄灯写落地之前那一拍读到的旧档位（>0）—— 于是把"灯还黑着"误判成
+                //    "用户已经点亮"，清掉自动熄灯状态却一个字节都不写，键盘一直黑着。
+                //    现读失败就让它抛到 catch：保状态、冷却 30 秒后重试。
+                var now = _ec.ReadBacklightLevel();
+                if (now > 0)
+                {
+                    // 灯确实亮着（用户自己开的 / 系统恢复的）：把状态对齐成"亮着"再销账
+                    _blSeenLit = true;
+                    _blUserOff = false;
+                    NoteLastKnownLevel(now);
+                    ClearAutoOffState();
+                    return;
+                }
 
                 if (Volatile.Read(ref _autoOffUserToken) != token) { ClearAutoOffState(); return; }
 
@@ -298,6 +304,11 @@ public sealed partial class AppState
                 }
 
                 ClearAutoOffState();
+                // 灯亮回来了：把状态对齐成"亮着"——清掉可能残留的"用户关灯"标记（否则自愈
+                // 永远不敢补），并把"上次是亮着"写回盘上（否则下次启动按"上次关着灯"跳过）。
+                _blSeenLit = true;
+                _blUserOff = false;
+                NoteLastKnownLevel(saved);
                 Console.WriteLine($"[light] {why}：键盘背光已回到档位 {saved}");
 
                 // ⚠️ 灯亮回来时（2026-11-21）：上面只写回了**亮度**，颜色仍可能停在旧色 ——
@@ -365,6 +376,28 @@ public sealed partial class AppState
     }
 
     /// <summary>
+    /// 用户通过界面明确设定了亮度档（0/1/2）：把「用户关灯」这一位与跨进程「上次亮度」
+    /// 同步成用户的选择。
+    ///
+    /// 为什么需要（2026-12-15）：这两份状态原来只在「采样拍看到 EC 外部变化」时更新，
+    /// 而界面自己的写会进 1.5 秒静默期 —— 界面把灯点亮之后它们还停在旧值：
+    /// `_blUserOff=true` 挡住亮度自愈，`backlight.json` 仍是 0，下次启动按「上次关着灯」
+    /// 跳过不点亮。反过来界面点「关闭」时也必须有这一笔，否则自愈会把用户关掉的灯点回来。
+    /// </summary>
+    internal void NoteBacklightUserLevel(int level)
+    {
+        if (level <= 0)
+        {
+            _blUserOff = true;
+            NoteLastKnownLevel(0);
+            return;
+        }
+        _blSeenLit = true;
+        _blUserOff = false;
+        NoteLastKnownLevel(level);
+    }
+
+    /// <summary>
     /// 配置里的自动熄灯策略变了（设置页改键）：旧的"熄灯前档位"作废。
     /// 如果灯正黑着，先把它恢复 —— 只是清状态的话，下一拍会看到一个已经为 0 的档位，
     /// 既不会再熄（本来就是黑的）也不会再恢复（没有状态），键盘就一直黑着。
@@ -429,6 +462,10 @@ public sealed partial class AppState
 
         try
         {
+            // ⚠️ 写之前就先标记（2026-12-15）：三区逐条写要跨几个采样拍，只在写完之后才标
+            //    的话，写批中途采样拍读到的 0（熄灯第一条落地了）会被当成"外部改成 0" ——
+            //    记成用户关灯、把 backlight.json 写成 0，亮度自愈从此不补。
+            MarkBacklightEcWrite();
             if (zones.Count > 0) _ec.SetBacklightZones(level, zones, effect);
             // 键盘没有分区、只有独立灯珠的机型（ZERO NLZE）：亮度就靠写那两路带下去 ——
             // 0x0100 的 level 是 LED 引擎的全局档位，写哪一路 EC 都会把它记成当前亮度
