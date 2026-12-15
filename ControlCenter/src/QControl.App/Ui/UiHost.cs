@@ -210,11 +210,13 @@ internal static class UiHost
             // 有 24 小时节流。截图 / 自检路径不经过 Run()，所以不会被这条拖慢。
             try { state?.MaybeCheckUpdate(); } catch { /* 查更新失败不影响开窗 */ }
 
-            if (_pendingActivate)
+            bool activate;
+            lock (Gate)                       // Show() 在锁里置位：这里也必须在同一把锁里取走
             {
+                activate = _pendingActivate;
                 _pendingActivate = false;
-                window.Activate();
             }
+            if (activate) window.Activate();
 
             Dispatcher.Run();
 
@@ -243,6 +245,10 @@ internal static class UiHost
             // 构造中途炸掉时字典里可能已经登记了半成品窗口：同样放手（下一次开窗
             // 会换新的，但别让这次的残骸被静态字段钉一辈子）。
             UiTheme.ResetPalette();
+            // ⚠️ MainWindow 构造里就会起界面心跳，而 Reset 只挂在 Closed 上：
+            //    构造在心跳启动之后抛异常时窗口永远不会 Closed，看门狗会在 30 秒后
+            //    把"根本没起来的界面"判成卡死并触发进程级自救重启（2026-12-15 审查）。
+            UiHeartbeat.Reset();
             // 界面根本没起来 ⇒ 也该恢复"空闲可以归还工作集"，否则这个标志会被永久钉成开。
             MemTrim.NoteUiClosed();
             lock (Gate)
@@ -250,6 +256,10 @@ internal static class UiHost
                 _window = null;
                 _thread = null;
                 _starting = false;
+                // 启动期间排队的"叫到前台 / 切到某页"没有窗口可兑现，
+                // 不清掉会让下一次开窗拿到上一轮的残留页（2026-12-15 审查）。
+                _pendingActivate = false;
+                _pendingPage = null;
             }
         }
     }
