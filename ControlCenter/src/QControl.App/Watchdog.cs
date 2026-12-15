@@ -75,9 +75,12 @@ internal static class Watchdog
 
         var listening = PortListening(port);
 
-        // ② 账本说"用户不打算让它跑"（托盘退出 / 系统关机）且端口已空 ⇒ 这是正常状态，静默退出。
+        // ② 账本说"用户不打算让它跑"（托盘退出 / 系统关机）⇒ 无论端口是否已空都不动它。
         //    少了这一位，用户每次点「退出」都会在 2 分钟内被看护拉起来。
-        if (!book.ReadWanted(fallback: false) && !listening) return 0;
+        //    ⚠️ 端口还占着的情形尤其要挡：用户点完退出到 server.Stop() 之间有一段窗口，
+        //    在这段时间里 /api/status 已经不应答但端口还在听；看护若撞上这个窗口，
+        //    会按"卡死"处理，等旧实例正常退出后照样再拉起一个（2026-12-15 审查）。
+        if (!book.ReadWanted(fallback: false)) return 0;
 
         // ③ 节奏由同一本账本裁决（与进程内自救共用）：退避中就不动，到上限就停手。
         var now = DateTimeOffset.Now;

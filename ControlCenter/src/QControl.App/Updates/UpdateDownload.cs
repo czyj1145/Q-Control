@@ -171,7 +171,7 @@ internal sealed class UpdateDownload
 
         Log($"开始下载 {fileName}（{(asset.Size > 0 ? Mb(asset.Size) : "体积未知")}）" +
             (channels.Count > 1 ? $"，{channels.Count} 条通道待选" : $"，通道 {channels[0].Name}"));
-        _ = Task.Run(() => RunAsync(latest, asset, path, channels, cts.Token));
+        _ = Task.Run(() => RunAsync(latest, asset, path, channels, cts, cts.Token));
         return Reply();
     }
 
@@ -351,7 +351,8 @@ internal sealed class UpdateDownload
     // ---------------------------------------------------------------- 下载
 
     private async Task RunAsync(ReleaseInfo latest, ReleaseAsset asset, string path,
-                                IReadOnlyList<DownloadChannel> channels, CancellationToken ct)
+                                IReadOnlyList<DownloadChannel> channels,
+                                CancellationTokenSource owner, CancellationToken ct)
     {
         try
         {
@@ -460,6 +461,17 @@ internal sealed class UpdateDownload
         }
         finally
         {
+            // CTS 只在 _gate 里换手：Cancel() 无论先到后到都拿不到已释放的对象。
+            // 不释放的话每次下载都会留一份带内核等待句柄的 CTS 给终结器
+            // （Cancel 之后尤其明显），而更新检查是界面每隔一段时间就会做的事。
+            lock (_gate)
+            {
+                if (ReferenceEquals(_cts, owner))
+                {
+                    _cts = null;
+                    owner.Dispose();
+                }
+            }
             Interlocked.Exchange(ref _running, 0);
         }
     }

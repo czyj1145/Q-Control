@@ -49,6 +49,14 @@ internal sealed class MiniHttpServer
     /// <summary>接连接循环累计救回多少次（&gt;0 说明这条路以前会静默死掉）。</summary>
     public int AcceptErrors => Volatile.Read(ref _acceptErrors);
 
+    /// <summary>
+    /// 已经发出停机请求。Stop 之后监听器上的待接连接会以
+    /// <see cref="SocketError.OperationAborted"/> 结束，后续 Accept 则抛
+    /// <c>InvalidOperationException</c>；没有这一位，接连接循环会一直重进异常分支
+    /// （实测每秒两行），直到进程退出（2026-12-15 审查）。
+    /// </summary>
+    private volatile bool _stopping;
+
     public MiniHttpServer(int port, Func<ApiRequest, ApiResponse> handler, ApiAuth? auth = null)
     {
         Port = port;
@@ -73,13 +81,32 @@ internal sealed class MiniHttpServer
                 client = await _listener.AcceptTcpClientAsync().ConfigureAwait(false);
             }
             catch (ObjectDisposedException) { return; }          // 正常停机
-            catch (SocketException) { continue; }                // 瞬时错误，继续接
+            catch (SocketException e) when (IsShutdown(e))
+            {
+                // TcpListener.Stop() 关闭底层 socket 时，正在等的 Accept 抛的是
+                // SocketException(OperationAborted)，不是 ObjectDisposedException。
+                // 旧代码把它当瞬时错误 continue：下一次 Accept 因监听器已停抛
+                // InvalidOperationException，再落进下面的通用分支每秒记一行，
+                // 直到进程退出（本机实测）。停机就是停机，两条都不重试。
+                return;
+            }
+            catch (SocketException)
+            {
+                // 瞬时错误继续接，但必须退避：监听器真废了（或一直报错）时，
+                // 无延迟的 continue 会把一条后台线程钉在 100% CPU 上。
+                if (_stopping) return;
+                Interlocked.Increment(ref _acceptErrors);
+                try { await Task.Delay(200).ConfigureAwait(false); }
+                catch { return; }
+                continue;
+            }
             catch (Exception ex)
             {
                 // 别的异常（名额信号量被释放、监听器状态异常）以前是**直接 return** ——
                 // 循环静默死掉：端口还开着、进程还活着，但再也不接连接，界面只说
                 // 「后端未响应」，日志里只剩一行。现在退一步：记一行、等一秒再接着接。
-                // 只有当监听器本身也废了（下面再下一次就抛 ObjectDisposed）才真退出。
+                // Stop 之后抛的 InvalidOperationException 也是停机，不该在这里刷日志。
+                if (_stopping) return;
                 Console.Error.WriteLine("[http] 接连接循环异常（1 秒后继续接）：" + ex);
                 Interlocked.Increment(ref _acceptErrors);
                 try { await Task.Delay(1000).ConfigureAwait(false); }
@@ -102,6 +129,13 @@ internal sealed class MiniHttpServer
             });
         }
     }
+
+    /// <summary>Stop 引发的 Accept 错误（含监听器已关 / 连接被取消）不再重试。</summary>
+    private static bool IsShutdown(SocketException e)
+        => e.SocketErrorCode is SocketError.OperationAborted
+                            or SocketError.Interrupted
+                            or SocketError.NotSocket
+                            or SocketError.Disconnecting;
 
     /// <summary>
     /// 请求形状不合法（头超长 / 体过大 / 头不完整）。与 <see cref="IOException"/> 分开：
@@ -490,5 +524,9 @@ internal sealed class MiniHttpServer
         _ => "Status",
     };
 
-    public void Stop() => _listener.Stop();
+    public void Stop()
+    {
+        _stopping = true;
+        _listener.Stop();
+    }
 }
