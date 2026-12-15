@@ -182,6 +182,22 @@ public sealed partial class AppState
     /// </summary>
     private int? _prevEcLevel;
 
+    /// <summary>上一拍观察到的"会话是否锁屏"（null = 还没建立基线）。只由采样线程读写。</summary>
+    private bool? _blLockedPrev;
+
+    /// <summary>上一拍观察到的"屏幕是否亮着"（null = 系统不报 / 还没收到通知）。</summary>
+    private bool? _blDisplayOnPrev;
+
+    /// <summary>
+    /// 最近一次「锁屏→解锁 / 熄屏→亮屏 / 睡眠唤醒」的时刻（`TickCount64`；0 = 还没发生过）。
+    /// 刚醒来的宽限期（<see cref="BacklightLevelWatch.WakeGraceMs"/>）从这里算 —— 见
+    /// <see cref="ObserveBacklightContext"/>。
+    /// </summary>
+    private long _blWokeAt;
+
+    /// <summary>上次为"锁屏 / 熄屏 / 宽限期内的亮度变化被忽略"记日志的时刻（60 秒最多一行）。</summary>
+    private long _blSuppressedLoggedAt;
+
     /// <summary>
     /// 最近一次**我们自己**写 EC 背光的时刻（TickCount64，null = 从没写过）。
     /// 写完后的 <see cref="BacklightLevelWatch.QuietMs"/> 毫秒内，EC 上报的亮度变化不认，
@@ -232,6 +248,11 @@ public sealed partial class AppState
     {
         // 睡眠唤醒检测与档位无关，每拍都要跑（它可能触发一次补写）
         DetectResume();
+
+        // 锁屏 / 熄屏 / 刚醒来：这几拍 EC 报的 0 是系统把背光重置了，不是用户按 FN 关灯。
+        // 必须每拍都跑、且与「自动熄灭」开不开无关 —— 原来只有自动熄灭开着才查锁屏，
+        // 默认关着时没人看锁屏 / 熄屏，EC 的 2→0 被记成"用户关灯"，亮度自愈从此不敢补。
+        var (locked, displayOff, justWoke, inGrace) = ObserveBacklightContext();
 
         // 采集 / 观察刚结束：把那个窗口里没排上的重放补上（见 _blDeferred）
         FlushDeferredReplay();
@@ -293,7 +314,8 @@ public sealed partial class AppState
         if (!changed)
         {
             // 档位没变 ⇒ 这一拍的 EC 亮度可以放心当成"这一档现在的亮度"去记。
-            ObserveBacklightLevel(key, ecLevel);
+            // 锁屏 / 熄屏 / 刚醒来的宽限期内只更新基线，不当成用户意图（见 ObserveBacklightContext）。
+            ObserveBacklightLevel(key, ecLevel, locked || displayOff || inGrace);
         }
         else
         {
@@ -304,7 +326,54 @@ public sealed partial class AppState
 
         // 亮度自愈（2026-12-14）：链路都在，但 EC 里的亮度被重置成 0 而我们没补上的情形。
         // 放在最后、两条路径都过它 —— 它是"最后一道"，不该被上面的分支顺序漏掉。
-        try { HealBacklightIfLost(key, ecLevel); } catch { /* 自愈不许影响采样 */ }
+        try { HealBacklightIfLost(key, ecLevel, asleep: locked || displayOff, justWoke: justWoke); }
+        catch { /* 自愈不许影响采样 */ }
+    }
+
+    /// <summary>
+    /// 每拍看一眼「锁屏 / 熄屏」状态，并识别「刚解锁 / 刚亮屏 / 刚睡醒」的瞬间。
+    ///
+    /// <para>
+    /// 为什么必须单独观察（2026-12-15 反馈）：熄屏、锁屏、睡眠之后 EC 会把键盘亮度清零。
+    /// 原来的判定只看"EC 值相对上一拍变了"就当用户按了 FN 灯键 —— 把 EC 的复位读成"用户关灯"，
+    /// 于是 `_blUserOff` 立起来（亮度自愈不敢补）、`backlight.json` 写成 0（下次启动按
+    /// "上次关着灯"跳过），键盘一直黑着，只能人工按 FN 或重启程序。
+    /// </para>
+    /// <para>
+    /// 判据两条：① 锁屏（<see cref="SessionLocked"/>，与自动熄灭同一个口）或屏幕关着
+    /// （<see cref="QControl.Hal.Sys.DisplayState.IsOn"/>，系统电源通知）；② 锁屏→解锁 /
+    /// 熄屏→亮屏的跳变算"刚醒"，从那一刻起 <see cref="BacklightLevelWatch.WakeGraceMs"/>
+    /// 毫秒内 EC 的亮度变化同样不采信 —— EC 的复位可能比解锁晚一两拍。
+    /// </para>
+    /// <para>
+    /// 刚醒那一拍顺手把 `_prevEcLevel` 清成 null：下一拍只建立新基线，不跟睡前 / 熄屏前的
+    /// 读数比（与 <see cref="DetectResume"/> 同一个做法）。**不清 `_blUserOff`** ——
+    /// 用户之前亲手按 FN 关掉的灯，睡一觉 / 锁一次屏之后仍然是他关的。
+    /// </para>
+    /// </summary>
+    private (bool Locked, bool DisplayOff, bool JustWoke, bool InGrace) ObserveBacklightContext()
+    {
+        var now = Environment.TickCount64;
+        // null = 系统不报这个事件（老系统 / 订阅失败）⇒ 按屏幕亮着处理，不抑制用户操作
+        var displayOn = QControl.Hal.Sys.DisplayState.IsOn;
+        var displayOff = displayOn == false;
+        // 熄屏时不去查锁屏：已经确定要抑制了，省掉每拍的桌面句柄
+        var locked = !displayOff && SessionLocked();
+
+        var woke = false;
+        if (_blLockedPrev == true && !locked) woke = true;
+        if (_blDisplayOnPrev == false && displayOn != false) woke = true;
+        _blLockedPrev = locked;
+        _blDisplayOnPrev = displayOn;
+
+        if (woke)
+        {
+            Interlocked.Exchange(ref _blWokeAt, now);
+            lock (_blFollowLock) _prevEcLevel = null;
+        }
+
+        var grace = BacklightLevelWatch.InWakeGrace(now, Volatile.Read(ref _blWokeAt));
+        return (locked, displayOff, woke, grace);
     }
 
     /// <summary>
@@ -326,17 +395,26 @@ public sealed partial class AppState
     /// ③ <see cref="_autoOffBy"/>：自动熄灭正关着灯时更不许点亮（那是省电与"别半夜亮灯"的规矩）。
     /// </para>
     /// </summary>
-    private void HealBacklightIfLost(string key, int? ecLevel)
+    /// <param name="asleep">
+    /// 锁屏或熄屏中：不补（没人看键盘，写 EC 只是白费）。解锁 / 亮屏那一拍会再进来。
+    /// </param>
+    /// <param name="justWoke">
+    /// 这一拍正好是解锁 / 亮屏 / 睡醒的瞬间：跳过「连续几拍」的等待立刻补 ——
+    /// 那个等待是为了避开我们自己写完 EC 的回响，刚醒时并不存在。
+    /// </param>
+    private void HealBacklightIfLost(string key, int? ecLevel, bool asleep, bool justWoke)
     {
         if (ecLevel is not { } lv) return;                  // 读不到：不知道，不动
         if (lv > 0) { _blLostTicks = 0; return; }           // 亮着：正常
+
+        if (asleep) { _blLostTicks = 0; return; }           // 锁屏 / 熄屏：等醒来再说
 
         if (!_blSeenLit) return;                            // 没见过它亮着：不猜
         if (_blUserOff) return;                             // 用户关的：不点
         if (_autoOffBy != 0) return;                        // 自动熄灭关着：不点
         if (Adopting || Observing) return;                  // 采集窗口里一条都不写
         if (Volatile.Read(ref _blApplyBusy) == 1) return;   // 重放正在飞：等它落地再看
-        if (++_blLostTicks < LostTicks) return;             // 连续几拍都 0 才算数（避开写完的回响）
+        if (!justWoke && ++_blLostTicks < LostTicks) return; // 连续几拍都 0 才算数（避开写完的回响）
         _blLostTicks = 0;
 
         // 这一档的档案本来就该亮着才补（关着灯是用户的偏好，不是故障）
@@ -473,6 +551,8 @@ public sealed partial class AppState
         // ⚠️ 唤醒后的第一拍亮度读数**不当成用户动作**：EC 刚被重新初始化，它报的 0 是"EC 丢了"，
         // 不是"用户按 FN 关了灯"。清掉基线 —— 否则这一拍会被判成外部改动，进而被记成
         // "用户关的灯"（亮度自愈于是不敢补）和"上次是关着的"（下次启动不点亮）。
+        // 同时记下"刚醒"的时刻：EC 的复位可能晚一两拍才出现在读数里，宽限期内同样不采信。
+        Interlocked.Exchange(ref _blWokeAt, Environment.TickCount64);
         lock (_blFollowLock)
         {
             _prevEcLevel = null;
@@ -575,7 +655,11 @@ public sealed partial class AppState
     ///   ② **不改颜色/灯效**（只动 `level` 一个键）；
     ///   ③ 自动熄灯期间不记 —— 那时候的 0 是"临时关灯"，不是这一档的偏好。
     /// </summary>
-    private void ObserveBacklightLevel(string perfKey, int? level)
+    /// <param name="suppressed">
+    /// 锁屏 / 熄屏 / 刚醒来的宽限期内：这一拍 EC 亮度的变化**不当作**用户外部操作
+    /// （那是系统把背光重置了），只更新观测基线。见 <see cref="ObserveBacklightContext"/>。
+    /// </param>
+    private void ObserveBacklightLevel(string perfKey, int? level, bool suppressed)
     {
         if (level is not { } lv || lv is < 0 or > 2) return;
 
@@ -598,6 +682,22 @@ public sealed partial class AppState
             _prevEcLevel = lv;
             sinceWrite = _blLastEcWriteAt is { } at ? Environment.TickCount64 - at : null;
         }
+
+        // ② 锁屏 / 熄屏 / 刚醒来：EC 的 2→0 是它把亮度清零了，不是用户按 FN 关灯。
+        //    只更新了上面的基线就回去 —— 不立 `_blUserOff`、不把 `backlight.json` 写成 0、
+        //    不记进档位档案。漏掉这一条就是 2026-12-15 的现场：灯暗掉后再也点不回来，
+        //    重启程序也因为"上次关着灯"继续跳过。
+        if (suppressed)
+        {
+            if (prev is { } p && p != lv && Environment.TickCount64 - _blSuppressedLoggedAt >= 60_000)
+            {
+                _blSuppressedLoggedAt = Environment.TickCount64;
+                Console.WriteLine($"[light] 锁屏 / 熄屏 / 刚唤醒期间 EC 亮度 {p} → {lv}："
+                                  + "不记作用户操作（不是 FN 键，亮着的话亮度自愈会补回来）");
+            }
+            return;
+        }
+
         if (!BacklightLevelWatch.IsExternalChange(prev, lv, sinceWrite)) return;
 
         // 到这里 = 这一拍的变化是**外部改的**（FN 灯键 / 原厂软件）。两件事，顺序不能换：
@@ -611,7 +711,13 @@ public sealed partial class AppState
         // 亮度恰好是 0，把「办公」档写成了 level 0。档位记忆只在"真的亮着"的时候才成立。
         // （⚠️ 与上面 NoteLastKnownLevel 的区别：那一份回答的是"他上一次是不是关着灯"，
         //   正是关灯才有值的记录；这一份是"这一档的亮度偏好"，关灯不属于偏好。）
-        if (lv == 0) return;
+        if (lv == 0)
+        {
+            // 以前这里静默返回，日志里完全看不出灯是什么时候、因为什么黑的（2026-12-15 排查）
+            Console.WriteLine("[light] 键盘亮度被外部改成 0（FN 灯键 / 原厂软件）：记为「用户关灯」，"
+                              + "亮度自愈不会点回来；要亮起来按一次 FN 亮度键");
+            return;
+        }
 
         var key = BacklightModes.ReplayKey(perfKey, BacklightCustomOverride);
         if (key is null) return;

@@ -21,7 +21,16 @@ public static class BacklightLevelWatch
     public const int QuietMs = 1500;
 
     /// <summary>
-    /// 这一拍的 EC 亮度要不要当成「用户从外部改的」记进当前那一档的档案。
+    /// 解锁 / 亮屏之后多久内的 EC 亮度变化不采信（毫秒）。
+    ///
+    /// 熄屏、锁屏、睡眠醒来时 EC 会把键盘亮度清零（`0x0100` 复位），而解锁 / 亮屏那一拍
+    /// 未必正好撞上这次读数 —— 可能先读到旧值、下一拍才变 0。宽限期把这段尾巴也盖住：
+    /// 那几拍里的 0 一律是"EC 丢了"，不是用户按了 FN 关灯（后者发生在人正在用的时候）。
+    /// </summary>
+    public const long WakeGraceMs = 8_000;
+
+    /// <summary>
+    /// 这一拍 EC 亮度的变化要不要当成「用户从外部改的」记进当前那一档的档案。
     /// </summary>
     /// <param name="prev">上一拍观测到的 EC 亮度；null = 还没建立基线（首帧不采信）。</param>
     /// <param name="now">这一拍读到的 EC 亮度。</param>
@@ -31,4 +40,23 @@ public static class BacklightLevelWatch
         => prev is not null
            && now != prev
            && (sinceWriteMs is null || sinceWriteMs >= quietMs);
+
+    /// <summary>
+    /// 是否还处在"刚解锁 / 刚亮屏 / 刚睡醒"的宽限期内（<paramref name="wokeAtMs"/> 为 0 = 还没发生过）。
+    /// </summary>
+    public static bool InWakeGrace(long nowMs, long wokeAtMs)
+        => wokeAtMs > 0 && nowMs >= wokeAtMs && nowMs - wokeAtMs < WakeGraceMs;
+
+    /// <summary>
+    /// 完整判据：这一拍 EC 亮度的变化能不能当作"用户从外部改的"（FN 灯键 / 原厂软件）。
+    ///
+    /// 锁屏、熄屏、以及刚解锁 / 刚亮屏的宽限期内一律不认 —— 那时 EC 报的 0 是系统把背光
+    /// 重置了（锁屏 / 熄屏 / 睡眠唤醒），不是用户关灯。认错了的后果不是"灯不亮"这么简单：
+    /// 还会把「用户关灯」这一位立起来（亮度自愈从此不敢补），并把 `state\backlight.json`
+    /// 写成 0（下次启动按"上次关着灯"跳过），只能靠人工按 FN 或重启程序才能亮回来。
+    /// </summary>
+    public static bool IsUserChange(int? prev, int now, long? sinceWriteMs,
+        bool locked, bool displayOff, bool inWakeGrace, int quietMs = QuietMs)
+        => !locked && !displayOff && !inWakeGrace
+           && IsExternalChange(prev, now, sinceWriteMs, quietMs);
 }

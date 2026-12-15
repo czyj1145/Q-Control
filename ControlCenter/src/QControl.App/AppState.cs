@@ -648,6 +648,10 @@ public sealed partial class AppState : IDisposable
         // 只在"真的翻转"时弹一条。第一轮只建基线，开机不会连弹三条。
         _keyWatch.Start();
 
+        // 屏幕开关（熄屏 / 亮屏）电源通知：背光跟随靠它区分「EC 熄屏时把亮度清零」与
+        // 「用户按 FN 关灯」（见 AppState.BacklightFollow 的 ObserveBacklightContext）。
+        QControl.Hal.Sys.DisplayState.EnsureSubscribed();
+
         // 插电探测：电池档采样 2 秒一拍，只靠采样拍发现回插会让恢复慢好几秒。
         // 电池上 250 ms 看一次 ACLineStatus，看到回插就叫醒采样线程（不写任何硬件）。
         StartPowerProbe();
@@ -1056,6 +1060,11 @@ public sealed partial class AppState : IDisposable
         var wasShutdown = _shuttingDown;
         var wasRunning = _running;
         _shuttingDown = false;
+
+        // 从睡眠 / 休眠回来 = 刚醒：背光那侧进宽限期（EC 的亮度清零可能晚一两拍才读到），
+        // 清掉上一拍的亮度基线。真正的补写仍由 DetectResume 按墙钟跳变触发，这里不写 EC。
+        Interlocked.Exchange(ref _blWokeAt, Environment.TickCount64);
+        lock (_blFollowLock) _prevEcLevel = null;
 
         EnsureBackgroundLoops(first: false);
 
