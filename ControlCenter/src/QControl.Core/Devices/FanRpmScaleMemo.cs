@@ -54,13 +54,43 @@ public sealed class FanRpmScaleMemo
 
     private readonly object _lock = new();
     private readonly string _path;
+    private readonly string _muxName;
     private JsonObject _machines = new();
 
     public FanRpmScaleMemo(string path)
     {
         _path = path;
-        Load();
+        _muxName = "QControl-RpmMemo-"
+                   + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path)))[..16];
+        Load(resetOnFailure: true);
     }
+
+    /// <summary>
+    /// 跨进程串行化**整个读—改—写**。原来只有写盘那一步拿了互斥：绿色版被拷成两份时，
+    /// 两个实例各拿自己那份旧内存快照写回，后写的会把先写的峰值记录整条抹掉 —— 用户看到的
+    /// 是「换过更大风扇后刻度又回到 5000」（与 GfxModeMemo 同一类问题）。
+    /// </summary>
+    private T WithLock<T>(Func<T> body)
+    {
+        Mutex? mux = null;
+        var held = false;
+        try
+        {
+            try { mux = new Mutex(false, _muxName); }
+            catch { return body(); }                       // 平台/权限不允许命名互斥：仍按原子写盘
+            try { held = mux.WaitOne(); }
+            catch (AbandonedMutexException) { held = true; } // 上一个持有者死了：账归我们
+            catch { return body(); }
+            return body();
+        }
+        finally
+        {
+            if (held) { try { mux!.ReleaseMutex(); } catch { } }
+            mux?.Dispose();
+        }
+    }
+
+    private void WithLock(Action body) => WithLock(() => { body(); return true; });
 
     /// <summary>备忘文件的完整路径（日志里打出来，用户报障时能直接找到）。</summary>
     public string Path => _path;
@@ -91,41 +121,49 @@ public sealed class FanRpmScaleMemo
         var v = Math.Max(Math.Max(Sane(fan1), Sane(fan2)), Sane(fan3));
         if (v <= 0) return false;
 
-        lock (_lock)
+        return WithLock(() =>
         {
-            var cur = PeakLocked(key) ?? 0;
-            // 低于 AdoptFloor（5500）的峰值记了也用不上（ScaleFor 会取 5000），
-            // 别往备忘里塞噪声；超过当前峰值不足 Hysteresis 的抖动同样不落盘。
-            if (v <= Math.Max(AdoptFloor, cur + Hysteresis)) return false;
-
-            if (string.IsNullOrWhiteSpace(key))
+            lock (_lock)
             {
-                // 没有机器身份就不落盘 —— 记了也认不回是哪台机（同 FanCountMemo）。
-                // 但进程内仍要能立刻用上：调用方从 ScaleFor 读不到时就退回默认值，
-                // 这种情况由 App 层自己保证（本机档案都有身份）。
-                return false;
-            }
+                ReloadFromDisk();
+                var cur = PeakLocked(key) ?? 0;
+                // 低于 AdoptFloor（5500）的峰值记了也用不上（ScaleFor 会取 5000），
+                // 别往备忘里塞噪声；超过当前峰值不足 Hysteresis 的抖动同样不落盘。
+                if (v <= Math.Max(AdoptFloor, cur + Hysteresis)) return false;
 
-            var row = _machines[key] is JsonObject old ? (JsonObject)old.DeepClone() : new JsonObject();
-            row["peak"] = v;
-            // 本地时间（项目口径：落盘诊断时间一律本地时间）
-            row["at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-            _machines[key] = row;
-            Trim();
-            Save();
-            return true;
-        }
+                if (string.IsNullOrWhiteSpace(key))
+                {
+                    // 没有机器身份就不落盘 —— 记了也认不回是哪台机（同 FanCountMemo）。
+                    // 但进程内仍要能立刻用上：调用方从 ScaleFor 读不到时就退回默认值，
+                    // 这种情况由 App 层自己保证（本机档案都有身份）。
+                    return false;
+                }
+
+                var row = _machines[key] is JsonObject old ? (JsonObject)old.DeepClone() : new JsonObject();
+                row["peak"] = v;
+                // 本地时间（项目口径：落盘诊断时间一律本地时间）
+                row["at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                _machines[key] = row;
+                Trim();
+                Save();
+                return true;
+            }
+        });
     }
 
     /// <summary>忘掉一台（换风扇 / 诊断时重标）。</summary>
     public bool Forget(string? key)
     {
         if (string.IsNullOrWhiteSpace(key)) return false;
-        lock (_lock)
+        return WithLock(() =>
         {
-            if (_machines.Remove(key)) { Save(); return true; }
-            return false;
-        }
+            lock (_lock)
+            {
+                ReloadFromDisk();
+                if (_machines.Remove(key)) { Save(); return true; }
+                return false;
+            }
+        });
     }
 
     // ---------------------------------------------------------------- 内部
@@ -142,7 +180,7 @@ public sealed class FanRpmScaleMemo
     private static int Sane(int? rpm)
         => rpm is { } v && v is >= MinPeak and <= MaxPeak ? v : 0;
 
-    private void Load()
+    private void Load(bool resetOnFailure)
     {
         try
         {
@@ -160,9 +198,14 @@ public sealed class FanRpmScaleMemo
         }
         catch
         {
-            _machines = new JsonObject();
+            // 构造时坏文件 = 什么都没记过；改写到一半读失败则保留内存里的那份，
+            // 别把别的进程刚写好的记录也一起丢掉。读路径绝不抛。
+            if (resetOnFailure) _machines = new JsonObject();
         }
     }
+
+    /// <summary>在跨进程锁内重读磁盘，避免拿旧快照覆盖别人的记录。</summary>
+    private void ReloadFromDisk() => Load(resetOnFailure: false);
 
     private void Save()
     {
@@ -178,25 +221,15 @@ public sealed class FanRpmScaleMemo
                 ["machines"] = _machines.DeepClone(),
             };
 
-            // 跨进程串行化：绿色版拷成两份 / 自检实例同时跑时都会写这份备忘。
+            // 跨进程锁由调用方（WithLock）持有，覆盖"重读 → 改 → 写"整段，不只保护替换这一步。
             // 临时名带 GUID —— 固定 `.tmp` 会被两个实例同时写花（与 GfxModeMemo 同一条规矩）。
-            var muxName = "QControl-RpmMemo-"
-                          + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(_path)))[..16];
-            using var mux = new Mutex(false, muxName);
-            try { mux.WaitOne(); }
-            catch (AbandonedMutexException) { /* 上个进程崩了，接管即可 */ }
-
-            try
+            var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
             {
-                var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                }), new UTF8Encoding(false));
-                File.Move(tmp, _path, overwrite: true);
-            }
-            finally { mux.ReleaseMutex(); }
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            }), new UTF8Encoding(false));
+            File.Move(tmp, _path, overwrite: true);
         }
         catch
         {

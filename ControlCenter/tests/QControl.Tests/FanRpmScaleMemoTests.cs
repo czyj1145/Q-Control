@@ -163,6 +163,22 @@ public sealed class FanRpmScaleMemoTests : IDisposable
     }
 
     [Fact]
+    public void 两个实例各自记的峰值不会互相覆盖()
+    {
+        // 绿色版被拷成两份同时跑时，写盘互斥只挡住原子替换，挡不住"各自拿着旧快照写回"。
+        // 先写的那台必须还在，否则用户看到的是"换过更大风扇后刻度又回到 5000"。
+        var a = new FanRpmScaleMemo(_path);
+        var b = new FanRpmScaleMemo(_path);
+
+        Assert.True(a.Observe("machine|A", 6400, null));
+        Assert.True(b.Observe("machine|B", 7200, null));
+
+        var reopened = new FanRpmScaleMemo(_path);
+        Assert.Equal(6400, reopened.ScaleFor("machine|A"));
+        Assert.Equal(7200, reopened.ScaleFor("machine|B"));
+    }
+
+    [Fact]
     public void 文件坏了当作没记过()
     {
         File.WriteAllText(_path, "{ not json");

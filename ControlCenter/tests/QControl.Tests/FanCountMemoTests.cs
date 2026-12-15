@@ -193,6 +193,31 @@ public class FanCountMemoTests
     }
 
     [Fact]
+    public void 两个实例各自记的路数不会互相覆盖()
+    {
+        // 绿色版被拷成两份同时跑时，写盘互斥只挡住原子替换，挡不住"各自拿着旧快照写回"。
+        // 先写的那台必须还在，否则用户看到的是"重启后第三个风扇又不见了"。
+        var path = TempFile();
+        try
+        {
+            var a = new FanCountMemo(path);
+            var b = new FanCountMemo(path);
+
+            Assert.True(a.Set("machine|A", 3, "sku", 0x33));
+            Assert.True(b.Set("machine|B", 2, "sys_probe"));
+
+            var reopened = new FanCountMemo(path);
+            Assert.Equal(3, reopened.Get("machine|A"));
+            Assert.Equal(0x33u, reopened.GetSku("machine|A"));
+            Assert.Equal(2, reopened.Get("machine|B"));
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(Path.GetDirectoryName(path))!, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void 同一台机器同一路数不重复写盘()
     {
         var path = TempFile();

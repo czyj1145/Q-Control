@@ -39,13 +39,43 @@ public sealed class FanCountMemo
 
     private readonly object _lock = new();
     private readonly string _path;
+    private readonly string _muxName;
     private JsonObject _machines = new();
 
     public FanCountMemo(string path)
     {
         _path = path;
-        Load();
+        _muxName = "QControl-FanMemo-"
+                   + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path)))[..16];
+        Load(resetOnFailure: true);
     }
+
+    /// <summary>
+    /// 跨进程串行化**整个读—改—写**。原来只有写盘那一步拿了互斥：绿色版被拷成两份时，
+    /// 两个实例各拿自己那份旧内存快照写回，后写的会把先写的记录整条抹掉 —— 用户看到的
+    /// 是「重启后第三个风扇又不见了」或「SKU 认领的记忆没了」（与 GfxModeMemo 同一类问题）。
+    /// </summary>
+    private T WithLock<T>(Func<T> body)
+    {
+        Mutex? mux = null;
+        var held = false;
+        try
+        {
+            try { mux = new Mutex(false, _muxName); }
+            catch { return body(); }                       // 平台/权限不允许命名互斥：仍按原子写盘
+            try { held = mux.WaitOne(); }
+            catch (AbandonedMutexException) { held = true; } // 上一个持有者死了：账归我们
+            catch { return body(); }
+            return body();
+        }
+        finally
+        {
+            if (held) { try { mux!.ReleaseMutex(); } catch { } }
+            mux?.Dispose();
+        }
+    }
+
+    private void WithLock(Action body) => WithLock(() => { body(); return true; });
 
     /// <summary>备忘文件的完整路径（日志里打出来，用户报障时能直接找到）。</summary>
     public string Path => _path;
@@ -118,53 +148,61 @@ public sealed class FanCountMemo
     {
         if (string.IsNullOrWhiteSpace(key) || fans is < 1 or > 4) return false;
 
-        lock (_lock)
+        return WithLock(() =>
         {
-            var old = _machines[key] as JsonObject;
-            var oldSource = old is null ? "" : Str(old["source"]);
-            var keepSku = old is not null
-                          && string.Equals(oldSource, "sku", StringComparison.Ordinal)
-                          && !string.Equals(source, "sku", StringComparison.Ordinal);
-
-            if (old?["fans"] is JsonValue ov && ov.TryGetValue<int>(out var was)
-                && was == fans
-                && (source.Length == 0 || oldSource == source || keepSku))
-                return false;
-
-            var row = new JsonObject
+            lock (_lock)
             {
-                ["fans"] = fans,
-                ["source"] = keepSku ? "sku" : source,
-                // 本地时间（项目口径：落盘的诊断时间一律本地时间，别写 UTC 让人读错）
-                ["at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-            };
-            if (keepSku)
-            {
-                if (old!["sku"] is { } saved) row["sku"] = saved.DeepClone();
+                ReloadFromDisk();
+                var old = _machines[key] as JsonObject;
+                var oldSource = old is null ? "" : Str(old["source"]);
+                var keepSku = old is not null
+                              && string.Equals(oldSource, "sku", StringComparison.Ordinal)
+                              && !string.Equals(source, "sku", StringComparison.Ordinal);
+
+                if (old?["fans"] is JsonValue ov && ov.TryGetValue<int>(out var was)
+                    && was == fans
+                    && (source.Length == 0 || oldSource == source || keepSku))
+                    return false;
+
+                var row = new JsonObject
+                {
+                    ["fans"] = fans,
+                    ["source"] = keepSku ? "sku" : source,
+                    // 本地时间（项目口径：落盘的诊断时间一律本地时间，别写 UTC 让人读错）
+                    ["at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                };
+                if (keepSku)
+                {
+                    if (old!["sku"] is { } saved) row["sku"] = saved.DeepClone();
+                }
+                else if (sku is { } s) row["sku"] = $"0x{s:X}";
+
+                _machines[key] = row;
+                Trim();
+                Save();
+                return true;
             }
-            else if (sku is { } s) row["sku"] = $"0x{s:X}";
-
-            _machines[key] = row;
-            Trim();
-            Save();
-            return true;
-        }
+        });
     }
 
     /// <summary>忘掉一台（诊断/测试用）。</summary>
     public bool Forget(string? key)
     {
         if (string.IsNullOrWhiteSpace(key)) return false;
-        lock (_lock)
+        return WithLock(() =>
         {
-            if (_machines.Remove(key)) { Save(); return true; }
-            return false;
-        }
+            lock (_lock)
+            {
+                ReloadFromDisk();
+                if (_machines.Remove(key)) { Save(); return true; }
+                return false;
+            }
+        });
     }
 
     // ---------------------------------------------------------------- 落盘
 
-    private void Load()
+    private void Load(bool resetOnFailure)
     {
         try
         {
@@ -180,11 +218,14 @@ public sealed class FanCountMemo
         }
         catch
         {
-            // 文件坏了 / 不是合法 JSON ⇒ 当作"什么都没记过"。
-            // 绝不在读路径上抛：这份备忘只是加速，坏了顶多再探一次。
-            _machines = new JsonObject();
+            // 构造时坏文件 = 什么都没记过；改写到一半读失败则保留内存里的那份，
+            // 别把别的进程刚写好的记录也一起丢掉。读路径绝不抛。
+            if (resetOnFailure) _machines = new JsonObject();
         }
     }
+
+    /// <summary>在跨进程锁内重读磁盘，避免拿旧快照覆盖别人的记录。</summary>
+    private void ReloadFromDisk() => Load(resetOnFailure: false);
 
     private void Save()
     {
@@ -199,25 +240,15 @@ public sealed class FanCountMemo
                 ["machines"] = _machines.DeepClone(),
             };
 
-            // 跨进程串行化：两个实例同时写同一份备忘时，固定 `.tmp` 会被写花。
-            var muxName = "QControl-FanMemo-"
-                          + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(_path)))[..16];
-            using var mux = new Mutex(false, muxName);
-            try { mux.WaitOne(); }
-            catch (AbandonedMutexException) { /* 上个进程崩了，接管即可 */ }
-
-            try
+            // 跨进程锁由调用方（WithLock）持有，覆盖"重读 → 改 → 写"整段，不只保护替换这一步。
+            // 先写临时文件再替换：写一半掉电别把旧记录毁掉；名字带 GUID 防并发撞车。
+            var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
             {
-                // 先写临时文件再替换：写一半掉电别把旧记录毁掉；名字带 GUID 防并发撞车。
-                var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                }), new UTF8Encoding(false));
-                File.Move(tmp, _path, overwrite: true);
-            }
-            finally { mux.ReleaseMutex(); }
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            }), new UTF8Encoding(false));
+            File.Move(tmp, _path, overwrite: true);
         }
         catch
         {
