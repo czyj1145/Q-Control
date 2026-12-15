@@ -646,48 +646,67 @@ internal sealed class LocalApi
 
         var model = _state?.Model;
         if (model is null) return new BacklightPreset(zones, null, false);
+        int[]? logo;
+        int[]? tail;
+        long? logoEff;
+        long? tailEff;
+        bool syncLights;
         try
         {
-            // 分区联动：缺省 false（配置里还没这个键就是老行为 —— 各区独立）
-            sync = SyncOn(model);
-
-            if (model.Get("backlight", "zones") is JsonArray arr && arr.Count > 0)
+            // ⚠️ 整段读配置都要持 SyncRoot：后台重放线程（ApplyBacklightForMode /
+            //    ObserveBacklightLevel）会在同一棵 presets 树上改 zones / light，
+            //    无锁枚举 JsonArray 会撞上 "Collection was modified" —— 被 catch 吞掉后
+            //    返回全白配色，背光页当场闪一下白。
+            lock (model.SyncRoot)
             {
-                foreach (var zone in arr)
+                // 分区联动：缺省 false（配置里还没这个键就是老行为 —— 各区独立）
+                sync = SyncOn(model);
+
+                if (model.Get("backlight", "zones") is JsonArray arr && arr.Count > 0)
                 {
-                    if (zone is not JsonObject zo) continue;
-                    // ⚠️ 必须转成 int 再查表：`Array.IndexOf(int[], long)` 会落到
-                    //    `IndexOf(Array, object)` 那个重载上，装箱后 int 5 ≠ long 5 ⇒ 永远找不到，
-                    //    于是全部分区都被当成"读不到"退回白色（第一版就是这个症状）。
-                    // ⚠️ 取值走 NumOf：本进程写回的 addr 是强类型 int，`TryGetValue<long>` 读不出来
-                    //    （会静默 -1 ⇒ 每个分区都跳过）。
-                    var addr = NumOf(zo["addr"]) is { } a ? (int)Math.Round(a) : -1;
-                    var slot = Array.IndexOf(addrs, addr);
-                    if (slot < 0) continue;
-                    if (Rgb3(zo["rgb"]) is { } rgb) zones[slot] = rgb;
+                    foreach (var zone in arr)
+                    {
+                        if (zone is not JsonObject zo) continue;
+                        // ⚠️ 必须转成 int 再查表：`Array.IndexOf(int[], long)` 会落到
+                        //    `IndexOf(Array, object)` 那个重载上，装箱后 int 5 ≠ long 5 ⇒ 永远找不到，
+                        //    于是全部分区都被当成"读不到"退回白色（第一版就是这个症状）。
+                        // ⚠️ 取值走 NumOf：本进程写回的 addr 是强类型 int，`TryGetValue<long>` 读不出来
+                        //    （会静默 -1 ⇒ 每个分区都跳过）。
+                        var addr = NumOf(zo["addr"]) is { } a ? (int)Math.Round(a) : -1;
+                        var slot = Array.IndexOf(addrs, addr);
+                        if (slot < 0) continue;
+                        if (Rgb3(zo["rgb"]) is { } rgb) zones[slot] = rgb;
+                    }
                 }
-            }
-            else if (Rgb3(model.Get("backlight", "rgb")) is { } single)
-            {
-                // 老结构（单色）⇒ 所有分区同色
-                for (var i = 0; i < zones.Length; i++) zones[i] = single;
-            }
+                else if (Rgb3(model.Get("backlight", "rgb")) is { } single)
+                {
+                    // 老结构（单色）⇒ 所有分区同色
+                    for (var i = 0; i < zones.Length; i++) zones[i] = single;
+                }
 
-            // effect 同理：`JsonValue.Create(int)` 写回去的是强类型 int，`TryGetValue<long>` 读不出
-            if (NumOf(model.Get("backlight", "effect")) is { } eff) effect = (long)Math.Round(eff);
+                // effect 同理：`JsonValue.Create(int)` 写回去的是强类型 int，`TryGetValue<long>` 读不出
+                if (NumOf(model.Get("backlight", "effect")) is { } eff) effect = (long)Math.Round(eff);
+
+                logo = Rgb3(model.Get("backlight", "logo"));
+                tail = Rgb3(model.Get("backlight", "tail"));
+                // 每颗灯自己的灯效（null = 没单独设过，跟键盘那一档）
+                logoEff = NumOf(model.Get("backlight", "logo_effect")) is { } le ? (long)Math.Round(le) : (long?)null;
+                tailEff = NumOf(model.Get("backlight", "tail_effect")) is { } te ? (long)Math.Round(te) : (long?)null;
+                syncLights = SyncLightsOn(model);
+            }
         }
         catch
         {
             // 配置读坏了不该让整页白屏：退回白色 + 默认灯效
+            logo = null;
+            tail = null;
+            logoEff = null;
+            tailEff = null;
+            syncLights = false;
         }
 
-        var logo = Rgb3(model.Get("backlight", "logo"));
-        var tail = Rgb3(model.Get("backlight", "tail"));
-        // 每颗灯自己的灯效（null = 没单独设过，跟键盘那一档）
-        var logoEff = NumOf(model.Get("backlight", "logo_effect")) is { } le ? (long)Math.Round(le) : (long?)null;
-        var tailEff = NumOf(model.Get("backlight", "tail_effect")) is { } te ? (long)Math.Round(te) : (long?)null;
         return new BacklightPreset(zones, effect, sync, logo, tail, null, logoEff, tailEff,
-                                   SyncLightsOn(model));
+                                   syncLights);
     }
 
     /// <summary>
@@ -741,19 +760,26 @@ internal sealed class LocalApi
         var model = _state?.Model;
         if (model is null || _state is null) return null;
 
-        var profile = QControl.Core.Devices.BacklightModes.ForMode(
-            model.Presets, mode,
-            QControl.Core.Devices.BacklightZones.Sanitize(_state.Current.KbZones));
+        // 先取 Current（AppState 锁）再进配置锁 —— 不持配置锁去碰 Current（ABBA 铁律）
+        var maxZones = QControl.Core.Devices.BacklightZones.Sanitize(_state.Current.KbZones);
+        var addrs = KbZoneAddrs;
+        BacklightProfile? profile;
+        bool sync;
+        lock (model.SyncRoot)
+        {
+            // 后台重放线程会改同一棵 presets 树（见 SavedBacklight 的说明）
+            profile = QControl.Core.Devices.BacklightModes.ForMode(model.Presets, mode, maxZones);
+            sync = SyncOn(model);
+        }
         if (profile is null) return null;
 
-        var addrs = KbZoneAddrs;
         var zones = addrs.Select(_ => new[] { 255, 255, 255 }).ToArray();
         foreach (var (addr, rgb) in profile.Zones)
         {
             var slot = Array.IndexOf(addrs, addr);
             if (slot >= 0) zones[slot] = rgb;
         }
-        return new BacklightPreset(zones, profile.Effect, SyncOn(model), profile.Logo, profile.Tail,
+        return new BacklightPreset(zones, profile.Effect, sync, profile.Logo, profile.Tail,
                                    profile.Level, profile.LogoEffect, profile.TailEffect,
                                    SyncLightsOn(model));
     }
@@ -768,9 +794,15 @@ internal sealed class LocalApi
     public (bool Own, int Minutes, bool OnLock) ModeAutoOff(string? mode)
     {
         var model = _state?.Model;
-        if (model is not null
-            && QControl.Core.Devices.BacklightModes.AutoOffOf(model.Presets, mode) is { } own)
-            return (true, own.Minutes, own.OnLock);
+        if (model is not null)
+        {
+            // 后台重放线程会改同一棵 presets 树（见 SavedBacklight 的说明）
+            lock (model.SyncRoot)
+            {
+                if (QControl.Core.Devices.BacklightModes.AutoOffOf(model.Presets, mode) is { } own)
+                    return (true, own.Minutes, own.OnLock);
+            }
+        }
 
         return (false, 0, false);
     }
@@ -810,20 +842,27 @@ internal sealed class LocalApi
             int[] fallback = [5, 4, 3];
             try
             {
-                if (_state?.Model.Get("backlight", "zones") is JsonArray arr && arr.Count > 0)
+                var model = _state?.Model;
+                if (model is null) return fallback;
+                // 先取 Current 再进配置锁（ABBA 铁律），之后整段读配置都在锁内
+                var maxZones = BacklightZones.Sanitize(_state!.Current.KbZones);
+                lock (model.SyncRoot)
                 {
-                    // ⚠️ 必须先按机型声明的分区数裁一刀（见 BacklightZones.Limit）：
-                    //    配置里的表可能被探针试色撑大过（本机 5/4/3 曾涨成 5 条，页面上就是 A~E 五个 tab、
-                    //    键盘按五等分画）。`caps.kb_zones` 说几个分区，界面上就只摆几个。
-                    //    Sanitize 再兜一层：五分区键盘世上不存在，声明超过 4 一律按三区处理。
-                    var (kept, _) = BacklightZones.Limit(arr, BacklightZones.Sanitize(_state.Current.KbZones));
-                    var addrs = new List<int>(kept.Count);
-                    foreach (var z in kept)
+                    if (model.Get("backlight", "zones") is JsonArray arr && arr.Count > 0)
                     {
-                        if (z is not JsonObject zo) continue;
-                        if (NumOf(zo["addr"]) is { } a) addrs.Add((int)Math.Round(a));
+                        // ⚠️ 必须先按机型声明的分区数裁一刀（见 BacklightZones.Limit）：
+                        //    配置里的表可能被探针试色撑大过（本机 5/4/3 曾涨成 5 条，页面上就是 A~E 五个 tab、
+                        //    键盘按五等分画）。`caps.kb_zones` 说几个分区，界面上就只摆几个。
+                        //    Sanitize 再兜一层：五分区键盘世上不存在，声明超过 4 一律按三区处理。
+                        var (kept, _) = BacklightZones.Limit(arr, maxZones);
+                        var addrs = new List<int>(kept.Count);
+                        foreach (var z in kept)
+                        {
+                            if (z is not JsonObject zo) continue;
+                            if (NumOf(zo["addr"]) is { } a) addrs.Add((int)Math.Round(a));
+                        }
+                        if (addrs.Count > 0) return addrs.ToArray();
                     }
-                    if (addrs.Count > 0) return addrs.ToArray();
                 }
             }
             catch
