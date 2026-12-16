@@ -113,6 +113,40 @@ internal sealed class HotkeyService : IDisposable
     private volatile bool _perfPending;     // 本事件是 FN+3，还没处理
 
     /// <summary>
+    /// 程序自己正在写的是哪一档（非 null = 拔电自动切档 / 进程联动 / 开机恢复 / 还档）。
+    ///
+    /// <para>
+    /// 台阶式差分只能看见"EC 档位变了"，分不出是用户按了 FN 还是我们自己自动切的；
+    /// 不挡的话，自动切完档后随便来一个 GMC 事件（哪怕只是按一下亮度键）就会把那次
+    /// 自动档位当成"用户选择"写进 `presets.perf.last_mode` —— 下次开机就按办公 / 游戏档
+    /// 恢复，GPU 功耗墙被压回默认值，用户必须再手动点一次狂暴模式。
+    /// 所以自动写档前后由 AppState 通过 <see cref="BeginAutoPerfMode"/> /
+    /// <see cref="EndAutoPerfMode"/> 标住：期间差分看到目标档只更新基线，不记 `last_mode`、
+    /// 也不重复弹 OSD（调用方自己已经弹过）。
+    /// </para>
+    /// </summary>
+    private string? _autoPerfKey;
+
+    /// <summary>自动写档开始：告诉差分这一档不是用户按 FN 选的。</summary>
+    internal void BeginAutoPerfMode(string key)
+    {
+        lock (_gate) _autoPerfKey = key;
+    }
+
+    /// <summary>
+    /// 自动写档结束：成功时把差分基线同步成新档（下一拍不会把这次写入当成变化），
+    /// 失败时只清除标记，基线不动（用户下一次按 FN 照常能被差分出来）。
+    /// </summary>
+    internal void EndAutoPerfMode(string key, bool applied)
+    {
+        lock (_gate)
+        {
+            if (_autoPerfKey == key) _autoPerfKey = null;
+            if (applied && !string.IsNullOrEmpty(key)) _prev["perf"] = key;
+        }
+    }
+
+    /// <summary>
     /// 一次 FN+3 会被 DSDT 抛成好几个事件（轮询里 Notify）。它们彼此只差几十到几百毫秒，
     /// 用这个窗口合并成"一次按键"：窗口内只有**第一个**事件置 <see cref="_perfPending"/>。
     /// </summary>
@@ -545,6 +579,9 @@ internal sealed class HotkeyService : IDisposable
         if (changed.ContainsKey("perf"))
         {
             var key = changed["perf"].New as string ?? "";
+            // 我们自己自动切的档（拔电切办公 / 进程联动 / 开机恢复 / 还档）不是用户选择：
+            // 基线已在上面合并，不再写 last_mode（否则下次开机会按自动档恢复，GPU 功耗被限）。
+            if (_autoPerfKey is { } autoKey && autoKey == key) return true;
             var label = ModeLabel.TryGetValue(key, out var s) ? s : key;
             ShowOsd("perf", "性能模式", label, null, PerfLevel(key), 3);
             RememberPerfMode(key);

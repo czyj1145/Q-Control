@@ -330,24 +330,34 @@ public sealed partial class AppState
     ///
     /// `prev` 只有"进程联动第一次切过去"时才传（拔电那条自己记在 <see cref="_autoPerfBefore"/>）。
     /// </summary>
+    /// <summary>结果说明见 <see cref="AutoWrite"/>；写档阶段的失败返回 Retry（可能只是通道瞬时占用）。</summary>
     private AutoWrite SwitchModeForAuto(string target, string why, string reason, string? prev = null)
     {
         var dev = Current;
-        if (!dev.WritesAllowed) return AutoFail(why, "EC 写入未开启（机型未适配，或「EC 控制」被关掉）");
-        if (!_ec.WritesEnabled) return AutoFail(why, "进程内部 EC 总闸是关的");
-        if (!Truthy(dev.Caps()["perf_modes"])) return AutoFail(why, "本机型没有性能模式可切");
-        if (ModeNumber(target) is not { } number) return AutoFail(why, $"不认识的目标档位「{target}」");
+        if (!dev.WritesAllowed) return AutoFail(why, "EC 写入未开启（机型未适配，或「EC 控制」被关掉）", retry: false);
+        if (!_ec.WritesEnabled) return AutoFail(why, "进程内部 EC 总闸是关的", retry: false);
+        if (!Truthy(dev.Caps()["perf_modes"])) return AutoFail(why, "本机型没有性能模式可切", retry: false);
+        if (ModeNumber(target) is not { } number) return AutoFail(why, $"不认识的目标档位「{target}」", retry: false);
+        if (!_ec.IsAdmin()) return AutoFail(why, "EC 写入需要管理员权限", retry: false);
 
+        // 开机恢复 / 还档是在重放用户自己选过的档位：同步原厂 ModeBeforeDC，免得原厂软件
+        // 稍后启动时按它记下的旧值把 EC 覆盖回去。拔电切办公不走这里（它刻意不镜像原厂键）。
+        var mirrorOem = reason == "restore";
+        _hotkey.BeginAutoPerfMode(target);
+        var applied = false;
         try
         {
             _ec.Arm(PerfCmd, ttl: 10);
-            var written = _ec.SetPerfMode(number, mirrorOem: false);
-            if (!Truthy(written["ok"])) return AutoFail(why, "EC 拒绝写入：" + (Str(written["error"]) ?? "原因未知"));
+            var written = _ec.SetPerfMode(number, mirrorOem: mirrorOem);
+            if (!Truthy(written["ok"]))
+                return AutoFail(why, "EC 拒绝写入：" + (Str(written["error"]) ?? "原因未知"), retry: true);
 
             var want = ApmdOf(target);
             var got = (int)_ec.ReadPerfApmd();
-            if (want is { } w && got != w) return AutoFail(why, $"写入后回读不一致（期望 APMD {w}，实际 {got}）");
+            if (want is { } w && got != w)
+                return AutoFail(why, $"写入后回读不一致（期望 APMD {w}，实际 {got}）", retry: true);
 
+            applied = true;
             // "还档"本身不该再记一笔（记了会留下一条 reason=restore 的残账，开机时白清一次）
             if (reason != "restore") SaveAutoState(reason, target, prev);
             SyncPlanFor(target);
@@ -358,13 +368,17 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            return AutoFail(why, e.Message);
+            return AutoFail(why, e.Message, retry: true);
+        }
+        finally
+        {
+            _hotkey.EndAutoPerfMode(target, applied);
         }
 
-        AutoWrite AutoFail(string w, string reasonText)
+        AutoWrite AutoFail(string w, string reasonText, bool retry)
         {
             Console.Error.WriteLine($"[auto] {w}，切到「{ModeLabelOf(target)}」失败：{reasonText}");
-            return AutoWrite.GaveUp;
+            return retry ? AutoWrite.Retry : AutoWrite.GaveUp;
         }
     }
 }

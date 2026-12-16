@@ -100,6 +100,17 @@ public class PowerModePolicyTests
         Assert.Null(PowerModePolicy.BootRestoreTarget("beast", null));
     }
 
+    [Fact]
+    public void 供电形态未确认时等待下一拍而不是按电池跳过()
+    {
+        // 刚开机电池驱动还没就绪（plugged 缺席），或插电读数偶发抖动 1~2 秒：
+        // 只有已确认的读数才能下结论，null 必须继续等（否则本次开机永久放弃恢复档位）。
+        Assert.Equal(PowerModePolicy.BootPowerVerdict.Wait, PowerModePolicy.BootPower(null));
+        Assert.Equal(PowerModePolicy.BootPowerVerdict.Apply, PowerModePolicy.BootPower(true));
+        Assert.Equal(PowerModePolicy.BootPowerVerdict.SkipBattery,
+                     PowerModePolicy.BootPower(false));
+    }
+
     // ================================================================ 翻转确认门
     // 2026-11-17：本机 ACLineStatus 偶发报 0 一秒多（实测 0.92 / 1.40 / 1.69 / 1.72 秒），
     // 每次都让程序"自己切到了办公模式"。判据要求新读数连续保持够久才算一次插拔。

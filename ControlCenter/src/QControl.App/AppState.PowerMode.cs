@@ -344,6 +344,10 @@ public sealed partial class AppState
         if (!Truthy(dev.Caps()["perf_modes"])) return Skipped("本机型没有性能模式可切（caps.perf_modes 为空）");
         if (ModeNumber(target) is not { } number) return Skipped($"不认识的目标档位「{target}」");
 
+        // 自动切档不是用户选择：告知快捷键差分不要把这次变化当成按 FN 写进 last_mode
+        //（否则拔电切一次办公，下次开机就按办公档恢复，GPU 功耗被压回默认）。
+        _hotkey.BeginAutoPerfMode(target);
+        var applied = false;
         try
         {
             // ⚠️ arm 不是"多余的一步"：0x0300 是高危命令，写守卫见到没授权就拒绝。
@@ -365,6 +369,7 @@ public sealed partial class AppState
             var got = (int)_ec.ReadPerfApmd();
             if (want is { } w && got != w)
                 return Fail($"写入后回读不一致（期望 APMD {w}，实际 {got}）");
+            applied = true;              // EC 已确认落到目标档：后续收尾失败也不能让差分把它记成用户选择
 
             // 记账（2026-11-28）：自动切档的"原来那一档"以前只在内存里，程序崩一次就再也
             // 还不回去（见 AppState.AutoLink.cs 的 RestoreAutoStateOnStartup）。
@@ -383,6 +388,10 @@ public sealed partial class AppState
         catch (Exception e)
         {
             return Fail(e.Message);
+        }
+        finally
+        {
+            _hotkey.EndAutoPerfMode(target, applied);
         }
 
         AutoWrite Fail(string reason)
@@ -502,8 +511,14 @@ public sealed partial class AppState
     /// </summary>
     private const int BootModeRestoreWindowMs = 65_000;
 
-    /// <summary>开机恢复只尝试一次（成功 / 放弃 / 跳过都算）。</summary>
+    /// <summary>开机恢复只尝试一次成功（或到达确定结论）；瞬时失败在窗口内退避重试。</summary>
     private bool _bootModeDone;
+
+    /// <summary>本次开机已经尝试过几次恢复写档（诊断与退避用）。</summary>
+    private int _bootRestoreAttempts;
+
+    /// <summary>下一次允许重试的时刻（`TickCount64`）。</summary>
+    private long _bootRestoreRetryAt;
 
     /// <summary>
     /// 允许在采样线程里动手（只有常驻服务实例才置 true，见 Program）。
@@ -523,10 +538,14 @@ public sealed partial class AppState
     /// （或选了但没写成），开机仍然零写入；用户表达过偏好之后才回放。
     ///
     /// 边界：
-    ///   · 只做一次；EC 在窗口内一直读不到档位就放弃（这次开机不动硬件）；
+    ///   · **只认已确认的供电形态**：`ACLineStatus` 偶发拿电池 1~2 秒，刚开机电池驱动也可能
+    ///     还没就绪（`plugged` 缺席）—— 没确认前只等待，不写成"在用电池"直接放弃；
+    ///   · 写档阶段的瞬时失败（EC 忙碌 / 通道争用 / 回读没落地）在窗口内退避重试，
+    ///     静态闸门（总闸关 / 非管理员 / 没命令表）才立刻收手；
     ///   · **只在插着适配器时做**：电池上恢复狂暴等于替用户拉功耗，插电后的那份恢复
     ///     归拔电切办公那套逻辑（`_autoPerfBefore`），两边别抢；
-    ///   · 走 <see cref="SwitchModeForAuto"/>：四道门 → arm → 写 → 读回 APMD；
+    ///   · 走 <see cref="SwitchModeForAuto"/>：四道门 → arm → 写 → 读回 APMD，并把这次
+    ///     用户自己选过的档位同步进原厂 `ModeBeforeDC`（免得原厂稍后启动按旧值覆盖）；
     ///     `reason = "restore"` 不落 `auto-switch.json`（不留残账）；
     ///   · 本拍刚被崩溃恢复 / 插电恢复写过档就跳过：快照里还是旧值，别重复发一条命令。
     /// </summary>
@@ -537,24 +556,23 @@ public sealed partial class AppState
         if (Environment.TickCount64 - _startedTick > BootModeRestoreWindowMs)
         {
             _bootModeDone = true;
-            Console.WriteLine("[perf] 开机恢复档位：等不到 EC 报出当前档位，这次开机不动硬件");
+            if (_bootRestoreAttempts > 0)
+                Console.WriteLine($"[perf] 开机恢复档位：{BootModeRestoreWindowMs / 1000} 秒内重试 "
+                                  + $"{_bootRestoreAttempts} 次仍未成功，这次开机不再重试");
+            else if (currentMode is null)
+                Console.WriteLine("[perf] 开机恢复档位：等不到 EC 报出当前档位，这次开机不动硬件");
+            else if (plugged is null)
+                Console.WriteLine("[perf] 开机恢复档位：等不到确认过的供电形态，这次开机不动硬件");
             return;
         }
         if (currentMode is null) return;        // EC 还没就绪，下一拍再看
         if (autoWroteThisTick) return;          // 本拍刚写过，下一拍按新值判断
 
-        _bootModeDone = true;
-
-        if (plugged != true)
-        {
-            Console.WriteLine("[perf] 开机恢复档位：当前用电池，跳过（不替你拉功耗）");
-            return;
-        }
-
         var last = Str(_model.Get("perf", "last_mode"));
         var want = PowerModePolicy.BootRestoreTarget(last, currentMode);
         if (want is null)
         {
+            _bootModeDone = true;
             if (last is null)
                 Console.WriteLine("[perf] 开机恢复档位：还没有选过档位，不动硬件");
             else if (last == currentMode)
@@ -562,8 +580,33 @@ public sealed partial class AppState
             return;
         }
 
-        Console.WriteLine($"[perf] 开机恢复档位：{currentMode} → {ModeLabelOf(want)}（上次选的档位）");
-        SwitchModeForAuto(want, "开机恢复上次选定的性能档位", "restore");
+        // ⚠️ `plugged` 传进来的是**已确认**的供电形态（null = 还没确认，见 AppState.Loop）：
+        //    刚开机 `GetSystemPowerStatus` 可能还没填好，或偶发把插电报成电池一秒多。
+        //    把 null 当成"在用电池"直接收手，就是"重启后 GPU 被限住、点一次狂暴才恢复"的根因之一。
+        switch (PowerModePolicy.BootPower(plugged))
+        {
+            case PowerModePolicy.BootPowerVerdict.Wait:
+                return;                         // 下一拍再看，超出窗口按上面的超时收场
+            case PowerModePolicy.BootPowerVerdict.SkipBattery:
+                _bootModeDone = true;
+                Console.WriteLine("[perf] 开机恢复档位：当前用电池，跳过（不替你拉功耗）");
+                return;
+        }
+
+        var now = Environment.TickCount64;
+        if (now < _bootRestoreRetryAt) return;
+        if (_bootRestoreAttempts == 0)
+            Console.WriteLine($"[perf] 开机恢复档位：{currentMode} → {ModeLabelOf(want)}（上次选的档位）");
+        else
+            Console.WriteLine($"[perf] 开机恢复档位：重试第 {_bootRestoreAttempts + 1} 次："
+                              + $"{currentMode} → {ModeLabelOf(want)}");
+        _bootRestoreAttempts++;
+        var outcome = SwitchModeForAuto(want, "开机恢复上次选定的性能档位", "restore");
+        if (outcome == AutoWrite.Done) { _bootModeDone = true; return; }
+        if (outcome == AutoWrite.GaveUp) { _bootModeDone = true; return; }   // 静态闸门，重试无意义
+
+        // 瞬时失败：退避后再试（1 / 2 / 4 / 4 … 秒），总时长仍受上面的开机窗口限制。
+        _bootRestoreRetryAt = now + (_bootRestoreAttempts switch { 1 => 1000, 2 => 2000, _ => 4000 });
     }
 
     /// <summary>

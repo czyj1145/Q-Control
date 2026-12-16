@@ -65,6 +65,34 @@ public static class PowerModePolicy
         return lastMode == currentMode ? null : lastMode;
     }
 
+    /// <summary>开机恢复时供电形态这一道门的结论。</summary>
+    public enum BootPowerVerdict
+    {
+        /// <summary>还没有确认过（读不到 / 刚开机电池驱动未就绪 / 抖动观察中）⇒ 下一拍再看。</summary>
+        Wait,
+        /// <summary>已确认插着适配器 ⇒ 可以下发恢复。</summary>
+        Apply,
+        /// <summary>已确认在用电池 ⇒ 这次开机跳过恢复（不替用户拉功耗）。</summary>
+        SkipBattery,
+    }
+
+    /// <summary>
+    /// 开机恢复对供电形态的判据。传进来的是**已确认**的读数（上层用
+    /// <see cref="FlipConfirmed"/> 那道确认门判），`null` = 还没确认。
+    ///
+    /// 为什么不能把 `null` 当成"电池"直接跳过：刚开机 `GetSystemPowerStatus` 可能还没填
+    /// 状态（`plugged` 缺席），或偶发把插电报成电池 1~2 秒；一次读错就让本次开机永久放弃
+    /// 恢复档位 —— 用户看到的是重启后 GPU 功耗停在默认档（约 90~100 W），必须手动再点一次
+    /// 狂暴模式，而重装 / 重开机时序不同时又自己消失。
+    /// </summary>
+    public static BootPowerVerdict BootPower(bool? confirmedPlugged)
+        => confirmedPlugged switch
+        {
+            null => BootPowerVerdict.Wait,
+            false => BootPowerVerdict.SkipBattery,
+            true => BootPowerVerdict.Apply,
+        };
+
     /// <summary>
     /// 翻转确认：这一拍读到的 <paramref name="plugged"/> 能不能当真。
     ///

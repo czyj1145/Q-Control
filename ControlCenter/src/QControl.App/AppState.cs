@@ -1116,8 +1116,13 @@ public sealed partial class AppState : IDisposable
                 var perfMode = Str((snap["perf"] as JsonObject)?["mode"]);
                 // 这一拍的供电形态：两条开机恢复路径都要用它（拔电那笔账只在还插着电时
                 // 才该撤销，见 RestoreAutoStateOnStartup）。
-                var bootPlugged = snap["battery"] is JsonObject bobj && bobj["plugged"] is JsonValue pv
+                // 开机恢复只认**已确认**的供电形态：刚开机 GetSystemPowerStatus 可能还没填状态
+                // （plugged 缺席），或偶发把插电报成电池 1~2 秒（见 PowerFlipConfirmMs）。
+                // 把瞬间读数当成"在用电池"会让恢复档位永久跳过（重启后 GPU 被限在默认档位）。
+                var bootPluggedRaw = snap["battery"] is JsonObject bobj && bobj["plugged"] is JsonValue pv
                     ? Truthy(pv) : (bool?)null;
+                var bootPlugged = bootPluggedRaw is { } bp && PowerReadingSettled(bp)
+                    ? bp : (bool?)null;
                 var autoWrote = false;
                 try { autoWrote = RestoreAutoStateOnStartup(perfMode, bootPlugged); } catch { /* 恢复不许影响采样 */ }
 
