@@ -176,13 +176,11 @@ public sealed class WriteStormGuard
 
             if (_times.Count >= MaxWrites)
             {
-                // 只有"跨过一次阈值"才算一次新的熔断（否则熔断期的每一拍都会 +1）
-                if (now >= _blockedUntil)
-                {
-                    _blockedUntil = now + CooldownSeconds;
-                    _blocks++;
-                    _lastTripAt = now;
-                }
+                // 走到这里已经确定不在冷却期（上面那句提前返回了），所以这就是一次新的熔断；
+                // 原来那层 now >= _blockedUntil 判断恒为真，留着只会让人以为冷却期还会 +1。
+                _blockedUntil = now + CooldownSeconds;
+                _blocks++;
+                _lastTripAt = now;
                 return !Enforce;
             }
 

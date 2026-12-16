@@ -79,6 +79,8 @@ public partial class MainWindow : Window
 
     private readonly LocalApi _api;
     private readonly DispatcherTimer _timer;
+    /// <summary>背光页预热的一次性定时器；窗口在 1.2 秒内关掉时必须跟着停。</summary>
+    private DispatcherTimer? _prewarmTimer;
     /// <summary>界面心跳（见 <see cref="UiHeartbeat"/>）：1 秒一跳，给看门狗一条时间戳。</summary>
     private readonly DispatcherTimer _beat;
     /// <summary>「上次崩溃已自动关闭超频 / 降压」的提示只弹一次（每个界面会话）。</summary>
@@ -361,6 +363,8 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _timer.Stop();
+            _prewarmTimer?.Stop();      // 预热还没触发就关窗：别把一个定时器留在已关窗口上
+            _prewarmTimer = null;
             DetachTheme();
         };
         StateChanged += (_, _) =>
@@ -437,10 +441,12 @@ public partial class MainWindow : Window
         timer.Tick += (_, _) =>
         {
             timer.Stop();
+            if (ReferenceEquals(_prewarmTimer, timer)) _prewarmTimer = null;
             if (_pages.ContainsKey("light")) return;
             try { Controls.KeyboardView.Prewarm(); }
             catch { /* 预热失败不影响功能：真进页面时会再算一次 */ }
         };
+        _prewarmTimer = timer;
         timer.Start();
     }
 

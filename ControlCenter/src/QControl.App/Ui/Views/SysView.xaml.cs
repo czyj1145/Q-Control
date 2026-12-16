@@ -542,8 +542,10 @@ public partial class SysView : UserControl
     {
         if (_cfgSyncing) return;                       // 真值回写，不是用户操作
         if (sender is not Slider { Tag: SliderSpec spec } slider) return;
-        if (_cfgSliders.Count == 0) return;
-        var entry = _cfgSliders.First(x => ReferenceEquals(x.Slider, sender));
+        // 防御：事件只由 BuildSliders 建出来的滑块触发，理论上一定能找到；
+        // 但只要将来有人在别处挂同一个处理器，First 会让异常冒到 Dispatcher 上。
+        var entry = _cfgSliders.FirstOrDefault(x => ReferenceEquals(x.Slider, sender));
+        if (entry.Slider is null) return;
 
         // 拖动中只改数字（即时反馈），写由防抖触发
         entry.Value.Text = slider.Value.ToString(spec.Digits == 0 ? "F0" : "F1", CultureInfo.InvariantCulture) + " " + spec.Unit;
@@ -573,7 +575,8 @@ public partial class SysView : UserControl
             var results = new List<(bool Ok, string Text, string Label)>();
             foreach (var spec in batch)
             {
-                var entry = _cfgSliders.First(x => x.Spec.Key == spec.Key);
+                var entry = _cfgSliders.FirstOrDefault(x => x.Spec.Key == spec.Key);
+                if (entry.Slider is null) continue;     // 队列里的键已不在表里：跳过这一条
                 var value = entry.Slider.Value;
                 var shown = value.ToString(spec.Digits == 0 ? "F0" : "F1", CultureInfo.InvariantCulture) + " " + spec.Unit;
 
