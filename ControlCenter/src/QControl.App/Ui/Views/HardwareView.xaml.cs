@@ -662,10 +662,4 @@ public partial class HardwareView : UserControl
     private void Toast(string text, bool ok) => (Window.GetWindow(this) as MainWindow)?.Toast(text, ok);
 
     private static Color C(string hex) => (Color)ColorConverter.ConvertFromString(hex)!;
-
-    private static Color Mix(Color over, Color under, double ratio)
-    {
-        byte M(byte o, byte u) => (byte)Math.Round(u + (o - u) * ratio);
-        return Color.FromRgb(M(over.R, under.R), M(over.G, under.G), M(over.B, under.B));
-    }
 }

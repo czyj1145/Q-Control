@@ -122,15 +122,6 @@ public static class NativeDisk
         public int RawPropertiesLength;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct DiskExtent
-    {
-        public int DiskNumber;
-        public int Pad;
-        public long StartingOffset;
-        public long ExtentLength;
-    }
-
     // ================================================================ 公开接口
 
     /// <summary>

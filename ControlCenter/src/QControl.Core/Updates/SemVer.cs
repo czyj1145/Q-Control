@@ -36,8 +36,6 @@ public readonly record struct SemVer : IComparable<SemVer>
         Pre = pre;
     }
 
-    public bool IsPrerelease => Pre is not null;
-
     /// <summary>解析 `0.2.0` / `v0.2.0` / `0.2` / `1.0.0-beta.2` / `0.2.0+abcdef`。</summary>
     public static bool TryParse(string? text, out SemVer value)
     {

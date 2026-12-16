@@ -21,10 +21,6 @@ public readonly record struct CpuPowerValues(
     public bool IsEmpty => Pl1W is null && Pl2W is null && CoreMv is null && CacheMv is null
                            && GtMv is null && GtUnsliceMv is null && SaMv is null && ECacheMv is null;
 
-    /// <summary>六路电压是不是都没设（只动墙时用）。</summary>
-    public bool NoVoltage => CoreMv is null && CacheMv is null && GtMv is null
-                             && GtUnsliceMv is null && SaMv is null && ECacheMv is null;
-
     public JsonObject ToJson()
     {
         var o = new JsonObject();

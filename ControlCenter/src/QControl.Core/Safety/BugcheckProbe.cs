@@ -153,10 +153,6 @@ public static class BugcheckProbe
         }
     }
 
-    /// <summary>只要蓝屏那一条（旧接口）。</summary>
-    public static BugcheckHit? FindSince(DateTimeOffset since, int timeoutMs = 3000)
-        => Scan(since, timeoutMs).Bugcheck;
-
     // ---------------------------------------------------------------- 解析小工具
 
     private static DateTimeOffset? TimeOf(XElement el)

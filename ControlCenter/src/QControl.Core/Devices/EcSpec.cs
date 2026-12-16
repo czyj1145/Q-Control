@@ -420,9 +420,6 @@ public sealed class EcSpec
         return fallback;
     }
 
-    private static int Num(JsonNode? n, double fallback)
-        => Num(n, (int)fallback);
-
     /// <summary>浮点版：`min_gap` 这类允许小数的字段用它（`"0.2"` 字符串也要吃）。</summary>
     private static double? NumDouble(JsonNode? n)
     {

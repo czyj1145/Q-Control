@@ -45,16 +45,6 @@ public static class JsonNumbers
         => Of(node) ?? fallback;
 
     /// <summary>
-    /// 纯取值：不是数字节点就返回 false（<paramref name="value"/> 为 0）。
-    /// </summary>
-    public static bool TryOf(JsonNode? node, out double value)
-    {
-        var d = Of(node);
-        value = d ?? 0;
-        return d is not null;
-    }
-
-    /// <summary>
     /// 读一个 16 位无符号整数。**小数一律拒绝**，绝不静默截断。
     ///
     /// ⚠️ EC 调试口 / arm 口原来只判 `0~65535` 就 `(ushort)` 强转：`768.9` 会变成 768。

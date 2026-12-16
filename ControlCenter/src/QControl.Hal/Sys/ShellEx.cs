@@ -13,9 +13,6 @@ namespace QControl.Hal.Sys;
 /// </summary>
 internal static class ShellEx
 {
-    /// <summary>要拿进程句柄（去查 PID）时才带；不关心子进程就别带，省一次句柄。</summary>
-    public const uint MaskNoCloseProcess = 0x0000_0040;
-
     /// <summary>
     /// 调用方**马上就要退出**时必须带：shell 会把工作转投到别的线程上，
     /// 我们一退就没人接，`ShellExecuteEx` 会失败或把错误报给错误的窗口。
@@ -25,11 +22,7 @@ internal static class ShellEx
     /// <summary>出错时不要弹 shell 自己的错误框 —— 原因由调用方翻译成人话。</summary>
     public const uint MaskNoUi = 0x0000_0400;
 
-    public const int ShowHidden = 0;
     public const int ShowNormal = 1;
-
-    /// <summary>不激活、最小化。有自己的托盘图标时不该抢焦点。</summary>
-    public const int ShowMinNoActive = 7;
 
     /// <summary>UAC 弹窗被点了「否」。</summary>
     public const int ErrorCancelled = 1223;

@@ -28,7 +28,6 @@ internal static class Program
 
     private const int ExitOk = 0;
     private const int ExitFailed = 1;
-    private const int ExitCancelled = 2;
 
     [STAThread]
     private static int Main(string[] argv)
@@ -77,7 +76,7 @@ internal static class Program
         }
 
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-        var window = new Ui.BootWindow(layout, args, installed, simulateMissing);
+        var window = new Ui.BootWindow(layout, args, installed);
         app.Run(window);
         return window.ExitCode;
     }

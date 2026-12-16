@@ -701,13 +701,6 @@ internal sealed class UpdateDownload
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
-    /// <summary>同步算 SHA256（`Install` 里用：提权启动前必须"此刻这份字节"的哈希）。</summary>
-    private static string Sha256Of(string path)
-    {
-        using var fs = File.OpenRead(path);
-        return Sha256Of(fs);
-    }
-
     /// <summary>对**已经握在手上的句柄**算哈希：不重开文件，才能把校验与启动锁在同一段里。</summary>
     private static string Sha256Of(Stream stream)
         => Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();

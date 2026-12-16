@@ -191,18 +191,6 @@ public static class CameraSwitch
         return (byClass.Count > 0 ? byClass : byId).ToArray();
     }
 
-    private static List<string> Names(IntPtr set)
-    {
-        var names = new List<string>();
-        foreach (var d in Enumerate(set))
-        {
-            var data = d;
-            names.Add(RegProp(set, ref data, SPDRP_FRIENDLYNAME)
-                      ?? RegProp(set, ref data, SPDRP_CLASS) ?? "摄像头");
-        }
-        return names;
-    }
-
     /// <summary>设备节点是不是"被禁用"（`CM_PROB_DISABLED = 22`）。</summary>
     private static bool IsDisabled(uint devInst)
     {
@@ -210,16 +198,6 @@ public static class CameraSwitch
         const uint DnHasProblem = 0x00000400;
         const uint CmProbDisabled = 22;
         return (status & DnHasProblem) != 0 && problem == CmProbDisabled;
-    }
-
-    private static bool IsCamera(string? hwid, string? cls)
-    {
-        if (hwid is not null)
-        {
-            var upper = hwid.ToUpperInvariant();
-            if (upper.Contains("VID_0408") && KnownPids.Any(upper.Contains)) return true;
-        }
-        return string.Equals(cls, "Camera", StringComparison.OrdinalIgnoreCase);
     }
 
     private static (bool Ok, string Error) ChangeState(IntPtr set, ref SP_DEVINFO_DATA data, bool on)
@@ -271,15 +249,6 @@ public static class CameraSwitch
         foreach (var n in names) arr.Add(JsonValue.Create(n));
         return arr;
     }
-
-    private static JsonObject Failed(string error) => new()
-    {
-        ["ok"] = false,
-        ["on"] = false,
-        ["changed"] = 0,
-        ["devices"] = new JsonArray(),
-        ["error"] = error,
-    };
 
     private static string LastWin32()
     {

@@ -46,12 +46,6 @@ public static class ThrottleStopGuard
         }
     }
 
-    /// <summary>只丢掉缓存（写完 / 用户点了"重新检测"），下次调用真查一次。</summary>
-    public static void Invalidate()
-    {
-        lock (Gate) _at = long.MinValue / 2;
-    }
-
     private static bool Probe()
     {
         try

@@ -54,8 +54,6 @@ public sealed partial class AppState
     ///    这三个读取方都只读不写，克隆一份最省事。
     private JsonObject? LinkCfg => _model.Get("perf", "link")?.DeepClone() as JsonObject;
 
-    public bool LinkEnabled => Truthy(LinkCfg?["enabled"]);
-
     /// <summary>目标档位键（office / game / beast），默认游戏模式。</summary>
     private string LinkTarget
     {

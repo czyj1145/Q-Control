@@ -42,9 +42,6 @@ public sealed partial class AppState
     /// <summary>最近一拍判定结果（`/api/guard` 与界面读它）。</summary>
     public GuardSnapshot GuardSnapshot => _guardSnap;
 
-    /// <summary>告警记录（内存环形，最近 64 条）。</summary>
-    public GuardLog GuardAlerts => _guardLog;
-
     /// <summary>
     /// 重新读一遍 `presets.guard` 并套到判定器 / 写入护栏上。**只动内存与配置，不碰 EC**。
     /// </summary>

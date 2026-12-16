@@ -1568,12 +1568,6 @@ public partial class PerfView : UserControl
     private void SyncApplyState()
         => CpuApplyButton.IsEnabled = _cpuTunable && !_plBusy && HasPendingChanges();
 
-    /// <summary>某一路该取的值：未应用的改动优先，其次 MSR 真值（读不到就 null）。</summary>
-    private int? VoltOf(string plane)
-        => _voltPending.TryGetValue(plane, out var p) ? p
-         : _voltMv.TryGetValue(plane, out var v) ? v
-         : null;
-
     /// <summary>
     /// 「应用」：把滑块上的功耗墙 + 六路欠压写进 MSR，并存进**当前这套** CPU 配置
     /// （`presets.cpu.profiles[active]`；2026-11-29 起 CPU 调校与系统模式脱钩）。

@@ -43,12 +43,6 @@ public static class XtuGuard
         }
     }
 
-    /// <summary>只丢掉缓存，下次调用真查一次（测试 / 用户重新检测用）。</summary>
-    public static void Invalidate()
-    {
-        lock (Gate) _at = long.MinValue / 2;
-    }
-
     private static bool Probe()
     {
         try

@@ -122,14 +122,8 @@ public static class Icons
     /// <summary>五角星（更新完成卡片里"给个 Star"的按钮图标）。</summary>
     public static readonly Geometry Star = Make("M 12,3 L 14.7,8.7 L 21,9.6 L 16.4,14.1 L 17.5,20.4 L 12,17.3 L 6.5,20.4 L 7.6,14.1 L 3,9.6 L 9.3,8.7 Z");
 
-    /// <summary>SVG #ic-board</summary>
-    public static readonly Geometry Board = Make("M 5.2,3 H 18.8 A 2.2,2.2 0 0 1 21,5.2 V 18.8 A 2.2,2.2 0 0 1 18.8,21 H 5.2 A 2.2,2.2 0 0 1 3,18.8 V 5.2 A 2.2,2.2 0 0 1 5.2,3 Z M 7.7,6.5 H 10.8 A 1.2,1.2 0 0 1 12,7.7 V 10.8 A 1.2,1.2 0 0 1 10.8,12 H 7.7 A 1.2,1.2 0 0 1 6.5,10.8 V 7.7 A 1.2,1.2 0 0 1 7.7,6.5 Z M 15.5,7.5 L 18,7.5 M 15.5,10 L 18,10 M 15.5,12.5 L 18,12.5 M 8,15 L 8,18 M 12,15 L 12,18 M 16,15 L 16,18");
-
     /// <summary>SVG #ic-curve</summary>
     public static readonly Geometry Curve = Make("M 4,4 L 4,20 L 20,20 M 6.5,16.5 C 9.5,16.5 10,9.5 13,9.5 C 16,9.5 17,13.5 18.3,13.5");
-
-    /// <summary>SVG #ic-density</summary>
-    public static readonly Geometry Density = Make("M 4,6 L 20,6 M 4,10 L 20,10 M 4,14 L 20,14 M 4,18 L 20,18");
 
     /// <summary>SVG #ic-eff-steady</summary>
     public static readonly Geometry EffSteady = Make("M 8.4,12 A 3.6,3.6 0 1 1 15.6,12 A 3.6,3.6 0 1 1 8.4,12 Z M 12,2.4 L 12,5.2 M 12,18.8 L 12,21.6 M 2.4,12 L 5.2,12 M 18.8,12 L 21.6,12 M 5.2,5.2 L 7.2,7.2 M 16.8,16.8 L 18.8,18.8 M 18.8,5.2 L 16.8,7.2 M 7.2,16.8 L 5.2,18.8");

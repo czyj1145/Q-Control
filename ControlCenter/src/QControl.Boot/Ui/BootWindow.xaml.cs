@@ -25,7 +25,6 @@ internal partial class BootWindow : Window
 {
     private readonly AppLayout _layout;
     private readonly IReadOnlyList<string> _args;
-    private readonly bool _simulateMissing;
 
     private CancellationTokenSource? _cts;
     private bool _busy;
@@ -33,13 +32,12 @@ internal partial class BootWindow : Window
     /// <summary>0 = 主程序已经拉起来了（或用户自己关窗），2 = 用户主动放弃。</summary>
     public int ExitCode { get; private set; }
 
-    public BootWindow(AppLayout layout, IReadOnlyList<string> args, string? installedVersion, bool simulateMissing)
+    public BootWindow(AppLayout layout, IReadOnlyList<string> args, string? installedVersion)
     {
         InitializeComponent();
 
         _layout = layout;
         _args = args;
-        _simulateMissing = simulateMissing;
 
         SubTitle.Text = installedVersion is null
             ? Program.ProductName + " · 绿色版"
@@ -220,7 +218,7 @@ internal partial class BootWindow : Window
     {
         void Render(string suffix, Action<BootWindow> prepare)
         {
-            var win = new BootWindow(layout, args, null, true)
+            var win = new BootWindow(layout, args, null)
             {
                 WindowStartupLocation = WindowStartupLocation.CenterScreen,
             };

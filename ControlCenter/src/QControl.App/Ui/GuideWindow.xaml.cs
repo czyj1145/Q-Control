@@ -22,7 +22,6 @@ internal sealed partial class GuideWindow : Window
     private readonly DispatcherTimer _poll;
 
     private int _index = -1;
-    private int _frames;
     /// <summary>当前步骤 0 帧时已经点过一次「完成这步」：再点一次才真的提交。</summary>
     /// <summary>刚点过「再等 60 秒」：在那之后的几秒里把这句留在提示行上，别让用户以为没点着。</summary>
     private DateTimeOffset _extendedUntil = DateTimeOffset.MinValue;
@@ -181,7 +180,6 @@ internal sealed partial class GuideWindow : Window
             // ObserveStopRequested 并作废本轮；这里只负责把按钮摆出来。
             StopButton.IsEnabled = true;
             _index = -1;
-            _frames = 0;
             PaintStepBar(0, AdoptGuide.Steps.Count, finished: false, steps: null);
             return;
         }
@@ -205,7 +203,6 @@ internal sealed partial class GuideWindow : Window
             _index = index;
             DoneButton.Content = "完成这步";
         }
-        _frames = frames;
 
         // 倒计时是**真事**（后端交过来的 deadline 现算），不是编的进度条。
         // 最后 15 秒必须把"到点怎么处理"说出来 —— 上次就是这么静默走完的。

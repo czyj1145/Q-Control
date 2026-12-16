@@ -27,9 +27,6 @@ public sealed partial class AppState
     private volatile bool _pawnProbed;  // 诊断口用：试过没有
     private string? _pawnDetail;        // 上一次为什么不可用（人话）
 
-    /// <summary>连续多少次读失败就重建实例（设备被停 / 驱动升级后句柄会僵死）。</summary>
-    private const int PawnRebuildAfter = 10;
-
     /// <summary>创建失败后的冷却时间（毫秒）。</summary>
     private const int PawnRetryCooldownMs = 60_000;
 
@@ -69,20 +66,6 @@ public sealed partial class AppState
                               + (made.TjMax > 0 ? "" : "（温度这条不可用）"));
             return made;
         }
-    }
-
-    /// <summary>读数失败时知会一声：连续失败到阈值就把实例丢掉，下次重新装模块。</summary>
-    private void NotePawnMiss()
-    {
-        if (Interlocked.Increment(ref _pawnFailStreak) < PawnRebuildAfter) return;
-        lock (_pawnGate)
-        {
-            _pawn?.Dispose();
-            _pawn = null;
-            _pawnFailStreak = 0;
-            Interlocked.Exchange(ref _pawnRetryAt, 0);   // 允许下一拍立刻重建
-        }
-        Console.WriteLine("[pawnio] 连续读失败，句柄已重建");
     }
 
     /// <summary>诊断口：`/api/debug/pawnio` 与采集包用的状态。</summary>

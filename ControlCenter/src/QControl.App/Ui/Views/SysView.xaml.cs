@@ -81,7 +81,6 @@ public partial class SysView : UserControl
     private readonly List<SliderSpec> _cfgPending = [];
     private bool _cfgBusy;
 
-    private FanCurveStateDto? _fan;
     private int _tick;
     private bool _cfgLoaded;
 
@@ -506,7 +505,6 @@ public partial class SysView : UserControl
 
         var fan = _api.FanState();
         if (fan is null) return;
-        _fan = fan;
         if (!_cfgLoaded) _cfgLoaded = true;
 
         // ⚠️ 回写期间必须挂起 ValueChanged（见 _cfgSyncing 的说明）：

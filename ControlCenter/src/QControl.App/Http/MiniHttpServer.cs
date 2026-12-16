@@ -43,12 +43,6 @@ internal sealed class MiniHttpServer
 
     public int Port { get; }
 
-    /// <summary>接连接循环里被救回来的非致命异常次数（诊断用，见 <see cref="AcceptLoopAsync"/>）。</summary>
-    private int _acceptErrors;
-
-    /// <summary>接连接循环累计救回多少次（&gt;0 说明这条路以前会静默死掉）。</summary>
-    public int AcceptErrors => Volatile.Read(ref _acceptErrors);
-
     /// <summary>
     /// 已经发出停机请求。Stop 之后监听器上的待接连接会以
     /// <see cref="SocketError.OperationAborted"/> 结束，后续 Accept 则抛
@@ -95,7 +89,6 @@ internal sealed class MiniHttpServer
                 // 瞬时错误继续接，但必须退避：监听器真废了（或一直报错）时，
                 // 无延迟的 continue 会把一条后台线程钉在 100% CPU 上。
                 if (_stopping) return;
-                Interlocked.Increment(ref _acceptErrors);
                 try { await Task.Delay(200).ConfigureAwait(false); }
                 catch { return; }
                 continue;
@@ -108,7 +101,6 @@ internal sealed class MiniHttpServer
                 // Stop 之后抛的 InvalidOperationException 也是停机，不该在这里刷日志。
                 if (_stopping) return;
                 Console.Error.WriteLine("[http] 接连接循环异常（1 秒后继续接）：" + ex);
-                Interlocked.Increment(ref _acceptErrors);
                 try { await Task.Delay(1000).ConfigureAwait(false); }
                 catch { return; }
                 continue;

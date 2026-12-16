@@ -100,8 +100,6 @@ internal sealed class HistoryChart : FrameworkElement
         return !_hidden.Contains(key);
     }
 
-    public bool IsSeriesVisible(string key) => !_hidden.Contains(key);
-
     public void SetData(IReadOnlyList<HistoryPointsItemDto>? points)
     {
         _points = points;

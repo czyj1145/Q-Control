@@ -29,11 +29,6 @@ public static class EcWriteProbe
     public static readonly IReadOnlyList<int> TailSlots = [24, 28];
 
     /// <summary>
-    /// 档位所在那个 u32 的低 8 位（普通实现里整字就是档位，取低 8 位只是为了容忍高位噪声）。
-    /// </summary>
-    public static int LowByte(uint v) => (int)(v & 0xFF);
-
-    /// <summary>
     /// 这个值像不像"我们刚写进去的那个档位"。两种实测见过的存法都要认：
     /// <list type="bullet">
     ///   <item>整字就是档位（0 / 1 / 2）—— 低 8 位等于它；</item>

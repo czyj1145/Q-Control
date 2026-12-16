@@ -27,38 +27,6 @@ namespace QControl.App;
 public sealed partial class AppState
 {
     /// <summary>
-    /// 「整体内存」实测（2026-10-21 加，只回答一个问题：**这套传感器方案到底占多少**）。
-    ///
-    /// 口径：控制中心自己。`priv_mb`（专用工作集）才是真实占用，
-    /// `ws_mb`（工作集）是任务管理器「内存」列那个数。
-    /// ⚠️ 整个传感器栈都在本进程里
-    ///    （PawnIO 走驱动、NVML 在进程内、SMART 走 DiskInfoToolkit）。
-    /// </summary>
-    private JsonObject MemReport()
-    {
-        double selfWs = 0, selfPriv = 0;
-        try
-        {
-            using var me = Process.GetCurrentProcess();
-            me.Refresh();
-            selfWs = me.WorkingSet64 / 1048576.0;
-            selfPriv = me.PrivateMemorySize64 / 1048576.0;
-        }
-        catch { /* 理论上不会 */ }
-
-        return new JsonObject
-        {
-            ["self"] = new JsonObject
-            {
-                ["ws_mb"] = Math.Round(selfWs, 1),
-                ["priv_mb"] = Math.Round(selfPriv, 1),
-            },
-            ["total_priv_mb"] = Math.Round(selfPriv, 1),
-            ["total_ws_mb"] = Math.Round(selfWs, 1),
-        };
-    }
-
-    /// <summary>
     /// `GET /api/debug/mem`：这个进程到底把内存花在哪（2026-10-27 加）。
     ///
     /// 为什么单独开一个口：只报 ws / priv 两个总数回答不了"还能不能再压"，

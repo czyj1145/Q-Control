@@ -75,8 +75,6 @@ public sealed class FanCountMemo
         }
     }
 
-    private void WithLock(Action body) => WithLock(() => { body(); return true; });
-
     /// <summary>备忘文件的完整路径（日志里打出来，用户报障时能直接找到）。</summary>
     public string Path => _path;
 

@@ -16,14 +16,13 @@ namespace QControl.App.Ui;
 internal static class UiSignal
 {
     private static EventWaitHandle? _handle;
-    private static RegisteredWaitHandle? _registration;
 
     public static void Listen(int port, Action onShow)
     {
         try
         {
             _handle = new EventWaitHandle(false, EventResetMode.AutoReset, Name(port));
-            _registration = ThreadPool.RegisterWaitForSingleObject(
+            ThreadPool.RegisterWaitForSingleObject(
                 _handle,
                 (_, _) => onShow(),
                 state: null,

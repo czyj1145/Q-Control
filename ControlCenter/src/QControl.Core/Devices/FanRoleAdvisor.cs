@@ -62,9 +62,6 @@ public static class FanRoleAdvisor
     /// </summary>
     private const double MinResponse = 120;
 
-    /// <summary>第一路至少是第二路的几倍，才敢说"只有它在响应"。</summary>
-    private const double Dominance = 2.0;
-
     /// <summary>
     /// 偏移 → 帧数组下标（DAT2..DAT8 = 4/8/12/16/20/24/28）。
     /// 尾部两个槽是给别的模具的兜底（转速放在数据区尾部）；判据（峰值四位数）挡住了它们的 0。

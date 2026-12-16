@@ -247,7 +247,6 @@ public sealed class FanStuckGuard
 
     public int Attempts => _attempts;
     public bool Stuck => _wasStuck;
-    public double LastStuckAt => _lastStuckAt;
     /// <summary>当前升温速率（°C/min，指数平滑）；样本不够时 null。取各路里最陡的那一条（诊断面板看的是"这台机器热得多快"）。</summary>
     public double? RisePerMin => MaxRise();
     /// <summary>距离下次允许自救还有多久（秒），0 = 现在就可以。</summary>

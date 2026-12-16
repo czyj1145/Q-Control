@@ -72,7 +72,6 @@ public partial class AboutView : UserControl
     private readonly TextBlock _guardLastValue;
     private readonly TextBlock _guardWriteValue;
 
-    private AboutDto? _about;
     private bool _capActive;
     private bool _capAuto;
     private DateTime _capSince;
@@ -1814,8 +1813,6 @@ public partial class AboutView : UserControl
             CapButton.IsEnabled = false;
             return;
         }
-
-        _about = v;
 
         // ---------------- 应用信息 ----------------
         RuntimeTag.Text = v.Runtime ?? "--";

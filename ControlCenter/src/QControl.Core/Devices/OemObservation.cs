@@ -46,7 +46,7 @@ public static class OemObservation
     /// <summary>背光帧里「分区地址」在 GWD0 的低字节（capture_oem 实证：地址 3/4/5）。</summary>
     private const int BacklightAddr = Dat2;
     /// <summary>背光帧里 B/G/R 在 DT3A..C，灯效+档位在 DT3D（高 4 位灯效、低 4 位档位）。</summary>
-    private const int Dt3a = 8, Dt3b = 9, Dt3c = 10, Dt3d = 11;
+    private const int Dt3a = 8, Dt3d = 11;
 
     public sealed record Result(JsonObject Caps, JsonObject Summary, IReadOnlyList<string> Notes);
 

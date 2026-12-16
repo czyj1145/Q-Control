@@ -48,7 +48,6 @@ internal sealed class OsdWindow : IDisposable
     private const int WmAppQuit = 0x8000 + 0x52;
 
     private const int SwHide = 0;
-    private const int SwShowNoActivate = 4;
     private const int UlwAlpha = 0x00000002;
 
     // SetWindowPos：置顶那条路径用（见 TakePending）

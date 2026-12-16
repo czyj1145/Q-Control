@@ -27,16 +27,6 @@ public static class MchBarPowerLimit
     /// <summary>MCHBAR 里 PKG_POWER_LIMIT 的偏移。Sandy Bridge 起沿用，与 MSR `0x610` 同位域。</summary>
     public const int Offset = 0x59A0;
 
-    /// <summary>这一份的来源（诊断 / 采集包用）。</summary>
-    public enum PlSource
-    {
-        /// <summary>实时读 MCHBAR 拿到的。</summary>
-        Mmio,
-
-        /// <summary>读不到，退回机型档案里的实测值。</summary>
-        Profile,
-    }
-
     private static readonly object Gate = new();
     private static PawnIoModule? _mod;
     private static bool _tried;

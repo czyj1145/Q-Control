@@ -44,7 +44,4 @@ public static class EcReadGuard
         if (sub == ConditionalSys) return allowSys;
         return true;
     }
-
-    /// <summary>档案声明了这条有条件命令（用来决定"要不要在报告里解释为什么没读"）。</summary>
-    public static bool Declares(ushort sub) => sub == ConditionalSys;
 }

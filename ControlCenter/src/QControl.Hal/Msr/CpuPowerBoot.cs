@@ -206,9 +206,6 @@ public static class CpuPowerBoot
         Console.WriteLine("[cpu] 退出前提交本次写入（不是崩溃，下次开机照常重放）");
     }
 
-    /// <summary>写入**完全失败**时放弃这一笔：值退回 prev，不留 pending。</summary>
-    public static void CancelChange() => Journal.Cancel();
-
     /// <summary>
     /// 开机检查（**只由进程启动路径调用**，别在睡眠唤醒里调）：
     /// 有一笔未确认的写入时按"这次算不算崩溃"处置，返回"被放弃的值 / 恢复成的值"；

@@ -40,9 +40,6 @@ public static class DisplayTopology
         }
     }
 
-    /// <summary>是否有外接屏（显示器数 &gt; 1）。</summary>
-    public static bool HasExternal => MonitorCount() > 1;
-
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int index);
 }

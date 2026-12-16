@@ -2,9 +2,6 @@ using System.Globalization;
 
 namespace QControl.Core.FanCurve;
 
-/// <summary>原厂 UserFan 解析结果：CPU / GPU / SYS 各自的 8 点占空比（温度固定见 <see cref="OemFanCurve.Temperatures"/>）。</summary>
-public sealed record OemCurveDuties(int[] Cpu, int[] Gpu, int[]? Sys);
-
 /// <summary>
 /// 原厂 UserFan 字符串的双向算术（纯函数，不碰注册表）。
 ///

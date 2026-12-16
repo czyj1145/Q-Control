@@ -390,9 +390,6 @@ internal sealed class LocalApi
     /// </summary>
     public (int Pl1, int Pl2)? FirmwarePl() => _state?.FirmwarePl();
 
-    /// <summary>这个固件墙是不是"本机开机观测"来的（不是档案里的作者实测值）。</summary>
-    public bool FirmwarePlObserved() => _state?.FirmwarePlIsObserved() ?? false;
-
     /// <summary>
     /// CPU 功耗整块状态：真 PL1/PL2 + 六路电压（都走 PawnIO 的 IntelMSR 模块）。
     /// `PlAvailable=false` 表示 MSR 通道不在 —— 界面把整块置灰并说清原因。
@@ -532,15 +529,6 @@ internal sealed class LocalApi
 
     // ---------------------------------------------------------------- 配置读口
     // 只读（presets.*）；写配置走 UiActions → PostHandlers。
-
-    /// <summary>某档预设的 APMD 码（确认框里要说"要下发哪个值"，所以必须从配置取，不能写死）。</summary>
-    public long? PerfApmd(string modeKey)
-        // ⚠️ 走 Bounds.TryToDouble，不用 TryGetValue&lt;long&gt;：后者**不跨数值类型**
-        //    —— 一键适配把 apmd 以 int 写进内存配置后这里会一律回 null，
-        //    确认框就永远显示「该档位值」而不是真实的 0x02（同 Bounds 那条注释）。
-        => _state?.Model.Get("perf", "modes", modeKey, "apmd") is JsonNode n
-           && QControl.Core.Model.Bounds.TryToDouble(n, out var apmd)
-            ? (long)apmd : null;
 
     /// <summary>某档要同步切的 Windows 电源计划名（model.json 的 presets.perf.modes[档].plan）。</summary>
     public string? PerfPlan(string modeKey)

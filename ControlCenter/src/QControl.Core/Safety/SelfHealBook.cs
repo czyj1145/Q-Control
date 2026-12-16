@@ -150,13 +150,6 @@ public sealed class SelfHealBook
     /// <summary>窗口内已经自救过几次（给"要不要告诉用户已经停手"用）。</summary>
     public int RecentCount(DateTimeOffset now) => Locked(() => Recent(now).Count);
 
-    /// <summary>最近一次自救的时刻（null = 一小时内没救过）。</summary>
-    public DateTimeOffset? LastAttempt(DateTimeOffset now) => Locked<DateTimeOffset?>(() =>
-    {
-        var times = Recent(now);
-        return times.Count == 0 ? null : times[^1];
-    });
-
     /// <summary>记一次自救（调用方在真的动手之前调）。</summary>
     public void Note(DateTimeOffset now) => Locked(() =>
     {

@@ -22,9 +22,6 @@ namespace QControl.App.Ui.Views;
 /// </summary>
 public partial class CoolView
 {
-    private static List<CurvePt> PointsOf(List<FanCurveStateCurveItemDto>? list)
-        => PointsOf(list, p => (p.T ?? 0, p.D ?? 0));
-
     private static List<CurvePt> PointsOf(List<FanCurveStateCurveCpuItemDto>? list)
         => PointsOf(list, p => (p.T ?? 0, p.D ?? 0));
 
@@ -32,9 +29,6 @@ public partial class CoolView
         => PointsOf(list, p => (p.T ?? 0, p.D ?? 0));
 
     private static List<CurvePt> PointsOf(List<FanCurveStateCurveSysItemDto>? list)
-        => PointsOf(list, p => (p.T ?? 0, p.D ?? 0));
-
-    private static List<CurvePt> PointsOf(List<FanCurveStateModeCurvesOfficeItemDto>? list)
         => PointsOf(list, p => (p.T ?? 0, p.D ?? 0));
 
     /// <summary>DTO 里每个 {t,d} 数组都是独立生成的类（字段完全一样），统一走这一个归一。</summary>
@@ -66,15 +60,6 @@ public partial class CoolView
     }
 
     /// <summary>DTO 里三档是三个独立类（字段完全一样），这里统一成一份。</summary>
-    private static List<(double T, int D)>? SlotPoints(FanCurveStateModeCurvesDto? mc, string? key)
-        => key switch
-        {
-            "office" => mc?.Office?.Select(p => ((double)(p.T ?? 0), (int)(p.D ?? 0))).ToList(),
-            "game" => mc?.Game?.Select(p => ((double)(p.T ?? 0), (int)(p.D ?? 0))).ToList(),
-            "beast" => mc?.Beast?.Select(p => ((double)(p.T ?? 0), (int)(p.D ?? 0))).ToList(),
-            _ => null,
-        };
-
     private static List<(double T, int D)>? SlotPoints(FanCurveStateModeCurvesCpuDto? mc, string? key)
         => key switch
         {
@@ -111,36 +96,6 @@ public partial class CoolView
         result.Sort((a, b) => a.T.CompareTo(b.T));
         return result;
     }
-
-    private static string SlotSig(List<FanCurveStateModeCurvesOfficeItemDto>? list)
-        => SlotSig(list, p => (p.T, p.D));
-
-    private static string SlotSig(List<FanCurveStateModeCurvesGameItemDto>? list)
-        => SlotSig(list, p => (p.T, p.D));
-
-    private static string SlotSig(List<FanCurveStateModeCurvesBeastItemDto>? list)
-        => SlotSig(list, p => (p.T, p.D));
-
-    private static string SlotSig(List<FanCurveStateModeCurvesCpuOfficeItemDto>? list)
-        => SlotSig(list, p => (p.T, p.D));
-
-    private static string SlotSig(List<FanCurveStateModeCurvesCpuGameItemDto>? list)
-        => SlotSig(list, p => (p.T, p.D));
-
-    private static string SlotSig(List<FanCurveStateModeCurvesCpuBeastItemDto>? list)
-        => SlotSig(list, p => (p.T, p.D));
-
-    private static string SlotSig(List<FanCurveStateModeCurvesGpuOfficeItemDto>? list)
-        => SlotSig(list, p => (p.T, p.D));
-
-    private static string SlotSig(List<FanCurveStateModeCurvesGpuGameItemDto>? list)
-        => SlotSig(list, p => (p.T, p.D));
-
-    private static string SlotSig(List<FanCurveStateModeCurvesGpuBeastItemDto>? list)
-        => SlotSig(list, p => (p.T, p.D));
-
-    private static string SlotSig<T>(List<T>? list, Func<T, (long? T, long? D)> pick)
-        => list is null ? "" : string.Join(",", list.Select(p => $"{pick(p).T}:{pick(p).D}"));
 
     private static string Sig(List<CurvePt>? pts)
         => pts is null ? "" : string.Join(",", pts.Select(p => $"{(int)p.T}:{p.D}"));

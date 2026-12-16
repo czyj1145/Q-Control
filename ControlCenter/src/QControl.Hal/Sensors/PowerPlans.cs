@@ -119,20 +119,6 @@ public static partial class PowerPlans
     private static extern uint PowerReadDCValueIndex(IntPtr root, ref Guid scheme,
                                                      ref Guid sub, ref Guid setting, out uint value);
 
-    // 写入端（「CPU 功耗调节」用，2026-11-26）：改的是电源方案里的索引，不是 MSR。
-    // ⚠️ 写 HKLM 下的 PowerSchemes 需要管理员 —— 控制中心本来就是 HighestAvailable 启动。
-    [DllImport("powrprof.dll")]
-    private static extern uint PowerWriteACValueIndex(IntPtr root, ref Guid scheme,
-                                                      ref Guid sub, ref Guid setting, uint value);
-
-    [DllImport("powrprof.dll")]
-    private static extern uint PowerWriteDCValueIndex(IntPtr root, ref Guid scheme,
-                                                      ref Guid sub, ref Guid setting, uint value);
-
-    /// <summary>改完索引必须重新 apply 活动方案，Windows 才会当场认（否则要等下次切计划）。</summary>
-    [DllImport("powrprof.dll")]
-    private static extern uint PowerSetActiveScheme(IntPtr root, ref Guid scheme);
-
     /// <summary>当前活动的方案 GUID（`LocalAlloc` 出来的一块，调用方负责 LocalFree）。</summary>
     [DllImport("powrprof.dll")]
     private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr activePolicyGuid);

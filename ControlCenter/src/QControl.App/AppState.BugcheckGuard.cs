@@ -52,9 +52,6 @@ public sealed partial class AppState
     /// </summary>
     public bool LastRunHadBugcheck { get; private set; }
 
-    /// <summary>给诊断口 / 测试看：这次开机有没有因为上次崩溃而降级。</summary>
-    public bool CrashOnLastRun => _skipReplayForCrash;
-
     /// <summary>
     /// 上次运行到现在，系统中间**睡过**（或换过一次开机）吗？null = 读不到上次的锚点。
     ///

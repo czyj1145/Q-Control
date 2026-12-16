@@ -419,7 +419,6 @@ internal static partial class FileLog
         private readonly string _dir;
         private SharedLogAppender? _appender;    // 跨进程安全追加（见 Core/Logs/SharedLogAppender）
         private DateOnly _day;
-        private long _bytes;
         private bool _dead;                      // 写失败一次就永久闭嘴，绝不反复抛异常
         private readonly StringBuilder _pending = new();   // 还没凑满一行的字符
 
@@ -457,7 +456,6 @@ internal static partial class FileLog
             lock (_lock)
             {
                 DisposeAppender();
-                _bytes = 0;
                 _day = default;          // 与今天不同 ⇒ EnsureLocked 一定会重建
                 EnsureLocked();
             }
@@ -532,9 +530,6 @@ internal static partial class FileLog
                     DisposeAppender();
                     return;
                 }
-                // 取写完之后磁盘上的真实长度：别的进程也在追加时，缓存累加会一直低估，
-                // 8MB 轮转就会迟迟不触发（日志无声地长下去）。
-                _bytes = _appender.Length;
             }
             catch
             {
@@ -551,7 +546,7 @@ internal static partial class FileLog
             var today = DateOnly.FromDateTime(DateTime.Now);
 
             // 常态（同一天、没超限）：一行都不多碰磁盘。
-            // ⚠️ 用 Length 实时问，不用缓存的 _bytes —— 另一个进程可能刚写了很多。
+            // ⚠️ 用 Length 实时问：另一个进程可能刚写了很多。
             if (_appender is not null && today == _day && _appender.Length < MaxBytes) return;
 
             // 换文件前先记下"哪一份写到这里为止、多少字节"。区间记录靠这条通知把每一段
@@ -565,7 +560,7 @@ internal static partial class FileLog
 
             var path = Path.Combine(_dir, $"cc-{today:yyyy-MM-dd}.log");
 
-            // ⚠️ 按**磁盘实际大小**判断，不能用缓存的 _bytes：跨天时那是昨天那份的大小。
+            // ⚠️ 按**磁盘实际大小**判断：跨天时不能拿昨天那份的大小。
             long existing = 0;
             try { if (File.Exists(path)) existing = new FileInfo(path).Length; } catch { }
             var rotate = existing >= MaxBytes;
@@ -587,7 +582,6 @@ internal static partial class FileLog
             try
             {
                 _appender = new SharedLogAppender(path);
-                _bytes = _appender.Length;
                 _day = today;
                 CurrentPath = path;
             }

@@ -67,14 +67,4 @@ public static class CpuVoltageLimit
     // ⚠️ 2026-11-28 删掉了原来的 `IsAggressive`（判据 -150）：下限收到 -125 之后
     //    "再往下就进危险区"这句话已经不成立 —— 滑块拉到底就是允许的极限，
     //    再弹一条"要不要继续"的提醒纯属噪声。
-
-    /// <summary>平面中文名（界面行标签 + 提示文案共用一处，改文案只改这里）。</summary>
-    public static string PlaneLabel(string plane) => plane switch
-    {
-        "core" => "核心（Core）",
-        "cache" => "缓存（Ring）",
-        "gt" => "核显（GT）",
-        "sa" => "SA（System Agent）",
-        _ => plane,
-    };
 }

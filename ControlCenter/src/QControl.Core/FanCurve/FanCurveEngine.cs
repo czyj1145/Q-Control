@@ -39,10 +39,7 @@ public sealed class FanCurveEngine : IDisposable
     public const double TempValidLo = 1.0;
     public const double TempValidHi = 115.0;
 
-    /// <summary>
-    /// 温度快照的保鲜期（秒）。曲线读 EC 用 <c>Temps(10s)</c>；交回转速时也按同一上限判，
-    /// 超过就当作"温度未知"，一个字节都不写（见 <see cref="ReleaseDuty"/>）。
-    /// </summary>
+    /// <summary>温度快照的保鲜期（秒）。曲线读 EC 用 <c>Temps(10s)</c>。</summary>
     public const double TempFreshSeconds = 10.0;
 
     /// <summary>
@@ -125,16 +122,6 @@ public sealed class FanCurveEngine : IDisposable
     public string? LastError { get; private set; }
 
     private double _lastWrite;
-    /// <summary>
-    /// 上一次**读到有效温度**的时刻（与 <see cref="_now"/> 同一时钟）。
-    /// <para>
-    /// 为什么需要它：`LastTempCpu/Gpu` 只在 <see cref="Step"/> 里被写，**从不清空**。
-    /// EC 读停摆、或者曲线早就停了，它们还挂着几分钟前的值；`Stop(release:true)` 拿它
-    /// 算"交回转速"，就等于按一个不存在的温度写 EC —— 而 EC 拿到 UFA 后不会自己接管，
-    /// 风扇会一直停在那个人为值上（2026-11-12 审查发现）。
-    /// </para>
-    /// </summary>
-    private double _lastTempAt;
     private int _failStreak;
 
     /// <summary>
@@ -1127,28 +1114,6 @@ public sealed class FanCurveEngine : IDisposable
     }
 
     /// <summary>
-    /// 交回时该写的转速 = 各路曲线在当前温度下的目标值。
-    ///
-    /// ⚠️ 这里**曾经写 min_duty（30%）**，是「关掉手动风扇就卡住」的直接元凶：
-    ///    CPU 84~88°C 时写下限 30% → 1500 RPM 一动不动（EC 拿到 UFA 就完全不接管）。
-    ///    所以要么写跟温度匹配的值，要么一个字节都不写（温度未知时）。
-    /// </summary>
-    private (int? Cpu, int? Gpu, int? Sys) ReleaseDuty()
-    {
-        // ⚠️ 温度必须是**新鲜的**（与 Step 里读 EC 快照用的是同一个 10 秒上限）。
-        //    陈旧的 LastTemp 等于"按一个现在并不存在的温度写 EC"，而 EC 拿到 UFA
-        //    就不接管了 ⇒ 风扇会一直被钉在那个错值上，直到重启。
-        var age = _now() - _lastTempAt;
-        if (_lastTempAt <= 0 || age < 0 || age > TempFreshSeconds) return (null, null, null);
-
-        var c = LastTempCpu is { } tc ? Interp(CurveCpu, tc) : (int?)null;
-        var g = LastTempGpu is { } tg ? Interp(CurveGpu, tg) : (int?)null;
-        // SYS 只在"有曲线 + 有新鲜温度"时交回；没曲线就传 null，让 EcHal 走它自己的规则
-        var s = LastTempSys is { } ts && CurveSys.Count > 0 ? Interp(CurveSys, ts) : (int?)null;
-        return (c, g, s);
-    }
-
-    /// <summary>
     /// 停止曲线线程。`release=true` 时**把风扇交回 EC 固件**
     /// （`0x0206=0` + 三路 UFA=`0xFF`，见 <see cref="EcHal.ReleaseToEc"/> 的实测数据）。
     ///
@@ -1631,12 +1596,10 @@ public sealed class FanCurveEngine : IDisposable
             LastTempCpu = cpuOk ? cpu : null;
             LastTempGpu = gpuOk ? gpu : null;
             // ⚠️ `LastTempSys` 的语义是"**被 SYS 曲线用上的**温度"，只在那一路真受控时才有值。
-            //    `ReleaseDuty()` 靠它决定交回时写不写第三路；没有 curve_sys 就不该有值。
-            //    真传感器时它是 a2；判定为镜像（或 a2 读不到）时它是 CPU/GPU 里更热那一路 ——
-            //    那正是曲线当时用的数，交回时按它算也是对的。
+            //    没有 curve_sys 就不该有值；真传感器时它是 a2，判定为镜像（或 a2 读不到）时
+            //    它是 CPU/GPU 里更热那一路 —— 那正是曲线当时用的数。
             LastTempSys = sysControlled ? sys : null;
             LastTemp = LastTempCpu;                 // 兼容字段 = CPU 那一路
-            _lastTempAt = _now();                   // 交回时的"新鲜度"从这一刻算（见 ReleaseDuty）
 
             // ---- 温度保护：达到墙直接顶到 max_duty，回落到（墙-迟滞）以下才恢复曲线 ----
             // 释放侧也带迟滞（进入无迟滞、退出有迟滞的施密特思路），

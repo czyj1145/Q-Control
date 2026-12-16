@@ -333,9 +333,6 @@ public sealed class GmWmi : IDisposable
     /// <summary>断路器快照。对外只给这个 —— 时钟由本类自己算，外面不需要知道基准。</summary>
     public EcLinkState BreakerState() => Breaker.State(NowSec);
 
-    /// <summary>现在允许写吗（断开期间一律不允许，界面据此说"已暂停写入"）。</summary>
-    public bool WritesBlocked => Breaker.IsOpen;
-
     /// <summary>能不能拿到实例（拿不到 = 这台机器没有 RW_GMWMI，或 WMI 服务异常）。</summary>
     public (bool Ok, string? Detail) Available()
     {
