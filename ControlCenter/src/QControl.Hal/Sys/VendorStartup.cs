@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using QControl.Core.Devices;
 
@@ -135,6 +136,38 @@ public static class VendorStartup
     /// <summary>合法的启动类型（`sc config start=` 的取值，也是 `start_label` 的取值）。</summary>
     private static readonly HashSet<string> ValidStart =
         new(["boot", "system", "auto", "demand", "disabled"], StringComparer.Ordinal);
+
+    /// <summary>
+    /// 按原厂登录任务的原动作拉起 `ControlCenterDaemon.exe /1`（任务被抑制禁用、但用户
+    /// 手动打开原厂界面时用）。手动 `ControlCenter.exe` 不会自己起守护，没有守护就没有
+    /// 托盘图标与后台驻留；这里补上原任务本该提供的那一份，不改任务状态。
+    /// </summary>
+    public static (bool Ok, string Detail) StartDaemon()
+    {
+        var (exists, exe) = TaskTarget();
+        if (!exists) return (false, "原厂计划任务不存在");
+        if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+            return (false, "读不到原厂守护进程路径或文件不存在：" + (exe ?? "?"));
+
+        var (_, args) = TaskScheduler.ActionCommand(TaskDir, TaskName);
+        try
+        {
+            var psi = new ProcessStartInfo(exe)
+            {
+                Arguments = string.IsNullOrWhiteSpace(args) ? "/1" : args,
+                WorkingDirectory = Path.GetDirectoryName(exe) ?? "",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var p = Process.Start(psi);
+            if (p is null) return (false, "原厂守护进程未启动");
+            return (true, $"pid={p.Id}");
+        }
+        catch (Exception e)
+        {
+            return (false, e.Message);
+        }
+    }
 
     /// <summary>
     /// 启用 / 禁用原厂计划任务。返回 (成功, 说明)。

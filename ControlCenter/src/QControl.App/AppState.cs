@@ -640,6 +640,7 @@ public sealed partial class AppState : IDisposable
         PurgeExtraKbZones();
 
         EnsureBackgroundLoops(first: true);
+        StartVendorDaemonWatch();
 
         // FN 热键监听：两个 WMI 事件类，纯只读，不影响原厂软件
         _hotkey.Start();
