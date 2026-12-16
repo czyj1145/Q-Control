@@ -422,16 +422,20 @@ public partial class SettingsView : UserControl
             bits.Add("没找到原厂的自启动入口（可能没安装）");
 
         _vendorNow.Text = string.Join(" · ", bits);
-        VendorTag.Text = run.Count > 0 ? "运行中" : s.BlockAutostart == true ? "已抑制" : "未运行";
+        // 开关显示的是「原厂自启现在是不是被抑制着」：配置说抑制、或系统实际
+        // 处于抑制态（任务被禁用 / 服务手动）都算开着。旧版本恢复失败会把配置
+        // 写成 false 而系统还锁着 —— 只看配置会把开关拨回"关"，用户再点一次
+        // 只会重新抑制，没法恢复。以实际状态兜底，点一下发 false 就能真正恢复。
+        var blockOn = s.BlockAutostart == true || s.Blocked == true;
+        VendorTag.Text = run.Count > 0 ? "运行中" : blockOn ? "已抑制" : "未运行";
         _vendorRunCount = run.Count;
         SyncVendorStop();
 
-        // 开关以**后端配置**为准（block 那个的后端值只在实际生效后才写 True）
         // 恢复时要说"会恢复成什么"，那个值是我们第一次抑制时记下的原值，不是猜的。
         _vendorSavedStart = s.SavedServiceStart ?? "auto";
         _syncing = true;
         _vendorKillSwitch.IsOn = s.KillOnStart == true;
-        _vendorBlockSwitch.IsOn = s.BlockAutostart == true;
+        _vendorBlockSwitch.IsOn = blockOn;
         _syncing = false;
     }
 

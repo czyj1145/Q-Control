@@ -362,6 +362,16 @@ internal static class Installer
         // 停不掉也继续：卸载不该被一个卡住的进程永远卡死。沙箱里同样跳过（见 Install 里那条注释）
         if (o.RootOverride is null) StopRunning(TimeSpan.FromSeconds(10));
 
+        // 原厂自启恢复：Q-Control 的「抑制原厂开机自启」会禁用原厂计划任务、把
+        // hkosdservice 改成手动并停掉；卸载只删自己的任务，不还原这两处的话
+        // 用户卸完原厂控制中心仍不自启、托盘也不出现。必须在删配置目录之前做
+        // （要从 model.json 读回原服务启动类型并把抑制开关清掉）。
+        if (o.RootOverride is null)
+        {
+            progress?.Report(new SetupProgress(15, "正在恢复原厂自启设置…"));
+            VendorRelease.Restore(o);
+        }
+
         progress?.Report(new SetupProgress(20, "正在删除自启任务…"));
         // 沙箱自检里跳过：那个任务从来没被建过（建任务是主程序的事），删它只会去调
         // schtasks.exe —— 而受控环境（企业策略、CI 沙箱）经常直接禁止启动它，

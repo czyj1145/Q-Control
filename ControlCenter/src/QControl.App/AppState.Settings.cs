@@ -1068,6 +1068,10 @@ public sealed partial class AppState
     {
         var log = new JsonArray();
         var errors = new JsonArray();
+        // 落盘以"这次操作到底成没成"为准：失败时必须保持原来的意图（开/关），
+        // 不能把"没恢复成"写成已恢复 —— 那会让设置页看起来开关已经关了、
+        // 启动复核也不再管，系统里的原厂入口却还锁着（用户报障：恢复不回去）。
+        var prevBlock = Truthy(_model.Get(JsonValue.Create(false), "vendor", "block_autostart"));
 
         // ---------------- ① 计划任务 `\ControlCenter\ControlCenter` ----------------
         var task = VendorStartup.TaskState();
@@ -1103,12 +1107,12 @@ public sealed partial class AppState
             else
             {
                 var want = Str(_model.Get("vendor", "service_start_type")) ?? "auto";
-                if (want is not ("auto" or "demand" or "system" or "boot")) want = "auto";
+                if (want is not ("auto" or "demand" or "system" or "boot" or "disabled")) want = "auto";
 
                 var (ok, detail) = VendorStartup.SetServiceStart(want);
                 (ok ? log : errors).Add(JsonValue.Create(detail));
 
-                if (ok)
+                if (ok && want != "disabled")
                 {
                     // 服务宿主就是 HkeyOSDSvis.exe（见 VendorControl 的进程清单），
                     // 看它在不在比再起一次 `sc query` 便宜也更准。
@@ -1154,14 +1158,16 @@ public sealed partial class AppState
                                             + "或点顶栏「⚠ 需管理员」徽章换代"));
         }
 
-        // ⚠️ 落盘的开关状态以**实际结果**为准（见 ③）
-        _model.Set(["vendor", "block_autostart"], JsonValue.Create(on && okAll));
+        // ⚠️ 落盘的开关状态以**实际结果**为准（见 ③）：成功才等于用户想要的值；
+        //    失败时保留旧值（恢复失败就仍记着"抑制中"，下次启动/卸载还会继续恢复）。
+        var nextBlock = okAll ? on : prevBlock;
+        _model.Set(["vendor", "block_autostart"], JsonValue.Create(nextBlock));
         _vendor = null;      // 进程/服务现状可能变了：让下一拍重扫，别缓存 10 秒
 
         return new JsonObject
         {
             ["ok"] = okAll,
-            ["block_autostart"] = on && okAll,
+            ["block_autostart"] = nextBlock,
             ["saved_service_start"] = Str(_model.Get("vendor", "service_start_type")) ?? "auto",
             ["log"] = log,
             ["errors"] = errors,
