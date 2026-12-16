@@ -62,16 +62,18 @@ internal static class Watchdog
     {
         var book = SelfHealBook.Open(configDir);
 
-        // ① 健康：连续 3 次都答得上就什么都不做（正常情况每 2 分钟都会走这一条，日志保持干净）
-        if (Probe(port))
+        // ① 健康：失败才重试，任意一次答得上就什么都不做（正常情况每 2 分钟都走这一条）
+        //    ⚠️ 旧写法是"答得上才继续探"，第 2 / 3 次哪怕只是撞上一次 GC 或磁盘抖动也会
+        //    break 到下面的不健康分支，把正在好好运行的实例请退、强杀、再拉起 ——
+        //    而第一次探测失败时它连重试都不做，直接判死。这与 ProbeAttempts 的约定
+        //    "连续几次都失败才判不应答、给一次抖动留余地"正相反（2026-12-16 审查）。
+        var healthy = false;
+        for (var i = 0; i < ProbeAttempts; i++)
         {
-            for (var i = 1; i < ProbeAttempts; i++)
-            {
-                Thread.Sleep(1000);
-                if (!Probe(port)) break;
-                if (i == ProbeAttempts - 1) return 0;
-            }
+            if (i > 0) Thread.Sleep(1000);
+            if (Probe(port)) { healthy = true; break; }
         }
+        if (healthy) return 0;
 
         var listening = PortListening(port);
 

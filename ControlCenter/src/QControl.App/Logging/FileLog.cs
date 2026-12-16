@@ -261,6 +261,9 @@ internal static partial class FileLog
             return existing.CurrentPath;
         }
 
+        // 异常路径上还没交给 _sink 的那一份要由这里收掉（见 catch）：Console.SetOut/SetError
+        // 中任一步失败都会走到 catch，而此时 Sink 已经持有文件句柄与跨进程互斥体。
+        Sink? fresh = null;
         try
         {
             // 一律转成绝对路径：`--log .\logs` 这种相对目录会跟着工作目录变，
@@ -269,6 +272,7 @@ internal static partial class FileLog
             Directory.CreateDirectory(target);
 
             var sink = new Sink(target);
+            fresh = sink;
             if (!sink.Open())
             {
                 // 目录写不进去：**不动总开关**（用户没关，是环境不让写），只说原因
@@ -287,6 +291,7 @@ internal static partial class FileLog
 
             _off = false;
             OffReason = null;
+            fresh = null;               // 所有权已交给 _sink，catch 不必再关
 
             // ⚠️ 这里**不写**"进程启动"那行：Attach 也会被总开关的"重新打开"调，
             //    在半夜 12 点补一行"进程启动"会把人骗到。启动横幅由 Program 在
@@ -299,6 +304,10 @@ internal static partial class FileLog
         }
         catch
         {
+            // SetOut 成功、SetError 失败时只装了一半：还原 Console，别留下指向已关 Sink 的 Tee。
+            if (_outTee is { } o) { try { Console.SetOut(o.Inner); } catch { } _outTee = null; }
+            if (_errTee is { } e) { try { Console.SetError(e.Inner); } catch { } _errTee = null; }
+            try { fresh?.Close(); } catch { /* 日志失败不影响主流程 */ }
             _sink = null;
             OffReason = "日志目录写不进去（权限或磁盘问题）";
             return null;   // 日志失败 = 只写控制台，主程序照跑

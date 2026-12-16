@@ -108,7 +108,21 @@ public sealed partial class AppState
                 ["prev"] = prev,
                 ["at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
             };
-            File.WriteAllText(AutoStatePath, n.ToJsonString());
+            // 原子写：采样线程写完就可能被强杀 / 断电，直接覆盖会让下次启动读到半截 JSON，
+            // 于是"自动切过档"这条账整个丢了 —— 用户起来发现卡在联动那一档没人还。
+            // 与 SelfHealBook / CpuPowerJournal 同一条规矩：临时文件 + Move。
+            var tmp = AutoStatePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(tmp, n.ToJsonString(),
+                    new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                File.Move(tmp, AutoStatePath, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* 临时文件留着不影响状态 */ }
+                throw;
+            }
         }
         catch
         {

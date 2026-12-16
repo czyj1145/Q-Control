@@ -314,7 +314,11 @@ public sealed class EcSpec
 
         foreach (var (pattern, n) in FansByGpu)
         {
-            if (n == Fans || !pattern.IsMatch(gpuName)) continue;
+            if (!pattern.IsMatch(gpuName)) continue;
+            // 命中第一条规则就给结论：同值直接返回 null，不再看后面的规则。
+            // 旧写法把"同值"也当成 continue，规则重叠时后一条会把已认定的路数改掉
+            // （档案作者把更具体的规则写在后面就会踩到；2026-12-16 审查）。
+            if (n == Fans) return null;
             Fans = n;
             FansSource = "gpu";
             return n;

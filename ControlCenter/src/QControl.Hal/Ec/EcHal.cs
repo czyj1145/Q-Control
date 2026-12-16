@@ -64,7 +64,8 @@ public sealed class EcHal : IDisposable
     /// </summary>
     private readonly Dictionary<ushort, List<double>> _armed = new();
 
-    private bool _writesEnabled = true;
+    // 进程内部的写总闸由 HTTP / 热键 / 采样线程共用：volatile 保证关闸后各线程立刻看见。
+    private volatile bool _writesEnabled = true;
     private bool? _adminCache;
     private int?[] _duty = [null, null, null];
     private JsonObject? _lastStatus;
@@ -129,6 +130,16 @@ public sealed class EcHal : IDisposable
     private bool _fanControlTaken;
 
     /// <summary>
+    /// 把"读旧目标 → 算三路 → 写 EC → 记新目标"整体串行化（2026-12-16 审）。
+    ///
+    /// 曲线线程在引擎的 `_hwGate` 里写，HTTP 的 `/api/ec/fan` 与「最大转速」却直接调
+    /// 本类：`GmWmi` 的收发锁只护住单次 Exchange，护不住两端之间的计算与 _duty 回写。
+    /// 两条线程同拍进入时，后写的一方用的是对方写入前的旧目标 ⇒ EC 里少一路更新，
+    /// 而 _duty 又记着自己算出的值，界面与硬件对不上。这里按**整个动作**占位。
+    /// </summary>
+    private readonly object _fanOpLock = new();
+
+    /// <summary>
     /// 当前是否处于「未开自定义风扇、但用户点了最大转速」的**临时满转**态
     /// （见 <see cref="SetOemFanMax"/>）。
     ///
@@ -138,8 +149,10 @@ public sealed class EcHal : IDisposable
     ///
     /// ⚠️ 任何一次正常写 UFA（<see cref="SetFans"/>）或交回（<see cref="ReleaseToEc"/>）
     /// 都要把它清掉 —— 否则曲线一接管、风扇早已不是满转，按钮却还写着"恢复自动"。
+    /// <para>volatile：界面（HTTP）与曲线线程都会读，写只在 <see cref="_fanOpLock"/> 内。</para>
     /// </summary>
-    public bool OemFanMax { get; private set; }
+    private volatile bool _oemFanMax;
+    public bool OemFanMax { get => _oemFanMax; private set => _oemFanMax = value; }
 
     /// <summary>
     /// 「采集探针」的临时写授权（见 <see cref="OpenWriteProbe"/>）：
@@ -1306,6 +1319,11 @@ public sealed class EcHal : IDisposable
     /// </summary>
     public JsonObject ReleaseToEc()
     {
+        lock (_fanOpLock) return ReleaseToEcCore();
+    }
+
+    private JsonObject ReleaseToEcCore()
+    {
         var fanSub = Sub("fan");
         if (fanSub < 0)
             throw new InvalidOperationException("机型档案没有声明 ec.cmd.fan，无法交回风扇");
@@ -1345,6 +1363,11 @@ public sealed class EcHal : IDisposable
     /// </para>
     /// </summary>
     public JsonObject SetFans(int? cpu = null, int? gpu = null, int? sys = null)
+    {
+        lock (_fanOpLock) return SetFansCore(cpu, gpu, sys);
+    }
+
+    private JsonObject SetFansCore(int? cpu, int? gpu, int? sys)
     {
         var lo = Bounds.Clamp("fan_duty",
             _model?.Get("fan", "min_duty") is JsonNode n && Bounds.TryToDouble(n, out var v) ? v : 30);
@@ -1424,6 +1447,11 @@ public sealed class EcHal : IDisposable
     /// </summary>
     public void OnSystemResume()
     {
+        lock (_fanOpLock) OnSystemResumeCore();
+    }
+
+    private void OnSystemResumeCore()
+    {
         if (OemFanMax)
         {
             OemFanMax = false;
@@ -1457,6 +1485,11 @@ public sealed class EcHal : IDisposable
     /// </para>
     /// </summary>
     public JsonObject SetOemFanMax()
+    {
+        lock (_fanOpLock) return SetOemFanMaxCore();
+    }
+
+    private JsonObject SetOemFanMaxCore()
     {
         var fanSub = Sub("fan");
         if (fanSub < 0)

@@ -139,10 +139,14 @@ public static class BugcheckProbe
             //    另外 `RedirectStandardError = true` 却从不读 stderr：一旦写满管道缓冲区
             //    （4 KB），子进程等我们读、我们等它退出，直接互等死锁。
             var outTask = p.StandardOutput.ReadToEndAsync();
-            _ = p.StandardError.ReadToEndAsync();   // 只为排空管道，内容不参与判定
+            var errTask = p.StandardError.ReadToEndAsync();   // 只为排空管道，内容不参与判定
             if (!p.WaitForExit(timeoutMs))
             {
                 try { p.Kill(entireProcessTree: true); } catch { /* 退出路径不抛 */ }
+                // 进程被杀后这两个读取任务可能带着 ObjectDisposedException 结束。
+                // 等它们一小会儿把异常观察掉，别给进程留下未观察的任务异常
+                // （启动路径每轮只跑一次，这点等待不影响用户体验）。
+                try { Task.WaitAll([outTask, errTask], 500); } catch { /* 读任务异常不属于崩溃证据 */ }
                 return CrashScan.Empty;
             }
             return Scan(outTask.GetAwaiter().GetResult(), since);
