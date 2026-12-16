@@ -1128,9 +1128,10 @@ public sealed partial class AppState : IDisposable
                 try { autoWrote = RestoreAutoStateOnStartup(perfMode, bootPlugged); } catch { /* 恢复不许影响采样 */ }
 
                 // 开机恢复上次选的性能档位（固定行为，无开关；见 AppState.PowerMode.cs）。
-                // EC 的 APMD 不跨重启保持 ⇒ 不补这一枪，固件就一直按默认档位限 GPU TGP
-                // （G16 Pro 表现为开机只有 100 W，点一次狂暴才 145 W）。
-                // 排在崩溃恢复之后：那一枪若刚写过档，本拍的快照还是旧值，跳过。
+                // 固件按档位给 GPU 的 TGP 墙 / DPTF PL1：不补这一枪，显卡就一直按默认档限
+                // （G16 Pro 开机 100 W、点一次狂暴才 145 W；曙光16 热重启 APMD 虽保留但
+                // 功耗墙仍回到 90 W，同样要点一次狂暴）。所以只要选过档就重放一次 0x0300，
+                // 不按"EC 读回已相同"跳过。排在崩溃恢复之后：那一枪若刚写过档，本拍跳过。
                 try { RestoreLastModeOnBoot(perfMode, bootPlugged, autoWrote); }
                 catch { /* 开机恢复不许影响采样 */ }
 

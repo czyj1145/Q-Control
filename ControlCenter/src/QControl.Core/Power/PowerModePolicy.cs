@@ -47,22 +47,28 @@ public static class PowerModePolicy
            && currentMode != Office && currentMode != remembered;
 
     /// <summary>
-    /// 开机时该恢复成哪一档（`perf.last_mode` 的回放规则）。null = 什么都不做。
+    /// 开机时该重放哪一档（`perf.last_mode` 的回放规则）。null = 什么都不做。
     ///
-    /// 与 <see cref="TargetOnAc"/> 的区别只在"记的是哪一档"：那边记的是"拔电前那一档"，
-    /// 这边记的是"用户最后自己选的那一档"（`perf.last_mode`）。
+    /// 与 <see cref="TargetOnAc"/> 的区别有两处：那边记的是"拔电前那一档"，这边记的是
+    /// "用户最后自己选的那一档"（`perf.last_mode`）；那边"已经在原档就不写"，这边
+    /// **即使 EC 读回已经是那一档也要重放一次 0x0300**。
+    ///
+    /// ⚠️ 为什么不能按"已经在那一档"跳过（2026-12-16 机械师曙光16 反馈）：
+    ///    热重启时 EC 的 APMD 会保留上一档（读回已经是狂暴模式，界面也显示在狂暴），
+    ///    但固件按档给显卡的 TGP 墙 / DPTF PL1 只在真正写 0x0300 时才重设，开机后仍是
+    ///    默认值（约 90W），再点一次狂暴重写同一帧才恢复；关机再开机 APMD 复位成别的档，
+    ///    所以只有重启复发。原厂控制中心也是开机按 ModeBeforeDC 无条件重放一次 0x0300。
     ///
     /// ⚠️ <paramref name="lastMode"/> 为 null / 认不出 ⇒ 一律返回 null。从没在这个程序里
     ///    选过档的机器，开机**一个字节都不写** —— 这是"默认态不能被读成默认动硬件"那条线。
     /// ⚠️ 当前档认不出（<paramref name="currentMode"/> 为 null）⇒ 也返回 null：
-    ///    不知道现在是什么档就不该替用户判定"要不要恢复"，交给上层等下一拍。
-    /// ⚠️ 当前已经是那一档 ⇒ 返回 null（不写重复命令）。
+    ///    这一拍 EC 没读到档位，交给上层等下一拍，不拿未知状态做判断。
     /// </summary>
     public static string? BootRestoreTarget(string? lastMode, string? currentMode)
     {
         if (lastMode is not (Office or Game or Beast)) return null;
         if (currentMode is null) return null;
-        return lastMode == currentMode ? null : lastMode;
+        return lastMode;
     }
 
     /// <summary>开机恢复时供电形态这一道门的结论。</summary>

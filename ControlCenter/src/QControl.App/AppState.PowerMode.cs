@@ -533,6 +533,12 @@ public sealed partial class AppState
     /// 在性能页点一次「狂暴模式」才回到 145 W。根因不在显卡 —— EC 档位停在固件默认，
     /// 而 GPU 的 TGP 墙由固件**按档位**给：档位没下发，墙就一直是默认那份。
     ///
+    /// 2026-12-16 机械师曙光16 反馈补充：热重启（重启）时 EC 的 APMD 会保留上一档
+    /// （读回已是狂暴、界面也显示狂暴），但显卡功耗墙仍被固件重置为默认约 90 W，必须
+    /// 真正写一次 0x0300 才重设；关机再开机 APMD 复位成别的档反而没事。所以恢复规则是
+    /// **只要插着电且 last_mode 有效就重放一次**，与 EC 当前读回是否已经相同无关
+    /// （<see cref="PowerModePolicy.BootRestoreTarget"/>）—— 原厂控制中心也是开机无条件重放。
+    ///
     /// **固定行为，没有开关**：开机就该是用户上次选的那一档。与「开机一个字节都不写」
     /// 的关系没变 —— 那条仍然管**没有 `last_mode` 的机器**：从没在这个程序里选过档
     /// （或选了但没写成），开机仍然零写入；用户表达过偏好之后才回放。
@@ -575,8 +581,8 @@ public sealed partial class AppState
             _bootModeDone = true;
             if (last is null)
                 Console.WriteLine("[perf] 开机恢复档位：还没有选过档位，不动硬件");
-            else if (last == currentMode)
-                Console.WriteLine($"[perf] 开机恢复档位：已经在 {ModeLabelOf(last)}，无需恢复");
+            else if (currentMode is null)
+                Console.WriteLine("[perf] 开机恢复档位：这一拍没读到当前档位，不动硬件");
             return;
         }
 
@@ -596,7 +602,14 @@ public sealed partial class AppState
         var now = Environment.TickCount64;
         if (now < _bootRestoreRetryAt) return;
         if (_bootRestoreAttempts == 0)
-            Console.WriteLine($"[perf] 开机恢复档位：{currentMode} → {ModeLabelOf(want)}（上次选的档位）");
+        {
+            // 同档也要重放：热重启后 EC 的 APMD 保留、界面读回已是这一档，但显卡 TGP 墙
+            // 仍是固件默认（见 PowerModePolicy.BootRestoreTarget）。日志要写清为什么还写一次。
+            Console.WriteLine(last == currentMode
+                ? $"[perf] 开机恢复档位：EC 读回已是 {ModeLabelOf(want)}，仍重放一次 0x0300"
+                  + "（固件按写档重设显卡功耗墙）"
+                : $"[perf] 开机恢复档位：{currentMode} → {ModeLabelOf(want)}（上次选的档位）");
+        }
         else
             Console.WriteLine($"[perf] 开机恢复档位：重试第 {_bootRestoreAttempts + 1} 次："
                               + $"{currentMode} → {ModeLabelOf(want)}");

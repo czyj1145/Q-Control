@@ -66,8 +66,10 @@ public class PowerModePolicyTests
         => Assert.False(PowerModePolicy.UserTookOver("game", "game"));
 
     // ================================================================ 开机恢复上次档位
-    // EC 的 APMD 不跨重启保持：不补这一枪，固件就按默认档位限 GPU 的 TGP
-    // （G16 Pro 上是开机 100 W、点一次狂暴才 145 W）。
+    // 固件按档位给 GPU 的 TGP 墙：开机不重放一次 0x0300，显卡就按默认档限
+    // （G16 Pro 上是开机 100 W、点一次狂暴才 145 W）。热重启时 EC 的 APMD 会保留
+    // 上一档（曙光16 上读回已是狂暴、界面也显示狂暴），但功耗墙仍是默认约 90 W，
+    // 所以判据不能按"EC 读回已在那一档"跳过。
 
     [Theory]
     [InlineData("office", "game")]
@@ -89,8 +91,12 @@ public class PowerModePolicyTests
     [InlineData("office")]
     [InlineData("game")]
     [InlineData("beast")]
-    public void 开机已经在那一档就不重复写(string mode)
-        => Assert.Null(PowerModePolicy.BootRestoreTarget(mode, mode));
+    public void 开机读回已在那一档仍要重放一次(string mode)
+    {
+        // 热重启 APMD 保留上一档，但显卡功耗墙被固件重置成默认：
+        // 再点一次同一档（重写 0x0300）能恢复，证明缺的就是这次重放。
+        Assert.Equal(mode, PowerModePolicy.BootRestoreTarget(mode, mode));
+    }
 
     [Fact]
     public void 读不到当前档时不替用户判定()
