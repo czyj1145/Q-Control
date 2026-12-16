@@ -378,7 +378,7 @@ internal sealed class LocalApi
         // `{core, cache, e_cache, gt, gt_unslice, sa}`；null = 还没采到。
         // 界面用它把「不偏移」讲清楚 —— 那是"这一路不写"，硬件仍按这份值跑。
         JsonObject? BiosOffsets = null,
-        // Intel XTU 是否在跑（主程序或 XTU3SERVICE 服务进程）：与 TsRunning 同口径，
+        // Intel XTU 的程序进程是否在跑（不含常驻服务）：与 TsRunning 同口径，
         // 只用于把 CPU 配置整块置灰并说清原因 —— 写入侧另有守卫。
         bool XtuRunning = false);
 

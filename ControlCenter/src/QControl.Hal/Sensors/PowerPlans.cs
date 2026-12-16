@@ -340,8 +340,7 @@ public static partial class PowerPlans
             // 但界面据此收起滑块、改成一行说明；写入侧见 SetCpuLimit 的拒绝分支。
             // ⚠️ 这是"同时运行时的兼容"，不是依赖：我们既不替它收尾，也不等它退出做别的事。
             ["ts_running"] = QControl.Hal.Msr.ThrottleStopGuard.IsRunning(),
-            // XTU 常驻的是服务进程（XTU3SERVICE），不看它的话界面永远是"可以用"，
-            // 而实际每一次写入都会被它随后改回（同 ts_running 的口径：只用于显示与置灰）。
+            // XTU 只看它的程序进程：常驻服务（XTU3SERVICE）开不开软件都在跑，算进来界面永远显示接管。
             ["xtu_running"] = QControl.Hal.Msr.XtuGuard.IsRunning(),
             // 不可用时的原因（界面拿它显示一行说明：宁可说清"为什么没有"，也别让控件凭空消失）
             ["tune_reason"] = available && volt is not null
@@ -396,14 +395,14 @@ public static partial class PowerPlans
 
         // XTU 同理，但它的表现不是持续回写，而是**在应用配置 / 系统恢复时**重写一遍：
         // 我们写完那一刻读回是对的，几秒后（或睡眠唤醒后）就被它改回去了。
-        // 它常驻的是 XTU3SERVICE 服务进程，界面上不一定看得到 —— 用户只会觉得"改了没生效"。
+        // 判定只认 XTU 程序进程（不含常驻服务）：服务自己不会去写 MSR，是程序在应用配置时下发的。
         if (QControl.Hal.Msr.XtuGuard.IsRunning())
             return new JsonObject
             {
                 ["ok"] = false,
                 ["xtu_running"] = true,
                 ["source"] = "pawnio",
-                ["error"] = "Intel XTU 正在运行（XTU3SERVICE）：它会在应用配置或系统恢复时改写同一批 MSR"
+                ["error"] = "Intel XTU 正在运行：它会在应用配置或系统恢复时改写同一批 MSR"
                             + "（功耗墙与偏移电压都会被覆盖），这里改的值随后会被改回。"
                             + "请先退出 XTU，再在这里调整。",
             };

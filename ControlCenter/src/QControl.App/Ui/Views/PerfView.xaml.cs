@@ -1155,7 +1155,7 @@ public partial class PerfView : UserControl
             TsTagText.Text = p.TsRunning ? "TS 接管" : "XTU 接管";
             TsTag.ToolTip = p.TsRunning
                 ? "ThrottleStop 正在运行：它按自己的设定持续守着功耗墙与偏移电压，本页这两项暂时改不了。退出 ThrottleStop 后自动恢复。"
-                : "Intel XTU 正在运行（含 XTU3SERVICE 服务）：它会在应用配置或系统恢复时改写功耗墙与偏移电压，"
+                : "Intel XTU 正在运行：它会在应用配置或系统恢复时改写功耗墙与偏移电压，"
                   + "本页这两项暂时改不了。退出 XTU 后自动恢复。";
         }
 
@@ -1194,7 +1194,7 @@ public partial class PerfView : UserControl
         //    "看着能操作、其实一定失败"比一片灰更误导。卡头那颗橙色「TS 接管」标签照旧
         //    说明原因，灰只表示"现在改不了"，不表示这块废了。
         var tsOn = p.TsRunning;
-        // ⚠️ Intel XTU 与 TS 是同一类"另一个主人"：它常驻的是 XTU3SERVICE 服务进程，
+        // ⚠️ Intel XTU 与 TS 是同一类"另一个主人"：它运行期间按自己的设定改写功耗墙与偏移，
         //    界面上看不见窗口，但每次它应用配置 / 系统恢复都会把我们的写入改回去。
         var xtuOn = p.XtuRunning;
         var locked = driveTaken;
@@ -1211,7 +1211,7 @@ public partial class PerfView : UserControl
         CpuCfgSwitch.ToolTip = tsOn
             ? "ThrottleStop 正在运行：它守着功耗墙与偏移电压，这里改了也会被它改回 —— 请先退出"
             : xtuOn
-                ? "Intel XTU 正在运行（XTU3SERVICE）：它会在应用配置或系统恢复时改写同一批 MSR —— 请先退出"
+                ? "Intel XTU 正在运行：它会在应用配置或系统恢复时改写同一批 MSR —— 请先退出"
                 : "CPU 配置总开关：关闭后交回固件功耗墙，不再按配置写 CPU";
         CpuDetailLink.ToolTip = tsOn
             ? "ThrottleStop 正在运行：CPU 配置整块只读（连这里也进不去），请先退出"
@@ -1916,7 +1916,7 @@ public partial class PerfView : UserControl
             }
             if (st.XtuRunning)
             {
-                Toast("Intel XTU 正在运行（含 XTU3SERVICE 服务）：请先退出，再进入 CPU 调校", false);
+                Toast("Intel XTU 正在运行：请先退出，再进入 CPU 调校", false);
                 return;
             }
             SysModeView.Visibility = Visibility.Collapsed;

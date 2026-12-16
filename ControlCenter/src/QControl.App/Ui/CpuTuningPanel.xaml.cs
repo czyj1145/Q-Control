@@ -570,9 +570,9 @@ internal partial class CpuTuningPanel : UserControl
             StateLine.Text = "ThrottleStop 正在运行：功耗墙与偏移电压由它接管 —— 下面显示的是你这一套配置自己存的值，"
                              + "不是它此刻的设定。想在这里调，先退出它。";
         else if (xtuOn)
-            StateLine.Text = "Intel XTU 正在运行（XTU3SERVICE）：功耗墙与偏移电压由它接管 —— "
+            StateLine.Text = "Intel XTU 正在运行：功耗墙与偏移电压由它接管 —— "
                              + "这里写入的值会被它随后改回，界面显示的是你这一套配置自己存的值。"
-                             + "想在这里调，先退出 XTU（含它的后台服务）。";
+                             + "想在这里调，先退出 XTU。";
         else if (!p.CpuEnabled)
             StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
         else if (!msrOk)
@@ -812,7 +812,7 @@ internal partial class CpuTuningPanel : UserControl
                 {
                     Notice?.Invoke(v.Ts
                         ? "ThrottleStop 正在运行：请先退出它，再在此调整。"
-                        : "Intel XTU 正在运行（含 XTU3SERVICE 服务）：请先退出，再在此调整。", false);
+                        : "Intel XTU 正在运行：请先退出，再在此调整。", false);
                     return;
                 }
                 // ⚠️ 别写进 StateLine：那一行常态是收起的（只在接管 / 总开关关着时露脸），
