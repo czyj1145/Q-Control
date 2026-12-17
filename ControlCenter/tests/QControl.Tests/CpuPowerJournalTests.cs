@@ -292,4 +292,118 @@ public sealed class CpuPowerJournalTests
         }
         finally { Cleanup(p); }
     }
+
+    // ---------------------------------------------------------------- AMD 三项（SPL / sPPT / fPPT）
+
+    [Fact]
+    public void AMD首次写入回滚后回到未配置()
+    {
+        var p = TempPath();
+        try
+        {
+            var j = new CpuPowerJournal(p);
+            Assert.True(j.BeginChange(1000, T0));
+            j.SetAmd(45, 55, 75);
+
+            var abandoned = j.RollbackPending(T0);
+            Assert.NotNull(abandoned);
+            Assert.Equal(45, abandoned!.Value.SplW);
+            Assert.Equal(55, abandoned.Value.SpptW);
+            Assert.Equal(75, abandoned.Value.FpptW);
+            Assert.True(j.Committed.IsEmpty);                 // 上一份是未配置 ⇒ 交回固件默认
+            Assert.False(j.Pending);
+        }
+        finally { Cleanup(p); }
+    }
+
+    [Fact]
+    public void AMD连续修改回滚回到最初那份prev()
+    {
+        var p = TempPath();
+        try
+        {
+            var j = new CpuPowerJournal(p);
+            j.SetAmd(55, 65, 102);
+
+            j.BeginChange(1000, T0);
+            j.SetAmd(45, 55, 75);
+            j.BeginChange(1005, T0.AddSeconds(5));
+            j.SetAmd(40, 50, 70);
+
+            var abandoned = j.RollbackPending(T0.AddSeconds(6));
+            Assert.Equal(40, abandoned!.Value.SplW);
+            Assert.Equal(50, abandoned.Value.SpptW);
+            Assert.Equal(70, abandoned.Value.FpptW);
+            Assert.Equal(55, j.Committed.SplW);
+            Assert.Equal(65, j.Committed.SpptW);
+            Assert.Equal(102, j.Committed.FpptW);
+        }
+        finally { Cleanup(p); }
+    }
+
+    [Fact]
+    public void AMD跨重启正常关机保留新值()
+    {
+        var p = TempPath();
+        try
+        {
+            var j = new CpuPowerJournal(p);
+            j.SetAmd(55, 65, 102);
+
+            j.BeginChange(1000, T0, bootSkewMs: 111_000);
+            j.SetAmd(45, 55, 75);
+
+            var r = j.Settle(sameBoot: false, crashEvidence: false, T0.AddSeconds(10));
+            Assert.Equal(PendingOutcome.Kept, r.Outcome);
+            Assert.Equal(45, j.Committed.SplW);
+            Assert.Equal(55, j.Committed.SpptW);
+            Assert.Equal(75, j.Committed.FpptW);
+            Assert.False(j.Pending);
+        }
+        finally { Cleanup(p); }
+    }
+
+    [Fact]
+    public void AMD跨重启有蓝屏证据仍然回退()
+    {
+        var p = TempPath();
+        try
+        {
+            var j = new CpuPowerJournal(p);
+            j.SetAmd(55, 65, 102);
+
+            j.BeginChange(1000, T0, bootSkewMs: 111_000);
+            j.SetAmd(45, 55, 75);
+
+            var r = j.Settle(sameBoot: false, crashEvidence: true, T0.AddSeconds(10));
+            Assert.Equal(PendingOutcome.RolledBack, r.Outcome);
+            Assert.Equal(45, r.Abandoned.SplW);
+            Assert.Equal(55, j.Committed.SplW);
+            Assert.Equal(65, j.Committed.SpptW);
+            Assert.Equal(102, j.Committed.FpptW);
+        }
+        finally { Cleanup(p); }
+    }
+
+    [Fact]
+    public void SetAmd清空只清AMD三项_保留Intel字段()
+    {
+        var p = TempPath();
+        try
+        {
+            var j = new CpuPowerJournal(p);
+            j.SetValues(new CpuPowerValues(55, 157, -100, null, null, null, null, null));
+            j.SetAmd(45, 55, 75);
+            Assert.Equal(45, j.Committed.SplW);
+
+            j.SetAmd(null, null, null);
+            Assert.Null(j.Committed.SplW);
+            Assert.Null(j.Committed.SpptW);
+            Assert.Null(j.Committed.FpptW);
+            Assert.Equal(55, j.Committed.Pl1W);               // Intel 字段不被清掉
+            Assert.Equal(-100, j.Committed.CoreMv);
+            Assert.Null(JsonNode.Parse(File.ReadAllText(p))!["spl_w"]);
+        }
+        finally { Cleanup(p); }
+    }
 }

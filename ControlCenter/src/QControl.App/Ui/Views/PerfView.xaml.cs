@@ -1222,7 +1222,7 @@ public partial class PerfView : UserControl
                 : isAmd && !p.AmdSupported
                     ? "当前 AMD 机型尚未完成适配：CPU 配置暂不可启用"
                     : isAmd
-                        ? "CPU 配置总开关：关闭后交回固件默认，不再按配置写 CPU"
+                        ? "CPU 配置总开关（AMD 实验性功能，仅已标定机型可写）：关闭后交回固件默认，不再按配置写 CPU"
                         : "CPU 配置总开关：关闭后交回固件功耗墙，不再按配置写 CPU";
         CpuDetailLink.ToolTip = tsOn
             ? "ThrottleStop 正在运行：CPU 配置整块只读（连这里也进不去），请先退出"
@@ -2101,8 +2101,8 @@ public partial class PerfView : UserControl
             {
                 // 已标定 AMD 机型（R16 Pro DP118）：CPU 功耗配置走 EC 通道，SMU 回读确认。
                 text = "就绪";
-                tip = "AMD 平台（已标定机型）：CPU 配置通过 EC 写入 SPL / sPPT / fPPT，并用 SMU 回读确认。\n"
-                      + "其它 AMD 机型未适配，不开放写入。";
+                tip = "AMD 平台（实验性功能，已标定机型）：CPU 配置通过 EC 写入 SPL / sPPT / fPPT，并用 SMU 回读确认。\n"
+                      + "当前仅橘宝 R16 Pro（Ryzen 7 8745HX / DP118）完成实机验证，其它 AMD 机型未适配、不开放写入。";
             }
             else
             {

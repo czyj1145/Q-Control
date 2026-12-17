@@ -138,6 +138,8 @@
                        TextWrapping="Wrap" Margin="0,4,0,0"
                        Foreground="{DynamicResource WarnBrush}"/>
           </StackPanel>
+          <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,8,0,0"
+                     Text="AMD 机型 CPU 功耗配置为实验性功能：当前仅橘宝 R16 Pro（Ryzen 7 8745HX / DP118）完成实机验证，其它 AMD 机型不写入。"/>
         </StackPanel>
 
         <!-- 六路欠压：只留一个「偏移电压」小节标题，**不写解释**
