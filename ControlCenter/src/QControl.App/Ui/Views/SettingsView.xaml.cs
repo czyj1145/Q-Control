@@ -58,6 +58,9 @@ public partial class SettingsView : UserControl
 
     private readonly SwitchButton _ecSwitch;
     private readonly TextBlock _ecDesc;
+    private readonly SwitchButton _amdSwitch;
+    private readonly TextBlock _amdDesc;
+    private readonly FrameworkElement _amdRow;
     private readonly SwitchButton _autoStartSwitch;
 
     private readonly Dictionary<string, CardButton> _startModeButtons = new(StringComparer.Ordinal);
@@ -121,6 +124,15 @@ public partial class SettingsView : UserControl
             "风扇、性能模式、键盘背光、显卡模式都靠 EC 命令下发；关掉后只读不写", _ecSwitch);
         _ecDesc = ecRow.Desc;
         EcRows.Children.Add(ecRow.Root);
+
+        _amdSwitch = new SwitchButton { Style = (Style)FindResource("SwitchButton") };
+        _amdSwitch.Click += Amd_Click;
+        var amdRow = UiKit.MakeSetRow(this, Icons.Power, "AMD 实验性调节",
+            "默认关闭；当前适配机型通过 EC 写入，并按办公 / 游戏 / 狂暴性能档应用配置。SMU 通道暂未适配。", _amdSwitch);
+        _amdDesc = amdRow.Desc;
+        _amdRow = amdRow.Root;
+        _amdRow.Visibility = Visibility.Collapsed;
+        EcRows.Children.Add(_amdRow);
 
         // ---------------- 独立灯珠（Logo / 尾灯）**没有设置项** ----------------
         // 2026-11-18 用户要求撤掉，"自动 / 强制开 / 关"三态已删除：
@@ -228,6 +240,7 @@ public partial class SettingsView : UserControl
         {
             LoadSettings();
             LoadVendor();
+            LoadAmdState();
             SyncThemeViews();
         };
     }
@@ -275,6 +288,7 @@ public partial class SettingsView : UserControl
         SyncThemeViews();
         LoadSettings();
         LoadVendor();
+        LoadAmdState();
     }
 
     // ================================================================ 读取
@@ -287,6 +301,39 @@ public partial class SettingsView : UserControl
     private void SyncVendorStop() => _vendorStop.IsEnabled = _vendorRunCount > 0 && !_busy;
 
     private void LoadSettings() => Offload(() => _api.Settings(), RenderSettings);
+
+    private void LoadAmdState() => Offload(() => _api.CpuPower(), RenderAmdState);
+
+    private void RenderAmdState(LocalApi.CpuPowerInfo p)
+    {
+        bool amdCpu = string.Equals(p.Vendor, "amd", StringComparison.OrdinalIgnoreCase);
+        _amdRow.Visibility = amdCpu ? Visibility.Visible : Visibility.Collapsed;
+        _syncing = true;
+        _amdSwitch.IsOn = p.AmdEnabled;
+        _amdSwitch.IsEnabled = p.AmdSupported && !_busy;
+        _amdSwitch.Opacity = p.AmdSupported ? 1.0 : 0.45;
+        _amdDesc.Text = p.AmdSupported
+            ? "默认关闭；当前适配机型通过 EC 写入，并按办公 / 游戏 / 狂暴性能档应用配置。SMU 通道暂未适配。"
+            : "当前 AMD 机型尚未完成适配，暂不可启用。实验性功能仅在已校准机型上开放。";
+        _syncing = false;
+    }
+
+    private async void Amd_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _syncing) return;
+        var want = !_amdSwitch.IsOn;
+        _busy = true;
+        try
+        {
+            var result = await Task.Run(() => _api.Post("/api/power/amd-enabled", new JsonObject { ["enabled"] = want }));
+            Toast(result.Ok ? (want ? "已开启 AMD 实验性调节" : "已关闭 AMD 实验性调节") : result.Why("保存失败"), result.Ok);
+        }
+        finally
+        {
+            _busy = false;
+            LoadAmdState();
+        }
+    }
 
     private void LoadVendor()
     {

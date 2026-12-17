@@ -380,7 +380,8 @@ internal sealed class LocalApi
         JsonObject? BiosOffsets = null,
         // Intel XTU 的程序进程是否在跑（不含常驻服务）：与 TsRunning 同口径，
         // 只用于把 CPU 配置整块置灰并说清原因 —— 写入侧另有守卫。
-        bool XtuRunning = false);
+        bool XtuRunning = false,
+        bool AmdSupported = false, string? AmdMode = null, JsonObject? AmdProfiles = null, JsonObject? AmdLive = null, bool AmdEnabled = false);
 
     /// <summary>
     /// 这台机器的**固件功耗墙**（机器级一对）。null = 档案没记、也还没观测到。
@@ -419,7 +420,11 @@ internal sealed class LocalApi
                 Bool("cpu_enabled") ?? false,
                 Int("mmio_pl2_w"),
                 n["bios_offsets"] as JsonObject,
-                Bool("xtu_running") == true);
+                Bool("xtu_running") == true,
+                _state?.AmdPptSupported == true,
+                n["amd_mode"] is JsonValue mv && mv.TryGetValue<string>(out var ms) ? ms : null,
+                n["amd_profiles"] as JsonObject, n["amd_live"] as JsonObject,
+                Bool("amd_enabled") == true);
 
             // 截图演练（--fake-xtu）：只改这份 DTO 的显示，不碰后端状态。
             return FakeXtuRunning is { } fake ? info with { XtuRunning = fake } : info;

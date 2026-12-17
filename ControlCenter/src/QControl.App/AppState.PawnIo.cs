@@ -20,6 +20,9 @@ namespace QControl.App;
 /// </summary>
 public sealed partial class AppState
 {
+    internal bool AmdPptSupported => AmdDragonRangePower.IsSupported
+        && _device is { Id: "colorfire-r16-pro", Verified: true, CalibratedForMachine: true };
+
     private readonly object _pawnGate = new();
     private PawnIoSensors? _pawn;
     private long _pawnRetryAt;          // 这个时刻之前不再尝试创建
@@ -36,6 +39,7 @@ public sealed partial class AppState
     /// </summary>
     private PawnIoSensors? Pawn()
     {
+        if (QControl.Hal.Sensors.CpuSensors.IsAmd) return null;
         var cur = _pawn;
         if (cur is not null) return cur;
         if (Environment.TickCount64 < Interlocked.Read(ref _pawnRetryAt)) return null;
@@ -82,8 +86,23 @@ public sealed partial class AppState
     /// </summary>
     public JsonObject PawnioDiag()
     {
-        var (probed, ready, detail) = PawnState();
+        if (QControl.Hal.Sensors.CpuSensors.IsAmd)
+        {
+            // This diagnostic must not issue a mailbox command. Report driver access separately.
+            var opened = PawnIo.Available;
+            return new JsonObject
+            {
+                ["ok"] = opened,
+                ["probed"] = true,
+                ["detail"] = opened ? "PawnIO 可用。AMD 温度取自 EC，功耗取自 Windows 能量计。SMU 仅在手动操作时查询。"
+                                    : PawnIo.LastError,
+                ["lib"] = PawnIo.LibPath,
+                ["amd_ppt_supported"] = AmdPptSupported,
+                ["reads"] = new JsonObject(),
+            };
+        }
         var pawn = Pawn();
+        var (probed, ready, detail) = PawnState();
 
         var reads = new JsonObject();
         if (pawn is not null)

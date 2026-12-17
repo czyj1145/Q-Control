@@ -562,6 +562,13 @@ public sealed partial class AppState
             };
         }
         o["configs"] = cfgs;
+        if (AmdPptSupported)
+        {
+            o["amd_mode"] = mode;
+            o["amd_enabled"] = Truthy(_model.Get(JsonValue.Create(false), "cpu", "amd_enabled"));
+            o["amd_profiles"] = AmdProfilesState();
+            o["amd_live"] = AmdLiveLimits();
+        }
 
         // 「恢复默认」用：这一套的初始值（c1/c2/c3 = 档案里的 35/55/110）。
         var init = InitialCpuConfig(active);

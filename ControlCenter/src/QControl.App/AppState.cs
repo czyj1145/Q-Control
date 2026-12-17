@@ -1137,6 +1137,8 @@ public sealed partial class AppState : IDisposable
                 // 按**所选 CPU 配置**套用功耗墙 + 六路欠压（2026-11-29 起与系统模式脱钩）：
                 // 采样线程只看 `presets.cpu.active`，切系统模式不会碰 MSR。
                 try { WatchCpuConfig(); } catch { /* 套用不许影响采样 */ }
+                // DP118：每档自己的 EC 运行期功耗配置；切档后自动切到本档的值，未配置则释放为默认。
+                try { WatchAmdProfile(perfMode); } catch (Exception e) { Console.Error.WriteLine("[amd-profile] " + e.Message); }
                 if (++_linkTick % LinkTickEvery == 0)
                 {
                     try { WatchProcessLink(perfMode); } catch { /* 联动不许影响采样 */ }

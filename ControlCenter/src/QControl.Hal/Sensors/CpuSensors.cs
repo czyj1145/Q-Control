@@ -27,6 +27,10 @@ public sealed class CpuSensors : IDisposable
     private long _prevUser;
     private bool _primed;
 
+    /// <summary>CPU identity used by exact hardware capability profiles.</summary>
+    public static string ProcessorName => DetectName();
+    public static bool IsAmd => VendorId == "AuthenticAMD";
+
     public CpuSensors()
     {
         _name = DetectName();

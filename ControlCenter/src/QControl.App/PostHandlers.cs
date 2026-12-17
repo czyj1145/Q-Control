@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -7,6 +7,7 @@ using QControl.Core.Devices;
 using QControl.Core.Ec;
 using QControl.Core.FanCurve;
 using QControl.Core.Model;
+using AmdContext = QControl.Core.Power.DragonRangeEnvironment;
 
 namespace QControl.App;
 
@@ -31,6 +32,10 @@ internal static class PostHandlers
             "/api/power/cpu-limit" => CpuTuningSet(req),
             // 三套 CPU 配置（2026-11-29）：切套（active）/ 存套（key + 墙与电压）
             "/api/power/cpu-config" => CpuConfigSet(req, st),
+            "/api/power/amd-ppt" => AmdPptSet(req, st),
+            "/api/power/amd-ppt/read" => AmdPptRead(st),
+            "/api/power/amd-config" => AmdConfigSet(req, st),
+            "/api/power/amd-enabled" => AmdEnabledSet(req, st),
             // 改配置名（只影响显示；/api/model/preset 的 path 白名单不含 cpu，所以走专用口）
             "/api/power/cpu-config/name" => CpuConfigNameSet(req, st),
             "/api/fan/mode" => FanMode(req, st),
@@ -262,6 +267,142 @@ internal static class PostHandlers
         res["saved"] = !profile.IsEmpty && st.SaveCpuConfig(key, profile);
         res["key"] = key;
         return Ok(res);
+    }
+
+    // Use the last sensor frame. Extra EC requests would compete with the normal polling loop.
+    private static AmdContext AmdSnapshot(AppState st)
+    {
+        var perf = st.CachedFrame is { Failed: false, AgeMs: >= 0 and <= 2500 } frame
+                   && Flag(frame.Node, "ec_available") && frame.Node["ec"] is JsonObject ec
+                   && Str(ec["link_state"]) == "ok" && !Flag(ec, "contended")
+            ? frame.Node["perf"] as JsonObject : null;
+        var fan = st.FanGuardState();
+        return new(Str(perf?["mode"]), Num(perf?["apmd"]),
+                   QControl.Hal.Sensors.PowerPlans.ActiveScheme(), QControl.Hal.Sensors.SystemSensors.AcPlugged(),
+                   Flag(fan, "stuck"), Num(fan["last_rescue_at"]), st.Ec.LastPerfApmd?.At);
+    }
+
+    private static JsonObject EncodeContext(AmdContext c) => new()
+    {
+        ["mode"] = c.Mode, ["apmd"] = c.Apmd, ["scheme_guid"] = c.Plan?.ToString(), ["plugged"] = c.Ac,
+        ["fan_alert"] = c.FanAlert, ["last_fan_rescue_at"] = c.RescueTime,
+        ["last_local_mode_write_at"] = c.ModeWriteTime
+    };
+
+    /// <summary>DP118 三档 EC 配置：显式应用到当前档并保存，或恢复本档固件默认。</summary>
+    private static ApiResponse AmdConfigSet(ApiRequest req, AppState st)
+    {
+        if (!TryBody(req, out var body, out var bad)) return bad!;
+        var mode = Str(body["mode"]);
+        if (mode is null || !AppState.AmdModeKeys.Contains(mode)) return BadRequest("mode 必须是 beast / game / office。");
+        if (Str(body["action"]) == "reset") return Ok(st.ResetAmdProfile(mode));
+        if (OptRoundInt(body["spl_w"]) is not { } spl || OptRoundInt(body["sppt_w"]) is not { } sppt
+            || OptRoundInt(body["fppt_w"]) is not { } fppt)
+            return BadRequest("需要 spl_w、sppt_w、fppt_w 整数瓦数。");
+        bool ackOver = body["ack_over_108"] is JsonValue av && av.TryGetValue<bool>(out var a) && a;
+        return Ok(st.SaveAndApplyAmdProfile(mode, spl, sppt, fppt, ackOver));
+    }
+
+    private static ApiResponse AmdEnabledSet(ApiRequest req, AppState st)
+    {
+        if (!TryBody(req, out var body, out var bad)) return bad!;
+        if (body["enabled"] is not JsonValue value || !value.TryGetValue<bool>(out var enabled))
+            return BadRequest("需要 enabled 布尔值。");
+        var result = st.SetAmdProfileEnabled(enabled);
+        return result["ok"] is JsonValue ok && ok.TryGetValue<bool>(out var yes) && yes
+            ? Ok(result) : Forbidden(result["error"]?.GetValue<string>() ?? "AMD 设置未保存。");
+    }
+
+    // A PM table refresh uses an SMU mailbox transaction, so it must be explicitly requested.
+    private static ApiResponse AmdPptRead(AppState st)
+    {
+        if (!st.AmdPptSupported) return Forbidden("未识别到已标定的 R16 Pro DP118 与 8745HX。");
+        var read = QControl.Hal.PawnIo.AmdDragonRangePower.ReadLimits();
+        if (read.Limits is not { } values)
+            return Ok(new JsonObject { ["ok"] = false, ["error"] = read.Message });
+        var context = AmdSnapshot(st);
+        return Ok(new JsonObject
+        {
+            ["ok"] = true, ["message"] = $"{context.Describe()}。{read.Message}", ["context"] = EncodeContext(context),
+            ["slow_w"] = values.Slow, ["fast_w"] = values.Fast, ["stapm_w"] = values.Stapm,
+        });
+    }
+
+    /// <summary>Explicit user action for the supported Dragon Range device. This endpoint is never used for startup replay.</summary>
+    private static ApiResponse AmdPptSet(ApiRequest req, AppState st)
+    {
+        if (!st.AmdPptSupported) return Forbidden("仅适用于已标定的广达版 R16 Pro DP118 与 8745HX。");
+        if (!TryBody(req, out var body, out var bad)) return bad!;
+        if (body["fast_w"] is not JsonValue f || !f.TryGetValue<int>(out var fast)
+            || body["slow_w"] is not JsonValue s || !s.TryGetValue<int>(out var slow))
+            return BadRequest("需要 fast_w 和 slow_w 整数瓦数。");
+
+        var start = AmdSnapshot(st);
+        if (start.FanAlert) return Forbidden("当前有风扇响应告警，已暂停 AMD 功耗设置。请先检查散热状态。");
+        // Retain references only. Never issue sensor queries or format JSON while sampling.
+        var frames = new Dictionary<int, (JsonObject Node, long AgeMs)>();
+        var result = QControl.Hal.PawnIo.AmdDragonRangePower.SetLimits(fast, slow, observe: sample =>
+        {
+            if (st.CachedFrame is { Failed: false, AgeMs: >= 0 and <= 2500 } frame)
+                frames[sample.DueMs] = (frame.Node, frame.AgeMs);
+        });
+        var end = AmdSnapshot(st);
+        var same = start.SameAs(end);
+        var contextText = same switch
+        {
+            true => $"首尾均为 {start.Describe()}。",
+            false => $"首尾环境发生变化，不能确认同档效果。{start.Describe()} → {end.Describe()}。",
+            null => $"首尾信息不全，无法核实环境。{start.Describe()} → {end.Describe()}。"
+        };
+        var message = result.Message + " " + contextText
+            + (start.RescueTime != end.RescueTime ? " 期间检测到风扇保护动作。" : "")
+            + (start.ModeWriteTime != end.ModeWriteTime ? " 期间 Q-Control 下发过性能档位，同档重设也会通知平台。" : "");
+        JsonObject? Encode(QControl.Core.Power.DragonRangePpt? limits)
+            => limits is { } x ? new JsonObject { ["stapm_w"] = x.Stapm, ["slow_w"] = x.Slow, ["fast_w"] = x.Fast } : null;
+        var readback = new JsonArray();
+        foreach (var sample in result.Samples)
+        {
+            JsonObject? sensors = null;
+            if (frames.TryGetValue(sample.DueMs, out var frame))
+            {
+                var gpu = frame.Node["gpu"] as JsonObject;
+                var cpu = frame.Node["cpu"] as JsonObject;
+                var perf = frame.Node["perf"] as JsonObject;
+                sensors = new JsonObject
+                {
+                    ["frame_ts"] = Num(frame.Node["ts"]), ["frame_age_ms"] = frame.AgeMs,
+                    ["mode"] = Str(perf?["mode"]), ["apmd"] = Num(perf?["apmd"]),
+                    ["cpu_package_w"] = Num(cpu?["power"]),
+                    ["gpu_w"] = gpu != null && Flag(gpu, "available") ? Num(gpu["power"]) : null,
+                };
+            }
+            readback.Add(new JsonObject
+            {
+                ["cached_sensors"] = sensors,
+                ["due_ms"] = sample.DueMs,
+                ["elapsed_ms"] = sample.ElapsedMs,
+                ["utc_ms"] = sample.UnixMs,
+                ["stapm_w"] = sample.Limits.Stapm,
+                ["slow_w"] = sample.Limits.Slow,
+                ["fast_w"] = sample.Limits.Fast,
+                ["measured_stapm_w"] = sample.Measured.Stapm,
+                ["measured_slow_w"] = sample.Measured.Slow,
+                ["measured_fast_w"] = sample.Measured.Fast,
+            });
+        }
+        var accepted = new JsonArray(result.Accepted.Select(x => JsonValue.Create(x.Window.ToString())).ToArray());
+        var verified = result.Ok && same == true;
+        var response = new JsonObject
+        {
+            ["ok"] = verified, ["smu_readback_ok"] = result.Ok, ["fast_w"] = fast, ["slow_w"] = slow,
+            ["message"] = message, ["before"] = Encode(result.Before),
+            ["context_start"] = EncodeContext(start), ["context_end"] = EncodeContext(end), ["same_context"] = same,
+            ["accepted"] = accepted, ["readback"] = readback,
+        };
+        if (!verified) response["error"] = message;
+        // Write after the final sample so log I/O cannot shift a measurement deadline.
+        if (result.Samples.Count > 0) Console.WriteLine($"[amd-ppt] {response.ToJsonString()}");
+        return Ok(response);
     }
 
     /// <summary>

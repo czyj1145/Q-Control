@@ -1,4 +1,4 @@
-﻿namespace QControl.App.Http;
+namespace QControl.App.Http;
 
 /// <summary>
 /// 路由表 = **契约的字面清单**：路径、方法与 API 契约一一对应，不多不少。
@@ -61,6 +61,9 @@ internal static class Router
         ["/api/power/cpu-limit"] = "CPU 功耗墙与六路欠压（pl1_w / pl2_w / core_mv … ；需管理员 + PawnIO）",
         // 三套 CPU 配置（2026-11-29 起与系统模式脱钩）：{active} 切套，{key + 墙/电压} 存套
         ["/api/power/cpu-config"] = "三套 CPU 配置的切换 / 保存（active 切套；key + pl1_w … 存套）",
+        ["/api/power/amd-ppt/read"] = "手动读取 AMD STAPM 与 PPT 两个限值，不设置功耗",
+        ["/api/power/amd-ppt"] = "支持的 AMD Dragon Range 机型手动设置 PPT Fast / Slow，硬上限 95 W",
+        ["/api/power/amd-config"] = "DP118 按性能档保存并应用 EC SPL/sPPT/fPPT，或恢复本档默认",
         // 改配置名（只影响显示；/api/model/preset 的节白名单不含 cpu）
         ["/api/power/cpu-config/name"] = "改 CPU 配置名字（key + name，1~16 字）",
         ["/api/display/brightness"] = "内建屏亮度（0~100，WMI；无需管理员）",
