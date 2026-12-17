@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Microsoft.Win32;
 using QControl.Core.Power;
 using QControl.Hal.Sensors;
@@ -30,6 +31,101 @@ public static class AmdDragonRangePower
                 return (limits, $"当前读回 {limits.Describe()}。未设置功耗。");
             }
             catch (Exception ex) { return (null, ex.Message); }
+        }
+    }
+
+    /// <summary>
+    /// 采集用只读探测：不要求机型在写入白名单内，也不发送任何 SMU 设置命令。
+    /// 返回 CPU/主板/BIOS 身份、白名单命中情况、RyzenSMU 识别到的 code name，
+    /// 以及（仅当确认为 Dragon Range 且 PM 表版本匹配时）当前 STAPM / Slow / Fast 限值。
+    /// 供机型采集包标定其它 AMD 机型用；只在用户主动采集时调用。
+    /// </summary>
+    public static JsonObject ProbeForCapture()
+    {
+        var o = new JsonObject();
+        if (!CpuSensors.IsAmd)
+        {
+            o["ok"] = false;
+            o["reason"] = "非 AMD 平台";
+            return o;
+        }
+        o["cpu"] = CpuSensors.ProcessorName;
+        string? maker = null, product = null, bios = null;
+        try
+        {
+            using var k = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
+            maker = k?.GetValue("BaseBoardManufacturer") as string;
+            product = k?.GetValue("BaseBoardProduct") as string;
+            bios = k?.GetValue("BIOSVersion") as string;
+        }
+        catch { /* 注册表读不到就留空，不编造 */ }
+        o["board_manufacturer"] = maker;
+        o["board_product"] = product;
+        o["bios_version"] = bios;
+        var profile = AmdPowerDeviceProfile.Select(CpuSensors.ProcessorName, maker, product, bios);
+        o["matched_profile"] = profile is null ? null : profile.WritePath.ToString();
+        o["supported_for_write"] = IsSupported;
+
+        PawnIoModule? module = null;
+        Mutex? pci = null;
+        var held = false;
+        try
+        {
+            module = PawnIo.LoadModule("RyzenSMU") ?? throw new IOException(PawnIo.LastError ?? "加载 RyzenSMU 模块失败。");
+            pci = new Mutex(false, PciMutexName);
+            try { held = pci.WaitOne(TimeSpan.FromSeconds(2)); }
+            catch (AbandonedMutexException) { held = true; }
+            if (!held) throw new TimeoutException("SMU 通道正被其他程序占用。");
+
+            ulong[] Query(string name, int count)
+            {
+                if (!module.TryExecute(name, [], count, out var output, out var hr))
+                    throw new IOException($"读取 SMU 失败（{name}，0x{hr:X8}）。");
+                return output;
+            }
+
+            var code = Query("ioctl_get_code_name", 1);
+            long? codeName = code.Length > 0 ? (long)code[0] : null;
+            o["code_name"] = codeName;
+            if (codeName != 28)
+            {
+                o["ok"] = false;
+                o["reason"] = $"RyzenSMU 识别为 code {codeName?.ToString() ?? "未知"}，不是已标定的 Dragon Range（28）。";
+                return o;
+            }
+            var pm = Query("ioctl_resolve_pm_table", 2);
+            o["pm_table_version"] = pm.Length > 0 ? $"0x{pm[0]:X8}" : null;
+            o["pm_table_address"] = pm.Length > 1 ? $"0x{pm[1]:X8}" : null;
+            if (pm.Length < 2 || pm[0] != DragonRangePpt.Version)
+            {
+                o["ok"] = false;
+                o["reason"] = $"PM 表版本或地址不匹配（期望 0x{DragonRangePpt.Version:X8}）。";
+                return o;
+            }
+            Query("ioctl_update_pm_table", 0);
+            var words = Query("ioctl_read_pm_table", 3);
+            var limits = DragonRangePpt.Decode(DragonRangePpt.Version, words);
+            var measured = DragonRangePowerValues.Decode(DragonRangePpt.Version, words);
+            o["ok"] = true;
+            o["stapm_w"] = Math.Round((double)limits.Stapm, 2);
+            o["slow_w"] = Math.Round((double)limits.Slow, 2);
+            o["fast_w"] = Math.Round((double)limits.Fast, 2);
+            o["measured_stapm_w"] = measured.Stapm;
+            o["measured_slow_w"] = measured.Slow;
+            o["measured_fast_w"] = measured.Fast;
+            return o;
+        }
+        catch (Exception ex)
+        {
+            o["ok"] = false;
+            o["reason"] = ex.Message;
+            return o;
+        }
+        finally
+        {
+            if (held) { try { pci?.ReleaseMutex(); } catch { } }
+            pci?.Dispose();
+            module?.Dispose();
         }
     }
 

@@ -14,6 +14,7 @@ public sealed class AmdPowerDeviceProfileTests
 
     [Theory]
     [InlineData("AMD Ryzen 7 8845HS", "COLORFIRE", "R16 Pro", "DP118")]
+    [InlineData("AMD Ryzen 9 9850HX", "COLORFIRE", "R16 Pro", "DP118")]
     [InlineData("AMD Ryzen 7 8745HX", "COLORFIRE", "R16 Pro", "DP119")]
     [InlineData("AMD Ryzen 7 8745HX", "Other", "R16 Pro", "DP118")]
     [InlineData(null, "COLORFIRE", "R16 Pro", "DP118")]

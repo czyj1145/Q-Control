@@ -439,6 +439,86 @@ public sealed partial class AppState
     }
 
     /// <summary>
+    /// 采集包里的 AMD 功耗标定段（只读）：EC RAM 256 字节快照（含 0x29/0x2A/0x2B/0x95 关键字段）
+    /// 与 RyzenSMU 只读探测。不写任何 EC 字段或 SMU 命令。
+    /// 采集期对未适配机型放行（与「一键采集 / 观察」同一条闸门）；平时只对可信机型读取。
+    /// </summary>
+    internal JsonObject AmdPowerCaptureBlock(JsonArray notes)
+    {
+        var o = new JsonObject { ["applicable"] = IsAmdPlatform };
+        if (!IsAmdPlatform) return o;
+        o["supported_for_write"] = AmdPptSupported;
+
+        var vendorBlocked = _ecBlock is not null || VendorEcAlive;
+        try
+        {
+            if (_shuttingDown)
+            {
+                o["ec_ram"] = new JsonObject { ["ok"] = false, ["reason"] = "正在关机，未读取。" };
+                notes.Add("AMD EC RAM 未读取：正在关机。");
+            }
+            else if (vendorBlocked)
+            {
+                o["ec_ram"] = new JsonObject { ["ok"] = false, ["reason"] = "原厂控制中心正在运行：EC 通信已暂停。" };
+                notes.Add("AMD EC RAM 未读取：原厂控制中心正在运行。");
+            }
+            else if (!_device.MachineTrusted && !(Adopting || Observing || AdoptStep > 0))
+            {
+                o["ec_ram"] = new JsonObject { ["ok"] = false, ["reason"] = "未适配机型：请在「一键采集」中读取。" };
+                notes.Add("AMD EC RAM 未读取：未适配机型，需在一键采集中读取。");
+            }
+            else
+            {
+                var read = EcRamPort.ReadDetailed(0, 0x100);
+                if (!read.Ok || read.Data is null)
+                {
+                    o["ec_ram"] = new JsonObject { ["ok"] = false, ["reason"] = read.Error ?? "读不到 EC RAM" };
+                    notes.Add("AMD EC RAM 读取失败：" + (read.Error ?? "原因未知"));
+                }
+                else
+                {
+                    var bytes = read.Data;
+                    var arr = new JsonArray();
+                    foreach (var b in bytes) arr.Add(b);
+                    o["ec_ram"] = new JsonObject
+                    {
+                        ["ok"] = true,
+                        ["hex"] = string.Join(' ', bytes.Select(b => b.ToString("X2"))),
+                        ["bytes"] = arr,
+                        ["apmd_0x95"] = bytes[0x95],
+                        ["nspl_0x29"] = bytes[0x29],
+                        ["nspt_0x2A"] = bytes[0x2A],
+                        ["nfpt_0x2B"] = bytes[0x2B],
+                    };
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            o["ec_ram"] = new JsonObject { ["ok"] = false, ["reason"] = e.Message };
+            notes.Add("AMD EC RAM 读取异常：" + e.Message);
+        }
+
+        try
+        {
+            if (vendorBlocked)
+            {
+                o["smu"] = new JsonObject { ["ok"] = false, ["reason"] = "原厂控制中心正在运行：未查询 SMU。" };
+            }
+            else
+            {
+                o["smu"] = AmdDragonRangePower.ProbeForCapture();
+            }
+        }
+        catch (Exception e)
+        {
+            o["smu"] = new JsonObject { ["ok"] = false, ["reason"] = e.Message };
+            notes.Add("AMD SMU 探测异常：" + e.Message);
+        }
+        return o;
+    }
+
+    /// <summary>
     /// AMD 版 CPU 状态：沿用 <see cref="CpuLimitState"/> 的字段名（configs / active / cpu_enabled …），
     /// 另给 `amd_supported` 与 `amd_live`（SMU 当前读回值）。
     /// </summary>

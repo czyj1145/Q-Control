@@ -30,7 +30,7 @@ namespace QControl.App;
 internal static partial class MachineReport
 {
     public const string SchemaId = "qcontrol/machine-report";
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
 
     /// <summary>整组丢弃的硬件分组：网络那组全是 MAC / IP，对适配没用。</summary>
     private static readonly string[] SkipGroups = ["net"];
@@ -68,6 +68,7 @@ internal static partial class MachineReport
             ["ec"] = null,
             ["hardware"] = null,
             ["pawnio"] = null,
+            ["amd_power"] = null,
             ["firmware_pl"] = null,
             ["self_check"] = notes,
         };
@@ -89,6 +90,7 @@ internal static partial class MachineReport
         Step("读 EC 帧…", () => report["ec"] = EcBlock(st, dev, notes));
         Step("读硬件信息…", () => report["hardware"] = HardwareBlock(st, notes));
         Step("读 PawnIO 通道…", () => report["pawnio"] = PawnioBlock(st, notes));
+        Step("读 AMD 功耗数据…", () => report["amd_power"] = st.AmdPowerCaptureBlock(notes));
         Step("读固件功耗墙…", () => report["firmware_pl"] = FirmwarePlBlock(st));
 
         // 头部给一句"为什么你要看这份东西"，省得开发者再解释一遍
@@ -623,6 +625,46 @@ internal static partial class MachineReport
             }
         }
 
+        // ---------------- AMD 功耗标定（只读） ----------------
+        if (r["amd_power"] is JsonObject ap && ap["applicable"]?.ToJsonString() == "true")
+        {
+            Head("AMD 功耗标定（只读）");
+            Kv("写入白名单", ap["supported_for_write"]?.ToJsonString() == "true" ? "命中" : "未命中（仅采集，不写入）");
+            if (ap["ec_ram"] is JsonObject er)
+            {
+                if (er["ok"]?.ToJsonString() == "true")
+                {
+                    Kv("EC RAM", "已读取 256 字节");
+                    Line("    0x29 NSPL=" + er["nspl_0x29"]?.ToJsonString()
+                         + "  0x2A NSPT=" + er["nspt_0x2A"]?.ToJsonString()
+                         + "  0x2B NFPT=" + er["nfpt_0x2B"]?.ToJsonString()
+                         + "  0x95 APMD=" + er["apmd_0x95"]?.ToJsonString());
+                    foreach (var l in HexLines(Str(er["hex"]))) Line("    " + l);
+                }
+                else
+                {
+                    Kv("EC RAM", "未读取：" + (Str(er["reason"]) ?? "原因未知"));
+                }
+            }
+            if (ap["smu"] is JsonObject sm)
+            {
+                var smuOk = sm["ok"]?.ToJsonString() == "true";
+                Kv("SMU 探测", smuOk ? "已读取" : "未读取：" + (Str(sm["reason"]) ?? "原因未知"));
+                if (Str(sm["cpu"]) is { Length: > 0 } acpu) Kv("CPU", acpu);
+                if (Str(sm["board_manufacturer"]) is { Length: > 0 } || Str(sm["board_product"]) is { Length: > 0 })
+                    Kv("主板", Join(" / ", Str(sm["board_manufacturer"]), Str(sm["board_product"])));
+                if (Str(sm["bios_version"]) is { Length: > 0 } abios) Kv("BIOS", abios);
+                if (sm["code_name"] is { } acode) Kv("SMU code", acode.ToJsonString());
+                if (Str(sm["pm_table_version"]) is { Length: > 0 } apm) Kv("PM 表版本", apm);
+                if (smuOk)
+                {
+                    Kv("当前限值", "STAPM " + sm["stapm_w"]?.ToJsonString() + " W / Slow "
+                                  + sm["slow_w"]?.ToJsonString() + " W / Fast "
+                                  + sm["fast_w"]?.ToJsonString() + " W");
+                }
+            }
+        }
+
         // ---------------- 硬件 ----------------
         Head("硬件档案");
         foreach (var g in r["hardware"] as JsonArray ?? new JsonArray())
@@ -657,7 +699,8 @@ internal static partial class MachineReport
         Wrap(sb, "本报告不含：机器序列号、整机 UUID、主板/硬盘序列号、网卡 MAC 与 IP、"
                 + "计算机名、用户名、任何本地文件路径、Wi-Fi 名称。");
         Wrap(sb, "报告里只有：机型号 / BIOS / 主板型号 / 内存与显卡与硬盘的型号 / "
-                + "注册表里像模具代号的键名 / EC 的 32 字节应答。");
+                + "注册表里像模具代号的键名 / EC 的 32 字节应答；AMD 机型另含 EC 256 字节 RAM 快照与 "
+                + "SMU 功耗表读数（只读，用于适配标定）。");
         Line();
 
         return sb.ToString();
