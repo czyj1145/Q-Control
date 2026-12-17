@@ -174,6 +174,9 @@ internal sealed class HistoryChart : FrameworkElement
 
         var n = points.Count;
         var ax = BuildAxis(points);
+        // 1200 秒窗口在插电 0.5 秒采样下约 2400 点：六条线全画会糊成一片、还拖慢每半秒一帧。
+        // 绘制按横坐标密度抽样到约 1.5px 一个点；悬停与窗口平均值仍用全量缓冲。
+        var draw = DrawIndices(points, w - pad * 2);
         foreach (var s in SeriesList)
         {
             if (_hidden.Contains(s.Key)) continue;
@@ -181,7 +184,7 @@ internal sealed class HistoryChart : FrameworkElement
             using (var ctx = geo.Open())
             {
                 var started = false;
-                for (var i = 0; i < n; i++)
+                foreach (var i in draw)
                 {
                     var v = s.Pick(points[i]);
                     if (v is null) { started = false; continue; }        // 缺数据 ⇒ 断线
@@ -379,6 +382,37 @@ internal sealed class HistoryChart : FrameworkElement
     }
 
     // ---------------------------------------------------------------- 小工具
+
+    /// <summary>
+    /// 绘制用的抽样下标：让每帧最多画约「每 1.5px 一个点」。
+    ///
+    /// 为什么需要：1200 秒窗口在插电 0.5 秒采样下有约 2400 点，六条线全画不但糊成一片，
+    /// 每半秒还要重拼 1.4 万个 LineTo。默认 150 秒窗（约 300 点）step = 1，完全不变。
+    /// ⚠️ 悬停与窗口平均值仍走全量 <see cref="_points"/>，抽样只影响"画哪些点"。
+    /// ⚠️ 被跳过的区间里若有任何一条线缺数据，就补一个缺数据下标当断点 ——
+    ///    否则抽样会把「断线」连成假数据（独显直连时没有 GPU 温度那一段）。
+    /// </summary>
+    private static List<int> DrawIndices(IReadOnlyList<HistoryPointsItemDto> p, double plotW)
+    {
+        var n = p.Count;
+        var maxDraw = Math.Max(120, (int)(plotW / 1.5));
+        var step = Math.Max(1, (int)Math.Ceiling(n / (double)maxDraw));
+
+        var idx = new List<int>(n / step + 16);
+        for (var i = 0; i < n; i += step) idx.Add(i);
+        if (idx[^1] != n - 1) idx.Add(n - 1);
+
+        for (var i = 0; i < n; i += step)
+        {
+            var end = Math.Min(n - 1, i + step - 1);
+            for (var j = end; j >= i; j--)
+            {
+                if (SeriesList.Any(s => s.Pick(p[j]) is null)) { idx.Add(j); break; }
+            }
+        }
+        idx.Sort();
+        return idx;
+    }
 
     /// <summary>
     /// 本帧横轴的**时间域**：首点 ts、跨度、是否真的按时间画。
