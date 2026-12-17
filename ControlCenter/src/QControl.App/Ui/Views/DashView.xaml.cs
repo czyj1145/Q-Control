@@ -31,6 +31,7 @@ public partial class DashView : UserControl
 
     private readonly LocalApi _api;
     private bool _exporting;
+    private int _historyTagSec;
 
     internal DashView(LocalApi api)
     {
@@ -39,7 +40,8 @@ public partial class DashView : UserControl
 
         // 卡片上那句「最近 N 秒」必须跟着缓冲的时间窗走 —— 写死字面量就会出现
         // "文案说 150 秒、悬停查到 154 秒前"（2026-11-01 用户报的那次）。
-        HistoryTagText.Text = $"最近 {AppState.HistoryWindowSec} 秒";
+        // 时间窗可在系统页「机型配置」里调，Update 里发现变了会跟着刷新。
+        SetHistoryTag(_api.HistoryWindowSec);
 
         // 卡与卡的间隔（含"左卡给右边距会造出宽度差"的老问题）统一在这里发
         UiKit.ApplyCardGap(CardGrid);
@@ -87,9 +89,18 @@ public partial class DashView : UserControl
     /// </summary>
     public void ApplyTheme() => Chart.SetLight(UiTheme.Palette == UiPalette.Light);
 
+    /// <summary>刷新卡头「最近 N 秒」：时间窗在系统页改过就跟着变（没变不重写文本）。</summary>
+    private void SetHistoryTag(int sec)
+    {
+        if (sec == _historyTagSec) return;
+        _historyTagSec = sec;
+        HistoryTagText.Text = $"最近 {sec} 秒";
+    }
+
     /// <summary>每秒一次。两个参数都可能是 null（没真数据源 / 这一拍读挂了）⇒ 全卡回 "--"，不装。</summary>
     public void Update(StatusDto? status, HistoryDto? history)
     {
+        SetHistoryTag(_api.HistoryWindowSec);
         Chart.SetData(history?.Points);
         RenderAvg(history?.Points);
         // 风扇曲线与散热页圆环共用同一把尺；status 这一拍没来时保留上次的刻度，别把图跳回 5000。

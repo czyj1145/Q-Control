@@ -270,7 +270,8 @@
  },
  "ui": {
   "start_mode": "window",
-  "theme": "dark"
+  "theme": "dark",
+  "history_window_s": 150
  },
  "vendor": {
   "block_autostart": false,

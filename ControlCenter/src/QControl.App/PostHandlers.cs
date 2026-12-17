@@ -6,6 +6,7 @@ using QControl.App.Http;
 using QControl.Core.Devices;
 using QControl.Core.Ec;
 using QControl.Core.FanCurve;
+using QControl.Core.History;
 using QControl.Core.Model;
 
 namespace QControl.App;
@@ -1550,10 +1551,32 @@ internal static class PostHandlers
         if (SwitchPathError(path, body["value"]) is { } switchErr)
             return BadRequest(switchErr);
 
+        // 历史曲线时间窗是数值设置：按 HistoryWindow 归一到合法刻度再落盘（单键写与
+        // ui 节合并两条路都要过），避免写成字符串 / 越界值后界面滑块与缓冲裁剪各算各的。
+        var value = body["value"];
+        if (path[0] == HistoryWindow.ConfigSection)
+        {
+            if (path.Count == 2 && path[1] == HistoryWindow.ConfigKey)
+            {
+                if (Num(value) is not { } raw)
+                    return BadRequest("历史曲线时间必须是数字（秒）");
+                value = JsonValue.Create(HistoryWindow.Normalize(raw));
+            }
+            else if (path.Count == 1 && value is JsonObject uiPatch
+                     && uiPatch.ContainsKey(HistoryWindow.ConfigKey))
+            {
+                if (Num(uiPatch[HistoryWindow.ConfigKey]) is not { } rawMerge)
+                    return BadRequest("历史曲线时间必须是数字（秒）");
+                var normalized = (JsonObject)uiPatch.DeepClone();
+                normalized[HistoryWindow.ConfigKey] = JsonValue.Create(HistoryWindow.Normalize(rawMerge));
+                value = normalized;
+            }
+        }
+
         var r = path.Count == 2 && path[0] == "backlight" && (path[1] is "sync" or "sync_lights")
-                && body["value"] is JsonValue link && link.TryGetValue<bool>(out var linked)
+                && value is JsonValue link && link.TryGetValue<bool>(out var linked)
             ? st.Model.SetBacklightLink(path[1], linked)
-            : st.Model.Set(path, body["value"]);
+            : st.Model.Set(path, value);
 
         // ⚠️ 改了 `light` 节（背光自动熄灭策略）⇒ 状态机里"熄灯前记下的档位"作废。
         //    不重置的话：灯正黑着时用户改了策略，下一拍看到的还是 0 档位 ——

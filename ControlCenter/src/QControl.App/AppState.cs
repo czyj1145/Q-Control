@@ -122,17 +122,15 @@ public sealed partial class AppState : IDisposable
     ///    每拍实际 1.000~1.9 秒（读 EC 0.45s 节流的拍子必然超时且不补偿），
     ///    150 个点的时间跨度天然大于 150 秒。实测：150 点 / 152.077 秒 / 27 拍超时。
     ///    限秒之后点数会浮动（约 145~152），文案和悬停数字才对得上。
+    ///
+    /// 2026-12-17 起可在系统页「机型配置」里调（`presets.ui.history_window_s`），
+    /// 这里**每次现读**（与其它热读配置同规矩）：记事本改 model.json 保存即生效。
+    /// 合法范围 / 刻度 / 点数安全阀统一由 <see cref="HistoryWindow"/> 定。
     /// </summary>
-    // 2026-11-15 注：插电采样提到 0.5 秒后这个窗口里是约 300 点（电池上仍约 75 点），
-    // 而 HistoryMaxPoints 的安全阀留了 600 —— 仍是一倍余量，不用跟着改。
-    public const int HistoryWindowSec = 150;
-
-    /// <summary>
-    /// 缓冲点数的**安全阀**（不是语义上限）。
-    /// 正常情况下 150 秒窗里只有约 150 点；只有墙钟被往回调（NTP / 手动对时）
-    /// 时间裁剪会失效，没有这道闸就会一直堆下去。
-    /// </summary>
-    private const int HistoryMaxPoints = 600;
+    // 2026-11-15 注：插电采样提到 0.5 秒后默认 150 秒窗口里约 300 点（电池上仍约 75 点），
+    // 安全阀按窗口动态放大（见 HistoryWindow.MaxPoints），不再是写死的 600。
+    public int HistoryWindowSec
+        => HistoryWindow.From(_model.Get(HistoryWindow.ConfigSection, HistoryWindow.ConfigKey));
 
     /// <summary>
     /// 采样间隔：**插电 0.5 秒，电池上 2 秒**。

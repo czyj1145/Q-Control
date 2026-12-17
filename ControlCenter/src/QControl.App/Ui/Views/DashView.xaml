@@ -127,7 +127,7 @@
                不是图上这 150 秒 —— 图上只有两分半钟，导它没有任何意义。 -->
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
             <Border Style="{StaticResource CardTag}">
-              <!-- 文案里的秒数由构造函数按 AppState.HistoryWindowSec 赋值，别在这里写死第二份 -->
+              <!-- 文案里的秒数由 DashView 按 LocalApi.HistoryWindowSec 赋值（系统页可调），别在这里写死第二份 -->
               <TextBlock x:Name="HistoryTagText" Text="最近 150 秒" Style="{StaticResource CardTagText}"/>
             </Border>
             <Button x:Name="ExportCsvButton" Style="{StaticResource MiniButton}" Content="导出 CSV"

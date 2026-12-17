@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using QControl.App.Http;
 using QControl.App.Http.Contract;
 using QControl.Core.Devices;
+using QControl.Core.History;
 using QControl.Core.Model;
 
 namespace QControl.App.Ui;
@@ -172,6 +173,12 @@ internal sealed class LocalApi
 
     /// <summary>没有真数据源（没找到 model.json / 初始化失败）时界面要显示"读不到"，别装作有。</summary>
     public bool HasState => _state is not null;
+
+    /// <summary>
+    /// 当前历史曲线时间窗（秒，已按配置归一）。
+    /// 总览页的「最近 N 秒」文案与系统页滑块都读这一份；没有后端（截图 / 自检）时给默认值。
+    /// </summary>
+    public int HistoryWindowSec => _state?.HistoryWindowSec ?? HistoryWindow.DefaultSec;
     public (long AgeMs, bool Failed)? SnapshotFreshness => _state?.SnapshotFreshness;
 
     /// <summary>
@@ -886,14 +893,6 @@ internal sealed class LocalApi
     /// 没有对应的 HTTP GET（同 `CaptureState` / `SavedStartPage`）：同进程读一个布尔值。
     /// </summary>
     public bool WinKeyLocked => _state?.WinKeyLocked ?? false;
-
-    /// <summary>
-    /// 机型配置来源（`factory_specs.source`）：`registry` = 从原厂注册表探到的基准值，
-    /// 其它（含读不到）= 用内置默认配置。系统页「机型配置」卡头那枚 tag 用它。
-    /// </summary>
-    public string? ModelSource
-        => _state?.Model.Get("factory_specs", "source") is JsonValue v && v.TryGetValue<string>(out var s)
-            ? s : null;
 
     /// <summary>
     /// model.json 解析失败的原因（null = 正常）。失败时后端保住上一份配置、拒绝写盘，

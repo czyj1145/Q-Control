@@ -412,21 +412,26 @@ public sealed partial class AppState
         {
             _history.Add(pt);
 
-            // 按**时间**裁，不是按点数 —— 卡片写「最近 150 秒」，缓冲区就必须真的是 150 秒。
+            // 按**时间**裁，不是按点数 —— 卡片写「最近 N 秒」，缓冲区就必须真的是 N 秒。
             // 用最新点的时间戳当基准（而不是 DateTime.Now）：墙钟被回拨时阈值跟着走，
             // 不会把整段历史误判成"过期"。
-            var cut = _history[^1].T - HistoryWindowSec;
+            // 时间窗每次现读配置（默认 150 秒，可在系统页机型配置里调大/调小）：
+            // 调大后从此刻起逐步填满新范围，调小则下一拍立刻裁掉超出部分。
+            var windowSec = HistoryWindowSec;
+            var cut = _history[^1].T - windowSec;
             var drop = 0;
             while (drop < _history.Count - 1 && _history[drop].T < cut) drop++;
             if (drop > 0) _history.RemoveRange(0, drop);
 
             // 安全阀：时间裁剪失效（墙钟被往回调、T 不再单调）时兜底，别让缓冲无限长。
-            if (_history.Count > HistoryMaxPoints)
-                _history.RemoveRange(0, _history.Count - HistoryMaxPoints);
+            // 上限随窗口放大（0.5 秒一拍约 2 点/秒，留一倍余量）。
+            var maxPoints = HistoryWindow.MaxPoints(windowSec);
+            if (_history.Count > maxPoints)
+                _history.RemoveRange(0, _history.Count - maxPoints);
         }
         Interlocked.Increment(ref _histVersion);
 
-        // 落盘（内部按 5 秒节流，见 HistoryStore）。内存里只留 150 点给曲线，
+        // 落盘（内部按 5 秒节流，见 HistoryStore）。内存里只留当前时间窗的点给曲线，
         // 长期数据在 history\hist-*.csv 里 —— 两者互不影响。
         // ⚠️ 任何异常都不许影响采样：历史是附加物，不是采样的前提。
         try

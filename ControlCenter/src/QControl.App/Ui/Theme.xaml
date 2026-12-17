@@ -1459,10 +1459,7 @@
     <Setter Property="Margin" Value="0,4,0,0"/>
   </Style>
 
-  <!-- 机型配置：小标题 + 「可写」徽章（.mcol h3 / em.rw） -->
-  <!-- 「运行配置」小标题：与设置页每行标题同一档（12.5 SemiBold / Txt）。 -->
-  <Style x:Key="CfgTitle" TargetType="TextBlock" BasedOn="{StaticResource SetTitle}"/>
-
+  <!-- 机型配置：「可写」徽章（.mcol em.rw）；原「运行配置」小标题已并入卡头单行 -->
   <Style x:Key="RwTag" TargetType="Border">
     <Setter Property="BorderBrush" Value="{DynamicResource AccBrush}"/>
     <Setter Property="BorderThickness" Value="1"/>

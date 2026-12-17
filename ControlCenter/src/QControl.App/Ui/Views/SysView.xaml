@@ -9,15 +9,16 @@
       ① 存储      —— 物理硬盘档案（型号/容量/总线·介质·健康/卷/温度·寿命/累计读写/固件·序列号）
       ② 电池      —— 电量 / 充放电功率 / 电压 / 满充容量 / 设计容量 / 健康度 / 剩余容量
       ③ 运行状态  —— 内存 / 虚拟内存 / 开机时长 / 网络速率 / 累计收发
-      ④ 机型配置  —— 四条 fancurve/fan 写参数滑块 + 恢复出厂
+      ④ 机型配置  —— 五条滑块（四条 fancurve/fan 写参数 + 历史曲线时间）+ 恢复出厂
 
     ⚠️ 这一页**固定两列**：
        四张卡放三列必然空出一格。
     ⚠️ 顺序即版式：①② 第一行、③④ 第二行（按内容高度配的对）。
     ⚠️ 取不到的数据**整行/整块隐藏**，不留占位（ KvRow.Set(null) 就是干这个的 ）。
-    ⚠️ 机型配置那四条滑块的写法分两半：转速下限/迟滞/最小写入间隔走
-       POST /api/model/preset（presets.fan.*），温度保护墙走 POST /api/fancurve/config
-       —— 两条写口各有各的校验，别"统一"到一个口。
+    ⚠️ 机型配置那五条滑块的写法分三路：转速下限/迟滞/最小写入间隔走
+       POST /api/model/preset（presets.fan.*），温度保护墙走 POST /api/fancurve/config，
+       历史曲线时间走 POST /api/model/preset（presets.ui.history_window_s，只改界面显示不写 EC）
+       —— 各写口有各自的校验，别"统一"到一个口。
   -->
   <UserControl.Resources>
     <ResourceDictionary>
@@ -108,49 +109,46 @@
         <!-- ==================== ④ 机型配置 ==================== -->
         <Border Grid.Row="1" Grid.Column="1" Style="{StaticResource CardBox}">
           <DockPanel>
+            <!-- 卡头单行：图标 + 机型配置 + 可写/只读徽章（原「运行配置」小标题行已并入这里） -->
             <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
               <StackPanel Orientation="Horizontal">
                 <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Sliders}"/>
                 <TextBlock Text="机型配置" Style="{StaticResource CardTitle}"/>
+                <!-- 未适配机型（writes_allowed=false）时徽章变「只读」、四条写 EC 的滑块整块禁掉：
+                     改了也不会下发（曲线连温度都读不到），摆着能点就是骗人。2026-11-02
+                     历史曲线时间只改界面显示、不写 EC，由 code-behind 单独保持可调。 -->
+                <Border x:Name="RwTagHost" Style="{StaticResource RwTag}" Margin="8,0,0,0"
+                        ToolTip="当前机型的 EC 写权限">
+                  <TextBlock x:Name="RwTagText" Text="可写" Style="{StaticResource RwTagText}"/>
+                </Border>
               </StackPanel>
-              <Border Style="{StaticResource CardTag}" HorizontalAlignment="Right">
-                <TextBlock x:Name="ModelTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
-              </Border>
-            </Grid>
-
-            <DockPanel VerticalAlignment="Center">
-              <!-- 小标题行：「运行配置」+「可写」徽章 -->
-              <!-- 未适配机型（writes_allowed=false）时徽章变「只读」、四条滑块整块禁掉：
-                   改了也不会下发（曲线连温度都读不到），摆着能点就是骗人。2026-11-02 -->
-              <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
-                <StackPanel Orientation="Horizontal">
-                  <TextBlock Text="运行配置" Style="{StaticResource CfgTitle}"/>
-                  <Border x:Name="RwTagHost" Style="{StaticResource RwTag}" Margin="6,0,0,0"
-                          ToolTip="当前机型的 EC 写权限">
-                    <TextBlock x:Name="RwTagText" Text="可写" Style="{StaticResource RwTagText}"/>
-                  </Border>
-                </StackPanel>
-              </Grid>
-
-              <!-- 按钮贴底 -->
-              <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,12,0,0">
+              <!-- 右上角：平时只有「恢复出厂」按钮；model.json 解析失败时在它左侧补一枚提示胶囊。
+                   原「使用默认配置」反映的是 factory_specs.source（出厂基准来源），与用户在卡里
+                   改没改配置无关，摆在卡头会被误读，所以正常态不显示。 -->
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Border x:Name="ModelTagHost" Style="{StaticResource CardTag}" Margin="0,0,8,0"
+                        Visibility="Collapsed">
+                  <TextBlock x:Name="ModelTag" Text="model.json 解析失败" Style="{StaticResource CardTagText}"/>
+                </Border>
                 <Button x:Name="ResetButton" Content="恢复出厂" Style="{StaticResource MiniButtonDanger}"
                         Click="Reset_Click"
                         ToolTip="清空 presets 里改过的所有数值，重新探测出厂基准；CPU 的功耗墙与欠压也按当前档的原厂值写回（六路电压回到不偏移）"/>
               </StackPanel>
+            </Grid>
 
-              <!-- 四条滑块 2×2（盒子由 code-behind 造：值/事件都要绑） -->
-              <Grid x:Name="SliderGrid">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                  <RowDefinition Height="*"/>
-                  <RowDefinition Height="*"/>
-                </Grid.RowDefinitions>
-              </Grid>
-            </DockPanel>
+            <!-- 五条滑块两列排布（盒子由 code-behind 造：值/事件都要绑）；
+                 历史曲线时间为长条，占最后一行整行 -->
+            <Grid x:Name="SliderGrid" VerticalAlignment="Center">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="*"/>
+              </Grid.RowDefinitions>
+            </Grid>
           </DockPanel>
         </Border>
       </Grid>

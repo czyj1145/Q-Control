@@ -365,6 +365,7 @@
     "ui": {
       "start_mode": "window",
       "theme": "dark",
+      "history_window_s": 150,
       "osd": true,
       "osd_mode": "vendor_backlight",
       "osd_fan": false,

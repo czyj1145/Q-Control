@@ -387,7 +387,7 @@ internal sealed class HistoryChart : FrameworkElement
     ///    以前 X(i) = pad + i/(N-1)*(W-pad-10)，把"150 个点"当成"150 秒"画。
     ///    采样间隔实际在 1.0~1.9 秒之间抖（EC 0.45s 节流那一拍必然超时），
     ///    于是 1.9 秒的间隔被画得和 1 秒一样宽，图上时间与悬停的「N 秒前」互相矛盾。
-    ///    现在缓冲是 150 秒窗口（<see cref="AppState.HistoryWindowSec"/>），
+    ///    现在缓冲按时间窗裁剪（<see cref="AppState.HistoryWindowSec"/>，默认 150 秒、可在系统页调），
     ///    横轴按 T 的比例铺：左端 = 窗口起点，右端 = 最新点，两边严格对得上。
     /// </summary>
     private readonly record struct Axis(double T0, double Span, bool UseTime);

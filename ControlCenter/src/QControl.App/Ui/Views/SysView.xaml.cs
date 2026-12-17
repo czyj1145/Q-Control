@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using QControl.App.Http.Contract;
 using QControl.App.Ui.Controls;
+using QControl.Core.History;
 using QControl.Core.Text;
 
 namespace QControl.App.Ui.Views;
@@ -16,37 +17,55 @@ namespace QControl.App.Ui.Views;
 ///
 /// 数据来源分两条，别混：
 ///   · 存储/电池/运行状态 = **每秒快照**（主窗口推 <see cref="Update"/>）；
-///   · 机型配置四条滑块 = <see cref="LocalApi.FanState"/>（纯内存，可随取随用），
-///     进页时拉一次、之后每 5 秒对齐一次。
+///   · 机型配置五条滑块 = <see cref="LocalApi.FanState"/>（纯内存，可随取随用），
+///     进页时拉一次、之后每 5 秒对齐一次；历史曲线时间读 <see cref="LocalApi.HistoryWindowSec"/>。
 ///
-/// 写口分两半（别"统一"）：
+/// 写口分三种（别"统一"）：
 ///   · 转速下限 / 迟滞 / 最小写入间隔 → <c>POST /api/model/preset</c>（presets.fan.*）；
-///   · 温度保护墙 → <c>POST /api/fancurve/config</c>（与曲线画布上那条红竖带同一个值）。
+///   · 温度保护墙 → <c>POST /api/fancurve/config</c>（与曲线画布上那条红竖带同一个值）；
+///   · 历史曲线时间 → <c>POST /api/model/preset</c>（presets.ui.history_window_s），
+///     只改界面显示与内存缓冲窗口，**不写 EC**，所以未适配机型也能调。
 ///
 /// 显示纪律：哪一段没数据就整段/整行不出现（<see cref="KvRow.Set(null)"/>），
 /// 绝不摆 "--" 占位；「电量」是卡的主读数，恒显示。
 /// </summary>
 public partial class SysView : UserControl
 {
+    /// <summary>一条滑块的值写到哪里（对应不同的校验与收尾）。</summary>
+    private enum SliderTarget
+    {
+        /// <summary>POST /api/model/preset，path = ["fan", key]。</summary>
+        FanPreset,
+        /// <summary>POST /api/fancurve/config，temp_wall。</summary>
+        FanConfig,
+        /// <summary>POST /api/model/preset，path = ["ui", key]；只改界面显示，不写 EC。</summary>
+        UiPreset,
+    }
+
     /// <summary>
-    /// 四条滑块：key = 写入口的字段名；前三项走 model/preset，temp_wall 走 fancurve/config。
+    /// 五条滑块：key = 写入口的字段名；前三条走 model/preset，temp_wall 走 fancurve/config，
+    /// history_window_s 走 model/preset 的 ui 节。
     /// <see cref="Hint"/> = 悬停说明，null = 不挂。
     /// </summary>
     private sealed record SliderSpec(
-        string Key, string Label, string Unit, double Min, double Max, double Step, int Digits, bool ViaFanConfig,
-        string? Hint = null);
+        string Key, string Label, string Unit, double Min, double Max, double Step, int Digits,
+        SliderTarget Target = SliderTarget.FanPreset, string? Hint = null);
 
     private static readonly SliderSpec[] Sliders =
     [
-        new("min_duty", "转速下限", "%", 30, 60, 1, 0, false),
-        new("hysteresis", "迟滞", "°C", 0.5, 8, 0.5, 1, false,
+        new("min_duty", "转速下限", "%", 30, 60, 1, 0),
+        new("hysteresis", "迟滞", "°C", 0.5, 8, 0.5, 1, Hint:
             "两个作用：① 曲线算出的转速与已写入的相差达到此值才真正写 EC，温度小幅抖动时不会让风扇反复微调；"
             + "② 摸到温度保护墙后，需回落到（墙 − 迟滞）以下才恢复曲线"),
-        new("min_interval", "最小写入间隔", "s", 2, 20, 1, 0, false,
+        new("min_interval", "最小写入间隔", "s", 2, 20, 1, 0, Hint:
             "两次写入 EC 的最小间隔（秒）：转速变化再快，也最多每这么久才调一次，减少 EC 写入；"
             + "切性能档、重新接管、飓风等手动操作不受此限，立即生效"),
-        new("temp_wall", "温度保护墙", "°C", 60, 100, 1, 0, true,
+        new("temp_wall", "温度保护墙", "°C", 60, 100, 1, 0, SliderTarget.FanConfig,
             "CPU / GPU 任一边达到即强制最高转速并告警，回落到（墙 − 迟滞）以下自动恢复曲线"),
+        new(HistoryWindow.ConfigKey, "历史曲线时间", "s", HistoryWindow.MinSec, HistoryWindow.MaxSec,
+            HistoryWindow.StepSec, 0, SliderTarget.UiPreset,
+            $"总览页历史曲线显示的时间范围（{HistoryWindow.MinSec}~{HistoryWindow.MaxSec} 秒）。"
+            + "只影响界面曲线与平均值统计，不写入 EC；调大后从当前时刻起逐步填满新的时间范围"),
     ];
 
     private readonly LocalApi _api;
@@ -140,11 +159,13 @@ public partial class SysView : UserControl
     // ================================================================ 构建
 
     /// <summary>
-    /// 四条滑块各成一个盒子：标签一行、滑块独占下一行铺满整宽。
-    /// 2×2 排布（固定两列：半幅宽下 auto-fit 会排出难看的 3+1）。
+    /// 五条滑块各成一个盒子：标签一行、滑块独占下一行铺满整宽。
+    /// 两列排布（固定两列：半幅宽下 auto-fit 会排出难看的 3+1）；
+    /// 条数为奇数时最后一条（历史曲线时间）恢复长条，横跨两列占满整行。
     /// </summary>
     private void BuildSliders()
     {
+        var rows = (Sliders.Length + 1) / 2;
         for (var i = 0; i < Sliders.Length; i++)
         {
             var spec = Sliders[i];
@@ -195,10 +216,16 @@ public partial class SysView : UserControl
             stack.Children.Add(slider);
             box.Child = stack;
 
-            Grid.SetColumn(box, i % 2);
-            Grid.SetRow(box, i / 2);
-            box.Margin = i % 2 == 0 ? new Thickness(0, 0, 6, 12) : new Thickness(6, 0, 0, 12);
-            if (i >= 2) box.Margin = i % 2 == 0 ? new Thickness(0, 0, 6, 0) : new Thickness(6, 0, 0, 0);
+            var row = i / 2;
+            var col = i % 2;
+            var span = Sliders.Length % 2 == 1 && i == Sliders.Length - 1 ? 2 : 1;
+            Grid.SetRow(box, row);
+            Grid.SetColumn(box, col);
+            Grid.SetColumnSpan(box, span);
+            var bottom = row < rows - 1 ? 12 : 0;
+            box.Margin = span == 2
+                ? new Thickness(0, 0, 0, bottom)
+                : col == 0 ? new Thickness(0, 0, 6, bottom) : new Thickness(6, 0, 0, bottom);
             SliderGrid.Children.Add(box);
             _cfgSliders.Add((box, value, slider, spec));
 
@@ -216,7 +243,7 @@ public partial class SysView : UserControl
 
     /// <summary>
     /// 重新对齐这一页的"一次性数据"（重复点击侧栏「系统」时由 MainWindow 调）：
-    /// 机型配置（卡头 tag + 四条滑块）改过 model.json 之后靠它回填，不用切页再切回来。
+    /// 机型配置（卡头徽章 + 五条滑块）改过 model.json 之后靠它回填，不用切页再切回来。
     /// 滑块回写有 <see cref="_cfgSyncing"/> 闸着，不会顺手写一遍盘。
     /// </summary>
     public void Refresh()
@@ -261,12 +288,13 @@ public partial class SysView : UserControl
     }
 
     /// <summary>
-    /// 这台机器到底能不能写 EC —— 决定「可写/只读」徽章和四条滑块能不能点。
+    /// 这台机器到底能不能写 EC —— 决定「可写/只读」徽章和 EC 参数滑块能不能点。
     ///
     /// 为什么需要（2026-11-02 用 `--device quanta-gmwmi-generic` 预览才看见）：
-    /// 未适配机型上那四条滑块照旧能拖、徽章还写着「可写」，而写入口其实关着 ——
+    /// 未适配机型上那几条滑块照旧能拖、徽章还写着「可写」，而写入口其实关着 ——
     /// 拖完什么都不会发生（曲线连温度都读不到）。这是最典型的"骗人的界面"。
     /// ⚠️ 只改可视状态，不改值：配置本身照旧由 model.json 决定。
+    /// ⚠️ 历史曲线时间只改界面显示、不写 EC ⇒ 未适配机型也保持可调，不跟着置灰。
     /// </summary>
     private void RenderWritable(StatusDto status)
     {
@@ -281,14 +309,17 @@ public partial class SysView : UserControl
                 : "当前机型未标定 EC 写权限：这几项改了也不会下发（见 docs/DEVICES.md）";
         }
 
-        if (SliderGrid is not null)
+        foreach (var (box, _, _, spec) in _cfgSliders)
         {
-            SliderGrid.IsEnabled = writable;
-            // WPF 的 Grid 不会自己变灰（只有模板化的控件才会）⇒ 显式压一档透明度，
+            var ecParam = spec.Target != SliderTarget.UiPreset;
+            var on = writable || !ecParam;
+            box.IsEnabled = on;
+            // WPF 的 Border 不会自己变灰（只有模板化的控件才会）⇒ 显式压一档透明度，
             // 让人一眼看出"这些不是能拖的东西"。不是装饰动效，是状态。
-            SliderGrid.Opacity = writable ? 1.0 : 0.55;
-            SliderGrid.ToolTip = writable
-                ? null
+            box.Opacity = on ? 1.0 : 0.55;
+            if (!ecParam) continue;
+            box.ToolTip = on
+                ? spec.Hint
                 : "这台机器还没有标定 EC 写入：参数可以看，但不会生效";
         }
     }
@@ -486,14 +517,21 @@ public partial class SysView : UserControl
 
     // ================================================================ 机型配置
 
-    /// <summary>卡头 tag：解析失败必须明说（后端此时保住上一份配置且拒绝写盘）。</summary>
+    /// <summary>
+    /// 卡头状态胶囊只在 model.json 解析失败时出现（原因挂悬停提示）。
+    /// 正常时整枚隐藏：原先的「使用默认配置 / 原厂值已探测」读的是 factory_specs.source
+    /// （出厂基准来自注册表探测还是内置兜底），与用户在卡片里改没改配置无关，
+    /// 改完滑块仍显示「使用默认配置」会被误读成改动没生效。
+    /// </summary>
     private void LoadModelTag()
     {
-        ModelTag.Text = _api.ModelLoadError is { } err
-            ? "model.json 解析失败"
-            : _api.ModelSource == "registry" ? "原厂值已探测" : "使用默认配置";
-        if (_api.ModelLoadError is not null)
-            ModelTag.ToolTip = _api.ModelLoadError;
+        var err = _api.ModelLoadError;
+        ModelTagHost.Visibility = err is null ? Visibility.Collapsed : Visibility.Visible;
+        if (err is not null)
+        {
+            ModelTag.Text = "model.json 解析失败";
+            ModelTag.ToolTip = err;
+        }
     }
 
     private void LoadFanConfig()
@@ -508,7 +546,8 @@ public partial class SysView : UserControl
         if (_cfgPending.Count > 0) return;
 
         var fan = _api.FanState();
-        if (fan is null) return;
+        // fan 状态读不到时四条 EC 参数滑块保持原值，但历史曲线时间是纯界面设置，
+        // 仍要按配置回写（不能跟着 fan 一起早退，否则改过的秒数会停在旧显示上）。
         if (!_cfgLoaded) _cfgLoaded = true;
 
         // ⚠️ 回写期间必须挂起 ValueChanged（见 _cfgSyncing 的说明）：
@@ -520,16 +559,17 @@ public partial class SysView : UserControl
             {
                 var now = spec.Key switch
                 {
-                    "min_duty" => fan.MinDuty,
-                    "hysteresis" => fan.Hysteresis,
-                    "min_interval" => fan.MinInterval,
-                    "temp_wall" => fan.TempWall,
+                    "min_duty" => fan?.MinDuty,
+                    "hysteresis" => fan?.Hysteresis,
+                    "min_interval" => fan?.MinInterval,
+                    "temp_wall" => fan?.TempWall,
+                    HistoryWindow.ConfigKey => _api.HistoryWindowSec,
                     _ => null,
                 };
                 if (now is not { } v) continue;
 
                 // ⚠️ 数值必须带单位（% / °C / s）—— 值后面紧跟 " " + spec.Unit。
-                //    漏拼 spec.Unit 会让"运行配置"四条滑块只剩裸数字、读不懂。
+                //    漏拼 spec.Unit 会让机型配置五条滑块只剩裸数字、读不懂。
                 value.Text = v.ToString(spec.Digits == 0 ? "F0" : "F1", CultureInfo.InvariantCulture) + " " + spec.Unit;
                 // 手指还按在滑块上时别回写（否则拖到一半被拽回去）
                 if (!slider.IsMouseCaptureWithin && Math.Abs(slider.Value - v) > 0.001)
@@ -585,21 +625,32 @@ public partial class SysView : UserControl
                 var shown = value.ToString(spec.Digits == 0 ? "F0" : "F1", CultureInfo.InvariantCulture) + " " + spec.Unit;
 
                 JsonObject body;
-                if (spec.ViaFanConfig)
+                string endpoint;
+                switch (spec.Target)
                 {
-                    body = new JsonObject { ["temp_wall"] = value };
-                }
-                else
-                {
-                    body = new JsonObject
-                    {
-                        ["path"] = new JsonArray("fan", spec.Key),
-                        ["value"] = value,
-                    };
+                    case SliderTarget.FanConfig:
+                        endpoint = "/api/fancurve/config";
+                        body = new JsonObject { ["temp_wall"] = value };
+                        break;
+                    case SliderTarget.UiPreset:
+                        endpoint = "/api/model/preset";
+                        body = new JsonObject
+                        {
+                            ["path"] = new JsonArray(HistoryWindow.ConfigSection, spec.Key),
+                            ["value"] = value,
+                        };
+                        break;
+                    default:
+                        endpoint = "/api/model/preset";
+                        body = new JsonObject
+                        {
+                            ["path"] = new JsonArray("fan", spec.Key),
+                            ["value"] = value,
+                        };
+                        break;
                 }
 
-                var result = await Task.Run(() => _api.Post(
-                    spec.ViaFanConfig ? "/api/fancurve/config" : "/api/model/preset", body));
+                var result = await Task.Run(() => _api.Post(endpoint, body));
                 results.Add((result.Ok,
                     result.Ok ? $"{spec.Label}：{shown}" : result.Why($"{spec.Label}保存失败"),
                     spec.Label));
