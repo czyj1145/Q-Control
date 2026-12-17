@@ -246,7 +246,11 @@ public partial class SysView : UserControl
             _netRate.SetAlways("读取中…");
             _netRecv.Set(null);
             _netSent.Set(null);
+            // ⚠️ 连内容签名一起清。磁盘档案是静态的，下一帧若是同一批盘，签名不会变；
+            //    只清可视树而留着 _driveSig，RenderDrives 会因 sig 相同提前返回，
+            //    盘盒再也不会重建 —— 卡头报着容量、卡里却永远空（2026-12-17 报障）。
             DrivesHost.Children.Clear();
+            _driveSig = null;
             return;
         }
 
