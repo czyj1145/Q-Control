@@ -228,6 +228,8 @@ public sealed partial class AppState
             // 走配置而不是 SetCpuConfigEnabled(false)：后者会立刻写 MSR，而这里可能连 PawnIO
             // 都还没就绪；本进程不再重放，重启后 MSR 本来就是固件值。
             _model.Set(["cpu", "enabled"], JsonValue.Create(false));
+            // AMD 的 EC 覆盖不随 MSR 一起在重启时归零：蓝屏降级时一并释放回固件默认。
+            if (IsAmdPlatform) TryReleaseAmdOverrides("上次蓝屏自动关闭 CPU 调校");
             turned.Add("CPU 调校（功耗墙与欠压）");
             names.Add("CPU 调校");
         }

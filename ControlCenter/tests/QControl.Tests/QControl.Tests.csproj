@@ -24,6 +24,7 @@
 
   <!-- 与主程序/安装器共用同一份交接逻辑，单测用 DirectoryOverride 挪到临时目录。 -->
   <ItemGroup>
+    <Compile Include="..\..\src\QControl.Hal\Wmi\WmiSessionCache.cs" Link="Wmi\WmiSessionCache.cs" />
     <Compile Include="..\..\src\Shared\UpdateHandoff.cs" Link="Shared\UpdateHandoff.cs" />
     <!-- 卸载前读/清原厂抑制配置的解析逻辑（安装器是 net48，不能直接引主程序）。 -->
     <Compile Include="..\..\src\Shared\VendorRelease.cs" Link="Shared\VendorRelease.cs" />

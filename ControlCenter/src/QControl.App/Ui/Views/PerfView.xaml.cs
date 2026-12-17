@@ -1105,12 +1105,13 @@ public partial class PerfView : UserControl
     {
         // 诊断：这一块的内容只在**变化时**打一行（5 秒一趟，别刷日志）。
         // 2026-11-28 排「PL1/PL2 一直显示读取中」用的：能一眼分开"没读到"与"读到了没渲染"。
-        var sig = $"{p.Vendor}/{p.PlAvailable}/{p.Pl1}/{p.Pl2}/{p.VoltAvailable}/{p.TsRunning}/{p.XtuRunning}/{p.TuneReason}";
+        var sig = $"{p.Vendor}/{p.PlAvailable}/{p.Pl1}/{p.Pl2}/{p.VoltAvailable}/{p.TsRunning}/{p.XtuRunning}/{p.TuneReason}/{p.AmdSupported}";
         if (sig != _cpuSig)
         {
             _cpuSig = sig;
             Console.WriteLine("[cpu] " + sig);
         }
+        var isAmd = string.Equals(p.Vendor ?? _cpuVendor, "amd", StringComparison.OrdinalIgnoreCase);
 
         // ⚠️ 必须在**覆盖 _pl1/_pl2 之前**判"用户有没有拖过没应用的墙"：
         //    这里比的是"滑块上的值 vs 上一次真值"。若先赋值再比，等于拿新真值和还没回填的
@@ -1182,11 +1183,12 @@ public partial class PerfView : UserControl
         var hasVolt = p.VoltAvailable && p.CoreMv is not null && p.CacheMv is not null
                       && p.GtMv is not null && p.GtUnsliceMv is not null
                       && p.SaMv is not null && p.ECacheMv is not null;
+        var hasAmd = isAmd && p.AmdSupported;
 
         // 2026-11-29：CPU 调校整块搬进了 CpuTuningPanel（进入后替换整张卡），这张卡不再直接调 CPU，
-        // 只摆一行入口（有通道才摆 —— 没有可调的东西就不给入口）。
+        // 只摆一行入口（有通道才摆 —— 没有可调的东西就不给入口；AMD 已适配机型同样给入口）。
         CpuTuningBlock.Visibility = Visibility.Collapsed;
-        CpuEntry.Visibility = hasPl || hasVolt ? Visibility.Visible : Visibility.Collapsed;
+        CpuEntry.Visibility = hasPl || hasVolt || hasAmd ? Visibility.Visible : Visibility.Collapsed;
         CpuCfgSwitch.IsOn = p.CpuEnabled;
         // 「这块现在不能用」= 总开关关掉 **或 ThrottleStop 在跑** ⇒ 整块变灰（含总开关）。
         // ⚠️ 2026-11-29 用户两次要求过这一条（「TS 接管时 CPU 配置怎么没变灰」）：
@@ -1201,25 +1203,31 @@ public partial class PerfView : UserControl
         // ⚠️ TS / XTU 在跑 ⇒ 连「详细 ›」也不让点（2026-11-29 21:34 用户：「改成详细也不能点」，
         //    推翻当天早些时候"别拦门、进去看看"的那条）：进去看到的每个控件都是灰的，
         //    放人进去只是白跑一趟。总开关关掉同款处理。XTU 与 TS 口径一致。
-        var cpuLocked = !p.CpuEnabled || locked;
+        var cpuLocked = !p.CpuEnabled || locked || (isAmd && !p.AmdSupported);
         CpuDetailLink.IsHitTestVisible = !cpuLocked;
         CpuDetailLink.Opacity = cpuLocked ? 0.4 : 1.0;
         // 三行的灰来自 PlanRow 模板的禁用触发器（IsEnabled=false 时整行 0.45），
         // 这里**只管标题**那一行 —— 别再给 CfgRows 叠一层 opacity，叠加会暗到看不见字。
         CpuEntryLabel.Opacity = cpuLocked ? 0.45 : 1.0;
-        CpuCfgSwitch.IsEnabled = !locked;
+        CpuCfgSwitch.IsEnabled = !locked && (!isAmd || p.AmdSupported);
         CpuCfgSwitch.ToolTip = tsOn
             ? "ThrottleStop 正在运行：它守着功耗墙与偏移电压，这里改了也会被它改回 —— 请先退出"
             : xtuOn
                 ? "Intel XTU 正在运行：它会在应用配置或系统恢复时改写同一批 MSR —— 请先退出"
-                : "CPU 配置总开关：关闭后交回固件功耗墙，不再按配置写 CPU";
+                : isAmd && !p.AmdSupported
+                    ? "当前 AMD 机型尚未完成适配：CPU 配置暂不可启用"
+                    : isAmd
+                        ? "CPU 配置总开关：关闭后交回固件默认，不再按配置写 CPU"
+                        : "CPU 配置总开关：关闭后交回固件功耗墙，不再按配置写 CPU";
         CpuDetailLink.ToolTip = tsOn
             ? "ThrottleStop 正在运行：CPU 配置整块只读（连这里也进不去），请先退出"
             : xtuOn
                 ? "Intel XTU 正在运行：CPU 配置整块只读（连这里也进不去），请先退出 XTU"
-                : !p.CpuEnabled
-                    ? "CPU 配置总开关已关闭：请先打开开关"
-                    : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）";
+                : isAmd && !p.AmdSupported
+                    ? "当前 AMD 机型尚未完成适配：CPU 功耗配置暂不可用"
+                    : !p.CpuEnabled
+                        ? "CPU 配置总开关已关闭：请先打开开关"
+                        : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）";
         // 外面这张卡能"看 + 切"三套配置（但不能调数值，调数值要进详细视图）。
         if (p.Configs is { } cfgAll)
         {
@@ -1230,11 +1238,23 @@ public partial class PerfView : UserControl
                 var name = Str(c, "name") ?? AppState.CpuConfigLabel(key);
                 _cfgNames[key].Text = name;
                 if (_cfgEdits[key].Visibility != Visibility.Visible) _cfgEdits[key].Text = name;
-                var p1 = Int(c, "pl1_w");
-                var p2 = Int(c, "pl2_w");
-                _cfgVals[key].Text = p1 is { } w1 ? w1 + (p2 is { } w2 ? " / " + w2 : "") + " W" : "—";
+                if (isAmd)
+                {
+                    var a1 = Int(c, "spl_w");
+                    var a2 = Int(c, "sppt_w");
+                    var a3 = Int(c, "fppt_w");
+                    _cfgVals[key].Text = a1 is { } x1
+                        ? x1 + (a2 is { } x2 ? " / " + x2 : "") + (a3 is { } x3 ? " / " + x3 : "") + " W"
+                        : "固件默认";
+                }
+                else
+                {
+                    var p1 = Int(c, "pl1_w");
+                    var p2 = Int(c, "pl2_w");
+                    _cfgVals[key].Text = p1 is { } w1 ? w1 + (p2 is { } w2 ? " / " + w2 : "") + " W" : "—";
+                }
                 btn.Style = (Style)FindResource(key == _activeConfig ? "PlanRowOn" : "PlanRow");
-                btn.IsEnabled = p.CpuEnabled && !locked;   // 总开关关掉 / TS、XTU 在跑 ⇒ 都不能切
+                btn.IsEnabled = p.CpuEnabled && !locked && (!isAmd || p.AmdSupported);   // 总开关关掉 / TS、XTU 在跑 ⇒ 都不能切
             }
         }
 
@@ -1242,7 +1262,8 @@ public partial class PerfView : UserControl
         // （2026-11-28 用户要求：不支持的不隐藏，改成滑块和按钮变灰、不可点击不可拖动）。
         // 原因只写在卡头那个状态标签上（<see cref="SyncCpuState"/>）+ 它的悬停说明，
         // 这里不再重复一行橙字 —— 同一件事说两遍反而让人以为出了两个问题。
-        if (!hasPl && !hasVolt)
+        // AMD 已适配机型走 EC 通道，不参与下面这段 Intel MSR 的"不可用"分支。
+        if (!hasPl && !hasVolt && !hasAmd)
         {
             TsInfo.Visibility = Visibility.Collapsed;   // 通道都读不到 ⇒ 没有"接管中的值"可摆
             CpuTuningBlock.Visibility = Visibility.Visible;
@@ -1352,7 +1373,7 @@ public partial class PerfView : UserControl
                 ? $"BIOS/DPTF 按当前系统模式维护的 PL1 是 {cap1} W（原厂切档只改它、不写 MSR）。"
                   + $"CPU 取它与 MSR 中更严的一份：这里设得再高，长时功耗也只有 {cap1} W。"
                 : null;
-        var overview = ConfigsText(_configs);
+        var overview = ConfigsText(_configs, isAmd);
         Pl1Value.ToolTip = tip is null ? overview
                          : overview is null ? tip
                          : tip + "\n" + overview;
@@ -1497,7 +1518,7 @@ public partial class PerfView : UserControl
     /// 挂在 PL1 读数的悬停里，不占布局，也不用切过去看。
     /// `saved:false` 的套后面标"（初始值）"：还没落盘的默认值。
     /// </summary>
-    private static string? ConfigsText(JsonObject? configs)
+    private static string? ConfigsText(JsonObject? configs, bool amd = false)
     {
         if (configs is null) return null;
 
@@ -1506,10 +1527,20 @@ public partial class PerfView : UserControl
         {
             if (configs[key] is not JsonObject m) continue;
             int? W(string k) => m[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
-            if (W("pl1_w") is not { } p1) continue;
-            var p2 = W("pl2_w");
             var saved = m["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var b) && b;
             var name = Str(m, "name") ?? AppState.CpuConfigLabel(key);
+            if (amd)
+            {
+                if (W("spl_w") is not { } s1) continue;
+                var s2 = W("sppt_w");
+                var s3 = W("fppt_w");
+                parts.Add($"{name} {s1}"
+                          + (s2 is { } q1 ? $" / {q1}" : "") + (s3 is { } q2 ? $" / {q2}" : "")
+                          + " W" + (saved ? "" : "（固件默认）"));
+                continue;
+            }
+            if (W("pl1_w") is not { } p1) continue;
+            var p2 = W("pl2_w");
             parts.Add($"{name} {p1}"
                       + (p2 is { } q ? $" / {q}" : "") + " W" + (saved ? "" : "（初始值）"));
         }
@@ -1895,6 +1926,11 @@ public partial class PerfView : UserControl
         //    轮询先发后到时这次点击的判定会被自己丢掉（= 点了没反应）。
         Offload(() => _api.CpuPower(), st =>
         {
+            if (string.Equals(st.Vendor, "amd", StringComparison.OrdinalIgnoreCase) && !st.AmdSupported)
+            {
+                Toast("当前 AMD 机型尚未完成适配：CPU 功耗配置暂不可用", false);
+                return;
+            }
             if (!st.CpuEnabled)
             {
                 Toast("CPU 配置总开关已关闭：先打开开关", false);
@@ -2053,11 +2089,27 @@ public partial class PerfView : UserControl
         var reason = p.TuneReason ?? "";
         var vendor = p.Vendor ?? _cpuVendor;
 
-        if (p.PlAvailable && p.VoltAvailable)
+        if (vendor is "amd")
+        {
+            if (p.AmdSupported)
+            {
+                // 已标定 AMD 机型（R16 Pro DP118）：CPU 功耗配置走 EC 通道，SMU 回读确认。
+                text = "就绪";
+                tip = "AMD 平台（已标定机型）：CPU 配置通过 EC 写入 SPL / sPPT / fPPT，并用 SMU 回读确认。\n"
+                      + "其它 AMD 机型未适配，不开放写入。";
+            }
+            else
+            {
+                text = "未适配 AMD";
+                tip = "本机 CPU 是 AMD，但当前机型尚未完成适配：CPU 功耗配置只对已标定的机型开放，"
+                      + "本机不写入任何 EC 字段。";
+            }
+        }
+        else if (p.PlAvailable && p.VoltAvailable)
         {
             text = "就绪";
         }
-        else if (vendor is "amd" or "other")
+        else if (vendor is "other")
         {
             // 2026-11-28 用户要求：不支持的原因**就写在这个标签上**，别让人去重装驱动。
             // 非 Intel 平台上这两块永远是灰的（下面 RenderCpuPower 会置灰而不收起）。

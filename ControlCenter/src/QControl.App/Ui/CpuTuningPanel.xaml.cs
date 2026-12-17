@@ -60,6 +60,12 @@ internal partial class CpuTuningPanel : UserControl
 
     private readonly Dictionary<string, int> _baseMv = new(StringComparer.Ordinal);
 
+    /// <summary>当前渲染的是不是 AMD 平台（按 CPU 厂商自动切换：Intel 显示 PL1/PL2+六路欠压，AMD 显示 SPL/sPPT/fPPT）。</summary>
+    private bool _amd;
+    private int? _spl, _sppt, _fppt;
+    private int? _baseSpl, _baseSppt, _baseFppt;
+    private bool _amdSaved;
+
     /// <summary>正在改名的那一套（null = 不在改名）。**唯一**的改名状态源，别再拿 TextBox.Visibility 判。</summary>
     private string? _renaming;
 
@@ -104,6 +110,24 @@ internal partial class CpuTuningPanel : UserControl
             if (_syncing) return;
             Pl2Value.Text = CpuPowerLimit.Label((int)Math.Round(e.NewValue));
             RefreshPlPairState();
+        };
+        SplSlider.ValueChanged += (_, e) =>
+        {
+            if (_syncing) return;
+            SplValue.Text = WattsLabel((int)Math.Round(e.NewValue));
+            RefreshAmdPairState();
+        };
+        SpptSlider.ValueChanged += (_, e) =>
+        {
+            if (_syncing) return;
+            SpptValue.Text = WattsLabel((int)Math.Round(e.NewValue));
+            RefreshAmdPairState();
+        };
+        FpptSlider.ValueChanged += (_, e) =>
+        {
+            if (_syncing) return;
+            FpptValue.Text = WattsLabel((int)Math.Round(e.NewValue));
+            RefreshAmdPairState();
         };
 
         // 每次变成可见（进入这个视图）都重新拉一次真值 —— 外面可能刚切过系统模式 / 配置。
@@ -198,6 +222,7 @@ internal partial class CpuTuningPanel : UserControl
         //    Render 会把翻转前的旧状态再画一遍：TS 明明已接管，滑块/按钮却又被解锁。
         //    这里只让旧帧作废，**不**重拉配置：重拉会冲掉用户拖了但没点「应用」的草稿。
         _reloadSeq++;
+        if (_amd) return;      // AMD 平台没有 TS/XTU 接管这一说，锁状态只由 RenderAmd 维护
         ApplyLockState(p);
     }
 
@@ -410,6 +435,19 @@ internal partial class CpuTuningPanel : UserControl
     {
         _active = p.ActiveConfig ?? "c1";
 
+        // 按 CPU 厂商自动切换：AMD 机型（已标定 R16 Pro）显示 SPL/sPPT/fPPT，其余仍是 Intel 的 PL1/PL2+六路欠压。
+        var isAmd = string.Equals(p.Vendor, "amd", StringComparison.OrdinalIgnoreCase);
+        if (isAmd != _amd)
+        {
+            _amd = isAmd;
+            ApplyPlatformVisibility();
+        }
+        if (_amd)
+        {
+            RenderAmd(p);
+            return;
+        }
+
         // ⚠️ 这里的滑块编辑的是**这一套配置**，不是"CPU 此刻的读数"（2026-11-29 用户报
         //    「TS 的配置怎么会显示在我们的 CPU 配置里面」）：以前回填的是 MSR 实时值，
         //    ThrottleStop 一开、或者它刚退出把值留在寄存器里，面板上摆的就是**它的**数值，
@@ -440,27 +478,7 @@ internal partial class CpuTuningPanel : UserControl
         Pl1Slider.Maximum = Math.Max(CpuPowerLimit.Pl1Max, shownPl1 ?? 0);
         Pl2Slider.Maximum = Math.Max(CpuPowerLimit.Pl2Max, shownPl2 ?? 0);
 
-        foreach (var key in AppState.CpuConfigKeys)
-        {
-            if (!_rows.TryGetValue(key, out var btn)) continue;
-            if (p.Configs?[key] is JsonObject cfg)
-            {
-                var v1 = Int(cfg, "pl1_w");
-                var v2 = Int(cfg, "pl2_w");
-                var name = Str(cfg, "name") ?? AppState.CpuConfigLabel(key);
-                _nameLabels[key].Text = name;
-                if (_nameEdits[key].Visibility != Visibility.Visible) _nameEdits[key].Text = name;
-                _vals[key].Text = v1 is { } a
-                    ? $"{a}" + (v2 is { } c ? $" / {c}" : "") + " W"
-                    : "—";
-            }
-
-            // 和电源计划同一套选中态（描边 + 淡底），不用额外的"当前"字样
-            btn.Style = (Style)FindResource(key == _active ? "PlanRowOn" : "PlanRow");
-            // ⚠️ TS 在跑 ⇒ 也不能切（2026-11-29 用户要求「TS 接管时变灰」）：切套就是要写 MSR，
-            //    写进去会被它改回，点下去只会得到一句"先退出它" —— 不如直接灰掉。
-            btn.IsEnabled = p.CpuEnabled && !_busy && !tsOn;
-        }
+        RenderConfigRows(p);
 
         _syncing = true;
         if (shownPl1 is { } raw1) Pl1Slider.Value = raw1;
@@ -719,6 +737,17 @@ internal partial class CpuTuningPanel : UserControl
         if (_api is null || _busy) return;
         var api = _api;
         RetryButton.IsEnabled = false;
+        if (_amd)
+        {
+            Write(() => api.RecoverCpuChannel(), p =>
+            {
+                var live = p.AmdLive;
+                var ok = live?["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+                var why = live?["error"] is JsonValue ev && ev.TryGetValue<string>(out var es) ? es : "原因未知";
+                Notice?.Invoke(ok ? "已重新读取 SMU 限值。" : "读取仍失败：" + why, ok);
+            });
+            return;
+        }
         Write(() => api.RecoverCpuChannel(), p =>
         {
             var ok = p.PlAvailable || p.VoltAvailable || p.MmioPl2 is not null;
@@ -741,6 +770,11 @@ internal partial class CpuTuningPanel : UserControl
     private void Apply_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
+        if (_amd)
+        {
+            ApplyAmd_Click();
+            return;
+        }
         var api = _api;
 
         // 防线：TS 在跑时按钮已是灰的，这条只为挡住"回车 / 连点"这类绕过路径。
@@ -825,6 +859,11 @@ internal partial class CpuTuningPanel : UserControl
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
+        if (_amd)
+        {
+            ResetAmd_Click();
+            return;
+        }
         var api = _api;
         var key = _active;
         var name = _nameLabels.TryGetValue(key, out var l) ? l.Text : key;
@@ -867,6 +906,240 @@ internal partial class CpuTuningPanel : UserControl
 
     // 总开关**不在这里**（2026-11-29 用户要求从详情里去掉）：它只在外面「系统模式」卡上，
     // 关着的时候进不来这个视图（外面那颗「详细 ›」置灰且不可点）。
+
+    // ================================================================ AMD 平台（SPL / sPPT / fPPT）
+
+    private static string WattsLabel(int w) => $"{w} W";
+
+    private static double? Num(JsonObject? o, string key)
+    {
+        if (o?[key] is not JsonValue v) return null;
+        if (v.TryGetValue<double>(out var d)) return d;
+        return v.TryGetValue<int>(out var i) ? i : null;
+    }
+
+    private void ApplyPlatformVisibility()
+    {
+        Pl1Panel.Visibility = _amd ? Visibility.Collapsed : Visibility.Visible;
+        Pl2Panel.Visibility = _amd ? Visibility.Collapsed : Visibility.Visible;
+        VoltSection.Visibility = _amd ? Visibility.Collapsed : Visibility.Visible;
+        AmdBlock.Visibility = _amd ? Visibility.Visible : Visibility.Collapsed;
+
+        ApplyButton.ToolTip = _amd
+            ? "把滑块上的 SPL / sPPT / fPPT 写进 EC（SMU 回读确认），并记进当前这套配置"
+            : "把滑块上的改动写进 CPU（MSR 0x610 / 0x150），并记进当前这套配置";
+        ResetButton.ToolTip = _amd
+            ? "恢复本套为固件默认：释放 EC 覆盖（写回 0/0/0）并清掉这一套的保存值"
+            : "恢复本套的初始值（配置 1 / 2 / 3 分别为 110 / 55 / 35 W）；偏移电压保持不变（「不偏移」不执行写入）";
+        RetryButton.ToolTip = _amd
+            ? "重新读取 SMU 当前限值"
+            : "重新打开 MSR / MCHBAR 通道（驱动重装、睡眠唤醒后读不到时用）";
+    }
+
+    private void RenderConfigRows(LocalApi.CpuPowerInfo p)
+    {
+        var tsOn = p.TsRunning;
+        foreach (var key in AppState.CpuConfigKeys)
+        {
+            if (!_rows.TryGetValue(key, out var btn)) continue;
+            if (p.Configs?[key] is JsonObject cfg)
+            {
+                var name = Str(cfg, "name") ?? AppState.CpuConfigLabel(key);
+                _nameLabels[key].Text = name;
+                if (_nameEdits[key].Visibility != Visibility.Visible) _nameEdits[key].Text = name;
+                if (_amd)
+                {
+                    var s1 = Int(cfg, "spl_w");
+                    var s2 = Int(cfg, "sppt_w");
+                    var s3 = Int(cfg, "fppt_w");
+                    _vals[key].Text = s1 is { } a
+                        ? $"{a}" + (s2 is { } b ? $" / {b}" : "") + (s3 is { } c ? $" / {c}" : "") + " W"
+                        : "固件默认";
+                }
+                else
+                {
+                    var v1 = Int(cfg, "pl1_w");
+                    var v2 = Int(cfg, "pl2_w");
+                    _vals[key].Text = v1 is { } a
+                        ? $"{a}" + (v2 is { } c ? $" / {c}" : "") + " W"
+                        : "—";
+                }
+            }
+
+            // 和电源计划同一套选中态（描边 + 淡底），不用额外的"当前"字样
+            btn.Style = (Style)FindResource(key == _active ? "PlanRowOn" : "PlanRow");
+            // Intel：TS 在跑也不能切（切套要写 MSR，会被它改回）；AMD：只有已适配机型可切。
+            btn.IsEnabled = p.CpuEnabled && !_busy && (_amd ? p.AmdSupported : !tsOn);
+        }
+    }
+
+    private void RenderAmd(LocalApi.CpuPowerInfo p)
+    {
+        var mine = p.Configs?[_active] as JsonObject;
+        _amdSaved = mine?["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
+        _spl = Int(mine, "spl_w");
+        _sppt = Int(mine, "sppt_w");
+        _fppt = Int(mine, "fppt_w");
+
+        // 起点顺序（与 Intel 同一条规矩）：这套自己存的配置 → SMU 当前读回值（固件默认）。
+        var live = p.AmdLive;
+        var liveOk = live?["ok"] is JsonValue lv && lv.TryGetValue<bool>(out var lb) && lb;
+        int? liveSpl = liveOk && Num(live, "stapm_w") is { } ls ? (int)Math.Round(ls) : null;
+        int? liveSppt = liveOk && Num(live, "slow_w") is { } lsp ? (int)Math.Round(lsp) : null;
+        int? liveFppt = liveOk && Num(live, "fast_w") is { } lf ? (int)Math.Round(lf) : null;
+
+        var shownSpl = _spl ?? liveSpl;
+        var shownSppt = _sppt ?? liveSppt;
+        var shownFppt = _fppt ?? liveFppt;
+        // 固件默认可能高于滑块的常规上限：只放大上限，不把值改小。
+        if (shownSpl is { } a0) SplSlider.Maximum = Math.Max(95, a0);
+        if (shownSppt is { } b0) SpptSlider.Maximum = Math.Max(95, b0);
+        if (shownFppt is { } c0) FpptSlider.Maximum = Math.Max(120, c0);
+
+        RenderConfigRows(p);
+
+        _syncing = true;
+        if (shownSpl is { } a1) SplSlider.Value = a1;
+        if (shownSppt is { } b1) SpptSlider.Value = b1;
+        if (shownFppt is { } c1) FpptSlider.Value = c1;
+        SplValue.Text = shownSpl is { } a2 ? WattsLabel(a2) : "—";
+        SpptValue.Text = shownSppt is { } b2 ? WattsLabel(b2) : "—";
+        FpptValue.Text = shownFppt is { } c2 ? WattsLabel(c2) : "—";
+        _baseSpl = shownSpl;
+        _baseSppt = shownSppt;
+        _baseFppt = shownFppt;
+        _syncing = false;
+
+        ApplyAmdLockState(p, liveOk);
+    }
+
+    private void ApplyAmdLockState(LocalApi.CpuPowerInfo p, bool liveOk)
+    {
+        var key2 = AppState.CpuConfigKeys.Contains(_active) ? _active : "c1";
+        var name2 = (p.Configs?[key2] is JsonObject co ? Str(co, "name") : null)
+                    ?? AppState.CpuConfigLabel(key2);
+        var hasBase = _baseSpl is not null && _baseSppt is not null && _baseFppt is not null;
+        _canEdit = p.CpuEnabled && p.AmdSupported && !_busy;
+
+        EditBlock.IsEnabled = _canEdit;
+        ResetButton.IsEnabled = _canEdit && !_busy;
+        SplSlider.IsEnabled = _canEdit && _baseSpl is not null;
+        SpptSlider.IsEnabled = _canEdit && _baseSppt is not null;
+        FpptSlider.IsEnabled = _canEdit && _baseFppt is not null;
+
+        RetryButton.Visibility = liveOk && hasBase ? Visibility.Collapsed : Visibility.Visible;
+        RetryButton.IsEnabled = !_busy;
+
+        StateLine.Visibility = !p.CpuEnabled || !p.AmdSupported || !liveOk || !hasBase || !_amdSaved
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (!p.CpuEnabled)
+            StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
+        else if (!p.AmdSupported)
+            StateLine.Text = "当前 AMD 机型尚未完成适配：CPU 功耗配置只对已标定的机型开放（本机不写入）。";
+        else if (!liveOk)
+        {
+            var why = p.AmdLive?["error"] is JsonValue ev && ev.TryGetValue<string>(out var es) ? es : null;
+            StateLine.Text = $"当前在用「{name2}」。SMU 限值现在读不到"
+                             + (why is { Length: > 0 } ? $"（{why}）" : "")
+                             + "；下面可以先改配置，点「重读通道」或等它自动恢复后再应用。";
+        }
+        else if (!hasBase)
+            StateLine.Text = $"当前在用「{name2}」。这套还没有配置记录，也读不到固件当前限值；等 SMU 通道恢复后再调。";
+        else if (!_amdSaved)
+            StateLine.Text = $"当前在用「{name2}」。这套还没配过，滑块上是固件当前值 SPL {_baseSpl} / sPPT {_baseSppt} / fPPT {_baseFppt} W；"
+                             + "点「应用」会写入 EC 并保存（在那之前 CPU 仍按固件默认跑）。";
+        else
+            StateLine.Text = $"当前在用「{name2}」。这套已写入 EC：SPL {_baseSpl} / sPPT {_baseSppt} / fPPT {_baseFppt} W。";
+
+        RefreshAmdPairState();
+    }
+
+    private (int Spl, int Sppt, int Fppt) ShownAmd()
+        => ((int)Math.Round(SplSlider.Value), (int)Math.Round(SpptSlider.Value), (int)Math.Round(FpptSlider.Value));
+
+    private void RefreshAmdPairState()
+    {
+        if (!_amd) return;
+        if (_baseSpl is null || _baseSppt is null || _baseFppt is null)
+        {
+            AmdWarn.Text = "";
+            AmdWarn.Visibility = Visibility.Collapsed;
+            ApplyButton.IsEnabled = _canEdit && !_busy;
+            return;
+        }
+        var (spl, sppt, fppt) = ShownAmd();
+        string? error = null;
+        if (spl is < AmdCpuProfile.MinW or > AmdCpuProfile.SplMaxW)
+            error = $"SPL 需在 {AmdCpuProfile.MinW}–{AmdCpuProfile.SplMaxW} W 之间。";
+        else if (sppt is < AmdCpuProfile.MinW or > AmdCpuProfile.SpptMaxW)
+            error = $"sPPT 需在 {AmdCpuProfile.MinW}–{AmdCpuProfile.SpptMaxW} W 之间。";
+        else if (fppt is < AmdCpuProfile.MinW or > AmdCpuProfile.HardFpptMaxW)
+            error = $"fPPT 需在 {AmdCpuProfile.MinW}–{AmdCpuProfile.HardFpptMaxW} W 之间。";
+        else if (sppt > fppt)
+            error = "sPPT 不能高于 fPPT：高于时 EC 会按 fPPT 跑，这一项不会生效。";
+        var warn = error ?? (fppt > AmdCpuProfile.NormalFpptMaxW
+            ? $"fPPT {fppt} W 高于常规上限 {AmdCpuProfile.NormalFpptMaxW} W：应用前需要二次确认。"
+            : null);
+        AmdWarn.Text = warn ?? "";
+        AmdWarn.Visibility = warn is null ? Visibility.Collapsed : Visibility.Visible;
+        var changed = !_amdSaved || spl != _baseSpl || sppt != _baseSppt || fppt != _baseFppt;
+        ApplyButton.IsEnabled = _canEdit && !_busy && error is null && changed;
+    }
+
+    private async void ApplyAmd_Click()
+    {
+        if (_busy || _api is null) return;
+        if (_baseSpl is null || _baseSppt is null || _baseFppt is null) return;
+        var (spl, sppt, fppt) = ShownAmd();
+        if (!AmdCpuProfile.Valid(spl, sppt, fppt))
+        {
+            RefreshAmdPairState();
+            return;
+        }
+        var changed = !_amdSaved || spl != _baseSpl || sppt != _baseSppt || fppt != _baseFppt;
+        if (!changed)
+        {
+            Notice?.Invoke("这套没有改动：滑块上的值和配置里存的一样。", false);
+            return;
+        }
+        if (fppt > AmdCpuProfile.NormalFpptMaxW)
+        {
+            var ok = await UiDialog.ConfirmAsync(this, "fPPT 高于常规上限",
+                $"fPPT 设为 {fppt} W，高于常规上限 {AmdCpuProfile.NormalFpptMaxW} W（硬上限 {AmdCpuProfile.HardFpptMaxW} W）。\n"
+                + "更高的峰值功耗意味着更高的温度与供电压力，确认要继续写入吗？",
+                "写入", "取消", danger: true);
+            if (!ok) return;
+        }
+
+        var api = _api;
+        var key = _active;
+        var name = _nameLabels.TryGetValue(key, out var l) ? l.Text : key;
+        var body = new JsonObject
+        {
+            ["key"] = key, ["spl_w"] = spl, ["sppt_w"] = sppt, ["fppt_w"] = fppt,
+            ["ack_over_108"] = fppt > AmdCpuProfile.NormalFpptMaxW,
+        };
+        ApplyButton.IsEnabled = false;
+        Write(() => api.Post("/api/power/cpu-config", body), r =>
+        {
+            var msg = r.Raw?["message"] is JsonValue mv && mv.TryGetValue<string>(out var ms) ? ms : null;
+            Notice?.Invoke(r.Ok ? (msg ?? $"已写进「{name}」并生效。") : r.Why("应用失败"), r.Ok);
+        });
+    }
+
+    private void ResetAmd_Click()
+    {
+        if (_busy || _api is null) return;
+        var api = _api;
+        var key = _active;
+        var name = _nameLabels.TryGetValue(key, out var l) ? l.Text : key;
+        ResetButton.IsEnabled = false;
+        Write(() => api.Post("/api/power/cpu-config", new JsonObject { ["key"] = key, ["action"] = "reset" }), r =>
+        {
+            var msg = r.Raw?["message"] is JsonValue mv && mv.TryGetValue<string>(out var ms) ? ms : null;
+            Notice?.Invoke(r.Ok ? (msg ?? $"「{name}」已恢复固件默认。") : r.Why("复位失败"), r.Ok);
+        });
+    }
 
     private void Back_Click(object sender, MouseButtonEventArgs e) => BackRequested?.Invoke(this, EventArgs.Empty);
 }

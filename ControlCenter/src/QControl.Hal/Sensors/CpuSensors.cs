@@ -27,6 +27,12 @@ public sealed class CpuSensors : IDisposable
     private long _prevUser;
     private bool _primed;
 
+    /// <summary>CPU 型号名（注册表 ProcessorNameString）。用于按机型档案精确匹配 AMD 适配。</summary>
+    public static string ProcessorName => DetectName();
+
+    /// <summary>本机是不是 AMD 处理器（CPUID 厂商串 AuthenticAMD）。</summary>
+    public static bool IsAmd => VendorId == "AuthenticAMD";
+
     public CpuSensors()
     {
         _name = DetectName();

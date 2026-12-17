@@ -546,7 +546,7 @@ internal static class Program
                 //    `cpu-power.json` 里还留着上次的值，不拦的话"默认关"会变成"开机偷偷把旧值写进 MSR"。
                 // ⚠️ 临时实例（截图 / 自检）不重放：它跟常驻实例同进程共存，让它也写就是把
                 //    同一批 MSR 来回抢（2026-12-06 补的闸）。
-                if (!ephemeralInstance && state.CpuConfigEnabled)
+                if (!ephemeralInstance && state.CpuConfigEnabled && !state.IsAmdPlatform)
                 {
                     _ = System.Threading.Tasks.Task.Run(
                         () => QControl.Hal.Msr.CpuPowerBoot.ApplySaved());
@@ -554,6 +554,11 @@ internal static class Program
                 else if (!state.CpuConfigEnabled)
                 {
                     Console.WriteLine("[cpu] 总开关关着：跳过开机重放（不写 MSR）");
+                }
+                else if (state.IsAmdPlatform)
+                {
+                    // AMD 不写 MSR：开机重放由采样线程第一拍按 presets.cpu.active 套用（EC 通道）。
+                    Console.WriteLine("[cpu] AMD 平台：开机重放由采样线程按当前选中的配置套用（不写 MSR）");
                 }
 
                 // 显卡超频：NVML 的时钟偏移同样是易失的（驱动重载即归零），只能自己写回。

@@ -1,0 +1,40 @@
+using System.Text.Json.Nodes;
+
+namespace QControl.Core.Power;
+
+/// <summary>
+/// 一套 AMD CPU 功耗配置：SPL(STAPM) / sPPT(Slow) / fPPT(Fast)，整瓦。
+/// 三个字段必须同时存在；null 配置表示该套不覆盖，由固件默认值接管。
+/// 只接受实测过的 15–95 W 范围与 sPPT ≤ fPPT；不用于保存原厂 &gt;95 W 的默认值。
+/// </summary>
+public sealed record AmdCpuProfile(int SplW, int SpptW, int FpptW)
+{
+    public const int MinW = 15, SplMaxW = 95, SpptMaxW = 95, NormalFpptMaxW = 108, HardFpptMaxW = 120;
+
+    public static bool Valid(int spl, int sppt, int fppt)
+        => spl is >= MinW and <= SplMaxW && sppt is >= MinW and <= SpptMaxW
+           && fppt is >= MinW and <= HardFpptMaxW && sppt <= fppt;
+
+    public static bool AboveNormalFppt(int fppt) => fppt > NormalFpptMaxW;
+
+    public static AmdCpuProfile? Parse(JsonNode? node)
+    {
+        if (node is not JsonObject o) return null;
+        int? Get(string name)
+        {
+            if (o[name] is not JsonValue v) return null;
+            return v.TryGetValue<int>(out var x) ? x : v.TryGetValue<double>(out var d)
+                && d == Math.Truncate(d) && d is >= int.MinValue and <= int.MaxValue ? (int)d : null;
+        }
+        if (Get("spl_w") is not { } spl || Get("sppt_w") is not { } sppt || Get("fppt_w") is not { } fppt)
+            return null;
+        return Valid(spl, sppt, fppt) ? new(spl, sppt, fppt) : null;
+    }
+
+    public JsonObject ToJson() => new()
+    {
+        ["spl_w"] = SplW, ["sppt_w"] = SpptW, ["fppt_w"] = FpptW
+    };
+
+    public string Summary() => $"SPL {SplW} / sPPT {SpptW} / fPPT {FpptW} W";
+}

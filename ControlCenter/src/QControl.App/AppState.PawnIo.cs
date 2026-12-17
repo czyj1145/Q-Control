@@ -20,6 +20,19 @@ namespace QControl.App;
 /// </summary>
 public sealed partial class AppState
 {
+    /// <summary>本机 CPU 是不是 AMD（CPUID 厂商串 AuthenticAMD）。</summary>
+    internal bool IsAmdPlatform => QControl.Hal.Sensors.CpuSensors.IsAmd;
+
+    /// <summary>
+    /// AMD CPU 功耗配置是否可用：必须是 AMD 处理器、机型档案是已标定的 R16 Pro
+    /// （`colorfire-r16-pro`，verified 且型号名命中 calibrated_for），并且 CPU / 主板 / BIOS
+    /// 精确命中 `AmdPowerDeviceProfile` 里已实测的 DP118 平台。
+    /// 其它 AMD 机型一律 false（只显示读数，一个字节都不写）。
+    /// </summary>
+    internal bool AmdPptSupported => IsAmdPlatform
+        && AmdDragonRangePower.IsSupported
+        && _device is { Id: "colorfire-r16-pro", Verified: true, CalibratedForMachine: true };
+
     private readonly object _pawnGate = new();
     private PawnIoSensors? _pawn;
     private long _pawnRetryAt;          // 这个时刻之前不再尝试创建
@@ -36,6 +49,9 @@ public sealed partial class AppState
     /// </summary>
     private PawnIoSensors? Pawn()
     {
+        // AMD 平台没有 Intel MSR 语义：PawnIO 的 IntelMSR 读数模块不在这条路上用
+        // （温度取自 EC、功耗取自 Windows 能量计）。SMU 只在 CPU 功耗配置里按需查询。
+        if (IsAmdPlatform) return null;
         var cur = _pawn;
         if (cur is not null) return cur;
         if (_disposed) return null;                 // 退出收尾已释放句柄：不再新建（否则又漏一份）
@@ -84,6 +100,21 @@ public sealed partial class AppState
     /// </summary>
     public JsonObject PawnioDiag()
     {
+        if (IsAmdPlatform)
+        {
+            // 这条诊断不许发邮箱命令（SMU 只在用户操作 CPU 功耗配置时查询），只报驱动是否可用。
+            var opened = PawnIo.Available;
+            return new JsonObject
+            {
+                ["ok"] = opened,
+                ["probed"] = true,
+                ["detail"] = opened ? "PawnIO 可用。AMD 温度取自 EC，功耗取自 Windows 能量计。SMU 仅在 CPU 功耗配置中按需查询。"
+                                    : PawnIo.LastError,
+                ["lib"] = PawnIo.LibPath,
+                ["amd_cpu_supported"] = AmdPptSupported,
+                ["reads"] = new JsonObject(),
+            };
+        }
         var (probed, ready, detail) = PawnState();
         var pawn = Pawn();
 

@@ -1,0 +1,468 @@
+using System.Text.Json.Nodes;
+using QControl.Core.Power;
+using QControl.Hal.Msr;
+using QControl.Hal.PawnIo;
+using QControl.Hal.Sensors;
+
+namespace QControl.App;
+
+/// <summary>
+/// AppState 分片：**AMD CPU 功耗配置**（仅已标定的 AMD 机型：COLORFIRE R16 Pro / Ryzen 7 8745HX / DP118）。
+///
+/// 规则与兜底跟 Intel 的「三套 CPU 配置」完全同一套（见 <see cref="AppState.CpuProfiles"/>）：
+///   · 三套配置 c1 / c2 / c3（配置 1 高功耗），与系统模式脱钩；存储同一份 `presets.cpu`
+///     （`enabled` 缺键即关、`active` 缺键即 c1、`names` 改名、`profiles.cN` 存 `spl_w/sppt_w/fppt_w`）；
+///   · 采样每拍 <see cref="WatchCpuConfig"/> → 套用当前选中那套：关着不写、同套不重复写、
+///     失败 30 秒退避；
+///   · 没有存过配置 / 复位 = 跟随固件默认（把 EC 覆盖字段写回 0/0/0 交回固件）；
+///   · 用户显式「应用」：先写硬件、SMU 读回确认成功才保存；写前落两阶段提交日志（pending），
+///     稳定 60 秒提交；启动发现未确认（同一次开机内被杀 / 有蓝屏证据）⇒ 释放 EC 覆盖、
+///     关总开关并记严重告警；蓝屏降级同样会释放覆盖；
+///   · 仅对 AMD 处理器 + 已标定机型档案 + CPU/主板/BIOS 精确命中开放写入；
+///     其它 AMD 机型一个字节都不写。
+///
+/// 写入通道：EC RAM 字段 0x29 / 0x2A / 0x2B（NSPL / NSPT / NFPT，整瓦），
+/// 经 PawnIO LpcACPIEC 直连 ACPI EC 端口；写入前校验机型、EC 总闸、管理员、原厂进程争用、
+/// 风扇保护；写入顺序保证中间态不会出现 Slow &gt; Fast；写后用 SMU PM 表回读确认。
+/// </summary>
+public sealed partial class AppState
+{
+    private readonly object _amdLiveGate = new();
+    private long _amdLiveAt;
+    private JsonObject? _amdLiveCache;
+
+    /// <summary>该套已保存的 AMD 配置（null = 还没配过 ⇒ 跟随固件默认）。</summary>
+    public AmdCpuProfile? AmdCpuConfigFor(string key)
+        => AmdCpuProfile.Parse(_model.Get("cpu", "profiles", key));
+
+    /// <summary>
+    /// 该套的初始值 / 复位值：机型档案 `power.amd_ppt_by_mode.{beast,game,office}`
+    /// （与 Intel 的 `dptf_pl1_by_mode` 同一个口径：c1=狂暴 / c2=游戏 / c3=办公）。
+    /// 档案没记就是 null（不猜）—— 界面以 SMU 当前读回值为起点，点应用才写入并保存。
+    /// </summary>
+    public AmdCpuProfile? InitialAmdCpuConfig(string key)
+    {
+        var mode = Array.IndexOf(CpuConfigKeys, key) switch { 0 => "beast", 1 => "game", 2 => "office", _ => null };
+        if (mode is null) return null;
+        var node = (_device.Raw["power"] as JsonObject)?["amd_ppt_by_mode"]?[mode];
+        return AmdCpuProfile.Parse(node);
+    }
+
+    /// <summary>启动时补齐 AMD 三套的初始值（只写配置，不碰硬件）。</summary>
+    public void EnsureAmdCpuConfigs()
+    {
+        var active = ActiveCpuConfig;
+        var filled = 0;
+        foreach (var key in CpuConfigKeys)
+        {
+            if (AmdCpuConfigFor(key) is not null) continue;
+            if (InitialAmdCpuConfig(key) is not { } p) continue;
+            if (!_model.Set(["cpu", "profiles", key], p.ToJson()).Ok) continue;
+            filled++;
+            Console.WriteLine($"[cpu] 补齐「{CpuConfigLabel(key)}」的 AMD 初始配置：{p.Summary()}");
+        }
+        if (filled > 0) Console.WriteLine($"[cpu] AMD 本次补齐 {filled} 套；当前选「{CpuConfigLabel(active)}」");
+    }
+
+    /// <summary>AMD 当前运行限值（SMU PM 表回读，2 秒缓存）。界面起点 / 状态用。</summary>
+    private JsonObject AmdLiveLimitsState()
+    {
+        if (!AmdPptSupported) return new JsonObject { ["ok"] = false };
+        lock (_amdLiveGate)
+        {
+            var now = Environment.TickCount64;
+            if (_amdLiveCache is not null && now - _amdLiveAt < 2000)
+                return (JsonObject)_amdLiveCache.DeepClone();
+            var r = AmdDragonRangePower.ReadLimits();
+            var o = new JsonObject
+            {
+                ["ok"] = r.Limits is not null,
+                ["at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            };
+            if (r.Limits is { } v)
+            {
+                o["stapm_w"] = Math.Round((double)v.Stapm, 1);
+                o["slow_w"] = Math.Round((double)v.Slow, 1);
+                o["fast_w"] = Math.Round((double)v.Fast, 1);
+            }
+            else o["error"] = r.Message;
+            _amdLiveCache = o;
+            _amdLiveAt = now;
+            return (JsonObject)o.DeepClone();
+        }
+    }
+
+    private void InvalidateAmdLive() { lock (_amdLiveGate) _amdLiveAt = 0; }
+
+    /// <summary>界面「重读通道」：丢掉 SMU 读回缓存，下一次立即重读。</summary>
+    internal void ResetAmdLiveCache() => InvalidateAmdLive();
+
+    /// <summary>写入前的统一闸门（与 Intel 的 MSR 守卫同一职责）。返回 null = 允许写。</summary>
+    private string? AmdWriteBlockedReason()
+    {
+        if (!AmdPptSupported) return "当前 AMD 机型尚未适配（仅已标定的 R16 Pro DP118 支持）。";
+        if (!Current.WritesAllowed) return "EC 写入未开启（机型不允许写，或设置页「EC 控制」已关闭）。";
+        if (!_ec.IsAdmin()) return "需要管理员权限（EC 端口写入要管理员令牌）。";
+        if (VendorEcAlive) return "原厂控制中心正在运行：暂停 EC 写入，退出原厂软件后自动恢复。";
+        if (FanGuardState()["stuck"] is JsonValue st && st.TryGetValue<bool>(out var stuck) && stuck)
+            return "风扇保护告警中，已暂停写入。";
+        return null;
+    }
+
+    /// <summary>切总开关：开 = 立刻套用当前那套；关 = 把 EC 覆盖交回固件默认。</summary>
+    private void SetAmdCpuConfigEnabled(bool enabled)
+    {
+        if (enabled)
+        {
+            lock (_cpuGate)
+            {
+                _cpuApplied = null;
+                _cpuLastError = null;
+                _cpuRetryAt = 0;
+            }
+            ApplyActiveCpuConfig(force: true);
+            return;
+        }
+
+        lock (_cpuGate)
+        {
+            _cpuApplied = null;
+            _cpuLastError = null;
+            _cpuRetryAt = 0;
+            if (!AmdPptSupported) return;
+            try
+            {
+                if (AmdWriteBlockedReason() is { } blocked)
+                {
+                    Console.Error.WriteLine("[cpu] 总开关已关闭，但未释放 AMD EC 覆盖：" + blocked);
+                    return;
+                }
+                var released = ReleaseAmdOverrides();
+                CpuPowerBoot.SaveAmd(null, null, null);
+                CpuPowerBoot.CommitNow("[cpu] 总开关已关闭：清除待确认写入标记");
+                Console.WriteLine(released
+                    ? "[cpu] 总开关已关闭：AMD EC 覆盖已交回固件默认"
+                    : "[cpu] 总开关已关闭：释放 AMD EC 覆盖未确认（硬件维持当前值；总开关关闭期间不会重放）");
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("[cpu] 总开关已关闭，交回固件失败：" + e.Message
+                                        + "（硬件维持当前值；总开关关闭期间不会重放）");
+            }
+        }
+    }
+
+    /// <summary>采样每拍调（在 <c>_cpuGate</c> 内）：套用当前选中的 AMD 配置。</summary>
+    private void ApplyActiveAmdCpuConfigLocked(bool force)
+    {
+        var key = ActiveCpuConfig;
+        if (!CpuConfigEnabled) return;      // 总开关关着：一个字节都不写
+        if (!AmdPptSupported) return;       // 未适配的 AMD 机型：只读不写
+        if (!force && key == _cpuApplied) return;
+        if (!force && Environment.TickCount64 < _cpuRetryAt) return;
+
+        var p = AmdCpuConfigFor(key);
+        try
+        {
+            if (p is null)
+            {
+                // 没配过 / 已复位 ⇒ 跟随固件默认：把之前可能留下的覆盖释放掉。
+                var blocked = AmdWriteBlockedReason();
+                if (blocked is not null) throw new IOException(blocked);
+                ReleaseAmdOverrides();
+                _cpuApplied = key;
+                _cpuLastError = null;
+                InvalidateAmdLive();
+                Console.WriteLine($"[cpu] 「{CpuConfigLabel(key)}」还没配过 ⇒ 跟随固件默认（AMD EC 覆盖已释放）");
+                return;
+            }
+
+            var (ok, error) = ApplyAmdProfileToHardware(p, recordJournal: false);
+            if (ok)
+            {
+                _cpuApplied = key;
+                _cpuLastError = null;
+                InvalidateAmdLive();
+                Console.WriteLine($"[cpu] 已套用「{CpuConfigLabel(key)}」：{p.Summary()}（AMD EC）");
+                return;
+            }
+            _cpuRetryAt = Environment.TickCount64 + 30_000;
+            if (error != _cpuLastError)
+            {
+                _cpuLastError = error;
+                Console.Error.WriteLine($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{error}（30 秒后再试）");
+            }
+        }
+        catch (Exception ex)
+        {
+            _cpuRetryAt = Environment.TickCount64 + 30_000;
+            if (ex.Message != _cpuLastError)
+            {
+                _cpuLastError = ex.Message;
+                Console.Error.WriteLine($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{ex.Message}（30 秒后再试）");
+            }
+        }
+    }
+
+    /// <summary>
+    /// 把一套 AMD 配置写进 EC 并用 SMU 回读确认。
+    /// <paramref name="recordJournal"/> = true 只用于用户显式「应用」：写前落 pending（两阶段提交）。
+    /// </summary>
+    private (bool Ok, string? Error) ApplyAmdProfileToHardware(AmdCpuProfile p, bool recordJournal)
+    {
+        if (AmdWriteBlockedReason() is { } blocked) return (false, blocked);
+        if (recordJournal) CpuPowerBoot.BeginChange();
+
+        var ec = EcRamPort.ReadDp118Power();
+        if (ec.Apmd > 2) return (false, $"EC 性能档读数异常（APMD={ec.Apmd}），已停止。");
+        var live = AmdDragonRangePower.ReadLimits();
+        if (live.Limits is not { } lv) return (false, "SMU 读回失败：" + live.Message);
+        if (!lv.ValidBaseline) return (false, "SMU 当前限值异常，已停止。");
+
+        // EC 字段 0 = 没有覆盖（跟随固件默认）：排写入顺序时拿 SMU 当前真值当基线，
+        // 免得把 0 当成"当前限值 0"而先写 Fast 制造 Slow > Fast 的中间态。
+        static byte Effective(byte ecByte, float liveW)
+            => ecByte != 0 ? ecByte : (byte)Math.Clamp((int)Math.Round(liveW), 0, 255);
+        var plan = Dp118EcPptPlan.Plan(
+            new Dp118EcPowerBytes(Effective(ec.Nspl, lv.Stapm), Effective(ec.Nspt, lv.Slow), Effective(ec.Nfpt, lv.Fast)),
+            p.SplW, p.SpptW, p.FpptW);
+
+        foreach (var write in plan)
+        {
+            var rb = EcRamPort.WriteDp118PptByte(write.Field, write.Watts);
+            if (rb.Apmd != ec.Apmd) return (false, "写入期间性能档发生变化，未保存。");
+            Console.WriteLine($"[cpu] AMD WRITE {write.Field}={write.Watts} W readback {rb}");
+        }
+
+        // SMU 回读确认（EC 需要约 0.1–1 秒把新限值下发；最多等 2 秒，避免长时间占住采样线程）
+        DragonRangePpt? last = null;
+        for (var i = 0; i < 40; i++)
+        {
+            var now = AmdDragonRangePower.ReadLimits().Limits;
+            if (now is { } x)
+            {
+                last = x;
+                if (x.Matches(p.SplW, p.SpptW, p.FpptW)) return (true, null);
+            }
+            Thread.Sleep(50);
+        }
+        return (false, $"SMU 未在 2 秒内跟随本套配置 {p.Summary()}"
+                       + (last is { } lastV ? $"（末次读回 {lastV.Describe()}）" : "（读回失败）"));
+    }
+
+    /// <summary>把 EC 覆盖字段写回 0/0/0（交回固件默认）。顺序：Fast → Slow → STAPM，避免中间态 Slow &gt; Fast。</summary>
+    private bool ReleaseAmdOverrides()
+    {
+        if (AmdWriteBlockedReason() is { } blocked) throw new IOException(blocked);
+        var ec = EcRamPort.ReadDp118Power();
+        if (ec.Apmd > 2) throw new InvalidDataException($"EC 性能档读数异常（APMD={ec.Apmd}）。");
+        if (ec.Nspl == 0 && ec.Nspt == 0 && ec.Nfpt == 0) return true;
+
+        if (ec.Nfpt != 0)
+        {
+            var rb = EcRamPort.WriteDp118PptByte(Dp118EcPowerField.Nfpt, 0);
+            if (rb.Apmd != ec.Apmd || rb.Nfpt != 0) return false;
+            var released = false;
+            for (var i = 0; i < 30 && !released; i++)
+            {
+                Thread.Sleep(100);
+                var live = AmdDragonRangePower.ReadLimits().Limits;
+                released = live is { } x && x.Fast is >= 15 and <= 300 && x.Slow <= x.Fast + 0.01f;
+            }
+            if (!released) throw new TimeoutException("释放 fPPT 后 SMU Fast 未回到固件默认。");
+        }
+        if (ec.Nspt != 0)
+        {
+            var rb = EcRamPort.WriteDp118PptByte(Dp118EcPowerField.Nspt, 0);
+            if (rb.Apmd != ec.Apmd || rb.Nspt != 0) return false;
+            var released = false;
+            for (var i = 0; i < 30 && !released; i++)
+            {
+                Thread.Sleep(100);
+                var live = AmdDragonRangePower.ReadLimits().Limits;
+                released = live is { } x && x.Slow is >= 15 and <= 300 && x.Slow <= x.Fast + 0.01f;
+            }
+            if (!released) throw new TimeoutException("释放 sPPT 后 SMU Slow 未回到固件默认。");
+        }
+        if (ec.Nspl != 0)
+        {
+            var rb = EcRamPort.WriteDp118PptByte(Dp118EcPowerField.Nspl, 0);
+            if (rb.Apmd != ec.Apmd || rb.Nspl != 0) return false;
+        }
+        InvalidateAmdLive();
+        return true;
+    }
+
+    /// <summary>启动回退 / 蓝屏降级时尽力释放 AMD EC 覆盖（失败只记日志，不影响主流程）。</summary>
+    internal void TryReleaseAmdOverrides(string why)
+    {
+        try
+        {
+            if (!AmdPptSupported) return;
+            if (AmdWriteBlockedReason() is { } blocked)
+            {
+                Console.Error.WriteLine($"[cpu] {why}：未释放 AMD EC 覆盖（{blocked}）");
+                return;
+            }
+            var released = ReleaseAmdOverrides();
+            if (released) CpuPowerBoot.SaveAmd(null, null, null);
+            Console.Error.WriteLine(released
+                ? $"[cpu] {why}：AMD EC 覆盖已释放，交回固件默认"
+                : $"[cpu] {why}：释放 AMD EC 覆盖未确认");
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"[cpu] {why}：释放 AMD EC 覆盖失败：{e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 界面显式「应用」一套 AMD 配置：只允许改当前选中的那套（别的套只保存不写硬件）；
+    /// 先写硬件、SMU 读回确认成功才保存。
+    /// </summary>
+    public JsonObject SaveAndApplyAmdCpuConfig(string key, int spl, int sppt, int fppt, bool acknowledgeOverFppt)
+    {
+        if (!AmdPptSupported)
+            return new JsonObject { ["ok"] = false, ["error"] = "当前 AMD 机型尚未适配，CPU 配置暂不可写入。" };
+        if (!AmdCpuProfile.Valid(spl, sppt, fppt))
+            return new JsonObject { ["ok"] = false, ["error"] = "需满足 SPL/sPPT 15–95 W、fPPT 15–120 W，且 sPPT ≤ fPPT。" };
+        if (AmdCpuProfile.AboveNormalFppt(fppt) && !acknowledgeOverFppt)
+            return new JsonObject { ["ok"] = false, ["error"] = "fPPT 高于常规上限 108 W，必须明确确认后才能写入。" };
+        if (!CpuConfigKeys.Contains(key))
+            return new JsonObject { ["ok"] = false, ["error"] = "不认识的配置键（c1 / c2 / c3）。" };
+
+        var profile = new AmdCpuProfile(spl, sppt, fppt);
+        lock (_cpuGate)
+        {
+            try
+            {
+                if (key != ActiveCpuConfig)
+                {
+                    var savedOnly = _model.Set(["cpu", "profiles", key], profile.ToJson()).Ok;
+                    return new JsonObject
+                    {
+                        ["ok"] = savedOnly, ["saved"] = savedOnly, ["key"] = key, ["offline"] = true,
+                        ["message"] = savedOnly
+                            ? $"已保存到「{CpuConfigLabel(key)}」：{profile.Summary()}。当前仍在用「{CpuConfigLabel(ActiveCpuConfig)}」，切到这一套后生效。"
+                            : "配置写入磁盘失败。",
+                    };
+                }
+                if (!CpuConfigEnabled)
+                    return new JsonObject { ["ok"] = false, ["error"] = "CPU 配置总开关已关闭：请先打开开关再应用。" };
+                if (AmdWriteBlockedReason() is { } blocked)
+                    return new JsonObject { ["ok"] = false, ["error"] = blocked };
+
+                var (ok, error) = ApplyAmdProfileToHardware(profile, recordJournal: true);
+                if (!ok)
+                    return new JsonObject { ["ok"] = false, ["error"] = error ?? "写入失败。" };
+
+                CpuPowerBoot.SaveAmd(spl, sppt, fppt);
+                var saved = _model.Set(["cpu", "profiles", key], profile.ToJson()).Ok;
+                _cpuApplied = saved ? key : null;
+                _cpuLastError = null;
+                _cpuRetryAt = 0;
+                InvalidateAmdLive();
+                return new JsonObject
+                {
+                    ["ok"] = true, ["saved"] = saved, ["key"] = key, ["spl_w"] = spl, ["sppt_w"] = sppt, ["fppt_w"] = fppt,
+                    ["message"] = saved
+                        ? $"已应用到「{CpuConfigLabel(key)}」并记住：{profile.Summary()}。"
+                        : "已写入硬件，但配置写盘失败（本次生效，重启后不重放）。",
+                };
+            }
+            catch (Exception ex)
+            {
+                _cpuRetryAt = Environment.TickCount64 + 30_000;
+                _cpuLastError = ex.Message;
+                return new JsonObject { ["ok"] = false, ["error"] = ex.Message };
+            }
+        }
+    }
+
+    /// <summary>界面显式「复位」一套 AMD 配置：释放 EC 覆盖、交回固件默认，并清掉已保存配置。</summary>
+    public JsonObject ResetAmdCpuConfig(string key)
+    {
+        if (!AmdPptSupported)
+            return new JsonObject { ["ok"] = false, ["error"] = "当前 AMD 机型尚未适配。" };
+        if (!CpuConfigKeys.Contains(key))
+            return new JsonObject { ["ok"] = false, ["error"] = "不认识的配置键（c1 / c2 / c3）。" };
+        lock (_cpuGate)
+        {
+            try
+            {
+                if (key != ActiveCpuConfig)
+                {
+                    var cleared = _model.Set(["cpu", "profiles", key], null).Ok;
+                    return new JsonObject
+                    {
+                        ["ok"] = cleared, ["saved"] = cleared, ["key"] = key, ["offline"] = true,
+                        ["message"] = cleared
+                            ? $"已删除「{CpuConfigLabel(key)}」的自定义配置，该套跟随固件默认；当前运行的「{CpuConfigLabel(ActiveCpuConfig)}」不受影响。"
+                            : "删除配置失败。",
+                    };
+                }
+                if (AmdWriteBlockedReason() is { } blocked)
+                    return new JsonObject { ["ok"] = false, ["error"] = blocked };
+                if (!ReleaseAmdOverrides())
+                    return new JsonObject { ["ok"] = false, ["error"] = "释放 EC 覆盖时性能档发生变化，未复位。" };
+
+                var clearedActive = _model.Set(["cpu", "profiles", key], null).Ok;
+                CpuPowerBoot.SaveAmd(null, null, null);
+                CpuPowerBoot.CommitNow("[cpu] AMD 配置已复位：清除待确认写入标记");
+                _cpuApplied = key;
+                _cpuLastError = null;
+                _cpuRetryAt = 0;
+                InvalidateAmdLive();
+                var live = AmdDragonRangePower.ReadLimits().Limits;
+                return new JsonObject
+                {
+                    ["ok"] = true, ["saved"] = clearedActive, ["key"] = key,
+                    ["message"] = $"已恢复「{CpuConfigLabel(key)}」为固件默认"
+                                  + (live is { } x ? $"：{x.Describe()}。" : "。"),
+                };
+            }
+            catch (Exception ex)
+            {
+                return new JsonObject { ["ok"] = false, ["error"] = ex.Message };
+            }
+        }
+    }
+
+    /// <summary>
+    /// AMD 版 CPU 状态：沿用 <see cref="CpuLimitState"/> 的字段名（configs / active / cpu_enabled …），
+    /// 另给 `amd_supported` 与 `amd_live`（SMU 当前读回值）。
+    /// </summary>
+    public JsonObject AmdCpuLimitState()
+    {
+        var o = PowerPlans.CpuLimitState();
+        o["cpu_enabled"] = CpuConfigEnabled;
+        o["amd_supported"] = AmdPptSupported;
+        o["amd_live"] = AmdLiveLimitsState();
+
+        var active = ActiveCpuConfig;
+        o["active"] = active;
+
+        var cfgs = new JsonObject();
+        foreach (var key in CpuConfigKeys)
+        {
+            var saved = AmdCpuConfigFor(key);
+            var shown = saved ?? InitialAmdCpuConfig(key);
+            cfgs[key] = new JsonObject
+            {
+                ["name"] = CpuConfigName(key),
+                ["spl_w"] = shown?.SplW,
+                ["sppt_w"] = shown?.SpptW,
+                ["fppt_w"] = shown?.FpptW,
+                ["saved"] = saved is not null,
+                ["summary"] = shown?.Summary() ?? "固件默认",
+            };
+        }
+        o["configs"] = cfgs;
+
+        var init = InitialAmdCpuConfig(active);
+        o["default_spl_w"] = init?.SplW;
+        o["default_sppt_w"] = init?.SpptW;
+        o["default_fppt_w"] = init?.FpptW;
+        return o;
+    }
+}

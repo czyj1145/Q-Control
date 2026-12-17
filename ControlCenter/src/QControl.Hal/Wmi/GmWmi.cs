@@ -46,7 +46,7 @@ public sealed class GmWmi : IDisposable
 {
     public const int BufferSize = 32;
 
-    private readonly ManagementScope _scope;
+    private readonly WmiSessionCache<WmiSession> _sessions;
     private readonly object _lock = new();
 
     /// <summary>
@@ -85,33 +85,6 @@ public sealed class GmWmi : IDisposable
     private volatile bool _disposed;
     private readonly Stopwatch _sinceLastCall = Stopwatch.StartNew();
 
-    private ManagementObject? _instance;
-
-    /// <summary>
-    /// **观察专用的常驻实例句柄**（只给 <see cref="PeekBuffer"/> 用）。
-    ///
-    /// <para>
-    /// 为什么单独一只、为什么不 Dispose（2026-12-10）：观察段是**零 sleep 的高频轮询**
-    /// （`MachineObserve.PeekSleepMs`，最长 150 秒），旧写法每拍都走
-    /// <see cref="FindInstance"/> —— 也就是每拍一次 `ManagementClass.GetInstances()`
-    /// 整类枚举 + 新建一个 `ManagementObject`（含属性字典，约 50 KB）+ Dispose。
-    /// 500 拍/秒 ≈ 25 MB/秒的原生与托管分配，而且这 500 次**整类枚举**打在
-    /// `WmiPrvSE` 上，和原厂控制中心的同步查询排同一个队列 —— 原厂界面卡住时，
-    /// 我们自己的轮询就是最可疑的邻居。
-    /// </para>
-    /// <para>
-    /// 改成"一只对象 + 每拍 Get 一次"之后：不枚举、不分配，每次只剩一次
-    /// `IWbemServices::Get`。实例路径在这台机器上稳定（类实例是单例），
-    /// `Get` 拿到的就是**这一时刻**的新值，语义与枚举后取第一个一致。
-    /// </para>
-    /// </summary>
-    private ManagementObject? _peekMo;
-    /// <summary>
-    /// 上一次成功拿到的 WMI 实例路径（含命名空间 + InstanceName）。
-    /// 有了它就不必每拍再全枚举一遍类实例 —— 那是每拍分配 50 KB 里最大的一块。
-    /// </summary>
-    private string? _instancePath;
-    private ManagementClass? _class;
     private long _opsCount;
     private double _opsSeconds;
 
@@ -310,15 +283,8 @@ public sealed class GmWmi : IDisposable
         _owner = EcOwner.Start();
         try
         {
-            var opts = new ConnectionOptions
-            {
-                Impersonation = ImpersonationLevel.Impersonate,
-                EnablePrivileges = true,
-                Timeout = TimeSpan.FromSeconds(8),
-            };
-            // ⚠️ 命名空间串必须是 winmgmts:\\.\root\WMI 形式（少一个反斜杠会静默返回空表）
-            _scope = new ManagementScope(@"\\.\" + spec.Namespace.TrimStart('\\'), opts);
-            _scope.Connect();
+            _sessions = new WmiSessionCache<WmiSession>(() => new WmiSession(Spec));
+            _sessions.Run(session => { _ = session.Scope; return true; });
         }
         catch
         {
@@ -340,10 +306,14 @@ public sealed class GmWmi : IDisposable
         {
             lock (_lock)
             {
-                var mo = FindInstance();
-                mo?.Dispose();
+                return _sessions.Run(session =>
+                {
+                    using var mo = FindInstance(session);
+                    return mo is null
+                        ? (false, (string?)"未找到 RW_GMWMI 实例")
+                        : (true, (string?)null);
+                });
             }
-            return (true, null);
         }
         catch (Exception e)
         {
@@ -468,7 +438,7 @@ public sealed class GmWmi : IDisposable
                     var reason = $"{e.GetType().Name}: {e.Message}";
                     LastError = reason;
                     Breaker.Fail(NowSec, reason);
-                    NoteFailure(sub, isWrite, sw.Elapsed.TotalSeconds, reason);
+                    NoteFailure(sub, isWrite, sw.Elapsed.TotalSeconds, reason, e);
                     // 探通那条读也失败 ⇒ 闩锁重新锁上、冷却翻倍（只有它处在探通态时才会生效）
                     if (Channel.Fail(NowSec, reason))
                         Console.Error.WriteLine(
@@ -541,7 +511,7 @@ public sealed class GmWmi : IDisposable
     /// 只能靠猜。写操作本来就少，限频之后不会刷屏。
     /// </para>
     /// </summary>
-    private static void NoteFailure(ushort sub, bool isWrite, double seconds, string reason)
+    private static void NoteFailure(ushort sub, bool isWrite, double seconds, string reason, Exception? error = null)
     {
         var now = NowSec;
         if (now - _lastFailLogAt < 15) return;
@@ -549,6 +519,7 @@ public sealed class GmWmi : IDisposable
         var dir = isWrite ? "写" : "读";
         var spent = seconds > 0 ? $"（本次阻塞 {seconds * 1000:0} ms）" : "";
         Console.Error.WriteLine($"[ec] 往返失败 {CmdTable.Hex(sub)} {dir}{spent}：{reason}");
+        if (error is not null) Console.Error.WriteLine(error);
     }
 
     /// <summary>上一条失败日志的时刻（限频用，静态：进程级）。</summary>
@@ -844,8 +815,15 @@ public sealed class GmWmi : IDisposable
         //    误判成"EC 卡死"，而且这个任务稍后照样会发 Put（与闩锁的承诺相反）。
         var task = Task.Factory.StartNew(() => ExchangeOnce(request, attempt), CancellationToken.None,
                                          TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        if (task.Wait(ExchangeTimeoutMs))
+        // Preserve the actual COM exception instead of Task.Wait's wrapper.
+        try
+        {
+            if (task.Wait(ExchangeTimeoutMs)) return task.GetAwaiter().GetResult();
+        }
+        catch (AggregateException)
+        {
             return task.GetAwaiter().GetResult();
+        }
 
         // 8 秒是看门狗的判定阈值，不是这一次调用实际等了多久：Put 是同步 COM，
         // 放弃等待后那条线程仍可能阻塞几分钟才抛。两件事分开说，免得日志里出现
@@ -854,6 +832,7 @@ public sealed class GmWmi : IDisposable
                      + "同步调用实际等待时间可能更长）。固件可能卡在一条命令上。"
                      + "控制中心会在冷却后自动用一条读重试，反复出现时请拔电 30 秒后再启动本程序。";
         attempt.Abandoned = true;                 // 那条线程从此不许再动缓冲区
+        _sessions.Reset(); // 下一条探针独立建连；在途调用持有的对象由它自己收尾释放。
         Channel.Arm(reason, task, NowSec);
         Console.Error.WriteLine(
             $"[ec] 看门狗：一次往返超过 {ExchangeTimeoutMs / 1000} 秒未返回 ⇒ 暂停全部收发，"
@@ -878,6 +857,9 @@ public sealed class GmWmi : IDisposable
     }
 
     private byte[] ExchangeOnce(byte[] request, Attempt attempt)
+        => _sessions.Run(session => ExchangeOnce(session, request, attempt));
+
+    private byte[] ExchangeOnce(WmiSession session, byte[] request, Attempt attempt)
     {
         // ⚠️ 被看门狗放弃的那一轮会**继续往下跑**（同步 COM 调用没法中断）：
         //    这个标记是在这条线程之外立的，这里必须在动缓冲区**之前**再判一次 ——
@@ -885,7 +867,7 @@ public sealed class GmWmi : IDisposable
         //    这一条还会在这时把命令顶进去（2026-12-09 复核）。
         if (attempt.Abandoned) throw new EcTransportException("这一发已被看门狗放弃");
 
-        var mo = _instance ??= GetFreshInstance()
+        var mo = session.Instance ??= GetFreshInstance(session)
             ?? throw new EcTransportException("未找到 RW_GMWMI 实例（需要管理员权限？）");
 
         if (!AssignBuffer(mo, request, out var assignDetail))
@@ -900,7 +882,7 @@ public sealed class GmWmi : IDisposable
         attempt.Sent = true;
         // Put 之后必须换一只新实例读回（原对象的属性不保证刷新）。
         // 按路径定点 Get；路径失效时 GetFreshInstance 自己会回退到全枚举。
-        var fresh = GetFreshInstance()
+        var fresh = GetFreshInstance(session)
             ?? throw new EcTransportException("Put 之后重取不到实例");
 
         byte[] result;
@@ -927,10 +909,10 @@ public sealed class GmWmi : IDisposable
             fresh.Dispose();
             return result;
         }
-        if (!ReferenceEquals(_instance, fresh))
+        if (!ReferenceEquals(session.Instance, fresh))
         {
-            _instance?.Dispose();
-            _instance = fresh;
+            session.Instance?.Dispose();
+            session.Instance = fresh;
         }
         return result;
     }
@@ -953,9 +935,9 @@ public sealed class GmWmi : IDisposable
                 detail = "ushort[]";
                 return true;
             }
-            catch
+            catch (Exception e2)
             {
-                detail = $"byte[]/{e1.GetType().Name} 与 ushort[] 都失败";
+                detail = $"byte[]/{e1.GetType().Name}: {e1.Message}; ushort[]/{e2.GetType().Name}: {e2.Message}";
                 return false;
             }
         }
@@ -983,9 +965,9 @@ public sealed class GmWmi : IDisposable
     ///      终结器来收 —— 每秒 2~3 次往返 ⇒ 每秒几个原生对象挂在终结器队列上，
     ///      这就是托盘态工作集"慢慢爬回来"的真因（内存 30 → 60 MB、句柄 745~1050 锯齿）。
     /// </summary>
-    private ManagementObject? FindInstance()
+    private ManagementObject? FindInstance(WmiSession session)
     {
-        var mc = _class ??= new ManagementClass(_scope, new ManagementPath(Spec.Class), null);
+        var mc = session.Class ??= new ManagementClass(session.Scope, new ManagementPath(Spec.Class), null);
         using var all = mc.GetInstances(InstancesOptions);
         ManagementObject? first = null;
         foreach (ManagementObject mo in all)
@@ -994,20 +976,20 @@ public sealed class GmWmi : IDisposable
             if (name == Spec.Instance)
             {
                 first?.Dispose();      // 之前留下的"备胎"没人要了
-                CachePath(mo);
+                CachePath(session, mo);
                 return mo;
             }
             if (first is null) first = mo;
             else mo.Dispose();
         }
-        if (first is not null) CachePath(first);
+        if (first is not null) CachePath(session, first);
         return first;
     }
 
     /// <summary>记下实例路径，供后续往返按路径定点 Get（拿不到就继续走枚举）。</summary>
-    private void CachePath(ManagementObject mo)
+    private static void CachePath(WmiSession session, ManagementObject mo)
     {
-        try { _instancePath = mo.Path.Path; } catch { /* 路径拿不到就维持原样 */ }
+        try { session.InstancePath = mo.Path.Path; } catch { /* 路径拿不到就维持原样 */ }
     }
 
     /// <summary>
@@ -1020,27 +1002,27 @@ public sealed class GmWmi : IDisposable
     /// 每次 Get 都重新从 WMI 取值），语义与枚举后取第一个完全一致。
     /// ⚠️ 失败一律回退枚举，绝不拿旧对象冒充新应答 —— 那正是回显校验要防的事。
     /// </summary>
-    private ManagementObject? GetFreshInstance()
+    private ManagementObject? GetFreshInstance(WmiSession session)
     {
-        var path = _instancePath;
-        if (string.IsNullOrEmpty(path)) return FindInstance();
+        var path = session.InstancePath;
+        if (string.IsNullOrEmpty(path)) return FindInstance(session);
 
         ManagementObject? fresh = null;
         try
         {
             // 选项在构造时给（net10 的 ManagementObject.Get 没有 "只带 options" 的重载），
             // 这样重取仍然受 15 s 上限约束，不会无限期卡住采样线程。
-            fresh = new ManagementObject(new ManagementPath(path), InstanceGetOptions);
+            fresh = new ManagementObject(session.Scope, new ManagementPath(path), InstanceGetOptions);
             fresh.Get();
             return fresh;
         }
         catch (Exception e)
         {
             fresh?.Dispose();
-            _instancePath = null;      // 实例被重建 / 路径过期：下次重新枚举
+            session.InstancePath = null;      // 实例被重建 / 路径过期：下次重新枚举
             if (Interlocked.Exchange(ref _fallbackLogged, 1) == 0)
                 Console.WriteLine("[ec] 按路径重取 WMI 实例失败，已回退枚举：" + e.Message);
-            return FindInstance();
+            return FindInstance(session);
         }
     }
 
@@ -1059,50 +1041,68 @@ public sealed class GmWmi : IDisposable
     {
         lock (_lock)
         {
-            var mo = _peekMo;
-            if (mo is null)
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _sessions.Run(session =>
             {
-                mo = _peekMo = FindInstance()
-                    ?? throw new EcTransportException("未找到 RW_GMWMI 实例（需要管理员权限？）");
-            }
-
-            try
-            {
-                // 同一个对象再 Get 一次 = 从 provider 重新取全部属性。
-                // 比 FindInstance() 省掉两件事：`GetInstances()` 的整类枚举，
-                // 以及每拍新建/销毁一个 ManagementObject（含属性字典，约 50 KB）。
-                mo.Get();
-            }
-            catch
-            {
-                // 实例被重建 / 路径过期：丢掉这只，重新枚举一次，下一拍继续走常驻路径。
-                try { _peekMo?.Dispose(); } catch { }
-                _peekMo = null;
-                mo = _peekMo = FindInstance()
+                var mo = session.Peek ??= FindInstance(session)
                     ?? throw new EcTransportException("未找到 RW_GMWMI 实例（需要管理员权限？）");
                 mo.Get();
-            }
-
-            var value = mo["BufferBytes"];
-            return AsBytes(value)
-                ?? throw new EcTransportException(
-                    $"BufferBytes 类型未识别（{value?.GetType().Name ?? "null"}）");
+                var value = mo["BufferBytes"];
+                return AsBytes(value)
+                    ?? throw new EcTransportException(
+                        $"BufferBytes 类型未识别（{value?.GetType().Name ?? "null"}）");
+            });
         }
     }
 
     public void Dispose()
     {
-        _disposed = true;                 // 超时的后台往返可能还在收尾，别让它复活实例
-        lock (_lock)
-        {
-            _instance?.Dispose();
-            _instance = null;
-            _peekMo?.Dispose();
-            _peekMo = null;
-            _class?.Dispose();
-            _class = null;
-        }
-        // 放掉通道：让等着的另一个实例立刻能接手（托盘「退出」之后双击重新打开就是这条路）。
+        _disposed = true;
+        lock (_lock) _sessions.Dispose();
         _owner.Dispose();
+    }
+
+    // All COM objects belong to one session. A failed or abandoned exchange retires
+    // the entire session, including the connection and enumeration class.
+    private sealed class WmiSession(EcSpec spec) : IDisposable
+    {
+        private ManagementScope? _scope;
+        public ManagementScope Scope
+        {
+            get
+            {
+                if (_scope is not null) return _scope;
+                var scope = new ManagementScope(@"\\.\" + spec.Namespace.TrimStart('\\'),
+                    new ConnectionOptions
+                    {
+                        Impersonation = ImpersonationLevel.Impersonate,
+                        EnablePrivileges = true,
+                        Timeout = TimeSpan.FromSeconds(8),
+                    });
+                scope.Connect();
+                return _scope = scope;
+            }
+        }
+
+        public ManagementObject? Instance;
+        // Observation reuses a dedicated Get-only handle, avoiding enumeration
+        // and COM allocation on every high-frequency sample.
+        public ManagementObject? Peek;
+        public ManagementClass? Class;
+        // Stable instance path avoids enumerating the class on each round trip.
+        public string? InstancePath;
+
+        public void Dispose()
+        {
+            // Cleanup must not hide the original transport error.
+            try { Instance?.Dispose(); } catch { }
+            try { Peek?.Dispose(); } catch { }
+            try { Class?.Dispose(); } catch { }
+            Instance = null;
+            Peek = null;
+            Class = null;
+            InstancePath = null;
+            _scope = null;
+        }
     }
 }

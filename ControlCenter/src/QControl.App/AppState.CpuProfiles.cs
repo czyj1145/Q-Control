@@ -95,6 +95,12 @@ public sealed partial class AppState
     {
         _model.Set(["cpu", "enabled"], JsonValue.Create(enabled));
 
+        if (IsAmdPlatform)
+        {
+            SetAmdCpuConfigEnabled(enabled);
+            return CpuLimitState();
+        }
+
         if (enabled)
         {
             ApplyActiveCpuConfig(force: true);
@@ -183,6 +189,8 @@ public sealed partial class AppState
     /// </summary>
     public CpuProfile? InitialCpuConfig(string key)
     {
+        // AMD 平台走自己的初始值来源（AmdCpuProfile / 固件默认），不套 Intel 的 DPTF / 固件墙。
+        if (IsAmdPlatform) return null;
         var index = Array.IndexOf(CpuConfigKeys, key);
         var mode = index switch { 0 => "beast", 1 => "game", 2 => "office", _ => null };
         var fw = FirmwarePl();
@@ -217,7 +225,7 @@ public sealed partial class AppState
             moved++;
         }
 
-        var active = currentMode switch
+        var active = IsAmdPlatform ? "c1" : currentMode switch
         {
             "game" => "c2",
             "beast" => "c1",
@@ -302,6 +310,11 @@ public sealed partial class AppState
         }
 
         var filled = 0;
+        if (IsAmdPlatform)
+        {
+            EnsureAmdCpuConfigs();
+            return;
+        }
         foreach (var key in CpuConfigKeys)
         {
             if (CpuConfigFor(key) is not null) continue;
@@ -321,6 +334,11 @@ public sealed partial class AppState
     {
         lock (_cpuGate)
         {
+            if (IsAmdPlatform)
+            {
+                ApplyActiveAmdCpuConfigLocked(force);
+                return;
+            }
             var key = ActiveCpuConfig;
             if (!CpuConfigEnabled) return;      // 总开关关着：一个字节都不写
             if (!force && key == _cpuApplied) return;
@@ -473,6 +491,8 @@ public sealed partial class AppState
         // 关键：关掉总开关。用户的配置（profiles）一个字都不改 —— 那是他自己调的，
         // 回退的是"这一笔没确认的写入"，不是"删掉他的配置"。
         _model.Set(["cpu", "enabled"], System.Text.Json.Nodes.JsonValue.Create(false));
+        // AMD 的 EC 覆盖在重启后不一定随固件复位：关掉总开关的同时把 EC 字段释放回固件默认。
+        if (IsAmdPlatform) TryReleaseAmdOverrides("CPU 调校已自动回退");
 
         Console.Error.WriteLine("[cpu] CPU 调校已自动关闭：上次写入后机器没能确认，"
                                 + "上一份已确认的值只回到记录里（总开关关着不写 MSR），当前按固件值运行；"
@@ -504,6 +524,7 @@ public sealed partial class AppState
     /// </summary>
     public JsonObject CpuLimitState()
     {
+        if (IsAmdPlatform) return AmdCpuLimitState();
         var o = PowerPlans.CpuLimitState();
         var mode = Str((_cache?["perf"] as JsonObject)?["mode"]);
 

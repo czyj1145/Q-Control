@@ -13,13 +13,15 @@ namespace QControl.Core.Power;
 /// </summary>
 public readonly record struct CpuPowerValues(
     int? Pl1W, int? Pl2W,
-    int? CoreMv, int? CacheMv, int? GtMv, int? GtUnsliceMv, int? SaMv, int? ECacheMv)
+    int? CoreMv, int? CacheMv, int? GtMv, int? GtUnsliceMv, int? SaMv, int? ECacheMv,
+    int? SplW = null, int? SpptW = null, int? FpptW = null)
 {
     public static readonly CpuPowerValues Empty = default;
 
     /// <summary>一项都没设过（回滚到"空" = 交回固件默认）。</summary>
     public bool IsEmpty => Pl1W is null && Pl2W is null && CoreMv is null && CacheMv is null
-                           && GtMv is null && GtUnsliceMv is null && SaMv is null && ECacheMv is null;
+                           && GtMv is null && GtUnsliceMv is null && SaMv is null && ECacheMv is null
+                           && SplW is null && SpptW is null && FpptW is null;
 
     public JsonObject ToJson()
     {
@@ -32,6 +34,9 @@ public readonly record struct CpuPowerValues(
         if (GtUnsliceMv is { } f) o["gt_unslice_mv"] = f;
         if (SaMv is { } g) o["sa_mv"] = g;
         if (ECacheMv is { } h) o["e_cache_mv"] = h;
+        if (SplW is { } i) o["spl_w"] = i;
+        if (SpptW is { } j) o["sppt_w"] = j;
+        if (FpptW is { } k) o["fppt_w"] = k;
         return o;
     }
 
@@ -43,7 +48,8 @@ public readonly record struct CpuPowerValues(
             I(n, "pl1_w"), I(n, "pl2_w"),
             I(n, "core_mv"), I(n, "cache_mv"),
             I(n, "gt_mv"), I(n, "gt_unslice_mv"),
-            I(n, "sa_mv"), I(n, "e_cache_mv"));
+            I(n, "sa_mv"), I(n, "e_cache_mv"),
+            I(n, "spl_w"), I(n, "sppt_w"), I(n, "fppt_w"));
     }
 
     /// <summary>把这份快照覆盖到扁平对象上（先清掉旧键，避免"回滚了但留着新值"）。</summary>
@@ -54,7 +60,8 @@ public readonly record struct CpuPowerValues(
     }
 
     private static readonly string[] Keys =
-        ["pl1_w", "pl2_w", "core_mv", "cache_mv", "gt_mv", "gt_unslice_mv", "sa_mv", "e_cache_mv"];
+        ["pl1_w", "pl2_w", "core_mv", "cache_mv", "gt_mv", "gt_unslice_mv", "sa_mv", "e_cache_mv",
+         "spl_w", "sppt_w", "fppt_w"];
 
     private static int? I(JsonObject o, string key)
     {
@@ -266,6 +273,28 @@ public sealed class CpuPowerJournal
         {
             var n = Read() ?? new JsonObject();
             v.WriteTo(n);
+            n["saved_at"] = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss");
+            Write(n);
+        }
+    }
+
+    /// <summary>
+    /// 记下 AMD 的 SPL / sPPT / fPPT（null = 清掉该项）。与 <see cref="SetValues"/> 一样
+    /// 只覆盖这三项，pending / prev 原样保留（稳定 60 秒后才由 <see cref="Commit"/> 清掉）。
+    /// </summary>
+    public void SetAmd(int? splW, int? spptW, int? fpptW)
+    {
+        lock (_lock)
+        {
+            var n = Read() ?? new JsonObject();
+            void Put(string key, int? value)
+            {
+                if (value is { } x) n[key] = x;
+                else n.Remove(key);
+            }
+            Put("spl_w", splW);
+            Put("sppt_w", spptW);
+            Put("fppt_w", fpptW);
             n["saved_at"] = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss");
             Write(n);
         }

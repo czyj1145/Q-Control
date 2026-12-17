@@ -173,6 +173,9 @@ public static class CpuPowerBoot
         });
     }
 
+    /// <summary>记住这次写入的 AMD 功耗配置（null = 清掉这三项，交回固件默认）。</summary>
+    public static void SaveAmd(int? spl, int? sppt, int? fppt) => Journal.SetAmd(spl, sppt, fppt);
+
     // ================================================================ 两阶段提交
 
     /// <summary>
@@ -200,10 +203,10 @@ public static class CpuPowerBoot
     }
 
     /// <summary>用户正常退出 / 关总开关时主动提交：别把"关个程序"留成"疑似崩溃"。</summary>
-    public static void CommitNow()
+    public static void CommitNow(string? log = null)
     {
         if (!Journal.Commit()) return;
-        Console.WriteLine("[cpu] 退出前提交本次写入（不是崩溃，下次开机照常重放）");
+        Console.WriteLine(log ?? "[cpu] 退出前提交本次写入（不是崩溃，下次开机照常重放）");
     }
 
     /// <summary>

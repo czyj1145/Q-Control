@@ -59,7 +59,7 @@
         <!-- ⚠️ 间距**只有一套刻度**（2026-11-29 用户：「间距合理一点，统一一点」）：
              段与段 10 / 标签与滑块 6 / 六路行与行 10 / 按钮与上面 10。
              别一处 4 一处 5 一处 10 —— 之前"每条自己算"看着就是没对齐。 -->
-        <StackPanel>
+        <StackPanel x:Name="Pl1Panel">
           <Grid>
             <TextBlock Text="PL1 长时功耗" Style="{StaticResource RowLabel}"/>
             <TextBlock x:Name="Pl1Value" Text="读取中…" HorizontalAlignment="Right"
@@ -73,7 +73,7 @@
                   ToolTip="这套配置的长时功耗墙（MSR 0x610 的 PL1）。固件还会按当前系统模式再压一份上限，CPU 取更严的那个"/>
         </StackPanel>
 
-        <StackPanel Margin="0,10,0,0">
+        <StackPanel x:Name="Pl2Panel" Margin="0,10,0,0">
           <Grid>
             <TextBlock Text="PL2 短时功耗" Style="{StaticResource RowLabel}"/>
             <TextBlock x:Name="Pl2Value" Text="读取中…" HorizontalAlignment="Right"
@@ -89,6 +89,55 @@
           <TextBlock x:Name="Pl2Warn" Style="{StaticResource HintText}" Visibility="Collapsed"
                      TextWrapping="Wrap" Margin="0,4,0,0"
                      Foreground="{DynamicResource WarnBrush}"/>
+        </StackPanel>
+
+        <!-- AMD 平台：SPL(STAPM) / sPPT(Slow) / fPPT(Fast) 三个功耗目标，写入 EC 覆盖字段；
+             与 Intel 的 PL1/PL2 + 六路欠压互斥显示（按 CPU 厂商自动切换，不摆两套） -->
+        <StackPanel x:Name="AmdBlock" Visibility="Collapsed">
+          <StackPanel>
+            <Grid>
+              <TextBlock Text="SPL 长时功耗（STAPM）" Style="{StaticResource RowLabel}"/>
+              <TextBlock x:Name="SplValue" Text="读取中…" HorizontalAlignment="Right"
+                         FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                         Typography.NumeralAlignment="Tabular"
+                         Foreground="{DynamicResource TxtBrush}"/>
+            </Grid>
+            <Slider x:Name="SplSlider" Style="{StaticResource RangeSlider}"
+                    Margin="0,6,0,0" Minimum="15" Maximum="95" SmallChange="5" LargeChange="10"
+                    TickFrequency="5" IsSnapToTickEnabled="True"
+                    ToolTip="SPL（STAPM）：长时持续功耗目标，15–95 W。写入 EC 字段 0x29（整瓦）"/>
+          </StackPanel>
+
+          <StackPanel Margin="0,10,0,0">
+            <Grid>
+              <TextBlock Text="sPPT 短时功耗（Slow）" Style="{StaticResource RowLabel}"/>
+              <TextBlock x:Name="SpptValue" Text="读取中…" HorizontalAlignment="Right"
+                         FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                         Typography.NumeralAlignment="Tabular"
+                         Foreground="{DynamicResource TxtBrush}"/>
+            </Grid>
+            <Slider x:Name="SpptSlider" Style="{StaticResource RangeSlider}"
+                    Margin="0,6,0,0" Minimum="15" Maximum="95" SmallChange="5" LargeChange="10"
+                    TickFrequency="5" IsSnapToTickEnabled="True"
+                    ToolTip="sPPT（Slow）：短时持续功耗目标，15–95 W，且不得高于 fPPT。写入 EC 字段 0x2A（整瓦）"/>
+          </StackPanel>
+
+          <StackPanel Margin="0,10,0,0">
+            <Grid>
+              <TextBlock Text="fPPT 峰值功耗（Fast）" Style="{StaticResource RowLabel}"/>
+              <TextBlock x:Name="FpptValue" Text="读取中…" HorizontalAlignment="Right"
+                         FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
+                         Typography.NumeralAlignment="Tabular"
+                         Foreground="{DynamicResource TxtBrush}"/>
+            </Grid>
+            <Slider x:Name="FpptSlider" Style="{StaticResource RangeSlider}"
+                    Margin="0,6,0,0" Minimum="15" Maximum="120" SmallChange="5" LargeChange="10"
+                    TickFrequency="1" IsSnapToTickEnabled="True"
+                    ToolTip="fPPT（Fast）：峰值功耗目标，15–120 W（高于 108 W 应用前需二次确认）。写入 EC 字段 0x2B（整瓦）"/>
+            <TextBlock x:Name="AmdWarn" Style="{StaticResource HintText}" Visibility="Collapsed"
+                       TextWrapping="Wrap" Margin="0,4,0,0"
+                       Foreground="{DynamicResource WarnBrush}"/>
+          </StackPanel>
         </StackPanel>
 
         <!-- 六路欠压：只留一个「偏移电压」小节标题，**不写解释**

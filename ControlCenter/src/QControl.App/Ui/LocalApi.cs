@@ -387,7 +387,10 @@ internal sealed class LocalApi
         JsonObject? BiosOffsets = null,
         // Intel XTU 的程序进程是否在跑（不含常驻服务）：与 TsRunning 同口径，
         // 只用于把 CPU 配置整块置灰并说清原因 —— 写入侧另有守卫。
-        bool XtuRunning = false);
+        bool XtuRunning = false,
+        // AMD 平台：已标定机型（R16 Pro DP118）开放 EC 功耗配置；AmdLive 是 SMU 当前读回的
+        // 限值 `{ok, stapm_w, slow_w, fast_w}`（2 秒缓存），界面用它当滑块起点与状态说明。
+        bool AmdSupported = false, JsonObject? AmdLive = null);
 
     /// <summary>
     /// 这台机器的**固件功耗墙**（机器级一对）。null = 档案没记、也还没观测到。
@@ -426,7 +429,9 @@ internal sealed class LocalApi
                 Bool("cpu_enabled") ?? false,
                 Int("mmio_pl2_w"),
                 n["bios_offsets"] as JsonObject,
-                Bool("xtu_running") == true);
+                Bool("xtu_running") == true,
+                Bool("amd_supported") == true,
+                n["amd_live"] as JsonObject);
 
             // 截图演练（--fake-xtu）：只改这份 DTO 的显示，不碰后端状态。
             return FakeXtuRunning is { } fake ? info with { XtuRunning = fake } : info;
@@ -446,6 +451,7 @@ internal sealed class LocalApi
     {
         QControl.Hal.Msr.MsrAccess.Reset();
         QControl.Hal.Msr.MchBarPowerLimit.Reset();
+        _state?.ResetAmdLiveCache();
         return CpuPower();
     }
 

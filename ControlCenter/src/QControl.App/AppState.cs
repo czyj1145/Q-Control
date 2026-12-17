@@ -1297,6 +1297,15 @@ public sealed partial class AppState : IDisposable
         if (gap < WakeGapMs) return;
         if (!CpuConfigEnabled) return;
 
+        if (IsAmdPlatform)
+        {
+            // AMD 的 EC 覆盖写在 EC RAM 里，睡眠唤醒后是否保留取决于固件；下一拍按当前这套
+            // 重新套用一次（同一个 WatchCpuConfig 时钟，不需要另起 MSR 重放线程）。
+            lock (_cpuGate) { _cpuApplied = null; }
+            Console.WriteLine($"[power] 墙钟跳了 {gap / 1000} 秒（睡眠/休眠唤醒？）：AMD CPU 功耗配置将在下一拍重新套用");
+            return;
+        }
+
         if (Interlocked.Exchange(ref _wakeReplayBusy, 1) == 1) return;
 
         Console.WriteLine($"[power] 墙钟跳了 {gap / 1000} 秒（睡眠/休眠唤醒？）：重放功耗墙与电压偏移");

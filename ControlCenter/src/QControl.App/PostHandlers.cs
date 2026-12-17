@@ -198,7 +198,11 @@ internal static class PostHandlers
 
         // ⓪ 总开关：`{enabled:false}` 交回固件墙并停止重放，`true` 立刻套用当前那套
         if (body["enabled"] is JsonValue enb && enb.TryGetValue<bool>(out var on))
+        {
+            if (on && st.IsAmdPlatform && !st.AmdPptSupported)
+                return Forbidden("当前 AMD 机型尚未适配，CPU 配置暂不可启用。");
             return Ok(st.SetCpuConfigEnabled(on));
+        }
 
         // ① 切一套
         if (Str(body["active"]) is { Length: > 0 } active)
@@ -209,6 +213,21 @@ internal static class PostHandlers
         if (key is null) return BadRequest("需要 active（切套）或 key（存套）");
         if (!AppState.CpuConfigKeys.Contains(key))
             return BadRequest("不认识的配置键（c1 / c2 / c3）");
+
+        // ②-A AMD 平台：同一套三配置规则（同一份 presets.cpu），字段换成 SPL / sPPT / fPPT。
+        // `action:"reset"` = 释放 EC 覆盖、交回固件默认并清掉这一套的保存值。
+        if (st.IsAmdPlatform)
+        {
+            if (!st.AmdPptSupported)
+                return Forbidden("当前 AMD 机型尚未适配，CPU 配置暂不可写入。");
+            if (Str(body["action"]) == "reset")
+                return Ok(st.ResetAmdCpuConfig(key));
+            if (OptRoundInt(body["spl_w"]) is not { } spl || OptRoundInt(body["sppt_w"]) is not { } sppt
+                || OptRoundInt(body["fppt_w"]) is not { } fppt)
+                return BadRequest("AMD 配置需要 spl_w、sppt_w、fppt_w 整数瓦数。");
+            var ackOver = body["ack_over_108"] is JsonValue av && av.TryGetValue<bool>(out var ack) && ack;
+            return Ok(st.SaveAndApplyAmdCpuConfig(key, spl, sppt, fppt, ackOver));
+        }
 
         int? pl1 = OptRoundInt(body["pl1_w"]);
         int? pl2 = OptRoundInt(body["pl2_w"]);
