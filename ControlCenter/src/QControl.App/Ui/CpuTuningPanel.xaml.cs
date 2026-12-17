@@ -62,6 +62,8 @@ internal partial class CpuTuningPanel : UserControl
 
     /// <summary>当前渲染的是不是 AMD 平台（按 CPU 厂商自动切换：Intel 显示 PL1/PL2+六路欠压，AMD 显示 SPL/sPPT/fPPT）。</summary>
     private bool _amd;
+    private bool _hasRendered;
+    private LocalApi.CpuPowerInfo? _latestPower;
     private int? _spl, _sppt, _fppt;
     private int? _baseSpl, _baseSppt, _baseFppt;
     private bool _amdSaved;
@@ -221,8 +223,19 @@ internal partial class CpuTuningPanel : UserControl
         //    而 Reload 已是后台读 —— 它可能早在翻转之前就发出去了。那一帧晚到时若不拦住，
         //    Render 会把翻转前的旧状态再画一遍：TS 明明已接管，滑块/按钮却又被解锁。
         //    这里只让旧帧作废，**不**重拉配置：重拉会冲掉用户拖了但没点「应用」的草稿。
+        // ⚠️ AMD 平台没有 TS/XTU 接管这一说，锁状态只由 RenderAmd 维护：这里**不能**碰 _reloadSeq，
+        //    否则面板刚打开时外面那一拍 RefreshTsState 会把在途的首次 Reload 作废，
+        //    界面就停在 Intel 布局的旧状态上（2026-12-17 截图复核发现）。
+        if (_amd || string.Equals(p.Vendor, "amd", StringComparison.OrdinalIgnoreCase)) return;
+        // 首次 Reload 还没回来时也**不能**作废它（面板刚打开、后台读较慢时会被外面每拍一次的
+        // RefreshTsState 把首帧冲掉，滑块/配置行永远停在"读取中…"）；把这份更新后的状态留到
+        // Render 收尾时用，等首帧把控件填好再按它锁。
+        if (!_hasRendered)
+        {
+            _latestPower = p;
+            return;
+        }
         _reloadSeq++;
-        if (_amd) return;      // AMD 平台没有 TS/XTU 接管这一说，锁状态只由 RenderAmd 维护
         ApplyLockState(p);
     }
 
@@ -507,7 +520,10 @@ internal partial class CpuTuningPanel : UserControl
         }
         _syncing = false;
 
-        ApplyLockState(p);
+        _hasRendered = true;
+        var lockState = _latestPower ?? p;
+        _latestPower = null;
+        ApplyLockState(lockState);
     }
 
     /// <summary>
@@ -1010,6 +1026,8 @@ internal partial class CpuTuningPanel : UserControl
         _baseFppt = shownFppt;
         _syncing = false;
 
+        _hasRendered = true;
+        _latestPower = null;
         ApplyAmdLockState(p, liveOk);
     }
 

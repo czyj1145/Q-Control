@@ -361,6 +361,18 @@ internal sealed class LocalApi
     /// </summary>
     internal static bool? FakeXtuRunning;
 
+    /// <summary>
+    /// 截图专用：假装是已适配的 AMD 机型（`--ui-shot --fake-amd`）。
+    /// 只改这份 DTO 的显示字段，不碰后端状态与硬件；用来拍 AMD 版的 CPU 配置界面。
+    /// </summary>
+    internal static bool FakeAmd;
+
+    /// <summary>
+    /// 截图专用：假装是正常的 Intel 机型（`--ui-shot --fake-intel`）。本机装了 ThrottleStop / XTU
+    /// 或 MSR 读不到时，CPU 配置界面会置灰，拍不到"就绪"那一版；只改 DTO 显示字段，不碰后端与硬件。
+    /// </summary>
+    internal static bool FakeIntel;
+
     public sealed record CpuPowerInfo(
         bool PlAvailable, int? Pl1, int? Pl2, bool Locked,
         bool VoltAvailable, int? CoreMv, int? CacheMv, int? GtMv, int? GtUnsliceMv,
@@ -433,6 +445,8 @@ internal sealed class LocalApi
                 Bool("amd_supported") == true,
                 n["amd_live"] as JsonObject);
 
+            if (FakeAmd) return FakeAmdInfo(info);
+            if (FakeIntel) return FakeIntelInfo(info);
             // 截图演练（--fake-xtu）：只改这份 DTO 的显示，不碰后端状态。
             return FakeXtuRunning is { } fake ? info with { XtuRunning = fake } : info;
         }
@@ -441,6 +455,72 @@ internal sealed class LocalApi
             return new CpuPowerInfo(false, null, null, false, false,
                 null, null, null, null, null, null, null, false, null);
         }
+    }
+
+    /// <summary>截图演练：AMD 已适配机型的三套配置与 SMU 读回值（只影响界面显示）。</summary>
+    private static CpuPowerInfo FakeAmdInfo(CpuPowerInfo b)
+    {
+        static JsonObject Cfg(string name, int? spl, int? sppt, int? fppt, bool saved) => new()
+        {
+            ["name"] = name,
+            ["spl_w"] = spl,
+            ["sppt_w"] = sppt,
+            ["fppt_w"] = fppt,
+            ["saved"] = saved,
+            ["summary"] = spl is { } s && sppt is { } p && fppt is { } f
+                ? $"SPL {s} / sPPT {p} / fPPT {f} W"
+                : "固件默认",
+        };
+        var configs = new JsonObject
+        {
+            ["c1"] = Cfg("配置 1", 55, 65, 102, true),
+            ["c2"] = Cfg("配置 2", 45, 55, 75, true),
+            ["c3"] = Cfg("配置 3", null, null, null, false),
+        };
+        var live = new JsonObject { ["ok"] = true, ["stapm_w"] = 55.0, ["slow_w"] = 65.0, ["fast_w"] = 102.0 };
+        return b with
+        {
+            PlAvailable = false, Pl1 = null, Pl2 = null, VoltAvailable = false,
+            CoreMv = null, CacheMv = null, GtMv = null, GtUnsliceMv = null, SaMv = null, ECacheMv = null,
+            TuneReason = null, TsRunning = false, XtuRunning = false, Vendor = "amd",
+            ActiveConfig = "c1", Configs = configs, CpuEnabled = true,
+            AmdSupported = true, AmdLive = live,
+        };
+    }
+
+    /// <summary>截图演练：正常的 Intel 机型（就绪态、三套已保存配置）。</summary>
+    private static CpuPowerInfo FakeIntelInfo(CpuPowerInfo b)
+    {
+        static JsonObject Cfg(string name, int pl1, int pl2) => new()
+        {
+            ["name"] = name,
+            ["pl1_w"] = pl1,
+            ["pl2_w"] = pl2,
+            ["core_mv"] = -125,
+            ["cache_mv"] = -125,
+            ["e_cache_mv"] = -125,
+            ["gt_mv"] = -24,
+            ["gt_unslice_mv"] = -24,
+            ["sa_mv"] = 0,
+            ["saved"] = true,
+            ["summary"] = $"功耗墙 {pl1} / {pl2} W",
+        };
+        var configs = new JsonObject
+        {
+            ["c1"] = Cfg("配置 1", 110, 157),
+            ["c2"] = Cfg("配置 2", 55, 157),
+            ["c3"] = Cfg("配置 3", 35, 157),
+        };
+        return b with
+        {
+            PlAvailable = true, Pl1 = 110, Pl2 = 157, Locked = false,
+            VoltAvailable = true, CoreMv = -125, CacheMv = -125, GtMv = -24, GtUnsliceMv = -24,
+            SaMv = 0, ECacheMv = -125, TuneReason = null, TsRunning = false, XtuRunning = false,
+            Vendor = "intel", Pl1Enabled = true, Pl2Enabled = true, DptfPl1 = 110,
+            DefaultPl1 = 110, DefaultPl2 = 157, ActiveConfig = "c1", Configs = configs,
+            CpuEnabled = true, MmioPl2 = 157, BiosOffsets = null,
+            AmdSupported = false, AmdLive = null,
+        };
     }
 
     /// <summary>
