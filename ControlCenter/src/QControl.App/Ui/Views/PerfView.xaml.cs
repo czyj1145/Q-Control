@@ -95,6 +95,9 @@ public partial class PerfView : UserControl
     /// 否则点一次「应用」失败，标签就从「不支持 AMD」被打回「通道不可用」。
     /// </summary>
     private string? _cpuVendor;
+    /// <summary>AMD 平台能力与 SMU 读回值：回包不带这两项，沿用上一次读状态拿到的值。</summary>
+    private bool _amdSupported;
+    private JsonObject? _amdLive;
 
     private StatusDto? _status;
     private GpuOcStateDto? _oc;
@@ -1112,6 +1115,8 @@ public partial class PerfView : UserControl
             Console.WriteLine("[cpu] " + sig);
         }
         var isAmd = string.Equals(p.Vendor ?? _cpuVendor, "amd", StringComparison.OrdinalIgnoreCase);
+        _amdSupported = p.AmdSupported;
+        _amdLive = p.AmdLive;
 
         // ⚠️ 必须在**覆盖 _pl1/_pl2 之前**判"用户有没有拖过没应用的墙"：
         //    这里比的是"滑块上的值 vs 上一次真值"。若先赋值再比，等于拿新真值和还没回填的
@@ -2065,7 +2070,8 @@ public partial class PerfView : UserControl
             B("pl1_enabled"), B("pl2_enabled"),
             I("dptf_pl1_w") ?? _dptfPl1,
             I("default_pl1_w") ?? _defPl1, I("default_pl2_w") ?? _defPl2,
-            _activeConfig, _configs, B("cpu_enabled") ?? _cpuEnabled));
+            _activeConfig, _configs, B("cpu_enabled") ?? _cpuEnabled,
+            AmdSupported: _amdSupported, AmdLive: _amdLive));
     }
 
     /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>

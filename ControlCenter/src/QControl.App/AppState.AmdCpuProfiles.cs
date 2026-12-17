@@ -211,7 +211,6 @@ public sealed partial class AppState
     private (bool Ok, string? Error) ApplyAmdProfileToHardware(AmdCpuProfile p, bool recordJournal)
     {
         if (AmdWriteBlockedReason() is { } blocked) return (false, blocked);
-        if (recordJournal) CpuPowerBoot.BeginChange();
 
         var ec = EcRamPort.ReadDp118Power();
         if (ec.Apmd > 2) return (false, $"EC 性能档读数异常（APMD={ec.Apmd}），已停止。");
@@ -226,6 +225,10 @@ public sealed partial class AppState
         var plan = Dp118EcPptPlan.Plan(
             new Dp118EcPowerBytes(Effective(ec.Nspl, lv.Stapm), Effective(ec.Nspt, lv.Slow), Effective(ec.Nfpt, lv.Fast)),
             p.SplW, p.SpptW, p.FpptW);
+
+        // 只有真要写 EC 才落"待确认"日志：前面的校验失败 / 无需写入（目标与当前值一致）
+        // 不该留下 pending —— 否则失败后 60 秒内重启会被误判成崩溃回退并关掉总开关。
+        if (recordJournal && plan.Count > 0) CpuPowerBoot.BeginChange();
 
         foreach (var write in plan)
         {
@@ -244,7 +247,7 @@ public sealed partial class AppState
                 last = x;
                 if (x.Matches(p.SplW, p.SpptW, p.FpptW)) return (true, null);
             }
-            Thread.Sleep(50);
+            if (i < 39) Thread.Sleep(50);
         }
         return (false, $"SMU 未在 2 秒内跟随本套配置 {p.Summary()}"
                        + (last is { } lastV ? $"（末次读回 {lastV.Describe()}）" : "（读回失败）"));
@@ -263,9 +266,9 @@ public sealed partial class AppState
             var rb = EcRamPort.WriteDp118PptByte(Dp118EcPowerField.Nfpt, 0);
             if (rb.Apmd != ec.Apmd || rb.Nfpt != 0) return false;
             var released = false;
-            for (var i = 0; i < 30 && !released; i++)
+            for (var i = 0; i < 40 && !released; i++)
             {
-                Thread.Sleep(100);
+                Thread.Sleep(50);
                 var live = AmdDragonRangePower.ReadLimits().Limits;
                 released = live is { } x && x.Fast is >= 15 and <= 300 && x.Slow <= x.Fast + 0.01f;
             }
@@ -276,9 +279,9 @@ public sealed partial class AppState
             var rb = EcRamPort.WriteDp118PptByte(Dp118EcPowerField.Nspt, 0);
             if (rb.Apmd != ec.Apmd || rb.Nspt != 0) return false;
             var released = false;
-            for (var i = 0; i < 30 && !released; i++)
+            for (var i = 0; i < 40 && !released; i++)
             {
-                Thread.Sleep(100);
+                Thread.Sleep(50);
                 var live = AmdDragonRangePower.ReadLimits().Limits;
                 released = live is { } x && x.Slow is >= 15 and <= 300 && x.Slow <= x.Fast + 0.01f;
             }
@@ -354,7 +357,13 @@ public sealed partial class AppState
 
                 var (ok, error) = ApplyAmdProfileToHardware(profile, recordJournal: true);
                 if (!ok)
+                {
+                    // 写入没确认：让采样下一拍按已保存的旧配置重放一次，把硬件拉回一致状态。
+                    _cpuApplied = null;
+                    _cpuLastError = error;
+                    _cpuRetryAt = 0;
                     return new JsonObject { ["ok"] = false, ["error"] = error ?? "写入失败。" };
+                }
 
                 CpuPowerBoot.SaveAmd(spl, sppt, fppt);
                 var saved = _model.Set(["cpu", "profiles", key], profile.ToJson()).Ok;
@@ -372,7 +381,8 @@ public sealed partial class AppState
             }
             catch (Exception ex)
             {
-                _cpuRetryAt = Environment.TickCount64 + 30_000;
+                _cpuApplied = null;
+                _cpuRetryAt = 0;
                 _cpuLastError = ex.Message;
                 return new JsonObject { ["ok"] = false, ["error"] = ex.Message };
             }
