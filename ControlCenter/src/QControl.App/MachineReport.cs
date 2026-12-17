@@ -663,6 +663,8 @@ internal static partial class MachineReport
                                   + sm["fast_w"]?.ToJsonString() + " W");
                 }
             }
+            Wrap(sb, "如需 DSDT / SSDT 辅助确认字段定义，可在同机调用 GET /api/debug/acpi 导出到 logs 目录"
+                    + "（仅本地文件，不进采集包）。", 2, 4);
         }
 
         // ---------------- 硬件 ----------------
