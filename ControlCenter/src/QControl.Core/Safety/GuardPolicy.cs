@@ -192,8 +192,12 @@ public sealed class GuardPolicy
             notes.Add($"{key} 不是数字，已忽略（保持 {fallback}）");
             return fallback;
         }
-        var c = Math.Clamp((int)Math.Round(v), lo, hi);
-        if (c != (int)Math.Round(v)) notes.Add($"{key}（{v:0.#}）超出 [{lo}, {hi}]，已按 {c} 处理");
+        // ⚠️ 先在 double 空间钳到 [lo, hi] 再转 int：有限的超大值（如 1e300）虽然过了
+        //    NaN / Infinity 检查，直接 `(int)Math.Round(v)` 仍会溢出成 int.MinValue，
+        //    再钳到下限 —— 对 write_max 就是 600 变成 5（把护栏收得极紧、正常写也被熔断）。
+        var rounded = Math.Round(v);
+        var c = (int)Math.Clamp(rounded, lo, hi);
+        if (c != rounded) notes.Add($"{key}（{v:0.#}）超出 [{lo}, {hi}]，已按 {c} 处理");
         return c;
     }
 }

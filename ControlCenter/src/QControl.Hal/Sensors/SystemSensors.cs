@@ -358,20 +358,21 @@ public sealed class SystemSensors
             }
 
             var rate = 0.0;
+            var total = sent + recv;
             if (_lastNet is { } last)
             {
                 var dt = now - last.At;
-                if (dt > 0)
+                if (dt > 0 && total >= last.Total)
                 {
                     // max(0, ...)：累计量在"断 VPN / 切网卡 / 禁用后重启"时会变小，
-                    // 直接相除会显示负速率。
-                    var delta = (sent + recv) - last.Total;
-                    rate = delta > last.Total
-                        ? 0.0                                   // 溢出/重置
-                        : Math.Max(0.0, (double)delta / dt);
+                    // 直接相减会按无符号下溢成一个巨大的数，显示成天文速率。
+                    // ⚠️ 判据是"当前累计 < 上次累计"，不能拿差值去和上次累计比：
+                    //    刚开机累计量还很小，一个窗口的增量就可能超过它（total > 2×last），
+                    //    那样正常的突发流量会被误判成计数器重置、速率恒显示 0。
+                    rate = Math.Max(0.0, (double)(total - last.Total) / dt);
                 }
             }
-            _lastNet = (now, sent + recv);
+            _lastNet = (now, total);
 
             var result = new JsonObject
             {

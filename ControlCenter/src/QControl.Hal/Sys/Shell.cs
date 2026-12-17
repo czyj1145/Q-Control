@@ -54,6 +54,9 @@ public static class Shell
             if (!p.WaitForExit(timeoutMs))
             {
                 try { p.Kill(entireProcessTree: true); } catch { /* 已退出 */ }
+                // 被杀掉的进程不会再关管道：等两个读取任务收尾一小会儿，把异常观察掉，
+                // 别在 finally 的 p.Dispose() 之后留下拿已释放流的任务（未观察异常）。
+                try { Task.WaitAll([outTask, errTask], 500); } catch { /* 读取任务被中止不算新错误 */ }
                 return (null, "", $"超时（{timeoutMs} ms）");
             }
 

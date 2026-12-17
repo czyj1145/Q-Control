@@ -30,8 +30,11 @@ public sealed partial class AppState
     /// <summary>重放单飞：开机与唤醒那几条延迟任务可能撞在一起。</summary>
     private int _gpuOcReplayBusy;
 
-    /// <summary>配置里的记忆（读的都是配置，不碰硬件）。</summary>
-    public GpuOcAuto GpuOcAutoPref => GpuOcAuto.Read(_model.Presets);
+    /// <summary>配置里的记忆（读的都是配置，不碰硬件）。读配置树要持 SyncRoot：写侧在锁内原地改。</summary>
+    public GpuOcAuto GpuOcAutoPref
+    {
+        get { lock (_model.SyncRoot) return GpuOcAuto.Read(_model.Presets); }
+    }
 
     /// <summary>`GET /api/gpu/oc` 的 `auto` 段：界面据此初始化那颗开关。</summary>
     public JsonObject GpuOcAutoState()

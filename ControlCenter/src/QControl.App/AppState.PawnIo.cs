@@ -38,11 +38,13 @@ public sealed partial class AppState
     {
         var cur = _pawn;
         if (cur is not null) return cur;
+        if (_disposed) return null;                 // 退出收尾已释放句柄：不再新建（否则又漏一份）
         if (Environment.TickCount64 < Interlocked.Read(ref _pawnRetryAt)) return null;
 
         lock (_pawnGate)
         {
             if (_pawn is not null) return _pawn;
+            if (_disposed) return null;
             if (Environment.TickCount64 < _pawnRetryAt) return null;
 
             _pawnProbed = true;

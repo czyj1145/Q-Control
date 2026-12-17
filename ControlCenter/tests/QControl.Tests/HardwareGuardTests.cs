@@ -107,6 +107,20 @@ public sealed class HardwareGuardTests
         Assert.Contains(notes, n => n.Contains(key));
     }
 
+    [Theory]
+    [InlineData("write_max", 600)]
+    [InlineData("denied_count", 100)]
+    public void 有限但极大的整数配置钳到上限_不溢出成下限(string key, int hi)
+    {
+        // 1e300 是有限 double（不是 Infinity），直接 (int)Math.Round 会溢出成 int.MinValue，
+        // 再被钳到下限 —— write_max 会从"忽略超大值"变成 5，正常写也会被判熔断。
+        var cfg = JsonNode.Parse($$"""{"{{key}}":1e300}""")!.AsObject();
+        var p = GuardPolicy.FromJson(cfg, out var notes);
+
+        Assert.Equal(hi, key == "write_max" ? p.StormMaxWrites : p.DeniedWarnCount);
+        Assert.Contains(notes, n => n.Contains(key));
+    }
+
     // ================================================================ 温度
 
     [Fact]

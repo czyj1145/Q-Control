@@ -79,8 +79,10 @@ public sealed class FanCurveEngine : IDisposable
     /// FN+1 飓风接管中。**循环看到它就把目标钉到 <see cref="MaxDuty"/>**（见 Step）。
     /// 外部只该通过 <see cref="ApplyHwMax"/> 改它 —— 那里还会立刻写一次 EC，
     /// 否则"曲线没在跑"时按 FN+1 什么都不会发生。
+    /// ⚠️ volatile：写它的可能是采样线程 / 热键线程，读它的曲线线程下一次判断要立刻看见。
     /// </summary>
-    public bool YieldHw { get; set; }
+    private volatile bool _yieldHw;
+    public bool YieldHw { get => _yieldHw; set => _yieldHw = value; }
 
     /// <summary>
     /// 进入飓风之前我们自己写过的转速（退出飓风时恢复用；曲线在跑时不用它）。
@@ -146,6 +148,15 @@ public sealed class FanCurveEngine : IDisposable
     /// 加闸后顺序固定：要么写先完成、要么交回先完成，不会再反过来盖掉交回。
     /// </summary>
     private readonly object _hwGate = new();
+
+    /// <summary>
+    /// 串行化 <see cref="ApplyHwMax"/> 的整个状态翻转：采样线程每帧重放镜像、热键线程收到
+    /// FN+1 事件也会直接调它。两条线程同时进来时，都会在对方写入前读到"状态没翻转"，
+    /// 于是各写一次 EC；后进的那条还会把 <see cref="_dutyBeforeMax"/> 从"进飓风前的值"
+    /// 改写成刚写下去的 MaxDuty —— 退出飓风时"恢复"成 100%，用户原来钉的转速再也回不来。
+    /// 只在 <see cref="_hwGate"/> 外层再套这一把，顺序固定为 _hwMaxLock → _hwGate。
+    /// </summary>
+    private readonly object _hwMaxLock = new();
     private string? _perfKey;                 // 当前 EC 性能模式键
     private JsonObject? _switch;              // 待播报的「切模式换曲线」事件
 
@@ -1259,7 +1270,11 @@ public sealed class FanCurveEngine : IDisposable
     public void ApplyHwMax(bool? on)
     {
         if (on is null) return;                     // 镜像未知：不写 EC、不翻 YieldHw
+        lock (_hwMaxLock) ApplyHwMaxCore(on.Value);
+    }
 
+    private void ApplyHwMaxCore(bool on)
+    {
         // 软件曲线关着、EC 里也没有我们写过的值 ⇒ 风扇本来就在纯固件手里，
         // 固件自己的飓风（FMAX）直接生效，我们插一手反而是"重新接管"，
         // 退出飓风时还会按曲线写一个转速把风扇钉住。
@@ -1273,21 +1288,21 @@ public sealed class FanCurveEngine : IDisposable
         //    满转本来就是这个状态的效果，FN+1 进出都不需要动它。
         if (!CurveEnabled && (_hw.DutyApplied is null || _hw.OemFanMax))
         {
-            YieldHw = on.Value;
+            YieldHw = on;
             return;
         }
 
-        if (YieldHw == on.Value) return;            // 状态没翻转：幂等
+        if (YieldHw == on) return;                  // 状态没翻转：幂等
 
         var was = YieldHw;
-        YieldHw = on.Value;
+        YieldHw = on;
         // 进入本方法时的代际号：`Stop` 在交回前先 `_gen++`，所以它一变就说明
         // 风扇已经还给固件了，这三处写入一律作废（见 _hwGate 的注释）。
         var gen0 = _gen;
 
         try
         {
-            if (on.Value)
+            if (on)
             {
                 // ⚠️ 恢复值必须**无条件**记一次，而且**逐路**记。旧写法把这个赋值放在
                 //    `if (LastDuty != MaxDuty || LastDutyGpu != MaxDuty)` 里面：进飓风时

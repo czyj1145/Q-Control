@@ -120,10 +120,18 @@ public sealed partial class AppState
     /// </summary>
     private (int Minutes, bool OnLock) EffectiveAutoOff()
     {
+        // LiveBacklightKey 要在取配置锁之前调（它会经 CurrentPerfKey 拿 AppState 锁，
+        // 持配置锁再拿别的锁会撞上 ABBA 规矩）。
         if (LiveBacklightKey() is not { } key) return (0, false);
-        if (BacklightModes.AutoOffOf(_model.Presets, key) is not { } own) return (0, false);
-
-        return (own.Minutes, own.OnLock);
+        // 采样拍每拍读一次，而界面 / HTTP 线程会原地改同一棵 `perf.modes`（SetAutoOff、
+        // 记亮度、重放写档案都在 `_model.SyncRoot` 内）—— 无锁枚举会撞上 Collection was
+        // modified，被 Loop 的 catch 吞掉后这一拍就不自动熄灯了。
+        lock (_model.SyncRoot)
+        {
+            return BacklightModes.AutoOffOf(_model.Presets, key) is { } own
+                ? (own.Minutes, own.OnLock)
+                : (0, false);
+        }
     }
 
     /// <summary>

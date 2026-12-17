@@ -884,6 +884,10 @@ public sealed partial class AppState
         try { _acProbe?.Dispose(); } catch { /* 退出路径不抛 */ }
         // 兜底核对同理：留着它只会在退出过程中再触发一次（`_disposed` 已经挡住实际动作）。
         try { _resumeProbe?.Dispose(); } catch { /* 退出路径不抛 */ }
+        // PawnIO 读数器持有两个已加载模块的设备句柄（IntelMSR / IntelPCHThermal）：
+        // 不在这里释放的话，每次自检 / 退出都会把原生句柄留给终结器，长时间运行还会与
+        // 重装驱动抢设备。锁内清空字段，防止残留的 HTTP / 采样调用拿到已释放的实例。
+        try { lock (_pawnGate) { _pawn?.Dispose(); _pawn = null; } } catch { /* 退出路径不抛 */ }
         _fan.Dispose();
         _sensors.Dispose();
         _ec.Dispose();
