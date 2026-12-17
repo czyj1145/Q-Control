@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 
 namespace QControl.App.Ui;
 
@@ -61,6 +62,9 @@ public partial class MainWindow
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool GetMonitorInfo(IntPtr hmonitor, ref MONITORINFO info);
 
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+
     /// <summary>
     /// 光标（**设备像素**）落在哪块显示器上，返回它的工作区（设备像素）。
     /// 拖动还原时要用：窗口必须夹回"光标所在那一块"的工作区，夹错屏会把窗口
@@ -97,6 +101,40 @@ public partial class MainWindow
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
         HwndSource.FromHwnd(hwnd).AddHook(MaximizeWndProc);
+        StateChanged += (_, _) => ApplyMaximizedContentInset();
+    }
+
+    /// <summary>
+    /// 最大化时系统会把窗口外框实际扩到工作区外一圈（每边 SM_CXSIZEFRAME + SM_CXPADDEDBORDER，
+    /// 150% 下是 11px）：普通窗口靠 WM_NCCALCSIZE 把这圈留作 NC 边框，客户区仍正好等于工作区；
+    /// 而本窗口用 WindowChrome，整窗即客户区，这圈会连同内容一起被推到屏幕外 ——
+    /// 最右侧关闭按钮的右缘被屏幕裁掉一截，看起来比最小化/还原窄、不是方形。
+    /// 不跟系统抢窗口矩形（改 ptMaxSize 会破坏最大化动画/贴边，系统还会按规则再扩回来），
+    /// 只按实际溢出量把根内容内缩，让可绘区严丝合缝回到工作区；还原时清掉。
+    /// </summary>
+    private void ApplyMaximizedContentInset()
+    {
+        if (Content is not FrameworkElement root) return;
+        if (WindowState != WindowState.Maximized)
+        {
+            root.Margin = new Thickness(0);
+            return;
+        }
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        if (!GetWindowRect(hwnd, out var win)) return;
+        var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if (monitor == IntPtr.Zero) return;
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        if (!GetMonitorInfo(monitor, ref info)) return;
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double left = Math.Max(0, info.rcWork.Left - win.Left) / dpi.DpiScaleX;
+        double top = Math.Max(0, info.rcWork.Top - win.Top) / dpi.DpiScaleY;
+        double right = Math.Max(0, win.Right - info.rcWork.Right) / dpi.DpiScaleX;
+        double bottom = Math.Max(0, win.Bottom - info.rcWork.Bottom) / dpi.DpiScaleY;
+        root.Margin = new Thickness(left, top, right, bottom);
     }
 
     /// <summary>
@@ -104,8 +142,9 @@ public partial class MainWindow
     ///
     /// ⚠️ 必须在钩子里**现算**显示器（MonitorFromWindow），不能缓存：窗口可以拖到
     ///    另一块屏上再最大化，缓存第一次的矩形会让它在第二块屏上越界。
-    /// ⚠️ 不按 ResizeBorderThickness 外扩：WindowChrome 的"边框"是假的
-    ///    （整窗即客户区，WM_NCCALCSIZE 被它吃掉），外扩多少就把任务栏盖掉多少。
+    /// ⚠️ 这里给的是工作区本身；系统随后会给窗口外框每边再加一圈边框，最终窗口矩形比工作区
+    ///    大一圈（Win32 正常现象）。不要在这里扣尺寸 —— 扣了系统不加、反而四周留缝；
+    ///    那圈吃掉内容的问题由 ApplyMaximizedContentInset 按实际溢出量内缩解决。
     /// ⚠️ 只改 ptMaxPosition / ptMaxSize，其余字段保持系统算好的值
     ///    （最小跟踪尺寸等），别整块覆盖 MINMAXINFO。
     /// </summary>
