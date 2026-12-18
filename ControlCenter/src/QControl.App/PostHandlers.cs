@@ -254,10 +254,14 @@ internal static class PostHandlers
         // PL1 有两份：MSR 0x610 与 BIOS/DPTF 在 MCHBAR 0x59A0 维护的那份，CPU 取更严的一条。
         // MCHBAR 那份是只读的（PawnIO 模块没有写入口），所以设得比它高时 MSR 写着却不生效。
         // 不能让界面只说"已生效"——这是用户报「PL1 设了没用」的直接原因。
-        if (pl1 is { } askedPl1 && QControl.Hal.Msr.MchBarPowerLimit.Read() is { Pl1Watts: > 0 } mmio
-            && askedPl1 > mmio.Pl1Watts)
+        // ⚠️ 只看生效的那一份：MCHBAR 的 PL1 使能位可能是 0（寄存器里留着上一次的瓦数），
+        //    那种情况下 CPU 根本不按它限功率 —— 拿它当上限会报出一条假的「实际按 X W 跑」。
+        //    与 CpuLimitState 的 dptf_pl1_w 用同一口径，别让回执和界面一个说有限制、一个说没有。
+        var mmioCap = QControl.Core.Power.PkgPowerLimitBits.EffectivePl1Watts(
+            QControl.Hal.Msr.MchBarPowerLimit.Read());
+        if (pl1 is { } askedPl1 && mmioCap is { } cap && askedPl1 > cap)
             res["warning"] = $"MSR 已写入 {askedPl1} W，但固件（DPTF）按当前系统模式把 PL1 限制在 "
-                             + $"{mmio.Pl1Watts} W，CPU 实际按 {mmio.Pl1Watts} W 跑。"
+                             + $"{cap} W，CPU 实际按 {cap} W 跑。"
                              + "这一份固件墙本程序只能读、不能写；要放开请切到上限更高的系统模式或在原厂软件里调整。";
 
         // 复位是降风险动作（把偏移交回 0），不该在日志里留一个 60 秒"待确认"窗口：

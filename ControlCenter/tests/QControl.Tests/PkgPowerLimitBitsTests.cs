@@ -54,6 +54,23 @@ public class PkgPowerLimitBitsTests
     }
 
     [Fact]
+    public void 没启用的固件墙不算实际上限()
+    {
+        // 寄存器里留着 110 W，但 bit15=0：CPU 不按它跑，不能拿去跟用户设的 PL1 比
+        var off = PkgPowerLimitBits.Decode(Raw(110, 157, pl1On: false), 8);
+        Assert.Equal(110, off.Pl1Watts);
+        Assert.Null(PkgPowerLimitBits.EffectivePl1Watts(off));
+        Assert.Null(PkgPowerLimitBits.EffectivePl1Watts(null));
+
+        var on = PkgPowerLimitBits.Decode(Raw(55, 157), 8);
+        Assert.Equal(55, PkgPowerLimitBits.EffectivePl1Watts(on));
+
+        // 瓦数 0 也不能当上限（读不到 / 没初始化的防线在 Hal 那一层，这里再兜一次）
+        Assert.Null(PkgPowerLimitBits.EffectivePl1Watts(
+            PkgPowerLimitBits.Decode(Raw(0, 157), 8)));
+    }
+
+    [Fact]
     public void 锁位单独解出来()
         => Assert.True(PkgPowerLimitBits.Decode(Raw(35, 157, locked: true), 8).Locked);
 

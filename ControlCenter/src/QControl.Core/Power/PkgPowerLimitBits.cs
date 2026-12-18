@@ -50,6 +50,14 @@ public static class PkgPowerLimitBits
     }
 
     /// <summary>
+    /// 真正生效的 PL1 瓦数：使能位关着时瓦数还在寄存器里，但 CPU 不按它限功率，
+    /// 对外不能拿它当"实际上限"（否则会报出一条假的「CPU 实际按 X W 跑」）。
+    /// 读不到 / 没启用 / 瓦数为 0 一律返回 null。
+    /// </summary>
+    public static int? EffectivePl1Watts(PkgPowerLimitState? state)
+        => state is { Pl1Enabled: true, Pl1Watts: > 0 } s ? s.Pl1Watts : null;
+
+    /// <summary>
     /// 只改两条瓦数，**其余位一个不动**：使能位、钳制位、时间窗、锁位都保留原样。
     ///
     /// ⚠️ 为什么这次不再强制置使能位（2026-11-29 改）：以前每次写都置 bit15/bit47=1，
