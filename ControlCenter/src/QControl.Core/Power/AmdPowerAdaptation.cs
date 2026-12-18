@@ -28,8 +28,8 @@ public readonly record struct AmdAdaptationVerdict(
 
 public static class AmdPowerAdaptation
 {
-    public const long ExpectedCodeName = 28;
-    public const uint ExpectedPmTableVersion = (uint)DragonRangePpt.Version;
+    public static readonly long ExpectedCodeName = AmdSmuPmProfile.Dp118Ec.CodeName;
+    public static readonly ulong ExpectedPmTableVersion = AmdSmuPmProfile.Dp118Ec.PmTableVersion;
 
     public static bool TryParsePmTableVersion(string? text, out uint version)
     {
@@ -82,6 +82,35 @@ public static class AmdPowerAdaptation
 
         return new("ready", "已适配", "已命中现有白名单，可直接做应用/复位/基线回归。",
             "无需适配，直接验证。", true, true, true, true);
+    }
+
+    /// <summary>
+    /// 判定为「可复用现有判据」时，从采集到的 CPU / 主板 / BIOS 生成一段 power.amd_ppt 草稿，
+    /// 方便作者粘进机型档案。**只写进采集包，不会写档案、不会启用写入**。
+    /// </summary>
+    public static void AttachSuggestedProfile(JsonObject verdict, JsonObject smu)
+    {
+        static string? Str(JsonObject o, string key)
+            => o[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+        var cpu = Str(smu, "cpu");
+        var maker = Str(smu, "board_manufacturer");
+        var product = Str(smu, "board_product");
+        var bios = Str(smu, "bios_version");
+        if (string.IsNullOrWhiteSpace(cpu) || string.IsNullOrWhiteSpace(maker)
+            || string.IsNullOrWhiteSpace(product) || string.IsNullOrWhiteSpace(bios)) return;
+
+        verdict["suggested_amd_ppt"] = new JsonObject
+        {
+            ["protocol"] = AmdSmuPmProfile.Dp118Ec.Protocol,
+            ["write_path"] = "ec",
+            ["cpu"] = cpu,
+            ["board_manufacturer"] = maker,
+            ["board_product"] = product,
+            ["bios_version"] = bios,
+        };
+        verdict["suggested_amd_ppt_note"] =
+            "可复制到机型档案 power 节；仍须作者复核并把档案标为 verified、补 calibrated_for，程序不会自动启用写入。";
     }
 
     /// <summary>

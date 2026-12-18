@@ -572,7 +572,11 @@ public sealed partial class AppState
             o["smu"] = new JsonObject { ["ok"] = false, ["reason"] = e.Message };
             notes.Add("AMD SMU 探测异常：" + e.Message);
         }
-        o["verdict"] = BuildAmdAdaptationVerdict(o).ToJson();
+        var verdict = BuildAmdAdaptationVerdict(o);
+        var verdictJson = verdict.ToJson();
+        if (verdict.Status == "reusable" && o["smu"] is JsonObject smu)
+            AmdPowerAdaptation.AttachSuggestedProfile(verdictJson, smu);
+        o["verdict"] = verdictJson;
         return o;
     }
 

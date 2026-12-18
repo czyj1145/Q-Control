@@ -112,4 +112,33 @@ public class AmdPowerAdaptationTests
         Assert.Equal(0, verdict["perf_modes_observed"]!.GetValue<int>());
         Assert.Contains("未观察到", verdict["observation_note"]!.GetValue<string>());
     }
+
+    [Fact]
+    public void 可复用时生成档案草稿但不启用写入()
+    {
+        var verdict = new JsonObject { ["status"] = "reusable" };
+        var smu = JsonNode.Parse("""
+            {"cpu":"AMD Ryzen 7 8745HX","board_manufacturer":"COLORFIRE","board_product":"R16 Pro","bios_version":"DP118"}
+            """)!.AsObject();
+
+        AmdPowerAdaptation.AttachSuggestedProfile(verdict, smu);
+
+        var sug = verdict["suggested_amd_ppt"]!.AsObject();
+        Assert.Equal("dp118-ec-v1", sug["protocol"]!.GetValue<string>());
+        Assert.Equal("ec", sug["write_path"]!.GetValue<string>());
+        Assert.Equal("COLORFIRE", sug["board_manufacturer"]!.GetValue<string>());
+        Assert.Equal("DP118", sug["bios_version"]!.GetValue<string>());
+        Assert.Contains("不会自动启用", verdict["suggested_amd_ppt_note"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void 缺身份字段不生成档案草稿()
+    {
+        var verdict = new JsonObject { ["status"] = "reusable" };
+        var smu = JsonNode.Parse("""{"cpu":"AMD Ryzen 7 8745HX","board_product":"R16 Pro"}""")!.AsObject();
+
+        AmdPowerAdaptation.AttachSuggestedProfile(verdict, smu);
+
+        Assert.Null(verdict["suggested_amd_ppt"]);
+    }
 }

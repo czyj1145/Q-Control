@@ -644,6 +644,8 @@ internal static partial class MachineReport
                     if (parts.Count > 0) Kv("原厂档位 APMD", string.Join(" / ", parts));
                 }
                 if (Str(vd["observation_note"]) is { Length: > 0 } on) Line("    " + on);
+                if (vd["suggested_amd_ppt"] is JsonObject sug) Line("    档案草稿：" + sug.ToJsonString());
+                if (Str(vd["suggested_amd_ppt_note"]) is { Length: > 0 } sn) Line("    " + sn);
             }
             if (ap["ec_ram"] is JsonObject er)
             {
