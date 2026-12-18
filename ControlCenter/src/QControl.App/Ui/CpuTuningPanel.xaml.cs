@@ -598,7 +598,10 @@ internal partial class CpuTuningPanel : UserControl
         // 常态不占地方；只有"这条通道现在不按你的安排走"时才占一行说明
         // 配置没存过墙不再占这一行：数值旁已经标了「固件」，那是一句信息、不是故障。
         // 只有"现在这条通道不按你的安排走"（TS 接管 / 总开关关 / 读不到）才露脸。
-        StateLine.Visibility = locked || !p.CpuEnabled || !hasWallBase || !msrOk
+        // 固件（DPTF）上限低于这套设的 PL1 时，这一行必须露脸：否则界面写着 110 W、
+        // CPU 实际只跑 55 W，用户只会得出「PL1 设了不生效」的结论（2026-12-18 反馈）。
+        var capped = p.DptfPl1 is { } capNow && _basePl1 is { } setPl1 && setPl1 > capNow;
+        StateLine.Visibility = locked || !p.CpuEnabled || !hasWallBase || !msrOk || capped
             ? Visibility.Visible : Visibility.Collapsed;
         if (tsOn)
             StateLine.Text = "ThrottleStop 正在运行：功耗墙与偏移电压由它接管 —— 下面显示的是你这一套配置自己存的值，"
@@ -867,11 +870,15 @@ internal partial class CpuTuningPanel : UserControl
                 }
                 // ⚠️ 别写进 StateLine：那一行常态是收起的（只在接管 / 总开关关着时露脸），
                 //    写进去等于"点了没反应"。操作回执一律走 Notice（托管方弹提示条）。
-                Notice?.Invoke(res.Ok ? $"已写进「{name}」并生效。" : res.Why("应用失败"), res.Ok);
+                // ⚠️ 后端可能同时带回固件侧上限告警（MSR 写了但 DPTF 更严）：必须原样说出来，
+                //    不能只写"已生效"——那正是用户报「PL1 设了没用」时最误导的一句。
+                var warn = res.Raw?["warning"] is JsonValue wv && wv.TryGetValue<string>(out var ws) ? ws : null;
+                Notice?.Invoke(res.Ok ? $"已写进「{name}」。" + (warn ?? "") : res.Why("应用失败"),
+                               res.Ok && warn is null);
             });
     }
 
-    /// <summary>这一套回到初始值（c1/c2/c3 = 档案里的 110/55/35 W），偏移电压不动（「不偏移」= 不写）；没有初始墙值就只复位电压那一栏。</summary>
+    /// <summary>这一套回到初始值（c1/c2/c3 = 档案里的 110/55/35 W），六路偏移电压写回 0 mV；没有初始墙值就只复位电压那一栏。</summary>
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
@@ -897,7 +904,8 @@ internal partial class CpuTuningPanel : UserControl
             // ⚠️ 没配过初始墙的机型（档案没实测值、也没开机观测到固件墙）不是"不能复位"：
             //    项目口径是「恢复默认/恢复出厂只归零欠压、不动墙」—— 这里也一样。
             //    没墙值就只发六路 0，别把复位按钮整块废掉（2026-11-29）。
-            var body = new JsonObject { ["key"] = key };
+            // action:"reset" 告诉后端：0 mV 是真的写回 0，不是普通「不偏移」的一字节不发。
+            var body = new JsonObject { ["key"] = key, ["action"] = "reset" };
             if (writeWalls)
             {
                 body["pl1_w"] = d1;
@@ -912,11 +920,13 @@ internal partial class CpuTuningPanel : UserControl
 
             var r = api.Post("/api/power/cpu-config", body);
             var okNote = writeWalls
-                ? $"「{name}」已恢复初始值 {d1} / {d2} W；偏移电压保持不变。"
+                ? $"「{name}」已恢复初始值 {d1} / {d2} W；六路偏移电压已写回 0 mV。"
                 : defaultPairError is not null
-                    ? $"「{name}」偏移电压保持不变（初始值 PL2 低于 PL1，功耗墙维持当前值）。"
-                    : $"「{name}」偏移电压保持不变（本机无初始功耗墙记录，功耗墙维持当前值）。";
-            return (ok: r.Ok, note: r.Ok ? okNote : r.Why("复位失败"));
+                    ? $"「{name}」六路偏移电压已写回 0 mV（初始值 PL2 低于 PL1，功耗墙维持当前值）。"
+                    : $"「{name}」六路偏移电压已写回 0 mV（本机无初始功耗墙记录，功耗墙维持当前值）。";
+            var warn = r.Raw?["warning"] is JsonValue wv && wv.TryGetValue<string>(out var ws) ? ws : null;
+            return (ok: r.Ok && warn is null,
+                    note: r.Ok ? okNote + (warn is null ? "" : "；" + warn) : r.Why("复位失败"));
         }, v => Notice?.Invoke(v.note, v.ok));
     }
 

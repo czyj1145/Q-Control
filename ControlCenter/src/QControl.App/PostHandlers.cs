@@ -243,9 +243,27 @@ internal static class PostHandlers
         if (pl1 is null && pl2 is null && !anyVolt)
             return BadRequest("需要 pl1_w / pl2_w 或任一路电压偏移");
 
+        // `action:"reset"` 只由界面「复位」发：0 mV 在这里是"真的清成 0"，
+        // 不是普通「应用」里的「不偏移」（后者一个字节都不发，否则会抹掉 BIOS / XTU 的设定）。
+        var resetVoltages = Str(body["action"]) == "reset";
         var res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
             pl1, pl2, coreMv, cacheMv, gtMv, gtUnsliceMv, saMv, eCacheMv,
-            enableWalls: pl1 is not null || pl2 is not null ? true : null);
+            enableWalls: pl1 is not null || pl2 is not null ? true : null,
+            clearVoltages: resetVoltages);
+
+        // PL1 有两份：MSR 0x610 与 BIOS/DPTF 在 MCHBAR 0x59A0 维护的那份，CPU 取更严的一条。
+        // MCHBAR 那份是只读的（PawnIO 模块没有写入口），所以设得比它高时 MSR 写着却不生效。
+        // 不能让界面只说"已生效"——这是用户报「PL1 设了没用」的直接原因。
+        if (pl1 is { } askedPl1 && QControl.Hal.Msr.MchBarPowerLimit.Read() is { Pl1Watts: > 0 } mmio
+            && askedPl1 > mmio.Pl1Watts)
+            res["warning"] = $"MSR 已写入 {askedPl1} W，但固件（DPTF）按当前系统模式把 PL1 限制在 "
+                             + $"{mmio.Pl1Watts} W，CPU 实际按 {mmio.Pl1Watts} W 跑。"
+                             + "这一份固件墙本程序只能读、不能写；要放开请切到上限更高的系统模式或在原厂软件里调整。";
+
+        // 复位是降风险动作（把偏移交回 0），不该在日志里留一个 60 秒"待确认"窗口：
+        // 那窗口里进程重启会被判成崩溃回退，把刚清掉的旧偏移又写回去并关掉总开关。
+        if (resetVoltages && res["ok"] is JsonValue rv0 && rv0.TryGetValue<bool>(out var rok) && rok)
+            QControl.Hal.Msr.CpuPowerBoot.CommitNow("[cpu] 复位：提交电压清零与功耗墙");
 
         // 存的是**写完读回**的值（固件可能把墙改小、电压按芯片体质夹过）——
         // 存"我要的"而不存"真生效的"，下次切套就会照着一个没生效的值反复重写。
@@ -1682,8 +1700,8 @@ internal static class PostHandlers
         // ⚠️ 恢复出厂也要把 **CPU 调校**交回去（2026-11-28 用户：点了恢复出厂，功耗墙与欠压
         //    还是我手调的值）。presets 重置只是把配置树清了 —— MSR 0x610 / 0x150 里那一套还在跑，
         //    而且 MSR 是易失的、没人会因为"配置回默认"去重写它。
-        //    ⇒ 按当前档的原厂墙写回；六路传 0 = 「不偏移」= 不写电压（BIOS 里的偏移原样留着，
-        //    不清零也不回写 —— 见 CpuVoltageLimit.ResolveWrite）。只做整棵 reset（只重置 fan 节不该碰 CPU）。
+        //    ⇒ 按当前档的原厂墙写回；六路传 0 且带 clearVoltages（显式恢复出厂 = 真的清成 0 mV，
+        //    不是普通应用的「不偏移=不写」）。只做整棵 reset（只重置 fan 节不该碰 CPU）。
         if (string.IsNullOrEmpty(section))
         {
             try
@@ -1693,8 +1711,14 @@ internal static class PostHandlers
                 //   不是"每档一对"。不知道就只交回电压（6 个 0 = 不写），并如实说明 ——
                 //   猜一个数写进去比不复位更糟，而且用户看不出来。
                 var fw = st.FirmwarePl();
+                // 恢复出厂是用户显式要回到默认：六路 0 mV 必须真的写进 MSR（clearVoltages），
+                // 不能走普通应用的「0 = 不偏移 = 不写」——否则界面说已归零、寄存器里还是旧欠压。
                 var cpu = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
-                    fw?.Pl1, fw?.Pl2, 0, 0, 0, 0, 0, 0);
+                    fw?.Pl1, fw?.Pl2, 0, 0, 0, 0, 0, 0, clearVoltages: true);
+                var cpuOk = cpu["ok"] is JsonValue cv && cv.TryGetValue<bool>(out var cb) && cb;
+                cpu["wall_written"] = cpuOk && fw is not null;
+                if (cpuOk)
+                    QControl.Hal.Msr.CpuPowerBoot.CommitNow("[cpu] 恢复出厂：提交电压清零与固件墙");
                 if (fw is null)
                     cpu["wall_reason"] = "本机还没有固件墙的记录（档案没记、也没观测到）："
                                          + "功耗墙保持当前值，重启一次会自动采集";

@@ -1647,10 +1647,12 @@ public partial class PerfView : UserControl
             }
 
             var saved = result.Raw?["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
-            Toast(saved
+            var warn = result.Raw?["warning"] is JsonValue wv && wv.TryGetValue<string>(out var ws) ? ws : null;
+            Toast((saved
                     ? $"已应用并记入「{CfgName(key)}」"
-                    : "已生效，但没能存进配置（下次切到这套会回到旧值）",
-                saved);
+                    : "已生效，但没能存进配置（下次切到这套会回到旧值）")
+                  + (warn is null ? "" : "；" + warn),
+                saved && warn is null);
             Console.WriteLine($"[cpu-apply] key={key} saved={saved} "
                               + $"pl1={result.Raw?["pl1_w"]} pl2={result.Raw?["pl2_w"]}");
         }
@@ -1995,6 +1997,8 @@ public partial class PerfView : UserControl
         var body = new JsonObject
         {
             ["key"] = key,
+            // 显式复位：这里的 0 mV 要真写进 MSR，普通「应用」里的 0 才是「不偏移、不写」。
+            ["action"] = "reset",
             ["core_mv"] = 0,
             ["cache_mv"] = 0,
             ["e_cache_mv"] = 0,
@@ -2013,6 +2017,9 @@ public partial class PerfView : UserControl
         try
         {
             var result = await Task.Run(() => _api.Post("/api/power/cpu-config", body));
+            // 复位已把硬件归零：页面上拖过但没应用的电压草稿一并作废，否则 RenderVolt 会继续
+            // 显示 `_voltPending` 里的旧值（看起来像"点了复位没恢复"）。
+            if (result.Ok) _voltPending.Clear();
             _plForceSync = true;
             ApplyPowerResult(result.Raw);
 
@@ -2023,11 +2030,13 @@ public partial class PerfView : UserControl
             }
 
             var saved = result.Raw?["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
-            Toast(d1 is { } q1 && d2 is { } q2
-                    ? $"「{CfgName(key)}」已回到初始值：欠压 0 mV，功耗墙 {q1} / {q2} W"
+            var warn = result.Raw?["warning"] is JsonValue wv && wv.TryGetValue<string>(out var ws) ? ws : null;
+            Toast((d1 is { } q1 && d2 is { } q2
+                    ? $"「{CfgName(key)}」已回到初始值：六路偏移已写回 0 mV，功耗墙 {q1} / {q2} W"
                       + (saved ? "（已记进这套配置）" : "；配置没存上")
-                    : "已把欠压归零（这套没有初始功耗墙，功耗没动）",
-                saved);
+                    : "六路偏移已写回 0 mV（这套没有初始功耗墙，功耗没动）")
+                  + (warn is null ? "" : "；" + warn),
+                saved && warn is null);
             Console.WriteLine($"[cpu-reset] key={key} ok={result.Ok} "
                               + $"pl1={result.Raw?["pl1_w"]} pl2={result.Raw?["pl2_w"]}");
         }

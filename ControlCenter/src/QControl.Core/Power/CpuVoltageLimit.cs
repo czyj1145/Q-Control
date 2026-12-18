@@ -46,16 +46,20 @@ public static class CpuVoltageLimit
     ///
     /// <para>
     /// 所以：明确的负值照写，0 与"没给"一样返回 null（调用方跳过这一路，一个字节都不写）。
-    /// 这也意味着本程序**没有**任何途径把电压偏移清成 0 —— 要清只能去 BIOS 里清，
-    /// 那是唯一知道"0 到底是不是用户要的"的地方。
+    /// 只有用户**显式点「复位」**（<paramref name="clear"/>=true）时，0 才作为真值写进
+    /// MSR —— 那是明确的"我要清掉偏移"的动作，不是普通应用里顺手抹掉固件设定。
     /// </para>
     /// </summary>
     /// <param name="requested">用户存的 / 界面上提交的值（mV，≤0）。</param>
-    public static int? ResolveWrite(int? requested)
+    /// <param name="clear">
+    /// true = 用户**显式点「复位」**，0 就是要把这一路写回 0（真正的清零，不是「不偏移」）。
+    /// 默认 false：普通「应用」里的 0 仍然一个字节都不发，保住 BIOS / XTU / TS 的既有偏移。
+    /// </param>
+    public static int? ResolveWrite(int? requested, bool clear = false)
     {
         if (requested is not { } want) return null;      // 没给 = 不动
         var v = Clamp(want);
-        return v == 0 ? null : v;                        // 不偏移 = 什么都不写
+        return clear ? v : v == 0 ? null : v;             // 不偏移 = 什么都不写；显式复位才把 0 真写下去
     }
 
     /// <summary>界面上的值文案（`-125 mV`；0 说成「不偏移」更好懂）。</summary>

@@ -363,7 +363,7 @@ public static partial class PowerPlans
         int? pl1Watts, int? pl2Watts,
         int? coreMv = null, int? cacheMv = null, int? gtMv = null,
         int? gtUnsliceMv = null, int? saMv = null, int? eCacheMv = null,
-        bool? enableWalls = null, bool recordWrites = true)
+        bool? enableWalls = null, bool recordWrites = true, bool clearVoltages = false)
     {
         // ---- 0. ThrottleStop 在跑就拒绝 ----
         // 它与 PawnIO 的驱动互不干扰，但写的是同一批 MSR（0x610 / 0x150）：TS 按自己的 profile
@@ -440,6 +440,7 @@ public static partial class PowerPlans
              wroteGtUnslice = null, wroteSa = null, wroteECache = null;
         var wroteAnyVolt = false;
         // 请求值是 0（「不偏移」）⇒ 这几路**一个字节都不写**（也不清零）。回包要如实说。
+        // 只有 clearVoltages=true（用户显式点「复位」）时，0 才作为真值写下去。
         var zeroSkipped = new List<string>();
 
         // 某一路失败**不能**直接返回：前面已经写进硬件的平面必须照样记账，
@@ -465,7 +466,7 @@ public static partial class PowerPlans
 
             // ⚠️ 0（「不偏移」）= **什么都不写**。以前发 0 会把 BIOS / XTU / TS 设的偏移
             //    抹掉（电压升高、温度上去），而且每次开机重放都再清一遍（2026-12-13 用户定）。
-            if (QControl.Core.Power.CpuVoltageLimit.ResolveWrite(v) is not { } write)
+            if (QControl.Core.Power.CpuVoltageLimit.ResolveWrite(v, clearVoltages) is not { } write)
             {
                 zeroSkipped.Add(PlaneName(plane));
                 continue;

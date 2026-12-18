@@ -700,12 +700,15 @@ public partial class SysView : UserControl
             // 配置确实回出厂了，但硬件没动，必须说清是哪一头，别让用户以为全好了。
             var cpu = result.Raw?["cpu_tuning"]?.AsObject();
             var cpuOk = cpu?["ok"]?.GetValue<bool>() == true;
-            // 「档案里没记原厂墙」时后端只把电压归零（换机型常见）：那是**如实**的结果，
-            // 不能报成"已按原厂值写回" —— 用户会以为功耗墙也回去了。
+            var wallWritten = cpu?["wall_written"]?.GetValue<bool>() == true;
+            // 有没有把固件墙写回去，后端用 wall_written 说清：有墙就报「墙已写回」，
+            // 没有可信原厂值就只说「电压已归零、墙没动」—— 不能把没动过的墙报成已恢复。
             var cpuNote = cpu is null
                 ? ""
                 : cpuOk
-                    ? "；六路欠压已归零（功耗墙没动：没有可信的原厂值，重启后固件会自己写回）"
+                    ? wallWritten
+                        ? "；六路欠压已归零，功耗墙已按固件值写回"
+                        : "；六路欠压已归零（功耗墙没动：没有可信的原厂值，重启后固件会自己写回）"
                     : "；但 CPU 调校没复位（" + (cpu["error"]?.GetValue<string>() ?? "MSR 通道不可用") + "）";
 
             Toast((oem?["ok"]?.GetValue<bool>() == true

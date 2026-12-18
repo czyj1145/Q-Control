@@ -66,4 +66,18 @@ public class CpuVoltageLimitTests
         Assert.Equal(-125, CpuVoltageLimit.ResolveWrite(-125));
         Assert.Equal(-125, CpuVoltageLimit.ResolveWrite(-200));      // 越界往里收
     }
+
+    // 显式「复位」是另一种意图：0 要真的写进 MSR，不然界面说已归零、硬件还是旧偏移。
+
+    [Fact]
+    public void 显式复位时零要真的写下去()
+    {
+        Assert.Equal(0, CpuVoltageLimit.ResolveWrite(0, clear: true));
+        Assert.Equal(-80, CpuVoltageLimit.ResolveWrite(-80, clear: true));
+        Assert.Null(CpuVoltageLimit.ResolveWrite(null, clear: true));   // 没给这一路仍是不动
+    }
+
+    [Fact]
+    public void 普通应用即使传零也不会清掉固件偏移()
+        => Assert.Null(CpuVoltageLimit.ResolveWrite(0));
 }
