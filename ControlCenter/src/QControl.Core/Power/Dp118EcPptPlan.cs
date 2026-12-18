@@ -27,14 +27,20 @@ public static class Dp118EcPptPlan
 {
     public const int MinW = 15, MaxW = 95;
 
+    // fPPT may legitimately exceed sPPT/SPL: the OEM game profile reports fPPT 102 W.
+    // The UI, AmdCpuProfile.Valid and the EC writer (EcRamPort.WriteDp118PptByte) all
+    // accept fPPT up to HardFpptMaxW; the plan validator must use the same bound, otherwise
+    // a 96-120 W fPPT passes validation but throws here and can never be written.
+    public const int MaxFpptW = AmdCpuProfile.HardFpptMaxW;
+
     public static bool ValidRequest(int spl, int sPPT, int fPPT)
-        => spl is >= MinW and <= MaxW && sPPT is >= MinW and <= MaxW && fPPT is >= MinW and <= MaxW
+        => spl is >= MinW and <= MaxW && sPPT is >= MinW and <= MaxW && fPPT is >= MinW and <= MaxFpptW
            && sPPT <= fPPT;
 
     // Zero is accepted only as the original NSPL sentinel during restoration, never for a new request.
     public static bool ValidPlanTarget(int spl, int sPPT, int fPPT)
         => (spl == 0 || spl is >= MinW and <= MaxW) && sPPT is >= MinW and <= MaxW
-           && fPPT is >= MinW and <= MaxW && sPPT <= fPPT;
+           && fPPT is >= MinW and <= MaxFpptW && sPPT <= fPPT;
 
     public static bool Matches(Dp118EcPowerBytes value, int spl, int sPPT, int fPPT)
         => value.Nspl == spl && value.Nspt == sPPT && value.Nfpt == fPPT;
@@ -42,7 +48,8 @@ public static class Dp118EcPptPlan
     public static IReadOnlyList<Dp118EcPowerWrite> Plan(Dp118EcPowerBytes current, int spl, int sPPT, int fPPT)
     {
         if (!ValidPlanTarget(spl, sPPT, fPPT))
-            throw new ArgumentOutOfRangeException(nameof(spl), "目标必须为 0/15–95 W（0 仅作恢复哨兵），且 sPPT ≤ fPPT。");
+            throw new ArgumentOutOfRangeException(nameof(spl),
+                $"目标 SPL/sPPT 必须为 0/{MinW}–{MaxW} W（0 仅作恢复哨兵），fPPT {MinW}–{MaxFpptW} W，且 sPPT ≤ fPPT。");
         if (current.Nspt > current.Nfpt)
             throw new InvalidDataException("当前 EC Slow/Fast 字节不是有效的 sPPT ≤ fPPT。");
 

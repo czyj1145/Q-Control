@@ -50,6 +50,29 @@ public class Dp118EcPptPlanTests
         Assert.True(Dp118EcPptPlan.ValidPlanTarget(0, 34, 34));
     }
 
+    // fPPT 允许高于 sPPT/SPL（固件游戏档就是 102 W）：UI / AmdCpuProfile.Valid /
+    // EC 写入口都放到 120 W，计划层必须接受同一区间，否则 96–120 W 永远写不进 EC。
+    [Theory]
+    [InlineData(75, 90, 96, true)]
+    [InlineData(75, 90, 102, true)]
+    [InlineData(75, 90, 108, true)]
+    [InlineData(75, 90, 120, true)]
+    [InlineData(75, 90, 121, false)]
+    [InlineData(30, 96, 102, false)]   // sPPT 仍封顶 95
+    [InlineData(96, 90, 102, false)]   // SPL 仍封顶 95
+    public void FpptMayExceedThe95WSplAndSpptCap(int spl, int sppt, int fppt, bool expected)
+        => Assert.Equal(expected, Dp118EcPptPlan.ValidRequest(spl, sppt, fppt));
+
+    [Fact]
+    public void PlansFpptAbove95WithoutThrowing()
+    {
+        // 固件游戏档 fPPT 102 W → 目标 108 W；sPPT 90 未饱和，只改 fPPT + SPL。
+        var plan = Dp118EcPptPlan.Plan(new(30, 90, 102), 75, 90, 108);
+        Assert.Equal([new Dp118EcPowerWrite(Dp118EcPowerField.Nfpt, 108),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspl, 75)], plan);
+        Assert.True(Dp118EcPptPlan.ValidPlanTarget(75, 90, 108));
+    }
+
     [Fact]
     public void EqualTargetNeedsNoWrite()
         => Assert.Empty(Dp118EcPptPlan.Plan(new(30, 30, 32), 30, 30, 32));
