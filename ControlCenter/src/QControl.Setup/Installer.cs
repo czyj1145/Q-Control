@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Principal;
 using System.Text;
+using QControl.Shared;
 
 namespace QControl.Setup;
 
@@ -42,7 +43,10 @@ internal static class Installer
             throw new SetupException("安装包里没有程序文件（payload.zip 缺失）。这是打包错误，请重新获取安装包。");
 
         var installDir = o.InstallDir;
-        Log.Info($"安装开始：{installDir}（来源：{o.InstallDirSource}）");
+        // 覆盖安装 vs 全新安装必须在动文件**之前**判定：解包之后这个目录一定"像安装目录"，
+        // 再判就全是覆盖，新装的用户也会被一句"更新完成"打扰。
+        var overwriting = SetupOptions.LooksLikeInstallDir(installDir);
+        Log.Info($"安装开始：{installDir}（来源：{o.InstallDirSource}，覆盖安装={overwriting}）");
 
         // ⚠️ 先确认这个目录能装（2026-11-23 审查发现）：`/dir=` 是用户/脚本给的，
         //    而下面的 CleanStale 会删掉"不在载荷清单里"的文件 —— 指到一个已有内容的目录
@@ -123,6 +127,26 @@ internal static class Installer
         // ---- 6. 卸载项 -------------------------------------------------------
         progress?.Report(new SetupProgress(98, "正在登记卸载信息…"));
         WriteUninstallEntry(o);
+
+        // ---- 7. 覆盖安装的"更新完成"纸条 ------------------------------------
+        // 软件内自动更新那一路有标记（UpdateHandoff.WriteMarker），结果由
+        // Program.RunSilent 写并负责拉起程序；这里不插手，免得两边抢同一份文件。
+        // 用户自己双击安装包覆盖安装时没人写结果 —— 于是程序下次启动什么都不知道，
+        // "更新成功"只有软件内更新才有。补上这一条，两条路共用同一张结果卡。
+        // 自检（沙箱）不写真实 ProgramData；全新安装也不写（没有"更新"可说）。
+        if (overwriting && o.RootOverride is null && UpdateHandoff.ReadMarker() is null)
+        {
+            try
+            {
+                UpdateHandoff.WriteResult(true, SetupOptions.Version, null);
+                Log.Info("已写入更新完成提示（覆盖安装）");
+            }
+            catch (Exception ex)
+            {
+                // 纸条写不出来不该把已经装好的程序说成失败。
+                Log.Warn("写入更新完成提示失败（不影响安装）：" + ex.Message);
+            }
+        }
 
         progress?.Report(new SetupProgress(100, "安装完成"));
         Log.Info("安装完成");

@@ -721,8 +721,9 @@ internal static class Program
         var hasOpenRequest = OpenRequest.TryTake(out var requestedPage);
         if (requestedPage is not null) uiPage = requestedPage;
 
-        // 软件内更新装完、由安装器拉起的这一次：安装器把结果写进了交接文件
-        // （src/Shared/UpdateHandoff.cs）。任务里写死的是 `--tray`，不认这张纸条就没人开窗 ——
+        // 安装包覆盖装完后的第一次启动：安装器把结果写进了交接文件
+        // （软件内静默更新由 Program.RunSilent 写、手动安装包由 Installer.Install 写）。
+        // 任务里写死的是 `--tray`，不认这张纸条就没人开窗 ——
         // 用户看到的是"更新完了，窗口没出来"，也就永远看不到那句"已更新到 x.y.z"。
         // **只看不取**：读走由主窗口 Loaded 里的 ConsumeResult 负责，一次结果只提示一次。
         if (UpdateHandoff.ReadResult() is not null)

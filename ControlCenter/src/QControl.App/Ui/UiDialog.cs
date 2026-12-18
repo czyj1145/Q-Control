@@ -183,7 +183,8 @@ internal static class UiDialog
     }
 
     /// <summary>
-    /// 静默更新后的结果卡。不是"又一颗确定框"：这一条是"刚才那次安装到底成没成"的唯一答复，
+    /// 安装器写回的结果卡（软件内静默更新 / 手动安装包覆盖安装共用）。
+    /// 不是"又一颗确定框"：这一条是"刚才那次安装到底成没成"的唯一答复，
     /// 所以做成状态卡 —— 徽章给结论、版本号给证据、正文只留一句要紧的话。
     /// </summary>
     /// <param name="ok">版本对上了才算成功，不能拿交接标记里的目标版本当既成事实。</param>
@@ -291,7 +292,7 @@ internal static class UiDialog
         var body = wantStar
             ? "给个Star吧！你的支持是我坚持下去的动力。"
             : ok
-              ? "控制中心已自动重启并载入新版本，设置和配置都保持原样。"
+              ? "控制中心已载入新版本，设置和配置都保持原样。"
               : (string.IsNullOrWhiteSpace(error) ? "" : error.Trim() + "\n")
                 + "可以稍后在「关于 › 检查更新」里重试。";
         stack.Children.Add(new TextBlock
