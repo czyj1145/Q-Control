@@ -90,6 +90,31 @@ public class UpdateHandoffTests : IDisposable
         Assert.False(File.Exists(path));
     }
 
+    [Fact]
+    public void 没有时间或时间写坏的标记按过期清掉()
+    {
+        var path = Path.Combine(_dir, "silent-install.marker");
+
+        File.WriteAllLines(path, ["installer=setup.exe", "version=v0.2.3"]);
+        Assert.Null(UpdateHandoff.ReadMarker());
+        Assert.False(File.Exists(path));
+
+        File.WriteAllLines(path, ["installer=setup.exe", "version=v0.2.3", "at=坏时间"]);
+        Assert.Null(UpdateHandoff.ReadMarker());
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    public void 没有时间的结果不会弹给用户()
+    {
+        UpdateHandoff.WriteResult(true, "v0.2.3", null);
+        var path = Path.Combine(_dir, "silent-install.result");
+        File.WriteAllLines(path, ["ok=true", "version=v0.2.3"]);
+
+        Assert.Null(UpdateHandoff.ConsumeResult());
+        Assert.False(File.Exists(path));
+    }
+
     private static void Expire(string path, int minutes)
     {
         var lines = File.ReadAllLines(path);

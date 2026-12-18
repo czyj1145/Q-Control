@@ -140,7 +140,11 @@ public static class UpdateHandoff
             UpdateHandoffResult r => r.At,
             _ => DateTime.MinValue,
         };
-        if (at != DateTime.MinValue && DateTime.Now - at > maxAge)
+        // ⚠️ 时间读不出来（文件半截 / 手改坏）也必须按过期处理：ParseTime 给的是
+        //    DateTime.MinValue，旧判据把它当成"没有时间、不过期"，于是一份不知道什么时候
+        //    留下的标记/结果会被无限期当成新的 —— 静默安装可能拿旧包装回去，旧提示也会
+        //    在几天后弹出来。读不出时间 ⇒ 无从证明新鲜 ⇒ 按过期删掉。
+        if (at == DateTime.MinValue || DateTime.Now - at > maxAge)
         {
             if (deleteOnExpire) TryDelete(path);
             return null;

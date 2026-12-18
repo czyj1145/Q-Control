@@ -138,7 +138,9 @@ public static class EcRamPort
                         data[d] = data.GetValueOrDefault(d) + 1;
                         obSeen |= (s & 0x01) != 0;
                         ibfStuck &= (s & 0x02) != 0;
-                        burstStuck &= (s & 0x08) != 0;
+                        // ACPI EC 状态位：bit 3 (0x08) = CMD，bit 4 (0x10) = BURST。
+                        // 这里要看的是 BURST，写成 0x08 会把"命令位一直置着"误报成"突发事务一直占着"。
+                        burstStuck &= (s & 0x10) != 0;
                         Thread.Sleep(5);
                     }
 
