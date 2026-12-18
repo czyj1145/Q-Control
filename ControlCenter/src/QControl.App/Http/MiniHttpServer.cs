@@ -37,6 +37,11 @@ internal sealed class MiniHttpServer
     /// <summary>慢请求阈值：单次请求总耗时达到这个毫秒数就记一行 `[http] 慢请求`。</summary>
     private const int SlowRequestMs = 1000;
 
+    /// <summary>启动后的预热时间：这段时间里的首次快照 / 资源初始化本来就慢，不算卡顿。</summary>
+    private const int SlowWarmupMs = 15_000;
+
+    private readonly long _startedTick = Environment.TickCount64;
+
     private readonly TcpListener _listener;
     private readonly SemaphoreSlim _slots = new(MaxConcurrentRequests);
     private readonly Func<ApiRequest, ApiResponse> _handler;
@@ -221,7 +226,7 @@ internal sealed class MiniHttpServer
             // 慢请求留一行（超过 1 秒）：界面「卡一下」「点了没反应」能直接对到具体接口，
             // 处理耗时与回写耗时分开记 —— 分得清是后端算得慢还是客户端收得慢。
             var totalMs = (long)System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
-            if (totalMs >= SlowRequestMs)
+            if (totalMs >= SlowRequestMs && Environment.TickCount64 - _startedTick >= SlowWarmupMs)
             {
                 var handleMs = (long)System.Diagnostics.Stopwatch.GetElapsedTime(t0, t1).TotalMilliseconds;
                 var query = string.IsNullOrEmpty(req.Query) ? "" : "?" + req.Query;

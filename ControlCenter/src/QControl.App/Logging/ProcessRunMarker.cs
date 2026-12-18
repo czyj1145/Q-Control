@@ -27,13 +27,31 @@ internal static class ProcessRunMarker
             if (File.Exists(path))
             {
                 var prev = RunMarker.Parse(File.ReadAllText(path));
-                Console.Error.WriteLine(prev is null
+                // 走标准输出而不是标准错误：这是提示性 WARN，不该带 ERR 标记、不该被
+                // 自动记录当成"出现错误"去触发一段录制。
+                Console.WriteLine(prev is null
                     ? "[WARN] 上次进程未正常退出（运行标记残留但读不出内容：崩溃 / 被强杀 / 断电）"
                     : $"[WARN] 上次进程未正常退出（{prev.Describe()}：崩溃 / 被强杀 / 断电）");
             }
         }
         catch { /* 读不出按"没有残留"继续，别挡启动 */ }
 
+        TryWrite(path, version);
+    }
+
+    /// <summary>
+    /// 重新写入本次标记（不查残留、不打日志）：关机被取消 / 睡眠唤醒后调用 ——
+    /// <see cref="Clear"/> 在系统关机让路时摘过标记，进程其实还活着，得补回来。
+    /// </summary>
+    public static void Keep(string? configDir, int port, string version)
+    {
+        var path = RunMarker.PathFor(configDir, port);
+        if (path is null) return;
+        TryWrite(path, version);
+    }
+
+    private static void TryWrite(string path, string version)
+    {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -41,7 +59,7 @@ internal static class ProcessRunMarker
                 RunMarker.Serialize(Environment.ProcessId, version, DateTimeOffset.Now),
                 new UTF8Encoding(false));
         }
-        catch { /* 写不了标记只影响下次诊断，不影响本次运行 */ }
+        catch { /* 写不了标记只影响下次诊断，不影响运行 */ }
     }
 
     /// <summary>正常退出路径上删掉本次标记；只删自己这次写的（pid 对不上不碰）。</summary>

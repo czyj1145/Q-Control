@@ -581,7 +581,14 @@ public sealed partial class AppState : IDisposable
 
         // 系统关机 / 注销 ⇒ 这台机器上不该再拉起常驻实例，看护任务看到这一位就不再动它。
         // ⚠️ 自救重启（why 非 null）**不能**写 false：那时我们正要它被拉起来。
-        if (why is null) HealBook.WriteWanted(false);
+        if (why is null)
+        {
+            HealBook.WriteWanted(false);
+            // 系统关机 / 注销是正常结束：进程随后由系统收走，走不到主线程那条正常退出路径。
+            // 先把运行标记摘掉，否则下次开机被当成「上次未正常退出」；关机被取消 / 唤醒时
+            // ResumeFromSleep 会把它补回来。
+            Logging.ProcessRunMarker.Clear(Path.GetDirectoryName(_model.Path), Port);
+        }
 
         // 第二道保险：这次"结束会话"如果**没有真的结束**（休眠被取消、或者恢复时没收到
         // 电源广播），进程还活着、闸门却落着 —— 那就是"界面能开、功能全失效"。
@@ -1059,6 +1066,9 @@ public sealed partial class AppState : IDisposable
         var wasShutdown = _shuttingDown;
         var wasRunning = _running;
         _shuttingDown = false;
+
+        // 关机请求被取消 / 从睡眠、休眠恢复：进程还在跑，把 PrepareShutdown 摘掉的运行标记补回来。
+        Logging.ProcessRunMarker.Keep(Path.GetDirectoryName(_model.Path), Port, AppVersion);
 
         // 从睡眠 / 休眠回来 = 刚醒：背光那侧进宽限期（EC 的亮度清零可能晚一两拍才读到），
         // 清掉上一拍的亮度基线。真正的补写仍由 DetectResume 按墙钟跳变触发，这里不写 EC。

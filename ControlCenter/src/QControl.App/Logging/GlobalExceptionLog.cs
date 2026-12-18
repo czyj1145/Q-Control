@@ -43,7 +43,9 @@ internal static class GlobalExceptionLog
             try
             {
                 // AggregateException 的 ToString 会列出每个内层异常的堆栈。
-                Console.Error.WriteLine($"[WARN] 未观察的任务异常：{e.Exception}");
+                // 走标准输出：没人观察的任务异常由终结器线程扫到，程序没崩、也不一定影响
+                // 功能 —— 作为 WARN 留下线索即可，不带 ERR 标记、不触发自动记录。
+                Console.WriteLine($"[WARN] 未观察的任务异常：{e.Exception}");
             }
             catch { /* 同上 */ }
             try { e.SetObserved(); } catch { }
