@@ -447,6 +447,10 @@ internal static class MachineAdopt
             }
         }
 
+        // AMD 适配判定卡：把原厂三档的 APMD 等观察证据补进去（没有观察也照常收尾）。
+        if (report["amd_power"] is JsonObject apVerdict)
+            st.EnrichAmdPowerVerdict(apVerdict, observation);
+
         // 3.95) 风扇转速：只用扫速那一段的样本 ——
         //       引导里不再有风扇步骤（原厂在跑时我们整个让出了 EC，读不到转速），
         //       形状样本全部来自采集前段的扫速（我们拉满→40%，最干净）。

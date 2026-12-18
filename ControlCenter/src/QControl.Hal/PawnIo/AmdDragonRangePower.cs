@@ -184,20 +184,34 @@ public static class AmdDragonRangePower
         }
     }
 
-    private static readonly Lazy<bool> Supported = new(() =>
+    private static readonly Lazy<string?> Unsupported = new(ComputeUnsupportedReason);
+
+    private static string? ComputeUnsupportedReason()
     {
-        if (CpuSensors.VendorId != "AuthenticAMD") return false;
+        if (CpuSensors.VendorId != "AuthenticAMD") return "非 AMD 平台";
+
+        string? maker = null, product = null, bios = null;
         try
         {
-            using var bios = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
-            var profile = AmdPowerDeviceProfile.Select(CpuSensors.ProcessorName,
-                bios?.GetValue("BaseBoardManufacturer") as string,
-                bios?.GetValue("BaseBoardProduct") as string,
-                bios?.GetValue("BIOSVersion") as string);
-            return profile?.WritePath == AmdPowerWritePath.Ec;
+            using var k = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
+            maker = k?.GetValue("BaseBoardManufacturer") as string;
+            product = k?.GetValue("BaseBoardProduct") as string;
+            bios = k?.GetValue("BIOSVersion") as string;
         }
-        catch { return false; }
-    });
+        catch { /* 注册表读不到按未知处理，下面会给出具体缺口 */ }
 
-    public static bool IsSupported => Supported.Value;
+        var profile = AmdPowerDeviceProfile.Select(CpuSensors.ProcessorName, maker, product, bios);
+        if (profile?.WritePath == AmdPowerWritePath.Ec) return null;
+
+        var cpu = string.IsNullOrWhiteSpace(CpuSensors.ProcessorName) ? "未知 CPU" : CpuSensors.ProcessorName;
+        var board = string.Join(" ", new[] { maker, product }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        if (board.Length == 0) board = "未知主板";
+        var b = string.IsNullOrWhiteSpace(bios) ? "未知 BIOS" : bios;
+        return $"CPU/主板/BIOS 未命中已标定 AMD 功耗档案（CPU {cpu} / 主板 {board} / BIOS {b}）";
+    }
+
+    /// <summary>不能写入时的人话原因；null = 已命中已标定档案。</summary>
+    public static string? UnsupportedReason() => Unsupported.Value;
+
+    public static bool IsSupported => Unsupported.Value is null;
 }

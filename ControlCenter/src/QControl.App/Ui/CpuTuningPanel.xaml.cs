@@ -1063,7 +1063,12 @@ internal partial class CpuTuningPanel : UserControl
         if (!p.CpuEnabled)
             StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
         else if (!p.AmdSupported)
-            StateLine.Text = "当前 AMD 机型尚未完成适配：CPU 功耗配置只对已标定的机型开放（本机不写入）。";
+        {
+            var unsupportedWhy = p.AmdLive?["error"] is JsonValue uv && uv.TryGetValue<string>(out var us)
+                ? us.TrimEnd('。') : null;
+            StateLine.Text = "当前 AMD 机型尚未完成适配：CPU 功耗配置只对已标定的机型开放（本机不写入）"
+                             + (unsupportedWhy is { Length: > 0 } ? $"（{unsupportedWhy}）" : "") + "。";
+        }
         else if (!liveOk)
         {
             var why = p.AmdLive?["error"] is JsonValue ev && ev.TryGetValue<string>(out var es) ? es : null;

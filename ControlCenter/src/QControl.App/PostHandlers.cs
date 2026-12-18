@@ -200,7 +200,7 @@ internal static class PostHandlers
         if (body["enabled"] is JsonValue enb && enb.TryGetValue<bool>(out var on))
         {
             if (on && st.IsAmdPlatform && !st.AmdPptSupported)
-                return Forbidden("当前 AMD 机型尚未适配，CPU 配置暂不可启用。");
+                return Forbidden("当前 AMD 机型尚未适配，CPU 配置暂不可启用：" + st.AmdPowerUnsupportedReason());
             return Ok(st.SetCpuConfigEnabled(on));
         }
 
@@ -219,7 +219,7 @@ internal static class PostHandlers
         if (st.IsAmdPlatform)
         {
             if (!st.AmdPptSupported)
-                return Forbidden("当前 AMD 机型尚未适配，CPU 配置暂不可写入。");
+                return Forbidden("当前 AMD 机型尚未适配，CPU 配置暂不可写入：" + st.AmdPowerUnsupportedReason());
             if (Str(body["action"]) == "reset")
                 return Ok(st.ResetAmdCpuConfig(key));
             if (OptRoundInt(body["spl_w"]) is not { } spl || OptRoundInt(body["sppt_w"]) is not { } sppt

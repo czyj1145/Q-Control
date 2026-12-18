@@ -630,6 +630,21 @@ internal static partial class MachineReport
         {
             Head("AMD 功耗标定（只读）");
             Kv("写入白名单", ap["supported_for_write"]?.ToJsonString() == "true" ? "命中" : "未命中（仅采集，不写入）");
+            if (ap["verdict"] is JsonObject vd)
+            {
+                Kv("适配判定", Str(vd["label"]) ?? "未知");
+                if (Str(vd["reason"]) is { Length: > 0 } vr) Line("    原因：" + vr);
+                if (Str(vd["next_step"]) is { Length: > 0 } vn) Line("    下一步：" + vn);
+                if (vd["apmd_by_mode"] is JsonObject apmd && apmd.Count > 0)
+                {
+                    var parts = new List<string>();
+                    foreach (var key in new[] { "office", "game", "beast" })
+                        if (apmd[key] is JsonValue av && av.TryGetValue<int>(out var apv))
+                            parts.Add($"{key}={apv}");
+                    if (parts.Count > 0) Kv("原厂档位 APMD", string.Join(" / ", parts));
+                }
+                if (Str(vd["observation_note"]) is { Length: > 0 } on) Line("    " + on);
+            }
             if (ap["ec_ram"] is JsonObject er)
             {
                 if (er["ok"]?.ToJsonString() == "true")

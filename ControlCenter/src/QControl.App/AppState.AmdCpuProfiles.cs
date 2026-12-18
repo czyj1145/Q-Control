@@ -67,7 +67,8 @@ public sealed partial class AppState
     /// <summary>AMD 当前运行限值（SMU PM 表回读，2 秒缓存）。界面起点 / 状态用。</summary>
     private JsonObject AmdLiveLimitsState()
     {
-        if (!AmdPptSupported) return new JsonObject { ["ok"] = false };
+        if (!AmdPptSupported)
+            return new JsonObject { ["ok"] = false, ["error"] = AmdPowerUnsupportedReason() };
         lock (_amdLiveGate)
         {
             var now = Environment.TickCount64;
@@ -97,10 +98,23 @@ public sealed partial class AppState
     /// <summary>界面「重读通道」：丢掉 SMU 读回缓存，下一次立即重读。</summary>
     internal void ResetAmdLiveCache() => InvalidateAmdLive();
 
+    /// <summary>
+    /// 不能写入 AMD 功耗配置时的具体原因（界面 / 接口 / 日志共用）。
+    /// 不再只说「尚未适配」：把卡在哪一层说清，作者和用户才知道下一步该补什么。
+    /// </summary>
+    internal string AmdPowerUnsupportedReason()
+    {
+        if (!IsAmdPlatform) return "非 AMD 平台";
+        if (AmdDragonRangePower.UnsupportedReason() is { } hal) return hal;
+        if (_device is not { Id: "colorfire-r16-pro", Verified: true, CalibratedForMachine: true })
+            return $"机型档案未命中已标定的 AMD 功耗档案（当前档案 {_device.Id}）";
+        return "未满足 AMD 功耗写入条件";
+    }
+
     /// <summary>写入前的统一闸门（与 Intel 的 MSR 守卫同一职责）。返回 null = 允许写。</summary>
     private string? AmdWriteBlockedReason()
     {
-        if (!AmdPptSupported) return "当前 AMD 机型尚未适配（仅已标定的 R16 Pro DP118 支持）。";
+        if (!AmdPptSupported) return "当前 AMD 机型尚未适配：" + AmdPowerUnsupportedReason();
         if (!Current.WritesAllowed) return "EC 写入未开启（机型不允许写，或设置页「EC 控制」已关闭）。";
         if (!_ec.IsAdmin()) return "需要管理员权限（EC 端口写入要管理员令牌）。";
         if (VendorEcAlive) return "原厂控制中心正在运行：暂停 EC 写入，退出原厂软件后自动恢复。";
@@ -357,7 +371,7 @@ public sealed partial class AppState
     public JsonObject SaveAndApplyAmdCpuConfig(string key, int spl, int sppt, int fppt, bool acknowledgeOverFppt)
     {
         if (!AmdPptSupported)
-            return new JsonObject { ["ok"] = false, ["error"] = "当前 AMD 机型尚未适配，CPU 配置暂不可写入。" };
+            return new JsonObject { ["ok"] = false, ["error"] = "当前 AMD 机型尚未适配：" + AmdPowerUnsupportedReason() };
         if (!AmdCpuProfile.Valid(spl, sppt, fppt))
             return new JsonObject { ["ok"] = false, ["error"] = "需满足 SPL/sPPT 15–95 W、fPPT 15–120 W，且 sPPT ≤ fPPT。" };
         if (AmdCpuProfile.AboveNormalFppt(fppt) && !acknowledgeOverFppt)
@@ -426,7 +440,7 @@ public sealed partial class AppState
     public JsonObject ResetAmdCpuConfig(string key)
     {
         if (!AmdPptSupported)
-            return new JsonObject { ["ok"] = false, ["error"] = "当前 AMD 机型尚未适配。" };
+            return new JsonObject { ["ok"] = false, ["error"] = "当前 AMD 机型尚未适配：" + AmdPowerUnsupportedReason() };
         if (!CpuConfigKeys.Contains(key))
             return new JsonObject { ["ok"] = false, ["error"] = "不认识的配置键（c1 / c2 / c3）。" };
         lock (_cpuGate)
@@ -558,7 +572,45 @@ public sealed partial class AppState
             o["smu"] = new JsonObject { ["ok"] = false, ["reason"] = e.Message };
             notes.Add("AMD SMU 探测异常：" + e.Message);
         }
+        o["verdict"] = BuildAmdAdaptationVerdict(o).ToJson();
         return o;
+    }
+
+    private static int? ByteNode(JsonObject? o, string key)
+    {
+        if (o?[key] is not JsonValue v) return null;
+        if (v.TryGetValue<int>(out var i)) return i;
+        if (v.TryGetValue<byte>(out var b)) return b;
+        if (v.TryGetValue<long>(out var l) && l is >= int.MinValue and <= int.MaxValue) return (int)l;
+        return null;
+    }
+
+    private static long? LongNode(JsonValue? v)
+    {
+        if (v is null) return null;
+        if (v.TryGetValue<long>(out var l)) return l;
+        if (v.TryGetValue<int>(out var i)) return i;
+        return null;
+    }
+
+    private AmdAdaptationVerdict BuildAmdAdaptationVerdict(JsonObject capture)
+    {
+        var er = capture["ec_ram"] as JsonObject;
+        var ecOk = er?["ok"] is JsonValue ev && ev.TryGetValue<bool>(out var eb) && eb;
+        var sm = capture["smu"] as JsonObject;
+        var smuOk = sm?["ok"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
+        var code = sm?["code_name"] is JsonValue cv ? LongNode(cv) : null;
+        var pm = sm?["pm_table_version"] is JsonValue pv && pv.TryGetValue<string>(out var ps) ? ps : null;
+        return AmdPowerAdaptation.Evaluate(IsAmdPlatform, smuOk, code, pm, ecOk,
+            ByteNode(er, "nspl_0x29"), ByteNode(er, "nspt_0x2A"), ByteNode(er, "nfpt_0x2B"),
+            AmdPptSupported);
+    }
+
+    /// <summary>采集后段（原厂观察完成）把三档 APMD 等观察证据附到判定卡上。</summary>
+    public void EnrichAmdPowerVerdict(JsonObject capture, JsonObject? observation)
+    {
+        if (capture["verdict"] is JsonObject v)
+            AmdPowerAdaptation.AttachObservation(v, observation);
     }
 
     /// <summary>
