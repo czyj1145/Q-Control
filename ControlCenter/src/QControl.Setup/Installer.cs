@@ -129,12 +129,15 @@ internal static class Installer
         WriteUninstallEntry(o);
 
         // ---- 7. 覆盖安装的"更新完成"纸条 ------------------------------------
-        // 软件内自动更新那一路有标记（UpdateHandoff.WriteMarker），结果由
-        // Program.RunSilent 写并负责拉起程序；这里不插手，免得两边抢同一份文件。
+        // 只有**静默**那一路才可能有交接标记（软件内自动更新先 WriteMarker）：
+        // 那条的结果由 Program.RunSilent 写、并负责把程序拉回来，这里不插手，
+        // 免得两边抢同一份文件。向导安装不看标记 —— 上次更新在 UAC 前崩掉留下的
+        // 残留标记不该把这次手动覆盖安装的提示吞掉。
         // 用户自己双击安装包覆盖安装时没人写结果 —— 于是程序下次启动什么都不知道，
         // "更新成功"只有软件内更新才有。补上这一条，两条路共用同一张结果卡。
         // 自检（沙箱）不写真实 ProgramData；全新安装也不写（没有"更新"可说）。
-        if (overwriting && o.RootOverride is null && UpdateHandoff.ReadMarker() is null)
+        if (overwriting && o.RootOverride is null
+            && !(o.Silent && UpdateHandoff.ReadMarker() is not null))
         {
             try
             {
