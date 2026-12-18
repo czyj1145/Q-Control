@@ -19,7 +19,9 @@ public readonly record struct DragonRangePowerValues(float? Stapm, float? Fast, 
 /// <summary>R16 Pro DP118 / 8745HX only. Each QWORD is a limit and a measured float in watts.</summary>
 public readonly record struct DragonRangePpt(float Stapm, float Fast, float Slow)
 {
-    public const int MinW = 15, MaxW = 95;
+    // fPPT(Fast) 与 SPL/sPPT 一样受同一套目标区间约束：Fast 允许到 120 W（固件游戏档 102 W），
+    // 与 AmdCpuProfile / Dp118EcPptPlan / EC 写入口保持一致。
+    public const int MinW = 15, MaxW = AmdCpuProfile.HardFpptMaxW;
     public const ulong Version = 0x540108;
 
     // The OEM game profile reports 55 / 102 / 65 W. Reading a firmware value

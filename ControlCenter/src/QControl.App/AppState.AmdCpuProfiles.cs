@@ -220,11 +220,14 @@ public sealed partial class AppState
 
         // EC 字段 0 = 没有覆盖（跟随固件默认）：排写入顺序时拿 SMU 当前真值当基线，
         // 免得把 0 当成"当前限值 0"而先写 Fast 制造 Slow > Fast 的中间态。
+        // 同时把原始字节交给计划层：目标等于固件默认值时 EC 0 也要写成显式覆盖（钉住配置），
+        // 否则切系统模式后固件默认随档变化，已保存的配置就跟着漂移了。
         static byte Effective(byte ecByte, float liveW)
             => ecByte != 0 ? ecByte : (byte)Math.Clamp((int)Math.Round(liveW), 0, 255);
+        var rawEc = new Dp118EcPowerBytes(ec.Nspl, ec.Nspt, ec.Nfpt);
         var plan = Dp118EcPptPlan.Plan(
             new Dp118EcPowerBytes(Effective(ec.Nspl, lv.Stapm), Effective(ec.Nspt, lv.Slow), Effective(ec.Nfpt, lv.Fast)),
-            p.SplW, p.SpptW, p.FpptW);
+            p.SplW, p.SpptW, p.FpptW, rawEc);
 
         // 只有真要写 EC 才落"待确认"日志：前面的校验失败 / 无需写入（目标与当前值一致）
         // 不该留下 pending —— 否则失败后 60 秒内重启会被误判成崩溃回退并关掉总开关。
@@ -253,7 +256,11 @@ public sealed partial class AppState
                        + (last is { } lastV ? $"（末次读回 {lastV.Describe()}）" : "（读回失败）"));
     }
 
-    /// <summary>把 EC 覆盖字段写回 0/0/0（交回固件默认）。顺序：Fast → Slow → STAPM，避免中间态 Slow &gt; Fast。</summary>
+    /// <summary>
+    /// 把 EC 覆盖字段写回 0/0/0（交回固件默认）。写入顺序由 <see cref="Dp118EcPptPlan.PlanRelease"/>
+    /// 排定：固件默认的 Slow/Fast 随性能档变化（办公档实测 45/45 W），直接先清 Fast 可能让
+    /// 仍被覆盖的 Slow 高于新的 Fast；两个字段都有覆盖时先临时把 Slow 压到下限再清。
+    /// </summary>
     private bool ReleaseAmdOverrides()
     {
         if (AmdWriteBlockedReason() is { } blocked) throw new IOException(blocked);
@@ -261,39 +268,50 @@ public sealed partial class AppState
         if (ec.Apmd > 2) throw new InvalidDataException($"EC 性能档读数异常（APMD={ec.Apmd}）。");
         if (ec.Nspl == 0 && ec.Nspt == 0 && ec.Nfpt == 0) return true;
 
-        if (ec.Nfpt != 0)
+        var plan = Dp118EcPptPlan.PlanRelease(new Dp118EcPowerBytes(ec.Nspl, ec.Nspt, ec.Nfpt));
+        foreach (var write in plan)
         {
-            var rb = EcRamPort.WriteDp118PptByte(Dp118EcPowerField.Nfpt, 0);
-            if (rb.Apmd != ec.Apmd || rb.Nfpt != 0) return false;
-            var released = false;
-            for (var i = 0; i < 40 && !released; i++)
+            var rb = EcRamPort.WriteDp118PptByte(write.Field, write.Watts);
+            if (rb.Apmd != ec.Apmd || ReadBack(rb, write.Field) != write.Watts) return false;
+
+            if (write.Field == Dp118EcPowerField.Nspl) continue;   // 恢复哨兵，无 SMU 回读可等
+            if (write.Field == Dp118EcPowerField.Nspt && write.Watts != 0)
             {
-                Thread.Sleep(50);
-                var live = AmdDragonRangePower.ReadLimits().Limits;
-                released = live is { } x && x.Fast is >= 15 and <= 300 && x.Slow <= x.Fast + 0.01f;
+                WaitFor(x => x.Slow <= write.Watts + 0.5f && x.Slow <= x.Fast + 0.01f,
+                    "释放前压低 sPPT 后 SMU Slow 未跟随。");
             }
-            if (!released) throw new TimeoutException("释放 fPPT 后 SMU Fast 未回到固件默认。");
-        }
-        if (ec.Nspt != 0)
-        {
-            var rb = EcRamPort.WriteDp118PptByte(Dp118EcPowerField.Nspt, 0);
-            if (rb.Apmd != ec.Apmd || rb.Nspt != 0) return false;
-            var released = false;
-            for (var i = 0; i < 40 && !released; i++)
+            else if (write.Field == Dp118EcPowerField.Nfpt)
             {
-                Thread.Sleep(50);
-                var live = AmdDragonRangePower.ReadLimits().Limits;
-                released = live is { } x && x.Slow is >= 15 and <= 300 && x.Slow <= x.Fast + 0.01f;
+                WaitFor(x => x.Fast is >= 15 and <= 300 && x.Slow <= x.Fast + 0.01f,
+                    "释放 fPPT 后 SMU Fast 未回到固件默认。");
             }
-            if (!released) throw new TimeoutException("释放 sPPT 后 SMU Slow 未回到固件默认。");
-        }
-        if (ec.Nspl != 0)
-        {
-            var rb = EcRamPort.WriteDp118PptByte(Dp118EcPowerField.Nspl, 0);
-            if (rb.Apmd != ec.Apmd || rb.Nspl != 0) return false;
+            else
+            {
+                WaitFor(x => x.Slow is >= 15 and <= 300 && x.Slow <= x.Fast + 0.01f,
+                    "释放 sPPT 后 SMU Slow 未回到固件默认。");
+            }
         }
         InvalidateAmdLive();
         return true;
+
+        static int ReadBack((byte Apmd, byte Nspl, byte Nspt, byte Nfpt) r, Dp118EcPowerField field)
+            => field switch
+            {
+                Dp118EcPowerField.Nspl => r.Nspl,
+                Dp118EcPowerField.Nspt => r.Nspt,
+                Dp118EcPowerField.Nfpt => r.Nfpt,
+                _ => -1,
+            };
+
+        static void WaitFor(Func<DragonRangePpt, bool> ok, string error)
+        {
+            for (var i = 0; i < 40; i++)
+            {
+                Thread.Sleep(50);
+                if (AmdDragonRangePower.ReadLimits().Limits is { } x && ok(x)) return;
+            }
+            throw new TimeoutException(error);
+        }
     }
 
     /// <summary>启动回退 / 蓝屏降级时尽力释放 AMD EC 覆盖（失败只记日志，不影响主流程）。</summary>
@@ -370,7 +388,9 @@ public sealed partial class AppState
 
                 CpuPowerBoot.SaveAmd(spl, sppt, fppt);
                 var saved = _model.Set(["cpu", "profiles", key], profile.ToJson()).Ok;
-                _cpuApplied = saved ? key : null;
+                // 硬件已写入并确认：写盘失败时也不能把 `_cpuApplied` 置空，否则下一拍采样会把
+                // 不存在的配置当成「未配置」去释放 EC 覆盖，与回执「本次生效」相反。
+                _cpuApplied = key;
                 _cpuLastError = null;
                 _cpuRetryAt = 0;
                 InvalidateAmdLive();
@@ -527,7 +547,31 @@ public sealed partial class AppState
     /// </summary>
     public JsonObject AmdCpuLimitState()
     {
-        var o = PowerPlans.CpuLimitState();
+        // AMD 平台不走 Intel MSR（0x610 / 0x150）：不调用 PowerPlans.CpuLimitState，
+        // 免得每次轮询都对不存在的寄存器发读命令与 FIVR mailbox 写命令；字段名保持同构，界面与 DTO 不用分支。
+        var o = new JsonObject
+        {
+            ["ok"] = true,
+            ["cpu_vendor"] = CpuVendors.ToWire(CpuVendors.Classify(CpuSensors.VendorId)),
+            ["pl_available"] = false,
+            ["pl1_w"] = null,
+            ["pl2_w"] = null,
+            ["pl1_enabled"] = null,
+            ["pl2_enabled"] = null,
+            ["locked"] = false,
+            ["source"] = "none",
+            ["ts_running"] = false,
+            ["xtu_running"] = false,
+            ["tune_reason"] = null,
+            ["volt_available"] = false,
+            ["core_offset_mv"] = null,
+            ["cache_offset_mv"] = null,
+            ["gt_offset_mv"] = null,
+            ["gt_unslice_offset_mv"] = null,
+            ["sa_offset_mv"] = null,
+            ["e_cache_offset_mv"] = null,
+            ["bios_offsets"] = null,
+        };
         o["cpu_enabled"] = CpuConfigEnabled;
         o["amd_supported"] = AmdPptSupported;
         o["amd_live"] = AmdLiveLimitsState();

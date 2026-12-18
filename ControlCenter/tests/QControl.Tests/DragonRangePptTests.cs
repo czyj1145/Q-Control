@@ -7,9 +7,10 @@ public sealed class DragonRangePptTests
     [Theory]
     [InlineData(35, 30, true)]
     [InlineData(95, 95, true)]
+    [InlineData(120, 95, true)]
     [InlineData(29, 30, false)]
     [InlineData(30, 14, false)]
-    [InlineData(96, 30, false)]
+    [InlineData(121, 30, false)]
     public void RejectInsteadOfClamping(int fast, int slow, bool expected)
         => Assert.Equal(expected, DragonRangePpt.ValidRequest(fast, slow));
 
@@ -66,12 +67,13 @@ public sealed class DragonRangePptTests
     }
 
     [Fact]
-    public void RejectSingleMatchingReadAndNeverExceed95()
+    public void RejectSingleMatchingReadAndNeverExceed120()
     {
         var match = new DragonRangePpt(45, 35, 30);
         var wrong = new DragonRangePpt(45, 65, 65);
         Assert.Contains("仅末次匹配", DragonRangePpt.Evaluate(35, 30, new[] { wrong, match }).Message);
-        Assert.False(DragonRangePpt.Evaluate(100, 30, new[] { match, match }).Ok);
+        Assert.False(DragonRangePpt.Evaluate(121, 30, new[] { match, match }).Ok);
+        Assert.True(DragonRangePpt.Evaluate(100, 30, new[] { new DragonRangePpt(45, 100, 30), new DragonRangePpt(45, 100, 30) }).Ok);
     }
 
     [Fact]

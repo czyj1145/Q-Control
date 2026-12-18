@@ -81,4 +81,60 @@ public class Dp118EcPptPlanTests
     public void AlreadyEqualFieldsAreSkipped()
         => Assert.Equal([new Dp118EcPowerWrite(Dp118EcPowerField.Nspl, 40)],
             Dp118EcPptPlan.Plan(new(0, 34, 34), 40, 34, 34));
+
+    [Fact]
+    public void ExplicitApplyPinsZeroEcFieldsEvenWhenTargetEqualsEffectiveFirmwareValue()
+    {
+        // EC 三个字节都是 0（全跟随固件），当前读回 55 / 65 / 102；目标恰好也是 55 / 65 / 102。
+        // 显式应用必须把三个字段都写成显式覆盖，否则切系统模式后限值又跟着固件走。
+        var plan = Dp118EcPptPlan.Plan(new(55, 65, 102), 55, 65, 102, rawCurrent: new(0, 0, 0));
+        Assert.Equal([
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, 65),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nfpt, 102),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspl, 55),
+        ], plan);
+    }
+
+    [Fact]
+    public void PinningKeepsOrderingSafeWhenComparedAgainstFirmwareDefaults()
+    {
+        // EC 只有 Slow 被覆盖成 90，Fast 为 0（固件默认 102）；目标 30 / 40：应先降 Slow，再降 Fast。
+        var plan = Dp118EcPptPlan.Plan(new(55, 90, 102), 50, 30, 40, rawCurrent: new(0, 90, 0));
+        Assert.Equal([
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, 30),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nfpt, 40),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspl, 50),
+        ], plan);
+    }
+
+    [Fact]
+    public void ReleaseLowersSlowBeforeClearingFastWhenBothFieldsAreOverridden()
+    {
+        // 办公档固件默认 45/45：若直接清 Fast，仍覆盖的 Slow 90 会高于新 Fast 45。
+        var plan = Dp118EcPptPlan.PlanRelease(new(55, 90, 95));
+        Assert.Equal([
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, Dp118EcPptPlan.MinW),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nfpt, 0),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, 0),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspl, 0),
+        ], plan);
+    }
+
+    [Fact]
+    public void ReleaseSkipsTemporaryPinWhenSlowAlreadyAtMinimumOrUnused()
+    {
+        Assert.Equal([
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nfpt, 0),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, 0),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspl, 0),
+        ], Dp118EcPptPlan.PlanRelease(new(55, 15, 95)));
+
+        Assert.Equal([new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, 0)],
+            Dp118EcPptPlan.PlanRelease(new(0, 40, 0)));
+
+        Assert.Equal([new Dp118EcPowerWrite(Dp118EcPowerField.Nfpt, 0)],
+            Dp118EcPptPlan.PlanRelease(new(0, 0, 50)));
+
+        Assert.Empty(Dp118EcPptPlan.PlanRelease(new(0, 0, 0)));
+    }
 }

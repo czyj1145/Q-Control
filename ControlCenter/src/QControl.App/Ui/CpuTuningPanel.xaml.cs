@@ -1092,7 +1092,8 @@ internal partial class CpuTuningPanel : UserControl
         {
             AmdWarn.Text = "";
             AmdWarn.Visibility = Visibility.Collapsed;
-            ApplyButton.IsEnabled = _canEdit && !_busy;
+            // 没有基线时 ApplyAmd_Click 会直接返回：按钮保持禁用，不留一个点了没反应的控件。
+            ApplyButton.IsEnabled = false;
             return;
         }
         var (spl, sppt, fppt) = ShownAmd();
@@ -1117,7 +1118,11 @@ internal partial class CpuTuningPanel : UserControl
     private async void ApplyAmd_Click()
     {
         if (_busy || _api is null) return;
-        if (_baseSpl is null || _baseSppt is null || _baseFppt is null) return;
+        if (_baseSpl is null || _baseSppt is null || _baseFppt is null)
+        {
+            Notice?.Invoke("SMU 限值尚未读到，暂时不能应用；请先点「重读通道」或等通道恢复。", false);
+            return;
+        }
         var (spl, sppt, fppt) = ShownAmd();
         if (!AmdCpuProfile.Valid(spl, sppt, fppt))
         {

@@ -45,7 +45,17 @@ public static class Dp118EcPptPlan
     public static bool Matches(Dp118EcPowerBytes value, int spl, int sPPT, int fPPT)
         => value.Nspl == spl && value.Nspt == sPPT && value.Nfpt == fPPT;
 
-    public static IReadOnlyList<Dp118EcPowerWrite> Plan(Dp118EcPowerBytes current, int spl, int sPPT, int fPPT)
+    /// <summary>
+    /// Orders host writes so the intermediate EC byte pair never has Slow &gt; Fast.
+    /// <paramref name="current"/> must hold the effective values (EC 0 substituted with the
+    /// firmware default read back from SMU) for ordering safety; <paramref name="rawCurrent"/>
+    /// is the actual EC byte triple. When raw bytes are supplied, fields whose EC byte is 0
+    /// (no override) are written even if the target equals the effective firmware value, so
+    /// an explicit apply pins the config instead of leaving it following firmware per mode.
+    /// </summary>
+    public static IReadOnlyList<Dp118EcPowerWrite> Plan(
+        Dp118EcPowerBytes current, int spl, int sPPT, int fPPT,
+        Dp118EcPowerBytes? rawCurrent = null)
     {
         if (!ValidPlanTarget(spl, sPPT, fPPT))
             throw new ArgumentOutOfRangeException(nameof(spl),
@@ -53,13 +63,19 @@ public static class Dp118EcPptPlan
         if (current.Nspt > current.Nfpt)
             throw new InvalidDataException("当前 EC Slow/Fast 字节不是有效的 sPPT ≤ fPPT。");
 
+        var raw = rawCurrent ?? current;
+        // 目标与原始 EC 字节比对决定要不要写：EC 0 = 跟随固件，并不等于「已经固定成目标值」。
+        // 顺序安全仍用 current（firmware 默认已代入）判断，避免把 0 当成生效的 0 W。
+        var setSppt = raw.Nspt != sPPT;
+        var setFppt = raw.Nfpt != fPPT;
+
         var writes = new List<Dp118EcPowerWrite>();
         void Add(Dp118EcPowerField field, int watts)
         {
-            if (current[field] != watts) writes.Add(new(field, watts));
+            if (raw[field] != watts) writes.Add(new(field, watts));
         }
 
-        if (sPPT != current.Nspt && fPPT != current.Nfpt)
+        if (setSppt && setFppt)
         {
             if (sPPT > current.Nfpt)
             {
@@ -72,10 +88,30 @@ public static class Dp118EcPptPlan
                 Add(Dp118EcPowerField.Nfpt, fPPT);
             }
         }
-        else if (sPPT != current.Nspt) Add(Dp118EcPowerField.Nspt, sPPT);
-        else if (fPPT != current.Nfpt) Add(Dp118EcPowerField.Nfpt, fPPT);
+        else if (setSppt) Add(Dp118EcPowerField.Nspt, sPPT);
+        else if (setFppt) Add(Dp118EcPowerField.Nfpt, fPPT);
 
         Add(Dp118EcPowerField.Nspl, spl);
+        return writes;
+    }
+
+    /// <summary>
+    /// Orders EC override release writes (0 = hand the field back to firmware defaults).
+    /// Firmware defaults depend on the performance mode and may sit below the current
+    /// override (office defaults measured 45/45 W), so clearing Fast while an overridden Slow
+    /// is higher would create an invalid Slow &gt; Fast intermediate pair. When both fields are
+    /// overridden, lower Slow to <see cref="MinW"/> first, then clear Fast, then Slow, then SPL.
+    /// </summary>
+    public static IReadOnlyList<Dp118EcPowerWrite> PlanRelease(Dp118EcPowerBytes current)
+    {
+        var writes = new List<Dp118EcPowerWrite>();
+        var slowOverridden = current.Nspt != 0;
+        var fastOverridden = current.Nfpt != 0;
+        if (slowOverridden && fastOverridden && current.Nspt != MinW)
+            writes.Add(new(Dp118EcPowerField.Nspt, MinW));
+        if (fastOverridden) writes.Add(new(Dp118EcPowerField.Nfpt, 0));
+        if (slowOverridden) writes.Add(new(Dp118EcPowerField.Nspt, 0));
+        if (current.Nspl != 0) writes.Add(new(Dp118EcPowerField.Nspl, 0));
         return writes;
     }
 }
