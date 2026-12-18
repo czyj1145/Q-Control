@@ -76,6 +76,10 @@ internal static class Program
                 FileLog.Note($"===== 进程启动 pid={Environment.ProcessId} 参数={string.Join(' ', argv)} =====");
         }
 
+        // 进程级未处理异常兜底（后台线程 / 未观察任务）：挂得越早越好，漏网的异常也要
+        // 带着完整堆栈落进日志（见 GlobalExceptionLog）。
+        GlobalExceptionLog.Install();
+
         // 老快捷方式可能还带着 `--elevate`（升级后的 .lnk 不一定来得及重建）：
         // 主程序默认就要提权、默认就开窗，留它对语义没有影响，但摘掉能保证后面
         // 所有 `argv.Contains` 判断干净。
