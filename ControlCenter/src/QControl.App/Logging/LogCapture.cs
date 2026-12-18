@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using QControl.Core.Logs;
 
 namespace QControl.App.Logging;
 
@@ -79,6 +80,7 @@ internal static class LogCapture
     private static bool _autoRunning;         // 当前这段是自动开的（决定回落时要不要自动收）
     private static string _reason = "";       // 自动段：为什么开的（写进段头，也回给界面）
     private static DateTime _coolSince;       // 温度回落到阈值以下的起始时刻
+    private static long? _hotSince;           // 连续 ≥ 阈值 的起始时刻（TickCount64；null = 这一拍不热）
 
     /// <summary>
     /// 同一条错误 60 分钟内**只算一次**触发。
@@ -167,6 +169,7 @@ internal static class LogCapture
 
             _auto = on;
             _autoTemp = Math.Clamp(temp, 60, 110);
+            _hotSince = null;          // 开关或阈值一变，连续计时重新起算
             if (!on && _autoRunning && _active)
             {
                 // 用户手动关开关 ⇒ 把自动开的这段收掉（导出），别留一个永远不结束的记录
@@ -196,7 +199,8 @@ internal static class LogCapture
     /// <summary>
     /// 自动档的心跳：每 2 拍由采样循环调一次（温度从 /api/status 那一帧里取）。
     ///
-    /// 触发 = CPU 或 GPU 达到阈值，或出现**一条还没录过的** ERR 日志；
+    /// 触发 = CPU 或 GPU **连续**达到阈值（持续 <see cref="AutoCaptureGate.HoldMs"/>，
+    /// 单拍 DTS 毛刺不算；2026-12-18 加），或出现**一条还没录过的** ERR 日志；
     /// 结束 = 全都回落到阈值以下并持续 <see cref="AutoCoolHold"/>，或单段超过
     /// <see cref="AutoMaxSpan"/>（防止阈值附近反复抖动时永远不结束）。
     ///
@@ -224,11 +228,19 @@ internal static class LogCapture
 
             if (!_active)
             {
-                if (hot) StartLocked(auto: true, hotWhy);
-                else if (recentError) StartLocked(auto: true, "出现错误");
+                // 温度要连续 ≥ 阈值满 HoldMs 才开录：DTS 单拍能闪到 90+ 而前后一秒只有 60~70℃，
+                // 按单拍触发会整天产出「段头 91℃、内容全是 6x℃」的假 capture（见 AutoCaptureGate）。
+                var fire = AutoCaptureGate.Feed(_hotSince, hot, Environment.TickCount64, out _hotSince);
+                if (fire) StartLocked(auto: true, hotWhy);
+                else if (recentError)
+                {
+                    _hotSince = null;
+                    StartLocked(auto: true, "出现错误");
+                }
                 return;
             }
 
+            _hotSince = null;              // 已在录：这段的起点不再参与"下一段"的判定
             if (!_autoRunning) return;     // 手动开的段：自动逻辑绝不插手
 
             if (now - _since >= AutoMaxSpan) { StopLocked(out _, out _); return; }
@@ -252,6 +264,7 @@ internal static class LogCapture
         _seq++;
         _reason = auto ? reason : "";
         _autoRunning = auto;
+        _hotSince = null;
         _path = path;
         _offset = before;
         _since = DateTime.Now;
@@ -339,6 +352,7 @@ internal static class LogCapture
         var started = _since;
         var seq = _seq;
         var auto = _autoRunning;
+        _hotSince = null;              // 收段后下一段要从头计连续时间
 
         // 先数一遍，把行数写进结束标记 —— 打开导出文件就能看到这段有多大。
         // ⚠️ 口径 = **内容行**（去掉开始标记那一行）：用户看到的"这段有多少行"
