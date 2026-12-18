@@ -71,6 +71,10 @@ internal sealed class HistoryChart : FrameworkElement
             v => v.ToString("F1", CultureInfo.InvariantCulture) + " W", p => p.GpuP),
     ];
 
+    // 抽样桶宽的固定档位（秒）：钉死档位才能让桶边界不随窗口长度漂移。
+    // 0.5s = 插电采样间隔；1200s 窗口时取 5s 一桶约 240 点，正好一屏密度。
+    private static readonly double[] BucketSteps = [0.5, 1, 2, 3, 5, 10, 15, 30, 60, 120];
+
     private static readonly Typeface Face =
         new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal,
             FontWeights.Medium, FontStretches.Normal);
@@ -389,29 +393,70 @@ internal sealed class HistoryChart : FrameworkElement
     /// 为什么需要：1200 秒窗口在插电 0.5 秒采样下有约 2400 点，六条线全画不但糊成一片，
     /// 每半秒还要重拼 1.4 万个 LineTo。默认 150 秒窗（约 300 点）step = 1，完全不变。
     /// ⚠️ 悬停与窗口平均值仍走全量 <see cref="_points"/>，抽样只影响"画哪些点"。
-    /// ⚠️ 被跳过的区间里若有任何一条线缺数据，就补一个缺数据下标当断点 ——
-    ///    否则抽样会把「断线」连成假数据（独显直连时没有 GPU 温度那一段）。
+    /// ⚠️ 抽样必须按**绝对时间分桶**，不能用「从第 0 点起每 step 个取一个」：
+    ///    缓冲每秒都在丢最老的点，固定下标 step 会让所有抽中的点整体挪一格 ——
+    ///    图上表现为曲线每拍都在抖（2026-12-18 用户报"曲线一直乱跳"）。
+    ///    按 floor(T/桶宽) 分桶后，桶边界钉在绝对时间上，只有最右边未满的那一桶会随新数据变化。
+    /// ⚠️ 悬停与窗口平均值仍走全量 <see cref="_points"/>，抽样只影响"画哪些点"。
+    /// ⚠️ 桶里若有任何一条线缺数据，就整桶全画（不抽样），保证断线语义不被吃掉。
     /// </summary>
     private static List<int> DrawIndices(IReadOnlyList<HistoryPointsItemDto> p, double plotW)
     {
         var n = p.Count;
         var maxDraw = Math.Max(120, (int)(plotW / 1.5));
-        var step = Math.Max(1, (int)Math.Ceiling(n / (double)maxDraw));
 
-        var idx = new List<int>(n / step + 16);
-        for (var i = 0; i < n; i += step) idx.Add(i);
-        if (idx[^1] != n - 1) idx.Add(n - 1);
-
-        for (var i = 0; i < n; i += step)
+        var t0 = p[0].T ?? 0;
+        var span = (p[^1].T ?? 0) - t0;
+        if (!double.IsFinite(span) || span <= 0 || n <= 2)
         {
-            var end = Math.Min(n - 1, i + step - 1);
-            for (var j = end; j >= i; j--)
-            {
-                if (SeriesList.Any(s => s.Pick(p[j]) is null)) { idx.Add(j); break; }
-            }
+            // ts 全缺 / 全相同 / 墙钟回拨到 T 不增 ⇒ 退回索引抽样（这种帧本来就没有稳定时间轴）
+            var step = Math.Max(1, (int)Math.Ceiling(n / (double)maxDraw));
+            var flat = new List<int>(n / step + 2);
+            for (var i = 0; i < n; i += step) flat.Add(i);
+            if (flat[^1] != n - 1) flat.Add(n - 1);
+            return flat;
         }
-        idx.Sort();
+
+        // 桶宽取固定档位（不能按 span/n 现算：那样每拍桶宽都变，边界还是会在动）。
+        // 选第一个「不小于平均采样间隔且总桶数不超过 maxDraw」的档。
+        var avg = span / (n - 1);
+        double bucket = BucketSteps[^1];
+        foreach (var b in BucketSteps)
+        {
+            if (b < avg || span / b > maxDraw) continue;
+            bucket = b;
+            break;
+        }
+
+        var idx = new List<int>(maxDraw + 16);
+        var start = 0;
+        var prev = long.MinValue;
+        for (var i = 0; i < n; i++)
+        {
+            var t = p[i].T ?? t0 + i * avg;
+            var b = (long)Math.Floor(t / bucket);
+            if (i > 0 && b != prev)
+            {
+                AddBucket(idx, p, start, i);
+                start = i;
+            }
+            prev = b;
+        }
+        AddBucket(idx, p, start, n);
         return idx;
+    }
+
+    /// <summary>一桶只画最后一个点；桶里有缺数据就整桶全画（保住断线）。</summary>
+    private static void AddBucket(List<int> idx, IReadOnlyList<HistoryPointsItemDto> p, int start, int end)
+    {
+        if (end <= start) return;
+        for (var j = start; j < end; j++)
+        {
+            if (!SeriesList.Any(s => s.Pick(p[j]) is null)) continue;
+            for (var k = start; k < end; k++) idx.Add(k);
+            return;
+        }
+        idx.Add(end - 1);
     }
 
     /// <summary>
