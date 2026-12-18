@@ -28,8 +28,12 @@ internal static class GlobalExceptionLog
         {
             try
             {
+                // 先落独立的崩溃现场文件（堆栈 + 进程信息 + 日志尾部），再写日志行。
+                var dump = CrashDump.Write(e.ExceptionObject, e.IsTerminating);
                 // Exception.ToString() 带类型、消息与完整堆栈；非 Exception 对象退回 ToString。
                 Console.Error.WriteLine($"[FATAL] 未处理异常（IsTerminating={e.IsTerminating}）：{e.ExceptionObject}");
+                if (dump is not null)
+                    Console.Error.WriteLine($"[FATAL] 崩溃现场已写入：{dump}");
             }
             catch { /* 兜底：处理器自身不抛 */ }
         };

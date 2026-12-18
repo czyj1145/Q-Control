@@ -73,7 +73,7 @@ internal static class Program
             // ⚠️ 看护模式（--watchdog）不写这一行：它每 2 分钟被任务拉起一次，写横幅就是刷屏；
             //    它只在**真的动手**（结束 / 拉起）时才留日志，正常时一行都不写。
             if (!argv.Contains("--watchdog"))
-                FileLog.Note($"===== 进程启动 pid={Environment.ProcessId} 参数={string.Join(' ', argv)} =====");
+                FileLog.Note($"===== 进程启动 pid={Environment.ProcessId} 版本={AppState.AppVersion} 参数={string.Join(' ', argv)} =====");
         }
 
         // 进程级未处理异常兜底（后台线程 / 未观察任务）：挂得越早越好，漏网的异常也要
@@ -825,6 +825,12 @@ internal static class Program
 
         Banner(port, fixturesDir, fixtures, modelPath);
 
+        // 启动成功才记运行标记（state\running-<port>.json）：上次若留下残留，说明它没走到
+        // 正常退出（崩溃 / 被强杀 / 断电）—— 托管异常兜底看不到栈溢出、原生崩溃与断电。
+        var configDir = modelPath is null ? null : Path.GetDirectoryName(modelPath);
+        if (!ephemeralInstance)
+            ProcessRunMarker.Arm(configDir, port, AppState.AppVersion);
+
         // 「把窗口叫出来」的信号口：已经在跑的实例监听它（第二个进程双击 exe 时用它，
         // 见 Ui/UiSignal.cs）。托盘左键与信号走同一个 OpenUi，行为一致。
         UiSignal.Listen(port, () => OpenUi(state, port, null));
@@ -994,6 +1000,10 @@ internal static class Program
             quit.Set();
         };
         quit.Wait();
+
+        // 已走上正常退出路径：先摘运行标记，再关服务 —— 新实例接管端口后不会把这次
+        // 正常退出误判成上次崩溃。
+        ProcessRunMarker.Clear(configDir, port);
 
         // 界面先收（窗口是同一进程里的，进程一死它就是"凭空消失"，用户会以为崩了）
         UiEntry.Close();
@@ -1224,6 +1234,7 @@ internal static class Program
 
         Line();
         Console.WriteLine(" Q-Control 控制中心 · C# 后端   [P8 · 主端口 8765 · 风扇默认交回 EC]");
+        Console.WriteLine($" 版本     : {AppState.AppVersion}");
         Line();
         Console.WriteLine($" 端口     : {port}   （{(port == DefaultPort ? "主端口" : "非默认端口")}）");
         Console.WriteLine($" 路由     : {Router.Count} 条（GET {gets} / POST {posts}）");

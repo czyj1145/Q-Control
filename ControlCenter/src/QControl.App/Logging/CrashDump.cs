@@ -1,0 +1,84 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace QControl.App.Logging;
+
+/// <summary>
+/// 崩溃现场独立文件：<c>logs\crash-yyyyMMdd-HHmmss-fff.log</c>。
+///
+/// <para>
+/// 为什么单落一份：主日志按天写、保留 7 天会被清掉，而且崩溃时那一大堆行里要翻到
+/// 堆栈不容易。这里把异常全文 + 进程 / 系统 / 运行时长 / 内存 + 最近日志尾部收成
+/// 一个文件，报障时只要这一个文件。
+/// </para>
+///
+/// <para>
+/// 文件名前缀 <c>crash-</c> 不在日志清理的三类（cc-*.log / *.old.log / capture-*.log）里，
+/// 不会被「清理日志」或 7 天轮转删掉。写失败返回 null，绝不影响日志兜底本身。
+/// </para>
+/// </summary>
+internal static class CrashDump
+{
+    /// <summary>文件尾部带多少行主日志。</summary>
+    private const int TailLines = 120;
+
+    public static string? Write(object? exception, bool terminating)
+    {
+        try
+        {
+            var dir = FileLog.DirectoryPath;
+            Directory.CreateDirectory(dir);
+            var now = DateTime.Now;
+            var path = Path.Combine(dir, $"crash-{now:yyyyMMdd-HHmmss-fff}.log");
+
+            var sb = new StringBuilder();
+            sb.AppendLine($"===== 崩溃现场 {now:yyyy-MM-dd HH:mm:ss} =====");
+            sb.AppendLine($"版本     : {Version()}");
+            sb.AppendLine($"进程     : pid={Environment.ProcessId}，线程 {Environment.CurrentManagedThreadId}"
+                          + $"，IsTerminating={terminating}");
+            sb.AppendLine($"系统     : {RuntimeInformation.OSDescription}（{RuntimeInformation.OSArchitecture}）"
+                          + $" / {RuntimeInformation.FrameworkDescription}");
+            var up = Environment.TickCount64 / 1000;
+            sb.AppendLine($"运行     : 已运行 {up / 3600} 小时 {up % 3600 / 60} 分 {up % 60} 秒");
+            try
+            {
+                using var p = Process.GetCurrentProcess();
+                sb.AppendLine($"内存     : 工作集 {p.WorkingSet64 / 1024 / 1024} MB");
+            }
+            catch { /* 拿不到内存信息就略过这一行 */ }
+            sb.AppendLine($"参数     : {string.Join(' ', Environment.GetCommandLineArgs().Skip(1))}");
+            sb.AppendLine($"日志文件 : {FileLog.CurrentPath ?? "（未启用）"}");
+            sb.AppendLine();
+            sb.AppendLine("----- 异常 -----");
+            sb.AppendLine(exception is null ? "(null)" : exception.ToString());
+
+            var (tail, _) = FileLog.Tail(TailLines);
+            if (tail.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"----- 最近日志（末 {tail.Count} 行）-----");
+                foreach (var line in tail) sb.AppendLine(line);
+            }
+
+            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+            return path;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>程序版本（去掉 SourceLink 的 +hash 后缀，与关于页同一口径）。</summary>
+    private static string Version()
+    {
+        var asm = typeof(CrashDump).Assembly;
+        var ver = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+                  ?? asm.GetName().Version?.ToString()
+                  ?? "未标注";
+        var plus = ver.IndexOf('+');
+        return plus > 0 ? ver[..plus] : ver;
+    }
+}

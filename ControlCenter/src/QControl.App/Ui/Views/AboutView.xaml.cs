@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -1869,10 +1870,7 @@ public partial class AboutView : UserControl
         LogSize.ToolTip = dropped > 0
             ? $"本进程有 {dropped} 行日志因跨进程写锁超时未落盘；控制线程未被阻塞，行号不连续。"
             : null;
-        LogTail.Text = log.Tail is { Count: > 0 } tail
-            ? string.Join("\n", tail)
-            : active ? "（今天的日志文件还没有内容）"
-            : logOn ? "（日志没有在写：目录写不进去）" : "（日志已关闭）";
+        RenderLogTail(logOn, active, log.Tail);
         TailScroll.ScrollToEnd();       // 看最新的一条要滚到底
         OpenButton.IsEnabled = !string.IsNullOrEmpty(log.Dir);
 
@@ -1882,6 +1880,32 @@ public partial class AboutView : UserControl
         RenderAuto(v.Capture ?? new AboutCaptureDto());
         // ---------------- 日志没在写 ⇒ 记录类控件一律禁用 ----------------
         ApplyLogGate(active && healthy, offReason);
+    }
+
+    /// <summary>
+    /// 最近日志：普通行沿用默认色，ERR / FATAL 行标红、WARN 行标橙 —— 翻尾部时不用逐行找。
+    /// ⚠️ 用 SetResourceReference 绑动态画刷（TextElement.ForegroundProperty），切主题后颜色跟着走。
+    /// </summary>
+    private void RenderLogTail(bool logOn, bool active, IReadOnlyList<string>? tail)
+    {
+        LogTail.Inlines.Clear();
+        if (tail is not { Count: > 0 })
+        {
+            LogTail.Inlines.Add(new Run(active ? "（今天的日志文件还没有内容）"
+                                         : logOn ? "（日志没有在写：目录写不进去）" : "（日志已关闭）"));
+            return;
+        }
+        for (var i = 0; i < tail.Count; i++)
+        {
+            if (i > 0) LogTail.Inlines.Add(new LineBreak());
+            var line = tail[i] ?? "";
+            var run = new Run(line);
+            if (line.Contains("[WARN]", StringComparison.Ordinal) && !line.Contains("[FATAL]", StringComparison.Ordinal))
+                run.SetResourceReference(TextElement.ForegroundProperty, "WarnBrush");
+            else if (line.Contains(" ERR ", StringComparison.Ordinal) || line.Contains("[FATAL]", StringComparison.Ordinal))
+                run.SetResourceReference(TextElement.ForegroundProperty, "HotBrush");
+            LogTail.Inlines.Add(run);
+        }
     }
 
     // ---------------------------------------------------------------- 区间记录

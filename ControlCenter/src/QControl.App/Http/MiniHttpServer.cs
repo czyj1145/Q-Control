@@ -34,6 +34,9 @@ internal sealed class MiniHttpServer
     /// </summary>
     private const int MaxConcurrentRequests = 32;
 
+    /// <summary>慢请求阈值：单次请求总耗时达到这个毫秒数就记一行 `[http] 慢请求`。</summary>
+    private const int SlowRequestMs = 1000;
+
     private readonly TcpListener _listener;
     private readonly SemaphoreSlim _slots = new(MaxConcurrentRequests);
     private readonly Func<ApiRequest, ApiResponse> _handler;
@@ -193,6 +196,7 @@ internal sealed class MiniHttpServer
             // 吞掉：于是历史文件被占、配置写失败、JsonNode 复用这类**后端**异常
             // 都变成空 body，界面只说「后端未响应」，日志里一条线索都没有
             //（2026-11-08 之前只给 /api/app/machine-report 单独打过补丁，根因没动）。
+            var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             ApiResponse res;
             try
             {
@@ -202,6 +206,7 @@ internal sealed class MiniHttpServer
             {
                 res = InternalError(ex);
             }
+            var t1 = System.Diagnostics.Stopwatch.GetTimestamp();
 
             // ---- 写响应：只有这里的 IOException 才算客户端关页面 ----
             try
@@ -212,6 +217,21 @@ internal sealed class MiniHttpServer
             catch (SocketException) { }
             catch (TimeoutException) { }           // 对方不收了：别再占着连接
             catch (Exception ex) { await TryWrite500(stream, ex); }
+
+            // 慢请求留一行（超过 1 秒）：界面「卡一下」「点了没反应」能直接对到具体接口，
+            // 处理耗时与回写耗时分开记 —— 分得清是后端算得慢还是客户端收得慢。
+            var totalMs = (long)System.Diagnostics.Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+            if (totalMs >= SlowRequestMs)
+            {
+                var handleMs = (long)System.Diagnostics.Stopwatch.GetElapsedTime(t0, t1).TotalMilliseconds;
+                var query = string.IsNullOrEmpty(req.Query) ? "" : "?" + req.Query;
+                try
+                {
+                    Console.WriteLine($"[http] 慢请求 {totalMs} ms（处理 {handleMs} / 回写 {totalMs - handleMs}）："
+                                      + $"{req.Method} {req.Path}{query} → {res.Status}");
+                }
+                catch { /* 控制台没了不影响响应 */ }
+            }
         }
     }
 
