@@ -912,8 +912,12 @@ public class Nl5FamilyMatchTests
         Assert.Null(ec["cmd"]!["gpu_info"]);
         Assert.Null(ec["kb_extra_lights"]);
         Assert.Null(ec["fans_by_sku"]);
-        // AMD 平台：不搬 Intel DPTF 的按档 PL1
-        Assert.Null(DeviceResolver.AllProfiles.First(p => p.Id == "colorfire-r16-pro").Raw["power"]);
+        // AMD 平台：不搬 Intel DPTF 的按档 PL1；power 节只放 AMD 自己的白名单
+        var power = DeviceResolver.AllProfiles.First(p => p.Id == "colorfire-r16-pro").Raw["power"]!.AsObject();
+        Assert.Null(power["dptf_pl1_by_mode"]);
+        Assert.Null(power["firmware_pl"]);
+        Assert.NotNull(power["amd_ppt"]);
+        Assert.Equal("dp118-ec-v1", power["amd_ppt"]!["protocol"]!.GetValue<string>());
     }
 
     [Fact]

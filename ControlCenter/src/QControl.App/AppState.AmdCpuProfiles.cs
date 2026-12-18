@@ -74,7 +74,7 @@ public sealed partial class AppState
             var now = Environment.TickCount64;
             if (_amdLiveCache is not null && now - _amdLiveAt < 2000)
                 return (JsonObject)_amdLiveCache.DeepClone();
-            var r = AmdDragonRangePower.ReadLimits();
+            var r = AmdDragonRangePower.ReadLimits(AmdPptProfile);
             var o = new JsonObject
             {
                 ["ok"] = r.Limits is not null,
@@ -105,9 +105,9 @@ public sealed partial class AppState
     internal string AmdPowerUnsupportedReason()
     {
         if (!IsAmdPlatform) return "非 AMD 平台";
-        if (AmdDragonRangePower.UnsupportedReason() is { } hal) return hal;
-        if (_device is not { Id: "colorfire-r16-pro", Verified: true, CalibratedForMachine: true })
-            return $"机型档案未命中已标定的 AMD 功耗档案（当前档案 {_device.Id}）";
+        if (AmdDragonRangePower.UnsupportedReason(_device.Raw["power"]) is { } hal) return hal;
+        if (_device is not { Verified: true, CalibratedForMachine: true })
+            return $"机型档案未标定（当前档案 {_device.Id}，需要 verified 且型号名命中 calibrated_for）";
         return "未满足 AMD 功耗写入条件";
     }
 
@@ -152,7 +152,7 @@ public sealed partial class AppState
                     return;
                 }
                 var released = ReleaseAmdOverrides();
-                if (released && AmdDragonRangePower.ReadLimits().Limits is { } live)
+                if (released && AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } live)
                 {
                     if (AmdBaselineMismatch(live) is { } mismatch)
                         Console.Error.WriteLine("[cpu] 总开关已关闭，但 AMD 读回与固件基线不符：" + mismatch);
@@ -231,9 +231,9 @@ public sealed partial class AppState
     {
         if (AmdWriteBlockedReason() is { } blocked) return (false, blocked);
 
-        var ec = EcRamPort.ReadDp118Power();
+        var ec = EcRamPort.ReadDp118Power(AmdPptProfile);
         if (ec.Apmd > 2) return (false, $"EC 性能档读数异常（APMD={ec.Apmd}），已停止。");
-        var live = AmdDragonRangePower.ReadLimits();
+        var live = AmdDragonRangePower.ReadLimits(AmdPptProfile);
         if (live.Limits is not { } lv) return (false, "SMU 读回失败：" + live.Message);
         if (!lv.ValidBaseline) return (false, "SMU 当前限值异常，已停止。");
 
@@ -259,7 +259,7 @@ public sealed partial class AppState
 
         foreach (var write in plan)
         {
-            var rb = EcRamPort.WriteDp118PptByte(write.Field, write.Watts);
+            var rb = EcRamPort.WriteDp118PptByte(write.Field, write.Watts, AmdPptProfile);
             if (rb.Apmd != ec.Apmd) return (false, "写入期间性能档发生变化，未保存。");
             Console.WriteLine($"[cpu] AMD WRITE {write.Field}={write.Watts} W readback {rb}");
         }
@@ -269,7 +269,7 @@ public sealed partial class AppState
         var samples = new List<DragonRangePpt>();
         for (var i = 0; i < 40; i++)
         {
-            if (AmdDragonRangePower.ReadLimits().Limits is { } x)
+            if (AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } x)
             {
                 samples.Add(x);
                 if (AmdPowerReadback.Apply(p, samples) is { Ok: true }) return (true, null);
@@ -288,14 +288,14 @@ public sealed partial class AppState
     private bool ReleaseAmdOverrides()
     {
         if (AmdWriteBlockedReason() is { } blocked) throw new IOException(blocked);
-        var ec = EcRamPort.ReadDp118Power();
+        var ec = EcRamPort.ReadDp118Power(AmdPptProfile);
         if (ec.Apmd > 2) throw new InvalidDataException($"EC 性能档读数异常（APMD={ec.Apmd}）。");
         if (ec.Nspl == 0 && ec.Nspt == 0 && ec.Nfpt == 0) return true;
 
         var plan = Dp118EcPptPlan.PlanRelease(new Dp118EcPowerBytes(ec.Nspl, ec.Nspt, ec.Nfpt));
         foreach (var write in plan)
         {
-            var rb = EcRamPort.WriteDp118PptByte(write.Field, write.Watts);
+            var rb = EcRamPort.WriteDp118PptByte(write.Field, write.Watts, AmdPptProfile);
             if (rb.Apmd != ec.Apmd || ReadBack(rb, write.Field) != write.Watts) return false;
 
             if (write.Field == Dp118EcPowerField.Nspl) continue;   // 恢复哨兵，无 SMU 回读可等
@@ -327,12 +327,12 @@ public sealed partial class AppState
                 _ => -1,
             };
 
-        static void WaitFor(Func<DragonRangePpt, bool> ok, string error)
+        void WaitFor(Func<DragonRangePpt, bool> ok, string error)
         {
             for (var i = 0; i < 40; i++)
             {
                 Thread.Sleep(50);
-                if (AmdDragonRangePower.ReadLimits().Limits is { } x && ok(x)) return;
+                if (AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } x && ok(x)) return;
             }
             throw new TimeoutException(error);
         }
@@ -470,7 +470,7 @@ public sealed partial class AppState
                 _cpuLastError = null;
                 _cpuRetryAt = 0;
                 InvalidateAmdLive();
-                var live = AmdDragonRangePower.ReadLimits().Limits;
+                var live = AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits;
                 string? baselineNote = null;
                 if (live is { } x)
                 {
@@ -564,7 +564,7 @@ public sealed partial class AppState
             }
             else
             {
-                o["smu"] = AmdDragonRangePower.ProbeForCapture();
+                o["smu"] = AmdDragonRangePower.ProbeForCapture(_device.Raw["power"]);
             }
         }
         catch (Exception e)

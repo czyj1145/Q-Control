@@ -64,6 +64,16 @@
     },
     "confirm_required": ["0x0300", "0x0206", "0x0203"]
   },
+  "power": {
+    "amd_ppt": {
+      "protocol": "dp118-ec-v1",
+      "write_path": "ec",
+      "cpu": "AMD Ryzen 7 8745HX",
+      "board_manufacturer": "COLORFIRE",
+      "board_product": "R16 Pro",
+      "bios_version": "DP118"
+    }
+  },
   "caps": {
     "fan_count": 2,
     "fan_manual": true,

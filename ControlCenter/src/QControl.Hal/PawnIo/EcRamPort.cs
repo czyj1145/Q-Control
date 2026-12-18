@@ -61,19 +61,19 @@ public static class EcRamPort
     }
 
     /// <summary>Only for the explicit DP118 office diagnostic. No fallback scan or retry.</summary>
-    public static (byte Apmd, byte Nspl, byte Nspt, byte Nfpt) ReadDp118Office()
+    public static (byte Apmd, byte Nspl, byte Nspt, byte Nfpt) ReadDp118Office(AmdPowerDeviceProfile? profile)
     {
-        if (!AmdDragonRangePower.IsSupported)
-            throw new InvalidOperationException("仅限 R16 Pro DP118 / 8745HX。");
+        if (!AmdDragonRangePower.IsSupported(profile))
+            throw new InvalidOperationException("仅限已声明 power.amd_ppt 且身份命中的 R16 Pro DP118 / 8745HX。");
         if (!Monitor.TryEnter(Gate)) throw new IOException("已有 EC 读取正在进行。");
         try { return WithReader(reader => reader.ReadDp118Office()); }
         finally { Monitor.Exit(Gate); }
     }
 
-    public static (byte Apmd, byte Nspl, byte Nspt, byte Nfpt) ReadDp118Power()
+    public static (byte Apmd, byte Nspl, byte Nspt, byte Nfpt) ReadDp118Power(AmdPowerDeviceProfile? profile)
     {
-        if (!AmdDragonRangePower.IsSupported)
-            throw new InvalidOperationException("仅限 R16 Pro DP118 / 8745HX。");
+        if (!AmdDragonRangePower.IsSupported(profile))
+            throw new InvalidOperationException("仅限已声明 power.amd_ppt 且身份命中的 R16 Pro DP118 / 8745HX。");
         if (!Monitor.TryEnter(Gate)) throw new IOException("已有 EC 操作正在进行。");
         try { return WithReader(reader => reader.ReadDp118Power()); }
         finally { Monitor.Exit(Gate); }
@@ -87,10 +87,10 @@ public static class EcRamPort
     /// Not called by startup, sensors or the UI.
     /// </summary>
     public static (byte Apmd, byte Nspl, byte Nspt, byte Nfpt) WriteDp118PptByte(
-        Dp118EcPowerField field, int watts)
+        Dp118EcPowerField field, int watts, AmdPowerDeviceProfile? profile)
     {
-        if (!AmdDragonRangePower.IsSupported)
-            throw new InvalidOperationException("仅限 R16 Pro DP118 / 8745HX。");
+        if (!AmdDragonRangePower.IsSupported(profile))
+            throw new InvalidOperationException("仅限已声明 power.amd_ppt 且身份命中的 R16 Pro DP118 / 8745HX。");
         // Zero is never an active request. It is the observed default/release sentinel used
         // when withdrawing a previously applied field and returning control to the EC.
         int max = field == Dp118EcPowerField.Nfpt ? AmdCpuProfile.HardFpptMaxW : 95;

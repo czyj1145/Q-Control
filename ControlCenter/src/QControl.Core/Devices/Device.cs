@@ -139,6 +139,14 @@ public sealed class Device
         => QControl.Core.Power.CpuFirmwarePl.Of(Raw["power"]);
 
     /// <summary>
+    /// AMD 功耗写入白名单（`power.amd_ppt`）。null = 档案没声明 / 写坏。
+    /// 是否最终可写还要过 <see cref="Verified"/>、<see cref="CalibratedForMachine"/>、
+    /// 管理员、原厂进程与硬件身份匹配；这里只做档案解析。
+    /// </summary>
+    public QControl.Core.Power.AmdPowerDeviceProfile? AmdPowerProfile()
+        => QControl.Core.Power.AmdPowerDeviceProfile.FromPower(Raw["power"]);
+
+    /// <summary>
     /// 该档 **BIOS/DPTF 动态维护的 PL1**（`power.dptf_pl1_by_mode[档]`，W）。null = 档案没记。
     ///
     /// 与 <see cref="FirmwarePl"/> 是两回事：那个是 MSR `0x610` 里的机器级一对值（原厂切档不动它）；

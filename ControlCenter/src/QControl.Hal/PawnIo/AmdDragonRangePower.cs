@@ -19,9 +19,10 @@ public static class AmdDragonRangePower
     private static readonly object Gate = new();
 
     /// <summary>读当前 SMU PM 表里的 STAPM / Slow / Fast 限值（W）。</summary>
-    public static (DragonRangePpt? Limits, string Message) ReadLimits()
+    public static (DragonRangePpt? Limits, string Message) ReadLimits(AmdPowerDeviceProfile? profile)
     {
-        if (!IsSupported) return (null, "仅适用于 COLORFIRE R16 Pro DP118 的 Ryzen 7 8745HX。");
+        if (!IsSupported(profile))
+            return (null, "仅适用于已声明 power.amd_ppt 且身份命中的 COLORFIRE R16 Pro DP118 / Ryzen 7 8745HX。");
         lock (Gate)
         {
             try
@@ -40,7 +41,7 @@ public static class AmdDragonRangePower
     /// 以及（仅当确认为 Dragon Range 且 PM 表版本匹配时）当前 STAPM / Slow / Fast 限值。
     /// 供机型采集包标定其它 AMD 机型用；只在用户主动采集时调用。
     /// </summary>
-    public static JsonObject ProbeForCapture()
+    public static JsonObject ProbeForCapture(JsonNode? devicePower = null)
     {
         var o = new JsonObject();
         if (!CpuSensors.IsAmd)
@@ -49,22 +50,14 @@ public static class AmdDragonRangePower
             o["reason"] = "非 AMD 平台";
             return o;
         }
-        o["cpu"] = CpuSensors.ProcessorName;
-        string? maker = null, product = null, bios = null;
-        try
-        {
-            using var k = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
-            maker = k?.GetValue("BaseBoardManufacturer") as string;
-            product = k?.GetValue("BaseBoardProduct") as string;
-            bios = k?.GetValue("BIOSVersion") as string;
-        }
-        catch { /* 注册表读不到就留空，不编造 */ }
-        o["board_manufacturer"] = maker;
-        o["board_product"] = product;
-        o["bios_version"] = bios;
-        var profile = AmdPowerDeviceProfile.Select(CpuSensors.ProcessorName, maker, product, bios);
+        var id = CurrentIdentity.Value;
+        o["cpu"] = id.Cpu;
+        o["board_manufacturer"] = id.Maker;
+        o["board_product"] = id.Product;
+        o["bios_version"] = id.Bios;
+        var profile = AmdPowerDeviceProfile.FromPower(devicePower);
         o["matched_profile"] = profile is null ? null : profile.WritePath.ToString();
-        o["supported_for_write"] = IsSupported;
+        o["supported_for_write"] = IsSupported(profile);
 
         PawnIoModule? module = null;
         Mutex? pci = null;
@@ -184,12 +177,12 @@ public static class AmdDragonRangePower
         }
     }
 
-    private static readonly Lazy<string?> Unsupported = new(ComputeUnsupportedReason);
+    public readonly record struct HardwareIdentity(string? Cpu, string? Maker, string? Product, string? Bios);
 
-    private static string? ComputeUnsupportedReason()
+    private static readonly Lazy<HardwareIdentity> CurrentIdentity = new(ReadIdentity);
+
+    private static HardwareIdentity ReadIdentity()
     {
-        if (CpuSensors.VendorId != "AuthenticAMD") return "非 AMD 平台";
-
         string? maker = null, product = null, bios = null;
         try
         {
@@ -199,19 +192,39 @@ public static class AmdDragonRangePower
             bios = k?.GetValue("BIOSVersion") as string;
         }
         catch { /* 注册表读不到按未知处理，下面会给出具体缺口 */ }
-
-        var profile = AmdPowerDeviceProfile.Select(CpuSensors.ProcessorName, maker, product, bios);
-        if (profile?.WritePath == AmdPowerWritePath.Ec) return null;
-
-        var cpu = string.IsNullOrWhiteSpace(CpuSensors.ProcessorName) ? "未知 CPU" : CpuSensors.ProcessorName;
-        var board = string.Join(" ", new[] { maker, product }.Where(x => !string.IsNullOrWhiteSpace(x)));
-        if (board.Length == 0) board = "未知主板";
-        var b = string.IsNullOrWhiteSpace(bios) ? "未知 BIOS" : bios;
-        return $"CPU/主板/BIOS 未命中已标定 AMD 功耗档案（CPU {cpu} / 主板 {board} / BIOS {b}）";
+        return new(CpuSensors.ProcessorName, maker, product, bios);
     }
 
-    /// <summary>不能写入时的人话原因；null = 已命中已标定档案。</summary>
-    public static string? UnsupportedReason() => Unsupported.Value;
+    /// <summary>
+    /// 这条档案白名单是否能在本机写入：协议必须是 dp118-ec-v1，且硬件身份精确命中。
+    /// 白名单来自机型档案的 power.amd_ppt，不再写死在代码里。
+    /// </summary>
+    public static bool IsSupported(AmdPowerDeviceProfile? profile)
+        => profile is { WritePath: AmdPowerWritePath.Ec, Protocol: AmdPowerDeviceProfile.Dp118EcProtocol }
+           && profile.Matches(CurrentIdentity.Value.Cpu, CurrentIdentity.Value.Maker,
+                              CurrentIdentity.Value.Product, CurrentIdentity.Value.Bios);
 
-    public static bool IsSupported => Unsupported.Value is null;
+    /// <summary>不能写入时的人话原因；null = 白名单协议与硬件身份都命中。</summary>
+    public static string? UnsupportedReason(JsonNode? devicePower)
+    {
+        if (CpuSensors.VendorId != "AuthenticAMD") return "非 AMD 平台";
+
+        var id = CurrentIdentity.Value;
+        var profile = AmdPowerDeviceProfile.FromPower(devicePower);
+        if (profile is null) return "机型档案未声明 power.amd_ppt（AMD 功耗白名单）";
+
+        if (profile.WritePath != AmdPowerWritePath.Ec || profile.Protocol != AmdPowerDeviceProfile.Dp118EcProtocol)
+            return $"power.amd_ppt 协议暂不支持（write_path={profile.WritePath} / protocol={profile.Protocol}；"
+                   + $"当前只支持 ec / {AmdPowerDeviceProfile.Dp118EcProtocol}）";
+
+        if (!profile.Matches(id.Cpu, id.Maker, id.Product, id.Bios))
+        {
+            var board = string.Join(" ", new[] { id.Maker, id.Product }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            if (board.Length == 0) board = "未知主板";
+            return $"power.amd_ppt 身份未命中本机（档案 CPU {profile.Cpu} / 主板 {profile.BoardManufacturer} "
+                   + $"{profile.BoardProduct} / BIOS {profile.BiosVersion}；本机 CPU {id.Cpu ?? "未知"} / 主板 {board} "
+                   + $"/ BIOS {id.Bios ?? "未知"}）";
+        }
+        return null;
+    }
 }

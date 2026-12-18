@@ -108,7 +108,7 @@ public sealed partial class AppState
                 return;
             }
 
-            var ec = EcRamPort.ReadDp118Power();
+            var ec = EcRamPort.ReadDp118Power(AmdPptProfile);
             if (ec.Nspl != 0 || ec.Nspt != 0 || ec.Nfpt != 0)
             {
                 Console.WriteLine("[cpu] AMD 基线跳过：EC 覆盖字段不全为 0"
@@ -117,7 +117,7 @@ public sealed partial class AppState
                 return;
             }
 
-            var r = AmdDragonRangePower.ReadLimits();
+            var r = AmdDragonRangePower.ReadLimits(AmdPptProfile);
             if (r.Limits is not { } lv)
             {
                 Console.WriteLine("[cpu] AMD 基线跳过：SMU 读回失败 —— " + r.Message);
