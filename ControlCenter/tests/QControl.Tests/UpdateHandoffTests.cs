@@ -69,6 +69,28 @@ public class UpdateHandoffTests : IDisposable
     }
 
     [Fact]
+    public void 装前版本写进结果能读回来()
+    {
+        UpdateHandoff.WriteResult(true, "v0.3.3", null, "0.3.2");
+        var r = UpdateHandoff.ConsumeResult();
+
+        Assert.Equal("0.3.2", r!.FromVersion);
+        Assert.True(UpdateHandoff.IsNewer(r.Version, r.FromVersion!));
+    }
+
+    [Fact]
+    public void 降级与同版重装都不算更新()
+    {
+        Assert.False(UpdateHandoff.IsNewer("0.3.2", "0.3.3"));
+        Assert.False(UpdateHandoff.IsNewer("0.3.2", "0.3.2"));
+        Assert.True(UpdateHandoff.IsNewer("v0.3.3", "0.3.2"));
+        Assert.True(UpdateHandoff.IsNewer("0.3.3+abc123", "0.3.2"));
+        // 读不出版本号时宁可不弹，也不能把降级说成成功
+        Assert.False(UpdateHandoff.IsNewer("bad", "0.3.2"));
+        Assert.False(UpdateHandoff.IsNewer("0.3.3", ""));
+    }
+
+    [Fact]
     public void 半小时前的标记当过期并清掉()
     {
         UpdateHandoff.WriteMarker("setup.exe", "v0.2.3");

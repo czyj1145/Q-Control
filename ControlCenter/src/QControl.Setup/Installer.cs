@@ -43,10 +43,11 @@ internal static class Installer
             throw new SetupException("安装包里没有程序文件（payload.zip 缺失）。这是打包错误，请重新获取安装包。");
 
         var installDir = o.InstallDir;
-        // 覆盖安装 vs 全新安装必须在动文件**之前**判定：解包之后这个目录一定"像安装目录"，
-        // 再判就全是覆盖，新装的用户也会被一句"更新完成"打扰。
+        // 覆盖安装 vs 全新安装、以及"装前的版本"都必须在动文件**之前**取：
+        // 解包之后这个目录一定"像安装目录"、旧 exe 也已被覆盖，再判就全是升级。
         var overwriting = SetupOptions.LooksLikeInstallDir(installDir);
-        Log.Info($"安装开始：{installDir}（来源：{o.InstallDirSource}，覆盖安装={overwriting}）");
+        var previousVersion = ReadInstalledVersion(o);
+        Log.Info($"安装开始：{installDir}（来源：{o.InstallDirSource}，覆盖安装={overwriting}，旧版本={previousVersion ?? "无"}）");
 
         // ⚠️ 先确认这个目录能装（2026-11-23 审查发现）：`/dir=` 是用户/脚本给的，
         //    而下面的 CleanStale 会删掉"不在载荷清单里"的文件 —— 指到一个已有内容的目录
@@ -141,7 +142,7 @@ internal static class Installer
         {
             try
             {
-                UpdateHandoff.WriteResult(true, SetupOptions.Version, null);
+                UpdateHandoff.WriteResult(true, SetupOptions.Version, null, previousVersion);
                 Log.Info("已写入更新完成提示（覆盖安装）");
             }
             catch (Exception ex)
@@ -153,6 +154,41 @@ internal static class Installer
 
         progress?.Report(new SetupProgress(100, "安装完成"));
         Log.Info("安装完成");
+    }
+
+    /// <summary>
+    /// 动文件前读出本机当前装的版本：先认卸载项，读不到再退回磁盘上的 exe。
+    /// 这是区分"升级"和"同版重装 / 降级"的唯一依据 —— 没有它，装上一个旧包
+    /// 也会被当成"更新完成"（装完的版本当然等于安装包版本）。
+    /// 读不到就返回 null：主程序遇到空旧版本维持老判据，不把排障场景弄得更糟。
+    /// </summary>
+    public static string? ReadInstalledVersion(SetupOptions o)
+    {
+        try
+        {
+            using var key = o.UninstallRootKey.OpenSubKey(o.UninstallKeyPath);
+            if (key?.GetValue("DisplayVersion") is string s && s.Trim().Length > 0)
+                return s.Trim();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("读卸载项版本失败（退回 exe 版本）：" + ex.Message);
+        }
+
+        try
+        {
+            var exe = Path.Combine(o.InstallDir, SetupOptions.MainExe);
+            if (File.Exists(exe))
+            {
+                var pv = FileVersionInfo.GetVersionInfo(exe).ProductVersion;
+                if (!string.IsNullOrWhiteSpace(pv)) return pv.Trim();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("读旧 exe 版本失败：" + ex.Message);
+        }
+        return null;
     }
 
     /// <summary>

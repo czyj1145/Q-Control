@@ -18,6 +18,8 @@ public sealed class UpdateHandoffResult
 {
     public bool Ok { get; set; }
     public string Version { get; set; } = "";
+    /// <summary>覆盖安装前本机装的版本。没有它就无法区分"升级"和"降级/同版重装"。</summary>
+    public string? FromVersion { get; set; }
     public string? Error { get; set; }
     public DateTime At { get; set; }
 }
@@ -77,16 +79,39 @@ public static class UpdateHandoff
 
     public static void DeleteMarker() => TryDelete(MarkerPath);
 
-    public static void WriteResult(bool ok, string version, string? error)
+    public static void WriteResult(bool ok, string version, string? error, string? fromVersion = null)
     {
         Directory.CreateDirectory(Dir);
         File.WriteAllLines(ResultPath, new[]
         {
             "ok=" + (ok ? "true" : "false"),
             "version=" + version,
+            "from=" + (fromVersion ?? ""),
             "error=" + (error ?? ""),
             "at=" + DateTime.Now.ToString("o", CultureInfo.InvariantCulture),
         }, Encoding.UTF8);
+    }
+
+    /// <summary>
+    /// target 是否真比 from 新。读不出版本号一律返回 false —— 宁可不弹，
+    /// 也不能把同版重装 / 降级说成"更新完成"。
+    /// </summary>
+    public static bool IsNewer(string target, string from)
+    {
+        var a = NormalizeVersion(target);
+        var b = NormalizeVersion(from);
+        if (a.Length == 0 || b.Length == 0) return false;
+        return Version.TryParse(a, out var av) && Version.TryParse(b, out var bv) && av > bv;
+    }
+
+    private static string NormalizeVersion(string text)
+    {
+        var s = text.Trim().TrimStart('v', 'V');
+        var plus = s.IndexOf('+');
+        if (plus >= 0) s = s.Substring(0, plus);
+        var dash = s.IndexOf('-');
+        if (dash >= 0) s = s.Substring(0, dash);
+        return s.Trim();
     }
 
     public static UpdateHandoffResult? ReadResult()
@@ -99,6 +124,7 @@ public static class UpdateHandoff
                 var value = pair.Value;
                 if (key == "ok") r.Ok = string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
                 else if (key == "version") r.Version = value;
+                else if (key == "from") r.FromVersion = string.IsNullOrEmpty(value) ? null : value;
                 else if (key == "error") r.Error = string.IsNullOrEmpty(value) ? null : value;
                 else if (key == "at") r.At = ParseTime(value);
             }

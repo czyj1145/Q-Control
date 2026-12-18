@@ -77,6 +77,7 @@ internal static class Program
         // 只有主程序点「安装」发起的那一次才有标记：批量部署走 /silent 时"装完拉起程序"
         // 是部署脚本的事，安装器不能自作主张多起一个进程（那样会变成两份实例）。
         var handoff = UpdateHandoff.ReadMarker();
+        var previousVersion = Installer.ReadInstalledVersion(options);
         var ok = false;
         string? error = null;
         try
@@ -102,7 +103,7 @@ internal static class Program
             // 失败也要把旧版拉回来：用户点完安装后程序已经退了，没人接手就是"软件没了"。
             if (handoff is not null && options.Mode == SetupMode.Install)
             {
-                UpdateHandoff.WriteResult(ok, handoff.Version, error);
+                UpdateHandoff.WriteResult(ok, handoff.Version, error, previousVersion);
                 UpdateHandoff.DeleteMarker();
                 RestartAfterInstall(options);
             }

@@ -384,7 +384,8 @@ public partial class MainWindow : Window
     /// <summary>
     /// 安装器覆盖安装后第一次开窗：把安装器写回的结果说清楚
     /// （软件内静默更新与手动跑安装包走同一份交接文件）。
-    /// 版本号比不上就如实报"没装成"，不能拿标记里的目标版本当既成事实。
+    /// 版本号比不上就如实报"没装成"；装上的是旧版或同版也不叫"更新完成"——
+    /// 交接文件里带装前版本，只有真的变新才弹成功卡。
     ///
     /// ⚠️ 用弹窗而不是 toast：这一条是"你刚才点的安装到底成了没有"的唯一答复，
     ///    而开窗这一下用户往往正在看别处 —— 一行 2.6 秒就消失的提示等于没提示。
@@ -398,8 +399,19 @@ public partial class MainWindow : Window
         var current = AppState.AppVersion;
         var target = result.Version.TrimStart('v', 'V');
         var ok = result.Ok && string.Equals(target, current, StringComparison.OrdinalIgnoreCase);
-        var picked = await UiDialog.UpdateResultAsync(
-            this, ok, current, ok ? null : result.Error, askStar: ok);
+        if (!ok)
+        {
+            await UiDialog.UpdateResultAsync(this, false, current, result.Error, askStar: false);
+            return;
+        }
+
+        // 装上了，但不是"更新"：同版重装 / 降级。结果已经消费掉，别再弹一张
+        // 标题写着"更新完成"、徽章写着"已是最新版本"的假卡。
+        if (!string.IsNullOrWhiteSpace(result.FromVersion)
+            && !UpdateHandoff.IsNewer(target, result.FromVersion))
+            return;
+
+        var picked = await UiDialog.UpdateResultAsync(this, true, current, null, askStar: true);
         if (picked == "star") OpenStarPage();
     }
 
