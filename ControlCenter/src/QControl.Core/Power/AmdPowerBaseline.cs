@@ -44,14 +44,39 @@ public static class AmdPowerBaseline
         b["last_start"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
     }
 
-    /// <summary>取这台机器观测到的固件基线；缺项 / 写坏 / 越界 ⇒ null（调用方当没有依据）。</summary>
-    public static Entry? Get(JsonObject? book, string? deviceId)
+    /// <summary>
+    /// 取这台机器观测到的固件基线；缺项 / 写坏 / 越界 ⇒ null（调用方当没有依据）。
+    /// <paramref name="modeKey"/> 非空时优先读按性能档分开记的 <c>by_mode[档]</c>
+    /// （狂暴 / 游戏 / 办公的固件默认不同，混记会互相误报"与基线不符"）；
+    /// 没有该档记录时退回旧的单条 <c>firmware</c>（兼容旧文件；调用方还应优先用档案默认值）。
+    /// </summary>
+    public static Entry? Get(JsonObject? book, string? deviceId, string? modeKey = null)
     {
         if (string.IsNullOrWhiteSpace(deviceId)) return null;
         if (book?["devices"] is not JsonObject devices) return null;
         if (devices[deviceId] is not JsonObject dev) return null;
-        if (dev["firmware"] is not JsonObject o) return null;
+        if (!string.IsNullOrEmpty(modeKey)
+            && dev["by_mode"] is JsonObject byMode
+            && byMode[modeKey] is JsonObject perMode
+            && perMode["firmware"] is JsonObject perFw
+            && Parse(perFw) is { } per)
+            return per;
+        return dev["firmware"] is JsonObject o && Parse(o) is { } legacy ? legacy : null;
+    }
 
+    /// <summary>只取按性能档分开记的 <c>by_mode[档]</c>；没有该档记录 ⇒ null（不回退旧单条）。</summary>
+    public static Entry? GetMode(JsonObject? book, string? deviceId, string? modeKey)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId) || string.IsNullOrEmpty(modeKey)) return null;
+        if (book?["devices"] is not JsonObject devices) return null;
+        if (devices[deviceId] is not JsonObject dev) return null;
+        if (dev["by_mode"] is not JsonObject byMode) return null;
+        if (byMode[modeKey] is not JsonObject perMode) return null;
+        return perMode["firmware"] is JsonObject fw ? Parse(fw) : null;
+    }
+
+    private static Entry? Parse(JsonObject o)
+    {
         var spl = IntOf(o["spl_w"]);
         var sppt = IntOf(o["sppt_w"]);
         var fppt = IntOf(o["fppt_w"]);
@@ -66,9 +91,12 @@ public static class AmdPowerBaseline
 
     /// <summary>
     /// 记一条观测。同值只加 `samples`（`at` 保留首次时间）；值变了覆盖并把旧值留在 `prev`。
+    /// <paramref name="modeKey"/> 非空时写进 <c>by_mode[档]</c>（按性能档分开，互不覆盖）；
+    /// 为空时保持旧的单条 <c>firmware</c> 写法（兼容旧调用与旧文件）。
     /// </summary>
     public static bool Put(JsonObject book, string? deviceId,
-                           int spl, int sppt, int fppt, string source, string at)
+                           int spl, int sppt, int fppt, string source, string at,
+                           string? modeKey = null)
     {
         if (string.IsNullOrWhiteSpace(deviceId)) return false;
         if (!IsPlausible(spl, sppt, fppt)) return false;
@@ -84,8 +112,24 @@ public static class AmdPowerBaseline
             devices[deviceId] = dev;
         }
 
+        JsonObject container = dev;
+        if (!string.IsNullOrEmpty(modeKey))
+        {
+            if (dev["by_mode"] is not JsonObject byMode)
+            {
+                byMode = new JsonObject();
+                dev["by_mode"] = byMode;
+            }
+            if (byMode[modeKey] is not JsonObject modeNode)
+            {
+                modeNode = new JsonObject();
+                byMode[modeKey] = modeNode;
+            }
+            container = modeNode;
+        }
+
         JsonObject? prev = null;
-        if (dev["firmware"] is JsonObject cur)
+        if (container["firmware"] is JsonObject cur)
         {
             var same = IntOf(cur["spl_w"]) == spl && IntOf(cur["sppt_w"]) == sppt
                        && IntOf(cur["fppt_w"]) == fppt;
@@ -113,7 +157,7 @@ public static class AmdPowerBaseline
             ["samples"] = 1,
         };
         if (prev is not null) next["prev"] = prev;
-        dev["firmware"] = next;
+        container["firmware"] = next;
         return true;
     }
 

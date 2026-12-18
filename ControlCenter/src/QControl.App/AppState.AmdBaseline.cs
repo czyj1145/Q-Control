@@ -61,15 +61,25 @@ public sealed partial class AppState
         }
     }
 
-    private AmdPowerBaseline.Entry? AmdBaselineEntry()
-        => AmdPowerBaseline.Get(AmdPowerBook, _device.Id);
+    private AmdPowerBaseline.Entry? AmdBaselineEntry(string? modeKey = null)
+        => modeKey is { Length: > 0 }
+            ? AmdPowerBaseline.GetMode(AmdPowerBook, _device.Id, modeKey)
+            : AmdPowerBaseline.Get(AmdPowerBook, _device.Id);
 
-    /// <summary>复位后读回是否与本机基线一致；没有基线时返回 null（不据此报错）。</summary>
-    private string? AmdBaselineMismatch(DragonRangePpt live)
+    /// <summary>
+    /// 复位/交回后读回是否与预期固件值一致；没有依据时返回 null（不据此报错）。
+    /// 预期值优先取当前性能档的实测基线，其次取档案 <c>power.amd_ppt_by_mode[档]</c>；
+    /// 两者都没有才退回旧的单条基线（仅不指定档位时）。
+    /// </summary>
+    private string? AmdBaselineMismatch(DragonRangePpt live, string? modeKey = null)
     {
-        if (AmdBaselineEntry() is not { } e) return null;
-        if (AmdPowerBaseline.Matches(e, live)) return null;
-        return $"读回与本机固件基线（{AmdPowerBaseline.Describe(e)}，来源 {e.Source}）不一致："
+        AmdPowerBaseline.Entry? e = AmdBaselineEntry(modeKey);
+        if (e is null && modeKey is { Length: > 0 }
+            && AmdCpuProfile.ParseMode(_device.Raw["power"], modeKey) is { } d)
+            e = new AmdPowerBaseline.Entry(d.SplW, d.SpptW, d.FpptW, "profile", "", 1);
+        if (e is null) return null;
+        if (AmdPowerBaseline.Matches(e.Value, live)) return null;
+        return $"读回与本机固件基线（{AmdPowerBaseline.Describe(e.Value)}，来源 {e.Value.Source}）不一致："
                + "可能有其他控制源在改，或 BIOS 换了功耗策略。";
     }
 
@@ -128,7 +138,7 @@ public sealed partial class AppState
                 Console.WriteLine("[cpu] AMD 基线跳过：SMU 当前限值不合理");
                 return;
             }
-            ObserveAmdPower(lv, "boot");
+            ObserveAmdPower(lv, "boot", AmdCpuProfile.ModeKeyForApmd(ec.Apmd));
         }
         catch (Exception e)
         {
@@ -137,7 +147,7 @@ public sealed partial class AppState
     }
 
     /// <summary>记一条观测。调用方负责确认读到的确实是固件值（EC 覆盖已交回）。</summary>
-    private void ObserveAmdPower(DragonRangePpt live, string source)
+    private void ObserveAmdPower(DragonRangePpt live, string source, string? modeKey = null)
     {
         try
         {
@@ -146,13 +156,15 @@ public sealed partial class AppState
             var fppt = (int)Math.Round((double)live.Fast, MidpointRounding.AwayFromZero);
             if (!AmdPowerBaseline.IsPlausible(spl, sppt, fppt)) return;
 
-            var before = AmdBaselineEntry();
+            var before = AmdBaselineEntry(modeKey);
             var at = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-            if (!AmdPowerBaseline.Put(AmdPowerBook, _device.Id, spl, sppt, fppt, source, at)) return;
+            if (!AmdPowerBaseline.Put(AmdPowerBook, _device.Id, spl, sppt, fppt, source, at, modeKey)) return;
 
             SaveAmdPowerBook();
-            var after = AmdBaselineEntry();
-            Console.WriteLine($"[cpu] 记下本机 AMD 固件基线：{AmdPowerBaseline.Describe(after!.Value)}"
+            var after = AmdBaselineEntry(modeKey);
+            Console.WriteLine($"[cpu] 记下本机 AMD 固件基线"
+                              + (modeKey is { Length: > 0 } ? $"（{modeKey} 档）" : "")
+                              + $"：{AmdPowerBaseline.Describe(after!.Value)}"
                               + $"（来源 {source}，累计 {after.Value.Samples} 次"
                               + (before is { } b && (b.Spl != spl || b.Sppt != sppt || b.Fppt != fppt)
                                     ? $"，旧值 {AmdPowerBaseline.Describe(b)} 已留在 prev"

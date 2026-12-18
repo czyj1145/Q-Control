@@ -60,6 +60,15 @@ public sealed partial class AppState
     private AmdCpuProfile? AmdFirmwareDefaultsForApmd(int apmd)
         => AmdCpuProfile.ParseMode(_device.Raw["power"], AmdCpuProfile.ModeKeyForApmd(apmd));
 
+    /// <summary>
+    /// 这套是不是被用户「复位」过（交回固件默认）：复位会删掉 profiles[key]，但
+    /// <see cref="EnsureAmdCpuConfigs"/> 下次启动不能又按档案初始值把它补回来，
+    /// 否则复位只生效到重启前。用户重新点「应用」保存配置时清掉这个标记。
+    /// </summary>
+    private bool AmdFollowsFirmware(string key)
+        => _model.Get("cpu", "follow_firmware", key) is JsonValue v
+           && v.TryGetValue<bool>(out var b) && b;
+
     /// <summary>启动时补齐 AMD 三套的初始值（只写配置，不碰硬件）。</summary>
     public void EnsureAmdCpuConfigs()
     {
@@ -68,6 +77,7 @@ public sealed partial class AppState
         foreach (var key in CpuConfigKeys)
         {
             if (AmdCpuConfigFor(key) is not null) continue;
+            if (AmdFollowsFirmware(key)) continue;
             if (InitialAmdCpuConfig(key) is not { } p) continue;
             if (!_model.Set(["cpu", "profiles", key], p.ToJson()).Ok) continue;
             filled++;
@@ -175,7 +185,7 @@ public sealed partial class AppState
                                             + "（之后自动重试，期间不重放配置）");
                     return;
                 }
-                if (!ReleaseAmdOverrides())
+                if (!ReleaseAmdOverrides(out var apmd))
                 {
                     _amdReleasePending = true;
                     _amdReleaseRetryAt = Environment.TickCount64 + AmdReleaseRetryMs;
@@ -187,7 +197,7 @@ public sealed partial class AppState
                 CpuPowerBoot.SaveAmd(null, null, null);
                 CpuPowerBoot.CommitNow("[cpu] 总开关已关闭：清除待确认写入标记");
                 if (AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } live
-                    && AmdBaselineMismatch(live) is { } mismatch)
+                    && AmdBaselineMismatch(live, AmdCpuProfile.ModeKeyForApmd(apmd)) is { } mismatch)
                     Console.Error.WriteLine("[cpu] 总开关已关闭，但 AMD 读回与固件基线不符：" + mismatch);
                 Console.WriteLine("[cpu] 总开关已关闭：AMD EC 覆盖已交回固件默认");
             }
@@ -215,7 +225,7 @@ public sealed partial class AppState
                 LogAmdReleasePending(blocked);
                 return;
             }
-            if (!ReleaseAmdOverrides())
+            if (!ReleaseAmdOverrides(out var apmd))
             {
                 LogAmdReleasePending("EC 覆盖未完全清零");
                 return;
@@ -225,7 +235,7 @@ public sealed partial class AppState
             CpuPowerBoot.SaveAmd(null, null, null);
             CpuPowerBoot.CommitNow("[cpu] 总开关关闭期间：清除待确认写入标记");
             if (AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } live
-                && AmdBaselineMismatch(live) is { } mismatch)
+                && AmdBaselineMismatch(live, AmdCpuProfile.ModeKeyForApmd(apmd)) is { } mismatch)
                 Console.Error.WriteLine("[cpu] 总开关关闭期间交回完成，但 AMD 读回与固件基线不符：" + mismatch);
             Console.WriteLine("[cpu] 总开关关闭期间：AMD EC 覆盖已自动交回固件默认");
         }
@@ -277,7 +287,7 @@ public sealed partial class AppState
                 // 没配过 / 已复位 ⇒ 跟随固件默认：把之前可能留下的覆盖释放掉。
                 var blocked = AmdWriteBlockedReason();
                 if (blocked is not null) throw new IOException(blocked);
-                ReleaseAmdOverrides();
+                ReleaseAmdOverrides(out _);
                 _cpuApplied = key;
                 _cpuLastError = null;
                 InvalidateAmdLive();
@@ -329,7 +339,7 @@ public sealed partial class AppState
         // EC 三字段全 0 时，此刻的 PM 表就是固件默认值：启动快照没抓到（例如原厂软件
         // 当时还在跑）就在这里补一条。只观测，不参与下面的写入计划。
         if (ec.Nspl == 0 && ec.Nspt == 0 && ec.Nfpt == 0)
-            ObserveAmdPower(lv, "ec-zero");
+            ObserveAmdPower(lv, "ec-zero", AmdCpuProfile.ModeKeyForApmd(ec.Apmd));
 
         // EC 字段 0 = 没有覆盖（跟随固件默认）：排写入顺序时拿 SMU 当前真值当基线，
         // 免得把 0 当成"当前限值 0"而先写 Fast 制造 Slow > Fast 的中间态。
@@ -375,10 +385,12 @@ public sealed partial class AppState
     /// 中间态直接用固件默认值过渡，不再写 15 W 下限 —— 旧逻辑在清空途中失败会把 CPU
     /// 锁在 15 W，且开关关着时没有任何路径会再改它（2026-12-18 反馈）。
     /// </summary>
-    private bool ReleaseAmdOverrides()
+    private bool ReleaseAmdOverrides(out byte apmd)
     {
+        apmd = 0;
         if (AmdWriteBlockedReason() is { } blocked) throw new IOException(blocked);
         var ec = EcRamPort.ReadDp118Power(AmdPptProfile);
+        apmd = ec.Apmd;
         if (ec.Apmd > 2) throw new InvalidDataException($"EC 性能档读数异常（APMD={ec.Apmd}）。");
 
         var defaults = AmdFirmwareDefaultsForApmd(ec.Apmd);
@@ -461,7 +473,7 @@ public sealed partial class AppState
                 Console.Error.WriteLine($"[cpu] {why}：未释放 AMD EC 覆盖（{blocked}）");
                 return false;
             }
-            var released = ReleaseAmdOverrides();
+            var released = ReleaseAmdOverrides(out _);
             if (released) CpuPowerBoot.SaveAmd(null, null, null);
             Console.Error.WriteLine(released
                 ? $"[cpu] {why}：AMD EC 覆盖已释放，交回固件默认"
@@ -498,6 +510,7 @@ public sealed partial class AppState
                 if (key != ActiveCpuConfig)
                 {
                     var savedOnly = _model.Set(["cpu", "profiles", key], profile.ToJson()).Ok;
+                    if (savedOnly) _model.Set(["cpu", "follow_firmware", key], null);
                     return new JsonObject
                     {
                         ["ok"] = savedOnly, ["saved"] = savedOnly, ["key"] = key, ["offline"] = true,
@@ -523,6 +536,7 @@ public sealed partial class AppState
 
                 CpuPowerBoot.SaveAmd(spl, sppt, fppt);
                 var saved = _model.Set(["cpu", "profiles", key], profile.ToJson()).Ok;
+                if (saved) _model.Set(["cpu", "follow_firmware", key], null);
                 // 硬件已写入并确认：写盘失败时也不能把 `_cpuApplied` 置空，否则下一拍采样会把
                 // 不存在的配置当成「未配置」去释放 EC 覆盖，与回执「本次生效」相反。
                 _cpuApplied = key;
@@ -561,6 +575,7 @@ public sealed partial class AppState
                 if (key != ActiveCpuConfig)
                 {
                     var cleared = _model.Set(["cpu", "profiles", key], null).Ok;
+                    if (cleared) _model.Set(["cpu", "follow_firmware", key], JsonValue.Create(true));
                     return new JsonObject
                     {
                         ["ok"] = cleared, ["saved"] = cleared, ["key"] = key, ["offline"] = true,
@@ -571,7 +586,7 @@ public sealed partial class AppState
                 }
                 if (AmdWriteBlockedReason() is { } blocked)
                     return new JsonObject { ["ok"] = false, ["error"] = blocked };
-                if (!ReleaseAmdOverrides())
+                if (!ReleaseAmdOverrides(out var apmd))
                 {
                     // 释放可能写了一半：让采样下一拍按已保存配置重放一次，把硬件拉回一致状态。
                     _cpuApplied = null;
@@ -580,6 +595,7 @@ public sealed partial class AppState
                 }
 
                 var clearedActive = _model.Set(["cpu", "profiles", key], null).Ok;
+                if (clearedActive) _model.Set(["cpu", "follow_firmware", key], JsonValue.Create(true));
                 CpuPowerBoot.SaveAmd(null, null, null);
                 CpuPowerBoot.CommitNow("[cpu] AMD 配置已复位：清除待确认写入标记");
                 _cpuApplied = key;
@@ -588,14 +604,15 @@ public sealed partial class AppState
                 InvalidateAmdLive();
                 var live = AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits;
                 string? baselineNote = null;
+                var modeKey = AmdCpuProfile.ModeKeyForApmd(apmd);
                 if (live is { } x)
                 {
-                    if (AmdBaselineMismatch(x) is { } mismatch)
+                    if (AmdBaselineMismatch(x, modeKey) is { } mismatch)
                     {
                         baselineNote = "；" + mismatch;
                         Console.Error.WriteLine("[cpu] AMD 复位后 " + mismatch);
                     }
-                    else ObserveAmdPower(x, "reset");
+                    else ObserveAmdPower(x, "reset", modeKey);
                 }
                 return new JsonObject
                 {

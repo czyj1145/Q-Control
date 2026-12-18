@@ -416,8 +416,31 @@ public sealed partial class AppState
         if (!CpuConfigKeys.Contains(key))
             return new JsonObject { ["ok"] = false, ["error"] = "不认识的配置键" };
 
+        var prev = ActiveCpuConfig;
         _model.Set(["cpu", "active"], JsonValue.Create(key));
         ApplyActiveCpuConfig(force: true);
+
+        // 写不进去（EC 超时 / MSR 被锁 / 通道不可用）就如实报错并退回原选中键：
+        // 否则模型与界面说"已切到新配置"，硬件却还是旧的那套（甚至只写了一半），
+        // 而且 `_cpuApplied` 仍是旧键、采样拍不会去修复半截状态。
+        string? applyError = null;
+        lock (_cpuGate)
+        {
+            if (CpuConfigEnabled && _cpuApplied != key)
+            {
+                applyError = _cpuLastError ?? "硬件未确认生效";
+                _cpuApplied = null;      // 下一拍重放原配置，把可能写了一半的硬件拉回一致
+                _cpuRetryAt = 0;
+            }
+        }
+        if (applyError is not null)
+        {
+            if (prev != key) _model.Set(["cpu", "active"], JsonValue.Create(prev));
+            var failed = CpuLimitState();
+            failed["ok"] = false;
+            failed["error"] = $"切换失败：{applyError}（仍保持「{CpuConfigLabel(prev)}」）";
+            return failed;
+        }
         return CpuLimitState();
     }
 

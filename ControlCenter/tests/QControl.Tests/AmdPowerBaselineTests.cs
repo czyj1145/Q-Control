@@ -114,4 +114,32 @@ public class AmdPowerBaselineTests
         AmdPowerBaseline.SetLastUptime(book, 30 * 3600);
         Assert.True(BootSession.IsFresh(100, AmdPowerBaseline.LastUptime(book)));
     }
+
+    [Fact]
+    public void 按性能档分开记互不覆盖()
+    {
+        var book = Book;
+        Assert.True(AmdPowerBaseline.Put(book, "dev-a", 45, 45, 45, "boot", "2026-12-18 10:00:00", "office"));
+        Assert.True(AmdPowerBaseline.Put(book, "dev-a", 55, 65, 102, "reset", "2026-12-18 10:05:00", "game"));
+        Assert.True(AmdPowerBaseline.Put(book, "dev-a", 75, 90, 108, "ec-zero", "2026-12-18 10:10:00", "beast"));
+
+        Assert.Equal(45, AmdPowerBaseline.GetMode(book, "dev-a", "office")!.Value.Spl);
+        Assert.Equal(65, AmdPowerBaseline.GetMode(book, "dev-a", "game")!.Value.Sppt);
+        Assert.Equal(108, AmdPowerBaseline.GetMode(book, "dev-a", "beast")!.Value.Fppt);
+        Assert.Null(AmdPowerBaseline.GetMode(book, "dev-a", "missing"));
+        Assert.Null(AmdPowerBaseline.GetMode(book, "dev-a", null));
+    }
+
+    [Fact]
+    public void 按档读取不回退旧单条但Get仍兼容旧文件()
+    {
+        var legacy = JsonNode.Parse("""{"devices":{"dev-a":{"firmware":{"spl_w":45,"sppt_w":45,"fppt_w":45,"source":"boot","at":"t","samples":1}}}}""")!.AsObject();
+        Assert.Equal(45, AmdPowerBaseline.Get(legacy, "dev-a")!.Value.Spl);
+        Assert.Equal(45, AmdPowerBaseline.Get(legacy, "dev-a", "office")!.Value.Spl);
+        Assert.Null(AmdPowerBaseline.GetMode(legacy, "dev-a", "office"));
+
+        AmdPowerBaseline.Put(legacy, "dev-a", 55, 65, 102, "reset", "t2", "game");
+        Assert.Equal(55, AmdPowerBaseline.GetMode(legacy, "dev-a", "game")!.Value.Spl);
+        Assert.Null(AmdPowerBaseline.GetMode(legacy, "dev-a", "office"));
+    }
 }

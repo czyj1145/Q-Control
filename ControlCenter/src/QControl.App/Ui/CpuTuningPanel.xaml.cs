@@ -1079,13 +1079,35 @@ internal partial class CpuTuningPanel : UserControl
         else if (!hasBase)
             StateLine.Text = $"当前在用「{name2}」。这套还没有配置记录，也读不到固件当前限值；等 SMU 通道恢复后再调。";
         else if (!_amdSaved)
-            StateLine.Text = $"当前在用「{name2}」。这套还没配过，滑块上是固件当前值 SPL {_baseSpl} / sPPT {_baseSppt} / fPPT {_baseFppt} W；"
-                             + "点「应用」会写入 EC 并保存（在那之前 CPU 仍按固件默认跑）。";
+        {
+            var ls = liveOk ? RoundNum(p.AmdLive, "stapm_w") : null;
+            var lsp = liveOk ? RoundNum(p.AmdLive, "slow_w") : null;
+            var lf = liveOk ? RoundNum(p.AmdLive, "fast_w") : null;
+            var liveText = ls is { } a && lsp is { } b && lf is { } c
+                ? $"当前按固件默认运行（SPL {a} / sPPT {b} / fPPT {c} W）。"
+                : "当前按固件默认运行。";
+            StateLine.Text = $"当前在用「{name2}」。这套还没配过，滑块上是初始值 SPL {_baseSpl} / sPPT {_baseSppt} / fPPT {_baseFppt} W；"
+                             + liveText + "点「应用」会写入 EC 并保存。";
+        }
         else
-            StateLine.Text = $"当前在用「{name2}」。这套已写入 EC：SPL {_baseSpl} / sPPT {_baseSppt} / fPPT {_baseFppt} W。";
+        {
+            var ls = liveOk ? RoundNum(p.AmdLive, "stapm_w") : null;
+            var lsp = liveOk ? RoundNum(p.AmdLive, "slow_w") : null;
+            var lf = liveOk ? RoundNum(p.AmdLive, "fast_w") : null;
+            var differs = ls is { } a && lsp is { } b && lf is { } c
+                          && (Math.Abs(a - _baseSpl!.Value) > 0.5 || Math.Abs(b - _baseSppt!.Value) > 0.5
+                              || Math.Abs(c - _baseFppt!.Value) > 0.5);
+            StateLine.Text = differs
+                ? $"当前在用「{name2}」。这套存的是 SPL {_baseSpl} / sPPT {_baseSppt} / fPPT {_baseFppt} W，"
+                  + $"但 SMU 当前读回 SPL {ls} / sPPT {lsp} / fPPT {lf} W —— 可能写入未生效或有其他控制源覆盖。"
+                : $"当前在用「{name2}」。这套已写入 EC：SPL {_baseSpl} / sPPT {_baseSppt} / fPPT {_baseFppt} W。";
+        }
 
         RefreshAmdPairState();
     }
+
+    private static int? RoundNum(JsonObject? o, string key)
+        => Num(o, key) is { } d ? (int)Math.Round(d) : null;
 
     private (int Spl, int Sppt, int Fppt) ShownAmd()
         => ((int)Math.Round(SplSlider.Value), (int)Math.Round(SpptSlider.Value), (int)Math.Round(FpptSlider.Value));
