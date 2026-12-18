@@ -1743,7 +1743,21 @@ internal static class PostHandlers
         //    不是普通应用的「不偏移=不写」）。只做整棵 reset（只重置 fan 节不该碰 CPU）。
         if (string.IsNullOrEmpty(section))
         {
-            try
+            // AMD 的 CPU 调校走 EC RAM（0x29/0x2A/0x2B），不是 MSR 0x610/0x150：
+            // 不能套 Intel 的「写电压 0 + 固件墙」那套，那在 AMD 上只会报「MSR 通道不可用」，
+            // 而 EC 里的覆盖还留着。这里按机型口径释放覆盖、交回固件默认。
+            if (st.IsAmdPlatform)
+            {
+                var amdOk = st.TryReleaseAmdOverrides("恢复出厂");
+                r["cpu_tuning"] = new JsonObject
+                {
+                    ["ok"] = amdOk,
+                    ["amd"] = true,
+                    ["wall_written"] = false,
+                    ["error"] = amdOk ? null : "AMD EC 覆盖未能确认释放，详见 [cpu] 日志",
+                };
+            }
+            else try
             {
                 // 功耗墙只在**知道固件墙**时才写回（2026-11-29 定）：
                 //   固件墙是机器级的一对值（档案 `power.firmware_pl` 或本机开机观测），

@@ -297,25 +297,28 @@ public sealed partial class AppState
     }
 
     /// <summary>启动回退 / 蓝屏降级时尽力释放 AMD EC 覆盖（失败只记日志，不影响主流程）。</summary>
-    internal void TryReleaseAmdOverrides(string why)
+    internal bool TryReleaseAmdOverrides(string why)
     {
         try
         {
-            if (!AmdPptSupported) return;
+            // 未适配机型本来就没写过 EC 覆盖 ⇒ 没有要交回的东西，按成功处理。
+            if (!AmdPptSupported) return true;
             if (AmdWriteBlockedReason() is { } blocked)
             {
                 Console.Error.WriteLine($"[cpu] {why}：未释放 AMD EC 覆盖（{blocked}）");
-                return;
+                return false;
             }
             var released = ReleaseAmdOverrides();
             if (released) CpuPowerBoot.SaveAmd(null, null, null);
             Console.Error.WriteLine(released
                 ? $"[cpu] {why}：AMD EC 覆盖已释放，交回固件默认"
                 : $"[cpu] {why}：释放 AMD EC 覆盖未确认");
+            return released;
         }
         catch (Exception e)
         {
             Console.Error.WriteLine($"[cpu] {why}：释放 AMD EC 覆盖失败：{e.Message}");
+            return false;
         }
     }
 

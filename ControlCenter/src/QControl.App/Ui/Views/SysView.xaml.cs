@@ -680,7 +680,7 @@ public partial class SysView : UserControl
             "会清空你在 presets 里改过的所有数值，并重新探测出厂基准。\n\n"
             + "风扇会恢复成真正的出厂状态：参数回默认，三档曲线从原厂 UserFan1/2/3 读回"
             + "（只读原厂配置，不让原厂接管）；EC 里已经写过的转速不受影响。\n\n"
-            + "CPU 的功耗墙与欠压也会按当前档的原厂值写回（六路电压回到不偏移）。",
+            + "CPU 调校也会交回固件默认（Intel：清电压偏移并写回固件墙；AMD：释放 EC 覆盖）。",
             "恢复出厂", "取消", danger: true);
         if (!go) return;
 
@@ -700,16 +700,18 @@ public partial class SysView : UserControl
             // 配置确实回出厂了，但硬件没动，必须说清是哪一头，别让用户以为全好了。
             var cpu = result.Raw?["cpu_tuning"]?.AsObject();
             var cpuOk = cpu?["ok"]?.GetValue<bool>() == true;
+            var amdCpu = cpu?["amd"]?.GetValue<bool>() == true;
             var wallWritten = cpu?["wall_written"]?.GetValue<bool>() == true;
-            // 有没有把固件墙写回去，后端用 wall_written 说清：有墙就报「墙已写回」，
-            // 没有可信原厂值就只说「电压已归零、墙没动」—— 不能把没动过的墙报成已恢复。
+            // AMD 交回的是 EC 覆盖，不是六路 MSR 欠压/固件墙；Intel 才按 wall_written 区分墙是否写回。
             var cpuNote = cpu is null
                 ? ""
-                : cpuOk
-                    ? wallWritten
-                        ? "；六路欠压已归零，功耗墙已按固件值写回"
-                        : "；六路欠压已归零（功耗墙没动：没有可信的原厂值，重启后固件会自己写回）"
-                    : "；但 CPU 调校没复位（" + (cpu["error"]?.GetValue<string>() ?? "MSR 通道不可用") + "）";
+                : !cpuOk
+                    ? "；但 CPU 调校没复位（" + (cpu["error"]?.GetValue<string>() ?? "通道不可用") + "）"
+                    : amdCpu
+                        ? "；AMD CPU 配置覆盖已交回固件默认"
+                        : wallWritten
+                            ? "；六路欠压已归零，功耗墙已按固件值写回"
+                            : "；六路欠压已归零（功耗墙没动：没有可信的原厂值，重启后固件会自己写回）";
 
             Toast((oem?["ok"]?.GetValue<bool>() == true
                     ? $"已恢复出厂配置，风扇三档曲线按原厂导入 {n} 档"
