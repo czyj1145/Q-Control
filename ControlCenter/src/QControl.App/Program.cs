@@ -520,6 +520,11 @@ internal static class Program
                 // 让它们也写就是把同一条 0x0300 来回发。
                 state.BootModeRestoreAllowed = !ephemeralInstance;
 
+                // AMD 固件基线只读快照：必须排在 state.Start() 之前 —— 采样线程第一拍
+                // 就会按 presets.cpu.active 经 EC 套用配置，之后再读 PM 表就是我们自己的值。
+                // 只在常驻服务路径采；截图 / 自检实例不写硬件，也不该抢这份账。
+                if (!ephemeralInstance) state.CaptureBootAmdBaseline();
+
                 // 采样循环必须在开始服务前起来：否则第一帧要等 1 秒，
                 // 而且 /api/history 会从空开始（关掉页面再打开也接不上）。
                 state.Start();

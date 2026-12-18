@@ -138,6 +138,11 @@ public sealed partial class AppState
                     return;
                 }
                 var released = ReleaseAmdOverrides();
+                if (released && AmdDragonRangePower.ReadLimits().Limits is { } live)
+                {
+                    if (AmdBaselineMismatch(live) is { } mismatch)
+                        Console.Error.WriteLine("[cpu] 总开关已关闭，但 AMD 读回与固件基线不符：" + mismatch);
+                }
                 CpuPowerBoot.SaveAmd(null, null, null);
                 CpuPowerBoot.CommitNow("[cpu] 总开关已关闭：清除待确认写入标记");
                 Console.WriteLine(released
@@ -218,6 +223,11 @@ public sealed partial class AppState
         if (live.Limits is not { } lv) return (false, "SMU 读回失败：" + live.Message);
         if (!lv.ValidBaseline) return (false, "SMU 当前限值异常，已停止。");
 
+        // EC 三字段全 0 时，此刻的 PM 表就是固件默认值：启动快照没抓到（例如原厂软件
+        // 当时还在跑）就在这里补一条。只观测，不参与下面的写入计划。
+        if (ec.Nspl == 0 && ec.Nspt == 0 && ec.Nfpt == 0)
+            ObserveAmdPower(lv, "ec-zero");
+
         // EC 字段 0 = 没有覆盖（跟随固件默认）：排写入顺序时拿 SMU 当前真值当基线，
         // 免得把 0 当成"当前限值 0"而先写 Fast 制造 Slow > Fast 的中间态。
         // 同时把原始字节交给计划层：目标等于固件默认值时 EC 0 也要写成显式覆盖（钉住配置），
@@ -240,20 +250,20 @@ public sealed partial class AppState
             Console.WriteLine($"[cpu] AMD WRITE {write.Field}={write.Watts} W readback {rb}");
         }
 
-        // SMU 回读确认（EC 需要约 0.1–1 秒把新限值下发；最多等 2 秒，避免长时间占住采样线程）
-        DragonRangePpt? last = null;
+        // SMU 回读确认（EC 需要约 0.1–1 秒把新限值下发；最多等 2 秒，避免长时间占住采样线程）。
+        // 2026-12-18 起要求连续两次稳定命中：第一次命中可能是还没被别的控制源改回去的瞬间。
+        var samples = new List<DragonRangePpt>();
         for (var i = 0; i < 40; i++)
         {
-            var now = AmdDragonRangePower.ReadLimits().Limits;
-            if (now is { } x)
+            if (AmdDragonRangePower.ReadLimits().Limits is { } x)
             {
-                last = x;
-                if (x.Matches(p.SplW, p.SpptW, p.FpptW)) return (true, null);
+                samples.Add(x);
+                if (AmdPowerReadback.Apply(p, samples) is { Ok: true }) return (true, null);
             }
             if (i < 39) Thread.Sleep(50);
         }
-        return (false, $"SMU 未在 2 秒内跟随本套配置 {p.Summary()}"
-                       + (last is { } lastV ? $"（末次读回 {lastV.Describe()}）" : "（读回失败）"));
+        var verdict = AmdPowerReadback.Apply(p, samples);
+        return (false, $"SMU 未在 2 秒内确认本套配置：{verdict.Message}");
     }
 
     /// <summary>
@@ -447,11 +457,21 @@ public sealed partial class AppState
                 _cpuRetryAt = 0;
                 InvalidateAmdLive();
                 var live = AmdDragonRangePower.ReadLimits().Limits;
+                string? baselineNote = null;
+                if (live is { } x)
+                {
+                    if (AmdBaselineMismatch(x) is { } mismatch)
+                    {
+                        baselineNote = "；" + mismatch;
+                        Console.Error.WriteLine("[cpu] AMD 复位后 " + mismatch);
+                    }
+                    else ObserveAmdPower(x, "reset");
+                }
                 return new JsonObject
                 {
                     ["ok"] = true, ["saved"] = clearedActive, ["key"] = key,
                     ["message"] = $"已恢复「{CpuConfigLabel(key)}」为固件默认"
-                                  + (live is { } x ? $"：{x.Describe()}。" : "。"),
+                                  + (live is { } shown ? $"：{shown.Describe()}{baselineNote}。" : "。"),
                 };
             }
             catch (Exception ex)
