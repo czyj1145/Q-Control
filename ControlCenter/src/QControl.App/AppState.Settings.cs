@@ -542,6 +542,7 @@ public sealed partial class AppState
         // 多给几行：尾巴框高度跟着窗口长（见 .log-tail 的 flex），
         // 大屏上能多看到 12 行左右，小窗口只露 6 行 —— 都由 CSS 决定，接口只管给够。
         var (tail, bytes) = Logging.FileLog.Tail(24);
+        var crash = Logging.FileLog.CrashStats();
 
         return new JsonObject
         {
@@ -572,6 +573,9 @@ public sealed partial class AppState
                 ["path"] = Logging.FileLog.CurrentPath,
                 ["file"] = Logging.FileLog.CurrentPath is { } p ? Path.GetFileName(p) : null,
                 ["bytes"] = bytes,
+                ["crash_files"] = crash.Files,
+                ["crash_bytes"] = crash.Bytes,
+                ["crash_file"] = crash.Latest,
                 ["tail"] = new JsonArray(tail.Select(l => (JsonNode?)JsonValue.Create(l)).ToArray()),
             },
             // 区间记录现状（记录中是后端状态，刷新/关页面都还在）

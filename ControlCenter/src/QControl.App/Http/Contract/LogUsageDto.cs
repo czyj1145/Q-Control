@@ -17,6 +17,8 @@ public sealed class LogUsageDto
     [JsonPropertyName("cap_files")] public long? CapFiles { get; init; }
     [JsonPropertyName("cc_bytes")] public long? CcBytes { get; init; }
     [JsonPropertyName("cc_files")] public long? CcFiles { get; init; }
+    [JsonPropertyName("crash_bytes")] public long? CrashBytes { get; init; }
+    [JsonPropertyName("crash_files")] public long? CrashFiles { get; init; }
     [JsonPropertyName("dir")] public string? Dir { get; init; }
     [JsonPropertyName("files")] public long? Files { get; init; }
     [JsonPropertyName("ok")] public bool? Ok { get; init; }

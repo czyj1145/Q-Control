@@ -51,6 +51,8 @@ public sealed partial class AppState
             ["old_bytes"] = st.OldBytes,
             ["cap_files"] = st.CapFiles,
             ["cap_bytes"] = st.CapBytes,
+            ["crash_files"] = st.CrashFiles,
+            ["crash_bytes"] = st.CrashBytes,
             // 本机采集出来的机型档案（一键采集的产物），**默认不在"清理日志"范围内** ——
             // 要清必须显式带上 profiles:true（见 ClearLogs）。
             ["profile_dir"] = dir,
@@ -72,7 +74,7 @@ public sealed partial class AppState
     private string ProfileDir => MachineAdopt.UserProfileDir(this);
 
     /// <summary>
-    /// `POST /api/app/log/clear`：清理日志文件（当天日志 + 轮转旧档 + 区间导出），
+    /// `POST /api/app/log/clear`：清理日志文件（当天日志 + 轮转旧档 + 区间导出 + 崩溃现场），
     /// 可选顺带清**采集包**（logs\adopt-*）与**机型档案**（devices\*.json）。
     ///
     /// ⚠️ 删除不可逆，所以：① 只删 logs 目录里我们自己那几类文件（见 FileLog.ClearLogs /

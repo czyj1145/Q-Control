@@ -54,6 +54,10 @@ public sealed class AboutLogDto
 {
     [JsonPropertyName("active")] public bool? Active { get; init; }
     [JsonPropertyName("bytes")] public long? Bytes { get; init; }
+    [JsonPropertyName("crash_bytes")] public long? CrashBytes { get; init; }
+    // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住
+    [JsonPropertyName("crash_file")] public JsonElement? CrashFile { get; init; }
+    [JsonPropertyName("crash_files")] public long? CrashFiles { get; init; }
     [JsonPropertyName("dir")] public string? Dir { get; init; }
     [JsonPropertyName("dropped_lines")] public long? DroppedLines { get; init; }
     [JsonPropertyName("enabled")] public bool? Enabled { get; init; }

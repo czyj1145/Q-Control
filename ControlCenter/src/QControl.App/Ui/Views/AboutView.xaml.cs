@@ -78,6 +78,9 @@ public partial class AboutView : UserControl
     private DateTime _capSince;
     private bool _busy;
 
+    /// <summary>最新一份崩溃现场文件名（关于页「崩溃现场」行用；null = 没有）。</summary>
+    private string? _crashFile;
+
     /// <summary>日志此刻能不能记（总开关开着 **且** 文件写得进去）；由 <see cref="ApplyLogGate"/> 维护。
     /// 只影响「开始记录」这类会写日志的控件是否可点。</summary>
     private bool _logReady = true;
@@ -1861,6 +1864,28 @@ public partial class AboutView : UserControl
             : "没有在写 · " + (string.IsNullOrEmpty(offReason) ? "日志未启用" : offReason!);
         LogPath.ToolTip = path ?? log.Dir ?? "";
 
+        // 崩溃现场：只有存在 crash-*.log 才显示这一行（没有就整行隐藏）；
+        // 「打开文件」直接在资源管理器里选中最新那份，不用自己到目录里认文件名。
+        _crashFile = Str(log.CrashFile);
+        var crashFiles = log.CrashFiles ?? 0;
+        if (crashFiles > 0)
+        {
+            CrashRow.Visibility = Visibility.Visible;
+            var crashSize = Humanize.TryBytes(log.CrashBytes);
+            CrashPath.Text = _crashFile is { Length: > 0 } cf
+                ? (crashFiles > 1 ? $"{cf}（共 {crashFiles} 个，这是最新一份）" : cf)
+                  + (crashSize is null ? "" : $" · {crashSize}")
+                : $"日志目录中有 {crashFiles} 个崩溃现场文件";
+            CrashPath.ToolTip = string.IsNullOrEmpty(log.Dir) || string.IsNullOrEmpty(_crashFile)
+                ? log.Dir
+                : System.IO.Path.Combine(log.Dir, _crashFile);
+        }
+        else
+        {
+            _crashFile = null;
+            CrashRow.Visibility = Visibility.Collapsed;
+        }
+
         // 写锁超时丢的行不置 Dead（Healthy 仍为真），只能靠这个计数如实显示：
         // 日志少了几行，但控制线程没有被冻住 —— 两件事不能互相代替。
         var dropped = log.DroppedLines ?? 0;
@@ -2130,6 +2155,7 @@ public partial class AboutView : UserControl
         if (u.CcFiles is { } ccf && ccf > 0) parts.Add($"日志 {ccf} 个（{Humanize.TryBytes(u.CcBytes)}）");
         if (u.OldFiles is { } of && of > 0) parts.Add($"轮转旧档 {of} 个（{Humanize.TryBytes(u.OldBytes)}）");
         if (u.CapFiles is { } cf && cf > 0) parts.Add($"区间导出 {cf} 个（{Humanize.TryBytes(u.CapBytes)}）");
+        if (u.CrashFiles is { } crf && crf > 0) parts.Add($"崩溃现场 {crf} 个（{Humanize.TryBytes(u.CrashBytes)}）");
         if (packFiles > 0) parts.Add($"采集包 {packFiles} 个（{Humanize.TryBytes(packBytes)}）");
         // 机型档案**不在**"共 N 个文件"里（那在 devices\，不在这条目录下）：单独说
         if (u.ProfileFiles is { } pf && pf > 0)
@@ -2311,8 +2337,8 @@ public partial class AboutView : UserControl
         var cap = usage.CapFiles is { } cf && cf > 0 ? $"（其中区间导出 {cf} 个）" : "";
         var logFiles = usage.Files ?? 0;
         var logText = $"日志：{logFiles} 个文件，合计 {Humanize.TryBytes(usage.Bytes) ?? "0 B"}{cap}。\n"
-                      + "会删掉 logs 目录里的三类文件：当天与历史日志（cc-*.log）、轮转旧档（cc-*.old.log）、"
-                      + "区间记录导出（capture-*.log）。正在写的那份当天日志也会被清掉，随后立刻新建一份空的继续写。";
+                      + "会删掉 logs 目录里的日志文件：当天与历史日志（cc-*.log）、轮转旧档（cc-*.old.log）、"
+                      + "区间记录导出（capture-*.log）、崩溃现场（crash-*.log）。正在写的那份当天日志也会被清掉，随后立刻新建一份空的继续写。";
 
         var profFiles = usage.ProfileFiles ?? 0;
         var profCleanable = usage.ProfileCleanable != false;
@@ -2444,6 +2470,16 @@ public partial class AboutView : UserControl
         if (_busy) return;
         var result = await Task.Run(() => _api.Post("/api/app/log/open", new JsonObject()));
         if (!result.Ok) Toast(result.Why("打不开日志目录"), false);
+    }
+
+    /// <summary>「崩溃现场 · 打开文件」：在资源管理器里选中最新那份崩溃现场文件。</summary>
+    private async void CrashOpen_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        var body = new JsonObject();
+        if (_crashFile is { Length: > 0 } f) body["select"] = f;
+        var result = await Task.Run(() => _api.Post("/api/app/log/open", body));
+        if (!result.Ok) Toast(result.Why("打不开崩溃现场文件"), false);
     }
 
     // ================================================================ 小工具

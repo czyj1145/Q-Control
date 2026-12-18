@@ -60,7 +60,7 @@ internal static class PostHandlers
             // 日志区间：开始 / 结束（结束时导出独立文件），状态在后端，刷新页面不丢
             "/api/app/log/capture/start" => Ok(st.StartLogCapture()),
             "/api/app/log/capture/stop" => Ok(st.StopLogCapture()),
-            "/api/app/log/open" => AppLogOpen(st),
+            "/api/app/log/open" => AppLogOpen(st, req),
             "/api/app/log/clear" => LogClear(req, st),
             // 机型适配报告：只读采集，save 缺省 true（落盘）；save=false 只回全文给界面复制
             "/api/app/machine-report" => ExportMachineReport(req, st),
@@ -1294,19 +1294,54 @@ internal static class PostHandlers
         return Ok(st.SetAppSettings(body));
     }
 
-    /// <summary>在资源管理器里打开日志目录（报障时把文件拖出来发人）。只开目录，不删不改。</summary>
-    private static ApiResponse AppLogOpen(AppState st)
+    /// <summary>
+    /// 在资源管理器里打开日志目录（报障时把文件拖出来发人）。只开目录 / 选中文件，不删不改。
+    /// 可选 body `{"select":"crash-xxx.log"}`：在目录里选中这份文件（崩溃现场行用），
+    /// 只认目录下的纯文件名，带路径分隔符的一律当没传。
+    /// </summary>
+    private static ApiResponse AppLogOpen(AppState st, ApiRequest req)
     {
         try
         {
             var dir = st.LogDirectory;
             Directory.CreateDirectory(dir);
-            // UseShellExecute：交给外壳按"目录"处理，别自己拼 explorer.exe 参数
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dir)
+
+            string? select = null;
+            if (TryBody(req, out var body, out _))
             {
-                UseShellExecute = true,
+                var name = body["select"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+                if (!string.IsNullOrWhiteSpace(name)
+                    && name.IndexOfAny(new[] { '\\', '/' }) < 0
+                    && string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal))
+                {
+                    var full = Path.Combine(dir, name);
+                    if (File.Exists(full)) select = full;
+                }
+            }
+
+            // UseShellExecute：交给外壳按"目录 / 文件"处理，别自己拼 explorer.exe 参数
+            if (select is not null)
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = $"/select,\"{select}\"",
+                    UseShellExecute = true,
+                });
+            }
+            else
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dir)
+                {
+                    UseShellExecute = true,
+                });
+            }
+            return Ok(new JsonObject
+            {
+                ["ok"] = true,
+                ["dir"] = dir,
+                ["selected"] = select is null ? null : Path.GetFileName(select),
             });
-            return Ok(new JsonObject { ["ok"] = true, ["dir"] = dir });
         }
         catch (Exception e)
         {

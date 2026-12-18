@@ -364,12 +364,27 @@
                 <DockPanel>
                   <Button x:Name="OpenButton" Content="打开目录" DockPanel.Dock="Right"
                           Style="{StaticResource MiniButton}" Click="Open_Click"
-                          ToolTip="在资源管理器中打开日志目录（报障时请附上日志文件）"/>
+                          ToolTip="在资源管理器中打开日志目录（日志与崩溃现场都在这里）"/>
                   <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="当前日志文件" Style="{StaticResource SetTitle}"/>
                     <!-- 路径可能是 `C:\Users\…\ControlCenter\logs` 这种长串：右侧还钉着「打开目录」，
                          不裁就会贴到按钮边上（甚至切在半个字上）。截断用省略号，全长在 ToolTip 里。 -->
                     <TextBlock x:Name="LogPath" Text="读取中…" Style="{StaticResource SetDesc}"
+                               TextTrimming="CharacterEllipsis"/>
+                  </StackPanel>
+                </DockPanel>
+              </Border>
+
+              <!-- 崩溃现场（只有存在 crash-*.log 时才显示）：
+                   未处理异常落下的独立文件；「打开文件」直接在资源管理器里选中最新那份。 -->
+              <Border x:Name="CrashRow" Style="{StaticResource SetRow}" Visibility="Collapsed">
+                <DockPanel>
+                  <Button x:Name="CrashOpenButton" Content="打开文件" DockPanel.Dock="Right"
+                          Style="{StaticResource MiniButton}" Click="CrashOpen_Click"
+                          ToolTip="在资源管理器中选中最新的崩溃现场文件"/>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="崩溃现场" Style="{StaticResource SetTitle}"/>
+                    <TextBlock x:Name="CrashPath" Text="" Style="{StaticResource SetDesc}"
                                TextTrimming="CharacterEllipsis"/>
                   </StackPanel>
                 </DockPanel>
@@ -465,7 +480,7 @@
                 <DockPanel>
                   <Button x:Name="ClearButton" Content="清理" DockPanel.Dock="Right"
                           Style="{StaticResource MiniButtonDanger}" Click="Clear_Click"
-                          ToolTip="删除 logs 目录里的日志文件（当天日志 / 轮转旧档 / 区间导出）；确认框里可选连一键采集的采集包（adopt-*）与本机机型档案一起清"/>
+                          ToolTip="删除 logs 目录里的日志文件（当天日志 / 轮转旧档 / 区间导出 / 崩溃现场）；确认框里可选连一键采集的采集包（adopt-*）与本机机型档案一起清"/>
                   <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="占用空间" Style="{StaticResource SetTitle}"/>
                     <TextBlock x:Name="LogUsage" Text="读取中…" Style="{StaticResource SetDesc}"/>

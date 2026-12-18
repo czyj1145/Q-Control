@@ -15,8 +15,9 @@ namespace QControl.App.Logging;
 /// </para>
 ///
 /// <para>
-/// 文件名前缀 <c>crash-</c> 不在日志清理的三类（cc-*.log / *.old.log / capture-*.log）里，
-/// 不会被「清理日志」或 7 天轮转删掉。写失败返回 null，绝不影响日志兜底本身。
+/// 文件名前缀 <c>crash-</c> 归「日志」一类：占用统计与「清理日志」都算它（见 FileLog.DirStats /
+/// ClearLogs / CrashStats），关于页的日志卡在存在崩溃现场时会单列一行并可一键定位。
+///  写失败返回 null，绝不影响日志兜底本身。
 /// </para>
 /// </summary>
 internal static class CrashDump

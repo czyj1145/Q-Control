@@ -20,6 +20,9 @@
     "file": null,
     "bytes": 0,
     "dropped_lines": 0,
+    "crash_files": 0,
+    "crash_bytes": 0,
+    "crash_file": null,
     "tail": [
       "23:00:01.123 [boot] 启动",
       "23:00:02.456 [loop] 一轮 2.01s"

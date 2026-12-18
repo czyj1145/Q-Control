@@ -5,6 +5,8 @@
   "bytes": 0,
   "cc_files": 0,
   "cc_bytes": 0,
+  "crash_files": 0,
+  "crash_bytes": 0,
   "old_files": 0,
   "old_bytes": 0,
   "cap_files": 0,

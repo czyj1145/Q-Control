@@ -95,15 +95,49 @@ internal static partial class FileLog
     /// <summary>
     /// 日志目录占用（界面「清理」按钮用，也让用户一眼看出日志吃了多少盘）。
     ///
-    /// 只统计**我们自己这三类**：当天/历史 `cc-*.log`、轮转出来的 `cc-*.old.log`、
-    /// 区间导出的 `capture-*.log`。别的一律不碰 —— 用户往这个目录放过东西时不关我们事。
+    /// 只统计**我们自己这几类**：当天/历史 `cc-*.log`、轮转出来的 `cc-*.old.log`、
+    /// 区间导出的 `capture-*.log`、未处理异常落下的崩溃现场 `crash-*.log`。
+    /// 别的一律不碰 —— 用户往这个目录放过东西时不关我们事。
     /// </summary>
     public readonly record struct LogStats(int CcFiles, long CcBytes, int OldFiles, long OldBytes,
-                                           int CapFiles, long CapBytes)
+                                           int CapFiles, long CapBytes, int CrashFiles, long CrashBytes)
     {
-        public int Files => CcFiles + OldFiles + CapFiles;
-        public long Bytes => CcBytes + OldBytes + CapBytes;
+        public int Files => CcFiles + OldFiles + CapFiles + CrashFiles;
+        public long Bytes => CcBytes + OldBytes + CapBytes + CrashBytes;
     }
+
+    /// <summary>
+    /// 崩溃现场文件（`crash-*.log`）的现状：个数、总字节、最新一份的文件名。
+    /// 最新按文件名排（格式 `crash-yyyyMMdd-HHmmss-fff.log`，时间就在名字里）。
+    /// </summary>
+    public static (int Files, long Bytes, string? Latest) CrashStats()
+    {
+        try
+        {
+            var dir = DirectoryPath;
+            if (!Directory.Exists(dir)) return (0, 0, null);
+
+            var files = 0;
+            var bytes = 0L;
+            string? latest = null;
+            foreach (var f in Directory.EnumerateFiles(dir, "crash-*.log"))
+            {
+                var n = Path.GetFileName(f);
+                if (!IsCrashFile(n)) continue;
+                try { bytes += new FileInfo(f).Length; } catch { }
+                files++;
+                if (latest is null || string.CompareOrdinal(n, latest) > 0) latest = n;
+            }
+            return (files, bytes, latest);
+        }
+        catch
+        {
+            return (0, 0, null);
+        }
+    }
+
+    private static bool IsCrashFile(string name)
+        => name.StartsWith("crash-", StringComparison.Ordinal) && name.EndsWith(".log", StringComparison.Ordinal);
 
     public static LogStats DirStats()
     {
@@ -115,6 +149,7 @@ internal static partial class FileLog
             var ccF = 0; var ccB = 0L;
             var oldF = 0; var oldB = 0L;
             var capF = 0; var capB = 0L;
+            var crF = 0; var crB = 0L;
 
             foreach (var f in Directory.EnumerateFiles(dir))
             {
@@ -124,12 +159,14 @@ internal static partial class FileLog
 
                 if (n.StartsWith("capture-", StringComparison.Ordinal) && n.EndsWith(".log", StringComparison.Ordinal))
                 { capF++; capB += len; }
+                else if (IsCrashFile(n))
+                { crF++; crB += len; }
                 else if (n.EndsWith(".old.log", StringComparison.Ordinal))
                 { oldF++; oldB += len; }
                 else if (CcDayRegex().IsMatch(n))
                 { ccF++; ccB += len; }
             }
-            return new LogStats(ccF, ccB, oldF, oldB, capF, capB);
+            return new LogStats(ccF, ccB, oldF, oldB, capF, capB, crF, crB);
         }
         catch
         {
@@ -138,9 +175,9 @@ internal static partial class FileLog
     }
 
     /// <summary>
-    /// 删掉日志目录里我们自己那三类文件（当天日志、轮转旧档、区间导出）。
+    /// 删掉日志目录里我们自己那几类文件（当天日志、轮转旧档、区间导出、崩溃现场）。
     ///
-    /// ⚠️ **只删匹配这三类的文件**，绝不递归、绝不删目录、绝不碰别的文件名 ——
+    /// ⚠️ **只删匹配这几类的文件**，绝不递归、绝不删目录、绝不碰别的文件名 ——
     ///    用户往 logs/ 放过东西时不关我们事（删除是不可逆的，宁可少删）。
     /// ⚠️ 当前正被 writer 开着的当天日志：Windows 上删不掉（共享冲突），
     ///    如实计为"没删掉"，让调用方在回执里说清楚，别假装删了。
@@ -161,6 +198,7 @@ internal static partial class FileLog
                 var mine = (n.StartsWith("capture-", StringComparison.Ordinal)
                             && n.EndsWith(".log", StringComparison.Ordinal))
                            || n.EndsWith(".old.log", StringComparison.Ordinal)
+                           || IsCrashFile(n)
                            || CcDayRegex().IsMatch(n);
                 if (!mine) continue;
 
