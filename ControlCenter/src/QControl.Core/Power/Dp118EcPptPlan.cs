@@ -99,18 +99,49 @@ public static class Dp118EcPptPlan
     /// Orders EC override release writes (0 = hand the field back to firmware defaults).
     /// Firmware defaults depend on the performance mode and may sit below the current
     /// override (office defaults measured 45/45 W), so clearing Fast while an overridden Slow
-    /// is higher would create an invalid Slow &gt; Fast intermediate pair. When both fields are
-    /// overridden, lower Slow to <see cref="MinW"/> first, then clear Fast, then Slow, then SPL.
+    /// is higher would create an invalid Slow &gt; Fast intermediate pair.
+    ///
+    /// When the current mode's firmware defaults are known (<paramref name="firmwareSlowW"/> /
+    /// <paramref name="firmwareFastW"/>), clearing is ordered using those defaults as the
+    /// intermediate values and never writes <see cref="MinW"/>: clearing Slow first is safe
+    /// when the current Fast already covers the firmware Slow; otherwise clearing Fast first
+    /// is safe because firmware Fast ≥ firmware Slow &gt; current Fast ≥ current Slow.
+    /// Only when the defaults are unknown does it fall back to lowering Slow to MinW first.
     /// </summary>
-    public static IReadOnlyList<Dp118EcPowerWrite> PlanRelease(Dp118EcPowerBytes current)
+    public static IReadOnlyList<Dp118EcPowerWrite> PlanRelease(
+        Dp118EcPowerBytes current, int? firmwareSlowW = null, int? firmwareFastW = null)
     {
         var writes = new List<Dp118EcPowerWrite>();
         var slowOverridden = current.Nspt != 0;
         var fastOverridden = current.Nfpt != 0;
-        if (slowOverridden && fastOverridden && current.Nspt != MinW)
-            writes.Add(new(Dp118EcPowerField.Nspt, MinW));
-        if (fastOverridden) writes.Add(new(Dp118EcPowerField.Nfpt, 0));
-        if (slowOverridden) writes.Add(new(Dp118EcPowerField.Nspt, 0));
+        var haveDefaults = firmwareSlowW is { } fwSlow && firmwareFastW is { } fwFast
+                           && fwSlow is >= MinW and <= MaxW && fwFast is >= MinW and <= MaxFpptW
+                           && fwSlow <= fwFast;
+
+        if (slowOverridden && fastOverridden)
+        {
+            if (haveDefaults)
+            {
+                if (current.Nfpt >= firmwareSlowW!.Value)
+                {
+                    writes.Add(new(Dp118EcPowerField.Nspt, 0)); // → firmware Slow ≤ current Fast
+                    writes.Add(new(Dp118EcPowerField.Nfpt, 0)); // → firmware Fast ≥ firmware Slow
+                }
+                else
+                {
+                    writes.Add(new(Dp118EcPowerField.Nfpt, 0)); // → firmware Fast ≥ firmware Slow > current Fast
+                    writes.Add(new(Dp118EcPowerField.Nspt, 0)); // → firmware Slow ≤ firmware Fast
+                }
+            }
+            else
+            {
+                if (current.Nspt != MinW) writes.Add(new(Dp118EcPowerField.Nspt, MinW));
+                writes.Add(new(Dp118EcPowerField.Nfpt, 0));
+                writes.Add(new(Dp118EcPowerField.Nspt, 0));
+            }
+        }
+        else if (slowOverridden) writes.Add(new(Dp118EcPowerField.Nspt, 0));
+        else if (fastOverridden) writes.Add(new(Dp118EcPowerField.Nfpt, 0));
         if (current.Nspl != 0) writes.Add(new(Dp118EcPowerField.Nspl, 0));
         return writes;
     }

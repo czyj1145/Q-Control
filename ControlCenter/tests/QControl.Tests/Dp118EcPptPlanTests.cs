@@ -108,9 +108,10 @@ public class Dp118EcPptPlanTests
     }
 
     [Fact]
-    public void ReleaseLowersSlowBeforeClearingFastWhenBothFieldsAreOverridden()
+    public void ReleaseWithoutDefaultsLowersSlowBeforeClearingFastAsFallback()
     {
-        // 办公档固件默认 45/45：若直接清 Fast，仍覆盖的 Slow 90 会高于新 Fast 45。
+        // 没有当前档固件默认值时只能退回旧做法：先把 Slow 压到下限 15 W 再清。
+        // 调用方必须对失败自动重试，否则残留 15 W 会把 CPU 卡在低功耗。
         var plan = Dp118EcPptPlan.PlanRelease(new(55, 90, 95));
         Assert.Equal([
             new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, Dp118EcPptPlan.MinW),
@@ -118,6 +119,65 @@ public class Dp118EcPptPlanTests
             new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, 0),
             new Dp118EcPowerWrite(Dp118EcPowerField.Nspl, 0),
         ], plan);
+    }
+
+    [Fact]
+    public void ReleaseWithDefaultsNeverWritesMinimumWhenConfigEqualsOfficeDefaults()
+    {
+        // 配置 1 = 45/45/45、当前办公档固件默认 45/45：清空全程保持 45 W，不出现 15 W。
+        var plan = Dp118EcPptPlan.PlanRelease(new(45, 45, 45), 45, 45);
+        Assert.Equal([
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, 0),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nfpt, 0),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspl, 0),
+        ], plan);
+        Assert.DoesNotContain(plan, w => w.Watts == Dp118EcPptPlan.MinW && w.Watts != 0);
+    }
+
+    [Fact]
+    public void ReleaseWithDefaultsClearsSlowFirstWhenCurrentFastCoversFirmwareSlow()
+    {
+        // 游戏档默认 65/102，当前覆盖 75/90/108：先清 Slow → 65（≤108），再清 Fast → 102。
+        var plan = Dp118EcPptPlan.PlanRelease(new(75, 90, 108), 65, 102);
+        Assert.Equal([
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, 0),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nfpt, 0),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspl, 0),
+        ], plan);
+        Assert.True(65 <= 108, "清 Slow 后 Slow=固件默认 65 ≤ 当前 Fast 108");
+        Assert.True(65 <= 102, "清 Fast 后 Slow=65 ≤ 固件默认 Fast 102");
+    }
+
+    [Fact]
+    public void ReleaseWithDefaultsClearsFastFirstWhenCurrentFastBelowFirmwareSlow()
+    {
+        // 游戏档默认 65/102，当前覆盖 50/40/45（Fast 低于固件 Slow）：先清 Fast → 102（≥40），再清 Slow → 65。
+        var plan = Dp118EcPptPlan.PlanRelease(new(50, 40, 45), 65, 102);
+        Assert.Equal([
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nfpt, 0),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, 0),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspl, 0),
+        ], plan);
+        Assert.True(40 <= 102, "清 Fast 后 Slow=40 ≤ 固件默认 Fast 102");
+        Assert.True(65 <= 102, "清 Slow 后 Slow=65 ≤ Fast 102");
+    }
+
+    [Fact]
+    public void ReleaseWithDefaultsSkipsUnusedFieldsAndFallsBackOnBadDefaults()
+    {
+        Assert.Equal([new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, 0)],
+            Dp118EcPptPlan.PlanRelease(new(0, 40, 0), 45, 45));
+        Assert.Equal([new Dp118EcPowerWrite(Dp118EcPowerField.Nfpt, 0)],
+            Dp118EcPptPlan.PlanRelease(new(0, 0, 50), 45, 45));
+        Assert.Empty(Dp118EcPptPlan.PlanRelease(new(0, 0, 0), 45, 45));
+
+        // 档案默认值写坏（sPPT > fPPT 或越界）⇒ 当没有默认值，退回旧的保守顺序。
+        Assert.Equal([
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, Dp118EcPptPlan.MinW),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nfpt, 0),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspt, 0),
+            new Dp118EcPowerWrite(Dp118EcPowerField.Nspl, 0),
+        ], Dp118EcPptPlan.PlanRelease(new(50, 40, 45), 70, 65));
     }
 
     [Fact]
@@ -136,5 +196,26 @@ public class Dp118EcPptPlanTests
             Dp118EcPptPlan.PlanRelease(new(0, 0, 50)));
 
         Assert.Empty(Dp118EcPptPlan.PlanRelease(new(0, 0, 0)));
+    }
+
+    [Fact]
+    public void EmbeddedR16ProDefaultsDescendFromConfigOneToThree()
+    {
+        var profile = QControl.Core.Data.EmbeddedData.ReadObject("devices/colorfire-r16-pro.json");
+        var power = profile["power"];
+        var beast = AmdCpuProfile.ParseMode(power, "beast");
+        var game = AmdCpuProfile.ParseMode(power, "game");
+        var office = AmdCpuProfile.ParseMode(power, "office");
+        Assert.Equal(new AmdCpuProfile(75, 90, 108), beast);
+        Assert.Equal(new AmdCpuProfile(55, 65, 102), game);
+        Assert.Equal(new AmdCpuProfile(45, 45, 45), office);
+
+        // 配置 1/2/3 的初始值依次取狂暴/游戏/办公 ⇒ 功耗从高到低。
+        Assert.Equal("beast", AmdCpuProfile.ModeKeyForApmd(0));
+        Assert.Equal("game", AmdCpuProfile.ModeKeyForApmd(1));
+        Assert.Equal("office", AmdCpuProfile.ModeKeyForApmd(2));
+        Assert.True(beast!.SplW > game!.SplW && game.SplW > office!.SplW);
+        Assert.True(beast.SpptW > game.SpptW && game.SpptW > office.SpptW);
+        Assert.True(beast.FpptW > game.FpptW && game.FpptW > office.FpptW);
     }
 }

@@ -31,6 +31,16 @@ public sealed partial class AppState
     private long _amdLiveAt;
     private JsonObject? _amdLiveCache;
 
+    /// <summary>
+    /// 总开关关闭后 EC 覆盖还没完全交回（EC 超时 / 事务异常等）：采样拍每 5 秒重试，
+    /// 直到字段真正清零。否则失败前写进去的中间值（旧逻辑会把 sPPT 先压到 15 W）
+    /// 会把 CPU 一直卡在低功耗，且开关关着时没有任何路径会再动它。
+    /// </summary>
+    private bool _amdReleasePending;
+    private long _amdReleaseRetryAt;
+    private string? _amdReleaseLastLog;
+    private bool _amdOffChecked;
+
     /// <summary>该套已保存的 AMD 配置（null = 还没配过 ⇒ 跟随固件默认）。</summary>
     public AmdCpuProfile? AmdCpuConfigFor(string key)
         => AmdCpuProfile.Parse(_model.Get("cpu", "profiles", key));
@@ -43,10 +53,12 @@ public sealed partial class AppState
     public AmdCpuProfile? InitialAmdCpuConfig(string key)
     {
         var mode = Array.IndexOf(CpuConfigKeys, key) switch { 0 => "beast", 1 => "game", 2 => "office", _ => null };
-        if (mode is null) return null;
-        var node = (_device.Raw["power"] as JsonObject)?["amd_ppt_by_mode"]?[mode];
-        return AmdCpuProfile.Parse(node);
+        return AmdCpuProfile.ParseMode(_device.Raw["power"], mode);
     }
+
+    /// <summary>当前 EC 性能档对应的档案固件默认功耗（缺项 ⇒ null，不猜）。</summary>
+    private AmdCpuProfile? AmdFirmwareDefaultsForApmd(int apmd)
+        => AmdCpuProfile.ParseMode(_device.Raw["power"], AmdCpuProfile.ModeKeyForApmd(apmd));
 
     /// <summary>启动时补齐 AMD 三套的初始值（只写配置，不碰硬件）。</summary>
     public void EnsureAmdCpuConfigs()
@@ -123,7 +135,7 @@ public sealed partial class AppState
         return null;
     }
 
-    /// <summary>切总开关：开 = 立刻套用当前那套；关 = 把 EC 覆盖交回固件默认。</summary>
+    /// <summary>切总开关：开 = 立刻套用当前那套；关 = 把 EC 覆盖交回固件默认（失败会持续重试）。</summary>
     private void SetAmdCpuConfigEnabled(bool enabled)
     {
         if (enabled)
@@ -133,6 +145,9 @@ public sealed partial class AppState
                 _cpuApplied = null;
                 _cpuLastError = null;
                 _cpuRetryAt = 0;
+                _amdReleasePending = false;
+                _amdReleaseLastLog = null;
+                _amdOffChecked = false;
             }
             ApplyActiveCpuConfig(force: true);
             return;
@@ -143,39 +158,113 @@ public sealed partial class AppState
             _cpuApplied = null;
             _cpuLastError = null;
             _cpuRetryAt = 0;
-            if (!AmdPptSupported) return;
+            _amdOffChecked = true;
+            _amdReleaseLastLog = null;
+            if (!AmdPptSupported)
+            {
+                _amdReleasePending = false;
+                return;
+            }
             try
             {
                 if (AmdWriteBlockedReason() is { } blocked)
                 {
-                    Console.Error.WriteLine("[cpu] 总开关已关闭，但未释放 AMD EC 覆盖：" + blocked);
+                    _amdReleasePending = true;
+                    _amdReleaseRetryAt = Environment.TickCount64 + AmdReleaseRetryMs;
+                    Console.Error.WriteLine("[cpu] 总开关已关闭，但未释放 AMD EC 覆盖：" + blocked
+                                            + "（之后自动重试，期间不重放配置）");
                     return;
                 }
-                var released = ReleaseAmdOverrides();
-                if (released && AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } live)
+                if (!ReleaseAmdOverrides())
                 {
-                    if (AmdBaselineMismatch(live) is { } mismatch)
-                        Console.Error.WriteLine("[cpu] 总开关已关闭，但 AMD 读回与固件基线不符：" + mismatch);
+                    _amdReleasePending = true;
+                    _amdReleaseRetryAt = Environment.TickCount64 + AmdReleaseRetryMs;
+                    Console.Error.WriteLine("[cpu] 总开关已关闭，但 AMD EC 覆盖未完全交回"
+                                            + "（之后自动重试，期间不重放配置）");
+                    return;
                 }
+                _amdReleasePending = false;
                 CpuPowerBoot.SaveAmd(null, null, null);
                 CpuPowerBoot.CommitNow("[cpu] 总开关已关闭：清除待确认写入标记");
-                Console.WriteLine(released
-                    ? "[cpu] 总开关已关闭：AMD EC 覆盖已交回固件默认"
-                    : "[cpu] 总开关已关闭：释放 AMD EC 覆盖未确认（硬件维持当前值；总开关关闭期间不会重放）");
+                if (AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } live
+                    && AmdBaselineMismatch(live) is { } mismatch)
+                    Console.Error.WriteLine("[cpu] 总开关已关闭，但 AMD 读回与固件基线不符：" + mismatch);
+                Console.WriteLine("[cpu] 总开关已关闭：AMD EC 覆盖已交回固件默认");
             }
             catch (Exception e)
             {
+                _amdReleasePending = true;
+                _amdReleaseRetryAt = Environment.TickCount64 + AmdReleaseRetryMs;
                 Console.Error.WriteLine("[cpu] 总开关已关闭，交回固件失败：" + e.Message
-                                        + "（硬件维持当前值；总开关关闭期间不会重放）");
+                                        + "（之后自动重试，期间不重放配置）");
             }
         }
+    }
+
+    /// <summary>关总开关后释放失败的重试间隔：别把 EC 打满，也别让残留覆盖长期留在硬件里。</summary>
+    private const long AmdReleaseRetryMs = 5_000;
+
+    /// <summary>关总开关状态下补交回（采样拍调用，已持 <c>_cpuGate</c>）。</summary>
+    private void RetryAmdReleaseLocked()
+    {
+        _amdReleaseRetryAt = Environment.TickCount64 + AmdReleaseRetryMs;
+        try
+        {
+            if (AmdWriteBlockedReason() is { } blocked)
+            {
+                LogAmdReleasePending(blocked);
+                return;
+            }
+            if (!ReleaseAmdOverrides())
+            {
+                LogAmdReleasePending("EC 覆盖未完全清零");
+                return;
+            }
+            _amdReleasePending = false;
+            _amdReleaseLastLog = null;
+            CpuPowerBoot.SaveAmd(null, null, null);
+            CpuPowerBoot.CommitNow("[cpu] 总开关关闭期间：清除待确认写入标记");
+            if (AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } live
+                && AmdBaselineMismatch(live) is { } mismatch)
+                Console.Error.WriteLine("[cpu] 总开关关闭期间交回完成，但 AMD 读回与固件基线不符：" + mismatch);
+            Console.WriteLine("[cpu] 总开关关闭期间：AMD EC 覆盖已自动交回固件默认");
+        }
+        catch (Exception e)
+        {
+            LogAmdReleasePending(e.Message);
+        }
+    }
+
+    /// <summary>同一原因只打一行日志，避免每 5 秒刷屏；原因变了再报。</summary>
+    private void LogAmdReleasePending(string why)
+    {
+        if (why == _amdReleaseLastLog) return;
+        _amdReleaseLastLog = why;
+        Console.Error.WriteLine("[cpu] 总开关关闭中，交回固件尚未完成：" + why
+                                + "（每 5 秒自动重试，期间不重放配置）");
     }
 
     /// <summary>采样每拍调（在 <c>_cpuGate</c> 内）：套用当前选中的 AMD 配置。</summary>
     private void ApplyActiveAmdCpuConfigLocked(bool force)
     {
         var key = ActiveCpuConfig;
-        if (!CpuConfigEnabled) return;      // 总开关关着：一个字节都不写
+        if (!CpuConfigEnabled)
+        {
+            // 总开关关着：不重放配置；但残留覆盖必须继续交回（含上次进程失败 / 上次启动时
+            // 就已关着的情况），否则会一直卡在释放中间态。首次进入只查一次，EC 全 0 时就是一次读。
+            if (!_amdOffChecked)
+            {
+                _amdOffChecked = true;
+                _amdReleasePending = AmdPptSupported;
+                _amdReleaseRetryAt = 0;
+                _amdReleaseLastLog = null;
+            }
+            if (_amdReleasePending && Environment.TickCount64 >= _amdReleaseRetryAt)
+                RetryAmdReleaseLocked();
+            return;
+        }
+        _amdOffChecked = false;
+        _amdReleasePending = false;
         if (!AmdPptSupported) return;       // 未适配的 AMD 机型：只读不写
         if (!force && key == _cpuApplied) return;
         if (!force && Environment.TickCount64 < _cpuRetryAt) return;
@@ -282,36 +371,58 @@ public sealed partial class AppState
 
     /// <summary>
     /// 把 EC 覆盖字段写回 0/0/0（交回固件默认）。写入顺序由 <see cref="Dp118EcPptPlan.PlanRelease"/>
-    /// 排定：固件默认的 Slow/Fast 随性能档变化（办公档实测 45/45 W），直接先清 Fast 可能让
-    /// 仍被覆盖的 Slow 高于新的 Fast；两个字段都有覆盖时先临时把 Slow 压到下限再清。
+    /// 按**当前性能档的档案固件默认值**排定（狂暴 / 游戏 / 办公各自的 sPPT / fPPT）：
+    /// 中间态直接用固件默认值过渡，不再写 15 W 下限 —— 旧逻辑在清空途中失败会把 CPU
+    /// 锁在 15 W，且开关关着时没有任何路径会再改它（2026-12-18 反馈）。
     /// </summary>
     private bool ReleaseAmdOverrides()
     {
         if (AmdWriteBlockedReason() is { } blocked) throw new IOException(blocked);
         var ec = EcRamPort.ReadDp118Power(AmdPptProfile);
         if (ec.Apmd > 2) throw new InvalidDataException($"EC 性能档读数异常（APMD={ec.Apmd}）。");
-        if (ec.Nspl == 0 && ec.Nspt == 0 && ec.Nfpt == 0) return true;
 
-        var plan = Dp118EcPptPlan.PlanRelease(new Dp118EcPowerBytes(ec.Nspl, ec.Nspt, ec.Nfpt));
+        var defaults = AmdFirmwareDefaultsForApmd(ec.Apmd);
+        if (ec.Nspl == 0 && ec.Nspt == 0 && ec.Nfpt == 0)
+        {
+            // 覆盖字段已全 0 = 已交回固件。核对一下 SMU 读回是否与当前档固件默认一致；
+            // 不一致只提示（可能是别的控制源或 BIOS 策略不同），不再把它当"没释放"反复重试。
+            if (defaults is { } d0
+                && AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } settled
+                && (Math.Abs(settled.Slow - d0.SpptW) > 0.6f || Math.Abs(settled.Fast - d0.FpptW) > 0.6f))
+                Console.Error.WriteLine($"[cpu] AMD EC 覆盖已为 0，但 SMU 读回（{settled.Describe()}）"
+                                        + $"与当前档固件默认（{d0.Summary()}）不一致");
+            InvalidateAmdLive();
+            return true;
+        }
+
+        var plan = Dp118EcPptPlan.PlanRelease(
+            new Dp118EcPowerBytes(ec.Nspl, ec.Nspt, ec.Nfpt), defaults?.SpptW, defaults?.FpptW);
         foreach (var write in plan)
         {
             var rb = EcRamPort.WriteDp118PptByte(write.Field, write.Watts, AmdPptProfile);
             if (rb.Apmd != ec.Apmd || ReadBack(rb, write.Field) != write.Watts) return false;
 
             if (write.Field == Dp118EcPowerField.Nspl) continue;   // 恢复哨兵，无 SMU 回读可等
-            if (write.Field == Dp118EcPowerField.Nspt && write.Watts != 0)
+            if (write.Watts != 0)
             {
+                // 仅档案缺该档固件默认值时才会走到的旧式"先压到下限"中间步。
                 WaitFor(x => x.Slow <= write.Watts + 0.5f && x.Slow <= x.Fast + 0.01f,
                     "释放前压低 sPPT 后 SMU Slow 未跟随。");
             }
             else if (write.Field == Dp118EcPowerField.Nfpt)
             {
-                WaitFor(x => x.Fast is >= 15 and <= 300 && x.Slow <= x.Fast + 0.01f,
+                WaitFor(x => (defaults is { } d
+                                 ? Math.Abs(x.Fast - d.FpptW) <= 0.6f
+                                 : x.Fast is >= 15 and <= 300)
+                             && x.Slow <= x.Fast + 0.01f,
                     "释放 fPPT 后 SMU Fast 未回到固件默认。");
             }
             else
             {
-                WaitFor(x => x.Slow is >= 15 and <= 300 && x.Slow <= x.Fast + 0.01f,
+                WaitFor(x => (defaults is { } d
+                                 ? Math.Abs(x.Slow - d.SpptW) <= 0.6f
+                                 : x.Slow is >= 15 and <= 300)
+                             && x.Slow <= x.Fast + 0.01f,
                     "释放 sPPT 后 SMU Slow 未回到固件默认。");
             }
         }
@@ -461,7 +572,12 @@ public sealed partial class AppState
                 if (AmdWriteBlockedReason() is { } blocked)
                     return new JsonObject { ["ok"] = false, ["error"] = blocked };
                 if (!ReleaseAmdOverrides())
+                {
+                    // 释放可能写了一半：让采样下一拍按已保存配置重放一次，把硬件拉回一致状态。
+                    _cpuApplied = null;
+                    _cpuRetryAt = 0;
                     return new JsonObject { ["ok"] = false, ["error"] = "释放 EC 覆盖时性能档发生变化，未复位。" };
+                }
 
                 var clearedActive = _model.Set(["cpu", "profiles", key], null).Ok;
                 CpuPowerBoot.SaveAmd(null, null, null);
@@ -490,6 +606,9 @@ public sealed partial class AppState
             }
             catch (Exception ex)
             {
+                // 同 Release 失败：EC 可能已部分写入，下一拍重放已保存配置恢复一致。
+                _cpuApplied = null;
+                _cpuRetryAt = 0;
                 return new JsonObject { ["ok"] = false, ["error"] = ex.Message };
             }
         }

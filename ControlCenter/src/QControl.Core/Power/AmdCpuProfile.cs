@@ -36,5 +36,20 @@ public sealed record AmdCpuProfile(int SplW, int SpptW, int FpptW)
         ["spl_w"] = SplW, ["sppt_w"] = SpptW, ["fppt_w"] = FpptW
     };
 
+    /// <summary>
+    /// 从机型档案的 <c>power.amd_ppt_by_mode[档]</c> 取该档固件默认功耗。
+    /// 档位键：<c>beast</c> / <c>game</c> / <c>office</c>；缺项或写坏 ⇒ null（不猜）。
+    /// </summary>
+    public static AmdCpuProfile? ParseMode(JsonNode? power, string? modeKey)
+    {
+        if (power is not JsonObject p || string.IsNullOrEmpty(modeKey)) return null;
+        if (p["amd_ppt_by_mode"] is not JsonObject modes) return null;
+        return Parse(modes[modeKey]);
+    }
+
+    /// <summary>EC 性能档 APMD → 系统模式键（0 狂暴 / 1 游戏 / 2 办公，与 0x0300 同值）。</summary>
+    public static string? ModeKeyForApmd(int apmd)
+        => apmd switch { 0 => "beast", 1 => "game", 2 => "office", _ => null };
+
     public string Summary() => $"SPL {SplW} / sPPT {SpptW} / fPPT {FpptW} W";
 }

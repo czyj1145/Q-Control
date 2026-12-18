@@ -72,7 +72,13 @@
       "board_manufacturer": "COLORFIRE",
       "board_product": "R16 Pro",
       "bios_version": "DP118"
-    }
+    },
+    "amd_ppt_by_mode": {
+      "beast": { "spl_w": 75, "sppt_w": 90, "fppt_w": 108 },
+      "game": { "spl_w": 55, "sppt_w": 65, "fppt_w": 102 },
+      "office": { "spl_w": 45, "sppt_w": 45, "fppt_w": 45 }
+    },
+    "amd_ppt_by_mode_note": "三档固件默认功耗（EC 覆盖字段 0x29/0x2A/0x2B 全为 0 时 SMU PM 表读回，2026-12-18 实机逐档实测）：狂暴 75/90/108、游戏 55/65/102、办公 45/45/45 W。CPU 配置 1/2/3 的初始值依次取狂暴/游戏/办公，保证配置 1 功耗最高、配置 3 最低；关总开关交回固件时也按当前档这一份排清空顺序，不再写 15 W 中间态。"
   },
   "caps": {
     "fan_count": 2,
