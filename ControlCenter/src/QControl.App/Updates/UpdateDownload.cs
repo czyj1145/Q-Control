@@ -368,8 +368,13 @@ internal sealed class UpdateDownload
                 var probes = await ProbeAllAsync(channels, ct).ConfigureAwait(false);
                 var ranked = DownloadChannelPicker.Rank(probes);
                 ordered = ranked.Count > 0 ? ranked : channels;
+                // Rank 把全部通道判为不可用时 ordered 退回原列表，其中可能包含
+                // 测速失败的通道 —— FirstOrDefault 会拿到 default(ChannelProbe)，
+                // 让首屏 ETA 一直停在 0。取一遍实测里最快的那条兜底。
                 var winner = probes.FirstOrDefault(p => p.Channel == ordered[0]);
-                seedRate = winner.BytesPerSecond;          // 首屏就有 ETA，不用等满 1 秒采样
+                seedRate = winner.Channel is not null
+                    ? winner.BytesPerSecond
+                    : probes.Count > 0 ? probes.Max(p => p.BytesPerSecond) : 0;
                 Log("通道测速后顺序：" + string.Join(" → ", ordered.Select(c => c.Name)));
             }
 
