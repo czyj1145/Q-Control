@@ -101,6 +101,20 @@ internal partial class BootWindow : Window
         Log.Info("用户点了取消");
     }
 
+    /// <summary>安装流程结束后释放 CTS（它带内核等待句柄，不能留给终结器）。取消键要先 Cancel，不能提前 Dispose。</summary>
+    private void DisposeCts()
+    {
+        var cts = _cts;
+        _cts = null;
+        cts?.Dispose();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        DisposeCts();
+        base.OnClosed(e);
+    }
+
     private void OnWebClick(object sender, RoutedEventArgs e) => OpenDownloadPage();
 
     private void TryClose()
@@ -156,6 +170,7 @@ internal partial class BootWindow : Window
         {
             Log.Info("下载已取消");
             _busy = false;
+            DisposeCts();
             ShowPrompt();
             return;
         }
@@ -163,6 +178,7 @@ internal partial class BootWindow : Window
         {
             Log.Error("安装运行时失败：" + ex.Message);
             _busy = false;
+            DisposeCts();
             ShowFail(ex.Message);
             return;
         }
@@ -170,11 +186,13 @@ internal partial class BootWindow : Window
         {
             Log.Error("安装运行时出错", ex);
             _busy = false;
+            DisposeCts();
             ShowFail("安装时出错：" + ex.Message + "\n\n日志：" + Log.LogPath);
             return;
         }
 
         _busy = false;
+        DisposeCts();     // 下载 / 安装任务已经结束，CTS 不再需要（取消键也用不上了）
 
         // 运行时齐了：把控制权交给主程序。这一步失败也要说清楚 ——
         // 否则又是"装了半天，双击还是没反应"。
