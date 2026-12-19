@@ -283,6 +283,11 @@ public partial class CoolView : UserControl
         var ec = status?.Ec;
         var guard = _fan?.Guard;
         var link = ec?.LinkState;
+        // 总闸开着、档案没有风扇写命令（固件不认 UFA）：风扇卡死自救只判定、不动手，
+        // 但 EC 看门狗照常生效 —— 保护行不能笼统说成「风扇卡死自救 + EC 看门狗」。
+        var caps = status?.Device?.Caps;
+        var noFanWrite = caps?.Writes == true
+                         && caps.FanManual != true && caps.FanCurve != true;
 
         string text, tone;
         string? tip = null;
@@ -351,6 +356,15 @@ public partial class CoolView : UserControl
             tone = "DimBrush";
             tip = "`presets.fan.guard.enabled` 被关掉了：风扇卡死时不再自动处理。"
                 + "\nEC 停写保护（断路器）与这个开关无关，仍然生效。";
+        }
+        else if (noFanWrite)
+        {
+            text = "已启用 · 本机固件不支持接管，只告警";
+            tone = "DimBrush";
+            tip = "温度 / 转速监测与 EC 看门狗一直在跑：连续几次读写不到应答就暂停写入、"
+                + "冷却后自己探回来。"
+                + "\n但这台固件不提供风扇转速控制（档案没有 0x0205 / 0x0206）："
+                + "风扇卡死自救只判定、不会下发接管命令，转速由固件自己按温度调。";
         }
         else if (guard is null && link is null)
         {
@@ -725,8 +739,9 @@ public partial class CoolView : UserControl
         // 原厂占用 EC 时转速**必然**是空的（我们一条命令都不发），但「保护」那一行
         // 正是解释"为什么这里没有转速"的唯一地方，不能被 `fans` 一起藏掉。
         var contended = status?.Ec?.Contended == true;
+        var writes = caps.Writes == true;
         var sig = manual + "|" + curve + "|" + native + "|" + fans + "|" + temps + "|" + fanCount
-                  + "|" + debugSys + "|" + contended;
+                  + "|" + debugSys + "|" + contended + "|" + writes;
         if (sig == _capsSig) return;
         _capsSig = sig;
 
@@ -761,8 +776,12 @@ public partial class CoolView : UserControl
         //                              2026-12-13 隐星 G15 24 现场：0x0205 写 100% 转速不动）；
         //   · 偏移没标定            ⇒ 采集一次即可。
         var noWrites = !manual && !curve;
+        // 总闸开着、档案两项能力都假 = 这台固件不提供风扇写命令（ZERO NLZE：0x0205 写进去全是
+        // WMI 常规故障）。卡头那颗「自定义风扇」也一起收掉 —— 留着一个点了必被拒的开关等于摆假功能。
+        // 用户自己在设置里关掉 EC 总闸时（writes=false）保持原样，设置页才是回去的入口。
+        CurveGate.Visibility = noWrites && writes ? Visibility.Collapsed : Visibility.Visible;
         CoolNote.Visibility = noWrites ? Visibility.Visible : Visibility.Collapsed;
-        CoolNote.Text = native && caps.Writes == true
+        CoolNote.Text = native && writes
             ? "本机固件不提供风扇转速控制（原厂控制中心也没有这一项）：转速与温度照常显示"
             : native
                 ? "EC 写入已在「设置 · EC 控制」里关闭：风扇曲线与手动控制暂时不显示，读数照常"

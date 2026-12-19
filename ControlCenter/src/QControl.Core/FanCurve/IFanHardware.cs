@@ -15,6 +15,17 @@ public interface IFanHardware
     /// <summary>机型层面的最终写许可（`Device.WritesAllowed`）。</summary>
     bool WritesAllowed { get; }
 
+    /// <summary>
+    /// 这台机器有没有风扇写命令（档案声明了 `ec.cmd.fan`）。默认 true：测试桩与旧实现不受影响。
+    ///
+    /// <para>
+    /// 档案把 `0x0205` 摘掉 = 固件不认用户自定义风扇（2026-12-19 雷神 ZERO NLZE：`0x0205` 写进去
+    /// 全是 WMI「常规故障」，`0x0201` 的 a0=269 低于原厂 512 门槛）。这时引擎必须**拒绝启动** ——
+    /// 线程硬跑起来只会每拍抛「档案没有声明 ec.cmd.fan」，30 轮后自停，界面还显示过「运行中」。
+    /// </para>
+    /// </summary>
+    bool CanWriteFan => true;
+
     /// <summary>当前进程是不是管理员 —— 非管理员时 EC 写"被接受但不生效"。</summary>
     bool AdminOk { get; }
 

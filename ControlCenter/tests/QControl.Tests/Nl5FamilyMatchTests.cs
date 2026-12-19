@@ -150,12 +150,14 @@ public class Nl5FamilyMatchTests
     }
 
     [Fact]
-    public void 雷神ZERO_NLZE_键盘只有亮度加两颗独立灯_能力对齐NL5()
+    public void 雷神ZERO_NLZE_键盘只有亮度加两颗独立灯_风扇交给固件()
     {
         // 采集包 adopt-ZERO-20261202-232415 的 identity 原样：板号 NLZE、型号名 ZERO、BIOS TP185。
         // 2026-12-09 用户确认这台键盘就是只能调亮度（与 12-02 首次结论一致）：没有分区背光、
         // 也不是单区可调色，能调颜色的只有 Logo(8) 与尾灯(7)。
-        // 性能档 / 风扇 / 显卡模式与 NL5 一致，不必再实机验证。
+        // 性能档 / 显卡模式与 NL5 一致；风扇控制不开放 —— 2026-12-19 采集包
+        // adopt-ZERO-20261219-001212：0x0205 写 53/41 与 100/100 全是 WMI「常规故障」，
+        // 0x0201 的 a0=269 低于原厂 512 门槛（这台固件没有用户自定义风扇）。
         var ident = new JsonObject
         {
             ["system_vendor"] = "THUNDEROBOT",
@@ -180,14 +182,18 @@ public class Nl5FamilyMatchTests
         // Logo / 尾灯是键盘之外的两颗，不占分区
         Assert.Equal(8, dev.ExtraLightAddrs["logo"]);
         Assert.Equal(7, dev.ExtraLightAddrs["tail"]);
-        // 性能 / 风扇 / 显卡与 NL5 一致
+        // 性能 / 显卡与 NL5 一致；风扇写命令（0x0205 / 0x0206）不声明，能力表两项为假
         Assert.Equal(["office", "game", "beast"], dev.Caps()["perf_modes"]!.AsArray()
                                                         .Select(x => x!.GetValue<string>()).ToArray());
-        Assert.True(dev.Caps()["fan_manual"]!.GetValue<bool>());
-        Assert.True(dev.Caps()["fan_curve"]!.GetValue<bool>());
+        Assert.False(dev.Caps()["fan_manual"]!.GetValue<bool>());
+        Assert.False(dev.Caps()["fan_curve"]!.GetValue<bool>());
         Assert.True(dev.Caps()["gfx_switch"]!.GetValue<bool>());
         Assert.Equal([1, 2, 3], dev.Caps()["gfx_modes"]!.AsArray()
                                      .Select(x => x!.GetValue<int>()).ToArray());
+        var ec = dev.Raw["ec"]!.AsObject();
+        Assert.Null(ec["cmd"]!["fan"]);                 // 没有 0x0205：任何调用点都发不出去
+        Assert.Null(ec["cmd"]!["omcc"]);                // 没有 0x0206：不会在 EC 里留 OMCC=1 的半状态
+        Assert.DoesNotContain("0x0206", string.Join(",", ec["confirm_required"]!.AsArray().Select(x => x!.GetValue<string>())));
         // `/api/device` 的形态也一起钉住：界面 / 排障都读这一段
         var view = dev.View();
         Assert.Equal("brightness", view["backlight"]!["mode"]!.GetValue<string>());

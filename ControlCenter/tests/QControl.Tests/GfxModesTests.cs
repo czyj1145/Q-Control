@@ -25,11 +25,14 @@ public class GfxModesTests
     }
 
     [Fact]
-    public void 猎刃16没确认过集显_白名单只有两档()
+    public void 猎刃16显卡三档齐全_与NL5同口径()
     {
+        // 2026-11-30 曾因没有实机确认过集显输出只列 [1,2]；2026-12-19 确认 40 系原厂控制台
+        // 三档齐全（采集包 adopt-R16-20261219-122832：R16 / 板号 NLY / BIOS TP125T10 /
+        // RTX 4060 / SKU 52 / a0=512）⇒ 补回 3，与同模具 NL5 同口径。
         var modes = Dev("thunderobot-leiren16").Caps()["gfx_modes"]!.AsArray()
             .Select(x => x!.GetValue<int>()).ToArray();
-        Assert.Equal([1, 2], modes);
+        Assert.Equal([1, 2, 3], modes);
     }
 
     [Fact]

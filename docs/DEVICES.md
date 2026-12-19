@@ -15,6 +15,8 @@
 > - 2026-12-14：采集报告里「加 CPU 负载」那一段不再只用来**补缺**温度，也用来**补强**已有的结论（`EcLayoutAdvisor.WithLoadTemps`）。起因是 G15 24 那份包：空闲窗口里 `status@4` 16 帧一直是 55，报告只给了「数值逐帧对得上」的中等信心，还附一句「没证明它会跟着温度走」—— 而同一份采集的负载段里它从 55 升到 87（同刻 CPU 91 ℃），证据早就在包里。现在：负载段把同一路认得更强就换掉那条结论（`medium` → `high`），只认出泛字段 `temp` 就把「这一路在负载里动起来了（值域 55~87）」写进理由，字段与偏移都不动；只升不降，`extra` 不比原结论强就一个字都不改。**判 EC 温度字段要看负载段**：EC 报的是平滑值，空闲窗口里它几乎不动，拿它跟逐帧瞬时温度比会误判成「这个字段不会变」—— 这次就是这么误判的，档案备注一度写成「不像 CPU 温度」。
 > - 2026-12-12：七彩虹 隐星 G15 24（COLORFUL / 板号 G15 24 / BIOS DQ131 / i7-13620H + RTX 4060 / SKU 0x30）**并进 `colorful-g15`，不另立档案**。它不是 12-10 那台 G15（型号名、板号、BIOS 版本与厂商、显卡、SKU 都不同），但能力表逐项相同：布局同表、`0x0300` 写 0/1/2 读回全一致、显卡三档按用户确认列 [1,2,3]，写 `0x0100` 同样让 EC 8 秒不返回、此后 status 读不到、原厂窗口 25 秒画不出来（与 12-10 现场同一现象）⇒ 命令表里没有 `0x0100`；键盘按用户确认的 G15 同口径 —— 背光只有键盘、只能调节亮度（无分区彩色、无 Logo / 尾灯）⇒ `kb_zones 0`、`keyboard_rgb false`、不声明 `kb_trunk_addr`，亮度走 Fn 键由固件自己管。两台靠 `calibrated_for` 里的型号名区分，界面显示「七彩虹 隐星 G15（G15 24）」。**（2026-12-14 复核：两台始终是这一份档案；G15 24 的采集反面读数只作排查线索，不改能力表。）**
 > - 2026-12-13：神舟 QNLYS Series 的 SMBIOS 型号名有两种写法 —— `QNLYS Series` 与 `QNLYS`（不带 Series）。此前 `match` 与 `calibrated_for` 都只写前者，写成 `QNLYS` 的那批虽然靠注册表项目号落进 `quanta-nl5`，型号名却不算标定过 ⇒ `MachineTrusted` 为假、EC 一个字节都不发、界面显示未适配（issue #6，`adopt-QNLYS-20261213-152523` 的来源机器 Hasee Computer QNLYS：采集认出 3 项偏移、温度/转速偏移已认出、`0x0300` 与 `0x0100` 写后读回一致，与家族档案同一套固件行为）。两条正则都放宽成 `^QNLYS(\\s*Series)?$`，厂商仍限定 Hasee —— 放宽的只是写法，不是厂商，也不去补系列内的具体型号（T8 / T10 / T11 / T12 Pro 仍分不出）。
+> - 2026-12-19：雷神 ZERO 2023（NLZE / RTX 4060）**固件不认用户自定义风扇**，档案 `thunderobot-zero-nlze` 把 `0x0205` / `0x0206` 从命令表摘掉，`caps.fan_manual` / `fan_curve` 为 false，散热页只显示转速（说明「本机固件不提供风扇转速控制」），调速完全交给固件。依据：采集包 `adopt-ZERO-20261219-001212`（0.3.2，issue #12「风扇不生效」）里 `0x0201` 回 a0=269（低于原厂 512 门槛，`fw_caps.user_fan=false`）、a2=50；`0x0205` 写 53/41 与 100/100 两档全部 `ManagementException: 常规故障`，风扇扫速与交回固件同样失败；同一轮 `0x0300` 写 0/1/2、`0x0100` 写 0/2 读回全一致。写不进去时不再把接管标志（`0x0206=1`）留在 EC 里：`EcHal.SetFans` / `SetOemFanMax` 在 UFA 写失败后会尽力交回固件；曲线引擎对没有 `ec.cmd.fan` 的档案直接拒绝启动（`IFanHardware.CanWriteFan`），开机接管与 30 秒自愈都不再每拍抛异常。
+> - 2026-12-19：雷神 猎刃16 的显卡模式白名单从 `[1,2]` 补到 `[1,2,3]`（混合 / 独显直连 / 集显输出）：40 系与 50 系都确认原厂控制台三档齐全（50 系本来就有三档；采集包 `adopt-R16-20261219-122832`：R16 / 板号 NLY / BIOS TP125T10 / RTX 4060 / SKU 52 / a0=512，三风扇；风扇扫速 `0x0206=1 → 0x0205 100/40 → 0x0206=0 → 0x0205 FF` 全部 ok，两路转速 3161→4170→2632 实测有效）。`0x0207` 的 a3 恒 0、a2 恒等 GPU 温度是空闲时第三路不转、固件拿 GPU 温度填 a2，不能当两风扇证据；采集时读到 `0x0203=2` 且系统里看不到核显 = 当时处于独显直连，与档位数无关。
 
 ---
 
@@ -295,8 +297,8 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 | `colorfire-r16-pro` | 无差异项（用户核对后确认与基准一致）；时序用本机实测（0.02 / 0.02）；不声明独立灯珠。**不并进基准档案**：AMD 平台不适用基准里的 Intel DPTF 按档 PL1，时序也是本机实测。**只认广达版**（5070 Ti / 5080）：match 要求 NL5 注册表键或 RW_GMWMI，5060 / 5070 的蓝天模具不进来 |
 | `machenike-l16` | + Logo / 尾灯两颗灯珠（8 / 7）；时序用本机实测（0.02 / 0.02） |
 | `thunderobot-zero`（NLZD） | + Logo / 尾灯两颗灯珠（8 / 7）；时序用本机实测（0.01 / 0.012） |
-| `thunderobot-zero-nlze`（NLZE） | − 键盘分区彩色（`kb_zones 0` + `backlight_mode: brightness`，只留亮度与灯珠）；时序用本机实测 |
-| `thunderobot-leiren16` | + Logo 灯（`kb_extra_lights.logo: 8`） |
+| `thunderobot-zero-nlze`（NLZE） | − 键盘分区彩色（`kb_zones 0` + `backlight_mode: brightness`，只留亮度与灯珠）；− 手动风扇与软件曲线（命令表无 `0x0205` / `0x0206`，`fan_manual` / `fan_curve` 为 false：这台固件不认 UFA，`0x0201` 的 a0=269）；时序用本机实测 |
+| `thunderobot-leiren16` | + Logo 灯（`kb_extra_lights.logo: 8`）；显卡三档齐全（2026-12-19 确认集显输出，与基准一致） |
 | `quanta-gmwmi-generic` | 兜底：只有"这张表借自 NL5"，`verified` 恒 false |
 
 单测钉住：`G15BacklightTests.G15时序与G16Pro逐键相同` —— 直接比两份档案的

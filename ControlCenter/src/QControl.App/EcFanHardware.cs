@@ -20,6 +20,9 @@ internal sealed class EcFanHardware(EcHal ec) : IFanHardware
     public bool WritesEnabled => ec.WritesEnabled;
     public bool WritesAllowed => ec.WritesAllowed;
 
+    /// <summary>档案声明了 `ec.cmd.fan`（0x0205）才有风扇写入口；摘掉 = 这台固件不认 UFA。</summary>
+    public bool CanWriteFan => ec.Spec.Sub("fan") >= 0;
+
     public bool AdminOk
     {
         get

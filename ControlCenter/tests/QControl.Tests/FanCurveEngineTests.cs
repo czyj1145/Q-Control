@@ -18,6 +18,8 @@ public sealed class FanCurveEngineTests
     {
         public bool WritesEnabled { get; set; } = true;
         public bool WritesAllowed { get; set; } = true;
+        /// <summary>档案有没有风扇写命令（ec.cmd.fan）；false = 固件不认 UFA，Start 必须拒绝。</summary>
+        public bool CanWriteFan { get; set; } = true;
         public bool AdminOk { get; set; } = true;
         public string? AdminHint => null;
 
@@ -230,6 +232,23 @@ public sealed class FanCurveEngineTests
         Assert.False((bool)r["ok"]!);
         Assert.Contains("曲线是空的", (string)r["error"]!);
         Assert.Empty(hw.Writes);
+    }
+
+    [Fact]
+    public void 固件没有风扇写命令时拒绝启动并说明原因()
+    {
+        // 2026-12-19 雷神 ZERO NLZE：固件不认 0x0205 / 0x0206（写进去全是 WMI 常规故障），
+        // 档案命令表里没有 ec.cmd.fan。这时起曲线线程只会每拍抛异常、30 轮才自停，
+        // 必须直接拒绝，让风扇继续听固件自己的曲线。
+        var (e, hw, _) = Make(cpu: 70);
+        hw.CanWriteFan = false;
+
+        var r = e.Start();
+
+        Assert.False((bool)r["ok"]!);
+        Assert.Contains("不提供风扇转速控制", (string)r["error"]!);
+        Assert.Empty(hw.Writes);
+        Assert.False(e.Running);
     }
 
     [Fact]

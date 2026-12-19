@@ -917,6 +917,9 @@ public sealed partial class AppState : IDisposable
         // 重新打开后由设置页立刻接一次，这里只是兜底：万一那次没接上（设备缓存还没刷新、
         // 恰好在采样线程里等等），30 秒内一定能回来。
         if (!Current.WritesAllowed) return;
+        // 档案没有风扇写命令 = 固件不认 UFA（2026-12-19 雷神 ZERO NLZE）：Start 必然拒绝，
+        // 不必每 30 秒再叫一次（也不改用户的 curve_enabled，界面那一块本来就不摆）。
+        if (_ec.Spec.Sub("fan") < 0) return;
         if (!_ec.IsAdmin()) return;            // 非管理员写了也不生效，别每 30 秒叫一次
 
         // ⚠️ 不再要求 `LastError is not null`（2026-11-12 修）：`Stop(release:false)`

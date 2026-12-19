@@ -1072,6 +1072,13 @@ public sealed class FanCurveEngine : IDisposable
             if (!_hw.WritesAllowed)
                 return Fail("EC 控制已关闭（设置页「EC 控制」开关），曲线无法接管风扇");
 
+            // 档案没有风扇写命令（`ec.cmd.fan`）⇒ 这台固件不认 UFA，风扇只能听固件的。
+            // 不拦的话线程起来后每拍都在 Sub("fan") 抛「档案没有声明 ec.cmd.fan」，30 轮才自停，
+            // 期间界面还显示过「运行中」（2026-12-19 雷神 ZERO NLZE：0x0205 写进去全是 WMI 常规故障）。
+            // force 也绕不过：没有写命令，硬接管同样写不进去。
+            if (!_hw.CanWriteFan)
+                return Fail("本机固件不提供风扇转速控制（机型档案没有风扇写命令），风扇由固件自动调速");
+
             // ⚠️ 非管理员时 WMI 写"被接受但静默不生效"：set_fans 不抛错、返回 ok。
             //    不在这里拦一道，曲线会永久假运行 —— 界面显示「运行中 / 目标 50%」，
             //    风扇实际听 EC 固件的（2026-10-14 修）。

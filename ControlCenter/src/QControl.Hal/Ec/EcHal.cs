@@ -1352,6 +1352,36 @@ public sealed class EcHal : IDisposable
     }
 
     /// <summary>
+    /// UFA 写失败后的补救：把控制权交回固件（`0x0206=0` + UFA=`0xFF`），**失败不抛**。
+    ///
+    /// <para>
+    /// 2026-12-19 雷神 ZERO NLZE 现场：`0x0206=1` 写成功了，随后每一发 `0x0205` 都是
+    /// `ManagementException: 常规故障`。旧写法让异常直接冒出去，EC 里就留着 OMCC=1 却没有任何
+    /// 目标转速 —— 固件已经停掉自己的曲线，风扇卡在旧值 / 不再跟随温度，而 `_duty` 是 null，
+    /// 退出时的 `Stop(release:true)` 也不会来交回，只能重启。
+    /// </para>
+    /// <para>
+    /// 交回本身也可能失败（固件不认 UFA 时 `0x0205=0xFF` 同样会失败，但 `0x0206=0` 一般能清掉
+    /// 接管标志）；无论成败都只记一行日志，**不掩盖原始异常**。档案没声明 `ec.cmd.omcc` 时
+    /// 接管标志从未立起来，没有半状态可清，直接返回。
+    /// </para>
+    /// </summary>
+    private void TryReleaseAfterFailedFanWrite()
+    {
+        if (_ec.Sub("omcc") < 0) return;
+
+        try
+        {
+            ReleaseToEcCore();
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine(
+                "[ec] UFA 写失败后交回固件也失败（EC 里的接管标志只能靠重启/睡眠唤醒复位）：" + e.Message);
+        }
+    }
+
+    /// <summary>
     /// 手动风扇百分比。
     /// <para>
     /// ⚠️ **写 0 是停转，不是交回自动**（2026-10-13 二次实证：3500 RPM → 0，EC 不接管）。
@@ -1410,11 +1440,26 @@ public sealed class EcHal : IDisposable
         //    表现为"左风扇满转、右风扇不动"，编译期发现不了。
         var args = FanUfa((uint)d0, (uint)d1, (uint)d2);
 
+        // 先把子命令号取出来：档案没声明 ec.cmd.fan 时在这里就抛，别等接管标志立完才发现写不出去。
+        var fanSub = Sub("fan");
+
         // 先标控制权再写 UFA（参考实现 TakeoverFan 的顺序：0x0206=1 → 0x0205）。
         // 这一步只在本次进程**第一次**下发时真发一次，之后是纯内存判断。
         EnsureFanControl();
 
-        Exchange(EcCommand.Write(Sub("fan"), args));
+        try
+        {
+            Exchange(EcCommand.Write(fanSub, args));
+        }
+        catch
+        {
+            // 接管标志已经立起来、UFA 却没写进去 ⇒ 不能把 EC 留在「OMCC=1 但没有目标转速」
+            // 的半状态：固件已经停掉自己的曲线，风扇会卡在旧值或不再跟随温度（2026-12-19
+            // 雷神 ZERO NLZE：0x0206=1 写进去了，0x0205 每次都是「常规故障」）。
+            // 尽力把控制权交回固件；交回也失败就不管了 —— 原始异常更重要，残留只能靠重启复位。
+            TryReleaseAfterFailedFanWrite();
+            throw;
+        }
 
         // ⚠️ 只有**写成功之后**才更新 _duty：先记后写会让 WMI 瞬时故障时的
         //    DutyApplied 对外撒谎（界面显示"风扇停在 55%"，EC 里其实是上一次的值）。
@@ -1500,7 +1545,17 @@ public sealed class EcHal : IDisposable
 
         // ⚠️ 顺序与参考实现一致：先标接管，再写 UFA（见 EnsureFanControl）。
         EnsureFanControl();
-        var f = Exchange(EcCommand.Write(fanSub, args));
+        EcFrame f;
+        try
+        {
+            f = Exchange(EcCommand.Write(fanSub, args));
+        }
+        catch
+        {
+            // 同 SetFans：接管标志立了、UFA 没写进去，必须尽力交回，不留半状态。
+            TryReleaseAfterFailedFanWrite();
+            throw;
+        }
 
         // 只有写成功之后才记状态（同 SetFans 的理由）。
         _duty = [duties[0], duties[1], duties[2]];
