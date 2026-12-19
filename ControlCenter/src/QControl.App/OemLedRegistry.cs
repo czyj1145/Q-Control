@@ -49,7 +49,10 @@ internal static class OemLedRegistry
         try
         {
             using var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-            if (root.OpenSubKey(RegistryPath) is not null) return _path = RegistryPath;
+            // 探测用的键也必须释放：只判断"在不在"而把 RegistryKey 丢掉，会留一个
+            // 内核句柄到进程退出（这条路径每次冷启动都走一次）。
+            using var direct = root.OpenSubKey(RegistryPath);
+            if (direct is not null) return _path = RegistryPath;
 
             foreach (var basePath in (string[])[@"SOFTWARE\WOW6432Node", @"SOFTWARE"])
             {
