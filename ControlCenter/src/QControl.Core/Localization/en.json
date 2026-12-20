@@ -2821,7 +2821,8 @@
     "键盘之外有没有 Logo 灯 / 尾灯？（可多选）": "Any Logo light / rear light besides the keyboard? (multi-select)",
     "原厂界面已就绪，开始抓帧…": "Vendor UI is ready; starting frame capture…",
     "原厂界面刚出来、还在加载，等它稳定下来再开始抓（这时压上去会把它顶成白屏）…": "Vendor UI just appeared and is still loading; waiting for it to settle before capture (polling now would white-screen it)…",
-    "原厂界面 {0} 秒没就绪，跳过引导（不抓帧）…": "Vendor UI not ready after {0} seconds; skipping walkthrough (no frame capture)…"
+    "原厂界面 {0} 秒没就绪，跳过引导（不抓帧）…": "Vendor UI not ready after {0} seconds; skipping walkthrough (no frame capture)…",
+    "原厂界面 {0} 秒没就绪（没等到界面），本轮不抓原厂写帧…": "Vendor UI not ready after {0} seconds (no window appeared); not capturing vendor write frames this round…"
   },
   "keys": {
     "X0001": [

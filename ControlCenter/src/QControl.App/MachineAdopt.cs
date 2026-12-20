@@ -331,7 +331,7 @@ internal static class MachineAdopt
                             // 30 秒还等不到界面稳定 ⇒ 原厂自己已经不对劲了。这时候再拿轮询压上去，
                             // 只会把"白屏"变成"白屏 + 卡死"，而且也抓不到任何写命令（它根本没在发）。
                             // 宁可跳过引导、把原因如实写进报告。
-                            stage($"原厂界面 {uiWaitSeconds} 秒没就绪，跳过引导（不抓帧）…");
+                            stage($"原厂界面 {uiWaitSeconds} 秒没就绪（没等到界面），本轮不抓原厂写帧…");
                             selfCheck.Add(
                                 "引导原厂：进程起来了，但主窗口 " + uiWaitSeconds + " 秒没就绪（可见、响应、加载稳定），"
                                 + "已跳过抓帧。这通常说明原厂自己卡在启动上（EC 可能已经不响应）——"
@@ -1110,95 +1110,87 @@ internal static class MachineAdopt
         => st.Ec.Spec.Sub("fan") is var s and > 0 and <= 0xFFFF ? (ushort)s : (ushort)0;
 
     /// <summary>
-    /// 等原厂**界面真的可交互**再开始抓帧（2026-12-20：用户报「原厂界面还没完全打开就开始读取了」）。
+    /// 等原厂界面**真的加载完**再开始抓帧（2026-12-20：用户报「原厂界面还没完全打开就开始读取」，
+    /// 随后又报「出来半天了还没引导」—— 之前那版要求进程可应答 + CPU 连续空闲才放行，
+    /// 原厂的进程/句柄形态一变就永远等不到，拖到超时被当成跳过引导）。
     ///
-    /// 只看 `VendorUi == WindowReady` 不够：主窗口一创建就可见，里面可能还在加载（白屏 / 数据没填）。
-    /// 判据改成同时成立并持续一小段：
-    ///   · 主窗口可见、没最小化（<see cref="AppState.VendorUi"/> == WindowReady）；
-    ///   · 进程能应答窗口消息（<see cref="Process.Responding"/>，不卡）；
-    ///   · 启动期 CPU 忙完：进程 CPU 占用连续约 1.2 秒低于单核 8%，且窗口已可见 ≥ 2.5 秒。
-    /// 读不到 CPU 时间时退化成"窗口可见且响应 ≥ 3 秒"。
+    /// 判据分两层，保证**窗口一旦可见最多等 6 秒**就放行，绝不卡死：
+    ///   · 基础：<see cref="AppState.VendorUi"/> == WindowReady（可见、没最小化、不是工具窗）；
+    ///   · 提前：可见满 2 秒后，ControlCenter 进程 CPU（全部实例合起来）连续 1 秒低于单核 12%
+    ///     ⇒ 启动加载已忙完，立刻放行；
+    ///   · 兜底：可见满 6 秒，即便读不到 CPU 或它还在忙，也放行（宁可多一点等待，不能误判跳过）。
+    /// 只有窗口一直不可见才会耗到总超时（30 秒）。
     /// </summary>
     private static bool WaitVendorUiLoaded(AppState st, Action<string> stage, Func<bool> stop, int waitSeconds)
     {
         var until = DateTime.UtcNow.AddSeconds(waitSeconds);
-        var shownAt = DateTimeOffset.MinValue;
-        var idleAt = DateTimeOffset.MinValue;
+        var visibleAt = DateTimeOffset.MinValue;
+        var idleSince = DateTimeOffset.MinValue;
         var lastCpu = TimeSpan.MinValue;
         var lastAt = DateTime.UtcNow;
-        var cpuSeen = false;
+
         while (!stop() && DateTime.UtcNow < until)
         {
-            Process? target = null;
-            if (st.VendorUi() == VendorUiState.WindowReady)
+            if (st.VendorUi() != VendorUiState.WindowReady)
             {
-                var procs = Process.GetProcessesByName("ControlCenter");
-                foreach (var p in procs)
-                {
-                    try
-                    {
-                        if (target is null && p.MainWindowHandle != IntPtr.Zero) target = p;
-                        else p.Dispose();
-                    }
-                    catch { p.Dispose(); }
-                }
+                visibleAt = DateTimeOffset.MinValue;
+                idleSince = DateTimeOffset.MinValue;
+                lastCpu = TimeSpan.MinValue;
+                stage("原厂正在启动，等它的界面画出来再开始抓（这时压上去会把它顶成白屏）…");
+                Thread.Sleep(300);
+                continue;
             }
-            try
+
+            if (visibleAt == DateTimeOffset.MinValue) visibleAt = DateTimeOffset.UtcNow;
+            var shownMs = (DateTimeOffset.UtcNow - visibleAt).TotalMilliseconds;
+
+            if (shownMs >= 2000)
             {
-                if (target is null || !target.Responding)
+                // CPU 只用来"提前放行"，读不到或算不出都不影响兜底。
+                var cpu = TimeSpan.Zero;
+                var gotCpu = false;
+                try
                 {
-                    shownAt = DateTimeOffset.MinValue;
-                    idleAt = DateTimeOffset.MinValue;
-                    lastCpu = TimeSpan.MinValue;
-                    stage("原厂正在启动，等它的界面画出来再开始抓（这时压上去会把它顶成白屏）…");
-                    Thread.Sleep(300);
-                    continue;
+                    foreach (var p in Process.GetProcessesByName("ControlCenter"))
+                    {
+                        try { cpu += p.TotalProcessorTime; gotCpu = true; }
+                        catch { /* 进程刚好退出 */ }
+                        finally { p.Dispose(); }
+                    }
                 }
+                catch { /* 枚举失败按读不到处理 */ }
 
                 var now = DateTime.UtcNow;
-                if (shownAt == DateTimeOffset.MinValue) shownAt = DateTimeOffset.UtcNow;
-                var shownMs = (DateTimeOffset.UtcNow - shownAt).TotalMilliseconds;
-                var shownLongEnough = shownMs >= 2500;
-                var idleLongEnough = false;
-                if (shownLongEnough)
+                var idle = false;
+                if (gotCpu)
                 {
-                    try
+                    if (lastCpu != TimeSpan.MinValue)
                     {
-                        var cpu = target.TotalProcessorTime;
-                        if (lastCpu != TimeSpan.MinValue)
+                        var wall = (now - lastAt).TotalMilliseconds;
+                        var busy = (cpu - lastCpu).TotalMilliseconds;
+                        if (wall > 0 && busy <= wall * 0.12)
                         {
-                            var wall = (now - lastAt).TotalMilliseconds;
-                            var busy = (cpu - lastCpu).TotalMilliseconds;
-                            cpuSeen = true;
-                            if (wall > 0 && busy <= wall * 0.08)
-                            {
-                                if (idleAt == DateTimeOffset.MinValue) idleAt = DateTimeOffset.UtcNow;
-                                idleLongEnough = (DateTimeOffset.UtcNow - idleAt).TotalMilliseconds >= 1200;
-                            }
-                            else
-                            {
-                                idleAt = DateTimeOffset.MinValue;
-                            }
+                            if (idleSince == DateTimeOffset.MinValue) idleSince = DateTimeOffset.UtcNow;
+                            idle = (DateTimeOffset.UtcNow - idleSince).TotalMilliseconds >= 1000;
                         }
-                        lastCpu = cpu;
-                        lastAt = now;
+                        else
+                        {
+                            idleSince = DateTimeOffset.MinValue;
+                        }
                     }
-                    catch { /* 读不到 CPU 时间：退化成"可见且响应 3 秒" */ }
-                    if (!cpuSeen && shownMs >= 3000) idleLongEnough = true;
+                    lastCpu = cpu;
+                    lastAt = now;
                 }
 
-                if (shownLongEnough && idleLongEnough)
+                if (idle || shownMs >= 6000)
                 {
                     stage("原厂界面已就绪，开始抓帧…");
                     return true;
                 }
-                stage("原厂界面刚出来、还在加载，等它稳定下来再开始抓（这时压上去会把它顶成白屏）…");
-                Thread.Sleep(300);
             }
-            finally
-            {
-                target?.Dispose();
-            }
+
+            stage("原厂界面刚出来、还在加载，等它稳定下来再开始抓（这时压上去会把它顶成白屏）…");
+            Thread.Sleep(300);
         }
         return false;
     }

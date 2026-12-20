@@ -385,7 +385,7 @@ internal sealed partial class GuideWindow : Window
                 _hardwareShown = true;
                 HardwarePanel.Visibility = Visibility.Visible;
                 StepTitle.Text = Loc.T("硬件实物问卷");
-                StepHint.Text = Loc.T("引导已跳过：下面几项照机身答完点「提交答案」即可");
+                StepHint.Text = Loc.T("下面几项 EC 查不到，照机身填完点「提交答案」即可");
             }
             StepNo.Text = Loc.T("问卷");
             Frames.Text = Loc.T("不填也行：点「提交答案」跳过");
