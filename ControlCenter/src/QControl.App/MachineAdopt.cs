@@ -398,6 +398,22 @@ internal static class MachineAdopt
             }
         }
 
+        // 3.91) 引导跳过了（原厂没装 / 没在运行 / 界面没出来 / 用户提前结束）⇒ 问卷原本挂在
+        //       引导最后一步走完时才显示，跳过时一次都没机会问（2026-12-20 用户报障：跳过引导后
+        //       提问都没了）。这里补一轮"只问问卷"：小窗直接显示硬件问卷、不走步骤；提交答案或
+        //       点「结束」即收尾，最多等 120 秒。已经交过答案（answers 有 6 个键）就不重复问。
+        if (hardwareAnswers.Count == 0 && !st.ObserveStopRequested)
+        {
+            stage("照机身答几个硬件问题（不用操作原厂）…");
+            st.Guide.BeginHardwareOnly();
+            var qUntil = DateTime.UtcNow.AddSeconds(120);
+            while (!st.ObserveStopRequested && DateTime.UtcNow < qUntil)
+                Thread.Sleep(150);
+            st.ResetObserveStop();
+            hardwareAnswers = st.Guide.HardwareAnswers;
+            st.Guide.End();
+        }
+
         // 3.92) 引导结论。
         //       · 有标记 ⇒ 逐步切窗推断（性能 / 背光），风扇与显卡按整轮观察认定、一并写进 findings；
         //       · 没标记 ⇒ 不跑推断：那会把每步都写成"没走到"、caps 全部显式 false，

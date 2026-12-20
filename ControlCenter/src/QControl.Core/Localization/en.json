@@ -2806,7 +2806,12 @@
     "部分电压已生效（{0}），": "Some voltages already applied ({0}), ",
     "读不到 MSR 0x610": "Cannot read MSR 0x610",
     "没有可写入的项": "Nothing to write",
-    "MSR 0x610 被固件锁定": "MSR 0x610 is locked by firmware"
+    "MSR 0x610 被固件锁定": "MSR 0x610 is locked by firmware",
+    "硬件实物问卷": "Hardware details",
+    "引导已跳过：下面几项照机身答完点「提交答案」即可": "Walkthrough skipped: answer these from the chassis and click \"Submit answers\"",
+    "问卷": "Questionnaire",
+    "步骤做完了 · 还有 6 个硬件问题": "Steps done · 6 hardware questions left",
+    "照机身答几个硬件问题（不用操作原厂）…": "Answer a few hardware questions from the chassis (no vendor tool needed)…"
   },
   "keys": {
     "X0001": [

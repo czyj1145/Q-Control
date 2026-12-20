@@ -117,7 +117,7 @@ internal sealed partial class GuideWindow : Window
                 // 以前这里直接 RequestObserveStop，用户还没填问卷采集就结束了 ——
                 // 答案没处写，作者又得回帖追问一轮。现在切到问卷页等提交。
                 _hardwareShown = true;
-                StepTitle.Text = Loc.T("步骤做完了 · 还有 4 个硬件问题");
+                StepTitle.Text = Loc.T("步骤做完了 · 还有 6 个硬件问题");
                 StepHint.Text = Loc.T("下面几项 EC 查不到，照机身填完点「提交答案」即可");
                 HardwarePanel.Visibility = Visibility.Visible;
                 DoneButton.IsEnabled = SkipButton.IsEnabled = false;
@@ -291,6 +291,27 @@ internal sealed partial class GuideWindow : Window
         if (g is null) return;
 
         var phase = Text(g["phase"]) ?? "observe";
+
+        // 引导跳过时只问硬件问卷（2026-12-20 用户：跳过引导后提问都没了）：
+        // 小窗直接显示问卷页，没有步骤可点，提交或点「结束」即收尾。
+        if (Bool(g["hardware_only"]))
+        {
+            if (!_hardwareShown)
+            {
+                _hardwareShown = true;
+                HardwarePanel.Visibility = Visibility.Visible;
+                StepTitle.Text = Loc.T("硬件实物问卷");
+                StepHint.Text = Loc.T("引导已跳过：下面几项照机身答完点「提交答案」即可");
+            }
+            StepNo.Text = Loc.T("问卷");
+            Frames.Text = Loc.T("不填也行：点「提交答案」跳过");
+            SetForeground(Frames, "DimBrush");
+            DoneButton.IsEnabled = SkipButton.IsEnabled = false;
+            BackButton.IsEnabled = ExtendButton.IsEnabled = false;
+            StopButton.IsEnabled = true;
+            PaintStepBar(0, 0, finished: false, steps: null);
+            return;
+        }
 
         // ---------- 采集前段（Warmup）：小窗已经在，但还没轮到用户操作 ----------
         // ⚠️ 2026-11-17 起主窗口**只在观察真开始时**才把这扇窗叫起来，所以实际不会走到

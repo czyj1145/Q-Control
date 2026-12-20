@@ -64,6 +64,12 @@ internal sealed class GuideSession
         get { lock (_lock) return _active; }
     }
 
+    /// <summary>
+    /// 引导跳过时"只问硬件问卷"的一轮（2026-12-20）：没有步骤、不数帧、不算倒计时，
+    /// 小窗直接显示问卷页。答案照旧走 <see cref="AnswerHardware"/>。
+    /// </summary>
+    private bool _hardwareOnly;
+
     /// <summary>当前处在哪一段（小窗据此决定摆步骤还是摆"正在采样"）。</summary>
     public GuidePhase Phase
     {
@@ -94,6 +100,30 @@ internal sealed class GuideSession
             _stage = "";
             _phase = GuidePhase.Warmup;
             _active = true;
+            _hardwareOnly = false;
+        }
+    }
+
+    /// <summary>
+    /// 引导整段跳过时（原厂没装 / 没在运行 / 界面没出来 / 用户提前结束）补问硬件问卷：
+    /// 只把会话切到"观察"相位让小窗浮出来，但步骤、帧数、倒计时都不启用；小窗看到
+    /// <c>hardware_only</c> 直接显示问卷页。用户提交或点结束即由采集侧收尾。
+    /// </summary>
+    public void BeginHardwareOnly()
+    {
+        lock (_lock)
+        {
+            _marks.Clear();
+            Array.Clear(_frames);
+            _hardwareAnswers.Clear();
+            _index = 0;
+            _started = DateTimeOffset.Now;
+            _deadline = DateTimeOffset.MinValue;
+            _stage = "";
+            _phase = GuidePhase.Observing;
+            _active = true;
+            _waitVendor = false;
+            _hardwareOnly = true;
         }
     }
 
@@ -110,6 +140,7 @@ internal sealed class GuideSession
             _phase = GuidePhase.Observing;
             _waitVendor = false;
             _active = true;
+            _hardwareOnly = false;
         }
     }
 
@@ -120,6 +151,7 @@ internal sealed class GuideSession
         {
             _active = false;
             _phase = GuidePhase.Idle;
+            _hardwareOnly = false;
         }
     }
 
@@ -286,7 +318,9 @@ internal sealed class GuideSession
                 ["remaining"] = remaining,
                 ["index"] = _index,
                 ["total"] = AdoptGuide.Steps.Count,
-                ["finished"] = observing && _index >= AdoptGuide.Steps.Count,
+                // 硬件问卷单独一轮（引导跳过）：小窗只看 questionnaire 页，不走步骤
+                ["hardware_only"] = observing && _hardwareOnly,
+                ["finished"] = observing && (_hardwareOnly || _index >= AdoptGuide.Steps.Count),
                 ["title"] = current?.Title,
                 ["hint"] = current?.Hint,
                 ["frames"] = current is null ? 0 : _frames[_index],
