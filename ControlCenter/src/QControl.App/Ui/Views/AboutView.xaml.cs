@@ -960,7 +960,10 @@ public partial class AboutView : UserControl
     ///    于是同一台机器上出现"关于页说本机已标定、胶囊说未适配"——两个界面互相打脸。
     ///    三种状态分开说，别把"档案验过但本机没命中"混成"已适配"或"完全没适配"。
     /// </summary>
-    private void RenderAdopt(bool trusted, bool verified)
+    /// <param name="gpuOdm">显卡 ODM（"广达" / "蓝天" / null）。只用于提示：
+    /// 明确不是广达时说明本机模具与本程序的支持范围；识别不出（null）时不下结论，
+    /// 仍按普通"未适配"处理 —— 宁可不提，也不能把广达机误说成别的模具。</param>
+    private void RenderAdopt(bool trusted, bool verified, string? gpuOdm)
     {
         AdoptTagBox.Style = (Style)FindResource(trusted ? "CardTag" : "CardTagWarn");
         AdoptTag.Style = (Style)FindResource(trusted ? "CardTagText" : "CardTagTextWarn");
@@ -970,6 +973,20 @@ public partial class AboutView : UserControl
             AdoptTag.Text = "已验证 · 报告可选";
             AdoptDesc.Text = "本机已标定。要回归对照就采一份：报告含 EC 原始应答与写入读回值。"
                              + "只看读数点「只读采集」。";
+            return;
+        }
+
+        // 显卡 ODM 明确不是广达（如蓝天）：这台不是广达模具，本程序不支持。
+        // 说清"是什么模具 + 支持范围"，免得用户按广达机的方式反复采集、提交无法适配的包。
+        // 只在"未适配"这一档提示：trusted 已排除；verified 未命中是广达家族内换牌，不适用。
+        var nonQuanta = !verified && !string.IsNullOrEmpty(gpuOdm)
+                        && gpuOdm != "广达" && gpuOdm != QControl.Core.Devices.GpuOdm.Unknown;
+        if (nonQuanta)
+        {
+            AdoptTag.Text = "非广达模具 · 不支持";
+            AdoptDesc.Text = "显卡 ODM 显示为" + gpuOdm + "，本机不是广达模具。"
+                             + "本程序仅支持广达 RW_GMWMI 机型，EC 读写保持关闭；"
+                             + "温度与占用取自 CPU / 显卡自身传感器。这类机型无需采集，采集包也无法用于适配。";
             return;
         }
 
@@ -1820,9 +1837,17 @@ public partial class AboutView : UserControl
 
         // ---------------- 应用信息 ----------------
         RuntimeTag.Text = v.Runtime ?? "--";
+        // 显卡 ODM 只用于提示：明确不是广达时在机型栏点出本机模具，与采集卡保持一致。
+        // 读不到（缓存还没采）就当无事发生 —— 不为了一句提示触发硬件采集，也不误报。
+        var gpuOdm = _api.GpuOdm();
+        var nonQuanta = !string.IsNullOrEmpty(gpuOdm)
+                        && gpuOdm != "广达" && gpuOdm != QControl.Core.Devices.GpuOdm.Unknown;
         _devValue.Text = (string.IsNullOrEmpty(v.Device) ? "未知机型" : v.Device!)
-            + (v.DeviceVerified == true ? " · 已验证" : " · 未验证");
-        _devValue.ToolTip = _devValue.Text;
+            + (v.DeviceVerified == true ? " · 已验证" : " · 未验证")
+            + (nonQuanta ? " · 非广达（" + gpuOdm + "）" : "");
+        _devValue.ToolTip = nonQuanta
+            ? _devValue.Text + "\n显卡 ODM 显示为" + gpuOdm + "，本机不是广达模具；本程序仅支持广达机型。"
+            : _devValue.Text;
         _portValue.Text = v.Port?.ToString(CultureInfo.InvariantCulture) ?? "--";
         _startedValue.Text = string.IsNullOrEmpty(v.Started) ? "--" : v.Started!;
         // 「已运行」不直接落文本：这一页的数据只在切进来时拉一次，而"已运行"是**随时在走**的。
@@ -1834,7 +1859,7 @@ public partial class AboutView : UserControl
         RenderUptime();
 
         // 机型适配卡：按**本机**是否可信画（见 RenderAdopt 的注释），不是按档案 verified。
-        RenderAdopt(_api.MachineTrusted, v.DeviceVerified == true);
+        RenderAdopt(_api.MachineTrusted, v.DeviceVerified == true, gpuOdm);
 
         // ---------------- 日志卡：总开关 ----------------
         // 开关读 `enabled`（用户要不要写），状态标签读 `active` / `healthy`（到底写没写）——

@@ -66,6 +66,66 @@ public sealed partial class AppState
         };
     }
 
+    private string? _gpuOdm;
+    private bool _gpuOdmProbed;
+
+    /// <summary>
+    /// 显卡 ODM（"广达" / "蓝天" / null），给关于页提示"本机是不是广达模具、是什么模具"。
+    ///
+    /// 优先读硬件档案缓存（那一行由 <see cref="GpuOdm"/> 解析 SUBSYS 得到）；缓存还没有时
+    /// 现场读一条 <c>Win32_VideoController.PNPDeviceID</c>（单条 WMI，几十毫秒），用同一套
+    /// 解析，不依赖八组硬件档案预热完 —— 关于页是概览页，用户第一次点开就该看到结论。
+    /// 结果进程内只算一次；读不到给 null，界面不提示、不假装知道。
+    /// </summary>
+    public string? CachedGpuOdm()
+    {
+        if (_gpuOdmProbed) return _gpuOdm;
+        var found = GpuOdmFromHardwareCache();
+        if (found is null)
+        {
+            try
+            {
+                using var s = new System.Management.ManagementObjectSearcher(
+                    "SELECT PNPDeviceID FROM Win32_VideoController WHERE PNPDeviceID LIKE 'PCI%'");
+                using var rows = s.Get();
+                foreach (System.Management.ManagementObject mo in rows)
+                {
+                    using (mo)
+                    {
+                        var pnp = mo["PNPDeviceID"] as string;
+                        var name = GpuOdm.NameOf(pnp);
+                        if (name != GpuOdm.Unknown) { found = name; break; }
+                    }
+                }
+            }
+            catch { /* 读不到就当不知道，不影响关于页 */ }
+        }
+        _gpuOdm = found;
+        _gpuOdmProbed = true;
+        return _gpuOdm;
+    }
+
+    private string? GpuOdmFromHardwareCache()
+    {
+        JsonObject? snap;
+        lock (_hwLock) snap = _hwProfile;
+        if (snap?["groups"] is not JsonArray groups) return null;
+        foreach (var g in groups)
+        {
+            if (g?["id"]?.ToJsonString() is not { } gid || gid != "\"gpu\"") continue;
+            if (g["rows"] is not JsonArray rows) continue;
+            foreach (var row in rows)
+            {
+                if (row?["k"]?.ToJsonString() is not { } k || k != "\"显卡 ODM\"") continue;
+                var v = row["v"]?.ToJsonString();
+                if (v is null) return null;
+                try { return System.Text.Json.JsonSerializer.Deserialize<string>(v); }
+                catch { return null; }
+            }
+        }
+        return null;
+    }
+
     /// <summary>
     /// 预热硬件档案：**界面开过之后**（<see cref="NoteUiOpened"/>）后台静默采一次，
     /// 用户第一次点开硬件页时缓存已在手上。

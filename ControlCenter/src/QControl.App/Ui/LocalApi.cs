@@ -556,6 +556,12 @@ internal sealed class LocalApi
     public HardwareDto? Hardware() => Read<HardwareDto>(() => _state!.HardwareInfo());
 
     /// <summary>
+    /// 缓存里的显卡 ODM（"广达" / "蓝天" / null）。**不触发硬件采集**，关于页用。
+    /// 这是进程内内存读，失败就给 null，不抛给界面。
+    /// </summary>
+    public string? GpuOdm() => _state?.CachedGpuOdm();
+
+    /// <summary>
     /// `GET /api/app/about`：「关于」页要的一次性信息 —— 版本 / 运行环境 / 机型 / 端口 /
     /// 启动时间 / 已运行秒数 + 日志现状与最后 24 行 + 区间记录现状。
     /// </summary>

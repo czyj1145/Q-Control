@@ -384,6 +384,13 @@ public static class HardwareProfile
             else if (isDgpu && parts.Length > 5 && parts[4].Length > 0 && parts[5].Length > 0)
                 r.Add(Row("PCIe 上限", $"Gen{parts[4]} ×{parts[5]}", adv: true));
 
+            // 显卡 ODM（图吧工具箱显卡栏括号里的「广达 / 蓝天」就是这一项）。
+            // 从 SUBSYS 后四位读子厂商，只认已核实的号（广达 152D / 蓝天 1558），
+            // 没收录就整行不给 —— 宁可不显示，也不显示错的。仅独显有意义：核显没有独立板卡 ODM。
+            var odm = isDgpu ? GpuOdm.NameOf(pnp) : GpuOdm.Unknown;
+            if (odm != GpuOdm.Unknown)
+                r.Add(Row("显卡 ODM", odm));
+
             r.Add(Row(label + " 设备 ID", pnp, mono: true, adv: true));
         }
 
