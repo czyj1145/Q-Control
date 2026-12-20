@@ -138,11 +138,11 @@ public sealed partial class AppState
             // 失败每 10 分钟会重复一次：1 小时内只写一行（结论变化时立即写）
             if (!changed && Environment.TickCount64 - _watchdogFailLoggedAt < 3_600_000) return;
             _watchdogFailLoggedAt = Environment.TickCount64;
-            Console.WriteLine(Loc.T("[watchdog] 看护任务没装上：") + note);
+            Console.WriteLine(Loc.T("[watchdog] 看护任务没装上：") + Loc.T(note));
             return;
         }
 
-        if (announce || changed) Console.WriteLine(Loc.T("[watchdog] 看护任务：") + note);
+        if (announce || changed) Console.WriteLine(Loc.T("[watchdog] 看护任务：") + Loc.T(note));
     }
 
     /// <summary>

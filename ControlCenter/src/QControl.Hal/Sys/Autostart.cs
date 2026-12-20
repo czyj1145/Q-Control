@@ -711,22 +711,22 @@ public static class Autostart
                 && string.Equals(args, cmd.Args, StringComparison.Ordinal))
             {
                 return enabled == false
-                    ? (false, "看护任务存在但被禁用（在任务计划程序里重新启用一次即可）")
-                    : (true, "已存在且指向本程序");
+                    ? (false, Loc.T("看护任务存在但被禁用（在任务计划程序里重新启用一次即可）"))
+                    : (true, Loc.T("已存在且指向本程序"));
             }
         }
 
         if (!IsAdmin())
-            return (false, "注册看护任务需要管理员：本次没装（管理员启动一次就会装好）");
+            return (false, Loc.T("注册看护任务需要管理员：本次没装（管理员启动一次就会装好）"));
 
         if (!TaskScheduler.Register(@"\", WatchdogTaskName, BuildWatchdogTaskXml(cmd), Who(), out var err))
-            return (false, "注册失败：" + err);
+            return (false, Loc.T("注册失败：") + err);
 
         var (ok2, enabled2) = TaskScheduler.Query(@"\", WatchdogTaskName);
-        if (!ok2) return (false, "注册回执成功但系统里查不到这个任务");
+        if (!ok2) return (false, Loc.T("注册回执成功但系统里查不到这个任务"));
         return enabled2 == false
-            ? (false, "任务已注册但处于禁用状态")
-            : (true, "已注册：" + cmd.Exe + " " + cmd.Args);
+            ? (false, Loc.T("任务已注册但处于禁用状态"))
+            : (true, Loc.T("已注册：") + cmd.Exe + " " + cmd.Args);
     }
 
     private static string Who()

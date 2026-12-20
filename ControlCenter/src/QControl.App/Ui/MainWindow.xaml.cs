@@ -703,6 +703,7 @@ public partial class MainWindow : Window
 
     private void BuildChips()
     {
+        BuildLanguageChip();
         // 顺序：CPU / GPU / 风扇 / EC，警告类跟在后面（默认隐藏）
         ChipHost.Children.Add(UiKit.Chip(this, "CPU", out _chipCpu));
         _chipGpuHost = UiKit.Chip(this, "GPU", out _chipGpu);
@@ -735,6 +736,54 @@ public partial class MainWindow : Window
             + Loc.T("「启动时自动退出原厂软件」两颗开关。"));
         _warnEcShare.Cursor = Cursors.Hand;
         _warnEcShare.MouseLeftButtonUp += (_, _) => StopVendorFromChip();
+    }
+
+    /// <summary>
+    /// 顶栏语言切换胶囊：中文界面显示「English」，英文界面显示「中文」。
+    /// 语言下拉藏在设置页里，中文界面的外文用户找不到入口，所以顶栏常驻一个一键切换。
+    /// </summary>
+    private void BuildLanguageChip()
+    {
+        var label = new TextBlock
+        {
+            Text = Loc.IsEnglish ? "中文" : "English",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        label.SetResourceReference(TextBlock.ForegroundProperty, "AccBrush");
+
+        var chip = new Border
+        {
+            Style = (Style)FindResource("Chip"),
+            Child = label,
+            Cursor = Cursors.Hand,
+            ToolTip = "切换界面语言 / Switch language",
+        };
+        chip.MouseLeftButtonUp += LanguageChip_Click;
+        ChipHost.Children.Insert(0, chip);
+    }
+
+    private bool _langBusy;
+
+    private async void LanguageChip_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_langBusy) return;
+        _langBusy = true;
+        try
+        {
+            var target = Loc.IsEnglish ? "zh" : "en";
+            var result = await Task.Run(() => _api.Post("/api/app/settings",
+                new JsonObject { ["language"] = target }));
+            if (!result.Ok)
+            {
+                Toast(result.Why("保存失败"), false);
+                return;
+            }
+            // 后端已切好进程内语言；重建窗口并留在当前页。
+            _ = Dispatcher.BeginInvoke(new Action(() => UiEntry.Reload(_lastPage)));
+        }
+        finally { _langBusy = false; }
     }
 
     private Border WarnChip(string text, string tip)

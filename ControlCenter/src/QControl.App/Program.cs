@@ -1262,7 +1262,7 @@ internal static class Program
         Console.WriteLine(Loc.T($" 版本     : {AppState.AppVersion}"));
         Line();
         Console.WriteLine(Loc.T($" 端口     : {port}   （{(port == DefaultPort ? "主端口" : "非默认端口")}）"));
-        Console.WriteLine($" 路由     : {Router.Count} 条（GET {gets} / POST {posts}）");
+        Console.WriteLine(Loc.T($" 路由     : {Router.Count} 条（GET {gets} / POST {posts}）"));
         Console.WriteLine(Loc.T($" 契约样本 : {fixturesDir}"));
 
         var report = fixtures.Report(["status", "hardware", "history", "power_plans",

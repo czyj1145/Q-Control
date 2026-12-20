@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 using Microsoft.Win32;
 using QControl.Core.Model;
+using QControl.Core.Localization;
 using QControl.Hal.Sys;
 
 namespace QControl.Hal.Sensors;
@@ -257,7 +258,7 @@ public static partial class PowerPlans
     public static JsonObject SetActive(string? guid)
     {
         if (!IsGuid(guid))
-            return new JsonObject { ["ok"] = false, ["error"] = "非法 GUID" };
+            return new JsonObject { ["ok"] = false, ["error"] = Loc.T("非法 GUID") };
 
         var (code, _, err) = Shell.Run("powercfg", $"/setactive {guid}");
         if (code != 0)
@@ -267,8 +268,8 @@ public static partial class PowerPlans
                 ["ok"] = false,
                 ["guid"] = guid,
                 ["error"] = code is null
-                    ? $"powercfg 没跑起来：{err}"
-                    : $"powercfg /setactive 失败（返回 {code}）",
+                    ? Loc.T($"powercfg 没跑起来：{err}")
+                    : Loc.T($"powercfg /setactive 失败（返回 {code}）"),
             };
         }
         return new JsonObject { ["ok"] = true, ["guid"] = guid };
@@ -375,8 +376,8 @@ public static partial class PowerPlans
                 ["ok"] = false,
                 ["ts_running"] = true,
                 ["source"] = "pawnio",
-                ["error"] = "ThrottleStop 正在运行：它会按自己的设定持续改写 MSR（功耗墙与电压都会被覆盖），"
-                            + "现在调了几秒后就会被改回去。请先退出 ThrottleStop，再在这里调整。",
+                ["error"] = Loc.T("ThrottleStop 正在运行：它会按自己的设定持续改写 MSR（功耗墙与电压都会被覆盖），")
+                            + Loc.T("现在调了几秒后就会被改回去。请先退出 ThrottleStop，再在这里调整。"),
             };
 
         // XTU 同理，但它的表现不是持续回写，而是**在应用配置 / 系统恢复时**重写一遍：
@@ -388,15 +389,15 @@ public static partial class PowerPlans
                 ["ok"] = false,
                 ["xtu_running"] = true,
                 ["source"] = "pawnio",
-                ["error"] = "Intel XTU 正在运行：它会在应用配置或系统恢复时改写同一批 MSR"
-                            + "（功耗墙与偏移电压都会被覆盖），这里改的值随后会被改回。"
-                            + "请先退出 XTU，再在这里调整。",
+                ["error"] = Loc.T("Intel XTU 正在运行：它会在应用配置或系统恢复时改写同一批 MSR")
+                            + Loc.T("（功耗墙与偏移电压都会被覆盖），这里改的值随后会被改回。")
+                            + Loc.T("请先退出 XTU，再在这里调整。"),
             };
 
         var cur = QControl.Hal.Msr.PkgPowerLimitMsr.Read();
         var voltNow = QControl.Hal.Msr.FivrOffset.ReadAll();
         if (cur is null && voltNow is null)
-            return new JsonObject { ["ok"] = false, ["error"] = "没有可用的 MSR 通道（PawnIO / IntelMSR 模块不可用）" };
+            return new JsonObject { ["ok"] = false, ["error"] = Loc.T("没有可用的 MSR 通道（PawnIO / IntelMSR 模块不可用）") };
 
         // ---- 0b. PL2 < PL1 的组合一律拒绝（2026-11-29 用户定：不能只提示）----
         // ⚠️ 必须放在写电压**之前**：SetCpuLimit 是先写电压后写墙，等发现墙非法再回头，
@@ -519,7 +520,7 @@ public static partial class PowerPlans
                 // 这几路**已经写进硬件了**（不会因为整体报错而回滚），界面必须知道
                 ["volt_written"] = wroteAnyVolt,
                 ["volt_applied"] = done.Count > 0 ? string.Join(" / ", done) : null,
-                ["error"] = (wroteAnyVolt ? $"部分电压已生效（{string.Join(" / ", done)}），" : "")
+                ["error"] = (wroteAnyVolt ? Loc.T($"部分电压已生效（{string.Join(" / ", done)}），") : "")
                             + voltError,
             };
         }
@@ -537,7 +538,7 @@ public static partial class PowerPlans
                 ["pl_available"] = false,
                 ["source"] = "pawnio",
             };
-            if (!wroteAnyVolt && !zeroOnly) result["error"] = "读不到 MSR 0x610";
+            if (!wroteAnyVolt && !zeroOnly) result["error"] = Loc.T("读不到 MSR 0x610");
         }
         else if (pl1Watts is null && pl2Watts is null)
         {
@@ -558,7 +559,7 @@ public static partial class PowerPlans
                 ["source"] = "pawnio",
                 ["walls_untouched"] = true,
             };
-            if (!wroteAnyVolt && !zeroOnly) result["error"] = "没有可写入的项";
+            if (!wroteAnyVolt && !zeroOnly) result["error"] = Loc.T("没有可写入的项");
         }
         else if (now.Locked)
         {
@@ -570,7 +571,7 @@ public static partial class PowerPlans
                 ["pl2_w"] = now.Pl2Watts,
                 ["locked"] = true,
                 ["source"] = "pawnio",
-                ["error"] = "MSR 0x610 被固件锁定",
+                ["error"] = Loc.T("MSR 0x610 被固件锁定"),
             };
         }
         else

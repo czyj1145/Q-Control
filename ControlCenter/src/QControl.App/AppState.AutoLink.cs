@@ -207,7 +207,7 @@ public sealed partial class AppState
         }
 
         var why = $"上次（{st.At}）自动切到「{ModeLabelOf(st.Target)}」后程序没来得及还回去";
-        Console.WriteLine($"[auto] {why}：{currentMode} → {ModeLabelOf(want)}");
+        Console.WriteLine(Loc.T($"[auto] {why}：{currentMode} → {ModeLabelOf(want)}"));
         if (SwitchModeForAuto(want, $"开机恢复：{why}", "restore") != AutoWrite.Done)
         {
             // 失败也清掉：反复重试只会在日志里刷屏，用户自己切一下更直接
