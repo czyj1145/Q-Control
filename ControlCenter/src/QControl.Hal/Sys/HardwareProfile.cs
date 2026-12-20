@@ -109,7 +109,7 @@ public static class HardwareProfile
         {
             var cap = S(o, "Caption");
             var build = S(o, "BuildNumber");
-            r.Add(Row(Loc.T("系统"), cap + (build.Length > 0 ? $"（Build {build}）" : "")));
+            r.Add(Row(Loc.T("系统"), Loc.T(cap) + (build.Length > 0 ? $"（Build {build}）" : "")));
             r.Add(Row(Loc.T("计算机名"), S(o, "CSName")));
             r.Add(Row(Loc.T("系统内部版本"), S(o, "Version"), mono: true, adv: true));
             r.Add(Row(Loc.T("系统架构"), S(o, "OSArchitecture"), adv: true));
@@ -621,7 +621,7 @@ public static class HardwareProfile
                        : sp > 0 ? $"{sp / 1e6:F0} Mbps" : "";
 
             var sub = Join(rate, state, ip.Length > 0 ? "IP " + ip : "", Loc.T(conn));
-            r.Add(Row(label, model.Length > 0 ? model : (conn.Length > 0 ? conn : Loc.T("网卡型号未知")),
+            r.Add(Row(label, model.Length > 0 ? model : (conn.Length > 0 ? Loc.T(conn) : Loc.T("网卡型号未知")),
                       sub: sub.Length > 0 ? sub : null));
 
             var adv = Join(mac.Length > 0 ? "MAC " + mac : "",

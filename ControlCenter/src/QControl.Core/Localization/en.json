@@ -1457,7 +1457,7 @@
     "本机档案": "Local profile",
     "EC 写入": "EC writes",
     "启动与窗口": "Startup & window",
-    "开机后的行为": "Behavior after boot",
+    "开机后的行为": "On boot",
     "界面与按键": "Interface & keys",
     "界面语言 / Interface language": "Interface language / 界面语言",
     "原厂软件": "Vendor software",
@@ -3635,8 +3635,8 @@
       "Interface & keys"
     ],
     "X0206": [
-      "开机后的行为",
-      "Behavior after boot"
+      "开机行为",
+      "On boot"
     ],
     "X0207": [
       "启动与窗口",
@@ -3767,5 +3767,17 @@
       ".NET 10 Desktop Runtime missing"
     ]
   },
-  "phrases": {}
+  "phrases": {
+    "家庭中文版": "Home Chinese",
+    "专业教育版": "Pro Education",
+    "单语言版": "Single Language",
+    "物联网企业版": "IoT Enterprise",
+    "工作站版": "Workstation",
+    "家庭版": "Home",
+    "专业版": "Pro",
+    "教育版": "Education",
+    "企业版": "Enterprise",
+    "中文版": "Chinese",
+    "以太网": "Ethernet"
+  }
 }
