@@ -58,4 +58,12 @@ public class GpuOdmTests
         Assert.Equal("广达", GpuOdm.NameOf(@"pci\ven_10de&dev_2f18&subsys_1573152d&rev_a1"));
         Assert.Equal("广达", GpuOdm.NameOfSubVendor(" 152d "));
     }
+
+    [Theory]
+    [InlineData("14C0", "仁宝")]
+    [InlineData("17C0", "纬创")]
+    [InlineData("1B0A", "和硕")]
+    [InlineData("1170", "英业达")]
+    public void 其它已核实ODM号(string subVendor, string expected)
+        => Assert.Equal(expected, GpuOdm.NameOfSubVendor(subVendor));
 }

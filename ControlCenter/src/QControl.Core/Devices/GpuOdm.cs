@@ -24,11 +24,23 @@ public static partial class GpuOdm
     /// <summary>未收录 / 读不到时显示的文字。</summary>
     public const string Unknown = "未识别";
 
-    /// <summary>广达的子系统厂商号（QUANTA Computer Inc）。</summary>
+    /// <summary>广达的子系统厂商号（QUANTA Computer Inc，pci.ids 152d）。</summary>
     public const string QuantaSubVendor = "152D";
 
-    /// <summary>蓝天的子系统厂商号（CLEVO / KAPOK Computer）。</summary>
+    /// <summary>蓝天的子系统厂商号（CLEVO / KAPOK Computer，pci.ids 1558）。</summary>
     public const string ClevoSubVendor = "1558";
+
+    /// <summary>仁宝的子系统厂商号（COMPAL Electronics，pci.ids 14c0）。</summary>
+    public const string CompalSubVendor = "14C0";
+
+    /// <summary>纬创的子系统厂商号（Wistron Corp，pci.ids 17c0）。</summary>
+    public const string WistronSubVendor = "17C0";
+
+    /// <summary>和硕的子系统厂商号（Pegatron，pci.ids 1b0a）。</summary>
+    public const string PegatronSubVendor = "1B0A";
+
+    /// <summary>英业达的子系统厂商号（Inventec，pci.ids 1170）。</summary>
+    public const string InventecSubVendor = "1170";
 
     [GeneratedRegex(@"SUBSYS_([0-9A-F]{8})", RegexOptions.IgnoreCase)]
     private static partial Regex SubsysRegex();
@@ -56,6 +68,10 @@ public static partial class GpuOdm
         {
             QuantaSubVendor => "广达",
             ClevoSubVendor => "蓝天",
+            CompalSubVendor => "仁宝",
+            WistronSubVendor => "纬创",
+            PegatronSubVendor => "和硕",
+            InventecSubVendor => "英业达",
             _ => Unknown,
         };
     }

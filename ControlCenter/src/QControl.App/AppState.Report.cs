@@ -66,43 +66,56 @@ public sealed partial class AppState
         };
     }
 
-    private string? _gpuOdm;
-    private bool _gpuOdmProbed;
+    private MachineOdmInfo? _odm;
+    private bool _odmProbed;
 
     /// <summary>
-    /// 显卡 ODM（"广达" / "蓝天" / null），给关于页提示"本机是不是广达模具、是什么模具"。
+    /// 综合模具厂判定（"广达" / "清华同方" / "比亚迪" / …），给关于页提示"本机是不是广达模具、是什么模具"。
+    /// 两条证据：SMBIOS 整机厂（<see cref="Identity"/>，认得出同方 / 比亚迪）+ 显卡 ODM
+    /// （硬件档案缓存那行，或现场读一条 <c>Win32_VideoController.PNPDeviceID</c>），交给
+    /// <see cref="MachineOdm.Resolve"/> —— 整机厂优先，显卡 ODM 兜底。
     ///
-    /// 优先读硬件档案缓存（那一行由 <see cref="GpuOdm"/> 解析 SUBSYS 得到）；缓存还没有时
-    /// 现场读一条 <c>Win32_VideoController.PNPDeviceID</c>（单条 WMI，几十毫秒），用同一套
-    /// 解析，不依赖八组硬件档案预热完 —— 关于页是概览页，用户第一次点开就该看到结论。
-    /// 结果进程内只算一次；读不到给 null，界面不提示、不假装知道。
+    /// 关于页是概览页，不能为了一句提示触发八组硬件档案预热；身份和显卡 ID 都是单条只读查询，
+    /// 结果进程内只算一次。读不到给 <see cref="OdmVerdict.Unknown"/>，界面不提示、不假装知道。
     /// </summary>
-    public string? CachedGpuOdm()
+    public MachineOdmInfo CachedOdm()
     {
-        if (_gpuOdmProbed) return _gpuOdm;
-        var found = GpuOdmFromHardwareCache();
-        if (found is null)
+        if (_odmProbed) return _odm!;
+        var smbios = Identity();
+        var sysVendor = smbios["system_vendor"]?.ToJsonString();
+        var boardVendor = smbios["board_vendor"]?.ToJsonString();
+        // JsonValue 的 ToJsonString 带引号，解成纯字符串再比对
+        static string? Unquote(string? s)
         {
-            try
+            if (s is null) return null;
+            try { return System.Text.Json.JsonSerializer.Deserialize<string>(s); }
+            catch { return null; }
+        }
+        var gpuOdm = GpuOdmFromHardwareCache() ?? GpuOdmFromWmi();
+        _odm = MachineOdm.Resolve(Unquote(sysVendor), Unquote(boardVendor), gpuOdm);
+        _odmProbed = true;
+        return _odm!;
+    }
+
+    private string? GpuOdmFromWmi()
+    {
+        try
+        {
+            using var s = new System.Management.ManagementObjectSearcher(
+                "SELECT PNPDeviceID FROM Win32_VideoController WHERE PNPDeviceID LIKE 'PCI%'");
+            using var rows = s.Get();
+            foreach (System.Management.ManagementObject mo in rows)
             {
-                using var s = new System.Management.ManagementObjectSearcher(
-                    "SELECT PNPDeviceID FROM Win32_VideoController WHERE PNPDeviceID LIKE 'PCI%'");
-                using var rows = s.Get();
-                foreach (System.Management.ManagementObject mo in rows)
+                using (mo)
                 {
-                    using (mo)
-                    {
-                        var pnp = mo["PNPDeviceID"] as string;
-                        var name = GpuOdm.NameOf(pnp);
-                        if (name != GpuOdm.Unknown) { found = name; break; }
-                    }
+                    var pnp = mo["PNPDeviceID"] as string;
+                    var name = GpuOdm.NameOf(pnp);
+                    if (name != GpuOdm.Unknown) return name;
                 }
             }
-            catch { /* 读不到就当不知道，不影响关于页 */ }
         }
-        _gpuOdm = found;
-        _gpuOdmProbed = true;
-        return _gpuOdm;
+        catch { /* 读不到就当不知道，不影响关于页 */ }
+        return null;
     }
 
     private string? GpuOdmFromHardwareCache()

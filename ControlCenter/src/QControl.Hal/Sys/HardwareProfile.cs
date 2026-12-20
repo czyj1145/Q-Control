@@ -89,11 +89,13 @@ public static class HardwareProfile
     private static JsonObject Machine(ModelStore? model, JsonObject? status)
     {
         var r = new Rows();
+        var sysVendor = "";   // 整机厂判定用（SMBIOS 系统厂商）
 
         foreach (var c in Q("root\\cimv2",
                      "SELECT Name, Vendor, IdentifyingNumber, UUID FROM Win32_ComputerSystemProduct",
                      "Name", "Vendor", "IdentifyingNumber", "UUID").Take(1))
         {
+            sysVendor = S(c, "Vendor");
             r.Add(Row("型号", JoinSpace(S(c, "Vendor"), S(c, "Name"))));
             r.Add(Row("序列号", S(c, "IdentifyingNumber"), mono: true, adv: true));
             r.Add(Row("整机 UUID", S(c, "UUID"), mono: true, adv: true));
@@ -133,6 +135,10 @@ public static class HardwareProfile
                      "Manufacturer", "Product", "Version", "SerialNumber").Take(1))
         {
             r.Add(Row("主板", JoinSpace(S(b, "Manufacturer"), S(b, "Product")), adv: true));
+            // 整机厂（ODM）：SMBIOS 里若直接写着 TongFang / BYD / Quanta 等才显示，
+            // 贴牌品牌名不算。同方、比亚迪这类机器显卡 SUBSYS 认不出，靠这里给出模具厂。
+            var odm = MachineOdm.FromSmbios(sysVendor, S(b, "Manufacturer"));
+            if (odm is not null) r.Add(Row("整机厂", odm));
             r.Add(Row("主板版本", S(b, "Version"), adv: true));
             r.Add(Row("主板序列号", S(b, "SerialNumber"), mono: true, adv: true));
         }

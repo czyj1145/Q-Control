@@ -556,10 +556,11 @@ internal sealed class LocalApi
     public HardwareDto? Hardware() => Read<HardwareDto>(() => _state!.HardwareInfo());
 
     /// <summary>
-    /// 缓存里的显卡 ODM（"广达" / "蓝天" / null）。**不触发硬件采集**，关于页用。
-    /// 这是进程内内存读，失败就给 null，不抛给界面。
+    /// 本机综合模具厂判定（整机厂 + 显卡 ODM）。**不触发八组硬件档案预热**，关于页用。
+    /// 读不到给 Unknown，不抛给界面。
     /// </summary>
-    public string? GpuOdm() => _state?.CachedGpuOdm();
+    public QControl.Core.Devices.MachineOdmInfo Odm()
+        => _state?.CachedOdm() ?? new QControl.Core.Devices.MachineOdmInfo(null, QControl.Core.Devices.OdmVerdict.Unknown);
 
     /// <summary>
     /// `GET /api/app/about`：「关于」页要的一次性信息 —— 版本 / 运行环境 / 机型 / 端口 /
