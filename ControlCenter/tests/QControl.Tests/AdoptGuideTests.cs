@@ -855,4 +855,22 @@ public class AdoptGuideTests
         // "含不归 EC 管的那把"是判路数的关键提示，不能省
         Assert.Contains("不归 EC 管", byId["fans"].Hint);
     }
+
+    /// <summary>
+    /// 问卷是下拉选项，不是自由文本（2026-12-20 用户要求）：每问都有一组常见选项，
+    /// 最后一个固定是「其他（自己填）」—— 选项之外的情况才让用户自己写。
+    /// 选项别和 UI 各存一份：小窗的下拉直接读这里的 Options。
+    /// </summary>
+    [Fact]
+    public void 硬件问卷每题都有选项且最后一项是其他自己填()
+    {
+        Assert.All(AdoptGuide.HardwareQuestions, q =>
+        {
+            Assert.True(q.Options.Count >= 2, q.Id);
+            Assert.Equal(AdoptGuide.HardwareOther, q.Options[^1]);
+            // 选项之间不重复，「其他」只出现一次（在末尾）
+            Assert.Equal(q.Options.Count, q.Options.Distinct(StringComparer.Ordinal).Count());
+            Assert.Equal(1, q.Options.Count(o => o == AdoptGuide.HardwareOther));
+        });
+    }
 }

@@ -1,0 +1,272 @@
+using System.Globalization;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace QControl.Core.Localization;
+
+/// <summary>界面语言（简体 / 繁体中文都走中文界面；其余语言走英文）。</summary>
+public enum UiLanguage
+{
+    Zh,
+    En,
+}
+
+/// <summary>
+/// 进程级界面文案本地化。
+///
+/// 为什么不用 resx：界面文案原本是 C# / XAML 里的中文字面量，逐条抽 resx 工程量大、
+/// 还容易漏；这里以**中文原文为 key** 查英文词典，中文模式原样返回，英文模式命中则替换。
+/// 词典是嵌入资源 <c>Localization/loc.en.json</c>，随 Core 一起走。
+///
+/// 匹配顺序：
+///   1. 精确匹配（静态整句）
+///   2. 模板匹配（插值字符串把洞归一成 <c>{0}</c> / <c>{1}</c>，运行时按捕获组回填）
+///   3. 短语替换（<c>phrases</c> 表，兜底后端拼出来的长句）
+/// 都没有命中就原样返回 —— 宁可见到一条中文，也不能吞字或抛异常。
+/// </summary>
+public static class Loc
+{
+    public const string SettingAuto = "auto";
+    public const string SettingZh = "zh";
+    public const string SettingEn = "en";
+
+    private static readonly object Gate = new();
+    private static Dictionary<string, string> _strings = new(StringComparer.Ordinal);
+    private static Dictionary<string, (string Zh, string En)> _keys = new(StringComparer.Ordinal);
+    private static List<(Regex Rx, string En)> _rules = new();
+    private static List<(string Zh, string En)> _phrases = new();
+    private static bool _loaded;
+
+    /// <summary>当前生效的界面语言。默认中文，AppState 构造时按配置/系统语言重设。</summary>
+    public static UiLanguage Current { get; private set; } = UiLanguage.Zh;
+
+    public static bool IsEnglish => Current == UiLanguage.En;
+
+    /// <summary>语言切换后触发（设置页写回配置后，界面会话据此重建）。</summary>
+    public static event Action? Changed;
+
+    /// <summary>配置值归一：只认 auto / zh / en，其余一律 auto。</summary>
+    public static string NormalizeSetting(string? raw)
+        => raw is SettingZh or SettingEn ? raw : SettingAuto;
+
+    /// <summary>
+    /// 解析生效语言：
+    ///   · 显式 zh / en 按配置；
+    ///   · auto 时看系统 UI 语言 —— 中文（含繁中：zh-CN / zh-TW / zh-HK / zh-Hans / zh-Hant …）
+    ///     用中文，其它任何语言都用英文。
+    /// </summary>
+    public static UiLanguage Resolve(string? setting, CultureInfo? culture = null)
+    {
+        var s = NormalizeSetting(setting);
+        if (s == SettingZh) return UiLanguage.Zh;
+        if (s == SettingEn) return UiLanguage.En;
+        return IsChinese(culture ?? CultureInfo.CurrentUICulture) ? UiLanguage.Zh : UiLanguage.En;
+    }
+
+    /// <summary>是不是中文文化（沿父链认 zh，覆盖简中 / 繁中 / 新加坡 / 港澳台等）。</summary>
+    public static bool IsChinese(CultureInfo? culture)
+    {
+        for (var c = culture; c is not null && !string.IsNullOrEmpty(c.Name); c = c.Parent)
+        {
+            if (c.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)) return true;
+            if (c.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>按配置（或显式语言）切换当前语言；变了才触发 Changed。</summary>
+    public static void Configure(string? setting, CultureInfo? culture = null)
+    {
+        var next = Resolve(setting, culture);
+        if (next == Current) return;
+        Current = next;
+        Changed?.Invoke();
+    }
+
+    /// <summary>测试 / 截图用：直接指定生效语言。</summary>
+    public static void Use(UiLanguage language)
+    {
+        if (language == Current) return;
+        Current = language;
+        Changed?.Invoke();
+    }
+
+    public static bool HasCjk(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        foreach (var ch in text)
+            if (ch is >= '\u4e00' and <= '\u9fff') return true;
+        return false;
+    }
+
+    /// <summary>翻译一段文案：中文模式原样返回；英文模式查词典，查不到原样返回。</summary>
+    public static string T(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return text ?? "";
+        if (Current != UiLanguage.En || !HasCjk(text)) return text;
+        return Translate(text, depth: 0);
+    }
+
+    /// <summary>按稳定 key 取词（XAML 里难转义的文案用；中文模式返回原文）。</summary>
+    public static string TKey(string key)
+    {
+        EnsureLoaded();
+        if (!_keys.TryGetValue(key, out var pair)) return key;
+        return Current == UiLanguage.En ? pair.En : pair.Zh;
+    }
+
+    private static string Translate(string text, int depth)
+    {
+        EnsureLoaded();
+
+        // 1) 精确匹配
+        if (_strings.TryGetValue(text, out var exact)) return exact;
+
+        // 2) 模板匹配：把 {0} / {1} 当捕获组
+        foreach (var (rx, en) in _rules)
+        {
+            var m = rx.Match(text);
+            if (!m.Success) continue;
+            var args = new object[m.Groups.Count - 1];
+            for (var i = 1; i < m.Groups.Count; i++)
+            {
+                var cap = m.Groups[i].Value;
+                // 捕获到的值本身可能还是中文（如「已切换：{模式名}」），最多再翻一层
+                args[i - 1] = depth < 2 && HasCjk(cap) ? Translate(cap, depth + 1) : cap;
+            }
+            try { return string.Format(CultureInfo.InvariantCulture, en, args); }
+            catch (FormatException) { return en; }
+        }
+
+        // 3) 短语替换兜底（长短语优先；只处理仍有中文的串）
+        if (_phrases.Count > 0)
+        {
+            var s = text;
+            foreach (var (zh, en) in _phrases)
+            {
+                if (s.Contains(zh, StringComparison.Ordinal)) s = s.Replace(zh, en, StringComparison.Ordinal);
+            }
+            if (!ReferenceEquals(s, text) && !string.Equals(s, text, StringComparison.Ordinal)) return s;
+        }
+        return text;
+    }
+
+    private static void EnsureLoaded()
+    {
+        if (_loaded) return;
+        lock (Gate)
+        {
+            if (_loaded) return;
+            try
+            {
+                using var stream = Assembly.GetExecutingAssembly()
+                    .GetManifestResourceStream("ccloc/en.json");
+                if (stream is not null)
+                {
+                    using var doc = JsonDocument.Parse(stream);
+                    LoadDocument(doc.RootElement);
+                }
+            }
+            catch
+            {
+                // 词典坏了也不能让界面起不来：退回原文
+                _strings = new(StringComparer.Ordinal);
+                _keys = new(StringComparer.Ordinal);
+                _rules = new();
+                _phrases = new();
+            }
+            _loaded = true;
+        }
+    }
+
+    private static void LoadDocument(JsonElement root)
+    {
+        var strings = new Dictionary<string, string>(StringComparer.Ordinal);
+        var keys = new Dictionary<string, (string Zh, string En)>(StringComparer.Ordinal);
+        var rules = new List<(Regex Rx, string En)>();
+        var phrases = new List<(string Zh, string En)>();
+
+        if (root.TryGetProperty("strings", out var sEl) && sEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in sEl.EnumerateObject())
+            {
+                if (p.Value.ValueKind != JsonValueKind.String) continue;
+                var en = p.Value.GetString() ?? "";
+                if (p.Name.Length == 0) continue;
+                strings[p.Name] = en;
+            }
+        }
+
+        if (root.TryGetProperty("keys", out var kEl) && kEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in kEl.EnumerateObject())
+            {
+                if (p.Value.ValueKind != JsonValueKind.Array) continue;
+                var arr = p.Value;
+                if (arr.GetArrayLength() < 2) continue;
+                keys[p.Name] = (arr[0].GetString() ?? "", arr[1].GetString() ?? "");
+            }
+        }
+
+        if (root.TryGetProperty("phrases", out var phEl) && phEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in phEl.EnumerateObject())
+            {
+                if (p.Value.ValueKind != JsonValueKind.String) continue;
+                var zh = p.Name;
+                var en = p.Value.GetString() ?? "";
+                if (zh.Length < 2) continue;
+                phrases.Add((zh, en));
+            }
+            phrases.Sort((a, b) => b.Zh.Length.CompareTo(a.Zh.Length));
+        }
+
+        // 模板：key 里带 {0} / {1} … 的（非插值 format 串也会进这里，但精确匹配优先）
+        foreach (var (zh, en) in strings)
+        {
+            if (!Regex.IsMatch(zh, @"\{\d+\}")) continue;
+            var rx = BuildTemplateRegex(zh);
+            if (rx is not null) rules.Add((rx, en));
+        }
+        // 字面量长的先试，避免 "共 {0} 项" 抢了更具体模板的匹配
+        rules.Sort((a, b) => b.Rx.ToString().Length.CompareTo(a.Rx.ToString().Length));
+
+        _strings = strings;
+        _keys = keys;
+        _rules = rules;
+        _phrases = phrases;
+    }
+
+    private static Regex? BuildTemplateRegex(string template)
+    {
+        var sb = new StringBuilder("^");
+        var i = 0;
+        while (i < template.Length)
+        {
+            if (template[i] == '{')
+            {
+                var j = template.IndexOf('}', i + 1);
+                if (j > i + 1 && int.TryParse(template.AsSpan(i + 1, j - i - 1), out _))
+                {
+                    sb.Append("(.+?)");
+                    i = j + 1;
+                    continue;
+                }
+            }
+            sb.Append(Regex.Escape(template[i].ToString()));
+            i++;
+        }
+        sb.Append('$');
+        try { return new Regex(sb.ToString(), RegexOptions.Singleline | RegexOptions.Compiled); }
+        catch { return null; }
+    }
+
+    /// <summary>测试用：词典里有没有这条（不改变语言）。</summary>
+    public static bool HasEntry(string zh)
+    {
+        EnsureLoaded();
+        return _strings.ContainsKey(zh) || _strings.Keys.Any(k => Regex.IsMatch(zh, @"\{\d+\}") && BuildTemplateRegex(k)?.IsMatch(zh) == true);
+    }
+}

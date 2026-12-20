@@ -120,10 +120,10 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 2. **写**（两条，按危险度排序）：`0x0300` 性能档——将 `presets.perf.modes[*].apmd` 在用值逐个写入并读回、恢复原档，同时实测本机三档 APMD；`0x0100` 背光——先写 0 档再写 2 档，各读一帧 `status`，以「两帧差值 = 2 且高档帧取值相符」定位档位偏移（亦识别 `(effect<<4)|level` 写法），恢复原档；
 3. **引导适配**（11-13 起，此前为自由观察 60 秒）：先 `Stop(release:false)` 自身曲线，**不写任何字节**，循环 `PeekBuffer` 读取原厂刚下发的报文（原厂写帧仅存活数毫秒，故 0 间隔取样）。**独立置顶窗口**五步（挂于 MainWindow，切页仍置顶），按点击时刻切分帧段并绑定语义；原厂未运行则跳过并记 `skipped`；
 4. **不写风扇**：`0x0205` 写入后 EC 持续按该值运转（**写 0 即停转**），仅重启或睡眠唤醒可交回，采集不得使机器停留该状态；
-5. **追加 30 秒 CPU 负载**（11-14 起，`CpuLoadProbe`）：3 秒基线 + 30 秒满载 + 5 秒恢复（约 40 秒），每 250 ms 试读一帧 `status`（单帧往返约 0.9 秒）。哪一路转速随 CPU 功耗上升即 CPU 风扇（`FanRoleAdvisor` 重排 `fan1_rpm` / `fan2_rpm`）。仅普通用户态线程（BelowNormal，不改电压频率），期间暂停自身曲线；仅加 CPU 负载，故另一路记为 GPU。**两路同步上升则不判定**（部分固件按整机最高温驱动两路），记「未判定 + 原因」，布局保持偏移升序。
-   实测（NL5，11-14）：13 秒版冷机 36.7 W→69.1 W、`status@12` +277 转、`@16` 不动，判定成功；其后两轮（风扇已拉高）仅 +203 / +58 转，无法判定。30 秒版冷机 31.4 W→70.5 W、**+509 转**、33 帧负载样本，判定成功。⇒ 延长至 30 秒把响应从 200 余转提到 500 转，代价是多 20 秒、温度 +3~4 °C；转速响应先于温度响应，故判据取转速。
+5. **不做 CPU 负载采样、风扇归属按隐星 G16 Pro 标定**（2026-12-20 起）：`fan1_rpm` ← CPU 风扇、`fan2_rpm` ← GPU 风扇（偏移升序），与内置档案同一口径；采集不再跑满载 / 不再读负载段转速。原因是负载法在两路一起升的机器上分不出来，白让用户等 45 秒只往包里多塞噪声。
+   多路转速按 `status` 帧的形状识别（`FanLayoutAdvisor`），归属固定按 G16 Pro 标定；文档里出现的 `load_samples` / `fan_roles.decided=false` 是旧包的字段，新包不再产生。
 
-   **三风扇机型**：最多识别 3 路（`fan1_rpm` / `fan2_rpm` / `fan3_rpm`）。CPU 由负载确定，其余按偏移升序填 fan2 / fan3，并**说明无法区分 GPU 与系统风扇**（缺少 GPU 计算负载通道）。`caps.fan_count ≥ 3` 时散热页多一个 SYS 圈与滑块，顶栏胶囊显示第三个数值；**曲线仍只 CPU / GPU 两条**，SYS 自动时跟随两路较高者（否则落到 `min_duty` 被钉在 30%），手动可单独写。转速取 `ec.fan3_rpm`（两风扇机型恒 null）。
+   **三风扇机型**：最多识别 3 路（`fan1_rpm` / `fan2_rpm` / `fan3_rpm`）。CPU / GPU 按 G16 Pro 标定（fan1←CPU / fan2←GPU），其余按偏移升序填 fan3，并**说明无法区分 GPU 与系统风扇**（缺少 GPU 计算负载通道）。`caps.fan_count ≥ 3` 时散热页多一个 SYS 圈与滑块，顶栏胶囊显示第三个数值；**曲线仍只 CPU / GPU 两条**，SYS 自动时跟随两路较高者（否则落到 `min_duty` 被钉在 30%），手动可单独写。转速取 `ec.fan3_rpm`（两风扇机型恒 null）。
 
 **引导五步**（`关于 › 机型适配`，`Ui/GuideWindow.xaml`，默认 150 秒，完成即收）：
 
@@ -155,7 +155,7 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 * **未开启原厂时的完整采集不清空能力表**（11-17，`GuidedCaps`）：`guide == null` 时草案照抄 generic 的 `kb_zones=0` / `perf_modes=[]` / 风扇全关，会清掉上次确认的整套能力（曾发生 `kb_zones` 3→0）。现规则：旧草案 `adopt.guide.findings` 至少一项 `value != null` 时沿用其 `caps` / `presets_overrides` / `ec.fan_slots`，layout 与写验证仍用本次实测，回执写 `profile_inherited_caps`；
 * 各步**原始报文**去重写入 `observation.guide_evidence`（同时进 `profile_draft.adopt.guide.frames`）：`0x0300` 是否有其他字节随档位变化、背光位与档位的拼接方式、风扇一帧写哪几路。`AddPerfByteNotes` 发现 d0 之外字节随档位变化时点名（这类机器表现为「档位切换但功耗墙不变」）；
 * 原厂实际写入的槽位记入 `profile.ec.fan_slots`（不限于 caps）：不一致时 `fan_manual` / `fan_curve` 仍关，但保留真实槽位，免得作者只知「不一致」不知具体字节；
-* 风扇归属来自 CPU 负载段：仅一路明显响应则排 `fan1_rpm`，另一路记 GPU；同步上升时保持偏移升序并写明原因；
+* 风扇归属固定按隐星 G16 Pro 标定：`fan1_rpm` ← CPU 风扇、`fan2_rpm` ← GPU 风扇（偏移升序）；不做 CPU 负载采样；
 * 转速（`fan1_rpm` / `fan2_rpm`）来自「风扇」步骤的 `status` 抽样（250 ms，只读；更密会被 200 ms 读节流阻塞而漏写帧），仅风扇真正起转时可识别，无法识别时写原因（未变速 / 采样不足 / 不在 status 帧）；
 * **时序与回显**（`EcTimingProbe`，11-15，纯读）：对每条 `read_only` 命令连读两次，回帧前 4 字节为 `00 FA + sub` 者记 `ec.echo_verified`（本机仅 `0x0200` 回显）；再按 0/5/10/20/50 ms 各连发 **20 次**，取首个零失败档 +10 ms 作 `ec.read_gap` 建议值。两项只进草案：偏小最坏是脏帧被回显校验拦下重试，偏大则每帧空等（0.45 s 时代整帧 515 ms 中 90% 是等待）。结论同时进包内 `timing` 段与报告；
 * **写批间隔 `ec.burst_gap`**（同一自检，**仅完整采集**）：对键盘分区连发三条**同档位同色**的 `0x0100`（外观不变），从 2 ms 起找首个「三条都不抛异常 + `status@20` 读回一致」的档位，建议值 +10 ms（上限 50 ms）。**不以耗时判定**：`0x0100` 每条要等固件刷 LED 引擎（实测 27 ms → 170 ms/条），该开销与间隔无关，按耗时判会误杀所有档位；
@@ -217,7 +217,7 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 | 机型识别 | `identity` + `vendor_candidates`（注册表项目号） | 生成按项目号匹配的正式档案，同模具共用 |
 | 温度偏移 | 20~40 秒采样 + 相关性（对 CPU 功耗 / 显卡温度） | `layout_verified=true` ⇒ 重启后为 EC 原生读数，不再依赖 DTS 参照 |
 | 风扇转速偏移 | **只读采集取不到**：来自「风扇」步骤抽样，需拉起风扇而只读采集不执行引导 | 需一次**带引导的采集**（`probe:false, observe:150`），不写任何字节 |
-| 哪一路是 CPU | 负载段转速响应（只读采集**也执行**：仅普通线程，不访问 EC） | 判定后 CPU 排 `fan1_rpm`；同步上升则如实不判 |
+| 哪一路是 CPU | 按隐星 G16 Pro 标定（`fan1_rpm` ← CPU、`fan2_rpm` ← GPU） | 不做负载采样，归属固定按 G16 Pro |
 | 背光档位偏移 | 采样期间键盘灯有变化即可识别（0~2） | 只说明读数对齐，不代表可写 |
 
 缺的只有写权限：`verified` 恒 false、`caps` 照抄 generic ⇒ 曲线 / 性能档 / 调色 / 显卡模式均关闭。**只读包并非「证据不全、无法使用」**。
@@ -332,7 +332,7 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 
 > **档案清理**（11-07）：「关于 › 日志 › 占用空间」分别报「日志 N 个」与「机型档案 M 个」，清理框可选 **仅清日志 / 日志与档案一并清理**（默认仅日志）。删除后需**重启**才回落到内置档案。源码仓库的 `devices\`（旁有 `QControl.slnx` / `.git`）后端**拒绝**清理（该目录为手工维护的真源，界面不提供选项）。
 
-采集包整合原先分散三处的内容：`profile_draft`（草案）、`samples`（每帧 5 个偏移原始值 + 同刻 CPU 功耗 / 温度 / 显卡温度）、`write_test`（写入值 / 读回值 / 定位偏移 / 是否恢复）、`observation`（写验证后只读抓取的原厂写命令 + `skipped`）、`fan_rpm`（转速标定）、`fan_roles`（负载段：基线 / 负载功耗与温度、判定与未判原因）。草案是结论，采样是依据——有逐帧数据才能复算；`write_test` 说明写路径是否可用（只读采集写 `mode:"readonly"`）；`observation` 说明「原厂如何写」；`fan_rpm` 说明「转速在哪」（按形态判，故独立成段）；`fan_roles` 是唯一的**因果**证据（自造负载）。
+采集包整合原先分散三处的内容：`profile_draft`（草案）、`samples`（每帧 5 个偏移原始值 + 同刻 CPU 功耗 / 温度 / 显卡温度）、`write_test`（写入值 / 读回值 / 定位偏移 / 是否恢复）、`observation`（写验证后只读抓取的原厂写命令 + `skipped`）、`fan_rpm`（转速标定）、`fan_roles`（固定记录：按隐星 G16 Pro 标定归属）。草案是结论，采样是依据——有逐帧数据才能复算；`write_test` 说明写路径是否可用（只读采集写 `mode:"readonly"`）；`observation` 说明「原厂如何写」；`fan_rpm` 说明「转速在哪」（按形态判，故独立成段）；`fan_roles` 固定记录按 G16 Pro 标定的归属。
 
 收到包后：
 

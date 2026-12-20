@@ -45,7 +45,7 @@ internal static class MachineAdopt
     /// </summary>
     /// ⚠️ 顺序 = **实际执行顺序**（2026-12-06 起「引导原厂」在最后一段之前：
     ///    原厂在跑就要让出 EC，所以只能等本机这一段全做完再请它出场）。
-    public static readonly string[] StepNames = ["读偏移", "验证写入", "风扇负载", "引导原厂", "生成档案"];
+    public static readonly string[] StepNames = ["读偏移", "验证写入", "引导原厂", "生成档案"];
 
     public static JsonObject Collect(AppState st, string version, int seconds, bool probe,
                                      int observeSeconds = 0, Action<string>? stage = null,
@@ -111,7 +111,7 @@ internal static class MachineAdopt
         // 3.41) 「引导原厂」那一段**挪到了整条流水线的最后**（2026-12-06，见下方 3.9）。
         //       原因：原厂一在跑，我们这条 EC 通道就要整个让出去（EcContention / GmWmi.Gate，
         //       读也不发），而这一段之前的每一步（读机型信息 / 多帧采样 / 读显卡 / 写验证 /
-        //       加负载 / 时序自检）都要读写 EC。旧顺序把观察夹在采样与写验证之间，
+        //       时序自检）都要读写 EC。旧顺序把观察夹在采样与写验证之间，
         //       于是"原厂在跑"和"我们要读 EC"只能二选一 —— 现场表现就是采集包空空。
         //       现在的顺序：先独占 EC 把本机这一段做完，再请用户打开原厂，只抓它的帧。
 
@@ -120,7 +120,7 @@ internal static class MachineAdopt
         step(2);
         var probeOut = MachineProbe.Run(st, probe, stage);
         // 写验证这一段也要能被「结束」当场打断（2026-12-06）：不在这里检查，
-        // 用户点了结束还得再等完 53 秒 CPU 满载才有反应。
+        // 用户点了结束还得再等当前阶段跑完才有反应。
         if (CancelAbort() is { } cancelledProbe) return cancelledProbe;
 
         // 写探针如果**证实**了背光档位在哪个偏移（写进去、读回来），它比
@@ -128,29 +128,6 @@ internal static class MachineAdopt
         if (probeOut.BacklightOffset is { } blOff)
             advice = EcLayoutAdvisor.WithBacklightProbe(advice, blOff, 4,
                 "写入 0/2 档后在同一偏移读回一致（写探针，不是值域猜的）");
-
-        // 3.52) 加一段 CPU 负载：唯一能给出"哪一路风扇对 CPU"的**因果**证据。
-        //       放在写验证之后 —— 它要独占负载，而探针自己会改档位、闪键盘灯。
-        //       判不出归属时（两路一起升 / 负载没拉起来）只留 notes，不动布局。
-        step(3);
-        var loadOut = CpuLoadProbe.Run(st, stage);
-        if (CancelAbort() is { } cancelled2) return cancelled2;
-
-        // 负载那一段的帧也参与温度推断：稳态采样的 20 秒常常是空载，温度不动 ⇒ 相关性算不出来。
-        // 只补缺：已有结论来自更早的一整段采样，冲突时不被覆盖。
-        if (loadOut.Ran)
-        {
-            var combined = new List<LayoutSample>(samples);
-            combined.AddRange(loadOut.Baseline);
-            combined.AddRange(loadOut.Loaded);
-            combined.AddRange(loadOut.Recovery);
-            advice = EcLayoutAdvisor.WithLoadTemps(advice, EcLayoutAdvisor.Advise(combined),
-                                                      loadOut.Loaded.Count);
-        }
-
-        var roles = FanRoleAdvisor.Advise(loadOut.Baseline, loadOut.Loaded, loadOut.Recovery,
-                                          advice.Layout, TakenSlots(advice));
-        advice = EcLayoutAdvisor.WithFanRoles(advice, roles);
 
         // 3.51) 风扇扫速（2026-12-06）：自己把风扇拉满再降到 40%，采转速形状。
         //       放在这里而不是引导那一段 —— 引导时原厂在跑、我们的 EC 读全停，
@@ -188,7 +165,7 @@ internal static class MachineAdopt
         var generic = EmbeddedData.ReadObject("devices/quanta-gmwmi-generic.json");
 
         // 3.53) 时序与回显自检（纯读）：测出 `read_gap` 建议值与哪些读命令回显可校验。
-        //       必须放在**最后** —— 前面几段会写 EC 或造负载，那时测出来的间隔不作数。
+        //       必须放在**最后** —— 前面几段会写 EC，那时测出来的间隔不作数。
         //       这两项以前只能靠作者手工标（连发 48 次 / 逐条比对回帧），而它们只要求读。
         //       ⚠️ 不单独占一段（2026-12-06）：它排在引导之前，而引导才是第 4 段；
         //          在这里 step 会让人看到进度条往回跳。
@@ -201,7 +178,6 @@ internal static class MachineAdopt
             foreach (var n in notes) selfCheck.Add(Str(n));
         selfCheck.AddRange(sampleNotes);
         selfCheck.AddRange(probeOut.Notes);
-        if (loadOut.Skip is { Length: > 0 } loadWhy) selfCheck.Add("加负载看风扇：没做成 —— " + loadWhy);
 
         // 原厂打不开 / 没装 ⇒ 引导那半张纸拿不到，但**性能档是本机写验证做的，不依赖原厂**。
         // 不说清这一点，作者看到"引导跳过"会以为三档也没验，白问一轮（2026-12-20 issue #15）。
@@ -253,7 +229,7 @@ internal static class MachineAdopt
         // 这条命令纯读、三拍约 2.4 秒，代价远低于把错判抄进档案。
         if (sysReadable)
         {
-            // 前面几段（引导写转速 / 加负载）会把 UFA 钉住，EC 拿到非零 UFA 就一直照它转 ——
+            // 前面几段（引导写转速）会把 UFA 钉住，EC 拿到非零 UFA 就一直照它转 ——
             // 这时读 0x0207 得到的是**我们自己写出来的转速**：既可能把停着的 SYS 判成"有"，
             // 也可能把本来在转的判成"没有"。读之前先交回固件（没写过 UFA 就什么都不做）。
             try { st.Fan.Stop(release: true); }
@@ -310,7 +286,7 @@ internal static class MachineAdopt
         //      这一段只用 PeekBuffer 读共享缓冲区（不 Put），不受闸门影响。
         if (observeSeconds > 0)
         {
-            step(4);
+            step(3);
             // 采集前那道门槛会先把原厂请出去（见 Ui/VendorPrompt）：这里等用户重新打开。
             // 最多等 90 秒；等不到就照旧跳过（MachineObserve 自己会留 skipped 原因）。
             // ⚠️ 判的是 **VendorEcAlive**（会碰 EC 的那三只），不是 VendorAlive：
@@ -484,7 +460,7 @@ internal static class MachineAdopt
             && ranV.TryGetValue<bool>(out var ran) && ran)
             selfCheck.AddRange(fanAdvice.Notes);
 
-        step(5);
+        step(4);
         stage("生成档案…");
         var profile = DeviceProfileDraft.Build(
             identity, candidates, generic, advice, version, samples.Count, refs, selfCheck, declaredFans,
@@ -547,11 +523,11 @@ internal static class MachineAdopt
                 fanNotes.AddRange(fanAdvice.Notes);
             // 风扇扫速那一段没采到样本（samples=0）、但 layout 里确实有转速偏移时，
             // 别让档案自己打架：上面 notes 写着"这一段没标定"，下面 layout 却列着 fan1/fan2。
-            // 口径写清：偏移来自加负载那一段的归属判定，不是扫速那一段标出来的。
+            // 口径写清：归属按 G16 Pro 标定（fan1←CPU / fan2←GPU），偏移来自档案继承。
             var fansInLayout = advice.Layout.Keys.Count(k => k is "fan1_rpm" or "fan2_rpm" or "fan3_rpm");
             if (fanAll.Count < FanLayoutAdvisor.MinSamples && fansInLayout > 0)
                 fanNotes.Add("转速偏移不是风扇扫速那一段标出来的（那段只拿到 "
-                    + fanAll.Count + " 个样本）：它来自加负载那一段的归属判定，见 roles。");
+                    + fanAll.Count + " 个样本）：按隐星 G16 Pro 标定沿用 fan1←CPU / fan2←GPU。");
 
             adoptFan["fan_rpm"] = new JsonObject
             {
@@ -560,9 +536,8 @@ internal static class MachineAdopt
                 ["samples"] = fanAll.Count,
                 ["layout"] = FanLayoutJson(advice.Layout),
                 ["notes"] = ToArray(fanNotes),
-                // 归属证据：加 CPU 负载后哪一路起来了（decided=false 时只有原因）
-                ["roles"] = loadOut.Json.DeepClone(),
-                ["roles_decided"] = roles.Decided,
+                // 归属按隐星 G16 Pro 标定：fan1←CPU / fan2←GPU（不做负载采样）
+                ["roles_decided"] = true,
             };
         }
 
@@ -739,39 +714,27 @@ internal static class MachineAdopt
                   + "要确认就看一眼：在灯效页逐个改颜色，看机器上哪块跟着变；都不亮就把这几个键删掉。",
         };
 
-        // 「加 CPU 负载看哪路起来」单独一块：它是因果证据，和"形状/相关性"都不是一回事。
-        // 判不出来时这里照样写清原因（两路一起升 / 负载没拉起来 / 连不上 EC），别留空对象。
+        // 风扇归属（2026-12-20 起）：**不做 CPU 负载采样** —— 负载法在这类机器上两路转速
+        // 一起升、分不出来，白让用户等 45 秒还让包里只多一堆噪声。CPU / GPU 都按
+        // 隐星 G16 Pro 的标定来：fan1_rpm ← CPU 风扇，fan2_rpm ← GPU 风扇（偏移升序）。
+        // 这一段留成固定说明，作者不用再回头找 roles。
         report["fan_roles"] = new JsonObject
         {
-            ["decided"] = roles.Decided,
+            ["decided"] = true,
             ["layout"] = FanLayoutJson(advice.Layout),
-            ["load"] = loadOut.Json.DeepClone(),
-            ["notes"] = ToArray(roles.Notes),
-            ["missing"] = ToArray(roles.Missing),
+            ["notes"] = new JsonArray(
+                "风扇归属按隐星 G16 Pro 标定：fan1_rpm ← CPU 风扇、fan2_rpm ← GPU 风扇（与内置档同一口径）；不做负载采样。"),
+            ["missing"] = new JsonArray(),
         };
 
         // `profile_draft` 故意不在这里挂：能力表可能稍后从上一份草案继承（3.85），
         // 挂早了包里就是继承前的 0/空。真正的挂点在落盘决策之前。
         report["samples"] = SamplesJson(samples);
 
-        // 加负载那一段的逐帧数据也进包。
-        // 报告文本会写"33 帧、负载期间 CPU 功耗明显抬高""用那一段补上了 gpu_temp"，
-        // 而包里原先只有三个均值 —— 作者看到"温度没认出来"时无法复核到底发生了什么的帧。
-        // 这一段同样是"证据"，和稳态采样分开存（段名对应 CpuLoadProbe 的三段）。
-        if (loadOut.Ran)
-        {
-            report["load_samples"] = new JsonObject
-            {
-                ["baseline"] = SamplesJson(loadOut.Baseline),
-                ["load"] = SamplesJson(loadOut.Loaded),
-                ["recovery"] = SamplesJson(loadOut.Recovery),
-            };
-        }
         report["how_to_use"] =
             "把这一份 .json 发给作者即可（控制中心 logs 目录里的 adopt-*.json）："
             + "里面有采集结论（profile_draft）、每一帧采样（samples）、"
-            + "加负载那一段的逐帧采样（load_samples，用来核对温度/风扇归属）、"
-            + "以及这次采集做的写入验证（write_test：性能档与键盘背光的写入值与 EC 读回值）。"
+            + "以及这次采集的写入验证（write_test：性能档与键盘背光的写入值与 EC 读回值）。"
             + (observation is not null
                 ? "还带一段观察原厂写命令的记录（observation：抓到原厂切档时真实下发的 EC 报文）。"
                 : "")
@@ -1015,8 +978,8 @@ internal static class MachineAdopt
             ["fields"] = new JsonArray(advice.Layout.Keys
                 .Where(k => k is "fan1_rpm" or "fan2_rpm" or "fan3_rpm")
                 .Select(k => (JsonNode?)JsonValue.Create(k)).ToArray()),
-            // 归属是不是靠"加负载"定下来的：界面据此说"CPU 风扇认在 xx@12"
-            ["roles_decided"] = roles.Decided,
+            // 归属固定按隐星 G16 Pro 标定：fan1←CPU / fan2←GPU（不做负载采样）
+            ["roles_decided"] = true,
         };
 
         // 观察原厂的摘要回给界面：整段 write_cmds 太大（可能几十条），只回条数 + caps 结论。

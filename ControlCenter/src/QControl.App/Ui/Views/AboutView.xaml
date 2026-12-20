@@ -3,7 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:QControl.App.Ui"
              xmlns:ctrl="clr-namespace:QControl.App.Ui.Controls"
-             Background="Transparent">
+             Background="Transparent"
+             xmlns:loc="clr-namespace:QControl.App.Ui">
 
   <!--
     关于页 —— 三张卡：
@@ -54,7 +55,7 @@
             <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
               <StackPanel Orientation="Horizontal">
                 <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.User}"/>
-                <TextBlock Text="关于作者" Style="{StaticResource CardTitle}"/>
+                <TextBlock Text="{loc:T X0111}" Style="{StaticResource CardTitle}"/>
               </StackPanel>
               <!-- 右上角不再挂「隐星」标签（2026-11-17 用户要求去掉署名）：卡头已经写明
                    「关于作者」，标签只是重复这个名字。 -->
@@ -71,15 +72,15 @@
                 <!-- 两颗按钮：**主动作**跟着状态走（检查 / 下载 / 取消 / 安装），
                      **次动作**只在"有新版本"时出现（弹窗看公告；没公告就打开发布页）。
                      右对齐的 DockPanel 里顺序是反的：先停靠的贴最右 —— 所以主动作写在前面。 -->
-                <Button x:Name="UpdateButton" Content="检查更新" DockPanel.Dock="Right"
+                <Button x:Name="UpdateButton" Content="{loc:T X0110}" DockPanel.Dock="Right"
                         VerticalAlignment="Center"
                         Style="{StaticResource MiniButton}" Click="Update_Click"
-                        ToolTip="并发查询 GitHub / Gitee 的最新发布"/>
-                <Button x:Name="UpdateAltButton" Content="更新说明" DockPanel.Dock="Right"
+                        ToolTip="{loc:T X0109}"/>
+                <Button x:Name="UpdateAltButton" Content="{loc:T X0108}" DockPanel.Dock="Right"
                         VerticalAlignment="Center" Visibility="Collapsed"
                         Style="{StaticResource MiniButton}" Margin="0,0,8,0"
                         Click="UpdateAlt_Click"
-                        ToolTip="在弹窗里看这一版改了什么（发布说明全文）"/>
+                        ToolTip="{loc:T X0107}"/>
                 <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
                   <StackPanel Orientation="Horizontal">
                     <!-- 状态灯：7px 圆点，与外设卡（CapBox / AutoBox）同一个规格 -->
@@ -100,7 +101,7 @@
                   <!-- 说明**只占一行**：超出用省略号收尾，完整文本挂 ToolTip（悬停能看全）。
                        ⚠️ TextTrimming 只在 NoWrap 下生效，而 SetDesc 默认是 Wrap —— 必须在这里覆盖，
                           否则长句会折成两行把整块顶高。 -->
-                  <TextBlock x:Name="UpdateDesc" Text="读取中…" Style="{StaticResource SetDesc}"
+                  <TextBlock x:Name="UpdateDesc" Text="{loc:T X0011}" Style="{StaticResource SetDesc}"
                              TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
               </DockPanel>
@@ -132,7 +133,7 @@
                        「作者 · …」换到下一行，牌子放大）。署名用作者的 GitHub 名字
                        （2026-11-22 用户指定：不要再写「Colorful G16 Pro 用户」这种身份说明）。 -->
                   <TextBlock Text="Q-Control" Style="{StaticResource AuthorTitle}"/>
-                  <TextBlock Text="作者 · czyj1145"
+                  <TextBlock Text="{loc:T X0106}"
                              Style="{StaticResource AuthorDesc}" Margin="0,3,0,0"/>
                 </StackPanel>
               </StackPanel>
@@ -150,7 +151,7 @@
               </WrapPanel>
 
               <TextBlock Style="{StaticResource AboutNote}" Margin="0,8,0,0"
-                         Text="EC 命令号、风扇曲线与传感器来源均在本机标定。源码在 GitHub 与 Gitee 同步开源，问题与建议请提交 Issue 或到主页反馈。"/>
+                         Text="{loc:T X0105}"/>
               </StackPanel>
             </Grid>
           </DockPanel>
@@ -162,10 +163,10 @@
             <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
               <StackPanel Orientation="Horizontal">
                 <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Sys}"/>
-                <TextBlock Text="应用信息" Style="{StaticResource CardTitle}"/>
+                <TextBlock Text="{loc:T X0104}" Style="{StaticResource CardTitle}"/>
               </StackPanel>
               <Border Style="{StaticResource CardTag}" HorizontalAlignment="Right">
-                <TextBlock x:Name="RuntimeTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
+                <TextBlock x:Name="RuntimeTag" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
               </Border>
             </Grid>
             <!-- 读数行由 code-behind 追加（与系统页/总览页同一套 KvRow，四行在卡内铺开）。
@@ -191,16 +192,16 @@
             <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
               <StackPanel Orientation="Horizontal">
                 <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Hardware}"/>
-                <TextBlock Text="机型适配" Style="{StaticResource CardTitle}"/>
+                <TextBlock Text="{loc:T X0103}" Style="{StaticResource CardTitle}"/>
               </StackPanel>
               <Border x:Name="AdoptTagBox" Style="{StaticResource CardTag}" HorizontalAlignment="Right">
-                <TextBlock x:Name="AdoptTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
+                <TextBlock x:Name="AdoptTag" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
               </Border>
             </Grid>
 
             <StackPanel>
               <TextBlock x:Name="AdoptDesc" Style="{StaticResource AboutNote}" TextWrapping="Wrap"
-                         Text="本机还没适配：温度取自 CPU 内部传感器，EC 写入关闭。点「一键采集」，照小窗在原厂里做几步，能确认的能力才打开，没证据的如实关掉。采完点「启用本机」重启生效。"/>
+                         Text="{loc:T X0102}"/>
 
               <!-- 显卡模式那颗「原厂里有没有」的三态提问 2026-11-22 去掉了：
                    这一项程序验不了（切换要重启，观察抓不到 0x0203 写字），问用户等于拿回答
@@ -215,41 +216,41 @@
                        「按键随地大小变」。 -->
                   <!-- 「结束」与采集按钮同一行（2026-12-06）：采集中其它按钮都置灰，
                        它排在最右（最显眼的位置），随时能把这一轮提前收掉。 -->
-                  <Button x:Name="AdoptStopButton" Content="结束" DockPanel.Dock="Right"
+                  <Button x:Name="AdoptStopButton" Content="{loc:T X0037}" DockPanel.Dock="Right"
                           VerticalAlignment="Center"
                           Style="{StaticResource MiniButton}" Margin="8,0,0,0" Visibility="Collapsed"
                           Click="AdoptStop_Click"
-                          ToolTip="提前结束这次采集：正在做的这一段收尾后就停。第 4 段（引导原厂）已经抓到的写帧照常生成档案；前 3 段结束则本轮作废、不写档案"/>
-                  <Button x:Name="AdoptRestartButton" Content="重启生效" DockPanel.Dock="Right"
+                          ToolTip="{loc:T X0101}"/>
+                  <Button x:Name="AdoptRestartButton" Content="{loc:T X0100}" DockPanel.Dock="Right"
                           VerticalAlignment="Center"
                           Style="{StaticResource MiniButton}" Margin="8,0,0,0" Visibility="Collapsed"
                           Click="AdoptRestart_Click"
-                          ToolTip="重启后加载新档案"/>
-                  <Button x:Name="AdoptEnableButton" Content="启用本机" DockPanel.Dock="Right"
+                          ToolTip="{loc:T X0099}"/>
+                  <Button x:Name="AdoptEnableButton" Content="{loc:T X0098}" DockPanel.Dock="Right"
                           VerticalAlignment="Center"
                           Style="{StaticResource MiniButtonAccent}" Margin="8,0,0,0" Visibility="Collapsed"
                           Click="AdoptEnable_Click"
-                          ToolTip="按这次引导打开 EC 写入并重启（会再确认一次）"/>
-                  <Button x:Name="AdoptSaveButton" Content="一键采集" DockPanel.Dock="Right"
+                          ToolTip="{loc:T X0097}"/>
+                  <Button x:Name="AdoptSaveButton" Content="{loc:T X0096}" DockPanel.Dock="Right"
                           VerticalAlignment="Center"
                           Style="{StaticResource MiniButton}" Click="AdoptSave_Click"
-                          ToolTip="约 2 分半：认偏移 + 验写入 + 150 秒观察原厂（抓原厂实际下发的写命令）+ 满载看风扇"/>
-                  <Button x:Name="AdoptReadonlyButton" Content="只读采集" DockPanel.Dock="Right"
+                          ToolTip="{loc:T X0095}"/>
+                  <Button x:Name="AdoptReadonlyButton" Content="{loc:T X0094}" DockPanel.Dock="Right"
                           VerticalAlignment="Center"
                           Style="{StaticResource MiniButton}" Margin="0,0,8,0" Click="AdoptReadonly_Click"
-                          ToolTip="不写 EC：只认偏移 + 150 秒观察原厂（抓原厂实际下发的写命令）补语义（分区 / 槽位 / 转速）"/>
+                          ToolTip="{loc:T X0093}"/>
 
-                  <Button x:Name="AdoptCopyButton" Content="复制全文" DockPanel.Dock="Right" IsEnabled="False"
+                  <Button x:Name="AdoptCopyButton" Content="{loc:T X0092}" DockPanel.Dock="Right" IsEnabled="False"
                           VerticalAlignment="Center"
                           Style="{StaticResource MiniButton}" Margin="0,0,8,0" Click="AdoptCopy_Click"
-                          ToolTip="把人读全文复制到剪贴板"/>
-                  <Button x:Name="AdoptSubmitButton" Content="提交采集包" DockPanel.Dock="Right" Visibility="Collapsed"
+                          ToolTip="{loc:T X0091}"/>
+                  <Button x:Name="AdoptSubmitButton" Content="{loc:T X0090}" DockPanel.Dock="Right" Visibility="Collapsed"
                           VerticalAlignment="Center"
                           Style="{StaticResource MiniButtonAccent}" Margin="0,0,8,0" Click="AdoptSubmit_Click"
-                          ToolTip="打开提交页，把采集包拖进去即可"/>
+                          ToolTip="{loc:T X0089}"/>
                   <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
-                    <TextBlock x:Name="AdoptState" Text="还没采集过" Style="{StaticResource SetTitle}"/>
-                    <TextBlock x:Name="AdoptHint" Text="约 2 分钟，会先确认一次"
+                    <TextBlock x:Name="AdoptState" Text="{loc:T X0088}" Style="{StaticResource SetTitle}"/>
+                    <TextBlock x:Name="AdoptHint" Text="{loc:T X0087}"
                                Style="{StaticResource SetDesc}" TextWrapping="Wrap"/>
                   </StackPanel>
                 </DockPanel>
@@ -269,31 +270,31 @@
                     <ColumnDefinition Width="*"/>
                   </Grid.ColumnDefinitions>
                   <Border x:Name="AdoptSeg1" Grid.Column="0" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="1 读偏移：采样 EC 帧、认出温度在哪"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0086}"/>
                   <Border x:Name="AdoptSeg2" Grid.Column="1" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="2 验证写入：切一圈性能档/背光，读回后恢复"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0085}"/>
                   <Border x:Name="AdoptSeg3" Grid.Column="2" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="3 风扇负载：CPU 满载 + 风扇扫速，认转速偏移"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0084}"/>
                   <Border x:Name="AdoptSeg4" Grid.Column="3" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="4 引导原厂：打开原厂照小窗做几步，抓它的写命令"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0083}"/>
                   <Border x:Name="AdoptSeg5" Grid.Column="4" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="5 生成档案：写机型档案与采集包"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0082}"/>
                 </Grid>
                 <TextBlock x:Name="AdoptProgressText" Style="{StaticResource SetDesc}"
-                           TextWrapping="Wrap" Margin="0,7,0,0" Text="准备中…"/>
+                           TextWrapping="Wrap" Margin="0,7,0,0" Text="{loc:T X0081}"/>
                 <!-- 标定阶段（1~3 段）原厂本该是关的：万一它被计划任务/服务拉回来，
                      这里给一颗按钮直接退掉，省得用户自己去设置页找（2026-12-06）。 -->
                 <Button x:Name="AdoptVendorButton" Style="{StaticResource MiniButton}"
-                        Content="退出原厂" HorizontalAlignment="Left" Margin="0,8,0,0"
+                        Content="{loc:T X0080}" HorizontalAlignment="Left" Margin="0,8,0,0"
                         Visibility="Collapsed" Click="AdoptVendorButton_Click"
-                        ToolTip="原厂控制中心正在运行，它和我们抢同一条 EC 通道：点这里退出它，采集继续"/>
+                        ToolTip="{loc:T X0079}"/>
               </StackPanel>
 
               <!-- 引导步骤不摆在这里，改成独立置顶小窗 Ui/GuideWindow.xaml：
                    用户要在原厂控制中心里操作，主窗口多半被压在后面，内嵌面板得来回 Alt-Tab。 -->
               <TextBlock x:Name="AdoptPrivacy" Style="{StaticResource SetDesc}" TextWrapping="Wrap"
                          Margin="0,8,0,0"
-                         Text="完整采集会写 EC（性能档 / 背光 / 风扇各一次，都恢复）并让 CPU 满载 45 秒；报告不含序列号、UUID、MAC、IP、用户名与路径。只读采集一个字节都不写。"/>
+                         Text="{loc:T X0078}"/>
             </StackPanel>
           </DockPanel>
         </Border>
@@ -310,15 +311,15 @@
             <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
               <StackPanel Orientation="Horizontal">
                 <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Shield}"/>
-                <TextBlock Text="硬件防护" Style="{StaticResource CardTitle}"/>
+                <TextBlock Text="{loc:T X0077}" Style="{StaticResource CardTitle}"/>
               </StackPanel>
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Border x:Name="GuardTagBox" Style="{StaticResource CardTag}" Margin="0,0,8,0">
-                  <TextBlock x:Name="GuardTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
+                  <TextBlock x:Name="GuardTag" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
                 </Border>
-                <Button x:Name="GuardAckButton" Content="标为已读" Style="{StaticResource MiniButton}"
+                <Button x:Name="GuardAckButton" Content="{loc:T X0076}" Style="{StaticResource MiniButton}"
                         Click="GuardAck_Click"
-                        ToolTip="清掉告警记录的未读标记（不删记录、不影响正在生效的防护）"/>
+                        ToolTip="{loc:T X0075}"/>
               </StackPanel>
             </Grid>
 
@@ -335,10 +336,10 @@
             <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
               <StackPanel Orientation="Horizontal">
                 <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Log}"/>
-                <TextBlock Text="日志" Style="{StaticResource CardTitle}"/>
+                <TextBlock Text="{loc:T X0074}" Style="{StaticResource CardTitle}"/>
               </StackPanel>
               <Border x:Name="LogTagBox" Style="{StaticResource CardTag}" HorizontalAlignment="Right">
-                <TextBlock x:Name="LogTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
+                <TextBlock x:Name="LogTag" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
               </Border>
             </Grid>
 
@@ -353,8 +354,8 @@
                                      VerticalAlignment="Center" Margin="10,0,0,0"
                                      Click="LogSwitch_Click"/>
                   <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="写日志文件" Style="{StaticResource SetTitle}"/>
-                    <TextBlock x:Name="LogSwitchHint" Text="读取中…" Style="{StaticResource SetDesc}"/>
+                    <TextBlock Text="{loc:T X0073}" Style="{StaticResource SetTitle}"/>
+                    <TextBlock x:Name="LogSwitchHint" Text="{loc:T X0011}" Style="{StaticResource SetDesc}"/>
                   </StackPanel>
                 </DockPanel>
               </Border>
@@ -362,14 +363,14 @@
               <!-- 当前日志文件 -->
               <Border Style="{StaticResource SetRow}">
                 <DockPanel>
-                  <Button x:Name="OpenButton" Content="打开目录" DockPanel.Dock="Right"
+                  <Button x:Name="OpenButton" Content="{loc:T X0072}" DockPanel.Dock="Right"
                           Style="{StaticResource MiniButton}" Click="Open_Click"
-                          ToolTip="在资源管理器中打开日志目录（日志与崩溃现场都在这里）"/>
+                          ToolTip="{loc:T X0071}"/>
                   <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="当前日志文件" Style="{StaticResource SetTitle}"/>
+                    <TextBlock Text="{loc:T X0070}" Style="{StaticResource SetTitle}"/>
                     <!-- 路径可能是 `C:\Users\…\ControlCenter\logs` 这种长串：右侧还钉着「打开目录」，
                          不裁就会贴到按钮边上（甚至切在半个字上）。截断用省略号，全长在 ToolTip 里。 -->
-                    <TextBlock x:Name="LogPath" Text="读取中…" Style="{StaticResource SetDesc}"
+                    <TextBlock x:Name="LogPath" Text="{loc:T X0011}" Style="{StaticResource SetDesc}"
                                TextTrimming="CharacterEllipsis"/>
                   </StackPanel>
                 </DockPanel>
@@ -379,11 +380,11 @@
                    未处理异常落下的独立文件；「打开文件」直接在资源管理器里选中最新那份。 -->
               <Border x:Name="CrashRow" Style="{StaticResource SetRow}" Visibility="Collapsed">
                 <DockPanel>
-                  <Button x:Name="CrashOpenButton" Content="打开文件" DockPanel.Dock="Right"
+                  <Button x:Name="CrashOpenButton" Content="{loc:T X0069}" DockPanel.Dock="Right"
                           Style="{StaticResource MiniButton}" Click="CrashOpen_Click"
-                          ToolTip="在资源管理器中选中最新的崩溃现场文件"/>
+                          ToolTip="{loc:T X0068}"/>
                   <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="崩溃现场" Style="{StaticResource SetTitle}"/>
+                    <TextBlock Text="{loc:T X0067}" Style="{StaticResource SetTitle}"/>
                     <TextBlock x:Name="CrashPath" Text="" Style="{StaticResource SetDesc}"
                                TextTrimming="CharacterEllipsis"/>
                   </StackPanel>
@@ -411,17 +412,17 @@
                 <!-- 手动记录 -->
                 <Border x:Name="CapBox" Style="{StaticResource CapBox}">
                   <DockPanel>
-                    <Button x:Name="CapButton" Content="开始记录" DockPanel.Dock="Right"
+                    <Button x:Name="CapButton" Content="{loc:T X0066}" DockPanel.Dock="Right"
                             Style="{StaticResource MiniButton}" Click="Cap_Click"
                             VerticalAlignment="Center" Margin="10,0,0,0"/>
                     <StackPanel>
                       <StackPanel Orientation="Horizontal">
                         <Ellipse x:Name="CapDot" Width="7" Height="7" Margin="0,0,7,0"
                                  VerticalAlignment="Center" Fill="{DynamicResource DimBrush}" Opacity="0.35"/>
-                        <TextBlock x:Name="CapState" Text="手动记录 · 未开始" Style="{StaticResource CapState}"
+                        <TextBlock x:Name="CapState" Text="{loc:T X0065}" Style="{StaticResource CapState}"
                                    Typography.NumeralAlignment="Tabular"/>
                       </StackPanel>
-                      <TextBlock x:Name="CapHint" Text="读取中…" Style="{StaticResource CapHint}"/>
+                      <TextBlock x:Name="CapHint" Text="{loc:T X0011}" Style="{StaticResource CapHint}"/>
                     </StackPanel>
                   </DockPanel>
                 </Border>
@@ -436,10 +437,10 @@
                       <StackPanel Orientation="Horizontal">
                         <Ellipse x:Name="AutoDot" Width="7" Height="7" Margin="0,0,7,0"
                                  VerticalAlignment="Center" Fill="{DynamicResource DimBrush}" Opacity="0.35"/>
-                        <TextBlock x:Name="AutoState" Text="自动记录 · 关" Style="{StaticResource CapState}"
+                        <TextBlock x:Name="AutoState" Text="{loc:T X0064}" Style="{StaticResource CapState}"
                                    Typography.NumeralAlignment="Tabular"/>
                       </StackPanel>
-                      <TextBlock x:Name="AutoHint" Text="读取中…" Style="{StaticResource CapHint}"/>
+                      <TextBlock x:Name="AutoHint" Text="{loc:T X0011}" Style="{StaticResource CapHint}"/>
                       <!-- 触发温度：滑块（2026-10-29 用户报「输入框里的数字不居中」）。
                            范围 60–110 与后端 Math.Clamp 一致，步进 1。
                            值放右端（等宽数字 + 固定右缘），拖动时只有数字变宽，°C 不动。 -->
@@ -449,13 +450,13 @@
                           <ColumnDefinition Width="*"/>
                           <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="触发温度" FontSize="11" VerticalAlignment="Center"
+                        <TextBlock Text="{loc:T X0063}" FontSize="11" VerticalAlignment="Center"
                                    Foreground="{DynamicResource DimBrush}"/>
                         <Slider x:Name="AutoTempSlider" Grid.Column="1" Style="{StaticResource RangeSlider}"
                                 Margin="12,0,12,0" VerticalAlignment="Center"
                                 Minimum="60" Maximum="110" SmallChange="1" LargeChange="5"
                                 TickFrequency="1" IsSnapToTickEnabled="True"
-                                ToolTip="CPU 或 GPU 达到这个温度即自动开始记录（60–110°C）"/>
+                                ToolTip="{loc:T X0062}"/>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                           <TextBlock x:Name="AutoTempValue" Text="90" FontSize="11.5" FontWeight="SemiBold"
                                      Typography.NumeralAlignment="Tabular"
@@ -478,12 +479,12 @@
               <!-- 占用空间 -->
               <Border Style="{StaticResource SetRow}">
                 <DockPanel>
-                  <Button x:Name="ClearButton" Content="清理" DockPanel.Dock="Right"
+                  <Button x:Name="ClearButton" Content="{loc:T X0061}" DockPanel.Dock="Right"
                           Style="{StaticResource MiniButtonDanger}" Click="Clear_Click"
-                          ToolTip="删除 logs 目录里的日志文件（当天日志 / 轮转旧档 / 区间导出 / 崩溃现场）；确认框里可选连一键采集的采集包（adopt-*）与本机机型档案一起清"/>
+                          ToolTip="{loc:T X0060}"/>
                   <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="占用空间" Style="{StaticResource SetTitle}"/>
-                    <TextBlock x:Name="LogUsage" Text="读取中…" Style="{StaticResource SetDesc}"/>
+                    <TextBlock Text="{loc:T X0059}" Style="{StaticResource SetTitle}"/>
+                    <TextBlock x:Name="LogUsage" Text="{loc:T X0011}" Style="{StaticResource SetDesc}"/>
                   </StackPanel>
                 </DockPanel>
               </Border>
@@ -495,14 +496,14 @@
                   <RowDefinition Height="*" MinHeight="54"/>
                 </Grid.RowDefinitions>
                 <Grid>
-                  <TextBlock Text="最近日志" Style="{StaticResource LogTailHead}"/>
+                  <TextBlock Text="{loc:T X0058}" Style="{StaticResource LogTailHead}"/>
                   <TextBlock x:Name="LogSize" HorizontalAlignment="Right"
                              Style="{StaticResource LogTailHead}"/>
                 </Grid>
                 <ScrollViewer x:Name="TailScroll" Grid.Row="1" Margin="0,5,0,0"
                               VerticalScrollBarVisibility="Auto" Focusable="False">
                   <Border Style="{StaticResource LogTailBox}">
-                    <TextBlock x:Name="LogTail" Text="读取中…" Style="{StaticResource LogTailText}"/>
+                    <TextBlock x:Name="LogTail" Text="{loc:T X0011}" Style="{StaticResource LogTailText}"/>
                   </Border>
                 </ScrollViewer>
               </Grid>

@@ -482,13 +482,13 @@ internal sealed class LocalApi
             ["saved"] = saved,
             ["summary"] = spl is { } s && sppt is { } p && fppt is { } f
                 ? $"SPL {s} / sPPT {p} / fPPT {f} W"
-                : "固件默认",
+                : Loc.T("固件默认"),
         };
         var configs = new JsonObject
         {
-            ["c1"] = Cfg("配置 1", 55, 65, 102, true),
-            ["c2"] = Cfg("配置 2", 45, 55, 75, true),
-            ["c3"] = Cfg("配置 3", null, null, null, false),
+            ["c1"] = Cfg(Loc.T("配置 1"), 55, 65, 102, true),
+            ["c2"] = Cfg(Loc.T("配置 2"), 45, 55, 75, true),
+            ["c3"] = Cfg(Loc.T("配置 3"), null, null, null, false),
         };
         var live = new JsonObject { ["ok"] = true, ["stapm_w"] = 55.0, ["slow_w"] = 65.0, ["fast_w"] = 102.0 };
         return b with
@@ -516,13 +516,13 @@ internal sealed class LocalApi
             ["gt_unslice_mv"] = -24,
             ["sa_mv"] = 0,
             ["saved"] = true,
-            ["summary"] = $"功耗墙 {pl1} / {pl2} W",
+            ["summary"] = Loc.T($"功耗墙 {pl1} / {pl2} W"),
         };
         var configs = new JsonObject
         {
-            ["c1"] = Cfg("配置 1", 110, 157),
-            ["c2"] = Cfg("配置 2", 55, 157),
-            ["c3"] = Cfg("配置 3", 35, 157),
+            ["c1"] = Cfg(Loc.T("配置 1"), 110, 157),
+            ["c2"] = Cfg(Loc.T("配置 2"), 55, 157),
+            ["c3"] = Cfg(Loc.T("配置 3"), 35, 157),
         };
         return b with
         {
@@ -669,7 +669,7 @@ internal sealed class LocalApi
         => _state?.Model.Get("gfx", "modes", code.ToString(System.Globalization.CultureInfo.InvariantCulture), "name")
                is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0
             ? s
-            : code switch { 1 => "混合输出", 2 => "独显直连", 3 => "集显输出", _ => "未知(" + code + ")" };
+            : code switch { 1 => Loc.T("混合输出"), 2 => Loc.T("独显直连"), 3 => Loc.T("集显输出"), _ => Loc.T("未知(") + code + ")" };
 
     /// <summary>显卡模式的说明（只进悬停提示）。</summary>
     public string? GfxDesc(long code)

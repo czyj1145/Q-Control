@@ -190,10 +190,7 @@ public static class PackImport
         if (rpmFields.Count > 0)
             notes.Add("风扇转速在 layout 里：" + string.Join("、", rpmFields)
                       + "（靠风扇扫速那一段的形状认出，逐项依据见包里 `fan_rpm` 段）。"
-                      + (Bool(adopt["fan_rpm"]?["roles_decided"])
-                          ? "哪一路对 CPU 已用 20 秒 CPU 负载判定：`fan1_rpm` 恒为 CPU 风扇。"
-                          : "CPU / GPU 的归属**没判出来**（两路一起升，或负载没拉起来）——"
-                            + "仍按偏移升序，复核时看包里 `fan_roles` 的原因。"));
+                      + "归属按隐星 G16 Pro 标定：`fan1_rpm` ← CPU 风扇、`fan2_rpm` ← GPU 风扇。");
         else
             warnings.Add("包里没有风扇转速（layout 里没有 fan1_rpm / fan2_rpm / fan3_rpm）：这台机器上看不到转速、"
                          + "风扇曲线也没有反馈。让对方点一次完整采集（会做风扇扫速）、重采一次即可。");

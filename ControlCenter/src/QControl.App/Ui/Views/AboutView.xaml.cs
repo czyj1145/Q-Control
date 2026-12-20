@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -96,24 +96,24 @@ public partial class AboutView : UserControl
         _api = api;
         InitializeComponent();
         UiKit.ApplyCardGap(CardGrid);
-        _adoptSegs = [AdoptSeg1, AdoptSeg2, AdoptSeg3, AdoptSeg4, AdoptSeg5];
+        _adoptSegs = [AdoptSeg1, AdoptSeg2, AdoptSeg3, AdoptSeg4];
 
-        _devValue = MakeInfoRow("机型");
-        _portValue = MakeInfoRow("监听端口");
-        _startedValue = MakeInfoRow("启动时间");
-        _uptimeValue = MakeInfoRow("已运行");
+        _devValue = MakeInfoRow(Loc.T("机型"));
+        _portValue = MakeInfoRow(Loc.T("监听端口"));
+        _startedValue = MakeInfoRow(Loc.T("启动时间"));
+        _uptimeValue = MakeInfoRow(Loc.T("已运行"));
 
         // 五行在卡里铺开（与总览的两张读数卡、系统页的电池/运行状态卡同一套分布规则）。
         // 不加就是"五行挤在上半截、下面空一大块"，留白节奏不统一。
         UiKit.EnableSpaceEvenly(InfoKv, minGap: 8, maxGap: 26);
 
         // 硬件防护三行：能力检测 / 活动告警 / 最近一条（数据来自 GET /api/guard）
-        _guardCapValue = MakeInfoRow("防护能力", GuardKv);
-        _guardActiveValue = MakeInfoRow("活动告警", GuardKv);
-        _guardLastValue = MakeInfoRow("最近告警", GuardKv);
+        _guardCapValue = MakeInfoRow(Loc.T("防护能力"), GuardKv);
+        _guardActiveValue = MakeInfoRow(Loc.T("活动告警"), GuardKv);
+        _guardLastValue = MakeInfoRow(Loc.T("最近告警"), GuardKv);
         // 「程序在等什么、还剩多久」必须写出来：MSR 写入后要稳定 60 秒才确认，
         // 这段时间里崩溃会自动回退 —— 用户得看得见这个窗口。
-        _guardWriteValue = MakeInfoRow("写入确认", GuardKv);
+        _guardWriteValue = MakeInfoRow(Loc.T("写入确认"), GuardKv);
         UiKit.EnableSpaceEvenly(GuardKv, minGap: 8, maxGap: 26);
 
         // 区间计时：记录中每秒刷一次「正在记录 mm:ss」
@@ -186,7 +186,7 @@ public partial class AboutView : UserControl
         grid.Children.Add(new TextBlock { Text = label, Style = (Style)FindResource("KvLabel") });
         var value = new TextBlock
         {
-            Text = "读取中…",
+            Text = Loc.T("读取中…"),
             Style = (Style)FindResource("KvValue"),
             HorizontalAlignment = HorizontalAlignment.Right,
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -201,9 +201,9 @@ public partial class AboutView : UserControl
     /// <summary>三颗外链按钮：地址空/不合法 ⇒ 降透明度 + 「待补充」徽章（.lnkbtn.off 的语义）。</summary>
     private void RenderAuthorLinks()
     {
-        SetupLink(GithubButton, "GitHub 仓库", AuthorLinks["github"]);
-        SetupLink(GiteeButton, "Gitee 仓库", AuthorLinks["gitee"]);
-        SetupLink(BiliButton, "B 站主页", AuthorLinks["bilibili"]);
+        SetupLink(GithubButton, Loc.T("GitHub 仓库"), AuthorLinks["github"]);
+        SetupLink(GiteeButton, Loc.T("Gitee 仓库"), AuthorLinks["gitee"]);
+        SetupLink(BiliButton, Loc.T("B 站主页"), AuthorLinks["bilibili"]);
     }
 
     private void SetupLink(Button button, string label, string url)
@@ -215,7 +215,7 @@ public partial class AboutView : UserControl
         {
             var tag = new TextBlock
             {
-                Text = "待补充",
+                Text = Loc.T("待补充"),
                 FontSize = 10,
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -228,7 +228,7 @@ public partial class AboutView : UserControl
                 Child = tag,
             });
             button.IsEnabled = false;
-            button.ToolTip = label + "：地址还没填（填好 AboutView 的 AuthorLinks 就生效）";
+            button.ToolTip = label + Loc.T("：地址还没填（填好 AboutView 的 AuthorLinks 就生效）");
         }
         else
         {
@@ -255,11 +255,11 @@ public partial class AboutView : UserControl
         {
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
             // 浏览器可能被静默拦截（企业策略 / 默认浏览器没设），给一句反馈，别让人以为按钮坏了
-            Toast("已在浏览器打开 " + Humanize.ShortUrl(url), true);
+            Toast(Loc.T("已在浏览器打开 ") + Humanize.ShortUrl(url), true);
         }
         catch (Exception ex)
         {
-            Toast("打不开浏览器：" + ex.Message, false);
+            Toast(Loc.T("打不开浏览器：") + ex.Message, false);
         }
     }
 
@@ -293,7 +293,7 @@ public partial class AboutView : UserControl
     private string? _adoptIssueBody;
     private DispatcherTimer? _adoptPoll;
 
-    /// <summary>五段进度的格子（构造时按 XAML 里的顺序填，别在这里 new 一堆 Border）。</summary>
+    /// <summary>四段进度的格子（构造时按 XAML 里的顺序填，别在这里 new 一堆 Border）。</summary>
     private Border[] _adoptSegs = [];
 
     /// <summary>已经启动脉动动画的那一段（-1 = 没有）。见 <see cref="PaintAdoptProgress"/>。</summary>
@@ -327,12 +327,12 @@ public partial class AboutView : UserControl
 
         var ok = await UiDialog.ConfirmAsync(
             this,
-            "按这次引导启用本机？",
-            "按这次引导认出的能力打开 EC 写入，并重启加载新档案。\n\n"
-            + "这是照原厂写命令推出来的，没经作者复核：写错重启即可恢复，"
-            + "风扇写入仍只观察过、没自己试过。\n\n"
-            + "随时可在设置页「EC 控制」关掉。",
-            okText: "启用并重启",
+            Loc.T("按这次引导启用本机？"),
+            Loc.T("按这次引导认出的能力打开 EC 写入，并重启加载新档案。\n\n")
+            + Loc.T("这是照原厂写命令推出来的，没经作者复核：写错重启即可恢复，")
+            + Loc.T("风扇写入仍只观察过、没自己试过。\n\n")
+            + Loc.T("随时可在设置页「EC 控制」关掉。"),
+            okText: Loc.T("启用并重启"),
             danger: true);
         if (!ok) return;
 
@@ -341,7 +341,7 @@ public partial class AboutView : UserControl
         var r = await Task.Run(() => _api.Post("/api/app/settings", new JsonObject { ["ec_enabled"] = true }));
         if (!r.Ok)
         {
-            Toast(r.Why(Text(r.Raw?["error"]) ?? "打开 EC 写入失败"), false);
+            Toast(r.Why(Text(r.Raw?["error"]) ?? Loc.T("打开 EC 写入失败")), false);
             return;
         }
 
@@ -350,13 +350,13 @@ public partial class AboutView : UserControl
         switch (restart.Status)
         {
             case QControl.Hal.Sys.ElevateStatus.Started:
-                Toast("已启用，正在重启加载新档案…", true);
+                Toast(Loc.T("已启用，正在重启加载新档案…"), true);
                 break;
             case QControl.Hal.Sys.ElevateStatus.Cancelled:
-                Toast("已启用 EC 写入，但重启被取消 —— 手动重开一次控制中心才会用上新档案", false);
+                Toast(Loc.T("已启用 EC 写入，但重启被取消 —— 手动重开一次控制中心才会用上新档案"), false);
                 break;
             default:
-                Toast("已启用 EC 写入；重启失败：" + (restart.Detail ?? "原因未知"), false);
+                Toast(Loc.T("已启用 EC 写入；重启失败：") + (restart.Detail ?? Loc.T("原因未知")), false);
                 break;
         }
     }
@@ -365,17 +365,17 @@ public partial class AboutView : UserControl
     {
         if (_adoptText is not { Length: > 0 })
         {
-            Toast("先采集一次，再复制全文", false);
+            Toast(Loc.T("先采集一次，再复制全文"), false);
             return;
         }
         try
         {
             Clipboard.SetText(_adoptText);
-            Toast("已复制到剪贴板", true);
+            Toast(Loc.T("已复制到剪贴板"), true);
         }
         catch (Exception ex)
         {
-            Toast("复制失败：" + ex.Message, false);
+            Toast(Loc.T("复制失败：") + ex.Message, false);
         }
     }
 
@@ -395,12 +395,12 @@ public partial class AboutView : UserControl
     {
         if (_adoptPackPath is not { Length: > 0 })
         {
-            Toast("这次没写出采集包文件，没法提交（看提示行里的原因）", false);
+            Toast(Loc.T("这次没写出采集包文件，没法提交（看提示行里的原因）"), false);
             return;
         }
 
         var url = QControl.App.Updates.UpdateChecker.GitHubRepo + "/issues/new"
-                  + "?title=" + Uri.EscapeDataString(_adoptIssueTitle ?? "[机型适配] 采集包")
+                  + "?title=" + Uri.EscapeDataString(_adoptIssueTitle ?? Loc.T("[机型适配] 采集包"))
                   + "&body=" + Uri.EscapeDataString(_adoptIssueBody ?? "");
 
         try
@@ -411,14 +411,14 @@ public partial class AboutView : UserControl
             // 那一步用户没法预防，我们至少让他能粘回来（提示里会说明，不做暗地里的搬运）。
             try { Clipboard.SetText(_adoptIssueBody ?? ""); } catch { /* 剪贴板被占着就算了 */ }
 
-            Toast("已打开提交页：把刚选中的 .json 拖进去 —— 没有附件无法适配（摘要在剪贴板）", true);
+            Toast(Loc.T("已打开提交页：把刚选中的 .json 拖进去 —— 没有附件无法适配（摘要在剪贴板）"), true);
         }
         catch (Exception ex)
         {
             // 打不开浏览器就把该说的话留在剪贴板里（用户去哪都能交，别卡死在一步）
             try { Clipboard.SetText((_adoptIssueTitle ?? "") + "\n\n" + (_adoptIssueBody ?? "")); }
             catch { /* 剪贴板也被占着：至少下面的 toast 说了文件在哪 */ }
-            Toast("打不开浏览器：" + ex.Message + "（摘要已复制到剪贴板）", false);
+            Toast(Loc.T("打不开浏览器：") + ex.Message + Loc.T("（摘要已复制到剪贴板）"), false);
         }
     }
 
@@ -442,9 +442,9 @@ public partial class AboutView : UserControl
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("**机型**：" + (name is { Length: > 0 } n ? n : "（见采集包）"));
         sb.AppendLine("**程序**：Q-Control " + AppState.AppVersion);
-        sb.Append("**采集**：").Append(samples).Append(" 帧采样 · 认出 ")
-          .Append(recognized).Append(" 项偏移 · ")
-          .Append(layoutVerified ? "温度/转速偏移已认出" : "温度偏移没高置信认出（跑点负载重采更好）");
+        sb.Append(Loc.T("**采集**：")).Append(samples).Append(Loc.T(" 帧采样 · 认出 "))
+          .Append(recognized).Append(Loc.T(" 项偏移 · "))
+          .Append(layoutVerified ? Loc.T("温度/转速偏移已认出") : Loc.T("温度偏移没高置信认出（跑点负载重采更好）"));
         sb.AppendLine();
 
         if (!probe) sb.AppendLine("**写入**：这次是只读采集，没有验证写入。");
@@ -454,8 +454,8 @@ public partial class AboutView : UserControl
             var light = raw?["writes_verified"]?["backlight"] is JsonNode b && b.GetValue<bool>();
             var skip = Text(raw?["probe_skip"]);
             sb.Append("**写入**：").AppendLine(skip is { Length: > 0 }
-                ? "没验（" + skip + "）"
-                : $"性能档 {(perf ? "读回一致" : "没对上")} / 键盘背光 {(light ? "读回一致" : "没对上")} / 风扇按设计未验证");
+                ? Loc.T("没验（") + skip + "）"
+                : Loc.T($"性能档 {(perf ? "读回一致" : "没对上")} / 键盘背光 {(light ? "读回一致" : "没对上")} / 风扇按设计未验证"));
         }
 
         if (!trusted)
@@ -465,8 +465,8 @@ public partial class AboutView : UserControl
             // 没答的才退回旧问句 —— 不再让作者拿到包还得回帖追问一轮（issue #15 就是卡在这）。
             var seen = IntOf(raw?["fan_rpm"]?["count"]);
             var declared = IntOf(raw?["fan_rpm"]?["declared"]);
-            var fanLine = seen > 0 ? $"EC 采样看到 {seen} 路" : "EC 扫速没认出几路";
-            if (declared > 0 && declared != seen) fanLine += $"、档案声明 {declared} 路";
+            var fanLine = seen > 0 ? Loc.T($"EC 采样看到 {seen} 路") : Loc.T("EC 扫速没认出几路");
+            if (declared > 0 && declared != seen) fanLine += Loc.T($"、档案声明 {declared} 路");
 
             var answers = raw?["hardware_answers"] as JsonObject;
             string Answer(string id) => answers?[id] is JsonNode v && v.GetValueKind() == System.Text.Json.JsonValueKind.String
@@ -476,27 +476,27 @@ public partial class AboutView : UserControl
             sb.AppendLine("**硬件实物**（EC 不会自报，决定档案怎么写）：");
             var hf = Answer("fans");
             sb.AppendLine("- 风扇：" + (hf.Length > 0
-                ? hf + (seen > 0 ? $"（EC 采样看到 {seen} 路）" : "")
-                : fanLine + " —— 机身实际有几把？含不归 EC 管的那把（电源 / 侧出风）。"));
+                ? hf + (seen > 0 ? Loc.T($"（EC 采样看到 {seen} 路）") : "")
+                : fanLine + Loc.T(" —— 机身实际有几把？含不归 EC 管的那把（电源 / 侧出风）。")));
             var hl = Answer("lights");
             sb.AppendLine("- 灯：" + (hl.Length > 0 ? hl
-                : "键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？有的话在原厂里能单独改颜色吗？"));
+                : Loc.T("键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？有的话在原厂里能单独改颜色吗？")));
             var hk = Answer("keyboard");
             sb.AppendLine("- 键盘：" + (hk.Length > 0 ? hk
-                : "背光能不能分区改色（左中右各一种）？还是只有亮度档、整块同色？"));
+                : Loc.T("背光能不能分区改色（左中右各一种）？还是只有亮度档、整块同色？")));
             var hv = Answer("vendor");
             sb.AppendLine("- 原厂：" + (hv.Length > 0 ? hv
                 : presence == QControl.Core.Devices.VendorPresence.Installed
-                    ? "ControlCenter 里风扇页与三档性能模式是否可用（有页面但调节无效也算不可用）？"
-                    : "这台机器没装原厂控制中心（或只卸载了一半），档位 / 分区 / 槽位没法对着原厂确认 —— 以前装过吗？"));
+                    ? Loc.T("ControlCenter 里风扇页与三档性能模式是否可用（有页面但调节无效也算不可用）？")
+                    : Loc.T("这台机器没装原厂控制中心（或只卸载了一半），档位 / 分区 / 槽位没法对着原厂确认 —— 以前装过吗？")));
         }
 
         sb.AppendLine();
         // 这一句是硬要求：没有附件就没有逐帧证据，作者判不了 SKU 与偏移。
         // 别写成"可选"或给兜底渠道 —— 那会让人以为只贴摘要也能适配。
         sb.AppendLine("**采集包（必须上传，否则无法适配）**：`logs\\adopt-*.json` 已在本机资源管理器中选中，"
-                      + "把它拖到下面 —— 采集结论、逐帧采样、写命令的读回值都在这一个文件里，"
-                      + "正文里的摘要不足以核对 SKU 与偏移。");
+                      + Loc.T("把它拖到下面 —— 采集结论、逐帧采样、写命令的读回值都在这一个文件里，")
+                      + Loc.T("正文里的摘要不足以核对 SKU 与偏移。"));
         return sb.ToString();
     }
 
@@ -529,7 +529,7 @@ public partial class AboutView : UserControl
             if (gate == VendorGate.Blocked)
             {
                 // 环境不允许，不是用户点错了：说清下一步，别让他以为采集失败了。
-                Toast("原厂控制中心退不掉，采集没开始 —— 先抑制它的开机自启或结束它的进程，再试一次", false);
+                Toast(Loc.T("原厂控制中心退不掉，采集没开始 —— 先抑制它的开机自启或结束它的进程，再试一次"), false);
                 AdoptHint.Text = restore;
                 return;
             }
@@ -547,15 +547,15 @@ public partial class AboutView : UserControl
 
             // 采集期间这行只说"要多久、现在可以做什么"；真正的阶段交给下面的分段进度
             // （一行字既当说明又当进度，用户得盯着它变才看得懂自己等到哪了）。
-            AdoptState.Text = probe ? "采集中（会写两次 EC）" : "采集中（只读，不写 EC）";
+            AdoptState.Text = probe ? Loc.T("采集中（会写两次 EC）") : Loc.T("采集中（只读，不写 EC）");
             // 没装（或只卸载一半）时"中途会提示你打开原厂"是句空头承诺：那一步会被直接跳过。
             var installed = await Task.Run(() => _api.VendorInstallState)
                             == QControl.Core.Devices.VendorPresence.Installed;
             AdoptHint.Text = gate == VendorGate.SkipGuide || !installed
-                ? "全程约 2 分钟（不引导原厂，只采本机这一段）"
-                : "全程约 2 分半；中途会提示你打开原厂控制中心，照小窗点几步";
+                ? Loc.T("全程约 2 分钟（不引导原厂，只采本机这一段）")
+                : Loc.T("全程约 2 分半；中途会提示你打开原厂控制中心，照小窗点几步");
             AdoptProgressBox.Visibility = Visibility.Visible;
-            RenderAdoptProgress(1, "读机型信息…");
+            RenderAdoptProgress(1, Loc.T("读机型信息…"));
             StartAdoptPoll();
 
             var result = await Task.Run(() => _api.Post("/api/app/machine-report", new JsonObject
@@ -569,10 +569,10 @@ public partial class AboutView : UserControl
             if (!result.Ok)
             {
                 var why = Text(result.Raw?["error"]);
-                Toast(result.Why(why ?? "采集失败"), false);
+                Toast(result.Why(why ?? Loc.T("采集失败")), false);
                 // 用户在「结束」上主动停了：状态行要如实说"结束了"，不能停在"采集中"
                 // （字还亮着他就以为还要等）；作废不写档案这件事后端已经在 error 里说了。
-                AdoptState.Text = _adoptStopping ? "已结束 · 本轮没写档案" : "采集失败";
+                AdoptState.Text = _adoptStopping ? Loc.T("已结束 · 本轮没写档案") : Loc.T("采集失败");
                 AdoptHint.Text = restore;
                 AdoptHint.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
                 return;
@@ -581,14 +581,14 @@ public partial class AboutView : UserControl
             var text = Text(result.Raw?["text"]) ?? "";
             if (text.Length == 0)
             {
-                Toast("采集结果为空，请重启控制中心后再试", false);
+                Toast(Loc.T("采集结果为空，请重启控制中心后再试"), false);
                 AdoptHint.Text = restore;
                 return;
             }
             _adoptText = text;
 
             // ---- 本机档案不一定写了：源码目录 / 已有已验证档案时会拒绝覆盖 ----
-            var id = Text(result.Raw?["id"]) ?? "档案";
+            var id = Text(result.Raw?["id"]) ?? Loc.T("档案");
             var verified = result.Raw?["layout_verified"]?.GetValue<bool>() == true;
             // 缺省按「写了」：旧后端没有这个键，别把一次成功的采集说成没写
             var written = true;
@@ -597,7 +597,7 @@ public partial class AboutView : UserControl
             // 采完要定位到**交付包**（logs\adopt-*.json），不是 devices\ 里那份档案：
             // 用户接下来要做的是"把文件发给我们"，发档案过来没有证据、复核不了。
             _adoptPackPath = Text(result.Raw?["pack"]);
-            _adoptIssueTitle = "[机型适配] " + (Text(result.Raw?["name"]) ?? id) + " 采集包";
+            _adoptIssueTitle = Loc.T("[机型适配] ") + (Text(result.Raw?["name"]) ?? id) + Loc.T(" 采集包");
             _adoptIssueBody = IssueBody(result.Raw, probe, verified,
                                         await Task.Run(() => _api.VendorInstallState),
                                         _api.MachineTrusted);
@@ -612,26 +612,26 @@ public partial class AboutView : UserControl
             var skipNote = skipped is { Length: > 0 }
                 ? skippedKind switch
                 {
-                    "not_installed" => "这台机器没装原厂控制中心，引导已跳过",
-                    "stale_entry" => "原厂只卸载了一半（入口还在、程序没了），引导已跳过",
-                    _ => "原厂控制中心没在运行，引导已跳过",
+                    "not_installed" => Loc.T("这台机器没装原厂控制中心，引导已跳过"),
+                    "stale_entry" => Loc.T("原厂只卸载了一半（入口还在、程序没了），引导已跳过"),
+                    _ => Loc.T("原厂控制中心没在运行，引导已跳过"),
                 }
-                : gate == VendorGate.SkipGuide ? "已跳过引导"
+                : gate == VendorGate.SkipGuide ? Loc.T("已跳过引导")
                 : null;
             Toast(skipNote is not null
                     // 完整采集的写验证照做了，缺的只是"看原厂怎么发命令"那半张纸：
                     // 一律说"只做了读取适配"会把写过的两次 EC 说成没做。
-                    ? skipNote + (probe ? "（写入验证已做，缺的是档位 / 分区 / 槽位）"
-                                        : "（这次只做了读取适配）")
-                    : written ? $"已生成机型档案 {id}（重启后生效）"
-                              : "已生成采集包（本机档案没写，原因见报告）",
+                    ? skipNote + (probe ? Loc.T("（写入验证已做，缺的是档位 / 分区 / 槽位）")
+                                        : Loc.T("（这次只做了读取适配）"))
+                    : written ? Loc.T($"已生成机型档案 {id}（重启后生效）")
+                              : Loc.T("已生成采集包（本机档案没写，原因见报告）"),
                   skipNote is null);
-            AdoptState.Text = skipNote is not null ? "已采集 · 引导已跳过"
-                : written ? "已生成 " + id : "已生成采集包";
+            AdoptState.Text = skipNote is not null ? Loc.T("已采集 · 引导已跳过")
+                : written ? Loc.T("已生成 ") + id : Loc.T("已生成采集包");
             var summary = AdoptSummary(result.Raw, probe, verified, written, _api.EcWritesAllowed);
             // 三种跳过（没跑 / 没装 / 只卸载一半）都在 skipNote 里，摘要都该带一句 ——
             // 以前只认"用户自己点的跳过引导"，后端跳过时摘要里一个字都没有。
-            if (skipNote is not null) summary += " · 引导跳过";
+            if (skipNote is not null) summary += Loc.T(" · 引导跳过");
             AdoptHint.Text = summary;
             AdoptHint.ToolTip = (result.Raw?["missing"] is JsonArray miss && miss.Count > 0)
                 ? string.Join("\n", miss.Select(m => Text(m)))
@@ -657,10 +657,10 @@ public partial class AboutView : UserControl
         {
             // 异常路径以前什么都不写：提示行停在"正在采集…"，而 finally 已经把按钮放开了。
             // 结果就是"看着在采、其实早挂了"，还能反复再点（现场连点了三次）。
-            Toast("采集中断：" + ex.Message, false);
+            Toast(Loc.T("采集中断：") + ex.Message, false);
             AdoptHint.Text = restore;
             AdoptHint.ToolTip = null;
-            AdoptState.Text = "采集失败";
+            AdoptState.Text = Loc.T("采集失败");
         }
         finally
         {
@@ -681,42 +681,42 @@ public partial class AboutView : UserControl
                                        bool writesOn)
     {
         var sb = new System.Text.StringBuilder();
-        sb.Append(layoutVerified ? "偏移已认出" : "温度偏移没认出（重采时跑点负载）");
+        sb.Append(layoutVerified ? Loc.T("偏移已认出") : Loc.T("温度偏移没认出（重采时跑点负载）"));
 
         // 风扇转速单独报一句：它只在那一步真把风扇拉起来时才认得出（靠变速的形状），
         // 不说这句，用户会以为顺手做的那个动作没派上用场。
         var fans = IntOf(raw?["fan_rpm"]?["count"]);
-        if (fans > 0) sb.Append($" · 风扇 {fans} 路");
+        if (fans > 0) sb.Append(Loc.T($" · 风扇 {fans} 路"));
 
-        if (!probe) sb.Append(" · 只读（没验写入）");
+        if (!probe) sb.Append(Loc.T(" · 只读（没验写入）"));
         else
         {
             var perf = raw?["writes_verified"]?["perf"] is JsonNode p && p.GetValue<bool>();
             var light = raw?["writes_verified"]?["backlight"] is JsonNode b && b.GetValue<bool>();
             var skip = Text(raw?["probe_skip"]);
-            sb.Append(skip is { Length: > 0 } ? " · 写入没验：" + skip
-                : perf && light ? " · 写入读回一致"
-                : perf || light ? " · 只有" + (perf ? "性能档" : "背光") + "读回一致"
-                : " · 写入没对上（见报告）");
+            sb.Append(skip is { Length: > 0 } ? Loc.T(" · 写入没验：") + skip
+                : perf && light ? Loc.T(" · 写入读回一致")
+                : perf || light ? Loc.T(" · 只有") + (perf ? Loc.T("性能档") : Loc.T("背光")) + Loc.T("读回一致")
+                : Loc.T(" · 写入没对上（见报告）"));
         }
 
         // 观察跑了、但一步都没标 ⇒ 那 150 秒等于白采（性能档 / 背光 / 风扇全没结论）。
         // 这句必须说，否则用户只会看到"已生成档案"，不知道能力表为什么还是空的。
         if (raw?["observation"]?["skipped"] is JsonValue sv && sv.TryGetValue<string>(out var obsSkip)
             && obsSkip.Length > 0)
-            sb.Append(" · 引导跳过");
+            sb.Append(Loc.T(" · 引导跳过"));
         else if (raw?["guide"] is JsonObject gv)
         {
             var confirmed = IntOf(gv["confirmed"]);
-            sb.Append(confirmed > 0 ? $" · 引导 {confirmed}/{IntOf(gv["total"])}"
-                                    : " · 引导没拿到能力");
+            sb.Append(confirmed > 0 ? Loc.T($" · 引导 {confirmed}/{IntOf(gv["total"])}")
+                                    : Loc.T(" · 引导没拿到能力"));
         }
         else if (raw?["observation"] is not null)
-            sb.Append(" · 引导 0/" + QControl.Core.Devices.AdoptGuide.Steps.Count + " 步");
+            sb.Append(Loc.T(" · 引导 0/") + QControl.Core.Devices.AdoptGuide.Steps.Count + Loc.T(" 步"));
 
         sb.Append(profileWritten
-            ? writesOn ? " · 重启后生效" : " · 重启后生效（点「启用本机」）"
-            : " · 档案没写（见报告）");
+            ? writesOn ? Loc.T(" · 重启后生效") : Loc.T(" · 重启后生效（点「启用本机」）")
+            : Loc.T(" · 档案没写（见报告）"));
         return sb.ToString();
     }
 
@@ -732,7 +732,7 @@ public partial class AboutView : UserControl
     }
 
     /// <summary>
-    /// 采集期间每 300 ms 把**真实阶段**画成五段进度（后端在同一进程里报"走到第几段"，
+    /// 采集期间每 300 ms 把**真实阶段**画成四段进度（后端在同一进程里报"走到第几段"，
     /// 见 <c>LocalApi.AdoptStep / AdoptStage</c>）。
     /// 为什么不是一根百分比条：总时长取决于机器（引导要用户手点），百分比编不出来，
     /// 编出来就是骗人 —— 项目规矩是宁可不显示，只把**段边界**摆出来。
@@ -753,7 +753,7 @@ public partial class AboutView : UserControl
             // 引导走完时给一句明确的话，别让文字停在"照小窗做"
             if (gv?["finished"] is JsonValue fv && fv.TryGetValue<bool>(out var done) && done)
             {
-                stage = "步骤做完了，接着验证写入…";
+                stage = Loc.T("步骤做完了，接着验证写入…");
                 RenderAdoptProgress(step, stage);
                 return;
             }
@@ -764,7 +764,7 @@ public partial class AboutView : UserControl
             if (gv?["phase"] is JsonValue pv && pv.TryGetValue<string>(out var phase)
                 && phase == "observe" && remaining is > 0 and <= 15)
             {
-                stage = $"还剩 {remaining} 秒 —— 没点的按「没做到」算，要延长就点小窗「再等 60 秒」";
+                stage = Loc.T($"还剩 {remaining} 秒 —— 没点的按「没做到」算，要延长就点小窗「再等 60 秒」");
                 warn = true;
             }
 
@@ -774,7 +774,7 @@ public partial class AboutView : UserControl
     }
 
     /// <summary>
-    /// 画五段进度。<paramref name="step"/> 是**后端报的第几段**（1..5），不是算出来的。
+    /// 画四段进度。<paramref name="step"/> 是**后端报的第几段**（1..5），不是算出来的。
     /// 已走过的段压暗铺实色、当前段脉动、还没到的段保持轨道色 —— 一眼就能看出"走到哪、还剩几段"。
     /// </summary>
     private void RenderAdoptProgress(int step, string? stage, bool warn = false)
@@ -824,9 +824,9 @@ public partial class AboutView : UserControl
         var names = QControl.App.MachineAdopt.StepNames;
         _pulseStep = step;
         var head = step >= 1 && step <= names.Length ? $"{step}/{names.Length} {names[step - 1]}" : "";
-        // 第 4 段把阶段文本挪到下面那行显眼的提示里（它带「还剩 N 秒」倒计时），
-        // 进度行只留"4/5 引导原厂"—— 否则同一句倒计时会在两行里各显示一遍。
-        var stageGoesToHint = step == 4 && stage is { Length: > 0 };
+        // 第 3 段把阶段文本挪到下面那行显眼的提示里（它带「还剩 N 秒」倒计时），
+        // 进度行只留"3/4 引导原厂"—— 否则同一句倒计时会在两行里各显示一遍。
+        var stageGoesToHint = step == 3 && stage is { Length: > 0 };
         AdoptProgressText.Text = stageGoesToHint
             ? head
             : stage is { Length: > 0 }
@@ -834,22 +834,22 @@ public partial class AboutView : UserControl
                 : head;
         AdoptProgressText.SetResourceReference(TextBlock.ForegroundProperty, warn ? "WarnBrush" : "DimBrush");
 
-        // 第 4 段在等用户打开原厂：那一步的提示必须显眼（2026-12-06）。
+        // 第 3 段在等用户打开原厂：那一步的提示必须显眼（2026-12-06）。
         // 之前只写在进度行里，用户盯着进度条以为程序卡了 —— 而它正等着他去开原厂。
         // 提示行直接念后端交来的阶段文本：它自带「还剩 N 秒」倒计时（每半秒刷新），
         // 不用在这里解析字符串，也不会出现两行数字对不上。
         // ⚠️ 用户已经按了「结束」就不再改这行：否则"正在结束"会被改回"请打开原厂"。
-        if (step == 4 && !_adoptStopping)
+        if (step == 3 && !_adoptStopping)
         {
             AdoptHint.Text = stageGoesToHint
                 ? stage!.TrimEnd('…')
-                : "现在请打开原厂控制中心，打开后自动继续";
+                : Loc.T("现在请打开原厂控制中心，打开后自动继续");
             AdoptHint.SetResourceReference(TextBlock.ForegroundProperty, "WarnBrush");
         }
 
-        // 标定阶段（1~3 段）原厂本该是关的：被计划任务/服务拉回来就当场给一颗按钮退掉。
-        // 第 4 段反过来要它在跑，所以那时不显示。
-        AdoptVendorButton.Visibility = step is >= 1 and <= 3 && _api.VendorEcRunning
+        // 标定阶段（1~2 段）原厂本该是关的：被计划任务/服务拉回来就当场给一颗按钮退掉。
+        // 第 3 段反过来要它在跑，所以那时不显示。
+        AdoptVendorButton.Visibility = step is >= 1 and <= 2 && _api.VendorEcRunning
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
@@ -861,7 +861,7 @@ public partial class AboutView : UserControl
         try
         {
             var r = await Task.Run(() => _api.Post("/api/vendor/stop", new JsonObject()));
-            Toast(r.Ok ? "已退出原厂软件，采集继续" : r.Why("退出原厂软件失败"), r.Ok);
+            Toast(r.Ok ? Loc.T("已退出原厂软件，采集继续") : r.Why(Loc.T("退出原厂软件失败")), r.Ok);
         }
         finally
         {
@@ -883,7 +883,7 @@ public partial class AboutView : UserControl
         _adoptStopping = true;
         AdoptStopButton.IsEnabled = false;
         _api.RequestObserveStop();
-        AdoptHint.Text = "正在结束：这一段收尾后就停";
+        AdoptHint.Text = Loc.T("正在结束：这一段收尾后就停");
         AdoptHint.SetResourceReference(TextBlock.ForegroundProperty, "WarnBrush");
     }
 
@@ -927,25 +927,25 @@ public partial class AboutView : UserControl
     {
         var ok = await UiDialog.ConfirmAsync(
             this,
-            "重启控制中心？",
-            "新档案只在启动时读取：重启后这台机器才会按它显示温度与转速。"
-            + "重启期间风扇曲线会短暂交回 EC 自动控制（约 1 秒），窗口会自动回来。",
-            okText: "重启");
+            Loc.T("重启控制中心？"),
+            Loc.T("新档案只在启动时读取：重启后这台机器才会按它显示温度与转速。")
+            + Loc.T("重启期间风扇曲线会短暂交回 EC 自动控制（约 1 秒），窗口会自动回来。"),
+            okText: Loc.T("重启"));
         if (!ok) return;
 
         var result = UiElevate.RestartElevated("about");
         switch (result.Status)
         {
             case QControl.Hal.Sys.ElevateStatus.Started:
-                Toast("正在重启：窗口会自动回来", true);
+                Toast(Loc.T("正在重启：窗口会自动回来"), true);
                 break;
 
             case QControl.Hal.Sys.ElevateStatus.Cancelled:
-                Toast("已取消（UAC 上点了「否」）", false);
+                Toast(Loc.T("已取消（UAC 上点了「否」）"), false);
                 break;
 
             default:
-                Toast("重启失败：" + (result.Detail ?? "原因未知"), false);
+                Toast(Loc.T("重启失败：") + (result.Detail ?? Loc.T("原因未知")), false);
                 break;
         }
     }
@@ -983,9 +983,9 @@ public partial class AboutView : UserControl
 
         if (trusted)
         {
-            AdoptTag.Text = "已验证 · 报告可选";
-            AdoptDesc.Text = "本机已标定。要回归对照就采一份：报告含 EC 原始应答与写入读回值。"
-                             + "只看读数点「只读采集」。";
+            AdoptTag.Text = Loc.T("已验证 · 报告可选");
+            AdoptDesc.Text = Loc.T("本机已标定。要回归对照就采一份：报告含 EC 原始应答与写入读回值。")
+                             + Loc.T("只看读数点「只读采集」。");
             return;
         }
 
@@ -994,27 +994,27 @@ public partial class AboutView : UserControl
         // 只在"未适配"这一档提示：trusted 已排除；verified 未命中是广达家族内换牌，不适用。
         if (!verified && odm.IsNonQuanta)
         {
-            AdoptTag.Text = "非广达模具 · 不支持";
-            AdoptDesc.Text = "本机识别为" + odm.Name + "模具，不是广达模具。"
-                             + "本程序仅支持广达 RW_GMWMI 机型，EC 读写保持关闭；"
-                             + "温度与占用取自 CPU / 显卡自身传感器。这类机型无需采集，采集包也无法用于适配。";
+            AdoptTag.Text = Loc.T("非广达模具 · 不支持");
+            AdoptDesc.Text = Loc.T("本机识别为") + odm.Name + Loc.T("模具，不是广达模具。")
+                             + Loc.T("本程序仅支持广达 RW_GMWMI 机型，EC 读写保持关闭；")
+                             + Loc.T("温度与占用取自 CPU / 显卡自身传感器。这类机型无需采集，采集包也无法用于适配。");
             return;
         }
 
         if (verified)
         {
             // 档案验过、但本机型号不在它的标定范围内：说"本机已标定"是假的（EC 全停）。
-            AdoptTag.Text = "档案已验证 · 本机未命中";
-            AdoptDesc.Text = "本机型号未落在该档案的标定范围内，EC 读写已停用，"
-                             + "温度与占用取自 CPU / 显卡自身的传感器。"
-                             + "点「一键采集」按本机实测生成档案，采完点「启用本机」重启生效。";
+            AdoptTag.Text = Loc.T("档案已验证 · 本机未命中");
+            AdoptDesc.Text = Loc.T("本机型号未落在该档案的标定范围内，EC 读写已停用，")
+                             + Loc.T("温度与占用取自 CPU / 显卡自身的传感器。")
+                             + Loc.T("点「一键采集」按本机实测生成档案，采完点「启用本机」重启生效。");
             return;
         }
 
-        AdoptTag.Text = "未适配 · 需要这份报告";
-        AdoptDesc.Text = "本机还没适配：温度取自 CPU 内部传感器，EC 写入关闭。点「一键采集」，"
-                         + "照小窗在原厂里做几步，能确认的能力才打开，没证据的如实关掉。"
-                         + "采完点「启用本机」重启生效。";
+        AdoptTag.Text = Loc.T("未适配 · 需要这份报告");
+        AdoptDesc.Text = Loc.T("本机还没适配：温度取自 CPU 内部传感器，EC 写入关闭。点「一键采集」，")
+                         + Loc.T("照小窗在原厂里做几步，能确认的能力才打开，没证据的如实关掉。")
+                         + Loc.T("采完点「启用本机」重启生效。");
     }
 
     // ================================================================ 版本更新
@@ -1057,10 +1057,10 @@ public partial class AboutView : UserControl
             VerValue.ToolTip = null;
             PaintUpdate(dot: "DimBrush", title: "DimBrush");
             UpdateTitle.Text = "";
-            UpdateDesc.Text = "读不到后端状态，请重启控制中心";
+            UpdateDesc.Text = Loc.T("读不到后端状态，请重启控制中心");
             UpdateDesc.ToolTip = null;
             HideAlt();
-            SetPrimary("检查更新", enabled: false, tip: null);
+            SetPrimary(Loc.T("检查更新"), enabled: false, tip: null);
             StopUpdatePoll();
             return;
         }
@@ -1068,17 +1068,17 @@ public partial class AboutView : UserControl
         var latest = u.Latest;
         var current = string.IsNullOrEmpty(u.Current) ? "—" : u.Current!;
         VerValue.Text = current;
-        VerValue.ToolTip = "当前版本 " + current;
+        VerValue.ToolTip = Loc.T("当前版本 ") + current;
 
         switch (u.State)
         {
             case "checking":
                 PaintUpdate(dot: "AccBrush", title: "DimBrush");
-                UpdateTitle.Text = "正在查询…";
-                UpdateDesc.Text = "向 GitHub / Gitee 查一次最新发布";
+                UpdateTitle.Text = Loc.T("正在查询…");
+                UpdateDesc.Text = Loc.T("向 GitHub / Gitee 查一次最新发布");
                 UpdateDesc.ToolTip = null;
                 HideAlt();
-                SetPrimary("检查中…", enabled: false, tip: "正在查询：两个源各 8 秒超时，最长 16 秒");
+                SetPrimary(Loc.T("检查中…"), enabled: false, tip: Loc.T("正在查询：两个源各 8 秒超时，最长 16 秒"));
                 StartUpdatePoll();
                 return;      // 还在查：保持轮询，别在这里停表
 
@@ -1093,45 +1093,45 @@ public partial class AboutView : UserControl
 
             case "latest":
                 PaintUpdate(dot: "OkBrush", title: "OkBrush");   // 绿 = 这一路通了、且已是最新
-                UpdateTitle.Text = "已是最新";
+                UpdateTitle.Text = Loc.T("已是最新");
                 UpdateDesc.Text = string.IsNullOrEmpty(u.CheckedAt)
-                    ? "与更新源上的版本一致"
-                    : "上次检查 " + u.CheckedAt;
+                    ? Loc.T("与更新源上的版本一致")
+                    : Loc.T("上次检查 ") + u.CheckedAt;
                 UpdateDesc.ToolTip = null;
                 HideAlt();
-                SetPrimary("检查更新", enabled: true, tip: "再查一次（自动检查每天一次）");
+                SetPrimary(Loc.T("检查更新"), enabled: true, tip: Loc.T("再查一次（自动检查每天一次）"));
                 break;
 
             case "empty":
                 // 两家更新源都 404：还没对外发布过任何版本（仓库私有也是这个响应）。
                 // 说法要中性、颜色也要中性 —— 这不是错误，别让人以为控制中心坏了。
                 PaintUpdate(dot: "DimBrush", title: "DimBrush");
-                UpdateTitle.Text = "还未发布";
-                UpdateDesc.Text = "更新源上还没有发布过版本";
-                UpdateDesc.ToolTip = "仓库可能仍为私有，或尚未创建 release；发布首个版本后此处会自动提示";
+                UpdateTitle.Text = Loc.T("还未发布");
+                UpdateDesc.Text = Loc.T("更新源上还没有发布过版本");
+                UpdateDesc.ToolTip = Loc.T("仓库可能仍为私有，或尚未创建 release；发布首个版本后此处会自动提示");
                 HideAlt();
-                SetPrimary("再查一次", enabled: true, tip: "尚未对外发布；发布首个版本后将在此显示新版本提示与下载入口");
+                SetPrimary(Loc.T("再查一次"), enabled: true, tip: Loc.T("尚未对外发布；发布首个版本后将在此显示新版本提示与下载入口"));
                 break;
 
             case "error":
                 PaintUpdate(dot: "HotBrush", title: "HotBrush",
                             border: "HotBrush", background: "HotSoftBrush");
-                UpdateTitle.Text = "检查失败";
-                var why = ErrorText(u) ?? "更新源没给原因";
+                UpdateTitle.Text = Loc.T("检查失败");
+                var why = ErrorText(u) ?? Loc.T("更新源没给原因");
                 UpdateDesc.Text = why;
                 UpdateDesc.ToolTip = why;      // 一行放不下的部分靠悬停看
                 HideAlt();
-                SetPrimary("重试", enabled: true, tip: "重新查询 GitHub / Gitee");
+                SetPrimary(Loc.T("重试"), enabled: true, tip: Loc.T("重新查询 GitHub / Gitee"));
                 break;
 
             default:   // idle：进程刚起来、还没查过
                 PaintUpdate(dot: "DimBrush", title: "DimBrush");
-                UpdateTitle.Text = "还没检查";
-                UpdateDesc.Text = "打开窗口时每天自动查一次";
+                UpdateTitle.Text = Loc.T("还没检查");
+                UpdateDesc.Text = Loc.T("打开窗口时每天自动查一次");
                 UpdateDesc.ToolTip = null;
                 HideAlt();
-                SetPrimary("检查更新", enabled: true,
-                           tip: "向 GitHub 查一次最新发布（不通再走 Gitee）");
+                SetPrimary(Loc.T("检查更新"), enabled: true,
+                           tip: Loc.T("向 GitHub 查一次最新发布（不通再走 Gitee）"));
                 break;
         }
 
@@ -1154,17 +1154,17 @@ public partial class AboutView : UserControl
         var stage = UpdateCard.Stage(UpdateCard.SameRelease(dl?.Version, latest.Tag), dl?.State);
         var d = dl!;   // stage ≠ Newer 时必不为 null：SameRelease 要求版本能比上
 
-        var lv = string.IsNullOrEmpty(latest.Version) ? "新版本" : latest.Version!;
-        var pre = latest.Prerelease == true ? "（预发布）" : "";
+        var lv = string.IsNullOrEmpty(latest.Version) ? Loc.T("新版本") : latest.Version!;
+        var pre = latest.Prerelease == true ? Loc.T("（预发布）") : "";
 
         if (stage == UpdateCardStage.Probing)
         {
             // 测速段还没有可信进度：如实说在挑通道，摆一个 0% 反而是假数据。
             PaintUpdate(dot: "AccBrush", title: "AccBrush", border: "AccBrush", background: "AccSoftBrush");
-            UpdateTitle.Text = "正在选下载通道…";
-            UpdateDesc.Text = "同时测一下 GitHub 与 Gitee，选最快的那条";
-            UpdateDesc.ToolTip = "每条只借 256 KB 测速；最终仍按整包体积与 SHA256 校验";
-            SetPrimary("取消", enabled: true, tip: "停止测速并退出下载");
+            UpdateTitle.Text = Loc.T("正在选下载通道…");
+            UpdateDesc.Text = Loc.T("同时测一下 GitHub 与 Gitee，选最快的那条");
+            UpdateDesc.ToolTip = Loc.T("每条只借 256 KB 测速；最终仍按整包体积与 SHA256 校验");
+            SetPrimary(Loc.T("取消"), enabled: true, tip: Loc.T("停止测速并退出下载"));
             ShowRelease(latest);
             return true;
         }
@@ -1174,7 +1174,7 @@ public partial class AboutView : UserControl
             // 下载中是**唯一**该把整行点亮又带进度的时候：强调色 + 实心圆点，
             // 但按钮降级成普通样式（这时候主动作是"取消"，不是"继续"）。
             PaintUpdate(dot: "AccBrush", title: "AccBrush", border: "AccBrush", background: "AccSoftBrush");
-            UpdateTitle.Text = $"正在下载 {d.Percent ?? 0}%";
+            UpdateTitle.Text = Loc.T($"正在下载 {d.Percent ?? 0}%");
             var parts = new List<string>
             {
                 $"{Humanize.BytesOrDash(d.Received)} / {Humanize.BytesOrDash(d.Total)}",
@@ -1183,7 +1183,7 @@ public partial class AboutView : UserControl
             if (Humanize.Eta(d.Eta) is { } eta) parts.Add(eta);
             UpdateDesc.Text = string.Join(" · ", parts);
             UpdateDesc.ToolTip = DownloadTip(d);
-            SetPrimary("取消", enabled: true, tip: "停止下载并删掉半截文件");
+            SetPrimary(Loc.T("取消"), enabled: true, tip: Loc.T("停止下载并删掉半截文件"));
             ShowRelease(latest);
             return true;
         }
@@ -1191,10 +1191,10 @@ public partial class AboutView : UserControl
         if (stage == UpdateCardStage.Cancelling)
         {
             PaintUpdate(dot: "DimBrush", title: "DimBrush");
-            UpdateTitle.Text = "正在取消…";
-            UpdateDesc.Text = "停掉下载并删掉半截文件";
+            UpdateTitle.Text = Loc.T("正在取消…");
+            UpdateDesc.Text = Loc.T("停掉下载并删掉半截文件");
             UpdateDesc.ToolTip = null;
-            SetPrimary("取消中…", enabled: false, tip: null);
+            SetPrimary(Loc.T("取消中…"), enabled: false, tip: null);
             ShowRelease(latest);
             return true;
         }
@@ -1202,10 +1202,10 @@ public partial class AboutView : UserControl
         if (stage == UpdateCardStage.Verifying)
         {
             PaintUpdate(dot: "AccBrush", title: "AccBrush", border: "AccBrush", background: "AccSoftBrush");
-            UpdateTitle.Text = "正在校验…";
-            UpdateDesc.Text = "核对 SHA256 与文件体积（几秒）";
+            UpdateTitle.Text = Loc.T("正在校验…");
+            UpdateDesc.Text = Loc.T("核对 SHA256 与文件体积（几秒）");
             UpdateDesc.ToolTip = d.File;
-            SetPrimary("校验中…", enabled: false, tip: null);
+            SetPrimary(Loc.T("校验中…"), enabled: false, tip: null);
             ShowRelease(latest);
             return true;
         }
@@ -1215,23 +1215,23 @@ public partial class AboutView : UserControl
             var installing = stage == UpdateCardStage.Installing;
             PaintUpdate(dot: "AccBrush", title: "AccBrush", border: "AccBrush", background: "AccSoftBrush",
                         accentButton: !installing);
-            UpdateTitle.Text = installing ? "正在安装…" : $"已下载 {lv}{pre}";
+            UpdateTitle.Text = installing ? Loc.T("正在安装…") : Loc.T($"已下载 {lv}{pre}");
             UpdateDesc.Text = installing
-                ? "静默覆盖安装中，装完控制中心会自动重新打开"
+                ? Loc.T("静默覆盖安装中，装完控制中心会自动重新打开")
                 : d.Verified == true
-                    ? "SHA256 校验通过 · 点「安装」覆盖安装并自动重启"
-                    : "发布未提供 SHA256，无法自动安装 · 请到发布页手动下载";
+                    ? Loc.T("SHA256 校验通过 · 点「安装」覆盖安装并自动重启")
+                    : Loc.T("发布未提供 SHA256，无法自动安装 · 请到发布页手动下载");
             UpdateDesc.ToolTip = UpdateCard.ReadyTip(
                 d.Target, d.Portable == true, d.File, d.ExpectedSha256, latest.Tag, latest.Version);
 
             // 没有官方校验和的包**不提供**自动安装入口：那份文件从哪来无从判断，
             // 而安装会提权执行（2026-12-06 审查 S4）。按钮改成"打开发布页"。
             var installable = installing || d.Verified == true;
-            SetPrimary(installing ? "安装中…" : installable ? "安装" : "打开发布页",
+            SetPrimary(installing ? Loc.T("安装中…") : installable ? Loc.T("安装") : Loc.T("打开发布页"),
                        enabled: !installing,
-                       tip: installing ? "安装程序正在写文件"
-                           : installable ? "安装前会再核一遍 SHA256；会弹管理员授权"
-                                         : "发布未提供校验和，只能到发布页手动下载核对");
+                       tip: installing ? Loc.T("安装程序正在写文件")
+                           : installable ? Loc.T("安装前会再核一遍 SHA256；会弹管理员授权")
+                                         : Loc.T("发布未提供校验和，只能到发布页手动下载核对"));
             ShowRelease(latest);
             return false;
         }
@@ -1239,13 +1239,13 @@ public partial class AboutView : UserControl
         if (stage == UpdateCardStage.DownloadFailed)
         {
             PaintUpdate(dot: "HotBrush", title: "HotBrush", border: "HotBrush", background: "HotSoftBrush");
-            UpdateTitle.Text = "下载失败";
-            var why = DlError(d) ?? "更新源没给原因";
+            UpdateTitle.Text = Loc.T("下载失败");
+            var why = DlError(d) ?? Loc.T("更新源没给原因");
             UpdateDesc.Text = why;
             UpdateDesc.ToolTip = why;
             ShowRelease(latest);
-            SetPrimary(InstallerAsset(latest) is null ? "打开发布页" : "重试下载", enabled: true,
-                       tip: "重新下载安装包");
+            SetPrimary(InstallerAsset(latest) is null ? Loc.T("打开发布页") : Loc.T("重试下载"), enabled: true,
+                       tip: Loc.T("重新下载安装包"));
             return false;
         }
 
@@ -1254,23 +1254,23 @@ public partial class AboutView : UserControl
         // 圆点**不脉冲** —— 脉冲表示"正在进行"，而"有新版本"是已经出结果、等你动手。
         PaintUpdate(dot: "AccBrush", title: "AccBrush", border: "AccBrush",
                     background: "AccSoftBrush", accentButton: true);
-        UpdateTitle.Text = $"有新版本 {lv}{pre}";
+        UpdateTitle.Text = Loc.T($"有新版本 {lv}{pre}");
 
         var bits = new List<string>();
-        if (Humanize.Day(latest.PublishedAt) is { } day) bits.Add(day + " 发布");
+        if (Humanize.Day(latest.PublishedAt) is { } day) bits.Add(day + Loc.T(" 发布"));
         // 摘要取公告的**第一条正文**（不是原始 Markdown）：以前直接把 body 前 48 字塞进来，
         // 于是这一行显示的是「## 更新内容 ### 新增 **侧栏新…」—— 标记全露在外面。
         if (NotesSummary(latest.Notes) is { Length: > 0 } note) bits.Add(Humanize.OneLine(note, 48));
-        UpdateDesc.Text = bits.Count > 0 ? string.Join(" · ", bits) : "点「下载」把安装包下到本机";
+        UpdateDesc.Text = bits.Count > 0 ? string.Join(" · ", bits) : Loc.T("点「下载」把安装包下到本机");
         // 说明只占一行，长的部分会被省略号吃掉 —— 完整公告点「更新说明」看弹窗
         UpdateDesc.ToolTip = latest.Notes is { Length: > 0 } full ? full : null;
 
         var exe = InstallerAsset(latest);
-        SetPrimary(exe is null ? "打开发布页" : "下载", enabled: true,
+        SetPrimary(exe is null ? Loc.T("打开发布页") : Loc.T("下载"), enabled: true,
                    tip: exe is null
-                       ? "该版本没附安装包，只能到发布页手动下载"
-                       : $"自动选最快的通道下载（{(exe.Size is long sz && sz > 0 ? Humanize.BytesOrDash(sz) : "体积未知")}），" +
-                         "显示预计剩余时间，下完校验 SHA256");
+                       ? Loc.T("该版本没附安装包，只能到发布页手动下载")
+                       : Loc.T($"自动选最快的通道下载（{(exe.Size is long sz && sz > 0 ? Humanize.BytesOrDash(sz) : "体积未知")}），") +
+                         Loc.T("显示预计剩余时间，下完校验 SHA256"));
         ShowRelease(latest);
         return false;
     }
@@ -1283,10 +1283,10 @@ public partial class AboutView : UserControl
     private static string DownloadTip(UpdateDownloadDto d)
     {
         var lines = new List<string>();
-        if (!string.IsNullOrEmpty(d.Channel)) lines.Add("通道：" + d.Channel);
+        if (!string.IsNullOrEmpty(d.Channel)) lines.Add(Loc.T("通道：") + d.Channel);
         if (Humanize.Eta(d.Eta) is { } eta) lines.Add(eta);
-        if (!string.IsNullOrEmpty(d.File)) lines.Add("安装包：" + d.File);
-        return lines.Count > 0 ? string.Join("\n", lines) : "正在下载";
+        if (!string.IsNullOrEmpty(d.File)) lines.Add(Loc.T("安装包：") + d.File);
+        return lines.Count > 0 ? string.Join("\n", lines) : Loc.T("正在下载");
     }
 
     /// <summary>发布附件里的安装包：选包规则在 Core（优先 setup，其次第一个 exe）。</summary>
@@ -1328,10 +1328,10 @@ public partial class AboutView : UserControl
     private void ShowRelease(UpdateLatestDto latest)
     {
         var notes = HasNotes(latest);
-        ShowAlt(notes ? "更新说明" : "发布页", latest.Url);
+        ShowAlt(notes ? Loc.T("更新说明") : Loc.T("发布页"), latest.Url);
         UpdateAltButton.ToolTip = notes
-            ? "在弹窗里看这一版改了什么（发布说明全文）"
-            : "在浏览器里打开发布页（看完整说明与校验和）";
+            ? Loc.T("在弹窗里看这一版改了什么（发布说明全文）")
+            : Loc.T("在浏览器里打开发布页（看完整说明与校验和）");
     }
 
     private static bool HasNotes(UpdateLatestDto latest) => latest.Notes is { Length: > 0 };
@@ -1395,7 +1395,7 @@ public partial class AboutView : UserControl
 
             if (same && UpdateCard.CancelApplies(dl!.State))
             {
-                await PostUpdateAsync("/api/app/update/cancel", "取消下载失败");
+                await PostUpdateAsync("/api/app/update/cancel", Loc.T("取消下载失败"));
                 return;
             }
 
@@ -1404,7 +1404,7 @@ public partial class AboutView : UserControl
                 // 没有官方校验和的包不自动装（后端也会拒）：直接去发布页手动下载。
                 if (dl.State == "ready" && dl.Verified != true)
                 {
-                    OpenUrl(latest.Url, "发布页");
+                    OpenUrl(latest.Url, Loc.T("发布页"));
                     return;
                 }
                 await InstallAsync(latest, dl);
@@ -1414,11 +1414,11 @@ public partial class AboutView : UserControl
             // 发布里没有 exe 附件：只能去发布页（别让用户点一下只收到"没有安装包"的报错）
             if (InstallerAsset(latest) is null)
             {
-                OpenUrl(latest.Url, "发布页");
+                OpenUrl(latest.Url, Loc.T("发布页"));
                 return;
             }
 
-            await PostUpdateAsync("/api/app/update/download", "下载失败");
+            await PostUpdateAsync("/api/app/update/download", Loc.T("下载失败"));
             return;
         }
 
@@ -1427,7 +1427,7 @@ public partial class AboutView : UserControl
         var result = await Task.Run(() => _api.Post("/api/app/update/check", new JsonObject()));
         if (!result.Ok)
         {
-            Toast(result.Why("检查更新失败"), false);
+            Toast(result.Why(Loc.T("检查更新失败")), false);
             UpdateButton.IsEnabled = true;
             return;
         }
@@ -1449,7 +1449,7 @@ public partial class AboutView : UserControl
                 this, NotesTitle(latest), NotesMeta(latest), NotesSections(latest));
             return;
         }
-        OpenUrl(UpdateAltButton.Tag as string ?? latest?.Url, "发布页");
+        OpenUrl(UpdateAltButton.Tag as string ?? latest?.Url, Loc.T("发布页"));
     }
 
     /// <summary>
@@ -1473,17 +1473,17 @@ public partial class AboutView : UserControl
     private static string VersionLabel(UpdateReleasesItemDto r)
     {
         var ver = string.IsNullOrEmpty(r.Version) ? r.Tag : r.Version;
-        var pre = r.Prerelease == true ? "（预发布）" : "";
+        var pre = r.Prerelease == true ? Loc.T("（预发布）") : "";
         var day = Humanize.Day(r.PublishedAt);
-        return (string.IsNullOrEmpty(ver) ? "新版本" : ver) + pre + (day is null ? "" : " · " + day);
+        return (string.IsNullOrEmpty(ver) ? Loc.T("新版本") : ver) + pre + (day is null ? "" : " · " + day);
     }
 
     /// <summary>公告弹窗的标题：`更新内容 · 0.2.0（预发布）`。</summary>
     private static string NotesTitle(UpdateLatestDto latest)
     {
         var ver = string.IsNullOrEmpty(latest.Version) ? latest.Tag : latest.Version;
-        var pre = latest.Prerelease == true ? "（预发布）" : "";
-        return string.IsNullOrEmpty(ver) ? "更新内容" : $"更新内容 · {ver}{pre}";
+        var pre = latest.Prerelease == true ? Loc.T("（预发布）") : "";
+        return string.IsNullOrEmpty(ver) ? Loc.T("更新内容") : Loc.T($"更新内容 · {ver}{pre}");
     }
 
     /// <summary>
@@ -1497,11 +1497,11 @@ public partial class AboutView : UserControl
             var to = string.IsNullOrEmpty(latest.Version) ? latest.Tag : latest.Version;
             var from = _update?.Current;
             return string.IsNullOrEmpty(from)
-                ? $"共 {list.Count} 个版本的更新"
-                : $"从 {from} 到 {to}，共 {list.Count} 个版本的更新";
+                ? Loc.T($"共 {list.Count} 个版本的更新")
+                : Loc.T($"从 {from} 到 {to}，共 {list.Count} 个版本的更新");
         }
 
-        return Humanize.Day(latest.PublishedAt) is { } day ? day + " 发布" : null;
+        return Humanize.Day(latest.PublishedAt) is { } day ? day + Loc.T(" 发布") : null;
     }
 
     /// <summary>
@@ -1530,21 +1530,21 @@ public partial class AboutView : UserControl
     /// </summary>
     private async Task InstallAsync(UpdateLatestDto latest, UpdateDownloadDto dl)
     {
-        var ver = string.IsNullOrEmpty(latest.Version) ? "新版本" : latest.Version!;
+        var ver = string.IsNullOrEmpty(latest.Version) ? Loc.T("新版本") : latest.Version!;
         var lines = new List<string>
         {
-            "点「安装」后会弹出管理员授权，随后静默覆盖安装；装完控制中心会自动重新打开，"
-            + "并提示更新结果。\n安装期间风扇交回 EC 固件按它自己的曲线调速，属正常现象。",
+            Loc.T("点「安装」后会弹出管理员授权，随后静默覆盖安装；装完控制中心会自动重新打开，")
+            + Loc.T("并提示更新结果。\n安装期间风扇交回 EC 固件按它自己的曲线调速，属正常现象。"),
         };
-        if (dl.Target is { Length: > 0 } target) lines.Insert(0, "安装到：" + target);
+        if (dl.Target is { Length: > 0 } target) lines.Insert(0, Loc.T("安装到：") + target);
         if (dl.Portable == true)
-            lines.Insert(1, "当前这份不是安装版：装完会在上面的目录里多出一份，当前位置的文件不会被动。");
+            lines.Insert(1, Loc.T("当前这份不是安装版：装完会在上面的目录里多出一份，当前位置的文件不会被动。"));
 
         var ok = await UiDialog.ConfirmAsync(
             this,
-            $"安装 {ver}？",
+            Loc.T($"安装 {ver}？"),
             string.Join("\n\n", lines),
-            okText: "安装");
+            okText: Loc.T("安装"));
         if (!ok) return;
 
         UpdateButton.IsEnabled = false;
@@ -1554,8 +1554,8 @@ public partial class AboutView : UserControl
 
         var why = DlError(now?.Download);
         if (why is { Length: > 0 }) Toast(why, false);
-        else if (!r.Ok) Toast(r.Why("启动安装程序失败"), false);
-        else Toast("正在静默安装，装完会自动重开控制中心", true);
+        else if (!r.Ok) Toast(r.Why(Loc.T("启动安装程序失败")), false);
+        else Toast(Loc.T("正在静默安装，装完会自动重开控制中心"), true);
     }
 
     /// <summary>在浏览器里打开一个地址。非 https 一律拦下（更新源被劫持时这是第一道闸）。</summary>
@@ -1563,22 +1563,22 @@ public partial class AboutView : UserControl
     {
         if (string.IsNullOrEmpty(url))
         {
-            Toast(what + "地址缺失", false);
+            Toast(what + Loc.T("地址缺失"), false);
             return;
         }
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https")
         {
-            Toast(what + "地址不是 https，已拦下：" + url, false);
+            Toast(what + Loc.T("地址不是 https，已拦下：") + url, false);
             return;
         }
         try
         {
             Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true });
-            Toast("已在浏览器打开" + what, true);
+            Toast(Loc.T("已在浏览器打开") + what, true);
         }
         catch (Exception ex)
         {
-            Toast("打不开浏览器：" + ex.Message, false);
+            Toast(Loc.T("打不开浏览器：") + ex.Message, false);
         }
     }
 
@@ -1610,8 +1610,8 @@ public partial class AboutView : UserControl
                 if (_updatePollTicks < 40) return;   // 20 秒还不出结果 = 后端那边卡住了
 
                 StopUpdatePoll();
-                SetPrimary("重试", enabled: true, tip: "重新查询 GitHub / Gitee");
-                UpdateDesc.Text = "查询超时（网络不通或更新源无响应），请稍后重试";
+                SetPrimary(Loc.T("重试"), enabled: true, tip: Loc.T("重新查询 GitHub / Gitee"));
+                UpdateDesc.Text = Loc.T("查询超时（网络不通或更新源无响应），请稍后重试");
             };
         }
         if (!_updatePoll.IsEnabled) _updatePoll.Start();
@@ -1662,8 +1662,8 @@ public partial class AboutView : UserControl
         {
             GuardTagBox.Style = (Style)FindResource("CardTagWarn");
             GuardTag.Style = (Style)FindResource("CardTagTextWarn");
-            GuardTag.Text = "读不到";
-            _guardCapValue.Text = "后端未就绪";
+            GuardTag.Text = Loc.T("读不到");
+            _guardCapValue.Text = Loc.T("后端未就绪");
             _guardActiveValue.Text = "--";
             _guardLastValue.Text = "--";
             _guardWriteValue.Text = "--";
@@ -1677,9 +1677,9 @@ public partial class AboutView : UserControl
             : level == "warn" ? "CardTagWarn" : "CardTagOk");
         GuardTag.Style = (Style)FindResource(level == "critical" ? "CardTagTextHot"
             : level == "warn" ? "CardTagTextWarn" : "CardTagTextOk");
-        GuardTag.Text = level == "critical" ? "危险"
-            : level == "warn" ? (unacked > 0 ? $"告警 · {unacked}" : "告警")
-            : "正常";
+        GuardTag.Text = level == "critical" ? Loc.T("危险")
+            : level == "warn" ? (unacked > 0 ? Loc.T($"告警 · {unacked}") : Loc.T("告警"))
+            : Loc.T("正常");
 
         // ---- 能力检测：几项可用 + 不可用的点名 ----
         var caps = g["capabilities"] as JsonObject;
@@ -1699,15 +1699,15 @@ public partial class AboutView : UserControl
             }
         }
         _guardCapValue.Text = total == 0 ? "--"
-            : off.Count == 0 ? $"{total}/{total} 项可用"
-            : $"{total - off.Count}/{total} 项可用（{string.Join("、", off)} 不可用）";
+            : off.Count == 0 ? Loc.T($"{total}/{total} 项可用")
+            : Loc.T($"{total - off.Count}/{total} 项可用（{string.Join("、", off)} 不可用）");
         _guardCapValue.ToolTip = details.Count == 0 ? null : string.Join("\n", details);
 
         // ---- 活动告警 ----
         var active = g["active"] as JsonArray;
         if (active is null || active.Count == 0)
         {
-            _guardActiveValue.Text = "无";
+            _guardActiveValue.Text = Loc.T("无");
             _guardActiveValue.ToolTip = null;
         }
         else
@@ -1716,10 +1716,10 @@ public partial class AboutView : UserControl
             var tips = new List<string>();
             foreach (var n in active)
             {
-                titles.Add(n?["title"]?.GetValue<string>() ?? "告警");
+                titles.Add(n?["title"]?.GetValue<string>() ?? Loc.T("告警"));
                 tips.Add($"{n?["title"]?.GetValue<string>()}：{n?["detail"]?.GetValue<string>()}");
             }
-            _guardActiveValue.Text = $"{active.Count} 条（{string.Join("、", titles)}）";
+            _guardActiveValue.Text = Loc.T($"{active.Count} 条（{string.Join("、", titles)}）");
             _guardActiveValue.ToolTip = string.Join("\n", tips);
         }
 
@@ -1727,7 +1727,7 @@ public partial class AboutView : UserControl
         var first = (g["alerts"]?["items"] as JsonArray)?.FirstOrDefault() as JsonObject;
         if (first is null)
         {
-            _guardLastValue.Text = "没有记录";
+            _guardLastValue.Text = Loc.T("没有记录");
             _guardLastValue.ToolTip = null;
         }
         else
@@ -1744,31 +1744,31 @@ public partial class AboutView : UserControl
         var rollback = rec?["cpu_rollback"] as JsonObject;
         if (pending)
         {
-            _guardWriteValue.Text = $"已写 MSR，{NumText(rec?["cpu_commit_in_s"])} 秒后确认";
-            _guardWriteValue.ToolTip = "这段时间里如果蓝屏/断电，下次启动会自动回退到上一份已确认的设定，"
-                                       + "不会照着可疑的值再写一遍。";
+            _guardWriteValue.Text = Loc.T($"已写 MSR，{NumText(rec?["cpu_commit_in_s"])} 秒后确认");
+            _guardWriteValue.ToolTip = Loc.T("这段时间里如果蓝屏/断电，下次启动会自动回退到上一份已确认的设定，")
+                                       + Loc.T("不会照着可疑的值再写一遍。");
         }
         else if (rollback is not null)
         {
-            _guardWriteValue.Text = "上次写入已回退";
-            _guardWriteValue.ToolTip = "上次写入后没能确认（蓝屏 / 断电 / 强杀）：已放弃那份设定，"
-                                       + "CPU 调校总开关被自动关掉。查看「最近告警」里的详情。";
+            _guardWriteValue.Text = Loc.T("上次写入已回退");
+            _guardWriteValue.ToolTip = Loc.T("上次写入后没能确认（蓝屏 / 断电 / 强杀）：已放弃那份设定，")
+                                       + Loc.T("CPU 调校总开关被自动关掉。查看「最近告警」里的详情。");
         }
         else
         {
-            _guardWriteValue.Text = "无待确认写入";
-            _guardWriteValue.ToolTip = "MSR 写入会在稳定运行 60 秒后自动确认。";
+            _guardWriteValue.Text = Loc.T("无待确认写入");
+            _guardWriteValue.ToolTip = Loc.T("MSR 写入会在稳定运行 60 秒后自动确认。");
         }
     }
 
     private static string CapName(string key) => key switch
     {
-        "thermal" => "温度",
-        "tacho" => "风扇转速",
-        "ec_link" => "EC 链路",
-        "write_guard" => "写入权限",
-        "write_shield" => "禁写名单",
-        "write_rate" => "写入速率",
+        "thermal" => Loc.T("温度"),
+        "tacho" => Loc.T("风扇转速"),
+        "ec_link" => Loc.T("EC 链路"),
+        "write_guard" => Loc.T("写入权限"),
+        "write_shield" => Loc.T("禁写名单"),
+        "write_rate" => Loc.T("写入速率"),
         _ => key,
     };
 
@@ -1792,8 +1792,8 @@ public partial class AboutView : UserControl
             var r = await Task.Run(() => _api.Post("/api/guard/ack", new JsonObject()));
             var n = IntOf(r.Raw?["acked"]);
             Toast(r.Ok
-                ? (n > 0 ? $"已标记 {n} 条告警为已读" : "没有未读告警")
-                : r.Why("标记已读失败"), r.Ok);
+                ? (n > 0 ? Loc.T($"已标记 {n} 条告警为已读") : Loc.T("没有未读告警"))
+                : r.Why(Loc.T("标记已读失败")), r.Ok);
         }
         finally
         {
@@ -1837,10 +1837,10 @@ public partial class AboutView : UserControl
     {
         if (v is null)
         {
-            RuntimeTag.Text = "读不到";
-            LogPath.Text = "读取失败：后端可能还没就绪（重启控制中心后再试）";
+            RuntimeTag.Text = Loc.T("读不到");
+            LogPath.Text = Loc.T("读取失败：后端可能还没就绪（重启控制中心后再试）");
             LogTagBox.Style = (Style)FindResource("CardTagWarn");
-            LogTag.Text = "未知";
+            LogTag.Text = Loc.T("未知");
             LogTag.Style = (Style)FindResource("CardTagTextWarn");
             CapButton.IsEnabled = false;
             return;
@@ -1852,11 +1852,11 @@ public partial class AboutView : UserControl
         // 识别不出（Unknown）就当无事发生 —— 不误报、不把广达机说成别的模具。
         var odm = _api.Odm();
         var nonQuanta = odm.IsNonQuanta;
-        _devValue.Text = (string.IsNullOrEmpty(v.Device) ? "未知机型" : v.Device!)
-            + (v.DeviceVerified == true ? " · 已验证" : " · 未验证")
-            + (nonQuanta ? " · 非广达（" + odm.Name + "）" : "");
+        _devValue.Text = (string.IsNullOrEmpty(v.Device) ? Loc.T("未知机型") : v.Device!)
+            + (v.DeviceVerified == true ? Loc.T(" · 已验证") : Loc.T(" · 未验证"))
+            + (nonQuanta ? Loc.T(" · 非广达（") + odm.Name + "）" : "");
         _devValue.ToolTip = nonQuanta
-            ? _devValue.Text + "\n本机识别为" + odm.Name + "模具，不是广达模具；本程序仅支持广达机型。"
+            ? _devValue.Text + Loc.T("\n本机识别为") + odm.Name + Loc.T("模具，不是广达模具；本程序仅支持广达机型。")
             : _devValue.Text;
         _portValue.Text = v.Port?.ToString(CultureInfo.InvariantCulture) ?? "--";
         _startedValue.Text = string.IsNullOrEmpty(v.Started) ? "--" : v.Started!;
@@ -1880,8 +1880,8 @@ public partial class AboutView : UserControl
         var offReason = log.OffReason;   // 后端给的原文（"日志总开关已关闭" / "--no-log" / 目录不可写）
         LogSwitch.IsOn = logOn;
         LogSwitchHint.Text = logOn
-            ? "程序输出同时写入日志目录（按天分文件，保留 7 天）"
-            : "关闭中：不再写日志文件；打开后从下一行开始记，历史文件保留";
+            ? Loc.T("程序输出同时写入日志目录（按天分文件，保留 7 天）")
+            : Loc.T("关闭中：不再写日志文件；打开后从下一行开始记，历史文件保留");
 
         // ---------------- 日志卡：文件现状 ----------------
         var active = log.Active == true;
@@ -1890,13 +1890,13 @@ public partial class AboutView : UserControl
             : healthy ? "CardTagOk" : "CardTagWarn");
         LogTag.Style = (Style)FindResource(!logOn ? "CardTagText"
             : healthy ? "CardTagTextOk" : "CardTagTextWarn");
-        LogTag.Text = !logOn ? "已关闭" : !active ? "未启用" : healthy ? "已启用" : "写入失败";
+        LogTag.Text = !logOn ? Loc.T("已关闭") : !active ? Loc.T("未启用") : healthy ? Loc.T("已启用") : Loc.T("写入失败");
 
         var path = Str(log.Path);
         var file = Str(log.File);
         LogPath.Text = active
             ? $"{(string.IsNullOrEmpty(file) ? "（今天还没有内容）" : file)} · {log.Dir ?? ""}"
-            : "没有在写 · " + (string.IsNullOrEmpty(offReason) ? "日志未启用" : offReason!);
+            : Loc.T("没有在写 · ") + (string.IsNullOrEmpty(offReason) ? Loc.T("日志未启用") : offReason!);
         LogPath.ToolTip = path ?? log.Dir ?? "";
 
         // 崩溃现场：只有存在 crash-*.log 才显示这一行（没有就整行隐藏）；
@@ -1908,9 +1908,9 @@ public partial class AboutView : UserControl
             CrashRow.Visibility = Visibility.Visible;
             var crashSize = Humanize.TryBytes(log.CrashBytes);
             CrashPath.Text = _crashFile is { Length: > 0 } cf
-                ? (crashFiles > 1 ? $"{cf}（共 {crashFiles} 个，这是最新一份）" : cf)
+                ? (crashFiles > 1 ? Loc.T($"{cf}（共 {crashFiles} 个，这是最新一份）") : cf)
                   + (crashSize is null ? "" : $" · {crashSize}")
-                : $"日志目录中有 {crashFiles} 个崩溃现场文件";
+                : Loc.T($"日志目录中有 {crashFiles} 个崩溃现场文件");
             CrashPath.ToolTip = string.IsNullOrEmpty(log.Dir) || string.IsNullOrEmpty(_crashFile)
                 ? log.Dir
                 : System.IO.Path.Combine(log.Dir, _crashFile);
@@ -1925,10 +1925,10 @@ public partial class AboutView : UserControl
         // 日志少了几行，但控制线程没有被冻住 —— 两件事不能互相代替。
         var dropped = log.DroppedLines ?? 0;
         LogSize.Text = active
-            ? Humanize.TryBytes(log.Bytes) + (dropped > 0 ? $" · 未落盘 {dropped} 行" : "")
-            : dropped > 0 ? $"未落盘 {dropped} 行" : "";
+            ? Humanize.TryBytes(log.Bytes) + (dropped > 0 ? Loc.T($" · 未落盘 {dropped} 行") : "")
+            : dropped > 0 ? Loc.T($"未落盘 {dropped} 行") : "";
         LogSize.ToolTip = dropped > 0
-            ? $"本进程有 {dropped} 行日志因跨进程写锁超时未落盘；控制线程未被阻塞，行号不连续。"
+            ? Loc.T($"本进程有 {dropped} 行日志因跨进程写锁超时未落盘；控制线程未被阻塞，行号不连续。")
             : null;
         RenderLogTail(logOn, active, log.Tail);
         TailScroll.ScrollToEnd();       // 看最新的一条要滚到底
@@ -1951,8 +1951,8 @@ public partial class AboutView : UserControl
         LogTail.Inlines.Clear();
         if (tail is not { Count: > 0 })
         {
-            LogTail.Inlines.Add(new Run(active ? "（今天的日志文件还没有内容）"
-                                         : logOn ? "（日志没有在写：目录写不进去）" : "（日志已关闭）"));
+            LogTail.Inlines.Add(new Run(active ? Loc.T("（今天的日志文件还没有内容）")
+                                         : logOn ? Loc.T("（日志没有在写：目录写不进去）") : Loc.T("（日志已关闭）")));
             return;
         }
         for (var i = 0; i < tail.Count; i++)
@@ -1993,8 +1993,8 @@ public partial class AboutView : UserControl
         // 呼吸脉冲已删（2026-10-28 用户要求删掉全部装饰动效）：「正在录」靠颜色
         // （OkBrush 实心点 + 边框）表达，不再闪。真在录这一点看计时器更准。
 
-        CapButton.Content = manualOn ? "结束并导出" : "开始记录";
-        if (!manualOn) CapState.Text = "手动记录 · 未开始";    // 记录中由计时器每秒刷
+        CapButton.Content = manualOn ? Loc.T("结束并导出") : Loc.T("开始记录");
+        if (!manualOn) CapState.Text = Loc.T("手动记录 · 未开始");    // 记录中由计时器每秒刷
 
         // 计时起点：后端给的 since（本机本地时间）；解析不了就按秒数倒推
         _capSince = DateTime.TryParse(Str(cap.Since), CultureInfo.InvariantCulture,
@@ -2021,19 +2021,19 @@ public partial class AboutView : UserControl
         //    用户只关心"这一段怎么标、存哪去了"。后端 seq 还在（日志标记 #N + 导出文件防撞名），
         //    只是不再往界面上搬。
         CapHint.Text = manualOn
-            ? "正在写入当前日志；点「结束并导出」单独存成文件"
+            ? Loc.T("正在写入当前日志；点「结束并导出」单独存成文件")
             : autoOn
-                ? "自动记录正在录这一段，关掉右边的开关即结束"
+                ? Loc.T("自动记录正在录这一段，关掉右边的开关即结束")
                 : cap.Auto == true
-                    ? "点「开始记录」标出这一段，自动档也会自己开一段"
-                    : "点「开始记录」标出这一段，结束时单独存成文件";
+                    ? Loc.T("点「开始记录」标出这一段，自动档也会自己开一段")
+                    : Loc.T("点「开始记录」标出这一段，结束时单独存成文件");
 
         var last = cap.Last;
         if (last is { File: { } lf })
         {
             CapLast.Visibility = Visibility.Visible;
-            CapLastText.Text = "最近导出 " + lf
-                + $" · {(last.Lines?.ToString(CultureInfo.InvariantCulture)) ?? "--"} 行"
+            CapLastText.Text = Loc.T("最近导出 ") + lf
+                + Loc.T($" · {(last.Lines?.ToString(CultureInfo.InvariantCulture)) ?? "--"} 行")
                 + $" · {Humanize.TryBytes(last.Bytes) ?? "--"}";
             CapLast.ToolTip = last.Path;
         }
@@ -2052,10 +2052,10 @@ public partial class AboutView : UserControl
         var sec = Math.Max(0, (DateTime.Now - _capSince).TotalSeconds);
         if (_capAuto)
         {
-            AutoState.Text = "自动记录 · 记录中 " + Humanize.Clock((int)sec);
+            AutoState.Text = Loc.T("自动记录 · 记录中 ") + Humanize.Clock((int)sec);
             return;
         }
-        CapState.Text = "手动记录 · 记录中 " + Humanize.Clock((int)sec);
+        CapState.Text = Loc.T("手动记录 · 记录中 ") + Humanize.Clock((int)sec);
     }
 
     /// <summary>
@@ -2081,9 +2081,9 @@ public partial class AboutView : UserControl
         AutoTempSlider.IsEnabled = ready;
         if (ready || _capActive) return;
 
-        var why = string.IsNullOrEmpty(reason) ? "日志没在写" : reason;
-        CapHint.Text = $"{why}；先打开上面的「写日志文件」";
-        AutoHint.Text = $"{why}；先打开上面的「写日志文件」";
+        var why = string.IsNullOrEmpty(reason) ? Loc.T("日志没在写") : reason;
+        CapHint.Text = Loc.T($"{why}；先打开上面的「写日志文件」");
+        AutoHint.Text = Loc.T($"{why}；先打开上面的「写日志文件」");
     }
 
     /// <summary>
@@ -2125,8 +2125,8 @@ public partial class AboutView : UserControl
             ? (int)(cap.Seconds ?? 0)
             : (int)Math.Max(0, (DateTime.Now - _capSince).TotalSeconds);
         AutoState.Text = running
-            ? "自动记录 · 记录中 " + Humanize.Clock(secs)
-            : on ? $"自动记录 · 开（≥{temp}°C）" : "自动记录 · 关";
+            ? Loc.T("自动记录 · 记录中 ") + Humanize.Clock(secs)
+            : on ? Loc.T($"自动记录 · 开（≥{temp}°C）") : Loc.T("自动记录 · 关");
 
         // 与左边手动那块同一句式：怎么开始 → 怎么结束 → 产物。
         // ⚠️ 正在录的那几秒换成「这一次是为什么开的」（2026-11-08 用户报「没到温度又开始记录了」：
@@ -2136,14 +2136,14 @@ public partial class AboutView : UserControl
         var why = cap.AutoReason;
         if (running)
         {
-            AutoHint.Text = "本次自动触发：" + (string.IsNullOrEmpty(why) ? "已触发" : why);
-            AutoHint.ToolTip = "达到阈值或出现新的错误即自动开始这一段的记录；回落后自动结束并存成 capture-*.log";
+            AutoHint.Text = Loc.T("本次自动触发：") + (string.IsNullOrEmpty(why) ? Loc.T("已触发") : why);
+            AutoHint.ToolTip = Loc.T("达到阈值或出现新的错误即自动开始这一段的记录；回落后自动结束并存成 capture-*.log");
         }
         else
         {
             AutoHint.Text = on
-                ? $"达到 {temp}°C 或出现新错误即自动记一段，回落后自动结束并存成文件"
-                : "打开后，达到阈值或出现新错误即自动记一段，回落后自动结束并存成文件";
+                ? Loc.T($"达到 {temp}°C 或出现新错误即自动记一段，回落后自动结束并存成文件")
+                : Loc.T("打开后，达到阈值或出现新错误即自动记一段，回落后自动结束并存成文件");
             AutoHint.ToolTip = null;
         }
 
@@ -2171,7 +2171,7 @@ public partial class AboutView : UserControl
     {
         if (u is null || u.Ok != true)
         {
-            LogUsage.Text = "读取失败：后端可能未启动，请重启控制中心";
+            LogUsage.Text = Loc.T("读取失败：后端可能未启动，请重启控制中心");
             ClearButton.IsEnabled = false;
             return;
         }
@@ -2185,19 +2185,19 @@ public partial class AboutView : UserControl
 
         var parts = new List<string>
         {
-            $"共 {Humanize.TryBytes(logBytes + packBytes) ?? "0 B"} · {logFiles + packFiles} 个文件",
+            Loc.T($"共 {Humanize.TryBytes(logBytes + packBytes) ?? "0 B"} · {logFiles + packFiles} 个文件"),
         };
-        if (u.CcFiles is { } ccf && ccf > 0) parts.Add($"日志 {ccf} 个（{Humanize.TryBytes(u.CcBytes)}）");
-        if (u.OldFiles is { } of && of > 0) parts.Add($"轮转旧档 {of} 个（{Humanize.TryBytes(u.OldBytes)}）");
-        if (u.CapFiles is { } cf && cf > 0) parts.Add($"区间导出 {cf} 个（{Humanize.TryBytes(u.CapBytes)}）");
-        if (u.CrashFiles is { } crf && crf > 0) parts.Add($"崩溃现场 {crf} 个（{Humanize.TryBytes(u.CrashBytes)}）");
-        if (packFiles > 0) parts.Add($"采集包 {packFiles} 个（{Humanize.TryBytes(packBytes)}）");
+        if (u.CcFiles is { } ccf && ccf > 0) parts.Add(Loc.T($"日志 {ccf} 个（{Humanize.TryBytes(u.CcBytes)}）"));
+        if (u.OldFiles is { } of && of > 0) parts.Add(Loc.T($"轮转旧档 {of} 个（{Humanize.TryBytes(u.OldBytes)}）"));
+        if (u.CapFiles is { } cf && cf > 0) parts.Add(Loc.T($"区间导出 {cf} 个（{Humanize.TryBytes(u.CapBytes)}）"));
+        if (u.CrashFiles is { } crf && crf > 0) parts.Add(Loc.T($"崩溃现场 {crf} 个（{Humanize.TryBytes(u.CrashBytes)}）"));
+        if (packFiles > 0) parts.Add(Loc.T($"采集包 {packFiles} 个（{Humanize.TryBytes(packBytes)}）"));
         // 机型档案**不在**"共 N 个文件"里（那在 devices\，不在这条目录下）：单独说
         if (u.ProfileFiles is { } pf && pf > 0)
-            parts.Add($"机型档案 {pf} 个（{Humanize.TryBytes(u.ProfileBytes)}，另存）");
+            parts.Add(Loc.T($"机型档案 {pf} 个（{Humanize.TryBytes(u.ProfileBytes)}，另存）"));
         LogUsage.Text = string.Join(" · ", parts);
         LogUsage.ToolTip = u.ProfileFiles is { } n && n > 0
-            ? u.Dir + "\n机型档案：" + u.ProfileDir
+            ? u.Dir + Loc.T("\n机型档案：") + u.ProfileDir
             : u.Dir;
 
         // 日志清空了但还留着采集包 / 本机档案时按钮仍要可点 —— 否则"清理它们"没有入口
@@ -2220,7 +2220,7 @@ public partial class AboutView : UserControl
 
             if (!result.Ok)
             {
-                Toast(result.Why(stopping ? "结束记录失败" : "开始记录失败"), false);
+                Toast(result.Why(stopping ? Loc.T("结束记录失败") : Loc.T("开始记录失败")), false);
                 // 失败也要把状态对齐：后端说没在记就回到"未在记录"，别卡在"记录中"
                 if (result.Raw?["capture"] is JsonObject cap)
                     RenderCapture(cap.Deserialize<AboutCaptureDto>(ApiResponse.JsonOptions) ?? new AboutCaptureDto());
@@ -2231,13 +2231,13 @@ public partial class AboutView : UserControl
             if (stopping)
             {
                 var ex = result.Raw?["export"];
-                var file = ex?["file"] is JsonValue fv && fv.TryGetValue(out string? f) ? f : "日志";
+                var file = ex?["file"] is JsonValue fv && fv.TryGetValue(out string? f) ? f : Loc.T("日志");
                 var lines = ex?["lines"]?.ToString();
-                Toast($"已导出 {file}（{(lines ?? "?")} 行）", true);
+                Toast(Loc.T($"已导出 {file}（{(lines ?? "?")} 行）"), true);
             }
             else
             {
-                Toast("已开始记录：复现问题后按「结束并导出」", true);
+                Toast(Loc.T("已开始记录：复现问题后按「结束并导出」"), true);
             }
 
             if (result.Raw?["capture"] is JsonObject cap2)
@@ -2267,8 +2267,8 @@ public partial class AboutView : UserControl
             var result = await Task.Run(() => _api.Post("/api/app/settings",
                 new JsonObject { ["log_enabled"] = want }));
             var note = result.Raw?["note"] is JsonValue nv && nv.TryGetValue(out string? ns) ? ns : null;
-            Toast(result.Ok ? (note ?? (want ? "已开始写日志" : "已停止写日志"))
-                : result.Why("切换日志开关失败"), result.Ok);
+            Toast(result.Ok ? (note ?? (want ? Loc.T("已开始写日志") : Loc.T("已停止写日志")))
+                : result.Why(Loc.T("切换日志开关失败")), result.Ok);
         }
         finally
         {
@@ -2287,8 +2287,8 @@ public partial class AboutView : UserControl
             var result = await Task.Run(() => _api.Post("/api/app/settings",
                 new JsonObject { ["log_auto"] = want }));
             var note = result.Raw?["note"] is JsonValue nv && nv.TryGetValue(out string? ns) ? ns : null;
-            Toast(result.Ok ? (note ?? (want ? "已开启自动记录" : "已关闭自动记录"))
-                : result.Why("自动记录保存失败"), result.Ok);
+            Toast(result.Ok ? (note ?? (want ? Loc.T("已开启自动记录") : Loc.T("已关闭自动记录")))
+                : result.Why(Loc.T("自动记录保存失败")), result.Ok);
         }
         finally
         {
@@ -2329,8 +2329,8 @@ public partial class AboutView : UserControl
             var result = await Task.Run(() => _api.Post("/api/app/settings",
                 new JsonObject { ["log_auto_temp"] = t }));
             var back = result.Raw?["log_auto_temp"]?.ToString();
-            Toast(result.Ok ? $"触发温度：{back ?? t.ToString(CultureInfo.InvariantCulture)}°C"
-                : result.Why("触发温度保存失败"), result.Ok);
+            Toast(result.Ok ? Loc.T($"触发温度：{back ?? t.ToString(CultureInfo.InvariantCulture)}°C")
+                : result.Why(Loc.T("触发温度保存失败")), result.Ok);
         }
         finally
         {
@@ -2365,15 +2365,15 @@ public partial class AboutView : UserControl
 
         if (usage is null || usage.Ok != true)
         {
-            Toast("读取日志占用失败，请稍后重试", false);
+            Toast(Loc.T("读取日志占用失败，请稍后重试"), false);
             return;
         }
 
-        var cap = usage.CapFiles is { } cf && cf > 0 ? $"（其中区间导出 {cf} 个）" : "";
+        var cap = usage.CapFiles is { } cf && cf > 0 ? Loc.T($"（其中区间导出 {cf} 个）") : "";
         var logFiles = usage.Files ?? 0;
-        var logText = $"日志：{logFiles} 个文件，合计 {Humanize.TryBytes(usage.Bytes) ?? "0 B"}{cap}。\n"
-                      + "会删掉 logs 目录里的日志文件：当天与历史日志（cc-*.log）、轮转旧档（cc-*.old.log）、"
-                      + "区间记录导出（capture-*.log）、崩溃现场（crash-*.log）。正在写的那份当天日志也会被清掉，随后立刻新建一份空的继续写。";
+        var logText = Loc.T($"日志：{logFiles} 个文件，合计 {Humanize.TryBytes(usage.Bytes) ?? "0 B"}{cap}。\n")
+                      + Loc.T("会删掉 logs 目录里的日志文件：当天与历史日志（cc-*.log）、轮转旧档（cc-*.old.log）、")
+                      + Loc.T("区间记录导出（capture-*.log）、崩溃现场（crash-*.log）。正在写的那份当天日志也会被清掉，随后立刻新建一份空的继续写。");
 
         var profFiles = usage.ProfileFiles ?? 0;
         var profCleanable = usage.ProfileCleanable != false;
@@ -2395,10 +2395,10 @@ public partial class AboutView : UserControl
             {
                 var names = usage.PackNames ?? [];
                 var list = string.Join("\n", names.Take(4).Select(n => "  · " + n));
-                if (names.Count > 4) list += $"\n  · 另有 {names.Count - 4} 个";
-                extra.Append("\n\n采集包：").Append(packFiles)
-                     .Append(" 个，合计 ").Append(Humanize.TryBytes(usage.PackBytes) ?? "0 B")
-                     .Append("（logs\\adopt-*.json 与同名 .txt —— 「一键采集」生成、要发给作者的那份）")
+                if (names.Count > 4) list += Loc.T($"\n  · 另有 {names.Count - 4} 个");
+                extra.Append(Loc.T("\n\n采集包：")).Append(packFiles)
+                     .Append(Loc.T(" 个，合计 ")).Append(Humanize.TryBytes(usage.PackBytes) ?? "0 B")
+                     .Append(Loc.T("（logs\\adopt-*.json 与同名 .txt —— 「一键采集」生成、要发给作者的那份）"))
                      .Append(list.Length > 0 ? "\n" + list : "");
             }
 
@@ -2406,26 +2406,26 @@ public partial class AboutView : UserControl
             {
                 var names = usage.ProfileNames ?? [];
                 var list = string.Join("\n", names.Take(4).Select(n => "  · " + n));
-                if (names.Count > 4) list += $"\n  · 另有 {names.Count - 4} 个";
-                extra.Append("\n\n机型档案：").Append(profFiles)
-                     .Append(" 个，合计 ").Append(Humanize.TryBytes(usage.ProfileBytes) ?? "0 B")
-                     .Append("（一键采集给本机存的温度/转速偏移）")
+                if (names.Count > 4) list += Loc.T($"\n  · 另有 {names.Count - 4} 个");
+                extra.Append(Loc.T("\n\n机型档案：")).Append(profFiles)
+                     .Append(Loc.T(" 个，合计 ")).Append(Humanize.TryBytes(usage.ProfileBytes) ?? "0 B")
+                     .Append(Loc.T("（一键采集给本机存的温度/转速偏移）"))
                      .Append(list.Length > 0 ? "\n" + list : "")
-                     .Append("\n删掉后要重启控制中心才会回落到内置档案；重启之前仍在用内存里那份。");
+                     .Append(Loc.T("\n删掉后要重启控制中心才会回落到内置档案；重启之前仍在用内存里那份。"));
             }
 
-            extra.Append("\n\n删除后都不可恢复。");
+            extra.Append(Loc.T("\n\n删除后都不可恢复。"));
 
-            var allLabel = hasPacks && hasProfiles ? "全部清掉"
-                : hasPacks ? "日志和采集包都清"
-                : "日志和档案都清";
+            var allLabel = hasPacks && hasProfiles ? Loc.T("全部清掉")
+                : hasPacks ? Loc.T("日志和采集包都清")
+                : Loc.T("日志和档案都清");
 
-            var pick = await UiDialog.ChooseAsync(this, "清理日志，还是连采集包/档案一起清？",
+            var pick = await UiDialog.ChooseAsync(this, Loc.T("清理日志，还是连采集包/档案一起清？"),
                 extra.ToString(),
                 [
-                    ("logs", "只清日志", true, false),
+                    ("logs", Loc.T("只清日志"), true, false),
                     ("all", allLabel, false, true),
-                    ("cancel", "取消", false, false),
+                    ("cancel", Loc.T("取消"), false, false),
                 ]);
             if (pick is null or "cancel") return;
             withPacks = pick == "all" && hasPacks;
@@ -2435,11 +2435,11 @@ public partial class AboutView : UserControl
         {
             // 没有采集包 / 档案要清（或档案在源码目录里不给清）：维持原来的二选一
             var profNote = profFiles > 0 && !profCleanable
-                ? $"\n\n机型档案 {profFiles} 个在源码仓库目录里，本次不会动它们。"
+                ? Loc.T($"\n\n机型档案 {profFiles} 个在源码仓库目录里，本次不会动它们。")
                 : "";
-            var go = await UiDialog.ConfirmAsync(this, "清理日志文件？",
-                logText + "\n\n删除后不可恢复。" + profNote,
-                "确认清理", "取消", danger: true);
+            var go = await UiDialog.ConfirmAsync(this, Loc.T("清理日志文件？"),
+                logText + Loc.T("\n\n删除后不可恢复。") + profNote,
+                Loc.T("确认清理"), Loc.T("取消"), danger: true);
             if (!go) return;
         }
 
@@ -2458,13 +2458,13 @@ public partial class AboutView : UserControl
                 var profFreed = Long(result.Raw?["profiles_freed"]);
 
                 // 回执要把"删了几类"说全 —— 只报日志会让用户以为采集包还躺在那里
-                var what = new List<string> { $"{deleted} 个日志" };
-                if (packDeleted > 0) what.Add($"{packDeleted} 个采集包");
-                if (profDeleted > 0) what.Add($"{profDeleted} 个机型档案");
+                var what = new List<string> { Loc.T($"{deleted} 个日志") };
+                if (packDeleted > 0) what.Add(Loc.T($"{packDeleted} 个采集包"));
+                if (profDeleted > 0) what.Add(Loc.T($"{profDeleted} 个机型档案"));
 
-                var tail = profDeleted > 0 ? "；重启后档案才回落" : "";
-                Toast($"已清理 {string.Join(" + ", what)}，"
-                      + $"释放 {Humanize.TryBytes(freed + packFreed + profFreed) ?? "0 B"}{tail}", true);
+                var tail = profDeleted > 0 ? Loc.T("；重启后档案才回落") : "";
+                Toast(Loc.T($"已清理 {string.Join(" + ", what)}，")
+                      + Loc.T($"释放 {Humanize.TryBytes(freed + packFreed + profFreed) ?? "0 B"}{tail}"), true);
 
                 // 采集包删掉了就别再在界面上指着它（「提交采集包」那个按钮会指向不存在的文件）
                 if (packDeleted > 0 && _adoptPackPath is { Length: > 0 } pack
@@ -2472,13 +2472,13 @@ public partial class AboutView : UserControl
                 {
                     _adoptPackPath = null;
                     AdoptSubmitButton.Visibility = Visibility.Collapsed;
-                    AdoptHint.Text = "采集包已随这次清理删除 —— 要发给作者的话请重新采集。";
+                    AdoptHint.Text = Loc.T("采集包已随这次清理删除 —— 要发给作者的话请重新采集。");
                 }
 
                 if (profDeleted > 0)
                 {
                     AdoptRestartButton.Visibility = Visibility.Collapsed;
-                    AdoptState.Text = "本机档案已清理（重启后回落内置档案）";
+                    AdoptState.Text = Loc.T("本机档案已清理（重启后回落内置档案）");
                 }
 
                 // 后端拒了档案/没删掉（源码目录 / 被占用）：日志已经清了，这里只补一句实话
@@ -2489,7 +2489,7 @@ public partial class AboutView : UserControl
             }
             else
             {
-                Toast(result.Why("清理失败"), false);
+                Toast(result.Why(Loc.T("清理失败")), false);
             }
         }
         finally
@@ -2504,7 +2504,7 @@ public partial class AboutView : UserControl
     {
         if (_busy) return;
         var result = await Task.Run(() => _api.Post("/api/app/log/open", new JsonObject()));
-        if (!result.Ok) Toast(result.Why("打不开日志目录"), false);
+        if (!result.Ok) Toast(result.Why(Loc.T("打不开日志目录")), false);
     }
 
     /// <summary>「崩溃现场 · 打开文件」：在资源管理器里选中最新那份崩溃现场文件。</summary>
@@ -2514,7 +2514,7 @@ public partial class AboutView : UserControl
         var body = new JsonObject();
         if (_crashFile is { Length: > 0 } f) body["select"] = f;
         var result = await Task.Run(() => _api.Post("/api/app/log/open", body));
-        if (!result.Ok) Toast(result.Why("打不开崩溃现场文件"), false);
+        if (!result.Ok) Toast(result.Why(Loc.T("打不开崩溃现场文件")), false);
     }
 
     // ================================================================ 小工具

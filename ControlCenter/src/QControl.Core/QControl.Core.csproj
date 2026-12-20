@@ -31,6 +31,11 @@
     <EmbeddedResource Include="Data\**\*.json">
       <LogicalName>ccdata/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+
+    <!-- 界面英文词典（Loc.cs 以中文原文为 key 查表；资源名固定 ccloc/en.json）。 -->
+    <EmbeddedResource Include="Localization\en.json">
+      <LogicalName>ccloc/en.json</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
 </Project>

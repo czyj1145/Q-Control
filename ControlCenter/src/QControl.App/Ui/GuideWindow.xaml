@@ -2,14 +2,15 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:ClassModifier="internal"
-        Title="引导适配"
+        Title="{loc:T X0049}"
         Width="352" SizeToContent="Height"
         WindowStyle="None" ResizeMode="NoResize" WindowStartupLocation="Manual"
         ShowInTaskbar="False" ShowActivated="False" Topmost="True"
         Background="{DynamicResource BgBrush}"
         FontFamily="{DynamicResource UiFont}" FontSize="14"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
-        TextOptions.TextFormattingMode="Display">
+        TextOptions.TextFormattingMode="Display"
+             xmlns:loc="clr-namespace:QControl.App.Ui">
 
   <!--
     引导适配的**独立置顶小窗**（2026-11-13）。
@@ -44,8 +45,8 @@
     <StackPanel>
       <Grid x:Name="DragBar" Background="Transparent" Cursor="SizeAll"
             MouseLeftButtonDown="DragBar_MouseDown"
-            ToolTip="按住拖动，把小窗挪到不挡原厂窗口的地方">
-        <TextBlock Text="引导适配" Style="{StaticResource CardTitle}" Margin="0"/>
+            ToolTip="{loc:T X0050}">
+        <TextBlock Text="{loc:T X0049}" Style="{StaticResource CardTitle}" Margin="0"/>
         <TextBlock x:Name="StepNo" Text="1/4" HorizontalAlignment="Right"
                    VerticalAlignment="Center" Style="{StaticResource SetDesc}" Margin="0"/>
       </Grid>
@@ -73,11 +74,11 @@
                 Background="{DynamicResource LineBrush}"/>
       </Grid>
 
-      <TextBlock x:Name="StepTitle" Text="办公 / 静音档" Style="{StaticResource SetTitle}"
+      <TextBlock x:Name="StepTitle" Text="{loc:T X0048}" Style="{StaticResource SetTitle}"
                  Margin="0,12,0,0" TextWrapping="Wrap"/>
-      <TextBlock x:Name="StepHint" Text="在原厂里切到最省电那档" Style="{StaticResource SetDesc}"
+      <TextBlock x:Name="StepHint" Text="{loc:T X0047}" Style="{StaticResource SetDesc}"
                  Margin="0,3,0,0" TextWrapping="Wrap"/>
-      <TextBlock x:Name="Frames" Text="还没抓到写命令" Style="{StaticResource SetDesc}"
+      <TextBlock x:Name="Frames" Text="{loc:T X0046}" Style="{StaticResource SetDesc}"
                  Margin="0,10,0,0" TextWrapping="Wrap"/>
 
       <!-- 按钮两行**固定不变**（2026-11-17 用户报「按钮错位」）：
@@ -85,24 +86,24 @@
            行数、列数跟着状态跳。现在主/次分两排、每排等宽，「再等 60 秒」恒在，
            只在不能点的时候置灰 —— 位置永远不挪。 -->
       <UniformGrid Columns="2" Margin="0,12,0,0">
-        <Button x:Name="DoneButton" Content="完成这步"
+        <Button x:Name="DoneButton" Content="{loc:T X0045}"
                 Style="{StaticResource MiniButtonAccent}" Margin="0,0,4,0" Click="Done_Click"
-                ToolTip="在原厂里真的切过去了再点：这一步的时间窗靠这次点击切段"/>
-        <Button x:Name="SkipButton" Content="没有这项"
+                ToolTip="{loc:T X0044}"/>
+        <Button x:Name="SkipButton" Content="{loc:T X0043}"
                 Style="{StaticResource MiniButton}" Margin="4,0,0,0" Click="Skip_Click"
-                ToolTip="这项原厂里没有 —— 按没有处理，不硬猜"/>
+                ToolTip="{loc:T X0042}"/>
       </UniformGrid>
 
       <UniformGrid Columns="3" Margin="0,8,0,0">
-        <Button x:Name="BackButton" Content="上一步"
+        <Button x:Name="BackButton" Content="{loc:T X0041}"
                 Style="{StaticResource MiniButton}" Margin="0,0,3,0" Click="Back_Click" IsEnabled="False"
-                ToolTip="点错了或这一步没抓到写命令：退回重做"/>
-        <Button x:Name="ExtendButton" Content="再等 60 秒"
+                ToolTip="{loc:T X0040}"/>
+        <Button x:Name="ExtendButton" Content="{loc:T X0039}"
                 Style="{StaticResource MiniButton}" Margin="3,0,3,0" Click="Extend_Click"
-                ToolTip="观察窗口到点就按「没做到」收尾：这一步还没做完就点它，把窗口往后推 60 秒（可点多次）"/>
-        <Button x:Name="StopButton" Content="结束"
+                ToolTip="{loc:T X0038}"/>
+        <Button x:Name="StopButton" Content="{loc:T X0037}"
                 Style="{StaticResource MiniButton}" Margin="3,0,0,0" Click="Stop_Click"
-                ToolTip="剩下的步骤不做了，提前结束观察、直接生成档案"/>
+                ToolTip="{loc:T X0036}"/>
       </UniformGrid>
 
       <!-- 硬件实物问卷（2026-12-20）：步骤走完后接着问，答案直接进采集包。
@@ -111,42 +112,54 @@
            默认收起；只有 finished 才展开，不挡原厂操作那几步。 -->
       <StackPanel x:Name="HardwarePanel" Visibility="Collapsed" Margin="0,12,0,0">
         <Separator Margin="0,0,0,10"/>
-        <TextBlock Text="硬件实物（照机身答，EC 查不到）" Style="{StaticResource SetTitle}"
+        <TextBlock Text="{loc:T X0035}" Style="{StaticResource SetTitle}"
                    Margin="0,0,0,8"/>
-        <TextBlock Text="这几项决定档案怎么写；不知道就留空。答完点「提交答案」，采集包就带着走。"
+        <TextBlock Text="{loc:T X0034}"
                    Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
-        <TextBlock Text="机身实际有几把风扇？（含不归 EC 管的那把）"
+        <TextBlock Text="{loc:T X0033}"
                    Style="{StaticResource SetDesc}" TextWrapping="Wrap"/>
-        <TextBox x:Name="HwFans" Margin="0,2,0,6" Height="24" Padding="4,2"
+        <ComboBox x:Name="HwFans" Style="{StaticResource Select}" HorizontalAlignment="Stretch"
+                  Margin="0,3,0,0" SelectionChanged="HwChoice_Changed"
+                  ToolTip="{loc:T X0033}"/>
+        <TextBox x:Name="HwFansOther" Visibility="Collapsed" Margin="0,3,0,0" Height="24" Padding="4,2"
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
-                 ToolTip="例如：两把，加一个电源风扇"/>
+                 ToolTip="{loc:T X0033}"/>
 
-        <TextBlock Text="键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？原厂能单独改色吗？"
+        <TextBlock Text="{loc:T X0031}"
                    Style="{StaticResource SetDesc}" TextWrapping="Wrap"/>
-        <TextBox x:Name="HwLights" Margin="0,2,0,6" Height="24" Padding="4,2"
+        <ComboBox x:Name="HwLights" Style="{StaticResource Select}" HorizontalAlignment="Stretch"
+                  Margin="0,3,0,0" SelectionChanged="HwChoice_Changed"
+                  ToolTip="{loc:T X0031}"/>
+        <TextBox x:Name="HwLightsOther" Visibility="Collapsed" Margin="0,3,0,0" Height="24" Padding="4,2"
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
-                 ToolTip="例如：只有 Logo 灯，能单独改色"/>
+                 ToolTip="{loc:T X0031}"/>
 
-        <TextBlock Text="键盘背光能分区改色（左中右各一种），还是只有亮度档？"
+        <TextBlock Text="{loc:T X0029}"
                    Style="{StaticResource SetDesc}" TextWrapping="Wrap"/>
-        <TextBox x:Name="HwKeyboard" Margin="0,2,0,6" Height="24" Padding="4,2"
+        <ComboBox x:Name="HwKeyboard" Style="{StaticResource Select}" HorizontalAlignment="Stretch"
+                  Margin="0,3,0,0" SelectionChanged="HwChoice_Changed"
+                  ToolTip="{loc:T X0001}"/>
+        <TextBox x:Name="HwKeyboardOther" Visibility="Collapsed" Margin="0,3,0,0" Height="24" Padding="4,2"
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
-                 ToolTip="例如：三区彩色 / 只有三档亮度 / 没背光"/>
+                 ToolTip="{loc:T X0001}"/>
 
-        <TextBlock Text="原厂 ControlCenter 里风扇页与三档性能模式可用吗？"
+        <TextBlock Text="{loc:T X0027}"
                    Style="{StaticResource SetDesc}" TextWrapping="Wrap"/>
-        <TextBox x:Name="HwVendor" Margin="0,2,0,6" Height="24" Padding="4,2"
+        <ComboBox x:Name="HwVendor" Style="{StaticResource Select}" HorizontalAlignment="Stretch"
+                  Margin="0,3,0,0" SelectionChanged="HwChoice_Changed"
+                  ToolTip="{loc:T X0026}"/>
+        <TextBox x:Name="HwVendorOther" Visibility="Collapsed" Margin="0,3,0,0" Height="24" Padding="4,2"
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
-                 ToolTip="例如：都能调 / 只有性能档能切 / 没装原厂"/>
+                 ToolTip="{loc:T X0026}"/>
 
-        <Button x:Name="HardwareSubmit" Content="提交答案" Style="{StaticResource MiniButtonAccent}"
+        <Button x:Name="HardwareSubmit" Content="{loc:T X0025}" Style="{StaticResource MiniButtonAccent}"
                 Click="HardwareSubmit_Click"
-                ToolTip="把答案写进采集包；不答也行，点一下跳过"/>
+                ToolTip="{loc:T X0024}"/>
       </StackPanel>
 
     </StackPanel>

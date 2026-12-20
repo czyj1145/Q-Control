@@ -1,4 +1,4 @@
-using System.Text.Json.Nodes;
+﻿using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -32,6 +32,9 @@ internal sealed partial class GuideWindow : Window
     /// </summary>
     private bool _hardwareShown;
 
+    /// <summary>warmup 段只清一次问卷控件（Refresh 每 300ms 跑，反复清会把用户已选的清掉）。</summary>
+    private bool _hardwareReset;
+
     /// <summary>步骤条的格子（构造时按 XAML 顺序填；步骤比格子少时多出来的会藏掉）。</summary>
     private Border[] _segs = [];
 
@@ -49,6 +52,7 @@ internal sealed partial class GuideWindow : Window
         UiTheme.AttachPalette(this);
         _view = view;
         _segs = [StepSeg1, StepSeg2, StepSeg3, StepSeg4, StepSeg5];
+        FillHardwareChoices();
 
         // 默认落在工作区右上角：原厂控制中心一般居中，这样不挡它。
         var area = SystemParameters.WorkArea;
@@ -106,28 +110,86 @@ internal sealed partial class GuideWindow : Window
 
         try
         {
-            DoneButton.Content = "完成这步";
+            DoneButton.Content = Loc.T("完成这步");
             if (_api.GuideMark(skip))
             {
                 // 步骤走完 ≠ 采集可以收尾：还有四问硬件实物要当场问（2026-12-20）。
                 // 以前这里直接 RequestObserveStop，用户还没填问卷采集就结束了 ——
                 // 答案没处写，作者又得回帖追问一轮。现在切到问卷页等提交。
                 _hardwareShown = true;
-                StepTitle.Text = "步骤做完了 · 还有 4 个硬件问题";
-                StepHint.Text = "下面几项 EC 查不到，照机身填完点「提交答案」即可";
+                StepTitle.Text = Loc.T("步骤做完了 · 还有 4 个硬件问题");
+                StepHint.Text = Loc.T("下面几项 EC 查不到，照机身填完点「提交答案」即可");
                 HardwarePanel.Visibility = Visibility.Visible;
                 DoneButton.IsEnabled = SkipButton.IsEnabled = false;
                 BackButton.IsEnabled = ExtendButton.IsEnabled = false;
                 StopButton.IsEnabled = true;
-                Frames.Text = "不填也行：点「提交答案」跳过";
+                Frames.Text = Loc.T("不填也行：点「提交答案」跳过");
                 SetForeground(Frames, "DimBrush");
             }
         }
         catch (Exception ex)
         {
-            Frames.Text = "记步骤失败：" + ex.Message;
+            Frames.Text = Loc.T("记步骤失败：") + ex.Message;
             SetForeground(Frames, "HotBrush");
         }
+    }
+
+    /// <summary>
+    /// 把四问的选项灌进下拉框。选项清单只有一份真源（<see cref="AdoptGuide.HardwareQuestions"/>），
+    /// 别在 XAML 再抄一遍：两边各写一份，改了一边另一边会悄悄过期。
+    /// </summary>
+    private void FillHardwareChoices()
+    {
+        HwFans.ItemsSource = Options("fans");
+        HwLights.ItemsSource = Options("lights");
+        HwKeyboard.ItemsSource = Options("keyboard");
+        HwVendor.ItemsSource = Options("vendor");
+
+        static IReadOnlyList<string> Options(string id)
+            => AdoptGuide.HardwareQuestions.First(q => q.Id == id).Options;
+    }
+
+    /// <summary>
+    /// 下拉选到「其他（自己填）」才把输入框放出来 —— 选项里都没有的情况才让用户打字。
+    /// </summary>
+    private void HwChoice_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is not ComboBox cb) return;
+        var other = cb.Name switch
+        {
+            nameof(HwFans) => HwFansOther,
+            nameof(HwLights) => HwLightsOther,
+            nameof(HwKeyboard) => HwKeyboardOther,
+            nameof(HwVendor) => HwVendorOther,
+            _ => null,
+        };
+        if (other is null) return;
+        other.Visibility = (cb.SelectedItem as string) == AdoptGuide.HardwareOther
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    /// <summary>取一题的答案：选了「其他（自己填）」用输入框内容，其余用选项文本；没选 = 空串。</summary>
+    private static string AnswerOf(ComboBox combo, TextBox other)
+    {
+        if (combo.SelectedItem is not string sel) return "";
+        return sel == AdoptGuide.HardwareOther ? other.Text : sel;
+    }
+
+    /// <summary>把四问的控件恢复成初始（没选、没填）。</summary>
+    private void ResetHardware()
+    {
+        foreach (var (combo, other) in new[]
+                 {
+                     (HwFans, HwFansOther), (HwLights, HwLightsOther),
+                     (HwKeyboard, HwKeyboardOther), (HwVendor, HwVendorOther),
+                 })
+        {
+            combo.SelectedIndex = -1;
+            other.Text = "";
+            other.Visibility = Visibility.Collapsed;
+        }
+        HardwareSubmit.IsEnabled = true;
     }
 
     /// <summary>
@@ -138,14 +200,14 @@ internal sealed partial class GuideWindow : Window
     {
         if (_api is null) return;       // 演示快照：没人收答案
 
-        _api.GuideAnswer("fans", HwFans.Text);
-        _api.GuideAnswer("lights", HwLights.Text);
-        _api.GuideAnswer("keyboard", HwKeyboard.Text);
-        _api.GuideAnswer("vendor", HwVendor.Text);
+        _api.GuideAnswer("fans", AnswerOf(HwFans, HwFansOther));
+        _api.GuideAnswer("lights", AnswerOf(HwLights, HwLightsOther));
+        _api.GuideAnswer("keyboard", AnswerOf(HwKeyboard, HwKeyboardOther));
+        _api.GuideAnswer("vendor", AnswerOf(HwVendor, HwVendorOther));
 
         HardwareSubmit.IsEnabled = false;
-        StepTitle.Text = "答案已记下";
-        StepHint.Text = "正在生成采集包，不用再操作了";
+        StepTitle.Text = Loc.T("答案已记下");
+        StepHint.Text = Loc.T("正在生成采集包，不用再操作了");
         _api.RequestObserveStop();
     }
 
@@ -165,9 +227,9 @@ internal sealed partial class GuideWindow : Window
     {
         if (_api is null) return;
         // 退回重做时把"没抓到"的二次确认也清掉：新窗口应该从头数。
-        DoneButton.Content = "完成这步";
+        DoneButton.Content = Loc.T("完成这步");
         try { _api.GuideBack(); }
-        catch (Exception ex) { Frames.Text = "退回失败：" + ex.Message; }
+        catch (Exception ex) { Frames.Text = Loc.T("退回失败：") + ex.Message; }
     }
 
     private void Stop_Click(object sender, RoutedEventArgs e)
@@ -176,7 +238,7 @@ internal sealed partial class GuideWindow : Window
         _api.RequestObserveStop();
         // 观察段结束 = 已经抓到的照常出档案；标定期结束 = 本轮作废。
         // 这句两种都成立，别写死"正在生成档案"（前 3 段结束其实不写档案）。
-        StepHint.Text = "已请求结束，正在收尾…";
+        StepHint.Text = Loc.T("已请求结束，正在收尾…");
     }
 
     /// <summary>按真实快照渲染。抓到几条是数出来的，一步没抓到就直说。</summary>
@@ -195,21 +257,27 @@ internal sealed partial class GuideWindow : Window
             _hardwareShown = false;
             HardwarePanel.Visibility = Visibility.Collapsed;
             HardwareSubmit.IsEnabled = true;
-            StepNo.Text = "准备";
+            if (!_hardwareReset)
+            {
+                // 每 300ms 的轮询不要反复清 —— 用户已经选过的选项不能被自己清掉。
+                ResetHardware();
+                _hardwareReset = true;
+            }
+            StepNo.Text = Loc.T("准备");
             // ⚠️ 2026-12-06：这一段现在原厂是**关着**的（采集要先独占 EC 标定，
             //    标定完才请用户打开原厂做引导），所以不能说"别动原厂"。
             // 标定做完到观察开始之间有一段"等用户打开原厂"的空等：这时标题必须换，
             // 不然界面一边等一边说"暂时不用开原厂"（2026-12-06 报障）。
             var waitingVendor = Bool(g["waiting_vendor"]);
-            StepTitle.Text = waitingVendor ? "现在请打开原厂控制中心" : "正在标定，暂时不用开原厂";
+            StepTitle.Text = waitingVendor ? Loc.T("现在请打开原厂控制中心") : Loc.T("正在标定，暂时不用开原厂");
             StepHint.Text = Text(g["stage"]) is { Length: > 0 } s0
                 ? s0
                 : waitingVendor
-                    ? "打开后自动继续（最多等 90 秒）；不想做了就点「结束」"
-                    : "读机型、采样 EC 帧；标定完会提示你打开原厂做引导";
-            Frames.Text = "标定完会提示你打开原厂，按钮才会亮";
+                    ? Loc.T("打开后自动继续（最多等 90 秒）；不想做了就点「结束」")
+                    : Loc.T("读机型、采样 EC 帧；标定完会提示你打开原厂做引导");
+            Frames.Text = Loc.T("标定完会提示你打开原厂，按钮才会亮");
             SetForeground(Frames, "DimBrush");
-            DoneButton.Content = "完成这步";
+            DoneButton.Content = Loc.T("完成这步");
             DoneButton.IsEnabled = SkipButton.IsEnabled = false;
             BackButton.IsEnabled = ExtendButton.IsEnabled = false;
             // ⚠️ 采集**任何阶段**都能停（2026-12-06 用户报障：以前只有"等原厂"那一步
@@ -226,13 +294,13 @@ internal sealed partial class GuideWindow : Window
         var total = IntOf(g["total"]);
         if (total <= 0) total = AdoptGuide.Steps.Count;
 
-        StepNo.Text = finished ? "完成" : $"{index + 1}/{total}";
+        StepNo.Text = finished ? Loc.T("完成") : $"{index + 1}/{total}";
         // 问卷页自己的标题/提示由 Mark/HardwareSubmit 写，轮询不许覆盖（300ms 一次，
         // 覆盖了用户就看不到"提交答案"这颗按钮是干什么的）。
         if (!_hardwareShown)
         {
-            StepTitle.Text = finished ? "步骤做完了" : Text(g["title"]) ?? "";
-            StepHint.Text = finished ? "正在生成档案，不用再操作原厂了" : Text(g["hint"]) ?? "";
+            StepTitle.Text = finished ? Loc.T("步骤做完了") : Text(g["title"]) ?? "";
+            StepHint.Text = finished ? Loc.T("正在生成档案，不用再操作原厂了") : Text(g["hint"]) ?? "";
         }
 
         var frames = IntOf(g["frames"]);
@@ -243,12 +311,12 @@ internal sealed partial class GuideWindow : Window
         if (index != _index)
         {
             _index = index;
-            DoneButton.Content = "完成这步";
+            DoneButton.Content = Loc.T("完成这步");
         }
 
         // 倒计时是**真事**（后端交过来的 deadline 现算），不是编的进度条。
         // 最后 15 秒必须把"到点怎么处理"说出来 —— 上次就是这么静默走完的。
-        var countdown = remaining >= 0 ? $" · 还剩 {remaining} 秒" : "";
+        var countdown = remaining >= 0 ? Loc.T($" · 还剩 {remaining} 秒") : "";
         var warn = remaining >= 0 && remaining <= 15;
 
         if (finished)
@@ -261,11 +329,11 @@ internal sealed partial class GuideWindow : Window
         }
         else
         {
-            var head = extended ? "已延长 60 秒 —— " : "";
+            var head = extended ? Loc.T("已延长 60 秒 —— ") : "";
             Frames.Text = head
-                + (frames > 0 ? $"抓到 {frames} 条写命令{countdown}"
-                              : $"还没抓到写命令 —— 可以直接点「完成这步」，包里会记成\u201c没证据\u201d{countdown}")
-                + (remaining is >= 0 and <= 15 ? "。到点没标的步骤按「没做到」处理，还没做完就点「再等 60 秒」" : "");
+                + (frames > 0 ? Loc.T($"抓到 {frames} 条写命令{countdown}")
+                              : Loc.T($"还没抓到写命令 —— 可以直接点「完成这步」，包里会记成\u201c没证据\u201d{countdown}"))
+                + (remaining is >= 0 and <= 15 ? Loc.T("。到点没标的步骤按「没做到」处理，还没做完就点「再等 60 秒」") : "");
             SetForeground(Frames, remaining is >= 0 and <= 5 ? "HotBrush" : warn ? "WarnBrush" : "DimBrush");
         }
 
@@ -337,10 +405,10 @@ internal sealed partial class GuideWindow : Window
             // 悬停看全名与状态：小窗放不下所有步骤名，但"第几格是哪一步"得能问出来
             var step = steps is not null && i < steps.Count ? steps[i] as JsonObject : null;
             var title = Text(step?["title"]) ?? "";
-            var state = Bool(step?["skipped"]) && i < index ? "没有这项"
-                : done ? "已完成"
-                : i == index ? "正在做"
-                : "还没到";
+            var state = Bool(step?["skipped"]) && i < index ? Loc.T("没有这项")
+                : done ? Loc.T("已完成")
+                : i == index ? Loc.T("正在做")
+                : Loc.T("还没到");
             seg.ToolTip = title.Length > 0 ? $"{i + 1} {title} · {state}" : null;
         }
 

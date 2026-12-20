@@ -405,7 +405,7 @@ public static class EcLayoutAdvisor
 
         if (rpmPicked.Count == 2)
             notes.Add($"两路风扇（{rpmPicked[0].Cmd}@{rpmPicked[0].Offset} / {rpmPicked[1].Cmd}@{rpmPicked[1].Offset}）"
-                      + "谁对 CPU 是按偏移顺序假设的；两路转速一直相同就分不出来 —— 看散热页两个数字跟原厂对不对得上。");
+                      + "按隐星 G16 Pro 标定：fan1_rpm ← CPU 风扇、fan2_rpm ← GPU 风扇（偏移升序）。");
 
         return new LayoutAdvice(stats, guesses, layout, notes, verified, missing);
     }

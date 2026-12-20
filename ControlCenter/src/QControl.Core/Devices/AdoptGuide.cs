@@ -32,11 +32,15 @@ public sealed record GuideMark(string Step, DateTimeOffset At, bool Skipped = fa
 ///
 /// <see cref="Id"/> 是采集包里的键（稳定，作者按它读）；<see cref="Question"/> 是给用户的原话，
 /// 保持与旧 issue 模板一致 —— 那几句话经过多次修订，既问到了要点又不吓人。
+///
+/// <see cref="Options"/> 是常见的几种回答（2026-12-20 用户要求：别让用户打自由文本）。
+/// 选"其他"才展开输入框自己填 —— 清单外的机型答案仍然能写下来，不会被选项框死成错的一项。
 /// </summary>
 /// <param name="Id">采集包键名。</param>
 /// <param name="Question">给用户的问句（照机身答）。</param>
 /// <param name="Hint">为什么问这个、怎么答（小窗里第二行）。</param>
-public sealed record HardwareQuestion(string Id, string Question, string Hint);
+/// <param name="Options">下拉选项；最后一个固定是 <see cref="AdoptGuide.HardwareOther"/>。</param>
+public sealed record HardwareQuestion(string Id, string Question, string Hint, IReadOnlyList<string> Options);
 
 /// <summary>一步的结论：抓到了几条、读出了什么、为什么没成。</summary>
 public sealed record GuideFinding(
@@ -157,16 +161,23 @@ public static class AdoptGuide
     /// 不改成"是/否"多选题：这四个问题的答案往往是"2 把但第三把不归 EC 管"这种句子，
     /// 只有自由文本才装得下。
     /// </summary>
+    /// <summary>硬件问卷最后一个选项：选了它才展开输入框，自己填。</summary>
+    public const string HardwareOther = "其他（自己填）";
+
     public static readonly IReadOnlyList<HardwareQuestion> HardwareQuestions =
     [
         new("fans", "机身实际有几把风扇？",
-            "含不归 EC 管的那把（电源 / 侧出风）。EC 采样只能看到它管的那几路。"),
+            "含不归 EC 管的那把（电源 / 侧出风）。EC 采样只能看到它管的那几路。",
+            ["2 把", "3 把", HardwareOther]),
         new("lights", "键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？",
-            "有的话，原厂里能单独改颜色吗？"),
+            "有的话，原厂里能单独改颜色吗？",
+            ["没有", "有，能单独改色", "有，不能单独改色", HardwareOther]),
         new("keyboard", "键盘背光能不能分区改色（左中右各一种）？",
-            "还是只有亮度档、整块同色？"),
+            "还是只有亮度档、整块同色？",
+            ["能分区改色（左中右）", "只有亮度档、整块同色", "没有键盘背光", HardwareOther]),
         new("vendor", "原厂 ControlCenter 里风扇页与三档性能模式是否可用？",
-            "有页面但调节无效也算不可用；没装原厂就写「没装」。"),
+            "有页面但调节无效也算不可用；没装原厂就写「没装」。",
+            ["都能用", "只有性能模式可用", "只有风扇页可用", "都不可用", "没装原厂控制中心", HardwareOther]),
     ];
 
     /// <summary>显卡那条 finding 的 step 标识（它没有引导步骤，但结论要单独一行摆出来）。</summary>

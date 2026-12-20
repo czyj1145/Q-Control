@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using QControl.Core.Devices;
 
 namespace QControl.App.Ui;
@@ -106,9 +106,9 @@ internal static class VendorPrompt
                     : VendorGate.Blocked;
             }
 
-            retry = "原厂还在运行。\n\n"
-                    + "可能是它的守护进程被计划任务/服务拉回来了 —— 到设置 ›「原厂软件」里"
-                    + "点「立即退出」，或先「抑制原厂开机自启」再试。\n\n";
+            retry = Loc.T("原厂还在运行。\n\n")
+                    + Loc.T("可能是它的守护进程被计划任务/服务拉回来了 —— 到设置 ›「原厂软件」里")
+                    + Loc.T("点「立即退出」，或先「抑制原厂开机自启」再试。\n\n");
         }
     }
 
@@ -119,16 +119,16 @@ internal static class VendorPrompt
     /// </summary>
     internal static Task<string?> ShowStuckAsync(FrameworkElement ctx)
         => UiDialog.ChooseAsync(ctx,
-            "原厂控制中心退不掉",
-            "它的守护进程被计划任务或服务反复拉回来，而采集必须独占 EC 通道"
-            + "（两边同时访问会把对方的命令顶掉，严重时 EC 卡在半条命令上）。\n\n"
-            + "「抑制开机自启」只会让它下次开机不自动回来，当前这个进程可能还在跑 —— "
-            + "所以抑制后还会再退一次。\n\n"
-            + "抑制后它仍然回来，说明是服务而不是计划任务在拉：到任务管理器结束它，"
-            + "或用 Windows「设置 › 应用」把原厂控制中心卸掉，再回来采集。",
+            Loc.T("原厂控制中心退不掉"),
+            Loc.T("它的守护进程被计划任务或服务反复拉回来，而采集必须独占 EC 通道")
+            + Loc.T("（两边同时访问会把对方的命令顶掉，严重时 EC 卡在半条命令上）。\n\n")
+            + Loc.T("「抑制开机自启」只会让它下次开机不自动回来，当前这个进程可能还在跑 —— ")
+            + Loc.T("所以抑制后还会再退一次。\n\n")
+            + Loc.T("抑制后它仍然回来，说明是服务而不是计划任务在拉：到任务管理器结束它，")
+            + Loc.T("或用 Windows「设置 › 应用」把原厂控制中心卸掉，再回来采集。"),
             [
-                ("suppress", "抑制开机自启并重试", true, false),
-                ("cancel", "取消采集", false, false),
+                ("suppress", Loc.T("抑制开机自启并重试"), true, false),
+                ("cancel", Loc.T("取消采集"), false, false),
             ]);
 
     /// <summary>
@@ -143,15 +143,15 @@ internal static class VendorPrompt
 
         var title = state switch
         {
-            VendorUiState.WindowReady => "先退出原厂控制中心",
-            VendorUiState.NoWindow => "原厂在后台，采集前要先退出它",
-            _ => writes ? "开始采集？" : "开始只读采集？",
+            VendorUiState.WindowReady => Loc.T("先退出原厂控制中心"),
+            VendorUiState.NoWindow => Loc.T("原厂在后台，采集前要先退出它"),
+            _ => writes ? Loc.T("开始采集？") : Loc.T("开始只读采集？"),
         };
         // 只读采集也要先说"退出"（它同样要独占 EC 才读得准），按钮上的"只读"不能丢：
         // 两个入口并排摆着，用户点的是哪一颗，框里就该写哪一颗的名字。
         var okText = running
-            ? writes ? "退出并开始采集" : "退出并开始只读采集"
-            : writes ? "开始采集" : "开始只读采集";
+            ? writes ? Loc.T("退出并开始采集") : Loc.T("退出并开始只读采集")
+            : writes ? Loc.T("开始采集") : Loc.T("开始只读采集");
 
         // "跳过引导"是给"能引导"的机器准备的选择：原厂此刻在跑（绿色版也算 —— 进程在不在
         // 与装没装是两回事），或者装了没起 —— 两种都有得跳。只有"没装 / 只卸载一半"才没有可跳的东西。
@@ -160,7 +160,7 @@ internal static class VendorPrompt
         // 跳过引导的代价照旧说清：那颗按钮就在下面，别让它显得没成本。
         // 没装 / 只卸载一半时整段引导本来就走不了，这句（"跳过也能采完"）没有可跳的东西。
         if (present)
-            body += "\n\n跳过引导也能采完，但性能档 / 背光 / 风扇只能靠猜。";
+            body += Loc.T("\n\n跳过引导也能采完，但性能档 / 背光 / 风扇只能靠猜。");
         body += "\n\n" + (writes ? WritePart : ReadOnlyPart);
 
         // "跳过引导"是给装了原厂的人准备的选择；没装的机器没有可跳的东西，摆出来只会多一屏疑问。
@@ -168,13 +168,13 @@ internal static class VendorPrompt
             ?
             [
                 ("start", okText, true, false),
-                ("skip", "跳过引导", false, false),
-                ("cancel", "取消采集", false, false),
+                ("skip", Loc.T("跳过引导"), false, false),
+                ("cancel", Loc.T("取消采集"), false, false),
             ]
             :
             [
                 ("start", okText, true, false),
-                ("cancel", "取消采集", false, false),
+                ("cancel", Loc.T("取消采集"), false, false),
             ];
 
         return UiDialog.ChooseAsync(ctx, title, retry + body, buttons);
@@ -186,31 +186,31 @@ internal static class VendorPrompt
         // 卸载没删干净（入口还在、exe 没了）：别让用户去设置页找那个"还在"的原厂。
         VendorUiState.NotRunning when presence == VendorPresence.Stale =>
             VendorGuidePlan.StaleNote + "。\n\n"
-            + "所以采集不会提示你打开原厂（那两条残留入口拉不起任何东西），"
-            + "采完仍是一份可用档案（读数、写入验证、风扇归属照做）。",
+            + Loc.T("所以采集不会提示你打开原厂（那两条残留入口拉不起任何东西），")
+            + Loc.T("采完仍是一份可用档案（读数、写入验证、风扇归属按 G16 Pro 标定）。"),
 
         // 没装 ⇒ 采集会跳过引导：别承诺一个用户完不成的动作，直接把少哪三项说清。
         VendorUiState.NotRunning when presence == VendorPresence.Absent =>
             VendorGuidePlan.NotInstalledNote + "。\n\n"
-            + "所以采集不会提示你打开原厂，采完仍是一份可用档案（读数、写入验证、风扇归属照做）。",
+            + Loc.T("所以采集不会提示你打开原厂，采完仍是一份可用档案（读数、写入验证、风扇归属按 G16 Pro 标定）。"),
 
         VendorUiState.NotRunning =>
-            "采集要先独占 EC 做偏移标定（约 1 分钟，这期间原厂不能同时访问）。\n\n"
-            + "标定结束后程序会提示你打开原厂控制中心，照小窗点几步，抓它真实下发的写命令。",
+            Loc.T("采集要先独占 EC 做偏移标定（约 1 分钟，这期间原厂不能同时访问）。\n\n")
+            + Loc.T("标定结束后程序会提示你打开原厂控制中心，照小窗点几步，抓它真实下发的写命令。"),
 
         VendorUiState.NoWindow =>
-            "原厂的后台进程（Daemon）正在跑，它和我们抢同一条 EC 通道 —— 采集会先把它退掉。\n\n"
-            + "标定完会提示你重新打开原厂界面做引导（这一步抓的是它的写命令，不是我们的）。",
+            Loc.T("原厂的后台进程（Daemon）正在跑，它和我们抢同一条 EC 通道 —— 采集会先把它退掉。\n\n")
+            + Loc.T("标定完会提示你重新打开原厂界面做引导（这一步抓的是它的写命令，不是我们的）。"),
 
-        _ => "原厂界面正开着。采集会先把它退掉：两者共用同一条 EC 通道，同时访问会把对方的命令顶掉，"
-             + "严重时 EC 卡在半条命令上（关机/重启只能长按电源键）。\n\n"
-             + "标定完会提示你重新打开它做引导 —— 那时候它才是主角。",
+        _ => Loc.T("原厂界面正开着。采集会先把它退掉：两者共用同一条 EC 通道，同时访问会把对方的命令顶掉，")
+             + Loc.T("严重时 EC 卡在半条命令上（关机/重启只能长按电源键）。\n\n")
+             + Loc.T("标定完会提示你重新打开它做引导 —— 那时候它才是主角。"),
     };
 
     /// <summary>完整采集那一段：写什么、写几次、会响会热，一次说清（"可能修改设置"等于没说）。</summary>
-    private const string WritePart =
-        "会写两次 EC：性能档、背光，各读回后恢复（约 15 秒，不碰风扇）；最后 CPU 满载 45 秒（会热会响）。"
-        + "只想读就取消，改点「只读采集」。";
+    private static string WritePart =>
+        Loc.T("会写两次 EC：性能档、背光，各读回后恢复（约 15 秒，不碰风扇）。")
+        + Loc.T("只想读就取消，改点「只读采集」。");
 
     /// <summary>只读采集那一段：不写、但照样花时间。</summary>
     /// <remarks>
@@ -218,7 +218,7 @@ internal static class VendorPrompt
     ///    那一次是写 UFA=0），否则整段采样看到的转速全是我们自己的曲线写出来的。
     ///    不写这句，用户开着曲线来采、回头在采集包里看到一条写记录，会觉得被忽悠了。
     /// </remarks>
-    private const string ReadOnlyPart =
-        "全程不写 EC：只读数据、只抓原厂下发的写命令（唯一例外：你开着自定义风扇时，"
-        + "采集前会先把它交回固件，那一次是写）；最后仍有 CPU 满载 45 秒（会热会响）。";
+    private static string ReadOnlyPart =>
+        Loc.T("全程不写 EC：只读数据、只抓原厂下发的写命令（唯一例外：你开着自定义风扇时，")
+        + Loc.T("采集前会先把它交回固件，那一次是写）。");
 }
