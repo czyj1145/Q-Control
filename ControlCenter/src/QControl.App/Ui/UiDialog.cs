@@ -102,7 +102,9 @@ internal static class UiDialog
 
         var gate = AppendBody(window, stack, message, warnings, disclaimer, requireCheck);
 
-        var buttons = new StackPanel
+        // 长英文标签的三按钮会超过卡片内宽，StackPanel 只会被裁掉左边那颗；
+        // WrapPanel 在放不下时自动换行，保证每颗按钮都完整可见。
+        var buttons = new WrapPanel
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
