@@ -47,7 +47,8 @@
          本页内容比一屏矮，卡片组落在视口正中，上下留白对半。
          ⚠️ 卡片**不跟着变高**：居中≠拉伸，高度仍由内容决定，
             两张卡同处一行 ⇒ 等高，但高的是内容高的那一张。 -->
-    <Grid x:Name="CardGrid" Margin="19,15,19,15" VerticalAlignment="Center">
+    <Grid x:Name="CardGrid" Margin="19,15,19,15" VerticalAlignment="Center"
+          Grid.IsSharedSizeScope="True">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="*"/>
@@ -120,6 +121,11 @@
             <!-- ① 三档（办公 / 游戏 / 狂暴）：按钮 + 该档实测功耗墙 -->
             <StackPanel Grid.Row="0">
               <Grid x:Name="ModesHost">
+                <!-- 与 GfxHost 共享行高：英文说明换行把系统卡顶高时，显卡卡同步长高；
+                     中文变矮时也一起收回去。共用 CardGrid 的 IsSharedSizeScope。 -->
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto" SharedSizeGroup="ModeCards"/>
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*"/>
                   <ColumnDefinition Width="*"/>
@@ -364,6 +370,9 @@
                  当前是哪一档只靠 CardButton.IsOn 的高亮色表达；读不到值时三个按钮都不亮，这就是全部反馈，
                  别再补一行文字回来说明。 -->
             <Grid x:Name="GfxHost" Margin="0,2,0,0">
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" SharedSizeGroup="ModeCards"/>
+              </Grid.RowDefinitions>
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>
