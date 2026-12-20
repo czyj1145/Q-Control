@@ -73,6 +73,7 @@ internal static class EcTimingProbe
         // 但"一次对上"可能是碰巧，所以读两次、两次都对才算。
         stage("测读命令回显…");
         var echoCmds = new List<string>();
+        var echoVerified = new HashSet<string>(StringComparer.Ordinal);
         var echoJson = new JsonArray();
 
         foreach (var (name, sub) in reads)
@@ -82,7 +83,11 @@ internal static class EcTimingProbe
             var (ok2, resp2, err2) = OneRead(st, s, 0);
             var echo = ok1 && ok2 && EchoMatches(resp1, s) && EchoMatches(resp2, s);
 
-            if (echo) echoCmds.Add(CmdTable.Hex(s));
+            if (echo)
+            {
+                echoCmds.Add(CmdTable.Hex(s));
+                echoVerified.Add(CmdTable.Hex(s));
+            }
             echoJson.Add(new JsonObject
             {
                 ["cmd"] = CmdTable.Hex(s),
@@ -113,11 +118,11 @@ internal static class EcTimingProbe
         // ---------------------------------------------------------------- 读间隔
         //
         // 只拿**回显可校验**的命令测：没有回显就分不清"读快了出脏帧"和"这命令本来就不回显"。
-        // 优先用 status（每帧都要读的那条，最有代表性）。
-        var probeName = reads.FirstOrDefault(r => r.Name == "status").Name;
-        var probeSub = echoCmds.Count == 0
-            ? (ushort?)null
-            : (ushort)reads.FirstOrDefault(r => r.Name == (probeName ?? r.Name)).Sub;
+        // 优先用 status（每帧都要读的那条，最有代表性），但 status 必须自己就在回显集合里 ——
+        // 否则拿一条不回显的命令测回显，每一档都会判失败，本该测出的建议值就丢了。
+        // 选择规则在 Core（EcEcho.PickProbeSub）可单测，这里只把实测到的回显集合喂进去。
+        var probeSub = EcEcho.PickProbeSub(
+            reads.Select(r => (r.Name, (ushort)r.Sub)), echoVerified);
 
         if (probeSub is null)
         {

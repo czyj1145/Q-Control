@@ -1,4 +1,5 @@
 using System.Globalization;
+using QControl.Core.Model;
 
 namespace QControl.Core.Ec;
 
@@ -30,6 +31,36 @@ public static class EcEcho
 
         return Byte(b[0], group & 0xFF) && Byte(b[1], group >> 8)
                && Byte(b[2], sub & 0xFF) && Byte(b[3], sub >> 8);
+    }
+
+    /// <summary>
+    /// 从可读命令里挑一条测读间隔：只挑**回显可校验**的，拿不到回显的命令测不出间隔
+    /// （每一档都判成"回显不符"⇒ 全失败 ⇒ 建议值丢失）。
+    ///
+    /// 优先用 <paramref name="preferred"/>（默认 status，每帧都要读、最有代表性），
+    /// 但它必须自己就在回显可校验集合里；不在就退回集合里的第一条，绝不硬用一条不回显的命令。
+    /// 集合为空 ⇒ 返回 null（调用方据此跳过读间隔探测）。
+    /// </summary>
+    /// <param name="reads">档案里声明为可读的命令（名字 + 子命令号）。</param>
+    /// <param name="echoHex">已实测回显可校验的命令号，形如 <c>0x0200</c>（与 <see cref="CmdTable.Hex"/> 同格式）。</param>
+    /// <param name="preferred">优先采用的名字。</param>
+    public static ushort? PickProbeSub(
+        IEnumerable<(string Name, ushort Sub)> reads,
+        IReadOnlySet<string> echoHex,
+        string preferred = "status")
+    {
+        var list = reads.ToList();
+        if (echoHex.Count == 0) return null;
+
+        var wanted = list.FirstOrDefault(r => r.Name == preferred);
+        if (wanted.Name is not null && echoHex.Contains(CmdTable.Hex(wanted.Sub))) return wanted.Sub;
+
+        // status 不回显（或档案里没有）：退回第一条回显可校验的命令。
+        foreach (var r in list)
+            if (echoHex.Contains(CmdTable.Hex(r.Sub)))
+                return r.Sub;
+
+        return null;   // 集合非空却没一条对得上档案：不硬猜
     }
 
     /// <summary>

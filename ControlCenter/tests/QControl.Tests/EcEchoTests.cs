@@ -65,4 +65,47 @@ public class EcEchoTests
     [Fact]
     public void 没有数据时不建议任何值()
         => Assert.Null(EcEcho.PickReadGap([], margin: 0.01, max: 0.2));
+
+    // ---- 读间隔探测命令的选择：必须落在回显可校验集合里 ----
+
+    private static readonly (string Name, ushort Sub)[] Reads =
+    [
+        ("status", 0x0200),
+        ("cpu_temp", 0x0201),
+        ("gfx", 0x0203),
+    ];
+
+    [Fact]
+    public void status回显可校验时优先选status()
+    {
+        var echo = new HashSet<string> { "0x0200", "0x0201" };
+        Assert.Equal((ushort?)0x0200, EcEcho.PickProbeSub(Reads, echo));
+    }
+
+    [Fact]
+    public void status不回显时退回其他回显可校验命令()
+    {
+        // 回归：旧实现按名字硬选 status，status 不回显时每档都判失败、建议值丢失。
+        var echo = new HashSet<string> { "0x0201" };
+        Assert.Equal((ushort?)0x0201, EcEcho.PickProbeSub(Reads, echo));
+    }
+
+    [Fact]
+    public void 没有回显可校验命令时不选()
+        => Assert.Null(EcEcho.PickProbeSub(Reads, new HashSet<string>()));
+
+    [Fact]
+    public void 回显集合与档案无交集时不硬猜()
+    {
+        var echo = new HashSet<string> { "0x0900" };   // 档案里没有这条
+        Assert.Null(EcEcho.PickProbeSub(Reads, echo));
+    }
+
+    [Fact]
+    public void 档案里没有status时退回第一条回显可校验命令()
+    {
+        var reads = new[] { ("cpu_temp", (ushort)0x0201), ("gfx", (ushort)0x0203) };
+        var echo = new HashSet<string> { "0x0203" };
+        Assert.Equal((ushort?)0x0203, EcEcho.PickProbeSub(reads, echo));
+    }
 }
