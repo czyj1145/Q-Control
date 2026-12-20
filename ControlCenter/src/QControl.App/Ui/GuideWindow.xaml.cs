@@ -393,7 +393,9 @@ internal sealed partial class GuideWindow : Window
             DoneButton.IsEnabled = SkipButton.IsEnabled = false;
             BackButton.IsEnabled = ExtendButton.IsEnabled = false;
             StopButton.IsEnabled = true;
-            PaintStepBar(0, 0, finished: false, steps: null);
+            // 跳过引导时这扇窗只剩问卷（2026-12-20 用户：「跳过引导怎么还有进度条」）——
+            // 步骤条整块藏掉，不留空格子。
+            StepBar.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -433,6 +435,7 @@ internal sealed partial class GuideWindow : Window
             // ObserveStopRequested 并作废本轮；这里只负责把按钮摆出来。
             StopButton.IsEnabled = true;
             _index = -1;
+            StepBar.Visibility = Visibility.Visible;
             PaintStepBar(0, AdoptGuide.Steps.Count, finished: false, steps: null);
             return;
         }
@@ -493,6 +496,7 @@ internal sealed partial class GuideWindow : Window
         // 「再等 60 秒」始终摆着（2026-11-17：藏起来会把第二排挤动），但问卷页不让它再延长 ——
         // 那一步已经走完，再等只会把用户晾在一份已经填完答案的问卷前。
 
+        StepBar.Visibility = Visibility.Visible;
         PaintStepBar(index, total, finished, g["steps"] as JsonArray);
     }
 
@@ -522,8 +526,8 @@ internal sealed partial class GuideWindow : Window
                 seg.Opacity = 1;
             }
 
-            // 步骤数少于格子数时把多出来的藏掉，别留一截空轨道
-            seg.Visibility = total <= 0 || i < total ? Visibility.Visible : Visibility.Collapsed;
+            // 步骤数少于格子数时把多出来的藏掉，别留一截空轨道；total<=0 = 没步骤（只问问卷）时全藏。
+            seg.Visibility = total > 0 && i < total ? Visibility.Visible : Visibility.Collapsed;
 
             var done = finished || i < index;
             if (done)
