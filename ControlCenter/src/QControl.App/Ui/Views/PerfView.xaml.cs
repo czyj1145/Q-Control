@@ -2859,23 +2859,32 @@ public partial class PerfView : UserControl
 
             var proven = GfxModePolicy.IsProven(declared, verified, (int)code, accepted);
 
-            var content = new StackPanel { Orientation = Orientation.Vertical };
-            content.Children.Add(UiKit.Icon(icon, 28, 1.6));
-            content.Children.Add(new TextBlock
+            // StackPanel 给孩子的是无限宽，Wrap 永远不生效；用 Stretch 的 Grid 接住
+            // 按钮内容盒（按钮宽 - padding），卡名才按**当前可用宽度**换行：窗口变宽就少折一行。
+            var content = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
+            content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            if (!proven) content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var iconShape = UiKit.Icon(icon, 28, 1.6);
+            Grid.SetRow(iconShape, 0);
+            content.Children.Add(iconShape);
+
+            var label = new TextBlock
             {
                 Text = name,
                 Style = (Style)FindResource("CardButtonName"),
                 FontSize = 12.5,
-                // 英文的 "Discrete GPU only" / "Integrated GPU only" 比中文四字长，
-                // 卡片内容宽只有约 118px，不换行会被右边缘裁掉（见 2026-12-20 截图）。
-                // 限宽后只在英文下折成两行；卡片 MinHeight=97 还容得下，不会顶高整排。
                 TextWrapping = TextWrapping.Wrap,
-                MaxWidth = 110,
                 LineHeight = 15,
-            });
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            Grid.SetRow(label, 1);
+            content.Children.Add(label);
+
             if (!proven)
             {
-                content.Children.Add(new TextBlock
+                var badge = new TextBlock
                 {
                     Text = Loc.T("未验证"),
                     FontSize = 9.5,
@@ -2883,7 +2892,9 @@ public partial class PerfView : UserControl
                     Margin = new Thickness(0, 3, 0, 0),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Foreground = (Brush)FindResource("WarnBrush"),
-                });
+                };
+                Grid.SetRow(badge, 2);
+                content.Children.Add(badge);
             }
 
             var button = new CardButton
