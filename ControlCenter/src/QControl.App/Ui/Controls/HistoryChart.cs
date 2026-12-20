@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using QControl.App.Http.Contract;
+using QControl.Core.History;
 
 namespace QControl.App.Ui.Controls;
 
@@ -23,6 +24,8 @@ namespace QControl.App.Ui.Controls;
 ///   · 网格 y = 10 + i*(H-30)/rows，rows = H&lt;120 ? 2 : 4；
 ///   · X 按**真实时间戳**映射（见 <see cref="Axis"/>），不再是 i/(N-1) 均匀铺开；
 ///     只有 ts 全缺/全相同时才退回索引轴；
+///   · 画之前先过 <see cref="HistoryDrawSmoother"/>：分桶均值 + 轻 EMA 只作用于画布，
+///     悬停提示与 CSV 仍读原始点；缺数据的段按原始点逐点画，断线语义不丢；
 ///   · 缺数据的点 **断开**（独显直连时没有 GPU 温度，连线跨过去就是假数据）；
 ///   · 悬停钉的是采样点的**绝对时间戳**，不是下标也不是相对偏移 —— 窗口按时间裁剪、
 ///     点数随采样间隔（1.0~1.9 秒）变，两种下标每帧都会指向别的采样点；
@@ -70,10 +73,6 @@ internal sealed class HistoryChart : FrameworkElement
         new("gpu_p", 180, Hex("#ffb547"), Hex("#b0700a"), "GPU 功耗",
             v => v.ToString("F1", CultureInfo.InvariantCulture) + " W", p => p.GpuP),
     ];
-
-    // 抽样桶宽的固定档位（秒）：钉死档位才能让桶边界不随窗口长度漂移。
-    // 0.5s = 插电采样间隔；1200s 窗口时取 5s 一桶约 240 点，正好一屏密度。
-    private static readonly double[] BucketSteps = [0.5, 1, 2, 3, 5, 10, 15, 30, 60, 120];
 
     private static readonly Typeface Face =
         new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal,
@@ -176,11 +175,11 @@ internal sealed class HistoryChart : FrameworkElement
             return;
         }
 
-        var n = points.Count;
         var ax = BuildAxis(points);
         // 1200 秒窗口在插电 0.5 秒采样下约 2400 点：六条线全画会糊成一片、还拖慢每半秒一帧。
-        // 绘制按横坐标密度抽样到约 1.5px 一个点；悬停与窗口平均值仍用全量缓冲。
-        var draw = DrawIndices(points, w - pad * 2);
+        // 绘制按横坐标密度抽样到约 1.5px 一个点，并在 Core 里做分桶均值 + 轻 EMA；
+        // 悬停提示与窗口平均值仍用全量原始缓冲（平滑值只用于画布）。
+        var draw = DrawPoints(points, w - pad * 2);
         foreach (var s in SeriesList)
         {
             if (_hidden.Contains(s.Key)) continue;
@@ -188,11 +187,15 @@ internal sealed class HistoryChart : FrameworkElement
             using (var ctx = geo.Open())
             {
                 var started = false;
-                foreach (var i in draw)
+                for (var i = 0; i < draw.Count; i++)
                 {
-                    var v = s.Pick(points[i]);
+                    var v = s.Pick(draw[i]);
                     if (v is null) { started = false; continue; }        // 缺数据 ⇒ 断线
-                    var pt = new Point(XAt(i, points, ax, w, pad), YAt(h, v.Value, MaxFor(s)));
+                    // 时间轴坏掉时平滑器原样返回，draw 的序号仍对应原始点；按序号画才不会挤成一竖线。
+                    var x = ax.UseTime
+                        ? XAtT(draw[i].T ?? ax.T0, ax, w, pad)
+                        : pad + (double)i / (draw.Count - 1) * (w - pad * 2);
+                    var pt = new Point(x, YAt(h, v.Value, MaxFor(s)));
                     if (!started)
                     {
                         ctx.BeginFigure(pt, isFilled: false, isClosed: false);
@@ -388,76 +391,52 @@ internal sealed class HistoryChart : FrameworkElement
     // ---------------------------------------------------------------- 小工具
 
     /// <summary>
-    /// 绘制用的抽样下标：让每帧最多画约「每 1.5px 一个点」。
+    /// 画布用的点：每帧最多约「每 1.5px 一个」，完整段按绝对时间分桶取均值并轻平滑。
     ///
-    /// 为什么需要：1200 秒窗口在插电 0.5 秒采样下有约 2400 点，六条线全画不但糊成一片，
-    /// 每半秒还要重拼 1.4 万个 LineTo。默认 150 秒窗（约 300 点）step = 1，完全不变。
-    /// ⚠️ 悬停与窗口平均值仍走全量 <see cref="_points"/>，抽样只影响"画哪些点"。
-    /// ⚠️ 抽样必须按**绝对时间分桶**，不能用「从第 0 点起每 step 个取一个」：
-    ///    缓冲每秒都在丢最老的点，固定下标 step 会让所有抽中的点整体挪一格 ——
-    ///    图上表现为曲线每拍都在抖（2026-12-18 用户报"曲线一直乱跳"）。
-    ///    按 floor(T/桶宽) 分桶后，桶边界钉在绝对时间上，只有最右边未满的那一桶会随新数据变化。
-    /// ⚠️ 悬停与窗口平均值仍走全量 <see cref="_points"/>，抽样只影响"画哪些点"。
-    /// ⚠️ 桶里若有任何一条线缺数据，就整桶全画（不抽样），保证断线语义不被吃掉。
+    /// 为什么不在 Core 里直接吃 DTO：契约 DTO 是生成物（温度/转速是 long?），
+    /// 平滑要按 double 算再四舍五入回去；Core 只认自己的 <see cref="HistorySample"/>，
+    /// 这段映射留在 UI 层，Core 的纯逻辑就能被测试工程钉住。
+    ///
+    /// ⚠️ 时间轴坏掉（ts 全缺/全相同/墙钟回拨）时退回按索引抽样，平滑器原样返回原始点；
+    ///    这种帧本来就没有稳定时间桶，硬平滑只会把点挤成一竖线。
+    /// ⚠️ 悬停与窗口平均值仍走全量 <see cref="_points"/>，这里只影响"画哪些点、画什么值"。
     /// </summary>
-    private static List<int> DrawIndices(IReadOnlyList<HistoryPointsItemDto> p, double plotW)
+    private static List<HistoryPointsItemDto> DrawPoints(IReadOnlyList<HistoryPointsItemDto> p, double plotW)
     {
-        var n = p.Count;
         var maxDraw = Math.Max(120, (int)(plotW / 1.5));
-
         var t0 = p[0].T ?? 0;
         var span = (p[^1].T ?? 0) - t0;
-        if (!double.IsFinite(span) || span <= 0 || n <= 2)
+        if (!double.IsFinite(span) || span <= 0)
         {
-            // ts 全缺 / 全相同 / 墙钟回拨到 T 不增 ⇒ 退回索引抽样（这种帧本来就没有稳定时间轴）
-            var step = Math.Max(1, (int)Math.Ceiling(n / (double)maxDraw));
-            var flat = new List<int>(n / step + 2);
-            for (var i = 0; i < n; i += step) flat.Add(i);
-            if (flat[^1] != n - 1) flat.Add(n - 1);
+            var step = Math.Max(1, (int)Math.Ceiling(p.Count / (double)maxDraw));
+            var flat = new List<HistoryPointsItemDto>(p.Count / step + 2);
+            for (var i = 0; i < p.Count; i += step) flat.Add(p[i]);
+            if (!ReferenceEquals(flat[^1], p[^1])) flat.Add(p[^1]);
             return flat;
         }
 
-        // 桶宽取固定档位（不能按 span/n 现算：那样每拍桶宽都变，边界还是会在动）。
-        // 选第一个「不小于平均采样间隔且总桶数不超过 maxDraw」的档。
-        var avg = span / (n - 1);
-        double bucket = BucketSteps[^1];
-        foreach (var b in BucketSteps)
-        {
-            if (b < avg || span / b > maxDraw) continue;
-            bucket = b;
-            break;
-        }
-
-        var idx = new List<int>(maxDraw + 16);
-        var start = 0;
-        var prev = long.MinValue;
-        for (var i = 0; i < n; i++)
-        {
-            var t = p[i].T ?? t0 + i * avg;
-            var b = (long)Math.Floor(t / bucket);
-            if (i > 0 && b != prev)
-            {
-                AddBucket(idx, p, start, i);
-                start = i;
-            }
-            prev = b;
-        }
-        AddBucket(idx, p, start, n);
-        return idx;
+        var samples = new List<HistorySample>(p.Count);
+        foreach (var x in p) samples.Add(ToSample(x));
+        return HistoryDrawSmoother.Smooth(samples, maxDraw).Select(FromSample).ToList();
     }
 
-    /// <summary>一桶只画最后一个点；桶里有缺数据就整桶全画（保住断线）。</summary>
-    private static void AddBucket(List<int> idx, IReadOnlyList<HistoryPointsItemDto> p, int start, int end)
+    private static HistorySample ToSample(HistoryPointsItemDto p) => new(
+        p.T ?? 0, p.CpuT, p.GpuT, p.CpuP, p.GpuP, p.Fan, p.Fan2);
+
+    private static HistoryPointsItemDto FromSample(HistorySample s) => new()
     {
-        if (end <= start) return;
-        for (var j = start; j < end; j++)
-        {
-            if (!SeriesList.Any(s => s.Pick(p[j]) is null)) continue;
-            for (var k = start; k < end; k++) idx.Add(k);
-            return;
-        }
-        idx.Add(end - 1);
-    }
+        T = s.T,
+        CpuT = RoundLong(s.CpuT),
+        GpuT = RoundLong(s.GpuT),
+        Fan = RoundLong(s.Fan),
+        Fan2 = RoundLong(s.Fan2),
+        CpuP = s.CpuP,
+        GpuP = s.GpuP,
+    };
+
+    // DTO 的温度/转速是 long?，桶均值算出来是 double?；按四舍五入落回整数，别截断偏 1℃。
+    private static long? RoundLong(double? v)
+        => v is null ? null : (long)Math.Round(v.Value, MidpointRounding.AwayFromZero);
 
     /// <summary>
     /// 本帧横轴的**时间域**：首点 ts、跨度、是否真的按时间画。
@@ -486,6 +465,10 @@ internal sealed class HistoryChart : FrameworkElement
         // 右端止于 w - pad（与左边同宽），曲线正中间，不再贴到卡片右边。
         return pad + Math.Clamp(ratio, 0, 1) * (w - pad * 2);
     }
+
+    /// <summary>平滑后的点已经没有原始下标，按时间戳画；只给时间轴正常时用。</summary>
+    private static double XAtT(double t, Axis ax, double w, double pad)
+        => pad + Math.Clamp((t - ax.T0) / ax.Span, 0, 1) * (w - pad * 2);
 
     /// <summary>两路风扇共用观察出来的刻度，其余线用各自写死的满量程。</summary>
     private double MaxFor(Series s) => s.Key is "fan" or "fan2" ? _rpmMax : s.Max;
