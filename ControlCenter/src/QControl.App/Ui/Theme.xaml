@@ -678,8 +678,8 @@
     <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="CornerRadius" Value="14"/>
     <Setter Property="Padding" Value="20,18"/>
-    <!-- 宽度按 min(420px,92vw) 定；下限保证三选一时按钮不会挤成两行 -->
-    <Setter Property="MaxWidth" Value="440"/>
+    <!-- 宽度按 min(520px,92vw) 定：英文三按钮（含「Start read-only capture」）要能排在同一行不裁切。 -->
+    <Setter Property="MaxWidth" Value="520"/>
     <Setter Property="MinWidth" Value="300"/>
     <Setter Property="HorizontalAlignment" Value="Center"/>
     <Setter Property="VerticalAlignment" Value="Center"/>

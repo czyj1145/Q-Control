@@ -763,7 +763,7 @@ public partial class AboutView : UserControl
         {
             // 后端还没报第一段（刚点下按钮的头几百毫秒）就先亮第 1 格，别让进度条空着
             var step = Math.Max(1, _api.AdoptStep);
-            var stage = _api.AdoptStage;
+            var stage = Loc.T(_api.AdoptStage);   // 后端阶段文本可能是中文，按当前界面语言翻
             var warn = false;
 
             var gv = _api.GuideView;
@@ -798,7 +798,8 @@ public partial class AboutView : UserControl
     {
         if (_adoptSegs.Length == 0) return;
 
-        var names = _adoptGuideExpected ? QControl.App.MachineAdopt.StepNames : NoGuideStepNames;
+        var names = (_adoptGuideExpected ? QControl.App.MachineAdopt.StepNames : NoGuideStepNames)
+            .Select(Loc.T).ToArray();
         // 跳过引导时后端的第 3 步不存在（步号 1/2/4 映射到展示 1/2/3）
         var shownStep = _adoptGuideExpected ? step : Math.Min(step, names.Length);
         var segs = _adoptGuideExpected
