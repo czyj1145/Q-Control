@@ -31,8 +31,8 @@ internal static class GfxPrompt
     // **只给未适配机型用**：硬件更改的定性 + 责任归属。已验证机型不带这一条
     // （2026-12-02）—— 那类机器的档位是档案作者确认过的，再让用户"自行承担风险"
     // 等于把已经背过的书再背一遍；同一台机器切系统模式也没有这一句。
-    private const string Disclaimer =
-        "显卡模式设置属于对硬件配置的更改。是否继续由你自行判断，相应风险由你承担。";
+    private static string Disclaimer =>
+        Loc.T("显卡模式设置属于对硬件配置的更改。是否继续由你自行判断，相应风险由你承担。");
 
     /// <param name="name">目标档位的中文名。</param>
     /// <param name="currentName">当前档位的中文名（null = EC 没读到）。</param>
@@ -44,34 +44,34 @@ internal static class GfxPrompt
         FrameworkElement ctx, string name, string? currentName,
         bool verified, string? deviceName, bool acknowledged)
     {
-        var ask = $"本次操作将把显卡模式切换为「{name}」\n"
-                  + (string.IsNullOrWhiteSpace(currentName) ? "当前模式未知" : "当前模式：" + currentName)
+        var ask = Loc.T($"本次操作将把显卡模式切换为「{name}」\n")
+                  + (string.IsNullOrWhiteSpace(currentName) ? Loc.T("当前模式未知") : Loc.T("当前模式：") + currentName)
                   + "\n\n"
-                  + "· 写入：向 EC 的 0xFB00（GFXT）写入该模式\n"
-                  + "· 生效：需重启计算机，由固件于下次启动时应用（与原厂一致）\n"
-                  + "· 当前：显示输出暂不变化，此为正常现象";
+                  + Loc.T("· 写入：向 EC 的 0xFB00（GFXT）写入该模式\n")
+                  + Loc.T("· 生效：需重启计算机，由固件于下次启动时应用（与原厂一致）\n")
+                  + Loc.T("· 当前：显示输出暂不变化，此为正常现象");
 
         // 已验证机型：只问这一次，尾巴上什么都不挂。
-        if (verified) return UiDialog.ConfirmAsync(ctx, "切换显卡模式", ask, "写入 EC", "取消");
+        if (verified) return UiDialog.ConfirmAsync(ctx, Loc.T("切换显卡模式"), ask, Loc.T("写入 EC"), Loc.T("取消"));
 
         // ---- 未适配机型 ----
         // 档位枚举（1/2/3）是广达 0x0203 的固定取值，不会猜错；猜不出来的只有"这台有没有这一档"。
         var warns = new List<UiDialog.Warning>
         {
-            new("未适配机型 · 仅切换原厂提供的模式",
-                (string.IsNullOrWhiteSpace(deviceName) ? "本机" : $"「{deviceName}」")
-                + "的机型档案尚未验证。所列三种模式依据广达固件通用枚举提供，"
-                + "并非本机已确认支持的模式。\n"
-                + "请仅切换原厂控制中心中提供的模式；若切到未提供的模式，"
-                + "固件可能无法识别，导致开机黑屏，需进入 BIOS 或重新刷写固件方可恢复。"),
+            new(Loc.T("未适配机型 · 仅切换原厂提供的模式"),
+                (string.IsNullOrWhiteSpace(deviceName) ? Loc.T("本机") : $"「{deviceName}」")
+                + Loc.T("的机型档案尚未验证。所列三种模式依据广达固件通用枚举提供，")
+                + Loc.T("并非本机已确认支持的模式。\n")
+                + Loc.T("请仅切换原厂控制中心中提供的模式；若切到未提供的模式，")
+                + Loc.T("固件可能无法识别，导致开机黑屏，需进入 BIOS 或重新刷写固件方可恢复。")),
         };
 
         // 勾选门按**机器**记一次：勾过并且写成功过，这台以后就不再问（见 GfxModeMemo.Acknowledge）。
         var check = acknowledged
             ? null
-            : $"我已确认原厂控制中心提供「{name}」这一模式，并知悉切换可能带来的风险";
+            : Loc.T($"我已确认原厂控制中心提供「{name}」这一模式，并知悉切换可能带来的风险");
 
-        return UiDialog.ConfirmAsync(ctx, "切换显卡模式", ask, "写入 EC", "取消",
+        return UiDialog.ConfirmAsync(ctx, Loc.T("切换显卡模式"), ask, Loc.T("写入 EC"), Loc.T("取消"),
             warnings: warns, disclaimer: Disclaimer, requireCheck: check);
     }
 }

@@ -21,14 +21,14 @@ internal sealed class KvRow
             Root.Visibility = Visibility.Collapsed;
             return;
         }
-        Value.Text = text;
+        Value.Text = Loc.T(text);
         Root.Visibility = Visibility.Visible;
     }
 
     /// <summary>行恒显示，值有可能是 "--"（温度/频率/显存这类"行本身有意义"的项走这条）。</summary>
     public void SetAlways(string text)
     {
-        Value.Text = text;
+        Value.Text = Loc.T(text);
         Root.Visibility = Visibility.Visible;
     }
 }
@@ -68,7 +68,7 @@ internal static class UiKit
     /// <summary>往 <paramref name="host"/> 里追加一行键值。返回句柄，调用方留着以后每秒刷。</summary>
     public static KvRow MakeKv(StackPanel host, string label)
     {
-        var labelBlock = new TextBlock { Text = label, Style = (Style)host.FindResource("KvLabel") };
+        var labelBlock = new TextBlock { Text = Loc.T(label), Style = (Style)host.FindResource("KvLabel") };
         var valueBlock = new TextBlock { Text = "--", Style = (Style)host.FindResource("KvValue") };
         valueBlock.HorizontalAlignment = HorizontalAlignment.Right;
 
@@ -109,6 +109,8 @@ internal static class UiKit
     public static (Border Root, TextBlock Desc, TextBlock Title) MakeSetRowFull(
         FrameworkElement ctx, Geometry? icon, string title, string desc, FrameworkElement control)
     {
+        title = Loc.T(title);
+        desc = Loc.T(desc);
         control.VerticalAlignment = VerticalAlignment.Center;
         control.Margin = new Thickness(14, 0, 0, 0);
 
@@ -192,7 +194,7 @@ internal static class UiKit
     public static CardButton SegButton(FrameworkElement ctx, string text)
         => new()
         {
-            Content = text,
+            Content = Loc.T(text),
             Style = (Style)ctx.FindResource("SegButton"),
         };
 
@@ -342,7 +344,7 @@ internal static class UiKit
     /// <summary>顶栏状态胶囊（"CPU 51°C · 23%"）。</summary>
     public static Border Chip(FrameworkElement ctx, string label, out TextBlock value)
     {
-        value = new TextBlock { Text = "读取中…", Style = (Style)ctx.FindResource("ChipValue") };
+        value = new TextBlock { Text = Loc.T("读取中…"), Style = (Style)ctx.FindResource("ChipValue") };
         var text = new TextBlock { Text = label, Style = (Style)ctx.FindResource("ChipLabel") };
 
         var line = new StackPanel { Orientation = Orientation.Horizontal };

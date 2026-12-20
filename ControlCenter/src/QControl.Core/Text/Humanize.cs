@@ -1,4 +1,5 @@
 using System.Globalization;
+using QControl.Core.Localization;
 
 namespace QControl.Core.Text;
 
@@ -56,16 +57,16 @@ public static class Humanize
     public static string? Eta(long? seconds)
     {
         if (seconds is not long s || s < 0) return null;
-        if (s <= 1) return "即将完成";
-        if (s < 60) return $"剩 {s} 秒";
+        if (s <= 1) return Loc.T("即将完成");
+        if (s < 60) return Loc.T($"剩 {s} 秒");
 
         var m = s / 60;
         var rem = s % 60;
-        if (m < 60) return rem > 0 ? $"剩 {m} 分 {rem} 秒" : $"剩 {m} 分";
+        if (m < 60) return rem > 0 ? Loc.T($"剩 {m} 分 {rem} 秒") : Loc.T($"剩 {m} 分");
 
         var h = m / 60;
         var mm = m % 60;
-        return mm > 0 ? $"剩 {h} 小时 {mm} 分" : $"剩 {h} 小时";
+        return mm > 0 ? Loc.T($"剩 {h} 小时 {mm} 分") : Loc.T($"剩 {h} 小时");
     }
 
     /// <summary>已运行时长：只给「天/小时/分」这一档粒度（精确到秒对用户没意义）。</summary>
@@ -75,10 +76,10 @@ public static class Humanize
         var d = s / 86400;
         var h = (s % 86400) / 3600;
         var m = (s % 3600) / 60;
-        if (d > 0) return $"{d} 天 {h} 小时";
-        if (h > 0) return $"{h} 小时 {m} 分";
-        if (m > 0) return $"{m} 分";
-        return $"{s} 秒";
+        if (d > 0) return Loc.T($"{d} 天 {h} 小时");
+        if (h > 0) return Loc.T($"{h} 小时 {m} 分");
+        if (m > 0) return Loc.T($"{m} 分");
+        return Loc.T($"{s} 秒");
     }
 
     /// <summary>区间计时：mm:ss / h:mm:ss。调用方保证 sec ≥ 0（负数没有语义，不在这里编造）。</summary>
@@ -137,13 +138,13 @@ public static class Humanize
     {
         if (sec is not { } s) return null;
         var m = (int)Math.Max(0, s / 60);
-        if (m < 60) return $"{m} 分钟";
+        if (m < 60) return Loc.T($"{m} 分钟");
         var h = m / 60;
         var mm = m % 60;
-        if (h < 24) return mm > 0 ? $"{h} 小时 {mm} 分钟" : $"{h} 小时";
+        if (h < 24) return mm > 0 ? Loc.T($"{h} 小时 {mm} 分钟") : Loc.T($"{h} 小时");
         var d = h / 24;
         var hh = h % 24;
-        return hh > 0 ? $"{d} 天 {hh} 小时" : $"{d} 天";
+        return hh > 0 ? Loc.T($"{d} 天 {hh} 小时") : Loc.T($"{d} 天");
     }
 
     /// <summary>`2026-10-20T12:00:00Z` → `2026-10-20`（日期够用，精确到秒没意义）。短于 10 个字符视为没有。</summary>

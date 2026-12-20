@@ -42,11 +42,11 @@ public partial class CoolView : UserControl
     /// <summary>顺序 = 三档并列的行序（界面从上到下）。</summary>
     /// <summary>名字必须用全称（"办公模式"而不是"办公"）——
     /// 三档并列那几行、跟随徽标、toast 全都用这一份，短写就对不上了。</summary>
-    private static readonly ModeSpec[] Modes =
+    private static ModeSpec[] Modes =>
     [
-        new("office", "办公模式"),
-        new("game", "游戏模式"),
-        new("beast", "狂暴模式"),
+        new("office", Loc.T("办公模式")),
+        new("game", Loc.T("游戏模式")),
+        new("beast", Loc.T("狂暴模式")),
     ];
 
     /// <summary>点太多图会糊，也给 EC 侧少点写入抖动（上限 12 点）。</summary>
@@ -296,89 +296,89 @@ public partial class CoolView : UserControl
         {
             // 让给原厂**不是故障**：是我们主动停手（见 EcContention），所以排在 link=open 之前、
             // 用 Warn 而不是 Hot。文案必须说清"退出原厂就好"，否则用户会以为机器坏了。
-            text = "EC 通信已暂停 · 原厂软件在跑";
+            text = Loc.T("EC 通信已暂停 · 原厂软件在跑");
             tone = "WarnBrush";
-            tip = "原厂控制中心（含后台守护进程）正在运行，它和本程序共用同一条 EC 通道"
-                + "（WMI 的单槽缓冲区，没有跨进程锁）：两边同时发命令会互相顶掉，"
-                + "轻则都读不到数，重则 EC 卡住 —— 关机/重启要长按电源键。"
-                + "\n所以控制中心已暂停全部 EC 通信（读也不发），温度仍取自 CPU/显卡的原生传感器。"
-                + "\n退出原厂软件后立刻自动恢复（顶栏「⚠ 原厂占用 EC」可以一键退出；"
-                + "要连开机自启一起关掉，去设置 ›「原厂软件」）。"
-                + "\n若机器已经出现关机卡住 / 风扇失控：拔掉电源适配器，长按电源键 30 秒再开机。";
+            tip = Loc.T("原厂控制中心（含后台守护进程）正在运行，它和本程序共用同一条 EC 通道")
+                + Loc.T("（WMI 的单槽缓冲区，没有跨进程锁）：两边同时发命令会互相顶掉，")
+                + Loc.T("轻则都读不到数，重则 EC 卡住 —— 关机/重启要长按电源键。")
+                + Loc.T("\n所以控制中心已暂停全部 EC 通信（读也不发），温度仍取自 CPU/显卡的原生传感器。")
+                + Loc.T("\n退出原厂软件后立刻自动恢复（顶栏「⚠ 原厂占用 EC」可以一键退出；")
+                + Loc.T("要连开机自启一起关掉，去设置 ›「原厂软件」）。")
+                + Loc.T("\n若机器已经出现关机卡住 / 风扇失控：拔掉电源适配器，长按电源键 30 秒再开机。");
         }
         else if (link == "open")
         {
             var retry = ec?.LinkRetryInS ?? 0;
-            text = "EC 无响应 · 已暂停写入"
-                 + (retry > 0 ? "（" + retry.ToString(CultureInfo.InvariantCulture) + " 秒后重试）" : "");
+            text = Loc.T("EC 无响应 · 已暂停写入")
+                 + (retry > 0 ? "（" + retry.ToString(CultureInfo.InvariantCulture) + Loc.T(" 秒后重试）") : "");
             tone = "HotBrush";
-            tip = "EC 连续 " + (ec?.LinkFails ?? 0) + " 次没有应答，控制中心已**停止发写入命令**。"
-                + "这是主动保护，不是报错：继续硬写只会让固件更忙、回得更慢。"
-                + "\n冷却到点后会自动发一条只读命令探一下，通了就恢复正常。"
+            tip = Loc.T("EC 连续 ") + (ec?.LinkFails ?? 0) + Loc.T(" 次没有应答，控制中心已**停止发写入命令**。")
+                + Loc.T("这是主动保护，不是报错：继续硬写只会让固件更忙、回得更慢。")
+                + Loc.T("\n冷却到点后会自动发一条只读命令探一下，通了就恢复正常。")
                 + (string.IsNullOrWhiteSpace(ec?.LinkLastError)
                     ? ""
-                    : "\n最近一次失败：" + ec!.LinkLastError);
+                    : Loc.T("\n最近一次失败：") + ec!.LinkLastError);
         }
         else if (guard?.Forced == true)
         {
-            text = "固件调速失效 · 已由软件接管";
+            text = Loc.T("固件调速失效 · 已由软件接管");
             tone = "WarnBrush";
-            tip = "风扇转速长时间不跟温度走，控制中心判定 EC 固件调速失效，已按曲线接管调速。"
-                + "\n你的「自定义风扇」开关没有被改动；开一次或关一次它就回到你自己的选择。";
+            tip = Loc.T("风扇转速长时间不跟温度走，控制中心判定 EC 固件调速失效，已按曲线接管调速。")
+                + Loc.T("\n你的「自定义风扇」开关没有被改动；开一次或关一次它就回到你自己的选择。");
         }
         else if (guard?.Stuck == true)
         {
-            text = "风扇卡住 · 自救 " + (guard.Attempts ?? 0) + "/" + (guard.MaxAttempts ?? 0) + " 次";
+            text = Loc.T("风扇卡住 · 自救 ") + (guard.Attempts ?? 0) + "/" + (guard.MaxAttempts ?? 0) + Loc.T(" 次");
             tone = "HotBrush";
-            tip = "某一路上报的温度在变、转速不动（温度 " + Dump(guard.Temp)
-                + " °C / " + Dump(guard.Rpm) + " RPM）。自救动作是"
-                + "「先交回固件、再不行就由软件按曲线接管」，不会去写一个猜的转速。";
+            tip = Loc.T("某一路上报的温度在变、转速不动（温度 ") + Dump(guard.Temp)
+                + " °C / " + Dump(guard.Rpm) + Loc.T(" RPM）。自救动作是")
+                + Loc.T("「先交回固件、再不行就由软件按曲线接管」，不会去写一个猜的转速。");
         }
         else if (link == "retrying")
         {
-            text = "EC 偶发失败 " + (ec?.LinkFails ?? 0) + " 次 · 仍在重试";
+            text = Loc.T("EC 偶发失败 ") + (ec?.LinkFails ?? 0) + Loc.T(" 次 · 仍在重试");
             tone = "WarnBrush";
-            tip = "有命令没拿到应答（多为另一个进程抢了 EC 的共享缓冲区），下一次成功就自动回正常。"
-                + "连续几次都不成才算「真的不通」，那时会暂停写入 —— 现在还没到那一步。";
+            tip = Loc.T("有命令没拿到应答（多为另一个进程抢了 EC 的共享缓冲区），下一次成功就自动回正常。")
+                + Loc.T("连续几次都不成才算「真的不通」，那时会暂停写入 —— 现在还没到那一步。");
         }
         else if (guard?.Attempts is > 0)
         {
-            text = "风扇已自救 " + (guard!.Attempts ?? 0) + "/" + (guard.MaxAttempts ?? 0)
-                 + " 次 · 转速已恢复";
+            text = Loc.T("风扇已自救 ") + (guard!.Attempts ?? 0) + "/" + (guard.MaxAttempts ?? 0)
+                 + Loc.T(" 次 · 转速已恢复");
             tone = "WarnBrush";
-            tip = "之前判过风扇卡住并处理过，现在转速重新跟随温度。"
-                + "\n同一段卡死最多救 " + (guard.MaxAttempts ?? 0) + " 次（间隔递增），"
-                + "反复无效说明是真故障 —— 那时会停下来报，不会一直折腾风扇。";
+            tip = Loc.T("之前判过风扇卡住并处理过，现在转速重新跟随温度。")
+                + Loc.T("\n同一段卡死最多救 ") + (guard.MaxAttempts ?? 0) + Loc.T(" 次（间隔递增），")
+                + Loc.T("反复无效说明是真故障 —— 那时会停下来报，不会一直折腾风扇。");
         }
         else if (guard?.Enabled == false)
         {
-            text = "已关闭（风扇卡死自救）";
+            text = Loc.T("已关闭（风扇卡死自救）");
             tone = "DimBrush";
-            tip = "`presets.fan.guard.enabled` 被关掉了：风扇卡死时不再自动处理。"
-                + "\nEC 停写保护（断路器）与这个开关无关，仍然生效。";
+            tip = Loc.T("`presets.fan.guard.enabled` 被关掉了：风扇卡死时不再自动处理。")
+                + Loc.T("\nEC 停写保护（断路器）与这个开关无关，仍然生效。");
         }
         else if (noFanWrite)
         {
-            text = "已启用 · 本机固件不支持接管，只告警";
+            text = Loc.T("已启用 · 本机固件不支持接管，只告警");
             tone = "DimBrush";
-            tip = "温度 / 转速监测与 EC 看门狗一直在跑：连续几次读写不到应答就暂停写入、"
-                + "冷却后自己探回来。"
-                + "\n但这台固件不提供风扇转速控制（档案没有 0x0205 / 0x0206）："
-                + "风扇卡死自救只判定、不会下发接管命令，转速由固件自己按温度调。";
+            tip = Loc.T("温度 / 转速监测与 EC 看门狗一直在跑：连续几次读写不到应答就暂停写入、")
+                + Loc.T("冷却后自己探回来。")
+                + Loc.T("\n但这台固件不提供风扇转速控制（档案没有 0x0205 / 0x0206）：")
+                + Loc.T("风扇卡死自救只判定、不会下发接管命令，转速由固件自己按温度调。");
         }
         else if (guard is null && link is null)
         {
-            text = "读取中…";
+            text = Loc.T("读取中…");
             tone = "DimBrush";
         }
         else
         {
-            text = "已启用 · 风扇卡死自救 + EC 看门狗";
+            text = Loc.T("已启用 · 风扇卡死自救 + EC 看门狗");
             tone = "DimBrush";
-            tip = "两件事一直在跑，不需要你操作："
-                + "\n· 风扇卡死自救 —— 温度在变、转速不动时先交回固件，无效再由软件按曲线接管；"
-                + "\n· EC 看门狗 —— 连续几次读写不到应答就暂停写入、冷却后自己探回来，"
-                + "不会对着一个不说话的 EC 一直硬写。";
+            tip = Loc.T("两件事一直在跑，不需要你操作：")
+                + Loc.T("\n· 风扇卡死自救 —— 温度在变、转速不动时先交回固件，无效再由软件按曲线接管；")
+                + Loc.T("\n· EC 看门狗 —— 连续几次读写不到应答就暂停写入、冷却后自己探回来，")
+                + Loc.T("不会对着一个不说话的 EC 一直硬写。");
         }
 
         if (text != _guardText)
@@ -426,7 +426,7 @@ public partial class CoolView : UserControl
         if (status?.Pch is { } pch)
         {
             PchText.Text = Fmt(pch) + " °C";
-            PchText.ToolTip = "PCH（南桥）温度 · 来自 PawnIO 的 PWRM 窗口";
+            PchText.ToolTip = Loc.T("PCH（南桥）温度 · 来自 PawnIO 的 PWRM 窗口");
             PchBlock.Visibility = Visibility.Visible;
         }
         else PchBlock.Visibility = Visibility.Collapsed;
@@ -450,13 +450,13 @@ public partial class CoolView : UserControl
         //    曲线"开着但没接上"（非管理员 / 刚开启还没写第一笔）时 EC 里仍是这一半钉的 100，
         //    按钮必须留着"恢复自动"才有一键交回的入口（后端同判据，见 EcFanMax）。
         var oemMax = status?.FanOemMax == true;
-        FanMaxButton.Content = oemMax ? "恢复自动" : "最大转速";
+        FanMaxButton.Content = oemMax ? Loc.T("恢复自动") : Loc.T("最大转速");
         FanMaxButton.ToolTip = oemMax
-            ? "交回 EC 固件（0x0206=0 + 三路 UFA=0xFF），风扇恢复按温度自动调速"
+            ? Loc.T("交回 EC 固件（0x0206=0 + 三路 UFA=0xFF），风扇恢复按温度自动调速")
             : _fan?.Enabled != true
-                ? "临时接管风扇并拉到满转（原厂最大）：不改自定义风扇开关、不改手动模式、不动滑块；"
-                    + "再点一次这颗按钮交回固件"
-                : "三路转速拉到 100%，并切到手动模式（滑块跟着跳到 100%）";
+                ? Loc.T("临时接管风扇并拉到满转（原厂最大）：不改自定义风扇开关、不改手动模式、不动滑块；")
+                    + Loc.T("再点一次这颗按钮交回固件")
+                : Loc.T("三路转速拉到 100%，并切到手动模式（滑块跟着跳到 100%）");
 
         // 没被用户改过就把滑块贴到当前实际转速：否则它永远停在下限 30%，
         // 而风扇其实在按曲线跑 60%+ —— 数字和转速对不上，看着就像"滑块没生效"。
@@ -473,16 +473,16 @@ public partial class CoolView : UserControl
             running: _fan?.Running == true,
             stuckDuty: _fan?.StuckDuty);
 
-        if (tagKind == FanTagKind.Loading) FanModeTag.Text = "读取中…";
-        else if (tagKind == FanTagKind.EcFailed) FanModeTag.Text = "EC 读取失败";
+        if (tagKind == FanTagKind.Loading) FanModeTag.Text = Loc.T("读取中…");
+        else if (tagKind == FanTagKind.EcFailed) FanModeTag.Text = Loc.T("EC 读取失败");
         else if (tagKind == FanTagKind.GuardForced)
         {
             // 开关关着、引擎在跑：风扇守护按曲线接管了（写 EC）。
             // 这里绝不能显示「固件控制」—— 界面说没在写、实际在写，是本项目最不能有的错。
-            FanModeTag.Text = "守护接管";
-            FanModeTag.ToolTip = "固件调速被判定失效（温度变了转速不跟），风扇守护已按曲线接管，"
-                + "「自定义风扇」开关仍是关闭状态。"
-                + "开一次或关一次「自定义风扇」即回到你自己的选择。";
+            FanModeTag.Text = Loc.T("守护接管");
+            FanModeTag.ToolTip = Loc.T("固件调速被判定失效（温度变了转速不跟），风扇守护已按曲线接管，")
+                + Loc.T("「自定义风扇」开关仍是关闭状态。")
+                + Loc.T("开一次或关一次「自定义风扇」即回到你自己的选择。");
         }
         // ⚠️ 「自定义风扇关着」排在「手动」之前：关掉时后端会把 mode 归到 auto，
         //    正常走不到这里，但它才是"风扇现在听谁"的**根本答案**，优先级最高。
@@ -499,26 +499,26 @@ public partial class CoolView : UserControl
         {
             // 临时满转：EC 里确实钉着 100（StuckDuty 也非 null），但那不是"交回失败"，
             // 必须排在下面的 stuck 分支前面，否则用户会看到「已停写 · EC 仍为 100%」。
-            FanModeTag.Text = "最大转速（临时）";
-            FanModeTag.ToolTip = "未开启自定义风扇，这颗按钮临时接管风扇并拉满；"
-                + "再点一次「恢复自动」交回固件（0x0206=0 + 三路 UFA=0xFF），"
-                + "或重启 / 睡眠唤醒后自动恢复";
+            FanModeTag.Text = Loc.T("最大转速（临时）");
+            FanModeTag.ToolTip = Loc.T("未开启自定义风扇，这颗按钮临时接管风扇并拉满；")
+                + Loc.T("再点一次「恢复自动」交回固件（0x0206=0 + 三路 UFA=0xFF），")
+                + Loc.T("或重启 / 睡眠唤醒后自动恢复");
         }
         else if (tagKind is FanTagKind.Firmware or FanTagKind.StoppedStillStuck)
         {
             var keep = _fan?.StuckDuty;
             FanModeTag.Text = keep is null
-                ? "固件控制"
-                : "已停写 · EC 仍为 " + keep.Value.ToString(CultureInfo.InvariantCulture) + "%";
+                ? Loc.T("固件控制")
+                : Loc.T("已停写 · EC 仍为 ") + keep.Value.ToString(CultureInfo.InvariantCulture) + "%";
             FanModeTag.ToolTip = keep is null
-                ? "风扇由 EC 固件按温度自动调速（自定义风扇未开启，本程序不写风扇）。"
-                    + "要用自定义曲线或手动转速：打开卡头的「自定义风扇」"
-                : "已关闭自定义风扇，本程序不再写风扇；但这次没能交回固件，EC 里还留着我们"
-                    + "上一次写的 " + keep.Value.ToString(CultureInfo.InvariantCulture) + "%。"
-                    + "补偿办法：把「自定义风扇」打开再关掉（会重发一次交回命令），"
-                    + "或者睡眠唤醒 / 重启一次。"
-                    + "若之前把转速钉得很低、温度顶到过 90°C 以上，EC 可能已经自己接管了 —— "
-                    + "实际以风扇读数为准";
+                ? Loc.T("风扇由 EC 固件按温度自动调速（自定义风扇未开启，本程序不写风扇）。")
+                    + Loc.T("要用自定义曲线或手动转速：打开卡头的「自定义风扇」")
+                : Loc.T("已关闭自定义风扇，本程序不再写风扇；但这次没能交回固件，EC 里还留着我们")
+                    + Loc.T("上一次写的 ") + keep.Value.ToString(CultureInfo.InvariantCulture) + "%。"
+                    + Loc.T("补偿办法：把「自定义风扇」打开再关掉（会重发一次交回命令），")
+                    + Loc.T("或者睡眠唤醒 / 重启一次。")
+                    + Loc.T("若之前把转速钉得很低、温度顶到过 90°C 以上，EC 可能已经自己接管了 —— ")
+                    + Loc.T("实际以风扇读数为准");
         }
         // ⚠️ 「手动」必须排在 stuck 前面：手动模式曲线本来就不跑，后端必然给
         //    stuck_duty 非 null（= 我们写进 EC 的那个值），先判 stuck 就会把用户
@@ -527,34 +527,34 @@ public partial class CoolView : UserControl
         //    `Running != true` 是兜底：曲线万一还在跑，就该按「自动」说，不能说手动。
         else if (tagKind == FanTagKind.Manual)
         {
-            FanModeTag.Text = "手动";
-            FanModeTag.ToolTip = "转速按滑块写的值钉在 EC 里，不随温度变化；"
-                + "关掉「手动风扇控制」即回到自动曲线。"
-                + "要让风扇完全回到 EC 自己的温度曲线：关掉卡头的「自定义风扇」（几秒内生效）";
+            FanModeTag.Text = Loc.T("手动");
+            FanModeTag.ToolTip = Loc.T("转速按滑块写的值钉在 EC 里，不随温度变化；")
+                + Loc.T("关掉「手动风扇控制」即回到自动曲线。")
+                + Loc.T("要让风扇完全回到 EC 自己的温度曲线：关掉卡头的「自定义风扇」（几秒内生效）");
         }
         else
         {
             var stuck = _fan?.StuckDuty;
             if (tagKind == FanTagKind.AutoRunning)
             {
-                FanModeTag.Text = "自动 · CPU " + Dump(LongOf(_fan?.DutyCpu))
+                FanModeTag.Text = Loc.T("自动 · CPU ") + Dump(LongOf(_fan?.DutyCpu))
                                 + "% / GPU " + Dump(LongOf(_fan?.DutyGpu)) + "%";
-                FanModeTag.ToolTip = "由软件曲线按温度调速：CPU 风扇听 CPU 曲线，GPU 风扇听 GPU 曲线"
-                    + "（关掉「自定义风扇」即交回 EC 固件，几秒内生效）";
+                FanModeTag.ToolTip = Loc.T("由软件曲线按温度调速：CPU 风扇听 CPU 曲线，GPU 风扇听 GPU 曲线")
+                    + Loc.T("（关掉「自定义风扇」即交回 EC 固件，几秒内生效）");
             }
             else if (tagKind == FanTagKind.Stuck && stuck is not null)
             {
-                FanModeTag.Text = "卡在 " + stuck.Value.ToString(CultureInfo.InvariantCulture) + "%";
-                FanModeTag.ToolTip = "EC 里还钉着我们写过的转速，它不会自己接管。"
-                    + "要自动：把风扇切回「自动」（自定义风扇）；"
-                    + "要 EC 原生自动：把「自定义风扇」打开再关掉（会重发交回命令："
-                    + "清接管标志 0x0206 + 转速要求 0xFF），或睡眠唤醒 / 重启一次";
+                FanModeTag.Text = Loc.T("卡在 ") + stuck.Value.ToString(CultureInfo.InvariantCulture) + "%";
+                FanModeTag.ToolTip = Loc.T("EC 里还钉着我们写过的转速，它不会自己接管。")
+                    + Loc.T("要自动：把风扇切回「自动」（自定义风扇）；")
+                    + Loc.T("要 EC 原生自动：把「自定义风扇」打开再关掉（会重发交回命令：")
+                    + Loc.T("清接管标志 0x0206 + 转速要求 0xFF），或睡眠唤醒 / 重启一次");
             }
             else
             {
                 // 走到这里 = 不是手动、曲线没跑、EC 里也没留值
-                FanModeTag.Text = "自动（未运行）";
-                FanModeTag.ToolTip = "曲线没在运行，看曲线区的状态标签";
+                FanModeTag.Text = Loc.T("自动（未运行）");
+                FanModeTag.ToolTip = Loc.T("曲线没在运行，看曲线区的状态标签");
             }
         }
 
@@ -566,8 +566,8 @@ public partial class CoolView : UserControl
             lastDuty: LongOf(_fan?.DutyCpu) ?? LongOf(_fan?.Duty),
             maxDuty: _fan?.MaxDuty);
         HurricaneBox.Visibility = hurricane ? Visibility.Visible : Visibility.Collapsed;
-        HurricaneTag.ToolTip = "控制中心已把三路转速写到上限（UFA=100），实测满转约 5000 RPM。"
-                             + "此标签按实际写入判定：只按过 FN+1、引擎没写满转时不会出现。";
+        HurricaneTag.ToolTip = Loc.T("控制中心已把三路转速写到上限（UFA=100），实测满转约 5000 RPM。")
+                             + Loc.T("此标签按实际写入判定：只按过 FN+1、引擎没写满转时不会出现。");
     }
 
     /// <summary>曲线自己的两个徽标 + 保存状态（renderFcState / renderFcBind）。</summary>
@@ -582,50 +582,50 @@ public partial class CoolView : UserControl
         // 这一条必须排在「已关闭 · 固件调速」之前，否则曲线明明在写、界面却说固件在调。
         if (_fan.Enabled != true && _fan.Running == true)
         {
-            text = "守护接管中 · CPU " + Dump(LongOf(_fan.DutyCpu)) + "% / GPU " + Dump(LongOf(_fan.DutyGpu)) + "%";
+            text = Loc.T("守护接管中 · CPU ") + Dump(LongOf(_fan.DutyCpu)) + "% / GPU " + Dump(LongOf(_fan.DutyGpu)) + "%";
             tone = "warn";
-            tip = "固件调速被判定失效，风扇守护已按曲线接管；你的「自定义风扇」开关仍是关闭状态。"
-                + "开一次或关一次「自定义风扇」即回到你自己的选择。";
+            tip = Loc.T("固件调速被判定失效，风扇守护已按曲线接管；你的「自定义风扇」开关仍是关闭状态。")
+                + Loc.T("开一次或关一次「自定义风扇」即回到你自己的选择。");
         }
         // 总开关关着（出厂默认）⇒ 曲线没有"在不在跑"这回事，一句话说清现状。
         // 这一条必须排最前：关着时 running=false、last_error 也多半是 null，
         // 走到下面的 else 会显示成「启动中…」，看着像卡在启动阶段。
         else if (_fan.Enabled != true)
         {
-            text = "已关闭 · 固件调速";
+            text = Loc.T("已关闭 · 固件调速");
             tone = "none";
-            tip = "自定义风扇未开启，风扇由 EC 固件按温度自动调速。"
-                + "打开卡头的「自定义风扇」后才会用这里的曲线接管（手动转速同样需要它）";
+            tip = Loc.T("自定义风扇未开启，风扇由 EC 固件按温度自动调速。")
+                + Loc.T("打开卡头的「自定义风扇」后才会用这里的曲线接管（手动转速同样需要它）");
         }
         else if (_fan.Running == true)
         {
             text = _fan.Protecting == true
-                ? "温度保护中 · CPU " + Dump(LongOf(_fan.DutyCpu)) + "% / GPU " + Dump(LongOf(_fan.DutyGpu)) + "%"
-                : "运行中 · CPU " + Dump(LongOf(_fan.DutyCpu)) + "% / GPU " + Dump(LongOf(_fan.DutyGpu)) + "%";
+                ? Loc.T("温度保护中 · CPU ") + Dump(LongOf(_fan.DutyCpu)) + "% / GPU " + Dump(LongOf(_fan.DutyGpu)) + "%"
+                : Loc.T("运行中 · CPU ") + Dump(LongOf(_fan.DutyCpu)) + "% / GPU " + Dump(LongOf(_fan.DutyGpu)) + "%";
             tone = _fan.Protecting == true ? "hot" : "none";
             tip = _fan.Protecting == true
-                ? $"CPU/GPU 达到保护墙 {Fmt(_fan.TempWall ?? 0)}°C，两个风扇都已强制最高转速；降温后自动恢复曲线"
-                : "CPU 风扇按 CPU 曲线调速，GPU 风扇按 GPU 曲线调速（与原厂控制中心一致）";
+                ? Loc.T($"CPU/GPU 达到保护墙 {Fmt(_fan.TempWall ?? 0)}°C，两个风扇都已强制最高转速；降温后自动恢复曲线")
+                : Loc.T("CPU 风扇按 CPU 曲线调速，GPU 风扇按 GPU 曲线调速（与原厂控制中心一致）");
         }
         else if (StrOf(_fan.LastError) is { Length: > 0 } err)
         {
             // 曲线自停了（写入被拒）：说清"已自停"，别显示成"未启用"——
             // 那是用户根本没开过的状态，两者原因不同、该做的动作也不同
-            text = "已自停";
+            text = Loc.T("已自停");
             tone = "warn";
             tip = err;
         }
         else if (_fan.Mode == "manual")
         {
-            text = "手动接管 · 曲线不跑";
+            text = Loc.T("手动接管 · 曲线不跑");
             tone = "none";
-            tip = "手动模式下转速由你写死，曲线不参与；关掉手动风扇控制即回到自动";
+            tip = Loc.T("手动模式下转速由你写死，曲线不参与；关掉手动风扇控制即回到自动");
         }
         else
         {
-            text = "启动中…";
+            text = Loc.T("启动中…");
             tone = "none";
-            tip = "自动曲线正在启动";
+            tip = Loc.T("自动曲线正在启动");
         }
         CurveStateTag.Text = text;
         CurveStateTag.ToolTip = tip;
@@ -635,18 +635,18 @@ public partial class CoolView : UserControl
         string bindText;
         if (_bindMode)
         {
-            bindText = "跟随：" + (LabelOf(_status?.Perf?.Mode) ?? "读取中");
+            bindText = Loc.T("跟随：") + (LabelOf(_status?.Perf?.Mode) ?? Loc.T("读取中"));
             BindModeTag.ToolTip = _status?.Perf?.Mode is not null
-                ? "切模式会自动换成对应曲线；编辑器载入的也是这条"
-                : "EC 模式读取中…";
+                ? Loc.T("切模式会自动换成对应曲线；编辑器载入的也是这条")
+                : Loc.T("EC 模式读取中…");
         }
         else
         {
             var fixedName = LabelOf(_fixedMode);
-            bindText = "固定：" + (fixedName ?? "未指定");
+            bindText = Loc.T("固定：") + (fixedName ?? Loc.T("未指定"));
             BindModeTag.ToolTip = fixedName is not null
-                ? $"锁在「{fixedName}」这一档：一直用它的曲线，切系统模式也不换"
-                : "还没指定固定在哪个模式（切一次系统模式后再打开固定即可）";
+                ? Loc.T($"锁在「{fixedName}」这一档：一直用它的曲线，切系统模式也不换")
+                : Loc.T("还没指定固定在哪个模式（切一次系统模式后再打开固定即可）");
         }
         if (bindText != _lastBindText)
         {
@@ -668,14 +668,14 @@ public partial class CoolView : UserControl
         AlarmBar.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         if (on)
         {
-            AlarmText.Text = "⚠ 温度保护触发：测得 " + (Dump(LongOf(_fan.ProtectTemp)) ?? "--")
-                + " °C，风扇已强制 " + (_fan.MaxDuty?.ToString(CultureInfo.InvariantCulture) ?? "100")
-                + "%，降温后自动恢复曲线";
+            AlarmText.Text = Loc.T("⚠ 温度保护触发：测得 ") + (Dump(LongOf(_fan.ProtectTemp)) ?? "--")
+                + Loc.T(" °C，风扇已强制 ") + (_fan.MaxDuty?.ToString(CultureInfo.InvariantCulture) ?? "100")
+                + Loc.T("%，降温后自动恢复曲线");
         }
         if (on != _protectWas)
         {
             _protectWas = on;
-            Toast(on ? "温度保护已触发：风扇强制最高转速" : "温度已回落，恢复曲线调速", !on);
+            Toast(on ? Loc.T("温度保护已触发：风扇强制最高转速") : Loc.T("温度已回落，恢复曲线调速"), !on);
         }
     }
 
@@ -754,8 +754,8 @@ public partial class CoolView : UserControl
         Fan3Row.Visibility = _hasFan3 ? Visibility.Visible : Visibility.Collapsed;
         SrcSys.Visibility = _showSysCurve ? Visibility.Visible : Visibility.Collapsed;
         SrcSys.ToolTip = _hasFan3
-            ? "SYS 风扇的曲线：按 SYS 温度调速（0x0207 a2，三风扇机型才有）"
-            : "调试模式：本机没有第三路风扇，这条曲线只保存，不会下发到 EC";
+            ? Loc.T("SYS 风扇的曲线：按 SYS 温度调速（0x0207 a2，三风扇机型才有）")
+            : Loc.T("调试模式：本机没有第三路风扇，这条曲线只保存，不会下发到 EC");
         // 配置被改回两风扇（或换了机器）时，不许把编辑器留在一条用户再也看不到的曲线上
         if (!_showSysCurve && _curveKind == "sys") _curveKind = "cpu";
 
@@ -782,17 +782,17 @@ public partial class CoolView : UserControl
         CurveGate.Visibility = noWrites && writes ? Visibility.Collapsed : Visibility.Visible;
         CoolNote.Visibility = noWrites ? Visibility.Visible : Visibility.Collapsed;
         CoolNote.Text = native && writes
-            ? "本机固件不提供风扇转速控制（原厂控制中心也没有这一项）：转速与温度照常显示"
+            ? Loc.T("本机固件不提供风扇转速控制（原厂控制中心也没有这一项）：转速与温度照常显示")
             : native
-                ? "EC 写入已在「设置 · EC 控制」里关闭：风扇曲线与手动控制暂时不显示，读数照常"
+                ? Loc.T("EC 写入已在「设置 · EC 控制」里关闭：风扇曲线与手动控制暂时不显示，读数照常")
                 : fans
-                    ? "本机 EC 偏移未标定：当前读数来自通用布局，未必与本机一致；"
-                      + "「关于 · 机型适配」采集一次后自动改用标定值"
+                    ? Loc.T("本机 EC 偏移未标定：当前读数来自通用布局，未必与本机一致；")
+                      + Loc.T("「关于 · 机型适配」采集一次后自动改用标定值")
                     : temps
-                        ? "本机 EC 偏移未标定，暂未读到风扇转速：转速与风扇控制暂时没有"
-                          + "（温度仍在总览页与历史曲线里）"
-                        : "本机 EC 偏移未标定，暂时读不到温度与转速；"
-                          + "「关于 · 机型适配」采集一次后即可标定";
+                        ? Loc.T("本机 EC 偏移未标定，暂未读到风扇转速：转速与风扇控制暂时没有")
+                          + Loc.T("（温度仍在总览页与历史曲线里）")
+                        : Loc.T("本机 EC 偏移未标定，暂时读不到温度与转速；")
+                          + Loc.T("「关于 · 机型适配」采集一次后即可标定");
     }
 
     /// <summary>两路转速有没有（来自 EC 读数）。</summary>
@@ -946,9 +946,9 @@ public partial class CoolView : UserControl
             {
                 // 只有旗标，不摆「跟随当前模式」按钮：退出锁定 = 点「当前」那一行
                 // （行点击走 LoadModeCurve，点到当前档就自动解锁跟随）。
-                act.Children.Add(Flag("编辑中", edit: true,
-                    tip: "下方编辑器载入的就是这条曲线；保存只写回这一档。"
-                         + "想回到跟随当前模式：点上面标着「当前」的那一行"));
+                act.Children.Add(Flag(Loc.T("编辑中"), edit: true,
+                    tip: Loc.T("下方编辑器载入的就是这条曲线；保存只写回这一档。")
+                         + Loc.T("想回到跟随当前模式：点上面标着「当前」的那一行")));
             }
             else if (following)
             {
@@ -958,19 +958,19 @@ public partial class CoolView : UserControl
                 {
                     // isEdit = 编辑器真的停在这一档。锁在别的档时旗标只说「当前」，
                     // 点这一行 = 解锁回到跟随（行点击走 LoadModeCurve）。
-                    act.Children.Add(Flag(isEdit ? "当前 · 可编辑" : "当前", edit: false,
+                    act.Children.Add(Flag(isEdit ? Loc.T("当前 · 可编辑") : Loc.T("当前"), edit: false,
                         tip: isEdit
-                            ? "下方编辑器现在就是这一条：直接拖点或改数字即可，保存写回本档。"
-                              + "切系统模式编辑器会自动跟着换"
-                            : "点这一行回到跟随当前模式（有未保存的修改会先确认）"));
+                            ? Loc.T("下方编辑器现在就是这一条：直接拖点或改数字即可，保存写回本档。")
+                              + Loc.T("切系统模式编辑器会自动跟着换")
+                            : Loc.T("点这一行回到跟随当前模式（有未保存的修改会先确认）")));
                 }
                 else
                 {
                     var edit = new Button
                     {
-                        Content = "编辑",
+                        Content = Loc.T("编辑"),
                         Style = (Style)FindResource("MiniButton"),
-                        ToolTip = $"载入「{spec.Label}」的曲线到下方编辑器（不影响正在跑的曲线，保存只写这一档）",
+                        ToolTip = Loc.T($"载入「{spec.Label}」的曲线到下方编辑器（不影响正在跑的曲线，保存只写这一档）"),
                     };
                     edit.Click += (_, _) => LoadModeCurve(spec.Key);
                     act.Children.Add(edit);
@@ -981,15 +981,15 @@ public partial class CoolView : UserControl
                 // 固定模式（固定曲线开关开）：按钮 = 「用这条」= 把固定曲线换成这一档。
                 // 已经固定的那一档就是编辑器目标，只有旗标、没有按钮。
                 if (isFixedHere)
-                    act.Children.Add(Flag("固定中", edit: false,
-                        tip: "固定曲线就属于这一档，下方编辑器改的就是它"));
+                    act.Children.Add(Flag(Loc.T("固定中"), edit: false,
+                        tip: Loc.T("固定曲线就属于这一档，下方编辑器改的就是它")));
                 else
                 {
                     var pick = new Button
                     {
-                        Content = "用这条",
+                        Content = Loc.T("用这条"),
                         Style = (Style)FindResource("MiniButton"),
-                        ToolTip = $"把固定曲线换成「{spec.Label}」这一档，之后就能编辑它",
+                        ToolTip = Loc.T($"把固定曲线换成「{spec.Label}」这一档，之后就能编辑它"),
                     };
                     pick.Click += (_, _) => UseModeCurve(spec.Key);
                     act.Children.Add(pick);
@@ -1039,7 +1039,7 @@ public partial class CoolView : UserControl
                 Margin = new Thickness(4, 0, 4, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = spark,
-                ToolTip = pts.Count == 0 ? "这一档还没有曲线" : null,
+                ToolTip = pts.Count == 0 ? Loc.T("这一档还没有曲线") : null,
             });
 
             // 点整行 = 载入这一档曲线（原来的「编辑」按钮；行尾只剩一个按钮）。
@@ -1050,8 +1050,8 @@ public partial class CoolView : UserControl
                 var pickKey = spec.Key;
                 row.Cursor = Cursors.Hand;
                 row.ToolTip = following
-                    ? $"点这一行：把「{spec.Label}」的曲线载入下方编辑器（不影响正在跑的曲线，保存只写这一档）"
-                    : $"点这一行：把固定曲线换成「{spec.Label}」这一档";
+                    ? Loc.T($"点这一行：把「{spec.Label}」的曲线载入下方编辑器（不影响正在跑的曲线，保存只写这一档）")
+                    : Loc.T($"点这一行：把固定曲线换成「{spec.Label}」这一档");
                 row.MouseLeftButtonUp += (_, e) => PickModeRow(pickKey, e);
             }
 
@@ -1172,9 +1172,9 @@ public partial class CoolView : UserControl
                 var pt = _curve[i];
 
                 var t = new TextBox { Text = Fmt((int)pt.T), Style = (Style)FindResource("PointInput"),
-                    ToolTip = "这个点的温度（40~100°C）" };
+                    ToolTip = Loc.T("这个点的温度（40~100°C）") };
                 var d = new TextBox { Text = pt.D.ToString(CultureInfo.InvariantCulture),
-                    Style = (Style)FindResource("PointInput"), ToolTip = "这个点的转速百分比" };
+                    Style = (Style)FindResource("PointInput"), ToolTip = Loc.T("这个点的转速百分比") };
 
                 t.LostFocus += (_, _) => CommitPoint(index, isTemp: true, t.Text);
                 d.LostFocus += (_, _) => CommitPoint(index, isTemp: false, d.Text);
@@ -1189,7 +1189,7 @@ public partial class CoolView : UserControl
                     Margin = new Thickness(4, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     Cursor = Cursors.Hand,
-                    ToolTip = "删除这个点",
+                    ToolTip = Loc.T("删除这个点"),
                 };
                 del.SetResourceReference(TextBlock.ForegroundProperty, "HotBrush");
                 del.MouseLeftButtonDown += (_, _) => DeletePoint(index);
@@ -1213,15 +1213,15 @@ public partial class CoolView : UserControl
 
         var add = new Button
         {
-            Content = "+ 加点",
+            Content = Loc.T("+ 加点"),
             Style = (Style)FindResource("MiniButton"),
             Margin = new Thickness(0, 0, 8, 6),
-            ToolTip = "在温度跨度最大的区间中间插一个点",
+            ToolTip = Loc.T("在温度跨度最大的区间中间插一个点"),
         };
         add.Click += (_, _) => AddPoint();
         PointsHost.Children.Add(add);
 
-        _saveText = new TextBlock { Style = (Style)FindResource("CardTagText"), Text = "已保存" };
+        _saveText = new TextBlock { Style = (Style)FindResource("CardTagText"), Text = Loc.T("已保存") };
         _saveBox = new Border
         {
             Style = (Style)FindResource("CardTag"),
@@ -1273,7 +1273,7 @@ public partial class CoolView : UserControl
         if (_curve is null || index >= _curve.Count) return;
         if (_curve.Count <= 2)
         {
-            Toast("至少要保留 2 个点", false);
+            Toast(Loc.T("至少要保留 2 个点"), false);
             return;
         }
         _curve.RemoveAt(index);
@@ -1288,7 +1288,7 @@ public partial class CoolView : UserControl
 
         if (_curve.Count >= MaxPoints)
         {
-            Toast($"最多 {MaxPoints} 个点", false);
+            Toast(Loc.T($"最多 {MaxPoints} 个点"), false);
             return;
         }
 
@@ -1398,14 +1398,14 @@ public partial class CoolView : UserControl
         if (!result.Ok)
         {
             // 失败保留 _dirty：下一次改动会再试，标签一直显示"保存失败"
-            RenderSaveState(result.Why("保存失败"));
-            Toast(result.Why("曲线保存失败"), false);
+            RenderSaveState(result.Why(Loc.T("保存失败")));
+            Toast(result.Why(Loc.T("曲线保存失败")), false);
             return;
         }
 
         if (_ver != myVer)
         {
-            RenderSaveState("保存中…");
+            RenderSaveState(Loc.T("保存中…"));
             _saveTimer?.Stop();
             _saveTimer?.Start();
             return;
@@ -1459,25 +1459,25 @@ public partial class CoolView : UserControl
         string? tip;
         if (error is not null)
         {
-            text = "保存失败";
+            text = Loc.T("保存失败");
             kind = "hot";
             tip = error;
         }
         else if (_saving)
         {
-            text = "保存中…";
+            text = Loc.T("保存中…");
             kind = "none";
             tip = null;
         }
         else if (_dirty)
         {
-            text = "未保存";
+            text = Loc.T("未保存");
             kind = "warn";
-            tip = "改动会在半秒内自动写入 model.json";
+            tip = Loc.T("改动会在半秒内自动写入 model.json");
         }
         else
         {
-            text = "已保存";
+            text = Loc.T("已保存");
             kind = "ok";
             tip = null;
         }
@@ -1503,9 +1503,9 @@ public partial class CoolView : UserControl
         if (!follow && mode is not null && _fan.BindMode == true && mode == _fan.PerfMode)
             follow = true;
 
-        var label = follow ? "当前系统模式" : (LabelOf(mode) ?? mode ?? "");
-        if (_dirty && !await UiDialog.ConfirmAsync(this, "还有未保存的曲线修改",
-                $"当前有未保存的曲线修改，载入「{label}」曲线会丢弃它们。继续？", "继续", "取消"))
+        var label = follow ? Loc.T("当前系统模式") : (LabelOf(mode) ?? mode ?? "");
+        if (_dirty && !await UiDialog.ConfirmAsync(this, Loc.T("还有未保存的曲线修改"),
+                Loc.T($"当前有未保存的曲线修改，载入「{label}」曲线会丢弃它们。继续？"), Loc.T("继续"), Loc.T("取消")))
             return;
 
         if (follow)
@@ -1518,7 +1518,7 @@ public partial class CoolView : UserControl
             _fan = _api.FanState();
             if (_fan is not null) Merge();
             RenderCurve();
-            Toast("已跟随当前系统模式的曲线", true);
+            Toast(Loc.T("已跟随当前系统模式的曲线"), true);
             return;
         }
 
@@ -1526,7 +1526,7 @@ public partial class CoolView : UserControl
             new JsonObject { ["mode"] = mode }));
         if (!result.Ok)
         {
-            Toast(result.Why("载入失败"), false);
+            Toast(result.Why(Loc.T("载入失败")), false);
             return;
         }
 
@@ -1557,8 +1557,8 @@ public partial class CoolView : UserControl
         RenderSlots();
         UpdateEditor();
         Toast(following
-                ? $"已载入「{label}」曲线，修改后只影响该模式"
-                : $"正在编辑固定曲线（属于「{label}」这一档）",
+                ? Loc.T($"已载入「{label}」曲线，修改后只影响该模式")
+                : Loc.T($"正在编辑固定曲线（属于「{label}」这一档）"),
             true);
     }
 
@@ -1569,15 +1569,15 @@ public partial class CoolView : UserControl
         if (_fan.BindMode == true) { LoadModeCurve(key); return; }
         if (key == _fixedMode) { LoadModeCurve(key); return; }
 
-        if (_dirty && !await UiDialog.ConfirmAsync(this, "还有未保存的曲线修改",
-                "当前有未保存的曲线修改，切换固定曲线会丢弃它们。继续？", "继续", "取消"))
+        if (_dirty && !await UiDialog.ConfirmAsync(this, Loc.T("还有未保存的曲线修改"),
+                Loc.T("当前有未保存的曲线修改，切换固定曲线会丢弃它们。继续？"), Loc.T("继续"), Loc.T("取消")))
             return;
 
         var result = await Task.Run(() => _api.Post("/api/fancurve/config",
             new JsonObject { ["fixed_mode"] = key }));
         if (!result.Ok)
         {
-            Toast(result.Why("切换失败"), false);
+            Toast(result.Why(Loc.T("切换失败")), false);
             return;
         }
 
@@ -1585,7 +1585,7 @@ public partial class CoolView : UserControl
         _fan = _api.FanState();
         if (_fan is not null) Merge();
         RenderCurve();
-        Toast($"已固定为「{LabelOf(key) ?? key}」的曲线，可直接编辑", true);
+        Toast(Loc.T($"已固定为「{LabelOf(key) ?? key}」的曲线，可直接编辑"), true);
     }
 
     // ================================================================ 控件事件
@@ -1610,13 +1610,13 @@ public partial class CoolView : UserControl
                 new JsonObject { ["enabled"] = want }));
             if (!result.Ok)
             {
-                Toast(result.Why(want ? "开启自定义风扇失败" : "关闭自定义风扇失败"), false);
+                Toast(result.Why(want ? Loc.T("开启自定义风扇失败") : Loc.T("关闭自定义风扇失败")), false);
                 return;
             }
 
             var note = result.Raw?["note"] is JsonValue nv && nv.TryGetValue<string>(out var ns)
                 ? ns : null;
-            Toast(note ?? (want ? "已开启自定义风扇" : "已关闭自定义风扇"), want);
+            Toast(note ?? (want ? Loc.T("已开启自定义风扇") : Loc.T("已关闭自定义风扇")), want);
 
             // 开关会改变"哪些控件可用"、卡头状态与曲线徽标 ⇒ 当场重刷，别等下一拍
             _sliderDirty = false;
@@ -1641,14 +1641,14 @@ public partial class CoolView : UserControl
                 new JsonObject { ["mode"] = want ? "manual" : "auto" }));
             if (!result.Ok)
             {
-                Toast(result.Why("切换失败"), false);
+                Toast(result.Why(Loc.T("切换失败")), false);
                 return;
             }
 
             // auto 的回包里带一句 note（"曲线会在一两秒内接管"这类说明），照它说，别自己编
             var note = result.Raw?["note"] is JsonValue nv && nv.TryGetValue<string>(out var ns)
                 ? ns : null;
-            Toast(want ? "已切手动：转速由滑块固定，不再随温度变" : (note ?? "已切自动"), !want);
+            Toast(want ? Loc.T("已切手动：转速由滑块固定，不再随温度变") : (note ?? Loc.T("已切自动")), !want);
 
             _fan = _api.FanState();
             _sliderDirty = false;    // 切模式后回到"跟着实际转速走"
@@ -1733,13 +1733,13 @@ public partial class CoolView : UserControl
         // 手动风扇控制的前置条件（2026-11-18 用户定）：自定义风扇必须先开着。
         // 后端 /api/ec/fan 同样会拒，但在这里先拦一句，用户能马上知道该点哪里。
         if (_fan?.Enabled != true)
-            return "手动风扇控制需要先开启「自定义风扇」（散热页卡头那颗开关）";
+            return Loc.T("手动风扇控制需要先开启「自定义风扇」（散热页卡头那颗开关）");
 
         if (_fan?.Mode == "manual") return null;
 
         var result = await Task.Run(() => _api.Post("/api/fan/mode",
             new JsonObject { ["mode"] = "manual" }));
-        if (!result.Ok) return result.Why("切换手动模式失败");
+        if (!result.Ok) return result.Why(Loc.T("切换手动模式失败"));
 
         _fan = _api.FanState();      // 立刻刷新，别等下一拍 Update 才认
         return null;
@@ -1771,7 +1771,7 @@ public partial class CoolView : UserControl
             var result = await Task.Run(() => _api.Post("/api/ec/fan", fanBody));
             if (!result.Ok)
             {
-                Toast(result.Why("写入失败"), false);
+                Toast(result.Why(Loc.T("写入失败")), false);
                 return;
             }
 
@@ -1790,9 +1790,9 @@ public partial class CoolView : UserControl
             _sliderDirty = false;        // 已落地，恢复"跟着实际转速走"
             SyncSliderLabels();
 
-            var written = "已写入 " + Dump(LongOfE(result.Raw?["fan1"])) + "/" + Dump(LongOfE(result.Raw?["fan2"]))
+            var written = Loc.T("已写入 ") + Dump(LongOfE(result.Raw?["fan1"])) + "/" + Dump(LongOfE(result.Raw?["fan2"]))
                           + (_hasFan3 ? "/" + Dump(LongOfE(result.Raw?["fan3"])) : "") + "%";
-            Toast(switched ? "已切到手动并" + written : written, true);
+            Toast(switched ? Loc.T("已切到手动并") + written : written, true);
             Update(_status);             // 卡头徽标/开关当场跟着翻，别等下一拍
         }
         finally
@@ -1843,7 +1843,7 @@ public partial class CoolView : UserControl
             var result = await Task.Run(() => _api.Post("/api/ec/fan-max", new JsonObject()));
             if (!result.Ok)
             {
-                Toast(result.Why("失败"), false);
+                Toast(result.Why(Loc.T("失败")), false);
                 return;
             }
 
@@ -1852,13 +1852,13 @@ public partial class CoolView : UserControl
             switch (mode)
             {
                 case "oem-max":
-                    Toast("已临时拉满（原厂最大）；再点一次「恢复自动」交回固件", true);
+                    Toast(Loc.T("已临时拉满（原厂最大）；再点一次「恢复自动」交回固件"), true);
                     break;
                 case "oem-released":
-                    Toast("已交回固件：风扇恢复按温度自动调速", true);
+                    Toast(Loc.T("已交回固件：风扇恢复按温度自动调速"), true);
                     break;
                 default:
-                    Toast("已拉满 100%（手动）", true);
+                    Toast(Loc.T("已拉满 100%（手动）"), true);
                     break;
             }
             // 卡头徽标 / 按钮文案（最大转速 ↔ 恢复自动）的真源是 `/api/status.fan_oem_max`，
@@ -1888,7 +1888,7 @@ public partial class CoolView : UserControl
                 new JsonObject { ["bind_mode"] = !turningFixedOn }));
             if (!result.Ok)
             {
-                Toast(result.Why("切换失败"), false);
+                Toast(result.Why(Loc.T("切换失败")), false);
                 return;
             }
 
@@ -1902,8 +1902,8 @@ public partial class CoolView : UserControl
 
             var fm = StrOf(_fan?.FixedMode);
             Toast(turningFixedOn
-                    ? $"已固定：锁在「{LabelOf(fm) ?? "当前档"}」，切模式不再换曲线"
-                    : "已恢复跟随：切模式自动换成对应曲线",
+                    ? Loc.T($"已固定：锁在「{LabelOf(fm) ?? "当前档"}」，切模式不再换曲线")
+                    : Loc.T("已恢复跟随：切模式自动换成对应曲线"),
                 true);
         }
         finally
@@ -1918,9 +1918,9 @@ public partial class CoolView : UserControl
         var kind = (string)button.Tag!;
         if (kind == _curveKind) return;
 
-        if (_dirty && !await UiDialog.ConfirmAsync(this, "还有未保存的曲线修改",
-                $"当前编辑的是「{KindLabel(_curveKind)}」曲线，且有未保存的修改。"
-                + $"切换到「{KindLabel(kind)}」会丢弃它们。继续？", "继续", "取消"))
+        if (_dirty && !await UiDialog.ConfirmAsync(this, Loc.T("还有未保存的曲线修改"),
+                Loc.T($"当前编辑的是「{KindLabel(_curveKind)}」曲线，且有未保存的修改。")
+                + Loc.T($"切换到「{KindLabel(kind)}」会丢弃它们。继续？"), Loc.T("继续"), Loc.T("取消")))
         {
             RenderKindButtons();      // 失败也要按真值把高亮拨回去
             return;
@@ -1944,9 +1944,9 @@ public partial class CoolView : UserControl
 
     private static string KindLabel(string kind) => kind switch
     {
-        "gpu" => "GPU 风扇",
-        "sys" => "SYS 风扇",
-        _ => "CPU 风扇",
+        "gpu" => Loc.T("GPU 风扇"),
+        "sys" => Loc.T("SYS 风扇"),
+        _ => Loc.T("CPU 风扇"),
     };
 
     private void RenderKindButtons()
@@ -1960,15 +1960,15 @@ public partial class CoolView : UserControl
         var cur = _curve;
         if (cur is null || cur.Count == 0)
         {
-            Toast("当前没有曲线可复制", false);
+            Toast(Loc.T("当前没有曲线可复制"), false);
             return;
         }
 
         // 会把每一档（含正在编辑的那档）都覆盖掉 —— 有编辑锁时必须先说清楚
         if (_editLock is not null
-            && !await UiDialog.ConfirmAsync(this, "覆盖全部三档",
-                $"「{LabelOf(_editLock) ?? _editLock}」这一档也会被当前曲线覆盖，确定？",
-                "覆盖", "取消", danger: true))
+            && !await UiDialog.ConfirmAsync(this, Loc.T("覆盖全部三档"),
+                Loc.T($"「{LabelOf(_editLock) ?? _editLock}」这一档也会被当前曲线覆盖，确定？"),
+                Loc.T("覆盖"), Loc.T("取消"), danger: true))
             return;
 
         _busy = true;
@@ -1993,7 +1993,7 @@ public partial class CoolView : UserControl
                 },
             };
             var result = await Task.Run(() => _api.Post("/api/fancurve/config", body));
-            Toast(result.Ok ? "已把当前曲线应用到全部三档" : result.Why("应用失败"), result.Ok);
+            Toast(result.Ok ? Loc.T("已把当前曲线应用到全部三档") : result.Why(Loc.T("应用失败")), result.Ok);
             if (!result.Ok) return;
 
             // 三档被统一覆盖，编辑器里这条可能已经不是同一档了 —— 解锁回跟随
@@ -2030,7 +2030,7 @@ public partial class CoolView : UserControl
             var preview = await Task.Run(() => _api.Post("/api/fancurve/oem-preview", new JsonObject()));
             if (!preview.Ok)
             {
-                Toast(preview.Why("读原厂曲线失败，未做任何改动"), false);
+                Toast(preview.Why(Loc.T("读原厂曲线失败，未做任何改动")), false);
                 return;
             }
 
@@ -2044,18 +2044,18 @@ public partial class CoolView : UserControl
                     if (one is null) continue;
                     var userfan = one["userfan"]?.GetValue<string>() ?? "";
                     desc.Append("· ").Append(m.Label).Append("：")
-                        .Append(string.IsNullOrWhiteSpace(userfan) ? "没配过（跳过）" : userfan)
+                        .Append(string.IsNullOrWhiteSpace(userfan) ? Loc.T("没配过（跳过）") : userfan)
                         .Append('\n');
                 }
             }
 
-            if (!await UiDialog.ConfirmAsync(this, "恢复风扇出厂（按原厂三档曲线）",
-                    "会把三档风扇曲线改成原厂 UserFan1/2/3 里的那三条（8 档温度 30…100°C）：\n"
+            if (!await UiDialog.ConfirmAsync(this, Loc.T("恢复风扇出厂（按原厂三档曲线）"),
+                    Loc.T("会把三档风扇曲线改成原厂 UserFan1/2/3 里的那三条（8 档温度 30…100°C）：\n")
                     + desc + "\n"
-                    + "同时把温度保护墙、转速下限 / 迟滞 / 写入间隔、跟随 / 固定模式"
-                    + "全部还原为出厂默认值；背光、显卡模式等其它设置不受影响。\n"
-                    + "只读原厂曲线，不写原厂注册表、不让原厂接管风扇。确定继续？",
-                    "恢复出厂", "取消", danger: true))
+                    + Loc.T("同时把温度保护墙、转速下限 / 迟滞 / 写入间隔、跟随 / 固定模式")
+                    + Loc.T("全部还原为出厂默认值；背光、显卡模式等其它设置不受影响。\n")
+                    + Loc.T("只读原厂曲线，不写原厂注册表、不让原厂接管风扇。确定继续？"),
+                    Loc.T("恢复出厂"), Loc.T("取消"), danger: true))
                 return;
 
             // ② 重置整节 fan 参数 + 由后端读原厂三档曲线写进档案（一次请求搞定）
@@ -2063,7 +2063,7 @@ public partial class CoolView : UserControl
                 new JsonObject { ["section"] = "fan" }));
             if (!reset.Ok)
             {
-                Toast(reset.Why("恢复失败"), false);
+                Toast(reset.Why(Loc.T("恢复失败")), false);
                 return;
             }
 
@@ -2078,8 +2078,8 @@ public partial class CoolView : UserControl
             var n = oem?["written"]?.AsArray().Count ?? 0;
             var skip = oem?["skipped"]?.AsArray().Count ?? 0;
             Toast(oemOk
-                ? $"已恢复出厂：三档曲线按原厂导入 {n} 档" + (skip > 0 ? $"，跳过 {skip} 档（原厂没配）" : "")
-                : "风扇参数已恢复出厂，但原厂曲线读取失败（这台机器可能没有原厂曲线配置）",
+                ? Loc.T($"已恢复出厂：三档曲线按原厂导入 {n} 档") + (skip > 0 ? Loc.T($"，跳过 {skip} 档（原厂没配）") : "")
+                : Loc.T("风扇参数已恢复出厂，但原厂曲线读取失败（这台机器可能没有原厂曲线配置）"),
                 oemOk);
         }
         finally
@@ -2110,8 +2110,8 @@ public partial class CoolView : UserControl
             ? (long?)dutyNode.GetInt64() : null;
         var name = LabelOf(to) ?? to;
         Toast(duty is not null
-                ? $"已切到{name} · 风扇目标 {duty}%"
-                : $"已切到{name} · 已换用该模式曲线",
+                ? Loc.T($"已切到{name} · 风扇目标 {duty}%")
+                : Loc.T($"已切到{name} · 已换用该模式曲线"),
             true);
 
         try { await Task.Run(() => _api.Post("/api/fancurve/ack-switch", new JsonObject())); }

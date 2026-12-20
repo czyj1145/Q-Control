@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Management;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using QControl.Core.Localization;
 using QControl.Core.Devices;
 using QControl.Core.Model;
 using QControl.Hal.Nvml;
@@ -96,9 +97,9 @@ public static class HardwareProfile
                      "Name", "Vendor", "IdentifyingNumber", "UUID").Take(1))
         {
             sysVendor = S(c, "Vendor");
-            r.Add(Row("型号", JoinSpace(S(c, "Vendor"), S(c, "Name"))));
-            r.Add(Row("序列号", S(c, "IdentifyingNumber"), mono: true, adv: true));
-            r.Add(Row("整机 UUID", S(c, "UUID"), mono: true, adv: true));
+            r.Add(Row(Loc.T("型号"), JoinSpace(S(c, "Vendor"), S(c, "Name"))));
+            r.Add(Row(Loc.T("序列号"), S(c, "IdentifyingNumber"), mono: true, adv: true));
+            r.Add(Row(Loc.T("整机 UUID"), S(c, "UUID"), mono: true, adv: true));
         }
 
         foreach (var o in Q("root\\cimv2",
@@ -108,11 +109,11 @@ public static class HardwareProfile
         {
             var cap = S(o, "Caption");
             var build = S(o, "BuildNumber");
-            r.Add(Row("系统", cap + (build.Length > 0 ? $"（Build {build}）" : "")));
-            r.Add(Row("计算机名", S(o, "CSName")));
-            r.Add(Row("系统内部版本", S(o, "Version"), mono: true, adv: true));
-            r.Add(Row("系统架构", S(o, "OSArchitecture"), adv: true));
-            r.Add(Row("安装日期", Date8(S(o, "InstallDate")), adv: true));
+            r.Add(Row(Loc.T("系统"), cap + (build.Length > 0 ? $"（Build {build}）" : "")));
+            r.Add(Row(Loc.T("计算机名"), S(o, "CSName")));
+            r.Add(Row(Loc.T("系统内部版本"), S(o, "Version"), mono: true, adv: true));
+            r.Add(Row(Loc.T("系统架构"), S(o, "OSArchitecture"), adv: true));
+            r.Add(Row(Loc.T("安装日期"), Date8(S(o, "InstallDate")), adv: true));
         }
 
         foreach (var b in Q("root\\cimv2",
@@ -122,9 +123,9 @@ public static class HardwareProfile
                      "SMBIOSMajorVersion", "SMBIOSMinorVersion").Take(1))
         {
             var d = Date8(S(b, "ReleaseDate"));
-            r.Add(Row("BIOS 版本", S(b, "SMBIOSBIOSVersion"), mono: true,
-                      sub: d.Length > 0 ? d + " 发布" : null, adv: true));
-            r.Add(Row("BIOS 厂商", S(b, "Manufacturer"), adv: true));
+            r.Add(Row(Loc.T("BIOS 版本"), S(b, "SMBIOSBIOSVersion"), mono: true,
+                      sub: d.Length > 0 ? d + Loc.T(" 发布") : null, adv: true));
+            r.Add(Row(Loc.T("BIOS 厂商"), S(b, "Manufacturer"), adv: true));
             if (b.GetValueOrDefault("SMBIOSMajorVersion") is not null
                 && b.GetValueOrDefault("SMBIOSMinorVersion") is not null)
                 r.Add(Row("SMBIOS", $"{b["SMBIOSMajorVersion"]}.{b["SMBIOSMinorVersion"]}", adv: true));
@@ -134,13 +135,13 @@ public static class HardwareProfile
                      "SELECT Manufacturer, Product, Version, SerialNumber FROM Win32_BaseBoard",
                      "Manufacturer", "Product", "Version", "SerialNumber").Take(1))
         {
-            r.Add(Row("主板", JoinSpace(S(b, "Manufacturer"), S(b, "Product")), adv: true));
+            r.Add(Row(Loc.T("主板"), JoinSpace(S(b, "Manufacturer"), S(b, "Product")), adv: true));
             // 整机厂（ODM）：SMBIOS 里若直接写着 TongFang / BYD / Quanta 等才显示，
             // 贴牌品牌名不算。同方、比亚迪这类机器显卡 SUBSYS 认不出，靠这里给出模具厂。
             var odm = MachineOdm.FromSmbios(sysVendor, S(b, "Manufacturer"));
-            if (odm is not null) r.Add(Row("整机厂", odm));
-            r.Add(Row("主板版本", S(b, "Version"), adv: true));
-            r.Add(Row("主板序列号", S(b, "SerialNumber"), mono: true, adv: true));
+            if (odm is not null) r.Add(Row(Loc.T("整机厂"), odm));
+            r.Add(Row(Loc.T("主板版本"), S(b, "Version"), adv: true));
+            r.Add(Row(Loc.T("主板序列号"), S(b, "SerialNumber"), mono: true, adv: true));
         }
 
         // 电源计划：`/api/status` 的契约里**没有**这一路（快照只有 perf / gfx_mode），
@@ -149,7 +150,7 @@ public static class HardwareProfile
         var plan = status?["power_plan"] is JsonObject gp
             ? FallbackNonEmpty(gp["name"], gp["active"])
             : PowerPlans.ActiveSchemeName() ?? "";
-        if (plan.Length > 0) r.Add(Row("电源计划", plan, adv: true));
+        if (plan.Length > 0) r.Add(Row(Loc.T("电源计划"), plan, adv: true));
 
         // ⚠️ 必须用 `model.FactorySpecs`（= model.json **顶层**的 factory_specs 根），
         //    不能用 `Get("factory_specs")`：`ModelStore.Get()` 是从 **presets 起**找路径的
@@ -162,8 +163,8 @@ public static class HardwareProfile
             var src = Str(fs["source"]);
             var keys = fs["registry_keys"] as JsonArray;
             if (!string.IsNullOrEmpty(src))
-                r.Add(Row("机型配置来源", src,
-                          sub: keys is { Count: > 0 } ? $"从注册表探到 {keys.Count} 个键" : null,
+                r.Add(Row(Loc.T("机型配置来源"), src,
+                          sub: keys is { Count: > 0 } ? Loc.T($"从注册表探到 {keys.Count} 个键") : null,
                           adv: true));
         }
 
@@ -180,16 +181,16 @@ public static class HardwareProfile
                     var rem = up % 86400;
                     var h = rem / 3600;
                     var m = (rem % 3600) / 60;
-                    r.Add(Row("本次已运行",
-                              (d > 0 ? $"{d} 天 " : "") + $"{h} 小时 {m} 分",
-                              sub: "自 " + stamp.Start.ToString("yyyy-MM-dd HH:mm",
-                                                                CultureInfo.InvariantCulture) + " 起"));
+                    r.Add(Row(Loc.T("本次已运行"),
+                              (d > 0 ? Loc.T($"{d} 天 ") : "") + Loc.T($"{h} 小时 {m} 分"),
+                              sub: Loc.T("自 ") + stamp.Start.ToString("yyyy-MM-dd HH:mm",
+                                                                CultureInfo.InvariantCulture) + Loc.T(" 起")));
                 }
             }
         }
         catch { /* 取不到就不放这行 */ }
 
-        return Group("sys", "主板", r);
+        return Group("sys", Loc.T("主板"), r);
     }
 
     // ================================================================ 处理器
@@ -205,23 +206,23 @@ public static class HardwareProfile
                      "MaxClockSpeed", "L2CacheSize", "L3CacheSize", "AddressWidth", "DataWidth",
                      "VirtualizationFirmwareEnabled", "ProcessorId").Take(2))
         {
-            r.Add(Row("型号", S(p, "Name")));
+            r.Add(Row(Loc.T("型号"), S(p, "Name")));
 
             var cores = p.GetValueOrDefault("NumberOfCores");
             var thr = p.GetValueOrDefault("NumberOfLogicalProcessors");
             if (Truthy(cores) && Truthy(thr))
-                r.Add(Row("核心 / 线程", $"{cores} 核 / {thr} 线程"));
+                r.Add(Row(Loc.T("核心 / 线程"), Loc.T($"{cores} 核 / {thr} 线程")));
 
-            r.Add(Row("基准频率", Mhz(p.GetValueOrDefault("MaxClockSpeed"))));
-            r.Add(Row("插槽", S(p, "SocketDesignation"), adv: true));
+            r.Add(Row(Loc.T("基准频率"), Mhz(p.GetValueOrDefault("MaxClockSpeed"))));
+            r.Add(Row(Loc.T("插槽"), S(p, "SocketDesignation"), adv: true));
 
             if (ToDouble(p.GetValueOrDefault("L3CacheSize")) is > 0 and var l3)
-                r.Add(Row("L3 缓存", $"{l3 / 1024.0:F1} MB", adv: true));
+                r.Add(Row(Loc.T("L3 缓存"), $"{l3 / 1024.0:F1} MB", adv: true));
             if (ToDouble(p.GetValueOrDefault("L2CacheSize")) is > 0 and var l2)
-                r.Add(Row("L2 缓存", $"{l2 / 1024.0:F1} MB", adv: true));
+                r.Add(Row(Loc.T("L2 缓存"), $"{l2 / 1024.0:F1} MB", adv: true));
 
             if (ToDouble(p.GetValueOrDefault("AddressWidth")) is > 0 and var aw)
-                r.Add(Row("架构", $"{(int)aw} 位", adv: true));
+                r.Add(Row(Loc.T("架构"), Loc.T($"{(int)aw} 位"), adv: true));
 
             // ⚠️ 只有**拿到值**才写这一行：null 与 false 意义完全不同。
             // 只看固件开关会误报：Hyper-V / VBS / WSL2 接管 VT-x 后
@@ -238,11 +239,11 @@ public static class HardwareProfile
 
             if (VirtualizationState.Describe(
                     vtf is null ? null : Truthy(vtf), hypervisor) is { } virt)
-                r.Add(Row("虚拟化", virt, adv: true));
+                r.Add(Row(Loc.T("虚拟化"), virt, adv: true));
 
-            r.Add(Row("处理器 ID", S(p, "ProcessorId"), mono: true, adv: true));
+            r.Add(Row(Loc.T("处理器 ID"), S(p, "ProcessorId"), mono: true, adv: true));
         }
-        return Group("cpu", "处理器", r);
+        return Group("cpu", Loc.T("处理器"), r);
     }
 
     // ================================================================ 内存
@@ -252,7 +253,7 @@ public static class HardwareProfile
         var r = new Rows();
 
         var total = SystemSensors.TotalPhysicalBytes();
-        if (total > 0) r.Add(Row("总容量", Gb(total, 1)));
+        if (total > 0) r.Add(Row(Loc.T("总容量"), Gb(total, 1)));
 
         var sticks = Q("root\\cimv2",
             "SELECT Capacity, Speed, ConfiguredClockSpeed, Manufacturer, PartNumber,"
@@ -263,7 +264,7 @@ public static class HardwareProfile
 
         if (sticks.Count > 0)
         {
-            r.Add(Row("插槽", $"已用 {sticks.Count} 个"));
+            r.Add(Row(Loc.T("插槽"), Loc.T($"已用 {sticks.Count} 个")));
             for (var i = 1; i <= sticks.Count; i++)
             {
                 var m = sticks[i - 1];
@@ -274,7 +275,7 @@ public static class HardwareProfile
                 var spd = (cfg > 0 || rated > 0) ? $"{Math.Max(cfg, rated)} MT/s" : "";
                 var mfr = S(m, "Manufacturer");
 
-                r.Add(Row($"内存条 {i}", Join(kind, Gb(cap, 0), spd, mfr)));
+                r.Add(Row(Loc.T($"内存条 {i}"), Join(kind, Gb(cap, 0), spd, mfr)));
 
                 var volt = SafeInt(m.GetValueOrDefault("ConfiguredVoltage"));
                 var sn = S(m, "SerialNumber");
@@ -282,10 +283,10 @@ public static class HardwareProfile
                                sn.Length > 0 ? "SN " + sn : "",
                                volt > 0 ? $"{volt} mV" : "");
                 if (adv.Length > 0)
-                    r.Add(Row($"内存条 {i} 料号", adv, mono: true, adv: true));
+                    r.Add(Row(Loc.T($"内存条 {i} 料号"), adv, mono: true, adv: true));
 
                 if (cfg > 0 && rated > 0 && cfg != rated)
-                    r.Add(Row($"内存条 {i} 额定频率", $"{rated} MT/s", adv: true));
+                    r.Add(Row(Loc.T($"内存条 {i} 额定频率"), $"{rated} MT/s", adv: true));
             }
 
             var arr = Q("root\\cimv2", "SELECT MemoryDevices FROM Win32_PhysicalMemoryArray",
@@ -293,10 +294,10 @@ public static class HardwareProfile
             if (arr.Count > 0)
             {
                 var n = SafeInt(arr[0].GetValueOrDefault("MemoryDevices"));
-                if (n > 0) r.Add(Row("插槽总数", $"{n} 个", adv: true));
+                if (n > 0) r.Add(Row(Loc.T("插槽总数"), Loc.T($"{n} 个"), adv: true));
             }
         }
-        return Group("mem", "内存", r);
+        return Group("mem", Loc.T("内存"), r);
     }
 
     // ================================================================ 显卡
@@ -354,50 +355,50 @@ public static class HardwareProfile
             var isDgpu = kind == GpuKind.Discrete;
             var label = kind switch
             {
-                GpuKind.Discrete => "独立显卡",
-                GpuKind.Integrated => "集成显卡",
-                _ => "显卡",                 // 判不出来就别下结论
+                GpuKind.Discrete => Loc.T("独立显卡"),
+                GpuKind.Integrated => Loc.T("集成显卡"),
+                _ => Loc.T("显卡"),                 // 判不出来就别下结论
             };
 
             r.Add(Row(label, name));
 
             if (isDgpu && nvMem is { } nvm && nvm > 0)
-                r.Add(Row(label + " 显存", $"{nvm / 1024.0:F0} GB"));
+                r.Add(Row(label + Loc.T(" 显存"), $"{nvm / 1024.0:F0} GB"));
             else if (isDgpu && parts.Length > 2 && parts[2].Length > 0)
             {
                 var mem = SafeInt(parts[2]);
-                r.Add(Row(label + " 显存", $"{mem / 1024.0:F0} GB"));
+                r.Add(Row(label + Loc.T(" 显存"), $"{mem / 1024.0:F0} GB"));
             }
             else if (v.GetValueOrDefault("AdapterRAM") is { } ram && IsTrustworthyAdapterRam(ram))
             {
                 // AdapterRAM 是 uint32：≥4 GiB 会回绕（8 GB→0、6 GB→2 GB），显示出来是假值。
                 // 不满足就整行不给（界面按既有约定隐藏），别摆个 "0 GB"。
-                r.Add(Row(label + " 显存", Gb(ram, 0)));
+                r.Add(Row(label + Loc.T(" 显存"), Gb(ram, 0)));
             }
 
             var drv = S(v, "DriverVersion");
             var dd = Date8(S(v, "DriverDate"));
             if (drv.Length > 0)
-                r.Add(Row(label + " 驱动", drv, mono: true,
-                          sub: dd.Length > 0 ? dd + " 发布" : null));
+                r.Add(Row(label + Loc.T(" 驱动"), drv, mono: true,
+                          sub: dd.Length > 0 ? dd + Loc.T(" 发布") : null));
 
             var vbios = nvVbios.Length > 0 ? nvVbios : (parts.Length > 3 ? parts[3] : "");
             if (isDgpu && vbios.Length > 0)
                 r.Add(Row("VBIOS", vbios, mono: true, adv: true));
 
             if (isDgpu && nvGen is > 0 && nvWidth is > 0)
-                r.Add(Row("PCIe 上限", $"Gen{nvGen:F0} ×{nvWidth:F0}", adv: true));
+                r.Add(Row(Loc.T("PCIe 上限"), $"Gen{nvGen:F0} ×{nvWidth:F0}", adv: true));
             else if (isDgpu && parts.Length > 5 && parts[4].Length > 0 && parts[5].Length > 0)
-                r.Add(Row("PCIe 上限", $"Gen{parts[4]} ×{parts[5]}", adv: true));
+                r.Add(Row(Loc.T("PCIe 上限"), $"Gen{parts[4]} ×{parts[5]}", adv: true));
 
             // 显卡 ODM（图吧工具箱显卡栏括号里的「广达 / 蓝天」就是这一项）。
             // 从 SUBSYS 后四位读子厂商，只认已核实的号（广达 152D / 蓝天 1558），
             // 没收录就整行不给 —— 宁可不显示，也不显示错的。仅独显有意义：核显没有独立板卡 ODM。
             var odm = isDgpu ? GpuOdm.NameOf(pnp) : GpuOdm.Unknown;
             if (odm != GpuOdm.Unknown)
-                r.Add(Row("显卡 ODM", odm));
+                r.Add(Row(Loc.T("显卡 ODM"), Loc.T(odm)));
 
-            r.Add(Row(label + " 设备 ID", pnp, mono: true, adv: true));
+            r.Add(Row(label + Loc.T(" 设备 ID"), pnp, mono: true, adv: true));
         }
 
         // 「PCIe 当前」读的是**实时**那一段（status.gpu）。2026-11-29 修：
@@ -407,9 +408,9 @@ public static class HardwareProfile
         if (status?["gpu"] is JsonObject gs
             && ToDouble(gs["pcie_gen"]) is double cg and > 0
             && ToDouble(gs["pcie_width"]) is double cw and > 0)
-            r.Add(Row("PCIe 当前", $"Gen{cg:F0} ×{cw:F0}", adv: true));
+            r.Add(Row(Loc.T("PCIe 当前"), $"Gen{cg:F0} ×{cw:F0}", adv: true));
 
-        return Group("gpu", "显卡", r);
+        return Group("gpu", Loc.T("显卡"), r);
     }
 
     // ================================================================ 存储
@@ -431,15 +432,15 @@ public static class HardwareProfile
             var iface = S(d, "InterfaceType");
             if (iface == "SCSI") iface = "NVMe / SCSI";    // 本机 NVMe 盘在 WMI 里报 SCSI
 
-            r.Add(Row($"硬盘 {i}", Join(mdl, Gb(d.GetValueOrDefault("Size"), 0), iface)));
-            r.Add(Row($"硬盘 {i} 固件", S(d, "FirmwareRevision"), mono: true, adv: true));
-            r.Add(Row($"硬盘 {i} 序列号", S(d, "SerialNumber"), mono: true, adv: true));
+            r.Add(Row(Loc.T($"硬盘 {i}"), Join(mdl, Gb(d.GetValueOrDefault("Size"), 0), iface)));
+            r.Add(Row(Loc.T($"硬盘 {i} 固件"), S(d, "FirmwareRevision"), mono: true, adv: true));
+            r.Add(Row(Loc.T($"硬盘 {i} 序列号"), S(d, "SerialNumber"), mono: true, adv: true));
 
             if (Truthy(d.GetValueOrDefault("Partitions")))
-                r.Add(Row($"硬盘 {i} 分区数",
-                          $"{SafeInt(d.GetValueOrDefault("Partitions"))} 个", adv: true));
+                r.Add(Row(Loc.T($"硬盘 {i} 分区数"),
+                          Loc.T($"{SafeInt(d.GetValueOrDefault("Partitions"))} 个"), adv: true));
         }
-        return Group("disk", "存储", r);
+        return Group("disk", Loc.T("存储"), r);
     }
 
     // ================================================================ 屏幕
@@ -459,17 +460,17 @@ public static class HardwareProfile
             var ufn = S(Edid(m.GetValueOrDefault("UserFriendlyName")));
             var sn = S(Edid(m.GetValueOrDefault("SerialNumberID")));
 
-            r.Add(Row("屏幕型号", ufn.Length > 0 ? ufn : JoinSpace(mfr, pid)));
+            r.Add(Row(Loc.T("屏幕型号"), ufn.Length > 0 ? ufn : JoinSpace(mfr, pid)));
 
             var y = SafeInt(m.GetValueOrDefault("YearOfManufacture"));
             var w = SafeInt(m.GetValueOrDefault("WeekOfManufacture"));
             if (y > 0)
-                r.Add(Row("生产批次", $"{y} 年" + (w > 0 ? $" 第 {w} 周" : ""), adv: true));
+                r.Add(Row(Loc.T("生产批次"), Loc.T($"{y} 年") + (w > 0 ? Loc.T($" 第 {w} 周") : ""), adv: true));
 
             if (mfr.Length > 0 || pid.Length > 0)
-                r.Add(Row("EDID 编号", JoinSpace(mfr, pid), mono: true, adv: true));
+                r.Add(Row(Loc.T("EDID 编号"), JoinSpace(mfr, pid), mono: true, adv: true));
 
-            if (sn.Length > 0) r.Add(Row("面板序列号", sn, mono: true, adv: true));
+            if (sn.Length > 0) r.Add(Row(Loc.T("面板序列号"), sn, mono: true, adv: true));
         }
 
         foreach (var b in Q("root\\wmi",
@@ -482,7 +483,7 @@ public static class HardwareProfile
             if (hw > 0 && hh > 0)
             {
                 var inch = Math.Sqrt(hw * hw + hh * hh) / 2.54;
-                r.Add(Row("屏幕尺寸", $"{inch:F1} 英寸", sub: $"可视区约 {hw} × {hh} cm"));
+                r.Add(Row(Loc.T("屏幕尺寸"), Loc.T($"{inch:F1} 英寸"), sub: Loc.T($"可视区约 {hw} × {hh} cm")));
             }
         }
 
@@ -504,11 +505,11 @@ public static class HardwareProfile
             var ht = v.GetValueOrDefault("CurrentVerticalResolution");
             var hz = v.GetValueOrDefault("CurrentRefreshRate");
             if (!Truthy(wd) || !Truthy(ht)) continue;
-            r.Add(Row("分辨率", $"{wd} × {ht}" + (Truthy(hz) ? $" @ {hz} Hz" : "")));
+            r.Add(Row(Loc.T("分辨率"), $"{wd} × {ht}" + (Truthy(hz) ? $" @ {hz} Hz" : "")));
             break;
         }
 
-        return Group("display", "屏幕", r);
+        return Group("display", Loc.T("屏幕"), r);
     }
 
     // ================================================================ 网络
@@ -529,26 +530,26 @@ public static class HardwareProfile
         foreach (var n in nics)
         {
             // 类型判据比名字可靠：71 = 802.11，6 = 以太网（名字里有没有 "LAN" 靠不住）
-            var label = NativeNet.IsWireless(n.IfType) ? "无线网卡"
-                : NativeNet.IsWired(n.IfType) ? "有线网卡"
-                : "网卡";
+            var label = NativeNet.IsWireless(n.IfType) ? Loc.T("无线网卡")
+                : NativeNet.IsWired(n.IfType) ? Loc.T("有线网卡")
+                : Loc.T("网卡");
 
             var rate = n.SpeedBps >= 1_000_000_000 ? $"{n.SpeedBps / 1e9:F1} Gbps"
                 : n.SpeedBps > 0 ? $"{n.SpeedBps / 1e6:F0} Mbps" : "";
 
-            var sub = Join(rate, n.Up ? "已连接" : "未连接",
+            var sub = Join(rate, n.Up ? Loc.T("已连接") : Loc.T("未连接"),
                            n.Ip.Length > 0 ? "IP " + n.Ip : "", n.Connection);
 
             r.Add(Row(label, n.Description.Length > 0
                     ? n.Description
-                    : (n.Connection.Length > 0 ? n.Connection : "网卡型号未知"),
+                    : (n.Connection.Length > 0 ? n.Connection : Loc.T("网卡型号未知")),
                 sub: sub.Length > 0 ? sub : null));
 
             var adv = Join(n.Mac.Length > 0 ? "MAC " + n.Mac : "",
-                           n.Dhcp ? "DHCP 自动获取" : "手动设置 IP");
-            if (adv.Length > 0) r.Add(Row(label + " 标识", adv, adv: true));
+                           n.Dhcp ? Loc.T("DHCP 自动获取") : Loc.T("手动设置 IP"));
+            if (adv.Length > 0) r.Add(Row(label + Loc.T(" 标识"), adv, adv: true));
         }
-        return Group("net", "网络", r);
+        return Group("net", Loc.T("网络"), r);
     }
 
     /// <summary>
@@ -597,12 +598,12 @@ public static class HardwareProfile
 
             var hay = (conn + " " + model).ToLowerInvariant();
             string label;
-            if (new[] { "wlan", "wi-fi", "wifi", "wireless", "无线" }.Any(k => hay.Contains(k, StringComparison.Ordinal)))
-                label = "无线网卡";
-            else if (new[] { "ethernet", "以太", "gbe", "lan" }.Any(k => hay.Contains(k, StringComparison.Ordinal)))
-                label = "有线网卡";
+            if (new[] { "wlan", "wi-fi", "wifi", "wireless", Loc.T("无线") }.Any(k => hay.Contains(k, StringComparison.Ordinal)))
+                label = Loc.T("无线网卡");
+            else if (new[] { "ethernet", Loc.T("以太"), "gbe", "lan" }.Any(k => hay.Contains(k, StringComparison.Ordinal)))
+                label = Loc.T("有线网卡");
             else
-                label = "网卡";
+                label = Loc.T("网卡");
 
             var c = cfg.GetValueOrDefault(SafeInt(a.GetValueOrDefault("Index")));
 
@@ -615,21 +616,21 @@ public static class HardwareProfile
             // ⚠️ 别用 NetEnabled 判连接：它只表示"网卡没在设备管理器里被禁用"，
             //    网线没插 / Wi-Fi 没连上也照样是 True。2 = Connected 才是链路已建立。
             var link = SafeInt(a.GetValueOrDefault("NetConnectionStatus"));
-            var state = link == 2 ? "已连接" : link > 0 ? "未连接" : "";
+            var state = link == 2 ? Loc.T("已连接") : link > 0 ? Loc.T("未连接") : "";
             var rate = sp >= 1_000_000_000 ? $"{sp / 1e9:F1} Gbps"
                        : sp > 0 ? $"{sp / 1e6:F0} Mbps" : "";
 
-            var sub = Join(rate, state, ip.Length > 0 ? "IP " + ip : "", conn);
-            r.Add(Row(label, model.Length > 0 ? model : (conn.Length > 0 ? conn : "网卡型号未知"),
+            var sub = Join(rate, state, ip.Length > 0 ? "IP " + ip : "", Loc.T(conn));
+            r.Add(Row(label, model.Length > 0 ? model : (conn.Length > 0 ? conn : Loc.T("网卡型号未知")),
                       sub: sub.Length > 0 ? sub : null));
 
             var adv = Join(mac.Length > 0 ? "MAC " + mac : "",
                            c is not null ? (Truthy(c.GetValueOrDefault("DHCPEnabled"))
-                               ? "DHCP 自动获取" : "手动设置 IP") : "");
-            if (adv.Length > 0) r.Add(Row(label + " 标识", adv, adv: true));
+                               ? Loc.T("DHCP 自动获取") : Loc.T("手动设置 IP")) : "");
+            if (adv.Length > 0) r.Add(Row(label + Loc.T(" 标识"), adv, adv: true));
         }
 
-        return Group("net", "网络", r);
+        return Group("net", Loc.T("网络"), r);
     }
 
     // ================================================================ EC 与机型实测
@@ -644,12 +645,12 @@ public static class HardwareProfile
         //    2026-10-20 两边一起修好：早先实现改用 `_presets()`，这里改用 `model.Presets`。
         var presets = model?.Presets;
         if (presets is null)
-            return Group("ec", "EC 与机型实测", r);
+            return Group("ec", Loc.T("EC 与机型实测"), r);
 
         var modes = (presets["perf"] as JsonObject)?["modes"] as JsonObject ?? new JsonObject();
         var apmd = new List<string>();
         var wall = new List<string>();
-        foreach (var (key, label) in new[] { ("office", "办公"), ("game", "游戏"), ("beast", "狂暴") })
+        foreach (var (key, label) in new[] { ("office", Loc.T("办公")), ("game", Loc.T("游戏")), ("beast", Loc.T("狂暴")) })
         {
             if (modes[key] is not JsonObject m) continue;
             if (m["apmd"] is not null)
@@ -658,11 +659,11 @@ public static class HardwareProfile
                 wall.Add($"{label} {ToDouble(pw["cpu_pl1"]) ?? 0:F0} W");
         }
         if (apmd.Count > 0)
-            r.Add(Row("系统模式 ↔ EC", string.Join(" · ", apmd),
-                      sub: "写的是 EC 的 APMD 寄存器（原厂同款）", adv: true));
+            r.Add(Row(Loc.T("系统模式 ↔ EC"), string.Join(" · ", apmd),
+                      sub: Loc.T("写的是 EC 的 APMD 寄存器（原厂同款）"), adv: true));
         if (wall.Count > 0)
-            r.Add(Row("CPU 功耗墙（实测）", string.Join(" · ", wall),
-                      sub: "长时墙 PL1；由 EC 的 APMD 决定，跟 Windows 电源计划无关", adv: true));
+            r.Add(Row(Loc.T("CPU 功耗墙（实测）"), string.Join(" · ", wall),
+                      sub: Loc.T("长时墙 PL1；由 EC 的 APMD 决定，跟 Windows 电源计划无关"), adv: true));
 
         var gfx = (presets["gfx"] as JsonObject)?["modes"] as JsonObject;
         if (gfx is not null)
@@ -675,8 +676,8 @@ public static class HardwareProfile
                 if (!string.IsNullOrEmpty(nm)) g.Add($"{nm} {code}");
             }
             if (g.Count > 0)
-                r.Add(Row("显卡模式 ↔ EC", string.Join(" · ", g),
-                          sub: "写 0xFB00 写组；必须重启才由固件应用到显示输出", adv: true));
+                r.Add(Row(Loc.T("显卡模式 ↔ EC"), string.Join(" · ", g),
+                          sub: Loc.T("写 0xFB00 写组；必须重启才由固件应用到显示输出"), adv: true));
         }
 
         var bl = presets["backlight"] as JsonObject;
@@ -689,40 +690,40 @@ public static class HardwareProfile
                           .Select(z => Scalar(z["addr"]))
                           .Where(x => x.Length > 0).ToList();
             if (addrs is { Count: > 0 })
-                r.Add(Row("背光分区地址",
+                r.Add(Row(Loc.T("背光分区地址"),
                           string.Join(" · ", addrs.Take(3).Select((a, i) => $"{"ABC"[i]}={a}")),
-                          sub: Truthy(bl["zone_addrs_confirmed"]) ? "已实测标定" : "尚未标定",
+                          sub: Truthy(bl["zone_addrs_confirmed"]) ? Loc.T("已实测标定") : Loc.T("尚未标定"),
                           adv: true));
             else if (bl["addr"] is not null)
-                r.Add(Row("背光地址", Scalar(bl["addr"]), adv: true));
+                r.Add(Row(Loc.T("背光地址"), Scalar(bl["addr"]), adv: true));
         }
 
         if (presets["fan"] is JsonObject fan)
         {
             var bits = new List<string>();
-            if (fan["temp_wall"] is not null) bits.Add($"保护墙 {fan["temp_wall"]} °C");
-            if (fan["min_duty"] is not null) bits.Add($"转速下限 {fan["min_duty"]}%");
-            if (fan["hysteresis"] is not null) bits.Add($"迟滞 {fan["hysteresis"]} °C");
-            if (bits.Count > 0) r.Add(Row("风扇曲线参数", string.Join(" · ", bits), adv: true));
+            if (fan["temp_wall"] is not null) bits.Add(Loc.T($"保护墙 {fan["temp_wall"]} °C"));
+            if (fan["min_duty"] is not null) bits.Add(Loc.T($"转速下限 {fan["min_duty"]}%"));
+            if (fan["hysteresis"] is not null) bits.Add(Loc.T($"迟滞 {fan["hysteresis"]} °C"));
+            if (bits.Count > 0) r.Add(Row(Loc.T("风扇曲线参数"), string.Join(" · ", bits), adv: true));
         }
 
         if (presets["ec"] is JsonObject ec && ec["gap"] is not null)
-            r.Add(Row("EC 写入节流", $"{ToDouble(ec["gap"]) ?? 0:F2} s",
-                      sub: "两次 EC 写入之间的最小间隔（下限 0.20 s）", adv: true));
+            r.Add(Row(Loc.T("EC 写入节流"), $"{ToDouble(ec["gap"]) ?? 0:F2} s",
+                      sub: Loc.T("两次 EC 写入之间的最小间隔（下限 0.20 s）"), adv: true));
 
         if (status is not null)
         {
             var cur = new List<string>();
             if (status["perf"] is JsonObject pf)
             {
-                if (Str(pf["mode"]) is { Length: > 0 } m) cur.Add($"当前档位 {m}");
+                if (Str(pf["mode"]) is { Length: > 0 } m) cur.Add(Loc.T($"当前档位 {m}"));
                 if (pf["apmd"] is not null) cur.Add($"APMD 0x{SafeInt(pf["apmd"]):X2}");
             }
             if (status["gfx_mode"] is not null) cur.Add($"GFXT {status["gfx_mode"]}");
-            if (cur.Count > 0) r.Add(Row("EC 当前状态", string.Join(" · ", cur), adv: true));
+            if (cur.Count > 0) r.Add(Row(Loc.T("EC 当前状态"), string.Join(" · ", cur), adv: true));
         }
 
-        return Group("ec", "EC 与机型实测", r);
+        return Group("ec", Loc.T("EC 与机型实测"), r);
     }
 
     // ================================================================ 基础工具

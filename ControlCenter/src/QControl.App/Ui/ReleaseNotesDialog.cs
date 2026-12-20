@@ -117,7 +117,7 @@ internal static class ReleaseNotesDialog
         {
             body.Children.Add(new TextBlock
             {
-                Text = "这一版没有写更新说明，可以到发布页看完整内容。",
+                Text = Loc.T("这一版没有写更新说明，可以到发布页看完整内容。"),
                 Style = (Style)window.FindResource("DialogBody"),
                 Margin = new Thickness(0),
             });
@@ -150,7 +150,7 @@ internal static class ReleaseNotesDialog
         {
             var open = new Button
             {
-                Content = "打开发布页",
+                Content = Loc.T("打开发布页"),
                 Style = (Style)window.FindResource("DialogGhostButton"),
                 Margin = new Thickness(0, 0, 8, 0),
             };
@@ -160,7 +160,7 @@ internal static class ReleaseNotesDialog
 
         var ok = new Button
         {
-            Content = "知道了",
+            Content = Loc.T("知道了"),
             Style = (Style)window.FindResource("DialogPrimaryButton"),
             IsDefault = true,
             IsCancel = true,

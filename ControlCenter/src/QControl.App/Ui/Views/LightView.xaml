@@ -3,7 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:QControl.App.Ui"
              xmlns:ctrl="clr-namespace:QControl.App.Ui.Controls"
-             Background="Transparent">
+             Background="Transparent"
+             xmlns:loc="clr-namespace:QControl.App.Ui">
 
   <!--
     背光页 —— 整页一张卡。版式按原厂 ControlCenter 的背光页排（2026-11-28 用户指定）：
@@ -45,13 +46,13 @@
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Keyboard}"/>
-              <TextBlock Text="键盘背光" Style="{StaticResource CardTitle}"/>
+              <TextBlock Text="{loc:T X0174}" Style="{StaticResource CardTitle}"/>
             </StackPanel>
             <Border Style="{StaticResource CardTag}" HorizontalAlignment="Center">
-              <TextBlock x:Name="EffectTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
+              <TextBlock x:Name="EffectTag" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
             </Border>
             <Border Style="{StaticResource CardTag}" HorizontalAlignment="Right">
-              <TextBlock x:Name="LevelTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
+              <TextBlock x:Name="LevelTag" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
             </Border>
           </Grid>
 
@@ -94,7 +95,7 @@
                 <Grid>
                   <!-- 点图上任一分区 = 点上方对应的 tab（切"色盘改哪一区"，不写 EC） -->
                   <ctrl:KeyboardView x:Name="Keyboard" VerticalAlignment="Center"
-                                     ToolTip="点键盘图上的任一分区，切到该分区调色（与上方分区按钮同一件事）"/>
+                                     ToolTip="{loc:T X0173}"/>
 
                   <!-- 键盘没有分区、只有亮度的机型（`ec.backlight_mode: brightness`，例：ZERO NLZE）：
                        这里换成"被选中那颗灯"的示意图 —— Logo 是 A 面徽标、尾灯是后侧灯带（照原厂界面）。
@@ -124,29 +125,29 @@
                   <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                     <ctrl:SwitchButton x:Name="LightSwitch" Style="{StaticResource SwitchButton}"
                                        HorizontalAlignment="Center" Click="Light_Click"
-                                       ToolTip="关 = 亮度档位 0，重新打开时回到关灯前的档位"/>
-                    <TextBlock Text="灯光" Style="{StaticResource KbCellText}"/>
+                                       ToolTip="{loc:T X0172}"/>
+                    <TextBlock Text="{loc:T X0171}" Style="{StaticResource KbCellText}"/>
                   </StackPanel>
                   <StackPanel x:Name="SecSync" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <ctrl:SwitchButton x:Name="SyncSwitch" Style="{StaticResource SwitchButton}"
                                        HorizontalAlignment="Center" Click="Sync_Click"
-                                       ToolTip="键盘分区联动（原厂叫「神光同步」）：开启后调任意一个分区的颜色，其余分区一起变；不影响 Logo / 尾灯"/>
-                    <TextBlock Text="分区联动" Style="{StaticResource KbCellText}"/>
+                                       ToolTip="{loc:T X0170}"/>
+                    <TextBlock Text="{loc:T X0169}" Style="{StaticResource KbCellText}"/>
                   </StackPanel>
                   <StackPanel x:Name="SecLightSync" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <ctrl:SwitchButton x:Name="LightSyncSwitch" Style="{StaticResource SwitchButton}"
                                        HorizontalAlignment="Center" Click="LightSync_Click"
-                                       ToolTip="灯珠联动：Logo 灯与尾灯同色（两颗灯没有流光溢彩，和键盘分区联动互相独立）"/>
-                    <TextBlock Text="灯珠联动" Style="{StaticResource KbCellText}"/>
+                                       ToolTip="{loc:T X0168}"/>
+                    <TextBlock Text="{loc:T X0167}" Style="{StaticResource KbCellText}"/>
                   </StackPanel>
                   <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                     <ctrl:CardButton x:Name="ResetButton" Style="{StaticResource KbGhost}"
                                      HorizontalAlignment="Center" Click="Reset_Click"
-                                     ToolTip="只复位背光参数：所有分区白色 · 常亮 · 100%（不是恢复出厂设置）">
+                                     ToolTip="{loc:T X0166}">
                       <Path Style="{StaticResource KbEffIcon}" Width="22" Height="22"
                             Data="{x:Static ui:Icons.Refresh}"/>
                     </ctrl:CardButton>
-                    <TextBlock Text="恢复默认" Style="{StaticResource KbCellText}"/>
+                    <TextBlock Text="{loc:T X0165}" Style="{StaticResource KbCellText}"/>
                   </StackPanel>
                 </UniformGrid>
 
@@ -164,8 +165,8 @@
 
                 <!-- ④ 亮度：三档（0 关 / 1 半亮 / 2 全亮）。数字跟原厂一样放大摆右侧 -->
                 <Grid Margin="0,20,0,0">
-                  <TextBlock Text="亮度" Style="{StaticResource RowLabel}" VerticalAlignment="Bottom"/>
-                  <TextBlock x:Name="BrightValue" Text="读取中…" HorizontalAlignment="Right"
+                  <TextBlock Text="{loc:T X0164}" Style="{StaticResource RowLabel}" VerticalAlignment="Bottom"/>
+                  <TextBlock x:Name="BrightValue" Text="{loc:T X0011}" HorizontalAlignment="Right"
                              VerticalAlignment="Bottom"
                              FontSize="26" FontWeight="SemiBold"
                              Typography.NumeralAlignment="Tabular"
@@ -180,18 +181,18 @@
                      点色块后色盘就改这一路，写入立即生效；不混进键盘 A/B/C 分区表。 -->
                 <StackPanel x:Name="SecExtraLights" Margin="0,10,0,0" Visibility="Collapsed">
                   <Grid x:Name="LogoRow">
-                    <TextBlock Text="Logo 灯" Style="{StaticResource RowLabel}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{loc:T X0163}" Style="{StaticResource RowLabel}" VerticalAlignment="Center"/>
                     <Button x:Name="LogoSwatch" Style="{StaticResource MiniButton}"
                             Width="52" Height="26" HorizontalAlignment="Right"
                             Click="Extra_Click" Tag="logo"
-                            ToolTip="点这里再用色盘改 Logo 灯颜色（EC 独立槽位）"/>
+                            ToolTip="{loc:T X0162}"/>
                   </Grid>
                   <Grid x:Name="TailRow" Margin="0,8,0,0">
-                    <TextBlock Text="尾灯" Style="{StaticResource RowLabel}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{loc:T X0161}" Style="{StaticResource RowLabel}" VerticalAlignment="Center"/>
                     <Button x:Name="TailSwatch" Style="{StaticResource MiniButton}"
                             Width="52" Height="26" HorizontalAlignment="Right"
                             Click="Extra_Click" Tag="tail"
-                            ToolTip="点这里再用色盘改尾灯颜色（EC 独立槽位）"/>
+                            ToolTip="{loc:T X0160}"/>
                   </Grid>
                   </StackPanel>
 
@@ -204,7 +205,7 @@
                              Foreground="{DynamicResource DimBrush}"/>
                   <ComboBox x:Name="AutoOffCombo" Style="{StaticResource Select}"
                             HorizontalAlignment="Right" MinWidth="148"
-                            ToolTip="不动键鼠就关掉背光，一有输入立刻恢复（不改亮度档位与配色）"/>
+                            ToolTip="{loc:T X0159}"/>
                 </Grid>
               </StackPanel>
             </Border>

@@ -174,7 +174,7 @@ internal sealed class OsdWindow : IDisposable
                 var err = Marshal.GetLastWin32Error();
                 if (err != 1410)
                 {
-                    _lastError = "RegisterClassEx 失败：" + err;
+                    _lastError = Loc.T("RegisterClassEx 失败：") + err;
                     _ready.Set();
                     return;
                 }
@@ -187,7 +187,7 @@ internal sealed class OsdWindow : IDisposable
 
             if (_hwnd == IntPtr.Zero)
             {
-                _lastError = "CreateWindowEx 失败：" + Marshal.GetLastWin32Error();
+                _lastError = Loc.T("CreateWindowEx 失败：") + Marshal.GetLastWin32Error();
                 _ready.Set();
                 return;
             }
@@ -265,7 +265,7 @@ internal sealed class OsdWindow : IDisposable
         //    「提示条归属」那五个选项就是唯一裁决，谁也不许绕。
         if (YieldToVendor(kind)) return false;
 
-        lock (_lock) _pending = new OsdSpec(kind ?? "", title ?? "", subtitle ?? "", tone, level, steps);
+        lock (_lock) _pending = new OsdSpec(kind ?? "", Loc.T(title), Loc.T(subtitle), tone, level, steps);
         PostMessage(_hwnd, WmAppShow, IntPtr.Zero, IntPtr.Zero);
         return true;
     }
@@ -349,7 +349,7 @@ internal sealed class OsdWindow : IDisposable
         }
         catch (Exception e)
         {
-            _lastError = "渲染失败：" + e.Message;
+            _lastError = Loc.T("渲染失败：") + e.Message;
             Hide();
         }
     }
@@ -453,7 +453,7 @@ internal sealed class OsdWindow : IDisposable
         var hbmp = CreateDIBSection(memDc, ref bmi, 0, out var bits, IntPtr.Zero, 0);
         if (hbmp == IntPtr.Zero || bits == IntPtr.Zero)
         {
-            _lastError = "CreateDIBSection 失败：" + Marshal.GetLastWin32Error();
+            _lastError = Loc.T("CreateDIBSection 失败：") + Marshal.GetLastWin32Error();
             DeleteDC(memDc);
             ReleaseDC(IntPtr.Zero, screenDc);
             return;
@@ -471,7 +471,7 @@ internal sealed class OsdWindow : IDisposable
                 if (!UpdateLayeredWindow(_hwnd, screenDc, ref ptDst, ref size, memDc,
                                          ref ptSrc, 0, ref blend, UlwAlpha))
                 {
-                    _lastError = "UpdateLayeredWindow 失败：" + Marshal.GetLastWin32Error();
+                    _lastError = Loc.T("UpdateLayeredWindow 失败：") + Marshal.GetLastWin32Error();
                 }
             }
             finally

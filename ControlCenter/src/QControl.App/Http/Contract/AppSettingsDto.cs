@@ -23,6 +23,7 @@ public sealed class AppSettingsDto
     [JsonPropertyName("ec_writes")] public bool? EcWrites { get; init; }
     // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住
     [JsonPropertyName("error")] public JsonElement? Error { get; init; }
+    [JsonPropertyName("language")] public string? Language { get; init; }
     [JsonPropertyName("ok")] public bool? Ok { get; init; }
     [JsonPropertyName("osd")] public bool? Osd { get; init; }
     [JsonPropertyName("osd_mode")] public string? OsdMode { get; init; }

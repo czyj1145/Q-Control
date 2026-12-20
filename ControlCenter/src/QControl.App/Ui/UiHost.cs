@@ -30,9 +30,11 @@ internal static class UiHost
 
     private static Thread? _thread;
     private static MainWindow? _window;
+    private static AppState? _state;
     private static bool _starting;
     private static bool _pendingActivate;
     private static string? _pendingPage;
+    private static bool _reloadRequested;
 
     /// <summary>
     /// 软件渲染已切换的标记（进程级一次性开关）。<see cref="RenderOptions.ProcessRenderMode"/>
@@ -65,6 +67,7 @@ internal static class UiHost
         MainWindow? existing;
         lock (Gate)
         {
+            if (state is not null) _state = state;
             existing = _window;
             if (existing is null && _starting)
             {
@@ -116,6 +119,38 @@ internal static class UiHost
     }
 
     /// <summary>
+    /// 换语言后重建界面：记下要落的页，等旧窗口**彻底关完、线程清理完**再开新会话。
+    /// 不直接关了就 Show —— 旧会话的调色板重置 / 线程字段清理会把新窗口一起冲掉。
+    /// </summary>
+    public static void Reload(string? page = null)
+    {
+        MainWindow? window;
+        lock (Gate)
+        {
+            window = _window;
+            if (window is null) return;
+            _pendingPage = page;
+            _reloadRequested = true;
+        }
+        try { window.Dispatcher.BeginInvoke(new Action(() => window.Close())); } catch { /* 窗口已关就忽略 */ }
+    }
+
+    private static void MaybeReloadAfterClose()
+    {
+        AppState? state;
+        string? page;
+        lock (Gate)
+        {
+            if (!_reloadRequested) return;
+            _reloadRequested = false;
+            state = _state;
+            page = _pendingPage;
+            _pendingPage = null;
+        }
+        if (state is not null) Show(state, page);
+    }
+
+    /// <summary>
     /// 关窗后主动回收：GC(2) + LOH 压缩 + **归还工作集**。
     ///
     /// ⚠️ 必须**不阻塞**关窗路径：GC 压缩会有几十毫秒的 STW，直接同步做会让"关窗"
@@ -130,7 +165,7 @@ internal static class UiHost
     private static void ReclaimAfterClose()
     {
         MemTrim.NoteUiClosed();
-        MemTrim.TrimAsync("关窗");
+        MemTrim.TrimAsync(Loc.T("关窗"));
     }
 
     private static void Activate(MainWindow window, string? page)
@@ -233,6 +268,7 @@ internal static class UiHost
             // 170MB+（.NET 默认很保守，工作集归还滞后）。见 DETAILS「内存对照」。
             // 放在这条 STA 线程里、Disposer.Run() 返回之后：此时可视树已无人引用，可以安全收。
             ReclaimAfterClose();
+            MaybeReloadAfterClose();
         }
         catch (Exception ex)
         {

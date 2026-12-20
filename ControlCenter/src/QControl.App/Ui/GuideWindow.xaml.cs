@@ -153,7 +153,9 @@ internal sealed partial class GuideWindow : Window
             var q = AdoptGuide.HardwareQuestions.First(x => x.Id == id);
             label.Text = Loc.T(q.Question);
             combo.ToolTip = Loc.T(q.Hint);
-            combo.ItemsSource = q.Options;
+            // 显示翻成当前语言；提交时按下标映射回原始选项（采集包里的值保持稳定）
+            combo.ItemsSource = q.Options.Select(o => Loc.T(o)).ToArray();
+            combo.Tag = q.Options;
         }
     }
 
@@ -174,7 +176,10 @@ internal sealed partial class GuideWindow : Window
             _ => null,
         };
         if (other is null) return;
-        other.Visibility = (cb.SelectedItem as string) == AdoptGuide.HardwareOther
+        var originals = cb.Tag as IReadOnlyList<string>;
+        var idx = cb.SelectedIndex;
+        var original = originals is not null && idx >= 0 && idx < originals.Count ? originals[idx] : null;
+        other.Visibility = original == AdoptGuide.HardwareOther
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
@@ -182,7 +187,10 @@ internal sealed partial class GuideWindow : Window
     /// <summary>取一题的答案：选了「其他（自己填）」用输入框内容，其余用选项文本；没选 = 空串。</summary>
     private static string AnswerOf(ComboBox combo, TextBox other)
     {
-        if (combo.SelectedItem is not string sel) return "";
+        if (combo.SelectedItem is not string shown) return "";
+        var originals = combo.Tag as IReadOnlyList<string>;
+        var idx = combo.SelectedIndex;
+        var sel = originals is not null && idx >= 0 && idx < originals.Count ? originals[idx] : shown;
         return sel == AdoptGuide.HardwareOther ? other.Text : sel;
     }
 
@@ -284,7 +292,7 @@ internal sealed partial class GuideWindow : Window
             var waitingVendor = Bool(g["waiting_vendor"]);
             StepTitle.Text = waitingVendor ? Loc.T("现在请打开原厂控制中心") : Loc.T("正在标定，暂时不用开原厂");
             StepHint.Text = Text(g["stage"]) is { Length: > 0 } s0
-                ? s0
+                ? Loc.T(s0)
                 : waitingVendor
                     ? Loc.T("打开后自动继续（最多等 90 秒）；不想做了就点「结束」")
                     : Loc.T("读机型、采样 EC 帧；标定完会提示你打开原厂做引导");
@@ -312,8 +320,8 @@ internal sealed partial class GuideWindow : Window
         // 覆盖了用户就看不到"提交答案"这颗按钮是干什么的）。
         if (!_hardwareShown)
         {
-            StepTitle.Text = finished ? Loc.T("步骤做完了") : Text(g["title"]) ?? "";
-            StepHint.Text = finished ? Loc.T("正在生成档案，不用再操作原厂了") : Text(g["hint"]) ?? "";
+            StepTitle.Text = finished ? Loc.T("步骤做完了") : Loc.T(Text(g["title"]) ?? "");
+            StepHint.Text = finished ? Loc.T("正在生成档案，不用再操作原厂了") : Loc.T(Text(g["hint"]) ?? "");
         }
 
         var frames = IntOf(g["frames"]);

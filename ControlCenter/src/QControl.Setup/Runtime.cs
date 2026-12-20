@@ -95,13 +95,13 @@ internal static class DotnetRuntime
     public static void EnsureInstalled(IProgress<SetupProgress>? progress, int fromPercent, int toPercent,
                                        CancellationToken ct)
     {
-        progress?.Report(new SetupProgress(fromPercent, "正在检查运行环境…"));
+        progress?.Report(new SetupProgress(fromPercent, UiLoc.T("正在检查运行环境…")));
 
         var installed = InstalledVersion();
         if (installed is not null)
         {
             Log.Info($"{DisplayName} 已安装：{installed}");
-            progress?.Report(new SetupProgress(fromPercent, $"{DisplayName} {installed} 已就绪"));
+            progress?.Report(new SetupProgress(fromPercent, UiLoc.T($"{DisplayName} {installed} 已就绪")));
             return;
         }
 
@@ -128,7 +128,7 @@ internal static class DotnetRuntime
             else
                 Log.Warn($"运行时不在默认位置（{root}）—— 本机原本就装在别处，微软安装器只做原位升级");
 
-            progress?.Report(new SetupProgress(toPercent, $"{DisplayName} {installed} 已就绪"));
+            progress?.Report(new SetupProgress(toPercent, UiLoc.T($"{DisplayName} {installed} 已就绪")));
         }
         finally
         {
@@ -156,7 +156,7 @@ internal static class DotnetRuntime
         if (local is not null)
         {
             Log.Info("使用安装包旁边的运行时安装文件：" + local);
-            progress?.Report(new SetupProgress(to, $"使用本地 {DisplayName} 安装包…"));
+            progress?.Report(new SetupProgress(to, UiLoc.T($"使用本地 {DisplayName} 安装包…")));
             return (local, false);
         }
 
@@ -220,7 +220,7 @@ internal static class DotnetRuntime
                 ct);
 
             Log.Info("下载完成 → " + target);
-            progress?.Report(new SetupProgress(to, "下载完成，准备安装…"));
+            progress?.Report(new SetupProgress(to, UiLoc.T("下载完成，准备安装…")));
         }
         catch (OperationCanceledException)
         {
@@ -230,7 +230,7 @@ internal static class DotnetRuntime
         {
             Log.Error("下载失败：" + ex);
             throw new SetupException(RuntimeDownload.FailureText(ex,
-                "也可以把下载到的 exe 放到安装包旁边，安装器会自动使用它。"));
+                UiLoc.T("也可以把下载到的 exe 放到安装包旁边，安装器会自动使用它。")));
         }
     }
 
@@ -258,7 +258,7 @@ internal static class DotnetRuntime
         foreach (var action in actions)
         {
             progress?.Report(new SetupProgress(panicFrom,
-                $"{Text(action)} {DisplayName}…（约 1~3 分钟，请不要关闭窗口）"));
+                UiLoc.T($"{Text(action)} {DisplayName}…（约 1~3 分钟，请不要关闭窗口）")));
 
             // 卸载那一步不严判：它只是"清场"，清不掉也要接着往下装，由最后的检测说了算
             var code = RunInstaller(setup, action, strict: action != UninstallAction);
@@ -275,32 +275,32 @@ internal static class DotnetRuntime
     /// <summary>动作的人话名字（进度条、日志、错误信息共用一套措辞）。</summary>
     private static string Text(string action) => action switch
     {
-        InstallAction => "正在安装",
-        RepairAction => "正在修复",
-        UninstallAction => "正在清理残留的",
-        _ => "正在处理",
+        InstallAction => UiLoc.T("正在安装"),
+        RepairAction => UiLoc.T("正在修复"),
+        UninstallAction => UiLoc.T("正在清理残留的"),
+        _ => UiLoc.T("正在处理"),
     };
 
     private static string FailureMessage(List<(string Action, int Code)> codes, bool halfInstalled)
     {
-        var detail = string.Join("、", codes.Select(c => $"{Text(c.Action).Replace("正在", "")}退出码 {c.Code}"));
+        var detail = string.Join("、", codes.Select(c => UiLoc.T($"{Text(c.Action).Replace("正在", "")}退出码 {c.Code}")));
 
-        var text = $"{DisplayName} 安装未完成（{detail}）。";
+        var text = UiLoc.T($"{DisplayName} 安装未完成（{detail}）。");
 
         if (halfInstalled)
         {
-            text += "\n\n这台机器上有残留的安装登记：控制面板里还显示装着 10.x，但 %ProgramFiles%\\dotnet 下的文件已经不在了，" +
-                    "所以安装程序每次都认为「无需安装」而直接退出。";
-            text += "\n\n程序已经尝试过先卸载那份残留登记再重装，仍然不行。" +
-                    "请到「设置 → 应用 → 已安装的应用」里手动卸载所有 Microsoft Windows Desktop Runtime 10.x，再重新运行本安装包。";
+            text += UiLoc.T("\n\n这台机器上有残留的安装登记：控制面板里还显示装着 10.x，但 %ProgramFiles%\\dotnet 下的文件已经不在了，") +
+                    UiLoc.T("所以安装程序每次都认为「无需安装」而直接退出。");
+            text += UiLoc.T("\n\n程序已经尝试过先卸载那份残留登记再重装，仍然不行。") +
+                    UiLoc.T("请到「设置 → 应用 → 已安装的应用」里手动卸载所有 Microsoft Windows Desktop Runtime 10.x，再重新运行本安装包。");
         }
         else
         {
-            text += $"\n\n可手动下载安装后重试：{DownloadPageUrl}";
+            text += UiLoc.T($"\n\n可手动下载安装后重试：{DownloadPageUrl}");
         }
 
         if (DotnetDesktopRuntime.RebootPending)
-            text += "\n\n另外：系统有挂起的重启，建议先重启一次再试。";
+            text += UiLoc.T("\n\n另外：系统有挂起的重启，建议先重启一次再试。");
 
         return text;
     }
@@ -320,13 +320,13 @@ internal static class DotnetRuntime
         };
 
         using var p = Process.Start(psi)
-            ?? throw new SetupException($"{DisplayName} 安装程序启动失败（拿不到进程句柄）。");
+            ?? throw new SetupException(UiLoc.T($"{DisplayName} 安装程序启动失败（拿不到进程句柄）。"));
 
         // 装共享框架最慢见过两分多钟（机械盘 + 杀软扫描），留足 15 分钟再说超时
         if (!p.WaitForExit(15 * 60 * 1000))
         {
             try { p.Kill(); } catch { /* 已经退了 */ }
-            throw new SetupException($"{DisplayName} 安装超时（超过 15 分钟）。请手动安装运行时后重试。\n{DownloadPageUrl}");
+            throw new SetupException(UiLoc.T($"{DisplayName} 安装超时（超过 15 分钟）。请手动安装运行时后重试。\n{DownloadPageUrl}"));
         }
 
         // 3010/1641 = 装好了但要重启；5100 = 已经有更高补丁。都算成功，最终看检测结果。
@@ -334,8 +334,8 @@ internal static class DotnetRuntime
         if (code == 0 || code == 3010 || code == 1641 || code == 5100 || !strict) return code;
 
         throw new SetupException(
-            $"{DisplayName} 安装失败（安装程序退出码 {code}）。\n\n" +
-            $"可手动下载安装后重试：{DownloadPageUrl}");
+            UiLoc.T($"{DisplayName} 安装失败（安装程序退出码 {code}）。\n\n") +
+            UiLoc.T($"可手动下载安装后重试：{DownloadPageUrl}"));
     }
 
     /// <summary>
@@ -353,7 +353,7 @@ internal static class DotnetRuntime
     {
         var v = InstalledVersion();
         return v is not null
-            ? $"{DisplayName} {v} 已就绪"
-            : $"本机没有 {DisplayName}，安装时会自动下载安装（约 57 MB，需联网）";
+            ? UiLoc.T($"{DisplayName} {v} 已就绪")
+            : UiLoc.T($"本机没有 {DisplayName}，安装时会自动下载安装（约 57 MB，需联网）");
     }
 }

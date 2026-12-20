@@ -57,7 +57,7 @@ internal static class PawnIoInstall
         if (problem == 0)
         {
             Log.Info("PawnIO 已安装（" + PawnIoDriver.DescribeProblem(0) + "）");
-            return (true, "已安装");
+            return (true, UiLoc.T("已安装"));
         }
 
         // 3) 真装一次：把嵌入的 inf/sys/cat 落成一个临时驱动包，交给共用实现
@@ -70,15 +70,15 @@ internal static class PawnIoInstall
             ExtractResource("PawnIO.cat", Path.Combine(temp, "PawnIO.cat"));
 
             if (!PawnIoDriver.Ensure(temp, Log.Info))
-                return (false, "驱动安装失败：" + PawnIoDriver.DescribeProblem(PawnIoDriver.Problem()));
+                return (false, UiLoc.T("驱动安装失败：") + PawnIoDriver.DescribeProblem(PawnIoDriver.Problem()));
 
             Log.Info("PawnIO 驱动已安装");
-            return (true, "已安装");
+            return (true, UiLoc.T("已安装"));
         }
         catch (Exception e)
         {
             Log.Warn("PawnIO：安装异常（" + e.Message + "）");
-            return (false, "安装异常：" + e.Message);
+            return (false, UiLoc.T("安装异常：") + e.Message);
         }
         finally
         {
@@ -92,7 +92,7 @@ internal static class PawnIoInstall
         var asm = Assembly.GetExecutingAssembly();
         string res = "QControl.Setup.pawnio." + name;
         using var s = asm.GetManifestResourceStream(res)
-                      ?? throw new InvalidOperationException("安装包缺少 " + res);
+                      ?? throw new InvalidOperationException(UiLoc.T("安装包缺少 ") + res);
         using var f = File.Create(dst);
         s.CopyTo(f);
     }

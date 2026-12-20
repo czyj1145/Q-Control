@@ -3,7 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ctrl="clr-namespace:QControl.App.Ui.Controls"
              xmlns:ui="clr-namespace:QControl.App.Ui"
-             Background="Transparent">
+             Background="Transparent"
+             xmlns:loc="clr-namespace:QControl.App.Ui">
 
   <!--
     总览页：
@@ -45,10 +46,10 @@
         <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
           <StackPanel Orientation="Horizontal">
             <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Cpu}"/>
-            <TextBlock Text="处理器" Style="{StaticResource CardTitle}"/>
+            <TextBlock Text="{loc:T X0151}" Style="{StaticResource CardTitle}"/>
           </StackPanel>
           <Border Style="{StaticResource CardTag}">
-            <TextBlock x:Name="CpuName" Text="读取中…" Style="{StaticResource CardTagText}"/>
+            <TextBlock x:Name="CpuName" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
           </Border>
         </Grid>
 
@@ -84,10 +85,10 @@
         <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
           <StackPanel Orientation="Horizontal">
             <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Gpu}"/>
-            <TextBlock Text="显卡" Style="{StaticResource CardTitle}"/>
+            <TextBlock Text="{loc:T X0150}" Style="{StaticResource CardTitle}"/>
           </StackPanel>
           <Border Style="{StaticResource CardTag}">
-            <TextBlock x:Name="GpuName" Text="读取中…" Style="{StaticResource CardTagText}"/>
+            <TextBlock x:Name="GpuName" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
           </Border>
         </Grid>
 
@@ -121,18 +122,18 @@
         <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
           <StackPanel Orientation="Horizontal">
             <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Chart}"/>
-            <TextBlock Text="历史曲线" Style="{StaticResource CardTitle}"/>
+            <TextBlock Text="{loc:T X0149}" Style="{StaticResource CardTitle}"/>
           </StackPanel>
           <!-- 右侧：量程说明 + 导出。导出是**保留期全部**（history\hist-*.csv，最多 7 天），
                不是图上这 150 秒 —— 图上只有两分半钟，导它没有任何意义。 -->
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
             <Border Style="{StaticResource CardTag}">
               <!-- 文案里的秒数由 DashView 按 LocalApi.HistoryWindowSec 赋值（系统页可调），别在这里写死第二份 -->
-              <TextBlock x:Name="HistoryTagText" Text="最近 150 秒" Style="{StaticResource CardTagText}"/>
+              <TextBlock x:Name="HistoryTagText" Text="{loc:T X0148}" Style="{StaticResource CardTagText}"/>
             </Border>
-            <Button x:Name="ExportCsvButton" Style="{StaticResource MiniButton}" Content="导出 CSV"
+            <Button x:Name="ExportCsvButton" Style="{StaticResource MiniButton}" Content="{loc:T X0147}"
                     Margin="8,0,0,0" Click="ExportCsv_Click"
-                    ToolTip="把保留期内的采样（最多 7 天）导出成 CSV"/>
+                    ToolTip="{loc:T X0146}"/>
           </StackPanel>
         </Grid>
 
@@ -145,7 +146,7 @@
              ⚠️ 数值由 DashView.RenderAvg 写，缺数据的格连色条整块隐藏。 -->
         <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
           <DockPanel>
-            <TextBlock DockPanel.Dock="Right" Text="鼠标移到图上查看某一刻的数值" FontSize="11"
+            <TextBlock DockPanel.Dock="Right" Text="{loc:T X0145}" FontSize="11"
                        VerticalAlignment="Center" Foreground="{DynamicResource DimBrush}"/>
             <!-- 每一项都能点：点一下隐藏那条线，再点回来（见 HistoryChart.ToggleSeries）。
                  六条线同图，空闲时就是六条平行线，想看清某一条得先把别的关掉。
@@ -171,49 +172,49 @@
 
               <StackPanel x:Name="LegCpuT" Grid.Row="0" Grid.Column="1"
                           Orientation="Horizontal" Background="Transparent" Cursor="Hand"
-                          ToolTip="点一下隐藏这条曲线，再点回来">
+                          ToolTip="{loc:T X0141}">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource AccBrush}"/>
-                <TextBlock Text="CPU 温度" Style="{StaticResource LegendText}"/>
+                <TextBlock Text="{loc:T X0144}" Style="{StaticResource LegendText}"/>
               </StackPanel>
               <StackPanel x:Name="LegGpuT" Grid.Row="0" Grid.Column="2"
                           Orientation="Horizontal" Background="Transparent" Cursor="Hand"
-                          ToolTip="点一下隐藏这条曲线，再点回来">
+                          ToolTip="{loc:T X0141}">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource Acc2Brush}"/>
-                <TextBlock Text="GPU 温度" Style="{StaticResource LegendText}"/>
+                <TextBlock Text="{loc:T X0143}" Style="{StaticResource LegendText}"/>
               </StackPanel>
               <!-- 风扇两路：绿=CPU 风扇（实线）、青=GPU 风扇（虚线）。
                    两条曲线的转速常年只差几十 RPM，靠颜色+虚实才分得开 —— 只写「风扇转速」
                    会让人以为图上那一条就是全部（2026-10-23 用户问的就是这个）。 -->
               <StackPanel x:Name="LegFan" Grid.Row="0" Grid.Column="3"
                           Orientation="Horizontal" Background="Transparent" Cursor="Hand"
-                          ToolTip="点一下隐藏这条曲线，再点回来">
+                          ToolTip="{loc:T X0141}">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource OkBrush}"/>
-                <TextBlock Text="CPU 风扇" Style="{StaticResource LegendText}"/>
+                <TextBlock Text="{loc:T X0120}" Style="{StaticResource LegendText}"/>
               </StackPanel>
               <StackPanel x:Name="LegFan2" Grid.Row="0" Grid.Column="4"
                           Orientation="Horizontal" Background="Transparent" Cursor="Hand"
-                          ToolTip="点一下隐藏这条曲线，再点回来">
+                          ToolTip="{loc:T X0141}">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource Ok2Brush}"/>
-                <TextBlock Text="GPU 风扇" Style="{StaticResource LegendText}"/>
+                <TextBlock Text="{loc:T X0118}" Style="{StaticResource LegendText}"/>
               </StackPanel>
               <StackPanel x:Name="LegCpuP" Grid.Row="0" Grid.Column="5"
                           Orientation="Horizontal" Background="Transparent" Cursor="Hand"
-                          ToolTip="点一下隐藏这条曲线，再点回来">
+                          ToolTip="{loc:T X0141}">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource HotBrush}"/>
-                <TextBlock Text="CPU 功耗" Style="{StaticResource LegendText}"/>
+                <TextBlock Text="{loc:T X0142}" Style="{StaticResource LegendText}"/>
               </StackPanel>
               <StackPanel x:Name="LegGpuP" Grid.Row="0" Grid.Column="6"
                           Orientation="Horizontal" Background="Transparent" Cursor="Hand"
-                          ToolTip="点一下隐藏这条曲线，再点回来">
+                          ToolTip="{loc:T X0141}">
                 <Border Style="{StaticResource LegendBar}" Background="{DynamicResource WarnBrush}"/>
-                <TextBlock Text="GPU 功耗" Style="{StaticResource LegendText}"/>
+                <TextBlock Text="{loc:T X0140}" Style="{StaticResource LegendText}"/>
               </StackPanel>
 
               <!-- 两行的行首标签：上面「图例」、下面「平均」。
                    上面那格不能空着 —— 只给第二行写标签，图例整体会被推右，
                    左上角留一块空白，看着像少画了东西。
                    两字同宽，所以这两行严格同起点，数值仍逐列落在图例正下方。 -->
-              <TextBlock Grid.Row="0" Grid.Column="0" Text="图例"
+              <TextBlock Grid.Row="0" Grid.Column="0" Text="{loc:T X0139}"
                          FontSize="11" FontWeight="Medium" Margin="0,0,10,0"
                          HorizontalAlignment="Right" VerticalAlignment="Center"
                          Foreground="{DynamicResource DimBrush}"/>
@@ -221,7 +222,7 @@
                    文字比图例小半档、颜色更暗（它是读数，不该和图例抢注意力）。
                    行首那个「平均」是必需的标注 —— 只有六个数和上方图例同色，
                    容易被读成"当前值"（悬停才有当前值，这行是整段时间的平均）。 -->
-              <TextBlock Grid.Row="1" Grid.Column="0" Text="平均"
+              <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:T X0138}"
                          FontSize="11" FontWeight="Medium" Margin="0,4,10,0"
                          HorizontalAlignment="Right" VerticalAlignment="Center"
                          Foreground="{DynamicResource DimBrush}"/>

@@ -74,9 +74,9 @@ internal sealed class KeyWatch
                 // ---- 三个键灯（便宜）：一次 attach 读三个，见 ReadLocks ----
                 var (caps, num, scroll) = ReadLocks();
 
-                Emit(ref _caps, caps, "caps", "大写锁定", caps ? "已开启" : "已关闭", caps ? "ok" : "off");
-                Emit(ref _num, num, "num", "数字键盘", num ? "已开启" : "已关闭", num ? "ok" : "off");
-                Emit(ref _scroll, scroll, "scroll", "滚动锁定", scroll ? "已开启" : "已关闭",
+                Emit(ref _caps, caps, "caps", Loc.T("大写锁定"), caps ? Loc.T("已开启") : Loc.T("已关闭"), caps ? "ok" : "off");
+                Emit(ref _num, num, "num", Loc.T("数字键盘"), num ? Loc.T("已开启") : Loc.T("已关闭"), num ? "ok" : "off");
+                Emit(ref _scroll, scroll, "scroll", Loc.T("滚动锁定"), scroll ? Loc.T("已开启") : Loc.T("已关闭"),
                      scroll ? "ok" : "off");
 
                 // ---- 触控板 / 麦克风（较贵，1 s 一次）----
@@ -85,12 +85,12 @@ internal sealed class KeyWatch
                     lastSlow = clock.ElapsedMilliseconds;
 
                     if (TouchpadEnabled() is { } pad)
-                        Emit(ref _touchpad, pad, "touchpad", "触控板", pad ? "已开启" : "已关闭",
+                        Emit(ref _touchpad, pad, "touchpad", Loc.T("触控板"), pad ? Loc.T("已开启") : Loc.T("已关闭"),
                              pad ? "ok" : "off");
 
                     // 静音是"要留神"的状态，用 warn（红）而不是灰 —— 灰读起来像"关闭了这项功能"
                     if (!_micBroken && MicMuted() is { } muted)
-                        Emit(ref _mic, muted, "mic", "麦克风", muted ? "已静音" : "已开启",
+                        Emit(ref _mic, muted, "mic", Loc.T("麦克风"), muted ? Loc.T("已静音") : Loc.T("已开启"),
                              muted ? "warn" : "ok");
                 }
             }

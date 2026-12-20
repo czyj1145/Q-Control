@@ -35,9 +35,9 @@ internal static class EcBlockUi
     ///    答案有两个 —— 现在退出（顶栏胶囊 / 设置「立即退出」），或让它别再自己起来
     ///    （设置「抑制原厂开机自启」）。只写"退出"等于每次开机都要再退一次。
     /// </summary>
-    public const string Note =
-        "原厂控制中心正在运行：EC 操作已暂停\n"
-        + "设置 › 原厂软件：可立即退出，或抑制它的开机自启";
+    public static string Note =>
+        Loc.T("原厂控制中心正在运行：EC 操作已暂停\n")
+        + Loc.T("设置 › 原厂软件：可立即退出，或抑制它的开机自启");
 
     /// <summary>
     /// 「这台机器的键盘背光不接管」（档案 `ec.backlight_mode: "none"`，现场机型：隐星 G15）。
@@ -46,9 +46,9 @@ internal static class EcBlockUi
     /// 它是一条硬件边界（`0x0100` 会把 EC 卡在半条命令上，只能拔电复位）。
     /// 所以第二行必须指向用户还能用的那条路（Fn 键 / 原厂控制中心），否则等于只说"不行"。
     /// </summary>
-    public const string BacklightNote =
-        "这台机器的键盘背光不接管：0x0100 会让它的 EC 卡住\n"
-        + "键盘亮度用 Fn 键调（固件自己管，原厂控制中心也没有这一项）";
+    public static string BacklightNote =>
+        Loc.T("这台机器的键盘背光不接管：0x0100 会让它的 EC 卡住\n")
+        + Loc.T("键盘亮度用 Fn 键调（固件自己管，原厂控制中心也没有这一项）");
 
     /// <summary>按当前状态置灰 / 恢复，并显示或收起说明行（默认文案见 <see cref="Note"/>）。</summary>
     public static void Apply(bool blocked, TextBlock? note, params FrameworkElement?[] areas)

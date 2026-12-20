@@ -154,9 +154,9 @@ public partial class CoolView
     private static string? LabelOf(string? key) => key switch
     {
         null => null,
-        "office" => "办公模式",
-        "game" => "游戏模式",
-        "beast" => "狂暴模式",
+        "office" => Loc.T("办公模式"),
+        "game" => Loc.T("游戏模式"),
+        "beast" => Loc.T("狂暴模式"),
         _ => key,
     };
 

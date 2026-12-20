@@ -28,25 +28,25 @@ public partial class MainWindow
     {
         var ok = await UiDialog.ConfirmAsync(
             this,
-            "以管理员身份重启？",
-            "EC 写入必须要管理员权限。同意 UAC 后，控制中心会换一个管理员进程重新起来，"
-            + "窗口会自动重开；当前这个只读实例会随即退出。",
-            okText: "重启并提权");
+            Loc.T("以管理员身份重启？"),
+            Loc.T("EC 写入必须要管理员权限。同意 UAC 后，控制中心会换一个管理员进程重新起来，")
+            + Loc.T("窗口会自动重开；当前这个只读实例会随即退出。"),
+            okText: Loc.T("重启并提权"));
         if (!ok) return;
 
         var result = UiElevate.RestartElevated(_lastPage);
         switch (result.Status)
         {
             case ElevateStatus.Started:
-                Toast("已请求管理员权限：同意 UAC 后窗口会自动重开");
+                Toast(Loc.T("已请求管理员权限：同意 UAC 后窗口会自动重开"));
                 break;
 
             case ElevateStatus.Cancelled:
-                Toast("已取消提权（UAC 上点了「否」）", ok: false);
+                Toast(Loc.T("已取消提权（UAC 上点了「否」）"), ok: false);
                 break;
 
             default:
-                Toast("提权失败：" + (result.Detail ?? "原因未知"), ok: false);
+                Toast(Loc.T("提权失败：") + (result.Detail ?? Loc.T("原因未知")), ok: false);
                 break;
         }
     }

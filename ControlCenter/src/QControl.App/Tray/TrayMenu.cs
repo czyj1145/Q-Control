@@ -556,12 +556,12 @@ internal sealed class TrayMenu : IDisposable
     {
         var items = new List<TrayMenuItem>
         {
-            new("打开控制中心", TrayCommand.Open),
+            new(Loc.T("打开控制中心"), TrayCommand.Open),
             TrayMenuItem.Sep,
-            new("锁定 Win 键（当前：关）", TrayCommand.WinKeyLock),
-            new("开机自启（当前：开）", TrayCommand.Autostart),
+            new(Loc.T("锁定 Win 键（当前：关）"), TrayCommand.WinKeyLock),
+            new(Loc.T("开机自启（当前：开）"), TrayCommand.Autostart),
             TrayMenuItem.Sep,
-            new("退出", TrayCommand.Quit),
+            new(Loc.T("退出"), TrayCommand.Quit),
         };
 
         var full = Path.GetFullPath(path);

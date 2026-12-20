@@ -24,7 +24,7 @@ namespace QControl.Boot;
 /// </summary>
 internal static class Program
 {
-    public const string ProductName = "Q-Control 控制中心";
+    public static string ProductName => UiLoc.T("Q-Control 控制中心");
 
     private const int ExitOk = 0;
     private const int ExitFailed = 1;
@@ -32,6 +32,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] argv)
     {
+        UiLoc.ConfigureFromSystem();
         var logPath = Log.Init();
         Log.Reset();
         Log.Info("QControl.Boot 启动 · 参数：" + string.Join(" ", argv));
@@ -92,25 +93,25 @@ internal static class Program
     {
         string temp;
         try { temp = Path.GetTempPath(); }
-        catch (Exception ex) { temp = "<异常：" + ex.Message + ">"; }
+        catch (Exception ex) { temp = UiLoc.T("<异常：") + ex.Message + ">"; }
 
         var lines = new List<string>
         {
-            $"{ProductName} · 绿色版引导器自检",
-            $"时间        : {DateTime.Now:yyyy-MM-dd HH:mm:ss}",
-            $"绿色版根    : {layout.RootDir}",
-            $"主程序目录  : {layout.AppDir}",
-            $"主程序      : {layout.MainExe ?? "(未找到)"}",
-            $"运行时      : {installed ?? "未安装（自检不要求安装）"}",
+            UiLoc.T($"{ProductName} · 绿色版引导器自检"),
+            UiLoc.T($"时间        : {DateTime.Now:yyyy-MM-dd HH:mm:ss}"),
+            UiLoc.T($"绿色版根    : {layout.RootDir}"),
+            UiLoc.T($"主程序目录  : {layout.AppDir}"),
+            UiLoc.T($"主程序      : {layout.MainExe ?? "(未找到)"}"),
+            UiLoc.T($"运行时      : {installed ?? "未安装（自检不要求安装）"}"),
             // 这两个是"自动安装失败"的两大外因，自检里直接给结论，省得再翻注册表：
             // 半残留 = MSI 已登记但 %ProgramFiles%\dotnet 下的文件不见了（/install 会空转）
-            $"半残留      : {(DotnetDesktopRuntime.IsHalfInstalled(null) ? "是（安装时会先走 /repair）" : "否")}",
-            $"挂起重启    : {(DotnetDesktopRuntime.RebootPending ? "是（建议先重启一次）" : "否")}",
-            $"程序目录    : {AppDomain.CurrentDomain.BaseDirectory}",
-            $"工作目录    : {SafeCurrentDirectory()}",
+            UiLoc.T($"半残留      : {(DotnetDesktopRuntime.IsHalfInstalled(null) ? "是（安装时会先走 /repair）" : "否")}"),
+            UiLoc.T($"挂起重启    : {(DotnetDesktopRuntime.RebootPending ? "是（建议先重启一次）" : "否")}"),
+            UiLoc.T($"程序目录    : {AppDomain.CurrentDomain.BaseDirectory}"),
+            UiLoc.T($"工作目录    : {SafeCurrentDirectory()}"),
             $"TEMP        : {temp}",
             $"日志        : {Log.LogPath}",
-            $"结果        : {(layout.Found ? "OK" : "FAILED：找不到主程序")}",
+            UiLoc.T($"结果        : {(layout.Found ? "OK" : "FAILED：找不到主程序")}"),
         };
 
         // 报告写在日志旁边（exe 目录优先），不依赖 TEMP —— 这台机器上 TEMP 可不可写
@@ -143,7 +144,7 @@ internal static class Program
     private static string SafeCurrentDirectory()
     {
         try { return Directory.GetCurrentDirectory(); }
-        catch (Exception ex) { return "<异常：" + ex.Message + ">"; }
+        catch (Exception ex) { return UiLoc.T("<异常：") + ex.Message + ">"; }
     }
 
     // ---------------------------------------------------------------- 截图（开发用）

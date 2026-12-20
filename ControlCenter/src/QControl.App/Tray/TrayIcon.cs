@@ -27,7 +27,7 @@ namespace QControl.App.Tray;
 /// </summary>
 internal sealed class TrayIcon : IDisposable
 {
-    private const string Caption = "Q-Control 控制中心";
+    private static string Caption => Loc.T("Q-Control 控制中心");
 
     // ---- 消息 ----
     private const uint WmApp = 0x8000;
@@ -187,7 +187,7 @@ internal sealed class TrayIcon : IDisposable
                 if (!created.CreateWindowAndIcon())
                 {
                     // 建不起来：把原因带出去，线程直接结束（没有消息循环要收）
-                    failure = created._error ?? "托盘窗口创建失败";
+                    failure = created._error ?? Loc.T("托盘窗口创建失败");
                     created = null;
                     ready.Set();
                     return;
@@ -233,7 +233,7 @@ internal sealed class TrayIcon : IDisposable
         error = failure;
         if (created is null && failure is null)
         {
-            error = "托盘线程 3 秒内未就绪";
+            error = Loc.T("托盘线程 3 秒内未就绪");
             Volatile.Write(ref abandon, 1);      // 让线程起来后自己摘图标退出
         }
         if (created is not null) created._thread = thread;
@@ -290,7 +290,7 @@ internal sealed class TrayIcon : IDisposable
             // 1410 = 类已注册（同进程第二次建托盘）—— 复用即可，不算失败
             if (err != 1410)
             {
-                _error = "RegisterClassEx 失败：" + err;
+                _error = Loc.T("RegisterClassEx 失败：") + err;
                 return false;
             }
         }
@@ -301,7 +301,7 @@ internal sealed class TrayIcon : IDisposable
                                0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, hInstance, IntPtr.Zero);
         if (_hwnd == IntPtr.Zero)
         {
-            _error = "CreateWindowEx 失败：" + Marshal.GetLastWin32Error();
+            _error = Loc.T("CreateWindowEx 失败：") + Marshal.GetLastWin32Error();
             return false;
         }
         AttachSelf(_hwnd);
@@ -309,7 +309,7 @@ internal sealed class TrayIcon : IDisposable
         _hicon = BuildGlyphIcon();
         if (_hicon == IntPtr.Zero)
         {
-            _error = "图标创建失败：" + Marshal.GetLastWin32Error();
+            _error = Loc.T("图标创建失败：") + Marshal.GetLastWin32Error();
             DestroyWindow(_hwnd);
             _hwnd = IntPtr.Zero;
             return false;
@@ -317,7 +317,7 @@ internal sealed class TrayIcon : IDisposable
 
         if (!AddIcon())
         {
-            _error = "Shell_NotifyIcon(NIM_ADD) 失败：" + Marshal.GetLastWin32Error();
+            _error = Loc.T("Shell_NotifyIcon(NIM_ADD) 失败：") + Marshal.GetLastWin32Error();
             // 这个分支 Start() 会把 created 置空、不会走 RemoveIcon：图标句柄必须在这里还掉，
             // 否则每次托盘注册失败都漏一个 HICON（2026-12-15 审查）。
             if (_hicon != IntPtr.Zero)
@@ -492,7 +492,7 @@ internal sealed class TrayIcon : IDisposable
     // ---------------------------------------------------------------- 菜单
 
     /// <summary>菜单元文本。每次点开菜单前重算，所以不会显示过期状态。</summary>
-    private static string AutoText() => "开机自启（当前：" + (ReadAuto() ? "开" : "关") + "）";
+    private static string AutoText() => Loc.T("开机自启（当前：") + (ReadAuto() ? Loc.T("开") : Loc.T("关")) + "）";
 
     private static bool ReadAuto()
     {
@@ -507,7 +507,7 @@ internal sealed class TrayIcon : IDisposable
         catch { return false; }
     }
 
-    private string WinLockText() => "锁定 Win 键（当前：" + (ReadWinLock() ? "开" : "关") + "）";
+    private string WinLockText() => Loc.T("锁定 Win 键（当前：") + (ReadWinLock() ? Loc.T("开") : Loc.T("关")) + "）";
 
     /// <summary>此刻该用哪套菜单配色（暗/亮）。读失败一律当暗色，不让它耽误弹菜单。</summary>
     private TrayPalette CurrentPalette()
@@ -522,12 +522,12 @@ internal sealed class TrayIcon : IDisposable
 
         var items = new List<TrayMenuItem>
         {
-            new("打开控制中心", TrayCommand.Open),
+            new(Loc.T("打开控制中心"), TrayCommand.Open),
             TrayMenuItem.Sep,
             new(WinLockText(), TrayCommand.WinKeyLock),
             new(AutoText(), TrayCommand.Autostart),
             TrayMenuItem.Sep,
-            new("退出", TrayCommand.Quit),
+            new(Loc.T("退出"), TrayCommand.Quit),
         };
 
         // 阻塞到用户选完（内部是嵌套消息循环，语义与 TrackPopupMenu 相同）
@@ -549,7 +549,7 @@ internal sealed class TrayIcon : IDisposable
     {
         var want = !ReadWinLock();
         var (ok, detail) = _setWinKeyLock(want);
-        ShowBalloon(ok ? (want ? "Win 键已锁定" : "Win 键已解锁") : "Win 键切换失败",
+        ShowBalloon(ok ? (want ? Loc.T("Win 键已锁定") : Loc.T("Win 键已解锁")) : Loc.T("Win 键切换失败"),
                     detail, ok);
     }
 
@@ -559,7 +559,7 @@ internal sealed class TrayIcon : IDisposable
         var (ok, detail) = _setAutostart(now);
         // 失败必须让用户看见：托盘菜单里点一下没反应是最糟的反馈。
         // 成功也给一条 —— 用户需要知道"下次开机会自己起来"这件事已经成立。
-        ShowBalloon(ok ? (now ? "开机自启已开启" : "开机自启已关闭") : "开机自启设置失败",
+        ShowBalloon(ok ? (now ? Loc.T("开机自启已开启") : Loc.T("开机自启已关闭")) : Loc.T("开机自启设置失败"),
                     detail, ok);
     }
 

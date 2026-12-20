@@ -102,10 +102,13 @@ public static class Loc
     }
 
     /// <summary>翻译一段文案：中文模式原样返回；英文模式查词典，查不到原样返回。</summary>
-    public static string T(string? text)
+    public static string T(string? text) => TranslateIn(Current, text);
+
+    /// <summary>按指定语言翻译，不改进程级 Current（纯函数，测试用）。</summary>
+    public static string TranslateIn(UiLanguage language, string? text)
     {
         if (string.IsNullOrEmpty(text)) return text ?? "";
-        if (Current != UiLanguage.En || !HasCjk(text)) return text;
+        if (language != UiLanguage.En || !HasCjk(text)) return text;
         return Translate(text, depth: 0);
     }
 

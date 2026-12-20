@@ -31,12 +31,12 @@ internal partial class CpuTuningPanel : UserControl
 
     private static readonly (string Plane, string Label, string Tip)[] VoltPlanes =
     [
-        ("core", "Core", "Core 平面：CPU 核心。主力欠压项，掉压先表现为算错 / 蓝屏"),
-        ("cache", "P Cache", "P Cache 平面：P 核缓存 / Ring（MSR 0x150 的 Cache 域）。掉压往往先从这里崩"),
-        ("e_cache", "E Cache", "E Cache 平面：E 核 L2 缓存（Atom L2 平面）"),
-        ("gt", "GT", "GT 平面：核显 slice，独显直连下基本不影响"),
-        ("gt_unslice", "GT Unslice", "GT Unslice 平面：核显未切片域 / 媒体引擎，编解码与显示用"),
-        ("sa", "SA", "SA 平面：System Agent（内存控制器 / PCIe），压太狠先表现为内存不稳"),
+        ("core", "Core", Loc.T("Core 平面：CPU 核心。主力欠压项，掉压先表现为算错 / 蓝屏")),
+        ("cache", "P Cache", Loc.T("P Cache 平面：P 核缓存 / Ring（MSR 0x150 的 Cache 域）。掉压往往先从这里崩")),
+        ("e_cache", "E Cache", Loc.T("E Cache 平面：E 核 L2 缓存（Atom L2 平面）")),
+        ("gt", "GT", Loc.T("GT 平面：核显 slice，独显直连下基本不影响")),
+        ("gt_unslice", "GT Unslice", Loc.T("GT Unslice 平面：核显未切片域 / 媒体引擎，编解码与显示用")),
+        ("sa", "SA", Loc.T("SA 平面：System Agent（内存控制器 / PCIe），压太狠先表现为内存不稳")),
     ];
 
     private string _active = "c1";
@@ -274,7 +274,7 @@ internal partial class CpuTuningPanel : UserControl
                 Cursor = Cursors.Hand,
                 Margin = new Thickness(12, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = "改这套的名字",
+                ToolTip = Loc.T("改这套的名字"),
             };
             pencil.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
             // ⚠️ 改名交互**定稿**（2026-11-29 21:25 用户拍板）：
@@ -343,7 +343,7 @@ internal partial class CpuTuningPanel : UserControl
                 Tag = key,
                 Style = (Style)FindResource("PlanRow"),
                 Height = 41,   // 与电源计划行同高；定死后 TextBox 进出不会撑高这一行
-                ToolTip = "点这一行切到这套配置（立即写进 CPU）",
+                ToolTip = Loc.T("点这一行切到这套配置（立即写进 CPU）"),
             };
             button.Click += (_, _) =>
             {
@@ -565,8 +565,8 @@ internal partial class CpuTuningPanel : UserControl
 
         if (parts.Count > 0)
         {
-            BiosLine.Text = $"固件（BIOS）已写入的电压偏移：{string.Join(" · ", parts)}。"
-                            + "选择「不偏移」时不写入该项，偏移由固件维持。";
+            BiosLine.Text = Loc.T($"固件（BIOS）已写入的电压偏移：{string.Join(" · ", parts)}。")
+                            + Loc.T("选择「不偏移」时不写入该项，偏移由固件维持。");
             BiosLine.Visibility = Visibility.Visible;
             return;
         }
@@ -622,37 +622,37 @@ internal partial class CpuTuningPanel : UserControl
         StateLine.Visibility = locked || !p.CpuEnabled || !hasWallBase || !msrOk || capped
             ? Visibility.Visible : Visibility.Collapsed;
         if (tsOn)
-            StateLine.Text = "ThrottleStop 正在运行：功耗墙与偏移电压由它接管 —— 下面显示的是你这一套配置自己存的值，"
-                             + "不是它此刻的设定。想在这里调，先退出它。";
+            StateLine.Text = Loc.T("ThrottleStop 正在运行：功耗墙与偏移电压由它接管 —— 下面显示的是你这一套配置自己存的值，")
+                             + Loc.T("不是它此刻的设定。想在这里调，先退出它。");
         else if (xtuOn)
-            StateLine.Text = "Intel XTU 正在运行：功耗墙与偏移电压由它接管 —— "
-                             + "这里写入的值会被它随后改回，界面显示的是你这一套配置自己存的值。"
-                             + "想在这里调，先退出 XTU。";
+            StateLine.Text = Loc.T("Intel XTU 正在运行：功耗墙与偏移电压由它接管 —— ")
+                             + Loc.T("这里写入的值会被它随后改回，界面显示的是你这一套配置自己存的值。")
+                             + Loc.T("想在这里调，先退出 XTU。");
         else if (!p.CpuEnabled)
-            StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
+            StateLine.Text = Loc.T("CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。");
         else if (!msrOk)
-            StateLine.Text = $"当前在用「{name2}」。MSR 通道现在不可用"
+            StateLine.Text = Loc.T($"当前在用「{name2}」。MSR 通道现在不可用")
                              + (p.TuneReason is { Length: > 0 } why ? $"（{why}）" : "")
-                             + "；下面可以先改配置，点「重读通道」或等它自动恢复后再应用。";
+                             + Loc.T("；下面可以先改配置，点「重读通道」或等它自动恢复后再应用。");
         else if (!hasWallBase)
-            StateLine.Text = $"当前在用「{name2}」。这套还没有功耗墙记录，也读不到 CPU 当前墙；这里只能调欠压。";
+            StateLine.Text = Loc.T($"当前在用「{name2}」。这套还没有功耗墙记录，也读不到 CPU 当前墙；这里只能调欠压。");
         else if (!wallSaved)
         {
             // 这不是"读取出错"，是这套配置还没存过完整的墙：滑块上摆的是固件那份
             // （DPTF / MCHBAR），点「应用」之前 CPU 实际还是原来的墙 —— 必须说清，
             // 否则界面写 110 / 157、CPU 跑 80 / 80，就成了骗人。
-            var what = _pl1 is null && _pl2 is null ? "还没设过功耗墙" : "的 PL2 还没设";
-            StateLine.Text = $"当前在用「{name2}」。这套{what}，滑块上是固件默认 "
-                             + $"{_basePl1} / {_basePl2} W；点「应用」会成对写入并存进这套"
-                             + "（在那之前 CPU 仍按原来的墙跑）。";
+            var what = _pl1 is null && _pl2 is null ? Loc.T("还没设过功耗墙") : Loc.T("的 PL2 还没设");
+            StateLine.Text = Loc.T($"当前在用「{name2}」。这套{what}，滑块上是固件默认 ")
+                             + Loc.T($"{_basePl1} / {_basePl2} W；点「应用」会成对写入并存进这套")
+                             + Loc.T("（在那之前 CPU 仍按原来的墙跑）。");
         }
         else
             StateLine.Text = p.DptfPl1 is { } cap
-                ? $"当前在用「{name2}」。固件按系统模式给出的上限是 {cap} W —— "
+                ? Loc.T($"当前在用「{name2}」。固件按系统模式给出的上限是 {cap} W —— ")
                   + (_basePl1 is { } minePl && minePl > cap
-                        ? $"这套设的 {minePl} W 高于它，实际仍只有 {cap} W。"
-                        : "这套设的值更严，实际按这套跑。")
-                : $"当前在用「{name2}」。读不到固件那份上限（实际值以 CPU 里的 MSR 为准）。";
+                        ? Loc.T($"这套设的 {minePl} W 高于它，实际仍只有 {cap} W。")
+                        : Loc.T("这套设的值更严，实际按这套跑。"))
+                : Loc.T($"当前在用「{name2}」。读不到固件那份上限（实际值以 CPU 里的 MSR 为准）。");
 
         // ⚠️ ApplyButton 不在这里直给：PL2 低于 PL1 时即使通道可用也不能点「应用」
         SetBiosLine(p);
@@ -741,7 +741,7 @@ internal partial class CpuTuningPanel : UserControl
 
         if (name.Length is 0 or > 16)
         {
-            Notice?.Invoke("名字要 1~16 个字（改名字只影响显示，不影响配置）", false);
+            Notice?.Invoke(Loc.T("名字要 1~16 个字（改名字只影响显示，不影响配置）"), false);
             return;
         }
         if (name == label.Text || _api is null) return;
@@ -755,14 +755,14 @@ internal partial class CpuTuningPanel : UserControl
             {
                 if (!r.Ok)
                 {
-                    Notice?.Invoke(r.Why("改名失败"), false);
+                    Notice?.Invoke(r.Why(Loc.T("改名失败")), false);
                     return;
                 }
                 label.Text = name;
                 ConfigRenamed?.Invoke(key, name);
-                Notice?.Invoke($"已改名为「{name}」", true);
+                Notice?.Invoke(Loc.T($"已改名为「{name}」"), true);
             },
-            () => Notice?.Invoke("改名失败：没写进去。", false));
+            () => Notice?.Invoke(Loc.T("改名失败：没写进去。"), false));
     }
 
     /// <summary>
@@ -780,8 +780,8 @@ internal partial class CpuTuningPanel : UserControl
             {
                 var live = p.AmdLive;
                 var ok = live?["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
-                var why = live?["error"] is JsonValue ev && ev.TryGetValue<string>(out var es) ? es : "原因未知";
-                Notice?.Invoke(ok ? "已重新读取 SMU 限值。" : "读取仍失败：" + why, ok);
+                var why = live?["error"] is JsonValue ev && ev.TryGetValue<string>(out var es) ? es : Loc.T("原因未知");
+                Notice?.Invoke(ok ? Loc.T("已重新读取 SMU 限值。") : Loc.T("读取仍失败：") + why, ok);
             });
             return;
         }
@@ -789,8 +789,8 @@ internal partial class CpuTuningPanel : UserControl
         {
             var ok = p.PlAvailable || p.VoltAvailable || p.MmioPl2 is not null;
             Notice?.Invoke(ok
-                ? "通道已重新打开。"
-                : "通道仍不可用：" + (p.TuneReason ?? "原因未知") + "（驱动没装或不是管理员时只能重装 PawnIO）。", ok);
+                ? Loc.T("通道已重新打开。")
+                : Loc.T("通道仍不可用：") + (p.TuneReason ?? Loc.T("原因未知")) + Loc.T("（驱动没装或不是管理员时只能重装 PawnIO）。"), ok);
         });
     }
 
@@ -800,7 +800,7 @@ internal partial class CpuTuningPanel : UserControl
         if (_busy || _api is null || key == _active) return;
         var api = _api;
         Write(() => api.Post("/api/power/cpu-config", new JsonObject { ["active"] = key }),
-              r => { if (!r.Ok) Notice?.Invoke(r.Why("切换失败"), false); });
+              r => { if (!r.Ok) Notice?.Invoke(r.Why(Loc.T("切换失败")), false); });
     }
 
     /// <summary>把滑块写进 CPU，并记进当前这套配置。</summary>
@@ -862,7 +862,7 @@ internal partial class CpuTuningPanel : UserControl
 
         if (changed == 0)
         {
-            Notice?.Invoke("这套没有改动：滑块上的值和配置里存的一样。", false);
+            Notice?.Invoke(Loc.T("这套没有改动：滑块上的值和配置里存的一样。"), false);
             return;
         }
 
@@ -882,8 +882,8 @@ internal partial class CpuTuningPanel : UserControl
                 if (v.Res is not { } res)
                 {
                     Notice?.Invoke(v.Ts
-                        ? "ThrottleStop 正在运行：请先退出它，再在此调整。"
-                        : "Intel XTU 正在运行：请先退出，再在此调整。", false);
+                        ? Loc.T("ThrottleStop 正在运行：请先退出它，再在此调整。")
+                        : Loc.T("Intel XTU 正在运行：请先退出，再在此调整。"), false);
                     return;
                 }
                 // ⚠️ 别写进 StateLine：那一行常态是收起的（只在接管 / 总开关关着时露脸），
@@ -891,7 +891,7 @@ internal partial class CpuTuningPanel : UserControl
                 // ⚠️ 后端可能同时带回固件侧上限告警（MSR 写了但 DPTF 更严）：必须原样说出来，
                 //    不能只写"已生效"——那正是用户报「PL1 设了没用」时最误导的一句。
                 var warn = res.Raw?["warning"] is JsonValue wv && wv.TryGetValue<string>(out var ws) ? ws : null;
-                Notice?.Invoke(res.Ok ? $"已写进「{name}」。" + (warn ?? "") : res.Why("应用失败"),
+                Notice?.Invoke(res.Ok ? Loc.T($"已写进「{name}」。") + (warn ?? "") : res.Why(Loc.T("应用失败")),
                                res.Ok && warn is null);
             });
     }
@@ -938,13 +938,13 @@ internal partial class CpuTuningPanel : UserControl
 
             var r = api.Post("/api/power/cpu-config", body);
             var okNote = writeWalls
-                ? $"「{name}」已恢复初始值 {d1} / {d2} W；六路偏移电压已写回 0 mV。"
+                ? Loc.T($"「{name}」已恢复初始值 {d1} / {d2} W；六路偏移电压已写回 0 mV。")
                 : defaultPairError is not null
-                    ? $"「{name}」六路偏移电压已写回 0 mV（初始值 PL2 低于 PL1，功耗墙维持当前值）。"
-                    : $"「{name}」六路偏移电压已写回 0 mV（本机无初始功耗墙记录，功耗墙维持当前值）。";
+                    ? Loc.T($"「{name}」六路偏移电压已写回 0 mV（初始值 PL2 低于 PL1，功耗墙维持当前值）。")
+                    : Loc.T($"「{name}」六路偏移电压已写回 0 mV（本机无初始功耗墙记录，功耗墙维持当前值）。");
             var warn = r.Raw?["warning"] is JsonValue wv && wv.TryGetValue<string>(out var ws) ? ws : null;
             return (ok: r.Ok && warn is null,
-                    note: r.Ok ? okNote + (warn is null ? "" : "；" + warn) : r.Why("复位失败"));
+                    note: r.Ok ? okNote + (warn is null ? "" : "；" + warn) : r.Why(Loc.T("复位失败")));
         }, v => Notice?.Invoke(v.note, v.ok));
     }
 
@@ -970,14 +970,14 @@ internal partial class CpuTuningPanel : UserControl
         AmdBlock.Visibility = _amd ? Visibility.Visible : Visibility.Collapsed;
 
         ApplyButton.ToolTip = _amd
-            ? "把滑块上的 SPL / sPPT / fPPT 写进 EC（SMU 回读确认），并记进当前这套配置"
-            : "把滑块上的改动写进 CPU（MSR 0x610 / 0x150），并记进当前这套配置";
+            ? Loc.T("把滑块上的 SPL / sPPT / fPPT 写进 EC（SMU 回读确认），并记进当前这套配置")
+            : Loc.T("把滑块上的改动写进 CPU（MSR 0x610 / 0x150），并记进当前这套配置");
         ResetButton.ToolTip = _amd
-            ? "恢复本套为固件默认：释放 EC 覆盖（写回 0/0/0）并清掉这一套的保存值"
-            : "恢复本套的初始值（配置 1 / 2 / 3 分别为 110 / 55 / 35 W）；偏移电压保持不变（「不偏移」不执行写入）";
+            ? Loc.T("恢复本套为固件默认：释放 EC 覆盖（写回 0/0/0）并清掉这一套的保存值")
+            : Loc.T("恢复本套的初始值（配置 1 / 2 / 3 分别为 110 / 55 / 35 W）；偏移电压保持不变（「不偏移」不执行写入）");
         RetryButton.ToolTip = _amd
-            ? "重新读取 SMU 当前限值"
-            : "重新打开 MSR / MCHBAR 通道（驱动重装、睡眠唤醒后读不到时用）";
+            ? Loc.T("重新读取 SMU 当前限值")
+            : Loc.T("重新打开 MSR / MCHBAR 通道（驱动重装、睡眠唤醒后读不到时用）");
     }
 
     private void RenderConfigRows(LocalApi.CpuPowerInfo p)
@@ -998,7 +998,7 @@ internal partial class CpuTuningPanel : UserControl
                     var s3 = Int(cfg, "fppt_w");
                     _vals[key].Text = s1 is { } a
                         ? $"{a}" + (s2 is { } b ? $" / {b}" : "") + (s3 is { } c ? $" / {c}" : "") + " W"
-                        : "固件默认";
+                        : Loc.T("固件默认");
                 }
                 else
                 {
@@ -1069,13 +1069,13 @@ internal partial class CpuTuningPanel : UserControl
         // 未适配机型没有供电暂停策略：电池供电的 BlockReason 不能盖住"机型未适配"的说明。
         var powerReason = p.AmdSupported ? p.CpuPowerReason : null;
         _amdSaveOnly = powerReason is not null;
-        ApplyButton.Content = _amdSaveOnly ? "保存" : "应用";
+        ApplyButton.Content = _amdSaveOnly ? Loc.T("保存") : Loc.T("应用");
         ApplyButton.ToolTip = _amdSaveOnly
-            ? "保存到当前配置，不改变电池供电时的功耗；接入交流电后自动应用当前选中的配置"
-            : "把滑块上的 SPL / sPPT / fPPT 应用到当前配置并保存";
+            ? Loc.T("保存到当前配置，不改变电池供电时的功耗；接入交流电后自动应用当前选中的配置")
+            : Loc.T("把滑块上的 SPL / sPPT / fPPT 应用到当前配置并保存");
         ResetButton.ToolTip = _amdSaveOnly
-            ? "删除本套自定义参数，当前不改变功耗；接入交流电并使用该配置时跟随固件默认"
-            : "恢复本套为固件默认并清掉自定义参数";
+            ? Loc.T("删除本套自定义参数，当前不改变功耗；接入交流电并使用该配置时跟随固件默认")
+            : Loc.T("恢复本套为固件默认并清掉自定义参数");
 
         EditBlock.IsEnabled = _canEdit;
         ResetButton.IsEnabled = _canEdit && !_busy;
@@ -1094,30 +1094,30 @@ internal partial class CpuTuningPanel : UserControl
         {
             var unsupportedWhy = p.AmdLive?["error"] is JsonValue uv && uv.TryGetValue<string>(out var us)
                 ? us.TrimEnd('。') : null;
-            StateLine.Text = "当前 AMD 机型尚未完成适配：CPU 功耗配置只对已标定的机型开放（本机不写入）"
+            StateLine.Text = Loc.T("当前 AMD 机型尚未完成适配：CPU 功耗配置只对已标定的机型开放（本机不写入）")
                              + (unsupportedWhy is { Length: > 0 } ? $"（{unsupportedWhy}）" : "") + "。";
         }
         else if (!p.CpuEnabled)
-            StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
+            StateLine.Text = Loc.T("CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。");
         else if (!liveOk)
         {
             var why = p.AmdLive?["error"] is JsonValue ev && ev.TryGetValue<string>(out var es) ? es : null;
-            StateLine.Text = $"当前在用「{name2}」。SMU 限值现在读不到"
+            StateLine.Text = Loc.T($"当前在用「{name2}」。SMU 限值现在读不到")
                              + (why is { Length: > 0 } ? $"（{why}）" : "")
-                             + "；下面可以先改配置，点「重读通道」或等它自动恢复后再应用。";
+                             + Loc.T("；下面可以先改配置，点「重读通道」或等它自动恢复后再应用。");
         }
         else if (!hasBase)
-            StateLine.Text = $"当前在用「{name2}」。这套还没有配置记录，也读不到固件当前限值；等 SMU 通道恢复后再调。";
+            StateLine.Text = Loc.T($"当前在用「{name2}」。这套还没有配置记录，也读不到固件当前限值；等 SMU 通道恢复后再调。");
         else if (!_amdSaved)
         {
             var ls = liveOk ? RoundNum(p.AmdLive, "stapm_w") : null;
             var lsp = liveOk ? RoundNum(p.AmdLive, "slow_w") : null;
             var lf = liveOk ? RoundNum(p.AmdLive, "fast_w") : null;
             var liveText = ls is { } a && lsp is { } b && lf is { } c
-                ? $"当前按固件默认运行（SPL {a} / sPPT {b} / fPPT {c} W）。"
-                : "当前按固件默认运行。";
-            StateLine.Text = $"当前在用「{name2}」。这套还没配过，滑块上是初始值 SPL {_baseSpl} / sPPT {_baseSppt} / fPPT {_baseFppt} W；"
-                             + liveText + "点「应用」会写入 EC 并保存。";
+                ? Loc.T($"当前按固件默认运行（SPL {a} / sPPT {b} / fPPT {c} W）。")
+                : Loc.T("当前按固件默认运行。");
+            StateLine.Text = Loc.T($"当前在用「{name2}」。这套还没配过，滑块上是初始值 SPL {_baseSpl} / sPPT {_baseSppt} / fPPT {_baseFppt} W；")
+                             + liveText + Loc.T("点「应用」会写入 EC 并保存。");
         }
         else
         {
@@ -1128,9 +1128,9 @@ internal partial class CpuTuningPanel : UserControl
                           && (Math.Abs(a - _baseSpl!.Value) > 0.5 || Math.Abs(b - _baseSppt!.Value) > 0.5
                               || Math.Abs(c - _baseFppt!.Value) > 0.5);
             StateLine.Text = differs
-                ? $"当前在用「{name2}」。这套存的是 SPL {_baseSpl} / sPPT {_baseSppt} / fPPT {_baseFppt} W，"
-                  + $"但 SMU 当前读回 SPL {ls} / sPPT {lsp} / fPPT {lf} W —— 可能写入未生效或有其他控制源覆盖。"
-                : $"当前在用「{name2}」。这套已写入 EC：SPL {_baseSpl} / sPPT {_baseSppt} / fPPT {_baseFppt} W。";
+                ? Loc.T($"当前在用「{name2}」。这套存的是 SPL {_baseSpl} / sPPT {_baseSppt} / fPPT {_baseFppt} W，")
+                  + Loc.T($"但 SMU 当前读回 SPL {ls} / sPPT {lsp} / fPPT {lf} W —— 可能写入未生效或有其他控制源覆盖。")
+                : Loc.T($"当前在用「{name2}」。这套已写入 EC：SPL {_baseSpl} / sPPT {_baseSppt} / fPPT {_baseFppt} W。");
         }
 
         RefreshAmdPairState();
@@ -1156,15 +1156,15 @@ internal partial class CpuTuningPanel : UserControl
         var (spl, sppt, fppt) = ShownAmd();
         string? error = null;
         if (spl is < AmdCpuProfile.MinW or > AmdCpuProfile.SplMaxW)
-            error = $"SPL 需在 {AmdCpuProfile.MinW}–{AmdCpuProfile.SplMaxW} W 之间。";
+            error = Loc.T($"SPL 需在 {AmdCpuProfile.MinW}–{AmdCpuProfile.SplMaxW} W 之间。");
         else if (sppt is < AmdCpuProfile.MinW or > AmdCpuProfile.SpptMaxW)
-            error = $"sPPT 需在 {AmdCpuProfile.MinW}–{AmdCpuProfile.SpptMaxW} W 之间。";
+            error = Loc.T($"sPPT 需在 {AmdCpuProfile.MinW}–{AmdCpuProfile.SpptMaxW} W 之间。");
         else if (fppt is < AmdCpuProfile.MinW or > AmdCpuProfile.HardFpptMaxW)
-            error = $"fPPT 需在 {AmdCpuProfile.MinW}–{AmdCpuProfile.HardFpptMaxW} W 之间。";
+            error = Loc.T($"fPPT 需在 {AmdCpuProfile.MinW}–{AmdCpuProfile.HardFpptMaxW} W 之间。");
         else if (sppt > fppt)
-            error = "sPPT 不能高于 fPPT：高于时 EC 会按 fPPT 跑，这一项不会生效。";
+            error = Loc.T("sPPT 不能高于 fPPT：高于时 EC 会按 fPPT 跑，这一项不会生效。");
         var warn = error ?? (fppt > AmdCpuProfile.NormalFpptMaxW
-            ? $"fPPT {fppt} W 高于常规上限 {AmdCpuProfile.NormalFpptMaxW} W：应用前需要二次确认。"
+            ? Loc.T($"fPPT {fppt} W 高于常规上限 {AmdCpuProfile.NormalFpptMaxW} W：应用前需要二次确认。")
             : null);
         AmdWarn.Text = warn ?? "";
         AmdWarn.Visibility = warn is null ? Visibility.Collapsed : Visibility.Visible;
@@ -1177,7 +1177,7 @@ internal partial class CpuTuningPanel : UserControl
         if (_busy || _api is null) return;
         if (_baseSpl is null || _baseSppt is null || _baseFppt is null)
         {
-            Notice?.Invoke("SMU 限值尚未读到，暂时不能应用；请先点「重读通道」或等通道恢复。", false);
+            Notice?.Invoke(Loc.T("SMU 限值尚未读到，暂时不能应用；请先点「重读通道」或等通道恢复。"), false);
             return;
         }
         var (spl, sppt, fppt) = ShownAmd();
@@ -1189,17 +1189,17 @@ internal partial class CpuTuningPanel : UserControl
         var changed = !_amdSaved || spl != _baseSpl || sppt != _baseSppt || fppt != _baseFppt;
         if (!changed)
         {
-            Notice?.Invoke("这套没有改动：滑块上的值和配置里存的一样。", false);
+            Notice?.Invoke(Loc.T("这套没有改动：滑块上的值和配置里存的一样。"), false);
             return;
         }
         if (fppt > AmdCpuProfile.NormalFpptMaxW)
         {
-            var ok = await UiDialog.ConfirmAsync(this, "fPPT 高于常规上限",
-                $"fPPT 设为 {fppt} W，高于常规上限 {AmdCpuProfile.NormalFpptMaxW} W（硬上限 {AmdCpuProfile.HardFpptMaxW} W）。\n"
+            var ok = await UiDialog.ConfirmAsync(this, Loc.T("fPPT 高于常规上限"),
+                Loc.T($"fPPT 设为 {fppt} W，高于常规上限 {AmdCpuProfile.NormalFpptMaxW} W（硬上限 {AmdCpuProfile.HardFpptMaxW} W）。\n")
                 + (_amdSaveOnly
-                    ? "此参数将在接入交流电后生效，更高的峰值功耗意味着更高的温度与供电压力，确认要保存吗？"
-                    : "更高的峰值功耗意味着更高的温度与供电压力，确认要继续写入吗？"),
-                _amdSaveOnly ? "保存" : "写入", "取消", danger: true);
+                    ? Loc.T("此参数将在接入交流电后生效，更高的峰值功耗意味着更高的温度与供电压力，确认要保存吗？")
+                    : Loc.T("更高的峰值功耗意味着更高的温度与供电压力，确认要继续写入吗？")),
+                _amdSaveOnly ? Loc.T("保存") : Loc.T("写入"), Loc.T("取消"), danger: true);
             if (!ok) return;
         }
 
@@ -1215,7 +1215,7 @@ internal partial class CpuTuningPanel : UserControl
         Write(() => api.Post("/api/power/cpu-config", body), r =>
         {
             var msg = r.Raw?["message"] is JsonValue mv && mv.TryGetValue<string>(out var ms) ? ms : null;
-            Notice?.Invoke(r.Ok ? (msg ?? $"已写进「{name}」并生效。") : r.Why("应用失败"), r.Ok);
+            Notice?.Invoke(r.Ok ? (msg ?? Loc.T($"已写进「{name}」并生效。")) : r.Why(Loc.T("应用失败")), r.Ok);
         });
     }
 
@@ -1229,7 +1229,7 @@ internal partial class CpuTuningPanel : UserControl
         Write(() => api.Post("/api/power/cpu-config", new JsonObject { ["key"] = key, ["action"] = "reset" }), r =>
         {
             var msg = r.Raw?["message"] is JsonValue mv && mv.TryGetValue<string>(out var ms) ? ms : null;
-            Notice?.Invoke(r.Ok ? (msg ?? $"「{name}」已恢复固件默认。") : r.Why("复位失败"), r.Ok);
+            Notice?.Invoke(r.Ok ? (msg ?? Loc.T($"「{name}」已恢复固件默认。")) : r.Why(Loc.T("复位失败")), r.Ok);
         });
     }
 

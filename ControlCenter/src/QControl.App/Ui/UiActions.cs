@@ -10,7 +10,7 @@ internal readonly record struct ActResult(bool Ok, string? Error, JsonObject? Ra
     public static ActResult Fail(string error) => new(false, error, null);
 
     /// <summary>给用户看的失败原因：后端给的就用它，没有才用兜底文案。</summary>
-    public string Why(string fallback) => string.IsNullOrWhiteSpace(Error) ? fallback : Error!;
+    public string Why(string fallback) => Loc.T(string.IsNullOrWhiteSpace(Error) ? fallback : Error!);
 }
 
 /// <summary>
@@ -34,7 +34,7 @@ internal static class UiActions
 {
     public static ActResult Post(AppState? state, string path, JsonObject? body = null, bool quiet = false)
     {
-        if (state is null) return ActResult.Fail("后端没有初始化（没找到 model.json 或启动失败），写操作不可用");
+        if (state is null) return ActResult.Fail(Loc.T("后端没有初始化（没找到 model.json 或启动失败），写操作不可用"));
 
         ApiResponse? response;
         try
@@ -48,11 +48,11 @@ internal static class UiActions
         }
         catch (Exception e)
         {
-            return ActResult.Fail("调用失败：" + e.Message);
+            return ActResult.Fail(Loc.T("调用失败：") + e.Message);
         }
 
         // null = 路由表里有这条、但 PostHandlers 没接 —— 与 HTTP 侧的 501 同义
-        if (response is null) return ActResult.Fail($"{path} 还没有实现");
+        if (response is null) return ActResult.Fail(Loc.T($"{path} 还没有实现"));
 
         JsonObject? node = null;
         try
@@ -67,7 +67,7 @@ internal static class UiActions
         var error = Str(node?["error"]);
 
         if (response.Status == 403)
-            return new ActResult(false, error ?? "写入被拒绝（需要管理员权限，或这台机型没有 verified 标定）", node);
+            return new ActResult(false, error ?? Loc.T("写入被拒绝（需要管理员权限，或这台机型没有 verified 标定）"), node);
 
         if (response.Status != 200)
             return new ActResult(false, error ?? $"HTTP {response.Status}", node);
@@ -80,7 +80,7 @@ internal static class UiActions
             //    `ok:false` 是**正常态**（OSD 让位原厂 / 设置里关了 / 1.5 秒内重复），
             //    记成 ERR 会让日志里每次切档都多一条看着像故障的行（2026-11-28 修）。
             Console.Error.WriteLine($"[ui] POST {path} 失败：{error ?? "（后端没给原因）"}");
-        return new ActResult(ok, ok ? null : error ?? "失败", node);
+        return new ActResult(ok, ok ? null : error ?? Loc.T("失败"), node);
     }
 
     private static string? Str(JsonNode? n)

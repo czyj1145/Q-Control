@@ -53,6 +53,7 @@ public sealed partial class AppState
             ["autostart"] = auto,
             ["start_mode"] = Str(_model.Get("ui", "start_mode")) ?? "window",
             ["theme"] = Str(_model.Get("ui", "theme")) ?? "dark",
+            ["language"] = Loc.NormalizeSetting(Str(_model.Get("ui", "language"))),
             ["ec_capable"] = dev.EcCapable,
             ["ec_default"] = dev.EcDefault,
             ["ec_writes"] = dev.WritesAllowed,
@@ -292,6 +293,18 @@ public sealed partial class AppState
             var t = rawTheme is "dark" or "light" or "auto" ? rawTheme : "dark";
             Save(["ui", "theme"], JsonValue.Create(t));
             outObj["theme"] = t;
+        }
+
+        // 界面语言：auto = 跟随系统（中文/繁中→中文，其余→英文）；zh / en 手动指定。
+        // 这里同时切进程内 Loc，后端随后拼的提示/错误也立刻用新语言。
+        if (body["language"] is JsonValue lv && lv.TryGetValue<string>(out var rawLang))
+        {
+            var lang = Loc.NormalizeSetting(rawLang);
+            Save(["ui", "language"], JsonValue.Create(lang));
+            Loc.Configure(lang);
+            // 硬件档案文案是采集时生成并缓存的：换语言后丢掉旧缓存，下一次读取按新语言重采
+            lock (_hwLock) _hwProfile = null;
+            outObj["language"] = lang;
         }
 
         // ---- 提示条归属（presets.ui.osd_mode；2026-12-12 起五选一）----
@@ -1251,7 +1264,7 @@ public sealed partial class AppState
         if (!lifted) return;
 
         // ⚠️ 采集/观察进行中**不许自动接管曲线**（2026-12-06）：
-        //    采集的前提是"我们不要自己在写"（见 CpuLoadProbe / MachineObserve 的说明），
+        //    采集的前提是"我们不要自己在写"（见 MachineObserve 的说明），
         //    曲线一起，每拍一条 UFA 会把转速与温度全带偏；观察那一段更是要求一个字节都不写。
         //    原厂中途退出时这条闸门会抬起，别顺手把曲线接回来 —— 等采完由采集自己恢复。
         if (AdoptStep > 0 || Observing) return;

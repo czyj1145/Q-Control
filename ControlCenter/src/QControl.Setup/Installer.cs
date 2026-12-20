@@ -40,7 +40,7 @@ internal static class Installer
                                IProgress<SetupProgress>? progress, CancellationToken ct)
     {
         if (!Payload.HasPayload)
-            throw new SetupException("安装包里没有程序文件（payload.zip 缺失）。这是打包错误，请重新获取安装包。");
+            throw new SetupException(UiLoc.T("安装包里没有程序文件（payload.zip 缺失）。这是打包错误，请重新获取安装包。"));
 
         var installDir = o.InstallDir;
         // 覆盖安装 vs 全新安装、以及"装前的版本"都必须在动文件**之前**取：
@@ -74,30 +74,30 @@ internal static class Installer
         }
 
         // ---- 1. 先让正在跑的实例自己退出 -------------------------------------
-        progress?.Report(new SetupProgress(35, "正在停止已运行的控制中心…"));
+        progress?.Report(new SetupProgress(35, UiLoc.T("正在停止已运行的控制中心…")));
         // 沙箱（/selftest）里不碰真实进程：自检是为了验证安装流程，不该顺手关掉用户正在用的实例
         if (o.RootOverride is null && !StopRunning(TimeSpan.FromSeconds(10)))
-            throw new SetupException("控制中心正在运行，暂时无法覆盖安装。\n\n请先在托盘图标上右键退出，然后重试。");
+            throw new SetupException(UiLoc.T("控制中心正在运行，暂时无法覆盖安装。\n\n请先在托盘图标上右键退出，然后重试。"));
 
         // ---- 2. 解包 ---------------------------------------------------------
         ct.ThrowIfCancellationRequested();
-        progress?.Report(new SetupProgress(37, "正在准备安装目录…"));
+        progress?.Report(new SetupProgress(37, UiLoc.T("正在准备安装目录…")));
         Directory.CreateDirectory(installDir);
         Payload.ExtractTo(installDir, progress, 38, 84, ct);
 
         if (!File.Exists(Path.Combine(installDir, SetupOptions.MainExe)))
-            throw new SetupException("解包后没找到 " + SetupOptions.MainExe + "，安装包可能不完整。");
+            throw new SetupException(UiLoc.T("解包后没找到 ") + SetupOptions.MainExe + UiLoc.T("，安装包可能不完整。"));
 
         // ---- 2b. 清掉上一版留下的文件 ------------------------------------------
         // ⚠️ 旧版本（自包含时代的布局）把 240 多个运行时 dll 平铺在安装目录根、其余收进
         //    bin\。只解包不清理的话，升级安装会变成"新布局 + 一堆上一版的运行时 dll"，
         //    装完占的盘比装之前还大 —— 等于这次瘦身白费。
-        progress?.Report(new SetupProgress(86, "正在清理旧版本文件…"));
+        progress?.Report(new SetupProgress(86, UiLoc.T("正在清理旧版本文件…")));
         CleanStale(installDir);
 
         // ---- 3. 配置目录 + 种子配置 ------------------------------------------
         ct.ThrowIfCancellationRequested();
-        progress?.Report(new SetupProgress(88, "正在初始化配置目录…"));
+        progress?.Report(new SetupProgress(88, UiLoc.T("正在初始化配置目录…")));
         SeedConfig(o);
 
         // ---- 3b. PawnIO 驱动（PCH 温度 / CPU 电压 / PL1·PL2 的唯一来源）---------
@@ -108,7 +108,7 @@ internal static class Installer
         if (o.RootOverride is null)
         {
             ct.ThrowIfCancellationRequested();
-            progress?.Report(new SetupProgress(89, "正在准备传感器驱动…"));
+            progress?.Report(new SetupProgress(89, UiLoc.T("正在准备传感器驱动…")));
             var (pawnOk, pawnNote) = PawnIoInstall.Ensure(installDir);
             if (pawnOk) Log.Info("PawnIO：" + pawnNote);
             else Log.Warn("PawnIO 未就绪（PCH 温度 / CPU 电压 / PL1·PL2 会整行隐藏）：" + pawnNote);
@@ -119,14 +119,14 @@ internal static class Installer
         }
 
         // ---- 4. 卸载程序副本（卸载入口指向它，原下载文件删了也能卸） -------------
-        progress?.Report(new SetupProgress(92, "正在写入卸载程序…"));
+        progress?.Report(new SetupProgress(92, UiLoc.T("正在写入卸载程序…")));
         CopySelf(installDir);
         // ---- 5. 快捷方式 -----------------------------------------------------
-        progress?.Report(new SetupProgress(95, "正在创建快捷方式…"));
+        progress?.Report(new SetupProgress(95, UiLoc.T("正在创建快捷方式…")));
         CreateShortcuts(o, desktopShortcut);
 
         // ---- 6. 卸载项 -------------------------------------------------------
-        progress?.Report(new SetupProgress(98, "正在登记卸载信息…"));
+        progress?.Report(new SetupProgress(98, UiLoc.T("正在登记卸载信息…")));
         WriteUninstallEntry(o);
 
         // ---- 7. 覆盖安装的"更新完成"纸条 ------------------------------------
@@ -152,7 +152,7 @@ internal static class Installer
             }
         }
 
-        progress?.Report(new SetupProgress(100, "安装完成"));
+        progress?.Report(new SetupProgress(100, UiLoc.T("安装完成")));
         Log.Info("安装完成");
     }
 
@@ -215,7 +215,7 @@ internal static class Installer
         }
 
         var seed = Payload.ReadModelBytes()
-            ?? throw new SetupException("安装包里没有默认配置（model.json）。这是打包错误。");
+            ?? throw new SetupException(UiLoc.T("安装包里没有默认配置（model.json）。这是打包错误。"));
         File.WriteAllText(modelPath, seed);
         Log.Info("已写入默认配置：" + modelPath);
     }
@@ -346,12 +346,12 @@ internal static class Installer
             Shortcut.Create(
                 Path.Combine(o.ProgramMenuDir, uninstallLinkName),
                 o.InstalledSetupExe, "/uninstall", o.InstallDir,
-                "卸载 " + SetupOptions.ProductName, o.InstalledSetupExe);
+                UiLoc.T("卸载 ") + SetupOptions.ProductName, o.InstalledSetupExe);
 
             Shortcut.Create(
                 Path.Combine(o.InstallDir, uninstallLinkName),
                 o.InstalledSetupExe, "/uninstall", o.InstallDir,
-                "卸载 " + SetupOptions.ProductName, o.InstalledSetupExe);
+                UiLoc.T("卸载 ") + SetupOptions.ProductName, o.InstalledSetupExe);
         }
         else
         {
@@ -383,7 +383,7 @@ internal static class Installer
         var uninstall = $"\"{uninstallExe}\" /uninstall";
 
         using var key = o.UninstallRootKey.CreateSubKey(o.UninstallKeyPath, writable: true)
-            ?? throw new SetupException("写卸载项注册表失败（权限不足？）");
+            ?? throw new SetupException(UiLoc.T("写卸载项注册表失败（权限不足？）"));
         key.SetValue("DisplayName", SetupOptions.ProductName, Microsoft.Win32.RegistryValueKind.String);
         key.SetValue("DisplayVersion", SetupOptions.Version, Microsoft.Win32.RegistryValueKind.String);
         key.SetValue("Publisher", SetupOptions.Publisher, Microsoft.Win32.RegistryValueKind.String);
@@ -391,7 +391,7 @@ internal static class Installer
         key.SetValue("DisplayIcon", Path.Combine(o.InstallDir, SetupOptions.MainExe) + ",0", Microsoft.Win32.RegistryValueKind.String);
         key.SetValue("UninstallString", uninstall, Microsoft.Win32.RegistryValueKind.String);
         key.SetValue("QuietUninstallString", uninstall + " /silent", Microsoft.Win32.RegistryValueKind.String);
-        key.SetValue("Comments", "广达模具 EC 控制中心：风扇曲线 / 性能模式 / 灯效 / 显卡超频", Microsoft.Win32.RegistryValueKind.String);
+        key.SetValue("Comments", UiLoc.T("广达模具 EC 控制中心：风扇曲线 / 性能模式 / 灯效 / 显卡超频"), Microsoft.Win32.RegistryValueKind.String);
         key.SetValue("NoModify", 1, Microsoft.Win32.RegistryValueKind.DWord);
         key.SetValue("NoRepair", 1, Microsoft.Win32.RegistryValueKind.DWord);
         key.SetValue("EstimatedSize", EstimateSizeKb(o.InstallDir), Microsoft.Win32.RegistryValueKind.DWord);
@@ -421,7 +421,7 @@ internal static class Installer
         var installDir = o.InstallDir;
         Log.Info($"卸载开始：{installDir}（来源：{o.InstallDirSource}，删除配置={purgeData}）");
 
-        progress?.Report(new SetupProgress(4, "正在停止控制中心…"));
+        progress?.Report(new SetupProgress(4, UiLoc.T("正在停止控制中心…")));
         // 停不掉也继续：卸载不该被一个卡住的进程永远卡死。沙箱里同样跳过（见 Install 里那条注释）
         if (o.RootOverride is null) StopRunning(TimeSpan.FromSeconds(10));
 
@@ -431,20 +431,20 @@ internal static class Installer
         // （要从 model.json 读回原服务启动类型并把抑制开关清掉）。
         if (o.RootOverride is null)
         {
-            progress?.Report(new SetupProgress(15, "正在恢复原厂自启设置…"));
+            progress?.Report(new SetupProgress(15, UiLoc.T("正在恢复原厂自启设置…")));
             VendorRelease.Restore(o);
         }
 
-        progress?.Report(new SetupProgress(20, "正在删除自启任务…"));
+        progress?.Report(new SetupProgress(20, UiLoc.T("正在删除自启任务…")));
         // 沙箱自检里跳过：那个任务从来没被建过（建任务是主程序的事），删它只会去调
         // schtasks.exe —— 而受控环境（企业策略、CI 沙箱）经常直接禁止启动它，
         // 于是"删一个不存在的任务"反倒把整个卸载流程卡在这里。
         if (o.RootOverride is null) DeleteTask();
 
-        progress?.Report(new SetupProgress(35, "正在删除快捷方式…"));
+        progress?.Report(new SetupProgress(35, UiLoc.T("正在删除快捷方式…")));
         DeleteShortcuts(o);
 
-        progress?.Report(new SetupProgress(50, "正在移除卸载信息…"));
+        progress?.Report(new SetupProgress(50, UiLoc.T("正在移除卸载信息…")));
         try
         {
             o.UninstallRootKey.DeleteSubKeyTree(o.UninstallKeyPath, throwOnMissingSubKey: false);
@@ -458,11 +458,11 @@ internal static class Installer
         if (purgeData)
         {
             ct.ThrowIfCancellationRequested();
-            progress?.Report(new SetupProgress(65, "正在删除配置与日志…"));
+            progress?.Report(new SetupProgress(65, UiLoc.T("正在删除配置与日志…")));
             TryDeleteDirectory(o.DataDir);
         }
 
-        progress?.Report(new SetupProgress(80, "正在删除程序文件…"));
+        progress?.Report(new SetupProgress(80, UiLoc.T("正在删除程序文件…")));
         // 安装程序自己就在 installDir 里跑着，删不掉正在执行的 exe ⇒ 交给一个临时批处理，
         // 等本进程退出后再删（这是 Windows 上唯一可靠的做法）。
         //
@@ -484,7 +484,7 @@ internal static class Installer
             Log.Info("安装目录已不存在，无需删除：" + installDir);
         }
 
-        progress?.Report(new SetupProgress(100, "卸载完成"));
+        progress?.Report(new SetupProgress(100, UiLoc.T("卸载完成")));
         Log.Info("卸载完成（目录将在几秒后删除）");
     }
 
@@ -547,7 +547,7 @@ internal static class Installer
         if (strangers.Count >= 5) sb.AppendLine("  · …");
         sb.AppendLine();
         sb.AppendLine("装到这里会把它们删掉。请换一个空目录（例如 D:\\Program Files\\Q-Control），");
-        sb.Append("或先把这些文件移走再装。");
+        sb.Append(UiLoc.T("或先把这些文件移走再装。"));
         throw new SetupException(sb.ToString());
     }
 
@@ -763,7 +763,7 @@ internal static class Installer
     private static void RejectLink(string path)
     {
         if ((new DirectoryInfo(path).Attributes & FileAttributes.ReparsePoint) != 0)
-            throw new SetupException("清理脚本目录被换成了符号链接 / 联接点，已拒绝写脚本：" + path);
+            throw new SetupException(UiLoc.T("清理脚本目录被换成了符号链接 / 联接点，已拒绝写脚本：") + path);
     }
 
     /// <summary>写一个临时 .cmd 并在隐藏窗口里放它自己跑（脚本末尾会把自己也删掉）。</summary>

@@ -142,7 +142,7 @@ internal sealed class FanDial : StackPanel
         {
             // 初始就是「名字 + 风扇」：第一拍温度还没来（或这一路读不到）时，
             // 标签仍然说得出"这个圈是谁"，而不是留一个光秃秃的「CPU」。
-            Text = name + " 风扇",
+            Text = name + Loc.T(" 风扇"),
             FontSize = 11.5,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 8, 0, 0),
@@ -189,7 +189,7 @@ internal sealed class FanDial : StackPanel
     {
         var text = celsius is { } c && c > 0
             ? _name + " " + c.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " °C"
-            : _name + " 风扇";
+            : _name + Loc.T(" 风扇");
         if (text == _caption.Text) return;      // 每秒都写，值没变别动 UI
         _caption.Text = text;
     }

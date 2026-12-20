@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using QControl.Shared;
 
 namespace QControl.Setup;
 
@@ -128,7 +129,7 @@ internal static class Payload
         {
             ExtractInto(stage, progress, fromPercent, toPercent, ct);
             ct.ThrowIfCancellationRequested();
-            progress?.Report(new SetupProgress(toPercent, "正在写入程序文件…"));
+            progress?.Report(new SetupProgress(toPercent, UiLoc.T("正在写入程序文件…")));
             Commit(stage, root, ct);
         }
         finally
@@ -159,7 +160,7 @@ internal static class Payload
 
                 var target = Path.GetFullPath(Path.Combine(root, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
                 if (!target.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
-                    throw new SetupException("安装包内容异常（条目越出安装目录）：" + entry.FullName);
+                    throw new SetupException(UiLoc.T("安装包内容异常（条目越出安装目录）：") + entry.FullName);
 
                 if (entry.Name.Length == 0)
                 {
@@ -175,7 +176,7 @@ internal static class Payload
                 if (progress is not null && (done % 8 == 0 || done == total))
                 {
                     var pct = fromPercent + (int)((long)(toPercent - fromPercent) * done / total);
-                    progress.Report(new SetupProgress(pct, $"正在解压程序文件… {done}/{total}"));
+                    progress.Report(new SetupProgress(pct, UiLoc.T($"正在解压程序文件… {done}/{total}")));
                 }
             }
         }
@@ -244,8 +245,8 @@ internal static class Payload
                     // 讲清楚是哪个文件：此刻安装目录已经是"新旧各一半"，用户需要知道
                     // 该关掉什么再重试，而不是看到一句"拒绝访问"。
                     throw new SetupException(
-                        $"写入安装目录失败（{rel}）：{ex2.Message}\n\n"
-                        + "安装目录里的程序可能还在运行。请先在托盘图标上右键退出控制中心，然后重试。");
+                        UiLoc.T($"写入安装目录失败（{rel}）：{ex2.Message}\n\n")
+                        + UiLoc.T("安装目录里的程序可能还在运行。请先在托盘图标上右键退出控制中心，然后重试。"));
                 }
             }
         }
@@ -270,7 +271,7 @@ internal static class Payload
     private static ZipArchive OpenArchive(out Action cleanup)
     {
         var stream = typeof(Payload).Assembly.GetManifestResourceStream(ZipResource)
-            ?? throw new SetupException("安装包里没有程序文件（payload.zip）。这是打包错误，请重新获取安装包。");
+            ?? throw new SetupException(UiLoc.T("安装包里没有程序文件（payload.zip）。这是打包错误，请重新获取安装包。"));
 
         if (!stream.CanSeek)
         {

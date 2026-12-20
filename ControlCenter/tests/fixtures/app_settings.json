@@ -4,6 +4,7 @@
   "autostart": true,
   "start_mode": "window",
   "theme": "dark",
+  "language": "auto",
   "ec_capable": true,
   "ec_default": true,
   "ec_writes": true,

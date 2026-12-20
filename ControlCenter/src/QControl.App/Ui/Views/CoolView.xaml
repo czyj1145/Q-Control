@@ -3,7 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:QControl.App.Ui"
              xmlns:ctrl="clr-namespace:QControl.App.Ui.Controls"
-             Background="Transparent">
+             Background="Transparent"
+             xmlns:loc="clr-namespace:QControl.App.Ui">
 
   <!--
     散热页 —— **整页只有一张卡**。
@@ -50,7 +51,7 @@
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Fan}"/>
-              <TextBlock Text="散热" Style="{StaticResource CardTitle}"/>
+              <TextBlock Text="{loc:T X0137}" Style="{StaticResource CardTitle}"/>
               <!-- 「自定义风扇」= 这一页的总闸（2026-11-18 用户定）：
                    关（默认）= 风扇交给 EC 固件，本程序一个字节都不写；
                    开 = 用下面的自定义曲线接管，手动风扇控制也才可用。
@@ -62,11 +63,11 @@
               <!-- ⚠️ 这两件（标签 + 开关）套一个自己的容器：原厂占用 EC 时要一起压暗，
                    但不能连标题「散热」一起压（那是整页的名字，不是开关）。 -->
               <StackPanel x:Name="CurveGate" Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="自定义风扇" Style="{StaticResource RowLabel}" VerticalAlignment="Center"
+                <TextBlock Text="{loc:T X0136}" Style="{StaticResource RowLabel}" VerticalAlignment="Center"
                            Margin="0,0,8,0"/>
                 <ctrl:SwitchButton x:Name="CurveSwitch" Style="{StaticResource SwitchButton}"
                                    VerticalAlignment="Center" Click="CurveSwitch_Click"
-                                   ToolTip="关（默认）= 风扇由 EC 固件按温度自动调速，本程序不写风扇；打开 = 用自定义曲线接管，手动风扇控制也才可用"/>
+                                   ToolTip="{loc:T X0135}"/>
               </StackPanel>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
@@ -75,10 +76,10 @@
                    用 oemMax 或「YieldHw 且最后一笔写到 max_duty」。没写就不显示这颗标签。 -->
               <Border x:Name="HurricaneBox" Style="{StaticResource CardTagHot}" Visibility="Collapsed"
                       Margin="0,0,8,0">
-                <TextBlock x:Name="HurricaneTag" Text="飓风 Max" Style="{StaticResource CardTagTextHot}"/>
+                <TextBlock x:Name="HurricaneTag" Text="{loc:T X0134}" Style="{StaticResource CardTagTextHot}"/>
               </Border>
               <Border Style="{StaticResource CardTag}">
-                <TextBlock x:Name="FanModeTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
+                <TextBlock x:Name="FanModeTag" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
               </Border>
             </StackPanel>
           </Grid>
@@ -108,14 +109,14 @@
               <StackPanel x:Name="CoolKv" Orientation="Horizontal" HorizontalAlignment="Center"
                           Margin="0,10,0,0">
                 <StackPanel x:Name="PchBlock" Orientation="Horizontal" Visibility="Collapsed">
-                  <TextBlock Text="PCH 温度" Style="{StaticResource RowLabel}"/>
-                  <TextBlock x:Name="PchText" Text="读取中…" Style="{StaticResource KvValue}"
+                  <TextBlock Text="{loc:T X0133}" Style="{StaticResource RowLabel}"/>
+                  <TextBlock x:Name="PchText" Text="{loc:T X0011}" Style="{StaticResource KvValue}"
                              FontSize="12.5" FontWeight="SemiBold" Margin="7,0,0,0"/>
                   <Border Width="1" Height="11" Margin="12,0" Opacity="0.45"
                           VerticalAlignment="Center" Background="{DynamicResource LineBrush}"/>
                 </StackPanel>
-                <TextBlock Text="保护" Style="{StaticResource RowLabel}"/>
-                <TextBlock x:Name="GuardText" Text="读取中…" FontSize="12.5" FontWeight="SemiBold"
+                <TextBlock Text="{loc:T X0132}" Style="{StaticResource RowLabel}"/>
+                <TextBlock x:Name="GuardText" Text="{loc:T X0011}" FontSize="12.5" FontWeight="SemiBold"
                            Margin="7,0,0,0" Foreground="{DynamicResource DimBrush}"/>
               </StackPanel>
             </StackPanel>
@@ -130,7 +131,7 @@
                             MinWidth="360" MaxWidth="640" Margin="20,0,20,0">
               <StackPanel>
                 <Grid>
-                  <TextBlock Text="手动风扇控制" FontSize="13" VerticalAlignment="Center"
+                  <TextBlock Text="{loc:T X0131}" FontSize="13" VerticalAlignment="Center"
                              Foreground="{DynamicResource TxtBrush}"/>
                   <ctrl:SwitchButton x:Name="ManualSwitch" Style="{StaticResource SwitchButton}"
                                      HorizontalAlignment="Right" Click="Manual_Click"/>
@@ -193,9 +194,9 @@
                   </DockPanel>
 
                   <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                    <Button x:Name="FanApplyButton" Content="写入转速" Style="{StaticResource MiniButton}"
+                    <Button x:Name="FanApplyButton" Content="{loc:T X0130}" Style="{StaticResource MiniButton}"
                             Margin="0,0,10,0" Click="FanApply_Click"/>
-                    <Button x:Name="FanMaxButton" Content="最大转速" Style="{StaticResource MiniButton}"
+                    <Button x:Name="FanMaxButton" Content="{loc:T X0129}" Style="{StaticResource MiniButton}"
                             Click="FanMax_Click"/>
                   </StackPanel>
 
@@ -222,14 +223,14 @@
                  而这一行只管"曲线跟不跟系统模式"。 -->
             <Grid DockPanel.Dock="Top">
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="固定曲线" Style="{StaticResource RowLabel}" Margin="0,0,8,0"/>
+                <TextBlock Text="{loc:T X0128}" Style="{StaticResource RowLabel}" Margin="0,0,8,0"/>
                 <ctrl:SwitchButton x:Name="FixSwitch" Style="{StaticResource SwitchButton}" Click="Fix_Click"
-                                   ToolTip="关闭（默认）= 跟随系统模式，切办公/游戏/狂暴自动换各自曲线；打开 = 固定当前这一档，之后切模式也不再换。想固定到别的档，直接点三档列表里的「用这条」"/>
+                                   ToolTip="{loc:T X0127}"/>
                 <Border x:Name="BindModeBox" Style="{StaticResource CardTag}" Margin="10,0,0,0">
-                  <TextBlock x:Name="BindModeTag" Text="跟随：读取中…" Style="{StaticResource CardTagText}"/>
+                  <TextBlock x:Name="BindModeTag" Text="{loc:T X0126}" Style="{StaticResource CardTagText}"/>
                 </Border>
                 <Border x:Name="CurveStateBox" Style="{StaticResource CardTag}" Margin="8,0,0,0">
-                  <TextBlock x:Name="CurveStateTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
+                  <TextBlock x:Name="CurveStateTag" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
                 </Border>
                 <!-- 软件曲线关着时这一行的说明。⚠️ 必须是**行内**的，不能单独占一行：
                      单独一行会把散热页撑出滚动条（1280×800 实测超 6.7px，一屏自检会红）。
@@ -237,12 +238,12 @@
                      曲线没开的时候没意义），腾出来的位置正好放这句话。 -->
                 <TextBlock x:Name="CurveOffNote" Style="{StaticResource HintText}" Visibility="Collapsed"
                            VerticalAlignment="Center" Margin="12,0,0,0"
-                           Text="打开卡头「自定义风扇」后可用自定义曲线与手动转速"/>
+                           Text="{loc:T X0125}"/>
               </StackPanel>
-                <Button x:Name="CurveResetButton" Content="恢复风扇出厂"
+                <Button x:Name="CurveResetButton" Content="{loc:T X0124}"
                         Style="{StaticResource MiniButtonDanger}"
                         HorizontalAlignment="Right" Click="CurveReset_Click"
-                        ToolTip="把三档风扇曲线改成原厂 UserFan1/2/3 里的那三条（各不相同），并把温度墙 / 迟滞 / 绑定等曲线参数恢复出厂默认；只读原厂注册表，不让原厂接管风扇"/>
+                        ToolTip="{loc:T X0123}"/>
             </Grid>
 
             <!-- 软件曲线关着时的一句话说明（见上：行内那句，这里不再另起一行） -->
@@ -250,27 +251,27 @@
             <!-- 第二行：编辑哪条曲线 + 应用到全部模式 -->
             <Grid x:Name="CurveToolsRow" DockPanel.Dock="Top" Margin="0,10,0,0">
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="编辑曲线" Style="{StaticResource RowLabel}" Margin="0,0,10,0"
-                           ToolTip="点三档里的任意一行，就把那一档的曲线载入下方编辑器；已载入的那一行不用再点"/>
-                <ctrl:CardButton x:Name="SrcCpu" Content="CPU 风扇" Style="{StaticResource MiniCard}"
+                <TextBlock Text="{loc:T X0122}" Style="{StaticResource RowLabel}" Margin="0,0,10,0"
+                           ToolTip="{loc:T X0121}"/>
+                <ctrl:CardButton x:Name="SrcCpu" Content="{loc:T X0120}" Style="{StaticResource MiniCard}"
                                  Click="Kind_Click"
-                                 ToolTip="CPU 风扇的曲线：按 CPU 温度调速（原厂 UserFan 的 CPU 段）"/>
-                <ctrl:CardButton x:Name="SrcGpu" Content="GPU 风扇" Style="{StaticResource MiniCard}"
+                                 ToolTip="{loc:T X0119}"/>
+                <ctrl:CardButton x:Name="SrcGpu" Content="{loc:T X0118}" Style="{StaticResource MiniCard}"
                                  Click="Kind_Click"
-                                 ToolTip="GPU 风扇的曲线：按 GPU 温度调速（原厂 UserFan 的 GPU 段）"/>
+                                 ToolTip="{loc:T X0117}"/>
                 <!-- 第三路：只给三风扇机型显示（见 RenderCaps 的 _hasFan3）。默认 Collapsed，
                      两风扇机型上摆一个点了没反应的按钮比没有更糟。 -->
-                <ctrl:CardButton x:Name="SrcSys" Content="SYS 风扇" Style="{StaticResource MiniCard}"
+                <ctrl:CardButton x:Name="SrcSys" Content="{loc:T X0116}" Style="{StaticResource MiniCard}"
                                  Click="Kind_Click" Visibility="Collapsed"
-                                 ToolTip="SYS 风扇的曲线：按 SYS 温度调速（第三路 UFA3）"/>
-                <ctrl:CardButton x:Name="SrcMax" Content="取最高" Style="{StaticResource MiniCard}"
+                                 ToolTip="{loc:T X0115}"/>
+                <ctrl:CardButton x:Name="SrcMax" Content="{loc:T X0114}" Style="{StaticResource MiniCard}"
                                  Click="Kind_Click" Visibility="Collapsed"/>
               </StackPanel>
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="BindAllButton" Content="应用到全部模式"
+                <Button x:Name="BindAllButton" Content="{loc:T X0113}"
                         Style="{StaticResource MiniButton}"
                         Click="BindAll_Click"
-                        ToolTip="把当前正在编辑的这条曲线覆盖写入办公/游戏/狂暴三档档案（三档会变成同一条）。想让切模式继续换曲线，不要点这个，改用三档行的「用这条」固定到某一档"/>
+                        ToolTip="{loc:T X0112}"/>
               </StackPanel>
             </Grid>
 

@@ -154,7 +154,7 @@ internal sealed class CurveEditor : FrameworkElement
             var y = YOf(a, _floor);
             var pen = new Pen(floorBrush, 1) { DashStyle = new DashStyle([4, 4], 0) };
             dc.DrawLine(pen, new Point(a.Pad, y), new Point(a.X1, y));
-            dc.DrawText(Text("下限 " + _floor + "%", 10, floorBrush, dpi), new Point(a.Pad + 4, y - 14));
+            dc.DrawText(Text(Loc.T("下限 ") + _floor + "%", 10, floorBrush, dpi), new Point(a.Pad + 4, y - 14));
         }
 
         // ---- 温度保护墙：红带 + 虚线；触发时整带加深、标签改"保护中" ----
@@ -169,7 +169,7 @@ internal sealed class CurveEditor : FrameworkElement
             var pen = new Pen(wallBrush, 1) { DashStyle = new DashStyle([5, 3], 0) };
             dc.DrawLine(pen, new Point(wx, a.Y0), new Point(wx, a.Y1));
 
-            var text = (_protecting ? "保护中 " : "保护墙 ")
+            var text = (_protecting ? Loc.T("保护中 ") : Loc.T("保护墙 "))
                        + ((int)wall).ToString(CultureInfo.InvariantCulture) + "°";
             var lx = wx + 46 > a.X1 ? Math.Max(2, wx - 50) : wx + 4;
             dc.DrawText(Text(text, 10, wallBrush, dpi), new Point(lx, 16));

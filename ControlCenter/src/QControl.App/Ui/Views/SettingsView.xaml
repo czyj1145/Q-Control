@@ -2,7 +2,8 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:QControl.App.Ui"
-             Background="Transparent">
+             Background="Transparent"
+             xmlns:loc="clr-namespace:QControl.App.Ui">
 
   <!--
     设置页 —— **四张卡**（2026-10-22 由五张合并而来）：
@@ -78,10 +79,10 @@
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Ec}"/>
-              <TextBlock Text="EC 写入" Style="{StaticResource CardTitle}"/>
+              <TextBlock Text="{loc:T X0208}" Style="{StaticResource CardTitle}"/>
             </StackPanel>
             <Border x:Name="EcTagBox" Style="{StaticResource CardTag}" HorizontalAlignment="Right">
-              <TextBlock x:Name="EcTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
+              <TextBlock x:Name="EcTag" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
             </Border>
           </Grid>
           <StackPanel x:Name="EcRows" VerticalAlignment="Top"/>
@@ -94,10 +95,10 @@
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Window}"/>
-              <TextBlock Text="启动与窗口" Style="{StaticResource CardTitle}"/>
+              <TextBlock Text="{loc:T X0207}" Style="{StaticResource CardTitle}"/>
             </StackPanel>
             <Border Style="{StaticResource CardTag}" HorizontalAlignment="Right">
-              <TextBlock Text="开机后的行为" Style="{StaticResource CardTagText}"/>
+              <TextBlock Text="{loc:T X0206}" Style="{StaticResource CardTagText}"/>
             </Border>
           </Grid>
           <StackPanel x:Name="StartRows" VerticalAlignment="Top"/>
@@ -110,11 +111,18 @@
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Layout}"/>
-              <TextBlock Text="界面与按键" Style="{StaticResource CardTitle}"/>
+              <TextBlock Text="{loc:T X0205}" Style="{StaticResource CardTitle}"/>
             </StackPanel>
-            <Border Style="{StaticResource CardTag}" HorizontalAlignment="Right">
-              <TextBlock x:Name="ThemeTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
-            </Border>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+              <!-- 界面语言：卡头里直接放下拉，不占一行 —— 中间两列各三行的版式保持不动 -->
+              <ComboBox x:Name="LanguageCombo" Style="{StaticResource Select}"
+                        Height="24" MinWidth="104" FontSize="11"
+                        SelectionChanged="Language_Changed"
+                        ToolTip="{loc:T X0204}"/>
+              <Border Style="{StaticResource CardTag}" Margin="8,0,0,0">
+                <TextBlock x:Name="ThemeTag" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
+              </Border>
+            </StackPanel>
           </Grid>
           <StackPanel x:Name="UiRows" VerticalAlignment="Top"/>
         </DockPanel>
@@ -126,10 +134,10 @@
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Power}"/>
-              <TextBlock Text="原厂软件" Style="{StaticResource CardTitle}"/>
+              <TextBlock Text="{loc:T X0203}" Style="{StaticResource CardTitle}"/>
             </StackPanel>
             <Border x:Name="VendorTagBox" Style="{StaticResource CardTag}" HorizontalAlignment="Right">
-              <TextBlock x:Name="VendorTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
+              <TextBlock x:Name="VendorTag" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
             </Border>
           </Grid>
           <StackPanel x:Name="VendorRows" VerticalAlignment="Top"/>

@@ -40,12 +40,12 @@ public partial class SettingsView : UserControl
     /// <summary>启动默认页的可选项 —— 六项（不带硬件/关于）。</summary>
     private static readonly (string Key, string Label)[] StartPages =
     [
-        ("dash", "总览"),
-        ("perf", "性能"),
-        ("cool", "散热"),
-        ("light", "背光"),
-        ("sys", "系统"),
-        ("set", "设置"),
+        ("dash", Loc.T("总览")),
+        ("perf", Loc.T("性能")),
+        ("cool", Loc.T("散热")),
+        ("light", Loc.T("背光")),
+        ("sys", Loc.T("系统")),
+        ("set", Loc.T("设置")),
     ];
 
     // ⚠️ 「背光自动熄灭」那一行 **2026-11-01 搬到背光页**（LightView）：
@@ -77,11 +77,11 @@ public partial class SettingsView : UserControl
     /// </summary>
     private static readonly (string Key, string Label)[] OsdModes =
     [
-        ("vendor_backlight", "原厂 + 补背光"),
-        ("vendor", "只用原厂"),
-        ("ours", "只用我们"),
-        ("both", "两边都弹"),
-        ("off", "关闭"),
+        ("vendor_backlight", Loc.T("原厂 + 补背光")),
+        ("vendor", Loc.T("只用原厂")),
+        ("ours", Loc.T("只用我们")),
+        ("both", Loc.T("两边都弹")),
+        ("off", Loc.T("关闭")),
     ];
 
     private readonly SwitchButton _winLockSwitch;
@@ -117,8 +117,8 @@ public partial class SettingsView : UserControl
         // ---------------- EC 写入 ----------------
         _ecSwitch = new SwitchButton { Style = (Style)FindResource("SwitchButton") };
         _ecSwitch.Click += Ec_Click;
-        var ecRow = UiKit.MakeSetRow(this, Icons.Ec, "允许向 EC 写入",
-            "风扇、性能模式、键盘背光、显卡模式都靠 EC 命令下发；关掉后只读不写", _ecSwitch);
+        var ecRow = UiKit.MakeSetRow(this, Icons.Ec, Loc.T("允许向 EC 写入"),
+            Loc.T("风扇、性能模式、键盘背光、显卡模式都靠 EC 命令下发；关掉后只读不写"), _ecSwitch);
         _ecDesc = ecRow.Desc;
         EcRows.Children.Add(ecRow.Root);
 
@@ -128,22 +128,22 @@ public partial class SettingsView : UserControl
         // 判定只看 Device.ExtraLightsByProfile（名字命中档案才给），背光页自己摆控件。
 
         // ---------------- 启动与窗口（三行） ----------------
-        var segWindow = UiKit.SegButton(this, "显示窗口");
-        var segTray = UiKit.SegButton(this, "静默进托盘");
+        var segWindow = UiKit.SegButton(this, Loc.T("显示窗口"));
+        var segTray = UiKit.SegButton(this, Loc.T("静默进托盘"));
         _startModeButtons["window"] = segWindow;
         _startModeButtons["tray"] = segTray;
         segWindow.Click += (_, _) => SaveAsync(new JsonObject { ["start_mode"] = "window" },
-            "已设置：启动时直接开窗口（下次生效）");
+            Loc.T("已设置：启动时直接开窗口（下次生效）"));
         segTray.Click += (_, _) => SaveAsync(new JsonObject { ["start_mode"] = "tray" },
-            "已设置：静默进托盘（下次生效）");
-        StartRows.Children.Add(UiKit.MakeSetRow(this, Icons.Tray, "启动方式",
-            "双击程序启动时：直接开窗口或静默进托盘",
+            Loc.T("已设置：静默进托盘（下次生效）"));
+        StartRows.Children.Add(UiKit.MakeSetRow(this, Icons.Tray, Loc.T("启动方式"),
+            Loc.T("双击程序启动时：直接开窗口或静默进托盘"),
             UiKit.SegBox(this, segWindow, segTray)).Root);
 
         _autoStartSwitch = new SwitchButton { Style = (Style)FindResource("SwitchButton") };
         _autoStartSwitch.Click += AutoStart_Click;
-        StartRows.Children.Add(UiKit.MakeSetRow(this, Icons.Power, "随 Windows 自动启动",
-            "登录后静默进托盘（不弹窗），托盘左键打开控制中心", _autoStartSwitch).Root);
+        StartRows.Children.Add(UiKit.MakeSetRow(this, Icons.Power, Loc.T("随 Windows 自动启动"),
+            Loc.T("登录后静默进托盘（不弹窗），托盘左键打开控制中心"), _autoStartSwitch).Root);
 
         // 启动默认页**回到这张卡**（2026-11-21）：它管的是"启动后落在哪一页"，与上面两行同一类。
         // （2026-10-28 曾搬到「界面与按键」补行；现在那张卡有「锁定 Win 键」撑起来了，
@@ -152,14 +152,24 @@ public partial class SettingsView : UserControl
         foreach (var (key, label) in StartPages)
             _startPageCombo.Items.Add(new ComboBoxItem { Content = label, Tag = key });
         _startPageCombo.SelectionChanged += StartPage_Changed;
-        StartRows.Children.Add(UiKit.MakeSetRow(this, Icons.Home, "启动默认页",
-            "打开界面时先落在哪一页（下次生效）", _startPageCombo).Root);
+        StartRows.Children.Add(UiKit.MakeSetRow(this, Icons.Home, Loc.T("启动默认页"),
+            Loc.T("打开界面时先落在哪一页（下次生效）"), _startPageCombo).Root);
+
+        // 界面语言：下拉放卡头（见 XAML），选项随当前语言显示。自动 = 跟随系统：
+        // 中文 / 繁中系统用中文，其余语言用英文；手动选 zh / en 覆盖。
+        foreach (var (key, label) in new (string Key, string Label)[]
+                 {
+                     ("auto", Loc.T("自动（跟随系统）")),
+                     ("zh", Loc.T("简体中文")),
+                     ("en", "English"),
+                 })
+            LanguageCombo.Items.Add(new ComboBoxItem { Content = label, Tag = key });
 
         // ---------------- 界面与提示（三行；密度那一行见 XAML 顶部说明，不做） ----------------
         _themeAutoSwitch = new SwitchButton { Style = (Style)FindResource("SwitchButton") };
         _themeAutoSwitch.Click += ThemeAuto_Click;
-        UiRows.Children.Add(UiKit.MakeSetRow(this, Icons.Auto, "跟随系统外观",
-            "开着时跟随 Windows 的浅色/深色设置（马上生效）",
+        UiRows.Children.Add(UiKit.MakeSetRow(this, Icons.Auto, Loc.T("跟随系统外观"),
+            Loc.T("开着时跟随 Windows 的浅色/深色设置（马上生效）"),
             _themeAutoSwitch).Root);
 
         // FN 提示条五选一（2026-12-12 加「关闭」）：原厂控制中心也会弹它自己那套，
@@ -168,8 +178,8 @@ public partial class SettingsView : UserControl
         foreach (var (key, label) in OsdModes)
             _osdModeCombo.Items.Add(new ComboBoxItem { Content = label, Tag = key });
         _osdModeCombo.SelectionChanged += OsdMode_Changed;
-        var osdRow = UiKit.MakeSetRow(this, Icons.Bell, "FN 提示条",
-            "FN 键的提示归谁画", _osdModeCombo);
+        var osdRow = UiKit.MakeSetRow(this, Icons.Bell, Loc.T("FN 提示条"),
+            Loc.T("FN 键的提示归谁画"), _osdModeCombo);
         _osdDesc = osdRow.Desc;
         UiRows.Children.Add(osdRow.Root);
 
@@ -179,8 +189,8 @@ public partial class SettingsView : UserControl
         // 状态读 `AppState.WinKeyLocked`（钩子实际装着没有），不读配置。
         _winLockSwitch = new SwitchButton { Style = (Style)FindResource("SwitchButton") };
         _winLockSwitch.Click += WinKeyLock_Click;
-        UiRows.Children.Add(UiKit.MakeSetRow(this, Icons.Keyboard, "锁定 Win 键",
-            "只对本次运行有效：Win 键不再弹开始菜单，退出控制中心即恢复",
+        UiRows.Children.Add(UiKit.MakeSetRow(this, Icons.Keyboard, Loc.T("锁定 Win 键"),
+            Loc.T("只对本次运行有效：Win 键不再弹开始菜单，退出控制中心即恢复"),
             _winLockSwitch).Root);
 
         // 「启动默认页」已搬回「启动与窗口」卡（2026-11-21）：它管的是"启动后落在哪一页"，
@@ -199,26 +209,26 @@ public partial class SettingsView : UserControl
         // 再"每次启动顺手收掉"（动进程，配置级），最后"现在这一下"（一次性）。
         _vendorBlockSwitch = new SwitchButton { Style = (Style)FindResource("SwitchButton") };
         _vendorBlockSwitch.Click += VendorBlock_Click;
-        VendorRows.Children.Add(UiKit.MakeSetRow(this, Icons.Auto, "抑制原厂开机自启",
-            "禁用它的登录计划任务与 Hotkey OSD 服务（不删除、不卸载，关掉这颗开关就恢复）",
+        VendorRows.Children.Add(UiKit.MakeSetRow(this, Icons.Auto, Loc.T("抑制原厂开机自启"),
+            Loc.T("禁用它的登录计划任务与 Hotkey OSD 服务（不删除、不卸载，关掉这颗开关就恢复）"),
             _vendorBlockSwitch).Root);
 
         _vendorKillSwitch = new SwitchButton { Style = (Style)FindResource("SwitchButton") };
         _vendorKillSwitch.Click += VendorKill_Click;
-        VendorRows.Children.Add(UiKit.MakeSetRow(this, Icons.Power, "启动时自动退出原厂软件",
-            "启动后停掉原厂的控制中心与守护进程（提示条靠原厂时，OSD 服务单独保留）",
+        VendorRows.Children.Add(UiKit.MakeSetRow(this, Icons.Power, Loc.T("启动时自动退出原厂软件"),
+            Loc.T("启动后停掉原厂的控制中心与守护进程（提示条靠原厂时，OSD 服务单独保留）"),
             _vendorKillSwitch).Root);
 
         // 「立即退出」只在真有进程时才可用 —— 没进程可退时按下去只会弹"它本来就没在跑"，
         // 那种按钮等于骗人（用户定的规矩：不可用的东西不摆出来）。
         _vendorStop = new Button
         {
-            Content = "立即退出",
+            Content = Loc.T("立即退出"),
             Style = (Style)FindResource("MiniButton"),
-            ToolTip = "停服务 + 结束进程（只影响现在，下次开机会回来）",
+            ToolTip = Loc.T("停服务 + 结束进程（只影响现在，下次开机会回来）"),
         };
         _vendorStop.Click += VendorStop_Click;
-        var vendorRow = UiKit.MakeSetRow(this, null, "当前状态", "读取中…", _vendorStop);
+        var vendorRow = UiKit.MakeSetRow(this, null, Loc.T("当前状态"), Loc.T("读取中…"), _vendorStop);
         _vendorNow = vendorRow.Desc;
         VendorRows.Children.Add(vendorRow.Root);
 
@@ -326,11 +336,12 @@ public partial class SettingsView : UserControl
         // 同理：Win 锁的真源是进程内的钩子状态（`/api/app/settings` 里根本没有它），
         // 读不到设置也必须刷 —— 否则钩子被安全软件摘掉后开关还停在"开"。
         SyncWinKey();
+        SyncLanguageCombo(s?.Language);
 
         if (s is null)
         {
-            EcTag.Text = "EC 读不到";
-            _ecDesc.Text = "读不到设置（后端没初始化，或 /api/app/settings 失败）";
+            EcTag.Text = Loc.T("EC 读不到");
+            _ecDesc.Text = Loc.T("读不到设置（后端没初始化，或 /api/app/settings 失败）");
             _ecSwitch.IsEnabled = false;
             return;
         }
@@ -344,7 +355,7 @@ public partial class SettingsView : UserControl
         // 「这台机器本身可信」（档案验过且型号名命中 calibrated_for，或档案来自本机采集）。
         // 不可信 ⇒ EC 一个字节都不发：开关直接置灰，文案指向一键采集（2026-12-08）。
         var trusted = s.DeviceTrusted == true;
-        var who = string.IsNullOrWhiteSpace(s.DeviceName) ? "未知机型" : s.DeviceName!;
+        var who = string.IsNullOrWhiteSpace(s.DeviceName) ? Loc.T("未知机型") : Loc.T(s.DeviceName!);
 
         _syncing = true;
         _ecSwitch.IsOn = on && trusted;
@@ -361,21 +372,21 @@ public partial class SettingsView : UserControl
         _syncing = false;
 
         // 卡名就叫「EC 写入」，标签单写"已开启"会指代不清 —— 带上 EC。
-        EcTag.Text = !capable ? "EC 不可用"
-                   : !trusted ? "未适配"
-                   : on ? "EC 已开启" : "EC 已关闭";
+        EcTag.Text = !capable ? Loc.T("EC 不可用")
+                   : !trusted ? Loc.T("未适配")
+                   : on ? Loc.T("EC 已开启") : Loc.T("EC 已关闭");
         _ecDesc.Text = !capable
-            ? $"{who} · 本机没有可用的 EC 命令表（没连上广达 RW_GMWMI 接口），控制中心不碰 EC"
+            ? Loc.T($"{who} · 本机没有可用的 EC 命令表（没连上广达 RW_GMWMI 接口），控制中心不碰 EC")
             : !trusted
-                ? $"{who} · 尚未完成适配：EC 读写已停用。"
-                  + "请在「关于 › 机型适配」中执行「一键采集」，完成后重启本程序启用"
+                ? Loc.T($"{who} · 尚未完成适配：EC 读写已停用。")
+                  + Loc.T("请在「关于 › 机型适配」中执行「一键采集」，完成后重启本程序启用")
                 : verified
                     ? on
-                        ? $"{who} · 已验证机型。风扇/性能模式/键盘背光/显卡模式都靠 EC 命令下发"
-                        : $"{who} · 你已关闭 EC 写入：只显示状态，不再下发任何命令（读数照常）"
+                        ? Loc.T($"{who} · 已验证机型。风扇/性能模式/键盘背光/显卡模式都靠 EC 命令下发")
+                        : Loc.T($"{who} · 你已关闭 EC 写入：只显示状态，不再下发任何命令（读数照常）")
                     : on
-                        ? $"{who} · 已有本机档案（采集产物）。风扇/背光/性能档按它的能力下发"
-                        : $"{who} · 已有本机档案（采集产物）；打开后按它的能力下发";
+                        ? Loc.T($"{who} · 已有本机档案（采集产物）。风扇/背光/性能档按它的能力下发")
+                        : Loc.T($"{who} · 已有本机档案（采集产物）；打开后按它的能力下发");
     }
 
     /// <param name="presence">
@@ -392,8 +403,8 @@ public partial class SettingsView : UserControl
 
         if (s is null)
         {
-            _vendorNow.Text = "读取失败：后端可能还没就绪";
-            VendorTag.Text = "未知";
+            _vendorNow.Text = Loc.T("读取失败：后端可能还没就绪");
+            VendorTag.Text = Loc.T("未知");
             _vendorStop.IsEnabled = false;
             return;
         }
@@ -406,20 +417,20 @@ public partial class SettingsView : UserControl
         {
             var kind = name?.ToLowerInvariant().StartsWith("controlcenter") == true
                        || string.Equals(name, "CdsOSrv.exe", StringComparison.OrdinalIgnoreCase)
-                ? "控制中心"
+                ? Loc.T("控制中心")
                 : "Hotkey OSD";
             if (!kinds.Contains(kind)) kinds.Add(kind);
         }
 
-        var bits = new List<string> { kinds.Count > 0 ? "运行中：" + string.Join(" + ", kinds) : "未运行" };
-        if (s.Task?.Exists == true) bits.Add("登录自启：" + (s.Task.Enabled == true ? "开" : "已禁用"));
-        if (s.Service?.Exists == true) bits.Add("OSD 服务：" + ServiceLabel(s.Service.StartLabel));
+        var bits = new List<string> { kinds.Count > 0 ? Loc.T("运行中：") + string.Join(" + ", kinds) : Loc.T("未运行") };
+        if (s.Task?.Exists == true) bits.Add(Loc.T("登录自启：") + (s.Task.Enabled == true ? Loc.T("开") : Loc.T("已禁用")));
+        if (s.Service?.Exists == true) bits.Add(Loc.T("OSD 服务：") + ServiceLabel(s.Service.StartLabel));
         // 残留优先说：入口还在但程序文件没了，上面那两行"已禁用 / 按需"会让人以为
         // 原厂只是被关掉了（设置页是全程序唯一能看到原厂现状的地方）。
         if (presence == VendorPresence.Stale)
-            bits.Add("原厂程序文件已不在（这两条入口是卸载残留）");
+            bits.Add(Loc.T("原厂程序文件已不在（这两条入口是卸载残留）"));
         else if (s.Task?.Exists != true && s.Service?.Exists != true)
-            bits.Add("没找到原厂的自启动入口（可能没安装）");
+            bits.Add(Loc.T("没找到原厂的自启动入口（可能没安装）"));
 
         _vendorNow.Text = string.Join(" · ", bits);
         // 开关显示的是「原厂自启现在是不是被抑制着」：配置说抑制、或系统实际
@@ -427,7 +438,7 @@ public partial class SettingsView : UserControl
         // 写成 false 而系统还锁着 —— 只看配置会把开关拨回"关"，用户再点一次
         // 只会重新抑制，没法恢复。以实际状态兜底，点一下发 false 就能真正恢复。
         var blockOn = s.BlockAutostart == true || s.Blocked == true;
-        VendorTag.Text = run.Count > 0 ? "运行中" : blockOn ? "已抑制" : "未运行";
+        VendorTag.Text = run.Count > 0 ? Loc.T("运行中") : blockOn ? Loc.T("已抑制") : Loc.T("未运行");
         _vendorRunCount = run.Count;
         SyncVendorStop();
 
@@ -441,11 +452,11 @@ public partial class SettingsView : UserControl
 
     private static string ServiceLabel(string? label) => label switch
     {
-        "auto" => "自动",
-        "demand" => "手动",
-        "disabled" => "已禁用",
-        "boot" => "引导",
-        "system" => "系统",
+        "auto" => Loc.T("自动"),
+        "demand" => Loc.T("手动"),
+        "disabled" => Loc.T("已禁用"),
+        "boot" => Loc.T("引导"),
+        "system" => Loc.T("系统"),
         null => "--",
         _ => label,
     };
@@ -459,6 +470,47 @@ public partial class SettingsView : UserControl
             if (!ReferenceEquals(_startPageCombo.SelectedItem, item)) _startPageCombo.SelectedItem = item;
             return;
         }
+    }
+
+    /// <summary>把语言下拉贴到配置值（auto / zh / en）；读不到时按 auto 画。</summary>
+    private void SyncLanguageCombo(string? saved)
+    {
+        var want = Loc.NormalizeSetting(saved);
+        _syncing = true;
+        try
+        {
+            foreach (var item in LanguageCombo.Items.OfType<ComboBoxItem>())
+            {
+                if ((string?)item.Tag != want) continue;
+                if (!ReferenceEquals(LanguageCombo.SelectedItem, item)) LanguageCombo.SelectedItem = item;
+                break;
+            }
+        }
+        finally { _syncing = false; }
+    }
+
+    private async void Language_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncing || _busy) return;
+        if (LanguageCombo.SelectedItem is not ComboBoxItem item) return;
+        if ((string?)item.Tag is not { Length: > 0 } key) return;
+        if (Loc.NormalizeSetting(_settings?.Language) == key) return;
+
+        _busy = true;
+        try
+        {
+            var result = await Task.Run(() => _api.Post("/api/app/settings",
+                new JsonObject { ["language"] = key }));
+            if (!result.Ok)
+            {
+                Toast(result.Why(Loc.T("保存失败")), false);
+                SyncLanguageCombo(_settings?.Language);
+                return;
+            }
+            // 后端已切好进程内语言；这里重建窗口（保留在设置页），所有页面/托盘/OSD 文案一起换。
+            _ = Dispatcher.BeginInvoke(new Action(() => UiEntry.Reload("set")));
+        }
+        finally { _busy = false; }
     }
 
     /// <summary>
@@ -477,8 +529,8 @@ public partial class SettingsView : UserControl
         _themeAutoSwitch.IsOn = UiTheme.Mode == ThemeMode.Auto;
         _syncing = false;
         ThemeTag.Text = UiTheme.Mode == ThemeMode.Auto
-            ? "跟随系统"
-            : UiTheme.Palette == UiPalette.Light ? "浅色" : "深色";
+            ? Loc.T("跟随系统")
+            : UiTheme.Palette == UiPalette.Light ? Loc.T("浅色") : Loc.T("深色");
     }
 
 
@@ -496,7 +548,7 @@ public partial class SettingsView : UserControl
         {
             var result = await Task.Run(() => _api.Post("/api/app/settings", body));
             var note = result.Raw?["note"] is JsonValue nv && nv.TryGetValue<string>(out var ns) ? ns : null;
-            Toast(result.Ok ? (note ?? okMessage) : result.Why("保存失败"), result.Ok);
+            Toast(result.Ok ? (note ?? okMessage) : result.Why(Loc.T("保存失败")), result.Ok);
         }
         finally
         {
@@ -519,27 +571,27 @@ public partial class SettingsView : UserControl
 
     private async void ConfirmUnverifiedEc(bool want)
     {
-        var name = _settings?.DeviceName ?? "这台机器";
-        var go = await UiDialog.ConfirmAsync(this, "确认打开 EC 写入",
-            $"{name} 没有在本机标定过：命令表、温度/转速偏移与背光分区都按 NL5 逆向出来的表预置（同一广达固件家族）。\n\n"
-            + "打开后风扇、性能模式、键盘背光、显卡模式都按这套语义写进 EC —— "
-            + "写错可能导致风扇停转、亮错分区、屏幕参数异常。读数越界（≤0 或 >115 ℃、>8000 rpm）时按缺失处理。\n\n"
-            + "建议逐项试一遍；不对就关掉开关，并在「关于 › 机型适配」交一份采集包。\n\n"
-            + "确认要打开 EC 写入吗？（随时可以在这一页关掉）",
-            "打开写入", "取消", danger: true);
+        var name = _settings?.DeviceName is { Length: > 0 } dn ? Loc.T(dn) : Loc.T("这台机器");
+        var go = await UiDialog.ConfirmAsync(this, Loc.T("确认打开 EC 写入"),
+            Loc.T($"{name} 没有在本机标定过：命令表、温度/转速偏移与背光分区都按 NL5 逆向出来的表预置（同一广达固件家族）。\n\n")
+            + Loc.T("打开后风扇、性能模式、键盘背光、显卡模式都按这套语义写进 EC —— ")
+            + Loc.T("写错可能导致风扇停转、亮错分区、屏幕参数异常。读数越界（≤0 或 >115 ℃、>8000 rpm）时按缺失处理。\n\n")
+            + Loc.T("建议逐项试一遍；不对就关掉开关，并在「关于 › 机型适配」交一份采集包。\n\n")
+            + Loc.T("确认要打开 EC 写入吗？（随时可以在这一页关掉）"),
+            Loc.T("打开写入"), Loc.T("取消"), danger: true);
         if (go) SaveEc(want);
         else RenderSettings(_settings);      // 取消：把开关拨回真值（它本来就没被点过，这里只是稳一下）
     }
 
     private void SaveEc(bool want) => SaveAsync(new JsonObject { ["ec_enabled"] = want },
-        want ? "已开启 EC 写入" : "已关闭 EC 写入：之后不再下发任何命令（风扇会停在最后写入的转速上）");
+        want ? Loc.T("已开启 EC 写入") : Loc.T("已关闭 EC 写入：之后不再下发任何命令（风扇会停在最后写入的转速上）"));
 
     private void AutoStart_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _syncing) return;
         var want = !_autoStartSwitch.IsOn;
         SaveAsync(new JsonObject { ["autostart"] = want },
-            want ? "已开启：登录后静默进托盘（下次生效）" : "已关闭：登录后不再自动启动（下次生效）");
+            want ? Loc.T("已开启：登录后静默进托盘（下次生效）") : Loc.T("已关闭：登录后不再自动启动（下次生效）"));
     }
 
     private void StartPage_Changed(object sender, SelectionChangedEventArgs e)
@@ -562,7 +614,7 @@ public partial class SettingsView : UserControl
     private async Task SaveStartPageAsync(JsonObject body, string label)
     {
         var result = await Task.Run(() => _api.Post("/api/model/preset", body));
-        Toast(result.Ok ? $"启动默认页：{label}（下次生效）" : result.Why("保存失败"), result.Ok);
+        Toast(result.Ok ? Loc.T($"启动默认页：{label}（下次生效）") : result.Why(Loc.T("保存失败")), result.Ok);
     }
 
 
@@ -575,7 +627,7 @@ public partial class SettingsView : UserControl
         var next = want ? ThemeMode.Auto : UiTheme.ManualCurrent();
         if (UiTheme.SetMode(next)) _api.SaveTheme(UiTheme.Token(next));
         SyncThemeViews();
-        Toast(want ? "已跟随系统外观：Windows 切换深浅色时界面马上跟着变" : "已固定为当前外观", true);
+        Toast(want ? Loc.T("已跟随系统外观：Windows 切换深浅色时界面马上跟着变") : Loc.T("已固定为当前外观"), true);
     }
 
     private void OsdMode_Changed(object sender, SelectionChangedEventArgs e)
@@ -586,11 +638,11 @@ public partial class SettingsView : UserControl
 
         var tip = key switch
         {
-            "vendor" => "已切换：全用原厂（背光无提示）",
-            "vendor_backlight" => "已切换：原厂 + 补背光",
-            "ours" => "已切换：只用我们（原厂 OSD 已停）",
-            "off" => "已切换：关闭提示条（两边都不弹）",
-            _ => "已切换：两边都弹",
+            "vendor" => Loc.T("已切换：全用原厂（背光无提示）"),
+            "vendor_backlight" => Loc.T("已切换：原厂 + 补背光"),
+            "ours" => Loc.T("已切换：只用我们（原厂 OSD 已停）"),
+            "off" => Loc.T("已切换：关闭提示条（两边都不弹）"),
+            _ => Loc.T("已切换：两边都弹"),
         };
         SaveAsync(new JsonObject { ["osd_mode"] = key }, tip);
     }
@@ -628,7 +680,7 @@ public partial class SettingsView : UserControl
                     //    前两项文字 (175,180,189) 与可用项 (174,179,189) 几乎一样亮）——
                     //    用户看到的是"看着能点却点不动"。压半透明度才真的像禁用。
                     item.Opacity = 0.45;
-                    item.ToolTip = "原厂控制中心不在这台机器上，它的提示条起不来";
+                    item.ToolTip = Loc.T("原厂控制中心不在这台机器上，它的提示条起不来");
                     // 禁用的控件默认不弹 ToolTip —— 不设这个，原因就等于没写。
                     ToolTipService.SetShowOnDisabled(item, true);
                 }
@@ -646,7 +698,7 @@ public partial class SettingsView : UserControl
 
         // 一句说完，**不许折行**：这一行的说明原来是一行，折成两行会把整张卡的行高顶起来
         // （用户按行高对齐排的版）。原因写在灰项的 ToolTip 里，那里不占高度。
-        _osdDesc.Text = vendorPresent ? "FN 键的提示归谁画" : "原厂不在，前两项不可选";
+        _osdDesc.Text = vendorPresent ? Loc.T("FN 键的提示归谁画") : Loc.T("原厂不在，前两项不可选");
     }
 
     /// <summary>
@@ -685,9 +737,9 @@ public partial class SettingsView : UserControl
                 new JsonObject { ["locked"] = want }));
             Toast(result.Ok
                     ? want
-                        ? "已锁定 Win 键：按 Win 不再弹开始菜单（关掉控制中心会自动恢复）"
-                        : "已解锁 Win 键"
-                    : result.Why("切换失败"),
+                        ? Loc.T("已锁定 Win 键：按 Win 不再弹开始菜单（关掉控制中心会自动恢复）")
+                        : Loc.T("已解锁 Win 键")
+                    : result.Why(Loc.T("切换失败")),
                 result.Ok);
         }
         finally
@@ -712,11 +764,11 @@ public partial class SettingsView : UserControl
 
         SaveAsync(new JsonObject { ["vendor_block_autostart"] = want },
             want
-                ? "已抑制：登录自启与 OSD 服务自启已关闭（当前进程不受影响，下次生效）"
+                ? Loc.T("已抑制：登录自启与 OSD 服务自启已关闭（当前进程不受影响，下次生效）")
                 : _vendorSavedStart == "disabled"
-                    ? "已恢复：它本来就是禁用的，没有可恢复的自启（开关已按实际状态复位）"
-                    : "已恢复：原厂自启回到「" + ServiceLabel(_vendorSavedStart) + "」，"
-                      + "OSD 服务已拉起（原厂控制中心本身下次登录时回来）",
+                    ? Loc.T("已恢复：它本来就是禁用的，没有可恢复的自启（开关已按实际状态复位）")
+                    : Loc.T("已恢复：原厂自启回到「") + ServiceLabel(_vendorSavedStart) + "」，"
+                      + Loc.T("OSD 服务已拉起（原厂控制中心本身下次登录时回来）"),
             reloadVendor: true);
     }
 
@@ -726,8 +778,8 @@ public partial class SettingsView : UserControl
         var want = !_vendorKillSwitch.IsOn;
         // 只写配置、此刻不动任何进程 —— 开关名说的是"启动时"。要立刻退请点右边那颗。
         SaveAsync(new JsonObject { ["vendor_kill_on_start"] = want },
-            want ? "已开启：启动控制中心时自动退出原厂软件（下次生效）"
-                 : "已关闭：启动时不再动原厂软件",
+            want ? Loc.T("已开启：启动控制中心时自动退出原厂软件（下次生效）")
+                 : Loc.T("已关闭：启动时不再动原厂软件"),
             reloadVendor: true);
     }
 
@@ -742,9 +794,9 @@ public partial class SettingsView : UserControl
 
             var parts = new List<string>();
             if (result.Raw?["services"] is JsonArray services && services.Count > 0)
-                parts.Add("停服务 " + string.Join("、", services.Select(x => x?.ToString())));
+                parts.Add(Loc.T("停服务 ") + string.Join("、", services.Select(x => x?.ToString())));
             if (result.Raw?["killed"] is JsonArray killed && killed.Count > 0)
-                parts.Add("结束进程 " + string.Join("、", killed.Select(x => x?.ToString())));
+                parts.Add(Loc.T("结束进程 ") + string.Join("、", killed.Select(x => x?.ToString())));
 
             var errors = result.Raw?["errors"] is JsonArray errs && errs.Count > 0
                 ? string.Join("；", errs.Select(x => x?.ToString()))
@@ -755,9 +807,9 @@ public partial class SettingsView : UserControl
             var kept = result.Raw?["osd_service_kept"]?.GetValue<bool>() == true;
 
             Toast(result.Ok
-                    ? "已退出原厂软件" + (parts.Count > 0 ? "（" + string.Join(" · ", parts) + "）" : "")
-                      + (kept ? "；提示条用的 OSD 服务已按设置恢复" : "")
-                    : errors ?? result.Why("退出失败"),
+                    ? Loc.T("已退出原厂软件") + (parts.Count > 0 ? "（" + string.Join(" · ", parts) + "）" : "")
+                      + (kept ? Loc.T("；提示条用的 OSD 服务已按设置恢复") : "")
+                    : errors ?? result.Why(Loc.T("退出失败")),
                 result.Ok);
         }
         finally

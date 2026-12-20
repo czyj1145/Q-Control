@@ -147,7 +147,7 @@ internal static class UiHeartbeat
     public static void Reset()
     {
         Interlocked.Exchange(ref _lastBeatMs, -1);
-        Volatile.Write(ref _phase, "启动");
+        Volatile.Write(ref _phase, Loc.T("启动"));
     }
 
     private static void Watch()
@@ -167,8 +167,8 @@ internal static class UiHeartbeat
                 {
                     stalledSince = last / 1000.0;
                     Console.Error.WriteLine(
-                        $"[ui] 界面线程已 {lag:0} 秒没有心跳（最后一步：{Volatile.Read(ref _phase)}）"
-                        + " —— 窗口与托盘会一起无响应；后端与 EC 是否正常看同期的 [ec] 行");
+                        Loc.T($"[ui] 界面线程已 {lag:0} 秒没有心跳（最后一步：{Volatile.Read(ref _phase)}）")
+                        + Loc.T(" —— 窗口与托盘会一起无响应；后端与 EC 是否正常看同期的 [ec] 行"));
                     Console.Error.WriteLine("[ui] 卡住前最后几步：" + DumpSteps(Ring));
                 }
 
@@ -182,8 +182,8 @@ internal static class UiHeartbeat
                         "Q-Control", "logs");
                     var dmp = StallDumper.Dump(dir, out var why);
                     Console.Error.WriteLine(dmp is not null
-                        ? $"[ui] 已写下卡死现场：{dmp}（dotnet-dump analyze 可看 clrstack -all）"
-                        : $"[ui] 写卡死现场失败：{why}");
+                        ? Loc.T($"[ui] 已写下卡死现场：{dmp}（dotnet-dump analyze 可看 clrstack -all）")
+                        : Loc.T($"[ui] 写卡死现场失败：{why}"));
                 }
 
                 // 卡到 FatalSeconds 还没恢复 ⇒ 交给进程级自救（自动重启程序，见 Program 接线）。
@@ -196,7 +196,7 @@ internal static class UiHeartbeat
                     try
                     {
                         OnFatalStall?.Invoke(
-                            $"界面线程 {Now - stalledSince:0} 秒没有心跳（最后一步：{Volatile.Read(ref _phase)}）");
+                            Loc.T($"界面线程 {Now - stalledSince:0} 秒没有心跳（最后一步：{Volatile.Read(ref _phase)}）"));
                     }
                     catch (Exception e)
                     {
@@ -207,7 +207,7 @@ internal static class UiHeartbeat
             else if (stalledSince >= 0)
             {
                 Console.Error.WriteLine(
-                    $"[ui] 界面线程恢复：卡了 {(Now - stalledSince):0} 秒（恢复前最后一步：{Volatile.Read(ref _phase)}）");
+                    Loc.T($"[ui] 界面线程恢复：卡了 {(Now - stalledSince):0} 秒（恢复前最后一步：{Volatile.Read(ref _phase)}）"));
                 stalledSince = -1;
                 _fatalFired = false;      // 自己活过来了：下次再卡还能自救
             }

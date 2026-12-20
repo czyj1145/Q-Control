@@ -47,15 +47,15 @@ public partial class DashView : UserControl
         UiKit.ApplyCardGap(CardGrid);
 
         // 行序：温度 → 功耗 → 频率 → …（两卡前三行同序，横着看才对得上）
-        _cpuTemp = UiKit.MakeKv(CpuKv, "温度");
-        _cpuPower = UiKit.MakeKv(CpuKv, "功耗");
-        _cpuFreq = UiKit.MakeKv(CpuKv, "频率");
-        _cpuVolt = UiKit.MakeKv(CpuKv, "电压");
+        _cpuTemp = UiKit.MakeKv(CpuKv, Loc.T("温度"));
+        _cpuPower = UiKit.MakeKv(CpuKv, Loc.T("功耗"));
+        _cpuFreq = UiKit.MakeKv(CpuKv, Loc.T("频率"));
+        _cpuVolt = UiKit.MakeKv(CpuKv, Loc.T("电压"));
 
-        _gpuTemp = UiKit.MakeKv(GpuKv, "温度");
-        _gpuPower = UiKit.MakeKv(GpuKv, "功耗");
-        _gpuClock = UiKit.MakeKv(GpuKv, "频率");
-        _gpuVram = UiKit.MakeKv(GpuKv, "显存");
+        _gpuTemp = UiKit.MakeKv(GpuKv, Loc.T("温度"));
+        _gpuPower = UiKit.MakeKv(GpuKv, Loc.T("功耗"));
+        _gpuClock = UiKit.MakeKv(GpuKv, Loc.T("频率"));
+        _gpuVram = UiKit.MakeKv(GpuKv, Loc.T("显存"));
 
         Chart.SetLight(UiTheme.Palette == UiPalette.Light);
 
@@ -94,7 +94,7 @@ public partial class DashView : UserControl
     {
         if (sec == _historyTagSec) return;
         _historyTagSec = sec;
-        HistoryTagText.Text = $"最近 {sec} 秒";
+        HistoryTagText.Text = Loc.T($"最近 {sec} 秒");
     }
 
     /// <summary>每秒一次。两个参数都可能是 null（没真数据源 / 这一拍读挂了）⇒ 全卡回 "--"，不装。</summary>
@@ -134,7 +134,7 @@ public partial class DashView : UserControl
         {
             _cpuTemp.Value.ToolTip = status.Device.Caps?.EcRead == true
                 ? null
-                : "本机 EC 读数偏移未标定：这个温度来自本机原生通道（不是 EC 原生读数）";
+                : Loc.T("本机 EC 读数偏移未标定：这个温度来自本机原生通道（不是 EC 原生读数）");
         }
         _cpuFreq.Set(cpu?.FreqMhz is double f && f > 0
             ? (f / 1000).ToString("F2", CultureInfo.InvariantCulture) + " GHz"
@@ -169,7 +169,7 @@ public partial class DashView : UserControl
             // ⚠️ 独显不可用（切了集显输出 / 重启后读不到 NVIDIA）⇒ **全部复位**。
             //    不写 else 的版本会让显卡卡一直停在重启前的旧读数，而顶栏已经显示 "--"。
             //    复位 = 整行藏起来（不留 "--"），卡片本身留着（名字那里说明是谁）。
-            GpuName.Text = "不可用";
+            GpuName.Text = Loc.T("不可用");
             GpuPct.Text = "--";
             GpuRing.Value = 0;
             _gpuTemp.Set(null);
@@ -289,16 +289,16 @@ public partial class DashView : UserControl
 
         if (!_api.HasState)
         {
-            Toast("后端没有初始化（没找到 model.json），导不出历史", false);
+            Toast(Loc.T("后端没有初始化（没找到 model.json），导不出历史"), false);
             return;
         }
 
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
-            Title = "导出历史数据",
+            Title = Loc.T("导出历史数据"),
             FileName = "qcontrol-history-" + DateTime.Now.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture) + ".csv",
             DefaultExt = ".csv",
-            Filter = "CSV 文件 (*.csv)|*.csv",
+            Filter = Loc.T("CSV 文件 (*.csv)|*.csv"),
             AddExtension = true,
             OverwritePrompt = true,
         };
@@ -315,17 +315,17 @@ public partial class DashView : UserControl
 
             if (!result.Ok)
             {
-                Toast(result.Why("导出失败"), false);
+                Toast(result.Why(Loc.T("导出失败")), false);
                 return;
             }
 
             var rows = result.Raw?["rows"]?.GetValue<int>() ?? 0;
-            Toast($"已导出 {rows} 行 → {System.IO.Path.GetFileName(dlg.FileName)}", true);
+            Toast(Loc.T($"已导出 {rows} 行 → {System.IO.Path.GetFileName(dlg.FileName)}"), true);
             Console.WriteLine($"[history] 界面导出 {rows} 行 → {dlg.FileName}");
         }
         catch (Exception ex)
         {
-            Toast("导出失败：" + ex.Message, false);
+            Toast(Loc.T("导出失败：") + ex.Message, false);
         }
         finally
         {

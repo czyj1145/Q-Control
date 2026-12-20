@@ -6,7 +6,8 @@
              x:ClassModifier="internal"
              FontFamily="{DynamicResource UiFont}" FontSize="14"
              UseLayoutRounding="True" SnapsToDevicePixels="True"
-             TextOptions.TextFormattingMode="Display">
+             TextOptions.TextFormattingMode="Display"
+             xmlns:loc="clr-namespace:QControl.App.Ui">
 
   <!--
     CPU 调校面板（2026-11-29）。**嵌在性能页左卡里**，进入时整张卡替换掉"系统模式"视图，
@@ -33,15 +34,15 @@
     <Grid Style="{StaticResource CardHeader}">
       <StackPanel Orientation="Horizontal">
         <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Cpu}"/>
-        <TextBlock Text="CPU 调校" Style="{StaticResource CardTitle}"/>
+        <TextBlock Text="{loc:T X0023}" Style="{StaticResource CardTitle}"/>
       </StackPanel>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
         <!-- ⚠️ 这里**没有**总开关（2026-11-29 用户要求去掉）：开关只有外面「系统模式」卡上那一颗，
              进这个视图之前它就是开着的（关着进不来），再摆一颗等于同一个东西两个把手。
              要关就点「‹ 返回」回外面关。 -->
-        <TextBlock x:Name="BackLink" Text="‹ 返回" FontSize="12" Cursor="Hand"
+        <TextBlock x:Name="BackLink" Text="{loc:T X0022}" FontSize="12" Cursor="Hand"
                    MouseLeftButtonUp="Back_Click" Foreground="{DynamicResource TxtBrush}"
-                   ToolTip="回到系统模式（配置已经实时生效，返回不影响）"/>
+                   ToolTip="{loc:T X0021}"/>
       </StackPanel>
     </Grid>
 
@@ -61,8 +62,8 @@
              别一处 4 一处 5 一处 10 —— 之前"每条自己算"看着就是没对齐。 -->
         <StackPanel x:Name="Pl1Panel">
           <Grid>
-            <TextBlock Text="PL1 长时功耗" Style="{StaticResource RowLabel}"/>
-            <TextBlock x:Name="Pl1Value" Text="读取中…" HorizontalAlignment="Right"
+            <TextBlock Text="{loc:T X0020}" Style="{StaticResource RowLabel}"/>
+            <TextBlock x:Name="Pl1Value" Text="{loc:T X0011}" HorizontalAlignment="Right"
                        FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
                        Typography.NumeralAlignment="Tabular"
                        Foreground="{DynamicResource TxtBrush}"/>
@@ -70,13 +71,13 @@
           <Slider x:Name="Pl1Slider" Style="{StaticResource RangeSlider}"
                   Margin="0,6,0,0" Minimum="15" Maximum="125" SmallChange="5" LargeChange="10"
                   TickFrequency="5" IsSnapToTickEnabled="True"
-                  ToolTip="这套配置的长时功耗墙（MSR 0x610 的 PL1）。固件还会按当前系统模式再压一份上限，CPU 取更严的那个"/>
+                  ToolTip="{loc:T X0019}"/>
         </StackPanel>
 
         <StackPanel x:Name="Pl2Panel" Margin="0,10,0,0">
           <Grid>
-            <TextBlock Text="PL2 短时功耗" Style="{StaticResource RowLabel}"/>
-            <TextBlock x:Name="Pl2Value" Text="读取中…" HorizontalAlignment="Right"
+            <TextBlock Text="{loc:T X0018}" Style="{StaticResource RowLabel}"/>
+            <TextBlock x:Name="Pl2Value" Text="{loc:T X0011}" HorizontalAlignment="Right"
                        FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
                        Typography.NumeralAlignment="Tabular"
                        Foreground="{DynamicResource TxtBrush}"/>
@@ -84,7 +85,7 @@
           <Slider x:Name="Pl2Slider" Style="{StaticResource RangeSlider}"
                   Margin="0,6,0,0" Minimum="15" Maximum="175" SmallChange="5" LargeChange="10"
                   TickFrequency="5" IsSnapToTickEnabled="True"
-                  ToolTip="短时爆发功耗墙（PL2）。必须不低于 PL1：低于 PL1 时 CPU 会按 PL1 跑，这一条不会生效，应用也会被拦住"/>
+                  ToolTip="{loc:T X0017}"/>
           <!-- PL2 低于 PL1 时 CPU 按 PL1 跑 —— 这不是"提示一下就放行"，应用要跟着拦（2026-11-29） -->
           <TextBlock x:Name="Pl2Warn" Style="{StaticResource HintText}" Visibility="Collapsed"
                      TextWrapping="Wrap" Margin="0,4,0,0"
@@ -96,8 +97,8 @@
         <StackPanel x:Name="AmdBlock" Visibility="Collapsed">
           <StackPanel>
             <Grid>
-              <TextBlock Text="SPL 长时功耗（STAPM）" Style="{StaticResource RowLabel}"/>
-              <TextBlock x:Name="SplValue" Text="读取中…" HorizontalAlignment="Right"
+              <TextBlock Text="{loc:T X0016}" Style="{StaticResource RowLabel}"/>
+              <TextBlock x:Name="SplValue" Text="{loc:T X0011}" HorizontalAlignment="Right"
                          FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
                          Typography.NumeralAlignment="Tabular"
                          Foreground="{DynamicResource TxtBrush}"/>
@@ -105,13 +106,13 @@
             <Slider x:Name="SplSlider" Style="{StaticResource RangeSlider}"
                     Margin="0,6,0,0" Minimum="15" Maximum="95" SmallChange="5" LargeChange="10"
                     TickFrequency="5" IsSnapToTickEnabled="True"
-                    ToolTip="SPL（STAPM）：长时持续功耗目标，15–95 W。写入 EC 字段 0x29（整瓦）"/>
+                    ToolTip="{loc:T X0015}"/>
           </StackPanel>
 
           <StackPanel Margin="0,10,0,0">
             <Grid>
-              <TextBlock Text="sPPT 短时功耗（Slow）" Style="{StaticResource RowLabel}"/>
-              <TextBlock x:Name="SpptValue" Text="读取中…" HorizontalAlignment="Right"
+              <TextBlock Text="{loc:T X0014}" Style="{StaticResource RowLabel}"/>
+              <TextBlock x:Name="SpptValue" Text="{loc:T X0011}" HorizontalAlignment="Right"
                          FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
                          Typography.NumeralAlignment="Tabular"
                          Foreground="{DynamicResource TxtBrush}"/>
@@ -119,13 +120,13 @@
             <Slider x:Name="SpptSlider" Style="{StaticResource RangeSlider}"
                     Margin="0,6,0,0" Minimum="15" Maximum="95" SmallChange="5" LargeChange="10"
                     TickFrequency="5" IsSnapToTickEnabled="True"
-                    ToolTip="sPPT（Slow）：短时持续功耗目标，15–95 W，且不得高于 fPPT。写入 EC 字段 0x2A（整瓦）"/>
+                    ToolTip="{loc:T X0013}"/>
           </StackPanel>
 
           <StackPanel Margin="0,10,0,0">
             <Grid>
-              <TextBlock Text="fPPT 峰值功耗（Fast）" Style="{StaticResource RowLabel}"/>
-              <TextBlock x:Name="FpptValue" Text="读取中…" HorizontalAlignment="Right"
+              <TextBlock Text="{loc:T X0012}" Style="{StaticResource RowLabel}"/>
+              <TextBlock x:Name="FpptValue" Text="{loc:T X0011}" HorizontalAlignment="Right"
                          FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
                          Typography.NumeralAlignment="Tabular"
                          Foreground="{DynamicResource TxtBrush}"/>
@@ -133,20 +134,20 @@
             <Slider x:Name="FpptSlider" Style="{StaticResource RangeSlider}"
                     Margin="0,6,0,0" Minimum="15" Maximum="120" SmallChange="5" LargeChange="10"
                     TickFrequency="1" IsSnapToTickEnabled="True"
-                    ToolTip="fPPT（Fast）：峰值功耗目标，15–120 W（高于 108 W 应用前需二次确认）。写入 EC 字段 0x2B（整瓦）"/>
+                    ToolTip="{loc:T X0010}"/>
             <TextBlock x:Name="AmdWarn" Style="{StaticResource HintText}" Visibility="Collapsed"
                        TextWrapping="Wrap" Margin="0,4,0,0"
                        Foreground="{DynamicResource WarnBrush}"/>
           </StackPanel>
           <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,8,0,0"
-                     Text="AMD 机型 CPU 功耗配置为实验性功能：当前仅橘宝 R16 Pro（Ryzen 7 8745HX / DP118）完成实机验证，其它 AMD 机型不写入。"/>
+                     Text="{loc:T X0009}"/>
         </StackPanel>
 
         <!-- 六路欠压：只留一个「偏移电压」小节标题，**不写解释**
              （2026-11-29 用户：「偏移电压不用解释，懂的人自然懂，去掉解释，再缩短点高度」）。
              负值 = 欠压这件事不再在界面上讲一遍；要问某一路是干什么的，悬停在那一行上看。 -->
         <StackPanel x:Name="VoltSection" Margin="0,10,0,0">
-          <TextBlock Text="偏移电压" Style="{StaticResource RowLabel}"/>
+          <TextBlock Text="{loc:T X0008}" Style="{StaticResource RowLabel}"/>
           <!-- 固件（BIOS）已经写进 0x150 的偏移：只在一路不为 0 时出现。
                配置里的「不偏移」= 这一路**不写**，硬件仍按这份值跑（2026-12-13 用户定）。 -->
           <TextBlock x:Name="BiosLine" Style="{StaticResource HintText}" TextWrapping="Wrap"
@@ -158,19 +159,19 @@
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
                       Margin="10,0,0,0">
             <!-- 通道读不到时的手动恢复入口（驱动重装 / 唤醒后失效）：平时收起，不占位置 -->
-            <Button x:Name="RetryButton" Content="重读通道" Style="{StaticResource MiniButton}"
+            <Button x:Name="RetryButton" Content="{loc:T X0007}" Style="{StaticResource MiniButton}"
                     Margin="0,0,8,0" Visibility="Collapsed" Click="Retry_Click"
-                    ToolTip="重新打开 MSR / MCHBAR 通道（驱动重装、睡眠唤醒后读不到时用）"/>
-            <Button x:Name="ApplyButton" Content="应用" Style="{StaticResource MiniButton}"
+                    ToolTip="{loc:T X0006}"/>
+            <Button x:Name="ApplyButton" Content="{loc:T X0005}" Style="{StaticResource MiniButton}"
                     Margin="0,0,8,0" Click="Apply_Click"
-                    ToolTip="把滑块上的改动写进 CPU（MSR 0x610 / 0x150），并记进当前这套配置"/>
-            <Button x:Name="ResetButton" Content="复位" Style="{StaticResource MiniButtonDanger}"
+                    ToolTip="{loc:T X0004}"/>
+            <Button x:Name="ResetButton" Content="{loc:T X0003}" Style="{StaticResource MiniButtonDanger}"
                     Click="Reset_Click"
-                    ToolTip="恢复本套的初始值（配置 1 / 2 / 3 分别为 110 / 55 / 35 W）；偏移电压保持不变（「不偏移」不执行写入）"/>
+                    ToolTip="{loc:T X0002}"/>
           </StackPanel>
           <TextBlock Style="{StaticResource HintText}" VerticalAlignment="Center"
                      TextWrapping="Wrap"
-                     Text="调校有风险：功耗墙过高可能长期高温，欠压过深可能蓝屏、掉盘 —— 小步试探，异常立刻复位，风险自担。"/>
+                     Text="{loc:T X0001}"/>
         </DockPanel>
       </StackPanel>
     </StackPanel>

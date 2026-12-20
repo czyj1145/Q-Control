@@ -3,7 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:QControl.App.Ui"
              xmlns:ctrl="clr-namespace:QControl.App.Ui.Controls"
-             Background="Transparent">
+             Background="Transparent"
+             xmlns:loc="clr-namespace:QControl.App.Ui">
 
   <!--
     性能页 —— **两列并排**：
@@ -65,7 +66,7 @@
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Mode}"/>
-              <TextBlock Text="系统模式" Style="{StaticResource CardTitle}"/>
+              <TextBlock Text="{loc:T X0202}" Style="{StaticResource CardTitle}"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
               <!-- CPU 调校的状态标签（2026-11-28）：
@@ -75,18 +76,18 @@
                       通道不在说「通道不可用」，**非 Intel 平台（AMD）说「不支持 AMD」**
                       （原因与"不是驱动没装好"那句解释都在 tooltip 里）。 -->
               <Border x:Name="CpuStateBox" Style="{StaticResource CardTag}" Margin="0,0,8,0">
-                <TextBlock x:Name="CpuState" Text="读取中…" Style="{StaticResource CardTagText}"/>
+                <TextBlock x:Name="CpuState" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
               </Border>
               <!-- ThrottleStop 接管：只在它跑着时出现。**这是同时运行的兼容**（它守着同一批 MSR，
                    我们让路），不是依赖 —— 卡片级的"为什么调不了"比藏在 PL 块里一行字更容易看见。 -->
               <Border x:Name="TsTag" Style="{StaticResource CardTag}" Margin="0,0,8,0"
                       Visibility="Collapsed"
-                      ToolTip="ThrottleStop 正在运行：它按自己的设定持续守着功耗墙与电压，本页这两项暂时改不了。退出 ThrottleStop 后自动恢复。">
-                <TextBlock x:Name="TsTagText" Text="TS 接管" Style="{StaticResource CardTagText}"
+                      ToolTip="{loc:T X0201}">
+                <TextBlock x:Name="TsTagText" Text="{loc:T X0200}" Style="{StaticResource CardTagText}"
                            Foreground="{DynamicResource WarnBrush}"/>
               </Border>
               <Border Style="{StaticResource CardTag}">
-                <TextBlock x:Name="PerfState" Text="读取中…" Style="{StaticResource CardTagText}"/>
+                <TextBlock x:Name="PerfState" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
               </Border>
             </StackPanel>
           </Grid>
@@ -131,7 +132,7 @@
                    ⚠️ 文案不说"未适配"—— 顶栏胶囊已经说过了；这里只说这一块为什么没有东西。 -->
               <TextBlock x:Name="ModesNote" Style="{StaticResource HintText}" Visibility="Collapsed"
                          Margin="0,2,0,0" TextWrapping="Wrap"
-                         Text="这台机器没有可用的系统模式命令：读不到当前档位，也不提供切换。"/>
+                         Text="{loc:T X0199}"/>
 
               <!-- 拔电自动切办公模式（原厂同款行为，真源 presets.perf.auto_office_on_battery）
                    ⚠️ 开关由 code-behind 造（见 BuildAutoRow）：SwitchButton 的"点击不改状态"
@@ -149,8 +150,8 @@
                       合盖时置灰并在数值位置写"已合盖"（见 SyncBrightEnabled）。 -->
             <StackPanel x:Name="BrightBlock" Grid.Row="2" Visibility="Collapsed">
               <Grid>
-                <TextBlock Text="内建屏亮度" Style="{StaticResource RowLabel}"/>
-                <TextBlock x:Name="BrightValue" Text="读取中…" HorizontalAlignment="Right"
+                <TextBlock Text="{loc:T X0198}" Style="{StaticResource RowLabel}"/>
+                <TextBlock x:Name="BrightValue" Text="{loc:T X0011}" HorizontalAlignment="Right"
                            FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
                            Typography.NumeralAlignment="Tabular"
                            Foreground="{DynamicResource TxtBrush}"/>
@@ -158,7 +159,7 @@
               <Slider x:Name="BrightSlider" Style="{StaticResource RangeSlider}"
                       Minimum="0" Maximum="100" SmallChange="1" LargeChange="10"
                       Margin="0,6,0,0"
-                      ToolTip="笔记本内建屏的亮度（0~100）。亮度记在当前电源计划上 —— 切模式且计划跟着换时，亮度会变成目标计划自己的值。外接显示器不走这套接口，这里调不到它；合盖时内建屏断电，调了也看不见"/>
+                      ToolTip="{loc:T X0197}"/>
             </StackPanel>
 
             <!-- ③ CPU 配置（2026-11-29）：这张卡不直接调 CPU，只保留"看 + 切"的小节 ——
@@ -175,20 +176,20 @@
                      原本是给旧位置的下划线让位）。 -->
                 <Grid>
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock x:Name="CpuEntryLabel" Text="CPU 配置"
+                    <TextBlock x:Name="CpuEntryLabel" Text="{loc:T X0196}"
                                Style="{StaticResource RowLabel}"
                                VerticalAlignment="Center"/>
-                    <TextBlock x:Name="CpuDetailLink" Text="详细 ›"
+                    <TextBlock x:Name="CpuDetailLink" Text="{loc:T X0195}"
                                FontSize="11" Cursor="Hand" Margin="8,1,0,0"
                                VerticalAlignment="Center"
                                Foreground="{DynamicResource TxtBrush}"
                                MouseLeftButtonUp="CpuEntry_Click"
-                               ToolTip="进入 CPU 调校（整张卡换成三套配置的完整编辑器）"/>
+                               ToolTip="{loc:T X0194}"/>
                   </StackPanel>
                   <ctrl:SwitchButton x:Name="CpuCfgSwitch" Style="{StaticResource SwitchButton}"
                                      HorizontalAlignment="Right" VerticalAlignment="Center"
                                      Click="CpuCfgSwitch_Click"
-                                     ToolTip="CPU 配置总开关：关掉就交回固件墙，不再按配置写 CPU"/>
+                                     ToolTip="{loc:T X0193}"/>
                 </Grid>
                 <!-- 和电源计划同款的长条行（代码动态生成，含显式 ✎ 改名入口） -->
                 <StackPanel x:Name="CfgRows" Margin="0,8,0,0"/>
@@ -202,13 +203,13 @@
                 <!-- 2026-11-29：CPU 调校改成"三套配置自选"，完整编辑器在二级窗口
                      （Ui/CpuTuningWindow）。这里保留同一套滑块的快速入口，并给出当前用的是哪套。 -->
                 <Grid Height="16" Margin="0,0,0,6">
-                  <TextBlock x:Name="CpuConfigTag" Text="CPU 调校" Style="{StaticResource RowLabel}"/>
-                  <TextBlock x:Name="CpuConfigOpen" Text="三套配置…" HorizontalAlignment="Right"
+                  <TextBlock x:Name="CpuConfigTag" Text="{loc:T X0023}" Style="{StaticResource RowLabel}"/>
+                  <TextBlock x:Name="CpuConfigOpen" Text="{loc:T X0192}" HorizontalAlignment="Right"
                              VerticalAlignment="Center" FontSize="11" Cursor="Hand"
                              TextDecorations="Underline"
                              Foreground="{DynamicResource TxtBrush}"
                              MouseLeftButtonUp="CpuEntry_Click"
-                             ToolTip="打开二级窗口：三套 CPU 配置（功耗墙 + 六路欠压）自己选，与系统模式无关"/>
+                             ToolTip="{loc:T X0191}"/>
                 </Grid>
                 <!-- 真功耗墙：MSR 0x610，经 PawnIO 的 IntelMSR 模块写入。
                      通道不在时整块隐藏、改用下面那套降级手段 —— 绝不摆一个拖了没反应的滑块。 -->
@@ -226,8 +227,8 @@
                   </StackPanel>
                   <StackPanel x:Name="PlSliders">
                     <Grid>
-                    <TextBlock Text="PL1 长时功耗" Style="{StaticResource RowLabel}"/>
-                    <TextBlock x:Name="Pl1Value" Text="读取中…" HorizontalAlignment="Right"
+                    <TextBlock Text="{loc:T X0020}" Style="{StaticResource RowLabel}"/>
+                    <TextBlock x:Name="Pl1Value" Text="{loc:T X0011}" HorizontalAlignment="Right"
                                FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
                                Typography.NumeralAlignment="Tabular"
                                Foreground="{DynamicResource TxtBrush}"/>
@@ -236,10 +237,10 @@
                           Minimum="15" Maximum="125" SmallChange="5" LargeChange="10"
                           TickFrequency="5" IsSnapToTickEnabled="True"
                           Margin="0,4,0,0"
-                          ToolTip="CPU 长时功耗墙（MSR 0x610 的 PL1）。固件还会按系统模式动态维护一份 PL1（本机实测：办公 35 W / 游戏 55 W / 狂暴 110 W），CPU 取两者中更严的一份 —— 调到比它高不会更快"/>
+                          ToolTip="{loc:T X0190}"/>
                   <Grid Margin="0,10,0,0">
-                    <TextBlock Text="PL2 短时功耗" Style="{StaticResource RowLabel}"/>
-                    <TextBlock x:Name="Pl2Value" Text="读取中…" HorizontalAlignment="Right"
+                    <TextBlock Text="{loc:T X0018}" Style="{StaticResource RowLabel}"/>
+                    <TextBlock x:Name="Pl2Value" Text="{loc:T X0011}" HorizontalAlignment="Right"
                                FontFamily="Segoe UI" FontSize="12" FontWeight="SemiBold"
                                Typography.NumeralAlignment="Tabular"
                                Foreground="{DynamicResource TxtBrush}"/>
@@ -248,7 +249,7 @@
                           Minimum="15" Maximum="175" SmallChange="5" LargeChange="10"
                           TickFrequency="5" IsSnapToTickEnabled="True"
                           Margin="0,4,0,0"
-                          ToolTip="CPU 短时爆发功耗墙（MSR 0x610 的 PL2），本机固件默认 157W。低于 PL1 时 CPU 会按 PL1 跑，两个值里就有一个是摆设"/>
+                          ToolTip="{loc:T X0189}"/>
                     <!-- FIVR 六路电压偏移（MSR 0x150）：
                          Core / P Cache / E Cache / GT / GT Unslice / SA（一律用 ThrottleStop 的叫法）。
                          **六个平面共一条滑块**：六条滑块并排要 1200+，一屏放不下。
@@ -276,7 +277,7 @@
                               Style="{StaticResource RangeSlider}"
                               SmallChange="5" LargeChange="10"
                               TickFrequency="5" IsSnapToTickEnabled="True"
-                              ToolTip="所选那一路的电压偏移（负值＝欠压），最深 -125 mV。起点是 CPU 里读回来的当前值，不是 0 —— 本机现在 core/cache/e_cache 是 -125 mV、gt/gt_unslice -24 mV、sa 0，那是之前用 ThrottleStop 调的，不是出厂默认。再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放"/>
+                              ToolTip="{loc:T X0188}"/>
                     </StackPanel>
 
                     <!-- 免责声明 + 应用 / 恢复默认（2026-11-28 用户要求）：
@@ -297,17 +298,17 @@
                                   VerticalAlignment="Center" Margin="10,0,0,0">
                         <!-- 样式与右卡超频那两颗**完全一致**（MiniButton / MiniButtonDanger），
                              2026-11-28 用户：「应用和复位的按钮，两个卡片统一样式」。 -->
-                        <Button x:Name="CpuApplyButton" Content="应用" IsEnabled="False"
+                        <Button x:Name="CpuApplyButton" Content="{loc:T X0005}" IsEnabled="False"
                                 Style="{StaticResource MiniButton}" Margin="0,0,8,0"
                                 Click="CpuApply_Click"
-                                ToolTip="把滑块上的改动一次写进 CPU（功耗墙 MSR 0x610、六路欠压 MSR 0x150），并记进**当前这一档**的配置 —— 切走再切回来会自动重放这套值。没有改动时是灰的"/>
-                        <Button x:Name="CpuResetButton" Content="复位"
+                                ToolTip="{loc:T X0187}"/>
+                        <Button x:Name="CpuResetButton" Content="{loc:T X0003}"
                                 Style="{StaticResource MiniButtonDanger}"
                                 Click="CpuReset_Click"
-                                ToolTip="六路欠压写回 0 mV（不偏移），并清掉本档的自定义配置。功耗墙不复位 —— 三档的原厂墙没有可信出处；想拿回固件那一版就重启（MSR 是易失的）"/>
+                                ToolTip="{loc:T X0186}"/>
                       </StackPanel>
                       <TextBlock Style="{StaticResource HintText}" VerticalAlignment="Center"
-                                 Text="调校有风险：功耗墙过高可能长期高温、缩短寿命，欠压过深可能蓝屏、掉盘 —— 小步试探，异常立刻复位，风险自担。"/>
+                                 Text="{loc:T X0185}"/>
                     </DockPanel>
                   </StackPanel>
                 </StackPanel>
@@ -318,8 +319,8 @@
             <!-- ④ 电源计划（原来「电源与电池」卡并进来的。2026-12-13 起与切模式**解耦**：
                  只有当前方案是原厂创建的那几条**本身**才跟着档位换，判据在 schemes 的 GUID 上） -->
             <StackPanel Grid.Row="6">
-              <TextBlock Text="电源计划" Style="{StaticResource RowLabel}" Margin="0,0,0,6"
-                         ToolTip="切系统模式时，只有当前用的是原厂创建的那几条方案才会跟着换（按方案本身认，复制一份改成同名不算）；系统自带或自己新建的方案保持不变。"/>
+              <TextBlock Text="{loc:T X0184}" Style="{StaticResource RowLabel}" Margin="0,0,0,6"
+                         ToolTip="{loc:T X0183}"/>
               <StackPanel x:Name="PlansHost"/>
             </StackPanel>
           </Grid>
@@ -335,7 +336,7 @@
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Oc}"/>
-              <TextBlock Text="显卡" Style="{StaticResource CardTitle}"/>
+              <TextBlock Text="{loc:T X0150}" Style="{StaticResource CardTitle}"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
               <!-- 状态标签：就绪 / 需管理员权限 / 核显模式 / 读不到 NVML / 不可用。
@@ -345,7 +346,7 @@
                    所以 tooltip 必须挂在这个 Border 上（挂在里面那个 TextBlock 上，
                    鼠标停在 padding 上就什么都没有）。 -->
               <Border x:Name="OcStateBox" Style="{StaticResource CardTag}" Margin="0,0,8,0">
-                <TextBlock x:Name="OcState" Text="读取中…" Style="{StaticResource CardTagText}"/>
+                <TextBlock x:Name="OcState" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
               </Border>
               <!-- 型号（NVML 的 nvmlDeviceGetName）：读不到就整块不显示 -->
               <Border x:Name="OcNameBox" Style="{StaticResource CardTag}"
@@ -375,10 +376,10 @@
             <Border x:Name="RebootRow" Style="{StaticResource KvRow}"
                     Margin="0,8,0,0" Visibility="Collapsed">
               <DockPanel>
-                <Button x:Name="RebootCancel" DockPanel.Dock="Right" Content="取消重启"
+                <Button x:Name="RebootCancel" DockPanel.Dock="Right" Content="{loc:T X0182}"
                         Style="{StaticResource LinkButton}" Padding="10,3" FontSize="11.5"
                         Margin="10,0,0,0" VerticalAlignment="Center"
-                        ToolTip="取消已计划的重启（shutdown /a）。取消后显卡模式的值仍留在 EC 里，等你自己重启时才会生效"/>
+                        ToolTip="{loc:T X0181}"/>
                 <TextBlock x:Name="RebootText" Style="{StaticResource KvLabel}"
                            Foreground="{DynamicResource TxtBrush}"
                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
@@ -393,12 +394,12 @@
                   要改两卡的风险口径就一起改。 -->
           <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource HintText}" Margin="0,12,0,0"
                      LineHeight="18"
-                     Text="超频有风险：偏移过大可能花屏、驱动重置或死机，长期高温缩短硬件寿命。滑块上限是驱动允许值，不等于本机能长期稳定 —— 小步试探，异常立刻复位，风险自担。"/>
+                     Text="{loc:T X0180}"/>
 
           <!-- 滑块与按钮也钉在底部，剩下的高度留给实时值 -->
           <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,12">
             <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
-              <TextBlock Text="核心超频" Style="{StaticResource RowLabel}"/>
+              <TextBlock Text="{loc:T X0179}" Style="{StaticResource RowLabel}"/>
               <TextBlock x:Name="OcCoreValue" Text="0" Style="{StaticResource KvValue}" Margin="6,0,0,0"/>
               <TextBlock Text=" MHz" Style="{StaticResource RowLabel}"/>
             </StackPanel>
@@ -407,7 +408,7 @@
                     TickFrequency="5" IsSnapToTickEnabled="True"/>
 
             <StackPanel Orientation="Horizontal" Margin="0,14,0,7">
-              <TextBlock Text="显存超频" Style="{StaticResource RowLabel}"/>
+              <TextBlock Text="{loc:T X0178}" Style="{StaticResource RowLabel}"/>
               <TextBlock x:Name="OcMemValue" Text="0" Style="{StaticResource KvValue}" Margin="6,0,0,0"/>
               <TextBlock Text=" MHz" Style="{StaticResource RowLabel}"/>
             </StackPanel>
@@ -418,12 +419,12 @@
             <StackPanel Orientation="Horizontal" Margin="0,16,0,0" VerticalAlignment="Center">
               <!-- 文案与左卡 CPU 那两颗**一字不差**（应用 / 复位）：2026-11-28 用户要求
                    两卡的样式和文字都统一。对象由卡片标题表达（显卡 / 系统模式），按钮只写动作。 -->
-              <Button x:Name="OcApplyButton" Content="应用" Style="{StaticResource MiniButton}"
+              <Button x:Name="OcApplyButton" Content="{loc:T X0005}" Style="{StaticResource MiniButton}"
                       Margin="0,0,8,0" Click="OcApply_Click"/>
-              <Button x:Name="OcResetButton" Content="复位" Style="{StaticResource MiniButtonDanger}"
+              <Button x:Name="OcResetButton" Content="{loc:T X0003}" Style="{StaticResource MiniButtonDanger}"
                       Margin="0,0,12,0" Click="OcReset_Click"
-                      ToolTip="把核心/显存频率偏移归零（不清温度与功耗读数）"/>
-              <TextBlock x:Name="OcNow" Text="读取中…" Style="{StaticResource RowLabel}"/>
+                      ToolTip="{loc:T X0177}"/>
+              <TextBlock x:Name="OcNow" Text="{loc:T X0011}" Style="{StaticResource RowLabel}"/>
             </StackPanel>
 
             <!-- 「重启后自动应用」（2026-12-02 用户报「重启后超频恢复为 0」）：
@@ -434,8 +435,8 @@
               <ctrl:SwitchButton x:Name="OcAutoSwitch" DockPanel.Dock="Right"
                                  Style="{StaticResource SwitchButton}"
                                  VerticalAlignment="Center" Click="OcAuto_Click"
-                                 ToolTip="打开后，开机和睡眠唤醒时自动把已经生效的超频写回驱动（驱动本身不保存超频值，重启必会归零）。&#10;只记录已经生效的值：拖了滑块请先点「应用」，再打开这个开关。"/>
-              <TextBlock Text="重启后自动应用" Style="{StaticResource RowLabel}"
+                                 ToolTip="{loc:T X0176}"/>
+              <TextBlock Text="{loc:T X0175}" Style="{StaticResource RowLabel}"
                          VerticalAlignment="Center"/>
             </DockPanel>
           </StackPanel>

@@ -55,7 +55,8 @@ public partial class HardwareView : UserControl
     private static readonly string[] HwOrder = ["cpu", "gpu", "sys", "mem", "disk", "display", "net", "ec"];
 
     /// <summary>顶部横幅要从 sys 组提上来的行（提走后该组不再重复显示）。</summary>
-    private static readonly string[] OsKeys = ["系统", "系统内部版本", "计算机名", "系统架构", "安装日期"];
+    private static string[] OsKeys =>
+        [Loc.T("系统"), Loc.T("系统内部版本"), Loc.T("计算机名"), Loc.T("系统架构"), Loc.T("安装日期")];
 
     /// <summary>
     /// 「徽标 + 组名」那一列的宽度，在 1320 视口下的实测值（211）。
@@ -63,9 +64,9 @@ public partial class HardwareView : UserControl
     private const double GroupColWidth = 211;
 
     /// <summary>哪一组用哪条行当「主型号」（默认第一条普通行）。</summary>
-    private static readonly Dictionary<string, string> HwHeroKey = new(StringComparer.Ordinal)
+    private static Dictionary<string, string> HwHeroKey => new(StringComparer.Ordinal)
     {
-        ["mem"] = "内存条 1",
+        ["mem"] = Loc.T("内存条 1"),
     };
 
     private sealed record HwRow(string K, string V, string? Sub, bool Mono, bool Adv);
@@ -121,8 +122,8 @@ public partial class HardwareView : UserControl
 
         // 按钮内容带图标（与其它 mini 按钮同规格）
         AdvButton.Content = AdvLabel();
-        RefreshButton.Content = ButtonContent(Icons.Refresh, "重新采集");
-        CopyButton.Content = ButtonContent(Icons.Copy, "复制全部");
+        RefreshButton.Content = ButtonContent(Icons.Refresh, Loc.T("重新采集"));
+        CopyButton.Content = ButtonContent(Icons.Copy, Loc.T("复制全部"));
 
         // busy 轮询：第一次打开 / 刚点完刷新时后端还在采，250ms 后自己再看一眼。
         // ⚠️ 别改回 1.5 秒：采集现在只有 ~120ms，间隔比采集还长就等于让用户白等一秒多。
@@ -173,8 +174,8 @@ public partial class HardwareView : UserControl
             if (!_failed)
             {
                 _failed = true;
-                StatValue.Text = "读取失败";
-                StatSub.Text = "后端没有响应（/api/hardware）";
+                StatValue.Text = Loc.T("读取失败");
+                StatSub.Text = Loc.T("后端没有响应（/api/hardware）");
             }
             return;
         }
@@ -208,7 +209,7 @@ public partial class HardwareView : UserControl
                 _waiting = false;
                 _polls = 0;
                 SetBusyUi(false);
-                Toast("采集超时（10 秒没有结果），可以再点一次「重新采集」", false);
+                Toast(Loc.T("采集超时（10 秒没有结果），可以再点一次「重新采集」"), false);
                 return;
             }
             SetBusyUi(true);
@@ -230,7 +231,7 @@ public partial class HardwareView : UserControl
     private void SetBusyUi(bool on)
     {
         RefreshButton.IsEnabled = !on;
-        RefreshButton.Content = ButtonContent(Icons.Refresh, on ? "采集中…" : "重新采集");
+        RefreshButton.Content = ButtonContent(Icons.Refresh, on ? Loc.T("采集中…") : Loc.T("重新采集"));
     }
 
     /// <summary>
@@ -285,20 +286,20 @@ public partial class HardwareView : UserControl
     {
         if (_groups.Count == 0)
         {
-            StatValue.Text = _waiting ? "正在采集…" : _failed ? "读取失败" : "--";
-            StatSub.Text = _waiting ? "八组 WMI 查询并行跑，通常不到 0.2 秒" : "";
+            StatValue.Text = _waiting ? Loc.T("正在采集…") : _failed ? Loc.T("读取失败") : "--";
+            StatSub.Text = _waiting ? Loc.T("八组 WMI 查询并行跑，通常不到 0.2 秒") : "";
             return;
         }
         var count = 0;
         foreach (var g in _groups) count += g.Rows.Count(r => !r.Adv);
         var sub = _at > 0
-            ? $"采集于 {DateTimeOffset.FromUnixTimeSeconds((long)_at).ToLocalTime():yyyy/MM/dd HH:mm:ss}"
+            ? Loc.T($"采集于 {DateTimeOffset.FromUnixTimeSeconds((long)_at).ToLocalTime():yyyy/MM/dd HH:mm:ss}")
               + (_tookMs > 0 ? $" · {_tookMs} ms" : "")
             : "";
         // 有旧数据时点「重新采集」：数量照旧显示（那还是上一帧），副行如实说明正在重采
-        if (_waiting) sub = sub.Length > 0 ? sub + " · 正在重新采集…" : "正在重新采集…";
+        if (_waiting) sub = sub.Length > 0 ? sub + Loc.T(" · 正在重新采集…") : Loc.T("正在重新采集…");
 
-        StatValue.Text = $"{_groups.Count} 类 · {count} 项";
+        StatValue.Text = Loc.T($"{_groups.Count} 类 · {count} 项");
         StatSub.Text = sub;
     }
 
@@ -308,10 +309,10 @@ public partial class HardwareView : UserControl
         var sys = _groups.FirstOrDefault(g => g.Id == "sys");
         var rows = sys?.Rows ?? [];
 
-        var os = rows.FirstOrDefault(r => r.K == "系统");
+        var os = rows.FirstOrDefault(r => r.K == Loc.T("系统"));
         OsTitle.Text = os is { } o
             ? (o.V.StartsWith("Microsoft ", StringComparison.OrdinalIgnoreCase) ? o.V[9..] : o.V)
-            : sys?.Name is { Length: > 0 } n ? n : "硬件档案";
+            : sys?.Name is { Length: > 0 } n ? Loc.T(n) : Loc.T("硬件档案");
         OsTitle.ToolTip = os?.V;
 
         OsRows.Children.Clear();
@@ -320,10 +321,10 @@ public partial class HardwareView : UserControl
             var r = rows.FirstOrDefault(x => x.K == key);
             if (r is null) continue;
             // 「系统内部版本」在横幅里写「版本号」，且这一行不随进阶折叠
-            var isVersion = key == "系统内部版本";
+            var isVersion = key == Loc.T("系统内部版本");
             var adv = r.Adv && !isVersion;
             if (adv && !_advOn) continue;
-            OsRows.Children.Add(ChipPair(isVersion ? "版本号" : key, r.V, r.Sub));
+            OsRows.Children.Add(ChipPair(isVersion ? Loc.T("版本号") : key, r.V, r.Sub));
         }
     }
 
@@ -359,7 +360,7 @@ public partial class HardwareView : UserControl
             left.Children.Add(MakeBadge(g.Id, color));
             left.Children.Add(new TextBlock
             {
-                Text = g.Name,
+                Text = Loc.T(g.Name),
                 Style = (Style)FindResource("HwGroupName"),
                 Margin = new Thickness(11, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -427,7 +428,7 @@ public partial class HardwareView : UserControl
         //    WrapPanel 量孩子时给的是无限宽约束，而 Grid 在无限宽下会把 Star 列压成 0
         //    ⇒ 值那一列宽 0、文字被裁光，整页只剩主型号，"核心 / 线程 / 基准频率 /
         //    总容量…"这些指标行全部凭空消失。
-        var key = new TextBlock { Text = k, Style = (Style)FindResource("HwK") };
+        var key = new TextBlock { Text = Loc.T(k), Style = (Style)FindResource("HwK") };
 
         var value = new TextBlock
         {
@@ -435,12 +436,12 @@ public partial class HardwareView : UserControl
             // 右边距 = 列间距 24px（WrapPanel 没有 gap，只能挂在孩子身上）
             Margin = new Thickness(0, 0, fullWidth ? 0 : 24, 0),
         };
-        value.Inlines.Add(new Run(v));
+        value.Inlines.Add(new Run(Loc.T(v)));
         if (!string.IsNullOrEmpty(sub))
         {
             // ⚠️ 副标题的颜色钉 DynamicResource，别抓 PaletteBrush 实例：硬件页是**一次性**
             //    静态档案（页面活着就不再重建），抓下来的画笔会停在进页时的主题上。
-            var subRun = new Run("  " + sub) { FontSize = 11.5 };
+            var subRun = new Run("  " + Loc.T(sub)) { FontSize = 11.5 };
             subRun.SetResourceReference(TextElement.ForegroundProperty, "DimBrush");
             value.Inlines.Add(subRun);
         }
@@ -466,10 +467,10 @@ public partial class HardwareView : UserControl
     private FrameworkElement HeroBlock(HwRow hero)
     {
         var text = new TextBlock { Style = (Style)FindResource("HwHero") };
-        text.Inlines.Add(new Run(hero.V));
+        text.Inlines.Add(new Run(Loc.T(hero.V)));
         if (!string.IsNullOrEmpty(hero.Sub))
         {
-            var subRun = new Run("  " + hero.Sub) { FontSize = 11.5 };
+            var subRun = new Run("  " + Loc.T(hero.Sub)) { FontSize = 11.5 };
             subRun.SetResourceReference(TextElement.ForegroundProperty, "DimBrush");
             text.Inlines.Add(subRun);
         }
@@ -543,7 +544,7 @@ public partial class HardwareView : UserControl
     }
 
     /// <summary>「显示 / 隐藏进阶信息」与展开态同义，一处生成两处用（构造初值 + 点击后）。</summary>
-    private StackPanel AdvLabel() => ButtonContent(Icons.Sliders, _advOn ? "隐藏进阶信息" : "显示进阶信息");
+    private StackPanel AdvLabel() => ButtonContent(Icons.Sliders, _advOn ? Loc.T("隐藏进阶信息") : Loc.T("显示进阶信息"));
 
     /// <summary>
     /// 写回 `presets.ui.hw_adv_open`（通用配置项接口，不动契约）。
@@ -560,7 +561,7 @@ public partial class HardwareView : UserControl
             });
             if (!result.Ok)
             {
-                var why = result.Why("记住展开态失败");
+                var why = result.Why(Loc.T("记住展开态失败"));
                 Dispatcher.BeginInvoke(() => Toast(why, false));
             }
         });
@@ -590,25 +591,25 @@ public partial class HardwareView : UserControl
         try
         {
             Clipboard.SetText(PlainText());
-            Toast("硬件信息已复制到剪贴板", true);
+            Toast(Loc.T("硬件信息已复制到剪贴板"), true);
         }
         catch (Exception ex)
         {
-            Toast("复制失败（剪贴板被拒绝）：" + ex.Message, false);
+            Toast(Loc.T("复制失败（剪贴板被拒绝）：") + ex.Message, false);
         }
     }
 
     /// <summary>复制成纯文本（发反馈/存档用）—— 含被折叠的进阶行，值原样给、不折行。</summary>
     private string PlainText()
     {
-        var lines = new List<string> { "Q-Control 控制中心 · 硬件信息"
-            + (_at > 0 ? $"（采集于 {DateTimeOffset.FromUnixTimeSeconds((long)_at).ToLocalTime():yyyy/MM/dd HH:mm:ss}）" : "") };
+        var lines = new List<string> { Loc.T("Q-Control 控制中心 · 硬件信息")
+            + (_at > 0 ? Loc.T($"（采集于 {DateTimeOffset.FromUnixTimeSeconds((long)_at).ToLocalTime():yyyy/MM/dd HH:mm:ss}）") : "") };
         foreach (var g in _groups)
         {
             lines.Add("");
-            lines.Add("【" + g.Name + "】");
+            lines.Add("【" + Loc.T(g.Name) + "】");
             foreach (var r in g.Rows)
-                lines.Add(r.K + ": " + r.V + (r.Sub is { } s ? "（" + s + "）" : ""));
+                lines.Add(Loc.T(r.K) + ": " + Loc.T(r.V) + (r.Sub is { } s ? "（" + Loc.T(s) + "）" : ""));
         }
         return string.Join("\n", lines);
     }

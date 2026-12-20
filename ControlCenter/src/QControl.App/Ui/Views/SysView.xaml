@@ -2,7 +2,8 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:QControl.App.Ui"
-             Background="Transparent">
+             Background="Transparent"
+             xmlns:loc="clr-namespace:QControl.App.Ui">
 
   <!--
     系统页 —— **四张卡 2×2**，固定两列：
@@ -52,10 +53,10 @@
             <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
               <StackPanel Orientation="Horizontal">
                 <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Disk}"/>
-                <TextBlock Text="存储" Style="{StaticResource CardTitle}"/>
+                <TextBlock Text="{loc:T X0218}" Style="{StaticResource CardTitle}"/>
               </StackPanel>
               <Border Style="{StaticResource CardTag}" HorizontalAlignment="Right">
-                <TextBlock x:Name="DiskTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
+                <TextBlock x:Name="DiskTag" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
               </Border>
             </Grid>
             <!-- 每块盘的盒子由 code-behind 造（行数随 SMART 有无而变）。
@@ -80,10 +81,10 @@
             <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
               <StackPanel Orientation="Horizontal">
                 <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Battery}"/>
-                <TextBlock Text="电池" Style="{StaticResource CardTitle}"/>
+                <TextBlock Text="{loc:T X0217}" Style="{StaticResource CardTitle}"/>
               </StackPanel>
               <Border Style="{StaticResource CardTag}" HorizontalAlignment="Right">
-                <TextBlock x:Name="AcTag" Text="读取中…" Style="{StaticResource CardTagText}"/>
+                <TextBlock x:Name="AcTag" Text="{loc:T X0011}" Style="{StaticResource CardTagText}"/>
               </Border>
             </Grid>
             <StackPanel x:Name="BatKv" VerticalAlignment="Center"/>
@@ -96,10 +97,10 @@
             <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
               <StackPanel Orientation="Horizontal">
                 <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Chart}"/>
-                <TextBlock Text="运行状态" Style="{StaticResource CardTitle}"/>
+                <TextBlock Text="{loc:T X0216}" Style="{StaticResource CardTitle}"/>
               </StackPanel>
               <Border Style="{StaticResource CardTag}" HorizontalAlignment="Right">
-                <TextBlock Text="每秒刷新" Style="{StaticResource CardTagText}"/>
+                <TextBlock Text="{loc:T X0215}" Style="{StaticResource CardTagText}"/>
               </Border>
             </Grid>
             <StackPanel x:Name="LiveKv" VerticalAlignment="Center"/>
@@ -113,13 +114,13 @@
             <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
               <StackPanel Orientation="Horizontal">
                 <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Sliders}"/>
-                <TextBlock Text="机型配置" Style="{StaticResource CardTitle}"/>
+                <TextBlock Text="{loc:T X0214}" Style="{StaticResource CardTitle}"/>
                 <!-- 未适配机型（writes_allowed=false）时徽章变「只读」、四条写 EC 的滑块整块禁掉：
                      改了也不会下发（曲线连温度都读不到），摆着能点就是骗人。2026-11-02
                      历史曲线时间只改界面显示、不写 EC，由 code-behind 单独保持可调。 -->
                 <Border x:Name="RwTagHost" Style="{StaticResource RwTag}" Margin="8,0,0,0"
-                        ToolTip="当前机型的 EC 写权限">
-                  <TextBlock x:Name="RwTagText" Text="可写" Style="{StaticResource RwTagText}"/>
+                        ToolTip="{loc:T X0213}">
+                  <TextBlock x:Name="RwTagText" Text="{loc:T X0212}" Style="{StaticResource RwTagText}"/>
                 </Border>
               </StackPanel>
               <!-- 右上角：平时只有「恢复出厂」按钮；model.json 解析失败时在它左侧补一枚提示胶囊。
@@ -128,11 +129,11 @@
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Border x:Name="ModelTagHost" Style="{StaticResource CardTag}" Margin="0,0,8,0"
                         Visibility="Collapsed">
-                  <TextBlock x:Name="ModelTag" Text="model.json 解析失败" Style="{StaticResource CardTagText}"/>
+                  <TextBlock x:Name="ModelTag" Text="{loc:T X0211}" Style="{StaticResource CardTagText}"/>
                 </Border>
-                <Button x:Name="ResetButton" Content="恢复出厂" Style="{StaticResource MiniButtonDanger}"
+                <Button x:Name="ResetButton" Content="{loc:T X0210}" Style="{StaticResource MiniButtonDanger}"
                         Click="Reset_Click"
-                        ToolTip="清空 presets 里改过的所有数值，重新探测出厂基准；CPU 的功耗墙与欠压也按当前档的原厂值写回（六路电压回到不偏移）"/>
+                        ToolTip="{loc:T X0209}"/>
               </StackPanel>
             </Grid>
 

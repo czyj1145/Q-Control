@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
+using QControl.Shared;
 
 namespace QControl.Boot;
 
@@ -19,8 +20,8 @@ internal static class Launcher
     {
         if (!layout.Found)
         {
-            error = "找不到主程序（QControl.exe）。\n" +
-                    "请把整个 zip 重新解压到一个新目录，不要只挑其中几个文件拷出来。";
+            error = UiLoc.T("找不到主程序（QControl.exe）。\n") +
+                    UiLoc.T("请把整个 zip 重新解压到一个新目录，不要只挑其中几个文件拷出来。");
             return false;
         }
 
@@ -43,7 +44,7 @@ internal static class Launcher
         catch (Exception ex)
         {
             Log.Error("启动主程序失败：" + exe, ex);
-            error = "启动主程序失败：" + ex.Message;
+            error = UiLoc.T("启动主程序失败：") + ex.Message;
             return false;
         }
     }

@@ -79,6 +79,15 @@ internal static class UiDialog
             return Task.FromResult<string?>(null);
         }
 
+        // 文案统一在入口翻：调用方传来的可能是后端拼好的整句，也可能是默认参数。
+        title = Loc.T(title);
+        message = Loc.T(message);
+        choices = choices.Select(c => (c.Key, Loc.T(c.Label), c.Primary, c.Danger)).ToList();
+        if (warnings is not null)
+            warnings = warnings.Select(w => new Warning(Loc.T(w.Title), Loc.T(w.Text))).ToList();
+        if (disclaimer is not null) disclaimer = Loc.T(disclaimer);
+        if (requireCheck is not null) requireCheck = Loc.T(requireCheck);
+
         var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // ---- 卡片 ----
@@ -242,7 +251,7 @@ internal static class UiDialog
         };
         headline.Children.Add(new TextBlock
         {
-            Text = ok ? "更新完成" : "这次没装上",
+            Text = ok ? Loc.T("更新完成") : Loc.T("这次没装上"),
             Style = (Style)window.FindResource("DialogTitle"),
             FontSize = 16,
         });
@@ -269,7 +278,7 @@ internal static class UiDialog
                 },
                 new TextBlock
                 {
-                    Text = ok ? "已是最新版本" : "当前版本仍在运行",
+                    Text = ok ? Loc.T("已是最新版本") : Loc.T("当前版本仍在运行"),
                     FontSize = 11.5,
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(10, 0, 0, 0),
@@ -290,11 +299,11 @@ internal static class UiDialog
         });
         var wantStar = ok && askStar;
         var body = wantStar
-            ? "给个Star吧！你的支持是我坚持下去的动力。"
+            ? Loc.T("给个Star吧！你的支持是我坚持下去的动力。")
             : ok
-              ? "控制中心已载入新版本，设置和配置都保持原样。"
+              ? Loc.T("控制中心已载入新版本，设置和配置都保持原样。")
               : (string.IsNullOrWhiteSpace(error) ? "" : error.Trim() + "\n")
-                + "可以稍后在「关于 › 检查更新」里重试。";
+                + Loc.T("可以稍后在「关于 › 检查更新」里重试。");
         stack.Children.Add(new TextBlock
         {
             Text = body,
@@ -325,7 +334,7 @@ internal static class UiDialog
                         UiKit.Icon(Icons.Star, 13, 1.7),
                         new TextBlock
                         {
-                            Text = "给个 Star",
+                            Text = Loc.T("给个 Star"),
                             Margin = new Thickness(6, 0, 0, 0),
                             Foreground = (Brush)window.FindResource("TxtBrush"),
                         },
@@ -338,7 +347,7 @@ internal static class UiDialog
 
         var button = new Button
         {
-            Content = "知道了",
+            Content = Loc.T("知道了"),
             Style = (Style)window.FindResource("DialogPrimaryButton"),
             IsDefault = true,
         };
@@ -498,7 +507,7 @@ internal static class UiDialog
             Foreground = (Brush)window.FindResource("DimBrush"),
             Margin = new Thickness(0, 10, 0, bottomMargin),
         };
-        block.Inlines.Add(new Run("免责声明  ")
+        block.Inlines.Add(new Run(Loc.T("免责声明  "))
         {
             FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)window.FindResource("TxtBrush"),

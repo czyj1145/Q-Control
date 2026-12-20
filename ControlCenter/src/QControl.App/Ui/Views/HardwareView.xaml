@@ -3,7 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:QControl.App.Ui"
              xmlns:ctrl="clr-namespace:QControl.App.Ui.Controls"
-             Background="Transparent">
+             Background="Transparent"
+             xmlns:loc="clr-namespace:QControl.App.Ui">
 
   <!--
     硬件页 —— **整页一张卡**的扁平规格表：
@@ -44,12 +45,12 @@
           <Grid DockPanel.Dock="Top" Style="{StaticResource CardHeader}">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
               <Path Style="{StaticResource CardIcon}" Data="{x:Static ui:Icons.Hardware}"/>
-              <TextBlock Text="硬件档案" Style="{StaticResource CardTitle}"/>
+              <TextBlock Text="{loc:T X0158}" Style="{StaticResource CardTitle}"/>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
               <Border Style="{StaticResource CardTag}" Margin="0,0,8,0"
-                      ToolTip="只读 · 采集自 WMI / NVML，不写 EC、不改任何配置">
-                <TextBlock Text="只读 · WMI / NVML" Style="{StaticResource CardTagText}"/>
+                      ToolTip="{loc:T X0157}">
+                <TextBlock Text="{loc:T X0156}" Style="{StaticResource CardTagText}"/>
               </Border>
               <!-- 三颗按钮：图标 + 文字横排（.mini 里的 svg + span）。
                    ⚠️ Padding/Margin 全部显式写成与 MiniButton 一致的值：MiniCard 是给
@@ -57,11 +58,11 @@
                    两颗矮 2px、窄 2px，一排里高矮不齐。 -->
               <ctrl:CardButton x:Name="AdvButton" Style="{StaticResource MiniCard}"
                                Margin="0,0,8,0" Padding="12,6"
-                               Click="Adv_Click" ToolTip="显示序列号 / 设备 ID / 缓存 / EC 寄存器这类进阶信息"/>
+                               Click="Adv_Click" ToolTip="{loc:T X0155}"/>
               <Button x:Name="RefreshButton" Style="{StaticResource MiniButton}" Margin="0,0,8,0"
-                      Click="Refresh_Click" ToolTip="重新跑一遍 WMI 查询（只读，不碰 EC）"/>
+                      Click="Refresh_Click" ToolTip="{loc:T X0154}"/>
               <Button x:Name="CopyButton" Style="{StaticResource MiniButton}"
-                      Click="Copy_Click" ToolTip="把这一页的全部内容复制成纯文本（含进阶信息，发反馈/存档用）"/>
+                      Click="Copy_Click" ToolTip="{loc:T X0153}"/>
             </StackPanel>
           </Grid>
 
@@ -72,13 +73,13 @@
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" Margin="10,0,22,4">
-              <TextBlock x:Name="OsTitle" Text="读取中…" Style="{StaticResource HwOsTitle}"/>
+              <TextBlock x:Name="OsTitle" Text="{loc:T X0011}" Style="{StaticResource HwOsTitle}"/>
               <!-- 版本号/计算机名/系统架构/安装日期（从「主板」组提上来的行） -->
               <WrapPanel x:Name="OsRows" Orientation="Horizontal" Margin="0,8,0,0"/>
             </StackPanel>
             <Border Grid.Column="1" Style="{StaticResource HwStatBox}">
               <StackPanel>
-                <TextBlock Text="本机档案" Style="{StaticResource HwStatLabel}"/>
+                <TextBlock Text="{loc:T X0152}" Style="{StaticResource HwStatLabel}"/>
                 <TextBlock x:Name="StatValue" Text="--" Style="{StaticResource HwStatValue}"/>
                 <TextBlock x:Name="StatSub" Text="" Style="{StaticResource HwStatSub}"/>
               </StackPanel>

@@ -51,21 +51,21 @@ public partial class SysView : UserControl
         string Key, string Label, string Unit, double Min, double Max, double Step, int Digits,
         SliderTarget Target = SliderTarget.FanPreset, string? Hint = null);
 
-    private static readonly SliderSpec[] Sliders =
+    private static SliderSpec[] Sliders =>
     [
-        new("min_duty", "转速下限", "%", 30, 60, 1, 0),
-        new("hysteresis", "迟滞", "°C", 0.5, 8, 0.5, 1, Hint:
-            "两个作用：① 曲线算出的转速与已写入的相差达到此值才真正写 EC，温度小幅抖动时不会让风扇反复微调；"
-            + "② 摸到温度保护墙后，需回落到（墙 − 迟滞）以下才恢复曲线"),
-        new("min_interval", "最小写入间隔", "s", 2, 20, 1, 0, Hint:
-            "两次写入 EC 的最小间隔（秒）：转速变化再快，也最多每这么久才调一次，减少 EC 写入；"
-            + "切性能档、重新接管、飓风等手动操作不受此限，立即生效"),
-        new("temp_wall", "温度保护墙", "°C", 60, 100, 1, 0, SliderTarget.FanConfig,
-            "CPU / GPU 任一边达到即强制最高转速并告警，回落到（墙 − 迟滞）以下自动恢复曲线"),
-        new(HistoryWindow.ConfigKey, "历史曲线时间", "s", HistoryWindow.MinSec, HistoryWindow.MaxSec,
+        new("min_duty", Loc.T("转速下限"), "%", 30, 60, 1, 0),
+        new("hysteresis", Loc.T("迟滞"), "°C", 0.5, 8, 0.5, 1, Hint:
+            Loc.T("两个作用：① 曲线算出的转速与已写入的相差达到此值才真正写 EC，温度小幅抖动时不会让风扇反复微调；")
+            + Loc.T("② 摸到温度保护墙后，需回落到（墙 − 迟滞）以下才恢复曲线")),
+        new("min_interval", Loc.T("最小写入间隔"), "s", 2, 20, 1, 0, Hint:
+            Loc.T("两次写入 EC 的最小间隔（秒）：转速变化再快，也最多每这么久才调一次，减少 EC 写入；")
+            + Loc.T("切性能档、重新接管、飓风等手动操作不受此限，立即生效")),
+        new("temp_wall", Loc.T("温度保护墙"), "°C", 60, 100, 1, 0, SliderTarget.FanConfig,
+            Loc.T("CPU / GPU 任一边达到即强制最高转速并告警，回落到（墙 − 迟滞）以下自动恢复曲线")),
+        new(HistoryWindow.ConfigKey, Loc.T("历史曲线时间"), "s", HistoryWindow.MinSec, HistoryWindow.MaxSec,
             HistoryWindow.StepSec, 0, SliderTarget.UiPreset,
-            $"总览页历史曲线显示的时间范围（{HistoryWindow.MinSec}~{HistoryWindow.MaxSec} 秒）。"
-            + "只影响界面曲线与平均值统计，不写入 EC；调大后从当前时刻起逐步填满新的时间范围"),
+            Loc.T($"总览页历史曲线显示的时间范围（{HistoryWindow.MinSec}~{HistoryWindow.MaxSec} 秒）。")
+            + Loc.T("只影响界面曲线与平均值统计，不写入 EC；调大后从当前时刻起逐步填满新的时间范围")),
     ];
 
     private readonly LocalApi _api;
@@ -123,21 +123,21 @@ public partial class SysView : UserControl
         UiKit.ApplyCardGap(CardGrid);
 
         // ---------------- 电池 ----------------
-        _batPct = UiKit.MakeKv(BatKv, "电量");
-        _batRate = UiKit.MakeKv(BatKv, "电池功率");
-        _batVolt = UiKit.MakeKv(BatKv, "电压");
-        _batFull = UiKit.MakeKv(BatKv, "满充容量");
-        _batDesign = UiKit.MakeKv(BatKv, "设计容量");
-        _batHealth = UiKit.MakeKv(BatKv, "健康度");
-        _batRemain = UiKit.MakeKv(BatKv, "剩余容量");
+        _batPct = UiKit.MakeKv(BatKv, Loc.T("电量"));
+        _batRate = UiKit.MakeKv(BatKv, Loc.T("电池功率"));
+        _batVolt = UiKit.MakeKv(BatKv, Loc.T("电压"));
+        _batFull = UiKit.MakeKv(BatKv, Loc.T("满充容量"));
+        _batDesign = UiKit.MakeKv(BatKv, Loc.T("设计容量"));
+        _batHealth = UiKit.MakeKv(BatKv, Loc.T("健康度"));
+        _batRemain = UiKit.MakeKv(BatKv, Loc.T("剩余容量"));
 
         // ---------------- 运行状态 ----------------
-        _memPct = UiKit.MakeKv(LiveKv, "内存");
-        _vmem = UiKit.MakeKv(LiveKv, "虚拟内存");
-        _uptime = UiKit.MakeKv(LiveKv, "开机时长");
-        _netRate = UiKit.MakeKv(LiveKv, "网络速率");
-        _netRecv = UiKit.MakeKv(LiveKv, "累计接收");
-        _netSent = UiKit.MakeKv(LiveKv, "累计发送");
+        _memPct = UiKit.MakeKv(LiveKv, Loc.T("内存"));
+        _vmem = UiKit.MakeKv(LiveKv, Loc.T("虚拟内存"));
+        _uptime = UiKit.MakeKv(LiveKv, Loc.T("开机时长"));
+        _netRate = UiKit.MakeKv(LiveKv, Loc.T("网络速率"));
+        _netRecv = UiKit.MakeKv(LiveKv, Loc.T("累计接收"));
+        _netSent = UiKit.MakeKv(LiveKv, Loc.T("累计发送"));
 
         // ⚠️ 不再用 EnableSpaceEvenly 把行铺开（系统页向总览页看齐）：
         //    运行状态卡 / 电池卡的行距改为和总览页处理器卡一致的紧凑固定 8px（KvRow 样式自带
@@ -175,7 +175,7 @@ public partial class SysView : UserControl
             //     等页面进树后再解析 —— Theme.xaml 里的样式反而可以直接 FindResource。
             var value = new TextBlock
             {
-                Text = "读取中…",
+                Text = Loc.T("读取中…"),
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -260,17 +260,17 @@ public partial class SysView : UserControl
 
         if (status is null)
         {
-            DiskTag.Text = "读取中…";
-            AcTag.Text = "读取中…";
-            _batPct.SetAlways("读取中…");
+            DiskTag.Text = Loc.T("读取中…");
+            AcTag.Text = Loc.T("读取中…");
+            _batPct.SetAlways(Loc.T("读取中…"));
             _batRate.Set(null);
             _batVolt.Set(null);
             _batFull.Set(null);
             _batRemain.Set(null);
-            _memPct.SetAlways("读取中…");
+            _memPct.SetAlways(Loc.T("读取中…"));
             _vmem.Set(null);
             _uptime.Set(null);
-            _netRate.SetAlways("读取中…");
+            _netRate.SetAlways(Loc.T("读取中…"));
             _netRecv.Set(null);
             _netSent.Set(null);
             // ⚠️ 连内容签名一起清。磁盘档案是静态的，下一帧若是同一批盘，签名不会变；
@@ -301,12 +301,12 @@ public partial class SysView : UserControl
         var writable = status.Device?.WritesAllowed == true;
         if (RwTagText is not null)
         {
-            RwTagText.Text = writable ? "可写" : "只读";
+            RwTagText.Text = writable ? Loc.T("可写") : Loc.T("只读");
             RwTagHost.BorderBrush = UiTheme.PaletteBrush(writable ? "AccBrush" : "LineBrush")
                                     ?? RwTagHost.BorderBrush;
             RwTagHost.ToolTip = writable
-                ? "当前机型已标定，改这几项会真的写进 EC / 配置"
-                : "当前机型未标定 EC 写权限：这几项改了也不会下发（见 docs/DEVICES.md）";
+                ? Loc.T("当前机型已标定，改这几项会真的写进 EC / 配置")
+                : Loc.T("当前机型未标定 EC 写权限：这几项改了也不会下发（见 docs/DEVICES.md）");
         }
 
         foreach (var (box, _, _, spec) in _cfgSliders)
@@ -320,7 +320,7 @@ public partial class SysView : UserControl
             if (!ecParam) continue;
             box.ToolTip = on
                 ? spec.Hint
-                : "这台机器还没有标定 EC 写入：参数可以看，但不会生效";
+                : Loc.T("这台机器还没有标定 EC 写入：参数可以看，但不会生效");
         }
     }
 
@@ -338,9 +338,9 @@ public partial class SysView : UserControl
         // 卡头 tag：一块盘报容量、多块盘报「N 块 · 总容量」
         long total = 0;
         foreach (var d in list) total += d.SizeGb ?? 0;
-        DiskTag.Text = list.Count == 0 ? "未读到"
+        DiskTag.Text = list.Count == 0 ? Loc.T("未读到")
             : list.Count == 1 ? $"{Fmt(list[0].SizeGb)} GB"
-            : $"{list.Count} 块 · {Fmt(total)} GB";
+            : Loc.T($"{list.Count} 块 · {Fmt(total)} GB");
 
         // ⚠️ 磁盘档案是**静态**的（插拔才会变），但这段挂在每秒 tick 上。
         //    以前每次都 Clear + 重建整块可视树 —— 系统页只要开着，每秒就要重排
@@ -364,7 +364,7 @@ public partial class SysView : UserControl
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.Children.Add(new TextBlock
             {
-                Text = string.Join(" · ", new[] { d.Label, d.Model }.Where(x => !string.IsNullOrEmpty(x))),
+                Text = string.Join(" · ", new[] { Loc.T(d.Label), Loc.T(d.Model) }.Where(x => !string.IsNullOrEmpty(x))),
                 Style = (Style)FindResource("DriveHead"),
             });
             head.Children.Add(new TextBlock
@@ -376,32 +376,32 @@ public partial class SysView : UserControl
             stack.Children.Add(head);
 
             // ② 介质 · 总线 · 健康 · 卷（健康不是"健康"时整行标黄）
-            var ident = string.Join(" · ", new[] { d.Bus, d.Media }.Where(x => !string.IsNullOrEmpty(x)));
+            var ident = string.Join(" · ", new[] { Loc.T(d.Bus), Loc.T(d.Media) }.Where(x => !string.IsNullOrEmpty(x)));
             var segs = new List<(string, string)>();
             if (ident.Length > 0) segs.Add(("", ident));
-            if (!string.IsNullOrEmpty(d.Health)) segs.Add(("", d.Health!));
+            if (!string.IsNullOrEmpty(d.Health)) segs.Add(("", Loc.T(d.Health)));
             if (d.Volumes is { Count: > 0 }) segs.Add(("", string.Join(" ", d.Volumes)));
             if (segs.Count > 0)
                 stack.Children.Add(MetaLine(segs, hot: d.Health is { } h && h != "健康"));
 
             // ③ 温度 / 剩余寿命
             var hot3 = new List<(string, string)>();
-            if (d.Temp is { } t) hot3.Add(("温度", Fmt(t, 0) + " °C"));
-            if (d.Life is { } l) hot3.Add(("剩余寿命", Fmt(l, 0) + "%"));
+            if (d.Temp is { } t) hot3.Add((Loc.T("温度"), Fmt(t, 0) + " °C"));
+            if (d.Life is { } l) hot3.Add((Loc.T("剩余寿命"), Fmt(l, 0) + "%"));
             if (hot3.Count > 0)
                 stack.Children.Add(MetaLine(hot3));
 
             // ④ 累计读写
             var io = new List<(string, string)>();
-            if (d.WritesGb is { } w) io.Add(("累计写入", Bytes(w)));
-            if (d.ReadsGb is { } r) io.Add(("累计读取", Bytes(r)));
+            if (d.WritesGb is { } w) io.Add((Loc.T("累计写入"), Bytes(w)));
+            if (d.ReadsGb is { } r) io.Add((Loc.T("累计读取"), Bytes(r)));
             if (io.Count > 0)
                 stack.Children.Add(MetaLine(io));
 
             // ⑤ 固件 / 序列号（报障时用户要抄的正是这两个编号）
             var ids = new List<(string, string)>();
-            if (!string.IsNullOrEmpty(d.Firmware)) ids.Add(("固件", d.Firmware!));
-            if (!string.IsNullOrEmpty(d.Serial)) ids.Add(("序列号", d.Serial!));
+            if (!string.IsNullOrEmpty(d.Firmware)) ids.Add((Loc.T("固件"), d.Firmware!));
+            if (!string.IsNullOrEmpty(d.Serial)) ids.Add((Loc.T("序列号"), d.Serial!));
             if (ids.Count > 0)
             {
                 stack.Children.Add(MetaLine(ids));
@@ -463,10 +463,10 @@ public partial class SysView : UserControl
         var ac = "--";
         if (bat?.Present == true)
         {
-            if (rate is > 0.5) ac = "充电中";
-            else if (rate is < -0.5) ac = "放电中";
-            else if (bat.Plugged != true) ac = "放电中";
-            else ac = (bat.Percent ?? 0) >= 99 ? "已充满" : "接通电源";
+            if (rate is > 0.5) ac = Loc.T("充电中");
+            else if (rate is < -0.5) ac = Loc.T("放电中");
+            else if (bat.Plugged != true) ac = Loc.T("放电中");
+            else ac = (bat.Percent ?? 0) >= 99 ? Loc.T("已充满") : Loc.T("接通电源");
         }
         AcTag.Text = ac;
 
@@ -474,7 +474,7 @@ public partial class SysView : UserControl
 
         // 充放电功率：不充不报 0 ⇒ 只在充电/放电时才出现（标签也跟着变）
         if (rate is { } w && Math.Abs(w) >= 0.5)
-            _batRate.SetAlways((w > 0 ? "充电功率 " : "放电功率 ") + $"{Fmt(Math.Abs(w), 1)} W");
+            _batRate.SetAlways((w > 0 ? Loc.T("充电功率 ") : Loc.T("放电功率 ")) + $"{Fmt(Math.Abs(w), 1)} W");
         else _batRate.Set(null);
 
         _batVolt.Set(bat?.VoltageV is { } v ? $"{Fmt(v, 2)} V" : null);
@@ -529,7 +529,7 @@ public partial class SysView : UserControl
         ModelTagHost.Visibility = err is null ? Visibility.Collapsed : Visibility.Visible;
         if (err is not null)
         {
-            ModelTag.Text = "model.json 解析失败";
+            ModelTag.Text = Loc.T("model.json 解析失败");
             ModelTag.ToolTip = err;
         }
     }
@@ -652,7 +652,7 @@ public partial class SysView : UserControl
 
                 var result = await Task.Run(() => _api.Post(endpoint, body));
                 results.Add((result.Ok,
-                    result.Ok ? $"{spec.Label}：{shown}" : result.Why($"{spec.Label}保存失败"),
+                    result.Ok ? $"{spec.Label}：{shown}" : result.Why(Loc.T($"{spec.Label}保存失败")),
                     spec.Label));
             }
 
@@ -661,7 +661,7 @@ public partial class SysView : UserControl
             //    单条保持原样，不动已经对的文案。
             if (results.Count == 1) Toast(results[0].Text, results[0].Ok);
             else if (results.All(r => r.Ok))
-                Toast($"已保存 {results.Count} 项：" + string.Join("、", results.Select(r => r.Label)), true);
+                Toast(Loc.T($"已保存 {results.Count} 项：") + string.Join("、", results.Select(r => r.Label)), true);
             else Toast(results.First(r => !r.Ok).Text, false);
         }
         finally
@@ -676,12 +676,12 @@ public partial class SysView : UserControl
     /// <summary>恢复出厂：清空 presets 里改过的所有数值 + 重新探测基准。不可逆，先问。</summary>
     private async void Reset_Click(object sender, RoutedEventArgs e)
     {
-        var go = await UiDialog.ConfirmAsync(this, "恢复出厂默认配置？",
-            "会清空你在 presets 里改过的所有数值，并重新探测出厂基准。\n\n"
-            + "风扇会恢复成真正的出厂状态：参数回默认，三档曲线从原厂 UserFan1/2/3 读回"
-            + "（只读原厂配置，不让原厂接管）；EC 里已经写过的转速不受影响。\n\n"
-            + "CPU 调校也会交回固件默认（Intel：清电压偏移并写回固件墙；AMD：释放 EC 覆盖）。",
-            "恢复出厂", "取消", danger: true);
+        var go = await UiDialog.ConfirmAsync(this, Loc.T("恢复出厂默认配置？"),
+            Loc.T("会清空你在 presets 里改过的所有数值，并重新探测出厂基准。\n\n")
+            + Loc.T("风扇会恢复成真正的出厂状态：参数回默认，三档曲线从原厂 UserFan1/2/3 读回")
+            + Loc.T("（只读原厂配置，不让原厂接管）；EC 里已经写过的转速不受影响。\n\n")
+            + Loc.T("CPU 调校也会交回固件默认（Intel：清电压偏移并写回固件墙；AMD：释放 EC 覆盖）。"),
+            Loc.T("恢复出厂"), Loc.T("取消"), danger: true);
         if (!go) return;
 
         ResetButton.IsEnabled = false;
@@ -690,7 +690,7 @@ public partial class SysView : UserControl
             var result = await Task.Run(() => _api.Post("/api/model/reset", new JsonObject()));
             if (!result.Ok)
             {
-                Toast(result.Why("恢复失败"), result.Ok);
+                Toast(result.Why(Loc.T("恢复失败")), result.Ok);
                 return;
             }
             var oem = result.Raw?["oem_curves"]?.AsObject();
@@ -706,16 +706,16 @@ public partial class SysView : UserControl
             var cpuNote = cpu is null
                 ? ""
                 : !cpuOk
-                    ? "；但 CPU 调校没复位（" + (cpu["error"]?.GetValue<string>() ?? "通道不可用") + "）"
+                    ? Loc.T("；但 CPU 调校没复位（") + (cpu["error"]?.GetValue<string>() ?? Loc.T("通道不可用")) + "）"
                     : amdCpu
-                        ? "；AMD CPU 配置覆盖已交回固件默认"
+                        ? Loc.T("；AMD CPU 配置覆盖已交回固件默认")
                         : wallWritten
-                            ? "；六路欠压已归零，功耗墙已按固件值写回"
-                            : "；六路欠压已归零（功耗墙没动：没有可信的原厂值，重启后固件会自己写回）";
+                            ? Loc.T("；六路欠压已归零，功耗墙已按固件值写回")
+                            : Loc.T("；六路欠压已归零（功耗墙没动：没有可信的原厂值，重启后固件会自己写回）");
 
             Toast((oem?["ok"]?.GetValue<bool>() == true
-                    ? $"已恢复出厂配置，风扇三档曲线按原厂导入 {n} 档"
-                    : "已恢复出厂配置（风扇三档曲线未能从原厂读取）") + cpuNote,
+                    ? Loc.T($"已恢复出厂配置，风扇三档曲线按原厂导入 {n} 档")
+                    : Loc.T("已恢复出厂配置（风扇三档曲线未能从原厂读取）")) + cpuNote,
                 cpuOk);
 
             // 性能页那边可能还挂着"拖了没点应用"的功耗墙/欠压 —— 配置与硬件都回出厂了，

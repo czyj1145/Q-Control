@@ -1,0 +1,101 @@
+<!-- Main repo on GitHub (public); Gitee is a sync mirror. When changing the version, sync the release badge and ControlCenter/VERSION. -->
+<!-- Layout: a blank line after the opening div before Markdown, so images/title/badges/intro are all parsed as Markdown inside the centered div. -->
+<div align="center">
+
+![Q-Control](docs/assets/qcontrol-mark.png)
+
+# Q-Control — Control Center for Quanta Laptops
+
+[![Build](https://img.shields.io/github/actions/workflow/status/czyj1145/Q-Control/ci.yml?label=build)](https://github.com/czyj1145/Q-Control/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/badge/release-v0.3.3-2ea043)](https://github.com/czyj1145/Q-Control/releases)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078d4)](#download)
+[![.NET](https://img.shields.io/badge/.NET-10-512bd4)](#download)
+[![Gitee](https://img.shields.io/badge/Gitee-mirror-c71d23?logo=gitee&logoColor=white)](https://gitee.com/czyj1145/Q-Control)
+
+**English** · [简体中文](README.md)
+
+An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the vendor's `NL5\ControlCenter`. Verified models are listed below; other models are read-only by default. The protocol was reverse-engineered from stock firmware.
+
+</div>
+
+> ⚠️ Unofficial third-party tool, not affiliated with Colorful or Quanta. Writing to EC really changes hardware behavior — **use at your own risk**.
+
+## Language
+
+The UI automatically follows the Windows display language: Chinese (Simplified or Traditional) uses the Chinese UI, and every other language uses English. You can override it at any time under **Settings › Interface & keys › language** (Auto / 简体中文 / English); the UI rebuilds immediately.
+
+## Supported models
+
+| Model | Status | Notes |
+|---|---|---|
+| Colorful YinXing G16 Pro (NL5) | ✅ Verified | Full features, calibrated on hardware |
+| Colorful YinXing G16 | ✅ Verified | 50-series tri-fan (extra SYS channel); 40-series dual-fan |
+| Colorful R16 Pro | ✅ Same mold | Quanta version (5070 Ti / 5080); 5060 / 5070 use a Clevo mold and are not supported |
+| Colorful YinXing G15 | ✅ Verified | No per-zone keyboard color; brightness levels only |
+| Thunderobot Leiren 16 | ✅ Same mold | Extra SYS fan channel and separate Logo light |
+| Thunderobot ZERO 2023 / 2024 (NLZD) | ✅ Verified | Three-zone backlight + Logo / rear light |
+| Thunderobot ZERO 2023 (NLZE · RTX 4060) | ✅ Verified | No per-zone keyboard color; brightness levels and Logo / rear light only |
+| Hasee ZhanShen T8 Pro / T10 Pro / T11 Pro / T12 Pro | ✅ Same mold | Shared configuration |
+| Machenike Shuguang 16 (NLYA) | ✅ Verified | Three-zone backlight + Logo / rear light |
+| Other Quanta `RW_GMWMI` | 🔌 Needs capture | Model recognized but EC is not read or written; use One-click capture to build a local profile |
+
+On unadapted models, EC reads and writes are disabled (not a single byte is sent): command tables and offsets borrowed from other firmware can leave EC stuck in the middle of a command, after which even shutting down requires holding the power button. Temperatures and usage still display from native CPU / GPU readings; fan speed and EC-dependent features wait for a local profile from **One-click capture**.
+
+## Features
+
+- **Fan curves**: automatic takeover or fixed manual speed; separate curves for the three modes, with CPU / GPU channels controlled by their own temperatures. Control returns to EC by default; enable "Custom fan" to take over. Auto-recovers every 30 seconds on failure; tri-fan models get an extra SYS channel.
+- **Performance modes**: Office / Game / Beast, linked to APMD. Switches only vendor-created Windows power plans with the mode; built-in or custom plans (including renamed copies) stay untouched. Automatically switches to Office on battery and restores when plugged back in.
+- **CPU power profiles**: three profiles (1 / 2 / 3) stored independently of system modes, master switch off by default. Intel models adjust PL1 / PL2 and six voltage offsets; AMD is experimental, currently verified only on Colorful R16 Pro (Ryzen 7 8745HX / DP118) with SPL / sPPT / fPPT; other AMD models are read-only.
+- **Display brightness**: internal display only, via system WMI, no administrator required; brightness is saved per power plan.
+- **GPU mode**: Hybrid / Discrete GPU only / Integrated GPU only (GFXT, takes effect after restart). **GPU overclocking**: core and VRAM offsets via NVML (P0 state only).
+- **Monitoring & history**: CPU/GPU temperature, fan speed, power, voltage, PCH, battery, memory, disk SMART; rolling 150-second charts.
+- **Keyboard backlight**: whole-bar brightness and three-zone colors, auto-off, FN hotkeys with OSD hints.
+- **Camera switch**: one Fn key disables / enables the camera device; when disabled it disappears from Windows and no app can open it; press again to restore.
+- **Tray, autostart, updates**: update check from two sources, in-app download and install (SHA256 verified before launching the installer).
+
+> Design principle: if data cannot be read, hide the whole row instead of showing placeholders; EC writes require administrator and are explicitly blocked without elevation.
+
+## Download
+
+[GitHub Releases](https://github.com/czyj1145/Q-Control/releases) / [Gitee mirror](https://gitee.com/czyj1145/Q-Control/releases); attachments include `SHA256.txt`.
+
+| File | Notes |
+|---|---|
+| `QControl-<version>-setup-win-x64.exe` | Installs to `%ProgramFiles%\Q-Control`, creates Start menu and desktop shortcuts; config and logs in `%ProgramData%\Q-Control` |
+| `QControl-<version>-portable-win-x64.zip` | Extract and run; config and logs stay beside the app and move with it |
+
+Both packages are **framework-dependent** (about 2 MB) and require the **.NET 10 Desktop Runtime**; both the installer and portable bootstrapper install it for you.
+
+- Fan / performance mode / lighting changes require administrator: **one UAC prompt on first launch**, which also installs the HighestAvailable autostart task; no more prompts afterwards. Exit from the tray; force-killing skips handing fan control back.
+- The portable build has **no uninstaller**: exit from the tray → turn off "Start with Windows" → delete the folder, in that order.
+- The self-signed certificate may trigger "Unknown publisher" or SmartScreen; this is expected. Packages may be rebuilt without a version bump — **always verify SHA256 from the release page**.
+
+## Sensors and PawnIO
+
+Temperatures, power, PCH and disk SMART are read directly by Q-Control; no third-party monitoring software is needed.
+
+**PCH temperature, CPU voltage and CPU PL1/PL2** require the ring0 driver PawnIO:
+
+- Installer build: installed automatically during setup;
+- Portable build: the first launch shows one UAC prompt and installs the bundled driver automatically (a few seconds), then continues.
+
+Without it, other features still work; only those three rows are hidden (no placeholders). PawnIO is GPL-2.0; the full license is bundled at `third_party/pawnio/COPYING`.
+
+## Model adaptation
+
+Moving from "connect only" to "writable" needs no command line: **About › Machine adaptation › One-click capture** — 20–40 seconds to identify temperature/fan-speed offsets, then about ten seconds to verify writes, followed by the five-step guide in the pinned window for the vendor Control Center; click "Enable this machine" afterwards. Only items confirmed by the guide are enabled, and the report lists every gap; `verified` stays `false` until reviewed by the author. For readings only, use "Read-only capture". See [`docs/DEVICES.md`](docs/DEVICES.md) for the process and evidence requirements.
+
+## Contributing
+
+External PRs are welcome. UI / docs / build / tests are merged after review; hardware-writing changes (EC commands / fan curves / backlight / performance & GPU / device profiles) must be verified against vendor behavior on real hardware. Open an Issue first for larger changes; one PR does one thing; `dotnet test` must pass.
+
+Bugs, suggestions and capture packages go to [Issues](https://github.com/czyj1145/Q-Control/issues); **do not report security vulnerabilities publicly** — see [`SECURITY.md`](SECURITY.md). Before posting logs, replace serial numbers, UUIDs, hostnames and MAC addresses with `EXAMPLE-*`.
+
+Technical docs: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (EC protocol quick reference: interface, command IDs, frame layout, safety red lines), [`docs/DEVICES.md`](docs/DEVICES.md) (device profile format, matching rules, capture flow).
+
+Performance troubleshooting: [sampling latency diagnostics](docs/SAMPLING.md).
+
+## License
+
+Released under the [MIT License](LICENSE). This is an unofficial third-party tool, not affiliated with or endorsed by Colorful, Quanta or their affiliates; the protocol may be incomplete or vary by firmware, and incorrect writes may affect cooling, display output or system stability. The author is not liable for any resulting loss.

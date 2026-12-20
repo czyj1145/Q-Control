@@ -45,6 +45,9 @@ internal static class UiEntry
     public static void Close() => UiHost.Close();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Reload(string? page) => UiHost.Reload(page);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static bool IsOpen() => UiHost.IsOpen;
 
     // ------------------------------------------------ 诊断/自检（同样是界面，同样按需加载）

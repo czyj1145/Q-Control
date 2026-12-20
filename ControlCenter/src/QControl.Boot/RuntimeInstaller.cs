@@ -76,12 +76,12 @@ internal static class RuntimeInstaller
     /// </summary>
     public static string EnsureInstalled(IProgress<InstallerProgress>? progress, CancellationToken ct)
     {
-        progress?.Report(new InstallerProgress("正在检查运行环境…", 0));
+        progress?.Report(new InstallerProgress(UiLoc.T("正在检查运行环境…"), 0));
 
         if (InstalledVersion() is { } already)
         {
             Log.Info($"{DisplayName} 已就绪：{already}");
-            progress?.Report(new InstallerProgress($"{DisplayName} {already} 已就绪", 100));
+            progress?.Report(new InstallerProgress(UiLoc.T($"{DisplayName} {already} 已就绪"), 100));
             return already;
         }
 
@@ -90,7 +90,7 @@ internal static class RuntimeInstaller
         {
             var installed = Install(setup, progress);
             Log.Info($"{DisplayName} 安装完成：{installed}");
-            progress?.Report(new InstallerProgress($"{DisplayName} {installed} 已就绪", 100));
+            progress?.Report(new InstallerProgress(UiLoc.T($"{DisplayName} {installed} 已就绪"), 100));
             return installed;
         }
         finally
@@ -134,7 +134,7 @@ internal static class RuntimeInstaller
         foreach (var action in actions)
         {
             progress?.Report(new InstallerProgress(
-                $"{Text(action)} {DisplayName}…（若弹出管理员授权请点「是」）",
+                UiLoc.T($"{Text(action)} {DisplayName}…（若弹出管理员授权请点「是」）"),
                 action == UninstallAction ? 90 : action == RepairAction ? 93 : 88));
 
             var code = RunInstaller(setup, action, strict: action != UninstallAction);
@@ -153,10 +153,10 @@ internal static class RuntimeInstaller
     /// <summary>动作的人话名字（进度条、日志、错误信息共用一套措辞）。</summary>
     private static string Text(string action) => action switch
     {
-        InstallAction => "正在安装",
-        RepairAction => "正在修复",
-        UninstallAction => "正在清理残留的",
-        _ => "正在处理",
+        InstallAction => UiLoc.T("正在安装"),
+        RepairAction => UiLoc.T("正在修复"),
+        UninstallAction => UiLoc.T("正在清理残留的"),
+        _ => UiLoc.T("正在处理"),
     };
 
     /// <summary>
@@ -167,25 +167,25 @@ internal static class RuntimeInstaller
     /// </summary>
     private static string FailureMessage(List<(string Action, int Code)> codes, bool halfInstalled)
     {
-        var detail = string.Join("、", codes.Select(c => $"{Text(c.Action).Replace("正在", "")}退出码 {c.Code}"));
+        var detail = string.Join("、", codes.Select(c => UiLoc.T($"{Text(c.Action).Replace("正在", "")}退出码 {c.Code}")));
 
-        var text = $"{DisplayName} 没有装成功（{detail}）。";
+        var text = UiLoc.T($"{DisplayName} 没有装成功（{detail}）。");
 
         if (halfInstalled)
         {
-            text += "\n\n这台机器上有残留的安装登记：控制面板的「已安装的应用」里还显示装着 10.x，" +
-                    "但 %ProgramFiles%\\dotnet 下的文件已经不在了（被手工删过或被清理工具删过），" +
-                    "所以安装程序每次都认为「无需安装」、一秒就退出。";
-            text += "\n\n程序已经尝试过先卸载那份残留登记再重装，仍然不行。" +
-                    "请到「设置 → 应用 → 已安装的应用」里手动卸载所有 Microsoft Windows Desktop Runtime 10.x，" +
-                    "然后重新双击本程序。";
+            text += UiLoc.T("\n\n这台机器上有残留的安装登记：控制面板的「已安装的应用」里还显示装着 10.x，") +
+                    UiLoc.T("但 %ProgramFiles%\\dotnet 下的文件已经不在了（被手工删过或被清理工具删过），") +
+                    UiLoc.T("所以安装程序每次都认为「无需安装」、一秒就退出。");
+            text += UiLoc.T("\n\n程序已经尝试过先卸载那份残留登记再重装，仍然不行。") +
+                    UiLoc.T("请到「设置 → 应用 → 已安装的应用」里手动卸载所有 Microsoft Windows Desktop Runtime 10.x，") +
+                    UiLoc.T("然后重新双击本程序。");
         }
 
         if (DotnetDesktopRuntime.RebootPending)
-            text += "\n\n另外：系统有挂起的重启，建议先重启一次再试。";
+            text += UiLoc.T("\n\n另外：系统有挂起的重启，建议先重启一次再试。");
 
         if (!halfInstalled)
-            text += $"\n\n可以手动下载安装后再双击一次：\n{DownloadPageUrl}";
+            text += UiLoc.T($"\n\n可以手动下载安装后再双击一次：\n{DownloadPageUrl}");
 
         return text;
     }
@@ -207,7 +207,7 @@ internal static class RuntimeInstaller
         if (FindLocalInstaller() is { } local)
         {
             Log.Info("使用绿色版目录里的运行时安装包：" + local);
-            progress?.Report(new InstallerProgress("使用目录里已有的运行时安装包…", 60));
+            progress?.Report(new InstallerProgress(UiLoc.T("使用目录里已有的运行时安装包…"), 60));
             return (local, false);
         }
 
@@ -269,7 +269,7 @@ internal static class RuntimeInstaller
                 ct);
 
             Log.Info("下载完成 → " + target);
-            progress?.Report(new InstallerProgress("下载完成，准备安装…", 85));
+            progress?.Report(new InstallerProgress(UiLoc.T("下载完成，准备安装…"), 85));
         }
         catch (OperationCanceledException)
         {
@@ -279,7 +279,7 @@ internal static class RuntimeInstaller
         {
             Log.Error("下载失败", ex);
             throw new BootException(RuntimeDownload.FailureText(ex,
-                "也可以把下载到的 windowsdesktop-runtime-10.x.x-win-x64.exe 放到绿色版目录里，再试一次。"));
+                UiLoc.T("也可以把下载到的 windowsdesktop-runtime-10.x.x-win-x64.exe 放到绿色版目录里，再试一次。")));
         }
     }
 
@@ -309,12 +309,12 @@ internal static class RuntimeInstaller
         {
             Log.Info("用户在 UAC 上取消了授权");
             throw new BootException(
-                "已取消管理员授权，运行时没有安装。\n\n" +
-                "再点一次「自动下载并安装」并允许授权即可；\n" +
-                "也可以自己到官网下载安装（不需要重装 Q-Control）。");
+                UiLoc.T("已取消管理员授权，运行时没有安装。\n\n") +
+                UiLoc.T("再点一次「自动下载并安装」并允许授权即可；\n") +
+                UiLoc.T("也可以自己到官网下载安装（不需要重装 Q-Control）。"));
         }
 
-        if (p is null) throw new BootException($"{DisplayName} 安装程序启动失败（拿不到进程句柄）。");
+        if (p is null) throw new BootException(UiLoc.T($"{DisplayName} 安装程序启动失败（拿不到进程句柄）。"));
 
         using (p)
         {
@@ -322,7 +322,7 @@ internal static class RuntimeInstaller
             if (!p.WaitForExit(15 * 60 * 1000))
             {
                 try { p.Kill(); } catch { /* 已经退了 */ }
-                throw new BootException($"{DisplayName} 安装超时（超过 15 分钟）。请手动安装：\n{DownloadPageUrl}");
+                throw new BootException(UiLoc.T($"{DisplayName} 安装超时（超过 15 分钟）。请手动安装：\n{DownloadPageUrl}"));
             }
 
             // 3010/1641 = 装好了但要重启；5100 = 已经有更高补丁。都算成功，最终看检测结果。
@@ -330,8 +330,8 @@ internal static class RuntimeInstaller
             if (code == 0 || code == 3010 || code == 1641 || code == 5100 || !strict) return code;
 
             throw new BootException(
-                $"{DisplayName} 安装失败（安装程序退出码 {code}）。\n\n" +
-                $"手动下载安装后可再试：\n{DownloadPageUrl}");
+                UiLoc.T($"{DisplayName} 安装失败（安装程序退出码 {code}）。\n\n") +
+                UiLoc.T($"手动下载安装后可再试：\n{DownloadPageUrl}"));
         }
     }
 }

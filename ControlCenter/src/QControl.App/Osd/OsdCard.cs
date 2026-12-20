@@ -171,21 +171,21 @@ internal static class OsdCard
     {
         var samples = new OsdSpec[]
         {
-            new("backlight", "键盘背光", "高亮", "ok", 2, 3),
-            new("backlight", "键盘背光", "关闭", "off", 0, 3),
-            new("perf", "性能模式", "狂暴模式", null, 3, 3),
-            new("perf", "性能模式", "游戏模式", null, 2, 3),
-            new("perf", "性能模式", "办公模式", null, 1, 3),
-            new("fan", "风扇", "最大（飓风）", "warn"),
-            new("caps", "大写锁定", "已开启", "ok"),
-            new("caps", "大写锁定", "已关闭", "off"),
-            new("scroll", "滚动锁定", "已关闭", "off"),
-            new("touchpad", "触控板", "已关闭", "off"),
-            new("mic", "麦克风", "已静音", "warn"),
-            new("camera", "摄像头", "已开启", "ok"),
-            new("camera", "摄像头", "已关闭", "off"),
-            new("fnlock", "Fn 键锁", "已锁定（F1~F12 优先）", "ok"),
-            new("media_play", "媒体播放", "播放 / 暂停"),
+            new("backlight", Loc.T("键盘背光"), Loc.T("高亮"), "ok", 2, 3),
+            new("backlight", Loc.T("键盘背光"), Loc.T("关闭"), "off", 0, 3),
+            new("perf", Loc.T("性能模式"), Loc.T("狂暴模式"), null, 3, 3),
+            new("perf", Loc.T("性能模式"), Loc.T("游戏模式"), null, 2, 3),
+            new("perf", Loc.T("性能模式"), Loc.T("办公模式"), null, 1, 3),
+            new("fan", Loc.T("风扇"), Loc.T("最大（飓风）"), "warn"),
+            new("caps", Loc.T("大写锁定"), Loc.T("已开启"), "ok"),
+            new("caps", Loc.T("大写锁定"), Loc.T("已关闭"), "off"),
+            new("scroll", Loc.T("滚动锁定"), Loc.T("已关闭"), "off"),
+            new("touchpad", Loc.T("触控板"), Loc.T("已关闭"), "off"),
+            new("mic", Loc.T("麦克风"), Loc.T("已静音"), "warn"),
+            new("camera", Loc.T("摄像头"), Loc.T("已开启"), "ok"),
+            new("camera", Loc.T("摄像头"), Loc.T("已关闭"), "off"),
+            new("fnlock", Loc.T("Fn 键锁"), Loc.T("已锁定（F1~F12 优先）"), "ok"),
+            new("media_play", Loc.T("媒体播放"), Loc.T("播放 / 暂停")),
         };
         var variants = new (string Name, OsdPalette Pal, Rgb DeskTop, Rgb DeskBottom)[]
         {

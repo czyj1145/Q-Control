@@ -39,14 +39,14 @@ public partial class MainWindow : Window
     // ⚠️ 「背光」是**按机器**出现的：档案没有声明 `0x0100` 的机型（例：隐星 G15 —— 键盘
     //    只有一条白光灯带、亮度只跟 Fn 键走，原厂控制中心里也没有这一页）整页不摆。
     //    摆一个点进去只有一句说明的页面，比不摆更糟（见 <see cref="VisibleMainNav"/>）。
-    private static readonly NavSpec[] MainNav =
+    private static NavSpec[] MainNav =>
     [
-        new("dash", "总览", Icons.Dash),
-        new("perf", "性能", Icons.Perf),
-        new("cool", "散热", Icons.Fan),
-        new("light", "背光", Icons.Sun),
-        new("sys", "系统", Icons.Sys),
-        new("hw", "硬件", Icons.Hardware),
+        new("dash", Loc.T("总览"), Icons.Dash),
+        new("perf", Loc.T("性能"), Icons.Perf),
+        new("cool", Loc.T("散热"), Icons.Fan),
+        new("light", Loc.T("背光"), Icons.Sun),
+        new("sys", Loc.T("系统"), Icons.Sys),
+        new("hw", Loc.T("硬件"), Icons.Hardware),
     ];
 
     /// <summary>
@@ -58,23 +58,23 @@ public partial class MainWindow : Window
         => MainNav.Where(n => n.Key != "light" || _api.BacklightWritable);
 
     // 底部固定区（顺序是用户定的：关于在设置上面）
-    private static readonly NavSpec[] FootNav =
+    private static NavSpec[] FootNav =>
     [
-        new("about", "关于", Icons.User),
-        new("set", "设置", Icons.Gear),
+        new("about", Loc.T("关于"), Icons.User),
+        new("set", Loc.T("设置"), Icons.Gear),
     ];
 
     // 页面标题 + 副标题
-    private static readonly Dictionary<string, PageMeta> Meta = new()
+    private static Dictionary<string, PageMeta> Meta => new()
     {
-        ["dash"] = new("总览", "处理器 / 显卡 / 温度趋势"),
-        ["perf"] = new("性能", "性能模式 · 显卡模式 · 电源计划 · 超频"),
-        ["cool"] = new("散热", "风扇 · 自动风扇曲线"),
-        ["light"] = new("背光", "键盘背光 · 分区配色 · 灯效 · 亮度"),
-        ["sys"] = new("系统", "存储 · 电池 · 运行状态 · 机型配置"),
-        ["hw"] = new("硬件", "处理器 · 显卡 · 主板 · 内存 · 存储 · 屏幕 · 网络 · EC 实测"),
-        ["about"] = new("关于", "作者主页 · 应用信息 · 硬件防护 · 日志"),
-        ["set"] = new("设置", "启动与窗口 · 界面与提示 · 原厂软件"),
+        ["dash"] = new(Loc.T("总览"), Loc.T("处理器 / 显卡 / 温度趋势")),
+        ["perf"] = new(Loc.T("性能"), Loc.T("性能模式 · 显卡模式 · 电源计划 · 超频")),
+        ["cool"] = new(Loc.T("散热"), Loc.T("风扇 · 自动风扇曲线")),
+        ["light"] = new(Loc.T("背光"), Loc.T("键盘背光 · 分区配色 · 灯效 · 亮度")),
+        ["sys"] = new(Loc.T("系统"), Loc.T("存储 · 电池 · 运行状态 · 机型配置")),
+        ["hw"] = new(Loc.T("硬件"), Loc.T("处理器 · 显卡 · 主板 · 内存 · 存储 · 屏幕 · 网络 · EC 实测")),
+        ["about"] = new(Loc.T("关于"), Loc.T("作者主页 · 应用信息 · 硬件防护 · 日志")),
+        ["set"] = new(Loc.T("设置"), Loc.T("启动与窗口 · 界面与提示 · 原厂软件")),
     };
 
     private readonly LocalApi _api;
@@ -188,7 +188,7 @@ public partial class MainWindow : Window
                 _firstPaint = true;
                 _firstPaintMs = _openClock.ElapsedMilliseconds;
                 Console.WriteLine($"[ui] 首帧(精简) {_firstPaintMs} ms"
-                                  + " —— 温度/转速/占用先上屏，展示段随全量帧补全");
+                                  + Loc.T(" —— 温度/转速/占用先上屏，展示段随全量帧补全"));
             }
             // 兜底：全量帧迟迟不来时别让 150 ms 空转（见 _warmupDeadline）。
             if (Environment.TickCount64 > _warmupDeadline)
@@ -203,11 +203,11 @@ public partial class MainWindow : Window
         _firstData = true;
         _timer.Interval = IdleTick;
         Console.WriteLine(hasData
-            ? $"[ui] 开窗耗时：构造 {_ctorMs} ms / 首帧起画 {_loadedMs} ms / 出数 {_openClock.ElapsedMilliseconds} ms"
+            ? Loc.T($"[ui] 开窗耗时：构造 {_ctorMs} ms / 首帧起画 {_loadedMs} ms / 出数 {_openClock.ElapsedMilliseconds} ms")
               + (_firstPaint
-                  ? $"（精简帧 {_firstPaintMs} ms 先上屏，展示段 +{_openClock.ElapsedMilliseconds - _firstPaintMs} ms 补齐）"
+                  ? Loc.T($"（精简帧 {_firstPaintMs} ms 先上屏，展示段 +{_openClock.ElapsedMilliseconds - _firstPaintMs} ms 补齐）")
                   : "")
-            : $"[ui] 开窗耗时：构造 {_ctorMs} ms / 首帧起画 {_loadedMs} ms（没有数据源，按读不到渲染）");
+            : Loc.T($"[ui] 开窗耗时：构造 {_ctorMs} ms / 首帧起画 {_loadedMs} ms（没有数据源，按读不到渲染）"));
     }
 
     /// <summary>
@@ -426,11 +426,11 @@ public partial class MainWindow : Window
         try
         {
             Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true });
-            Toast("已在浏览器打开仓库页，Star 一下就收工", true);
+            Toast(Loc.T("已在浏览器打开仓库页，Star 一下就收工"), true);
         }
         catch (Exception ex)
         {
-            Toast("打不开浏览器：" + ex.Message, false);
+            Toast(Loc.T("打不开浏览器：") + ex.Message, false);
         }
     }
 
@@ -609,7 +609,7 @@ public partial class MainWindow : Window
         content.Children.Add(new TextBlock
         {
             Text = spec.Label,
-            FontSize = 12,
+            FontSize = 11.5,
             // 7 而不是 5：选中时图标挂着 BlurRadius=10 的发光（见 RebuildNavGlow），
             // 只留 5 的话光晕会压到字上，看着像"字被图标盖住"。7 给光晕留出余量。
             Margin = new Thickness(0, 7, 0, 0),
@@ -640,7 +640,7 @@ public partial class MainWindow : Window
                 Margin = new Thickness(0, 1, -5, 0),
                 StrokeThickness = 1,
                 Visibility = Visibility.Collapsed,
-                ToolTip = "有新版本：点开「关于」看更新说明",
+                ToolTip = Loc.T("有新版本：点开「关于」看更新说明"),
             };
             dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AccBrush");
             dot.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "RailBrush");
@@ -685,7 +685,7 @@ public partial class MainWindow : Window
         _themeButton = new Button
         {
             Style = (Style)FindResource("RailButton"),
-            ToolTip = "切换白天 / 黑夜模式",
+            ToolTip = Loc.T("切换白天 / 黑夜模式"),
             Margin = new Thickness(0, 0, 0, footGap),
         };
         _themeButton.Click += (_, _) => ToggleTheme();
@@ -707,32 +707,32 @@ public partial class MainWindow : Window
         ChipHost.Children.Add(UiKit.Chip(this, "CPU", out _chipCpu));
         _chipGpuHost = UiKit.Chip(this, "GPU", out _chipGpu);
         ChipHost.Children.Add(_chipGpuHost);
-        _chipFanHost = UiKit.Chip(this, "风扇", out _chipFan);
+        _chipFanHost = UiKit.Chip(this, Loc.T("风扇"), out _chipFan);
         ChipHost.Children.Add(_chipFanHost);
         ChipHost.Children.Add(UiKit.Chip(this, "EC", out _chipEc));
 
-        _warnAdmin = WarnChip("⚠ 需管理员",
-            "非管理员：EC 写入会被接受却不生效，所以写操作一律被拒。\n"
-            + "点这里可以以管理员身份重启（会弹一次 UAC，同意后窗口自动重开）。");
+        _warnAdmin = WarnChip(Loc.T("⚠ 需管理员"),
+            Loc.T("非管理员：EC 写入会被接受却不生效，所以写操作一律被拒。\n")
+            + Loc.T("点这里可以以管理员身份重启（会弹一次 UAC，同意后窗口自动重开）。"));
         // 徽章本身就是入口：只读实例上唯一该给的动作就是"换成管理员再来一遍"。
         // 实现在 MainWindow.Elevate.cs（partial），这里只接线。
         _warnAdmin.Cursor = Cursors.Hand;
         _warnAdmin.MouseLeftButtonUp += (_, _) => AskElevate();
-        _warnDevice = WarnChip("⚠ 写入未验证 · 只读",
-            "这台机型的写入没有经过作者复核，或「EC 控制」被关掉：写操作一律 403。"
-            + "\n文案与提示按 status.device 现算（见 UpdateChips），这里只是初始值。");
-        _warnStale = WarnChip("⚠ 数据未更新",
-            "硬件采样暂未更新，显示的读数可能来自上一帧。恢复采样后这条提示会自动消失。");
+        _warnDevice = WarnChip(Loc.T("⚠ 写入未验证 · 只读"),
+            Loc.T("这台机型的写入没有经过作者复核，或「EC 控制」被关掉：写操作一律 403。")
+            + Loc.T("\n文案与提示按 status.device 现算（见 UpdateChips），这里只是初始值。"));
+        _warnStale = WarnChip(Loc.T("⚠ 数据未更新"),
+            Loc.T("硬件采样暂未更新，显示的读数可能来自上一帧。恢复采样后这条提示会自动消失。"));
 
         // 顺序放在最后：它比"数据未更新"更具体（不是采样坏了，是我们主动停手）。
-        _warnEcShare = WarnChip("⚠ 原厂占用 EC",
-            "原厂控制中心正在运行，它和本程序共用同一条 EC 通道（WMI 的单槽缓冲区，没有跨进程锁）："
-            + "两边同时发命令会互相顶掉 —— 轻则两边都读不到数，重则 EC 卡在半条命令上，"
-            + "关机/重启只能长按电源键。\n"
-            + "所以控制中心已**暂停全部 EC 通信**（读也不发），退出原厂软件后立刻自动恢复。\n"
-            + "点这里退出原厂软件（只结束它的进程与 OSD 服务，不动它的开机自启设置）。\n"
-            + "不想每次开机都再退一次：设置 ›「原厂软件」里有「抑制原厂开机自启」和"
-            + "「启动时自动退出原厂软件」两颗开关。");
+        _warnEcShare = WarnChip(Loc.T("⚠ 原厂占用 EC"),
+            Loc.T("原厂控制中心正在运行，它和本程序共用同一条 EC 通道（WMI 的单槽缓冲区，没有跨进程锁）：")
+            + Loc.T("两边同时发命令会互相顶掉 —— 轻则两边都读不到数，重则 EC 卡在半条命令上，")
+            + Loc.T("关机/重启只能长按电源键。\n")
+            + Loc.T("所以控制中心已**暂停全部 EC 通信**（读也不发），退出原厂软件后立刻自动恢复。\n")
+            + Loc.T("点这里退出原厂软件（只结束它的进程与 OSD 服务，不动它的开机自启设置）。\n")
+            + Loc.T("不想每次开机都再退一次：设置 ›「原厂软件」里有「抑制原厂开机自启」和")
+            + Loc.T("「启动时自动退出原厂软件」两颗开关。"));
         _warnEcShare.Cursor = Cursors.Hand;
         _warnEcShare.MouseLeftButtonUp += (_, _) => StopVendorFromChip();
     }
@@ -762,7 +762,7 @@ public partial class MainWindow : Window
         if (!Meta.TryGetValue(key, out var meta)) return;
 
         // 切页是同步渲染（首次进页还要建整棵可视树）；卡住时这行说明是哪一页（见 UiHeartbeat）
-        UiHeartbeat.Phase("切页：" + meta.Title);
+        UiHeartbeat.Phase(Loc.T("切页：") + meta.Title);
 
         _lastPage = key;          // 提权重启时用，见 MainWindow.Elevate.cs
         // 重复点当前这一项（侧栏已选中）不算翻页：刷新照做，但**不要再播一次转场** ——
@@ -823,7 +823,7 @@ public partial class MainWindow : Window
             RefreshPage(key);
             // 刷新得让人**看得见**：这一页上的数字本来就一秒一变，光重拉数据等于什么都没发生。
             // 没有动画可播了，所以提示条是唯一反馈 —— 别删。
-            Toast(meta.Title + " · 已刷新", ok: true, ms: 1500);
+            Toast(meta.Title + Loc.T(" · 已刷新"), ok: true, ms: 1500);
         }
     }
 
@@ -894,7 +894,7 @@ public partial class MainWindow : Window
             return _set;
         }
         // Meta 里有的键上面全覆盖了；走到这里只可能是调用方传了野键
-        throw new ArgumentOutOfRangeException(nameof(key), key, "MainWindow.Meta 里没有这一页");
+        throw new ArgumentOutOfRangeException(nameof(key), key, Loc.T("MainWindow.Meta 里没有这一页"));
     }
 
     // ---------------------------------------------------------------- 每秒刷新
@@ -929,7 +929,7 @@ public partial class MainWindow : Window
 
         // 下面每一段都打一个步骤标记：界面线程卡死之后，只有这些标记能说明"停在哪一段之后"
         //（见 UiHeartbeat；一个 Phase 分不清"卡在这一段里"与"下一段根本没开始"）。
-        UiHeartbeat.Step("刷新:读快照");
+        UiHeartbeat.Step(Loc.T("刷新:读快照"));
         // ⚠️ 只有总览页允许拿"精简帧"当首帧（见 LocalApi.Status）：它要的字段精简帧里全有。
         //    别的页不许 —— 系统页会先闪一下"只读 / 未读到"（缺 device / disk_info），
         //    宁可多等半秒，也不能让界面说一句假话。
@@ -939,29 +939,29 @@ public partial class MainWindow : Window
         // 收住不影响恢复 —— 数据一到就是下一拍的事（500 ms）。
         if (status is null && Environment.TickCount64 > _warmupDeadline && _timer.Interval != IdleTick)
             _timer.Interval = IdleTick;
-        UiHeartbeat.Step("刷新:顶栏");
+        UiHeartbeat.Step(Loc.T("刷新:顶栏"));
         UpdateChips(status);
-        UiHeartbeat.Step("刷新:页面");
+        UiHeartbeat.Step(Loc.T("刷新:页面"));
         Push(status);
 
         // 拿到第一帧真数据 ⇒ 回到 1 秒一拍（之前是 150ms 的"等首帧"节奏，见 WarmUp）
         // ⚠️ 没有数据源（截图 / 自检 / 初始化失败）时也要收住节奏，否则它一直 150ms 空转。
         // ⚠️ 2026-12-11：首帧可能是精简帧（见 LocalApi.Status）。那时只是"先有数可看"，
         //    节奏继续留在 150ms 等全量帧 —— 否则补全要多等半秒到一秒。
-        UiHeartbeat.Step("刷新:首帧");
+        UiHeartbeat.Step(Loc.T("刷新:首帧"));
         if (status is not null) MarkFirstData(partial: _api.LastWasPartial);
         else if (!_api.HasState) MarkFirstData(hasData: false);
 
         // auto 模式下才真的读注册表；其它模式这行什么都不做
-        UiHeartbeat.Step("刷新:主题");
+        UiHeartbeat.Step(Loc.T("刷新:主题"));
         UiTheme.PollSystem();
-        UiHeartbeat.Step("刷新:引导窗");
+        UiHeartbeat.Step(Loc.T("刷新:引导窗"));
         SyncGuideWindow();
 
         // 「有新版本」的点：每 4 拍（约 2 秒）对一次。
         // 后端那份快照是内存拼的、不发请求，但也没必要半秒解析一次 JSON ——
         // 自动检查一天一次，手动检查几秒出结果，2 秒的滞后用户看不出来。
-        UiHeartbeat.Step("刷新:更新徽章");
+        UiHeartbeat.Step(Loc.T("刷新:更新徽章"));
         if (++_badgeTicks % 4 == 0) SyncUpdateBadge();
 
         // 上次崩溃（蓝屏 / 显卡驱动反复重置）导致超频 / 降压被自动关闭：进场弹一次。
@@ -970,7 +970,7 @@ public partial class MainWindow : Window
         if (!_crashNoteShown && _api.CrashDemoteNote is { Length: > 0 } crashNote)
         {
             _crashNoteShown = true;
-            UiHeartbeat.Step("刷新:崩溃提示");
+            UiHeartbeat.Step(Loc.T("刷新:崩溃提示"));
             Toast(crashNote, ok: false, ms: 8000);
         }
 
@@ -979,10 +979,10 @@ public partial class MainWindow : Window
         if (!_selfHealNoteShown && _api.SelfHealNote is { Length: > 0 } healNote)
         {
             _selfHealNoteShown = true;
-            UiHeartbeat.Step("刷新:自救提示");
+            UiHeartbeat.Step(Loc.T("刷新:自救提示"));
             Toast(healNote, ok: false, ms: 12_000);
         }
-        UiHeartbeat.Step("刷新:空闲");
+        UiHeartbeat.Step(Loc.T("刷新:空闲"));
         _lastTickAt = Environment.TickCount64;
     }
 
@@ -1137,7 +1137,7 @@ public partial class MainWindow : Window
             _chipCpu.Text = "--";
             _chipGpu.Text = "--";
             _chipFan.Text = "--";
-            _chipEc.Text = "不可用";
+            _chipEc.Text = Loc.T("不可用");
             ShowChip(_chipGpuHost, true);
             ShowChip(_chipFanHost, true);
             if (_warnAdmin is not null) _warnAdmin.Visibility = Visibility.Collapsed;
@@ -1171,8 +1171,8 @@ public partial class MainWindow : Window
         // 写成"不可用"会让人以为 EC 坏了（那是要报障的事），实际是我们主动停手。
         var contended = ec?.Contended == true;
         _chipEc.Text = contended
-            ? "原厂占用"
-            : status.EcAvailable == true ? "已连接" : "不可用";
+            ? Loc.T("原厂占用")
+            : status.EcAvailable == true ? Loc.T("已连接") : Loc.T("不可用");
 
         if (_warnEcShare is not null)
             _warnEcShare.Visibility = contended ? Visibility.Visible : Visibility.Collapsed;
@@ -1195,24 +1195,24 @@ public partial class MainWindow : Window
             if (show)
             {
                 var (text, tip) = dev!.EcCapable != true
-                    ? ("⚠ 无 EC 命令表 · 只读",
-                       "本机识别到的机型没有 EC 命令表，控制中心不会向 EC 写入任何东西。")
+                    ? (Loc.T("⚠ 无 EC 命令表 · 只读"),
+                       Loc.T("本机识别到的机型没有 EC 命令表，控制中心不会向 EC 写入任何东西。"))
                     : dev.MachineTrusted == false
-                        ? ("⚠ 未适配机型 · EC 已停用",
-                           "此机型尚未完成适配（机型档案未在本机标定）。为避免与固件争用 EC 通道，"
-                           + "控制中心已停用全部 EC 读写（含读取）：风扇转速、键盘背光与性能模式暂不可用。\n"
-                           + "请在「关于 › 机型适配」中执行「一键采集」，完成后重启本程序即可启用。")
+                        ? (Loc.T("⚠ 未适配机型 · EC 已停用"),
+                           Loc.T("此机型尚未完成适配（机型档案未在本机标定）。为避免与固件争用 EC 通道，")
+                           + Loc.T("控制中心已停用全部 EC 读写（含读取）：风扇转速、键盘背光与性能模式暂不可用。\n")
+                           + Loc.T("请在「关于 › 机型适配」中执行「一键采集」，完成后重启本程序即可启用。"))
                         : dev.Verified == true
-                            ? ("⚠ EC 控制已关闭 · 只读",
-                               "设置页「EC 控制」这颗开关被关掉了：风扇 / 背光 / 性能档都不会下发。\n"
-                               + "重新打开后会立刻恢复接管，不必重启程序。")
+                            ? (Loc.T("⚠ EC 控制已关闭 · 只读"),
+                               Loc.T("设置页「EC 控制」这颗开关被关掉了：风扇 / 背光 / 性能档都不会下发。\n")
+                               + Loc.T("重新打开后会立刻恢复接管，不必重启程序。"))
                             // ⚠️ 不能写「机型未适配」（2026-11-13 改）：做完「关于 › 机型适配」的
                             //    引导适配之后，本机档案是真的适配过了，只是没有作者的 verified 标定。
                             //    写「未适配」会让用户以为采集白做了 —— 他要做的只是去那一页点「启用本机」。
-                            : ("⚠ 写入未验证 · 只读",
-                               "这台机器用的是本机采集出来的档案（未复核）：EC 写入默认关闭。\n"
-                               + "去「关于 › 机型适配」点「启用本机」即可全功能，"
-                               + "也可以在设置页「EC 控制」里手动打开。");
+                            : (Loc.T("⚠ 写入未验证 · 只读"),
+                               Loc.T("这台机器用的是本机采集出来的档案（未复核）：EC 写入默认关闭。\n")
+                               + Loc.T("去「关于 › 机型适配」点「启用本机」即可全功能，")
+                               + Loc.T("也可以在设置页「EC 控制」里手动打开。"));
 
                 if (_warnDevice.Child is TextBlock tb) tb.Text = text;
                 _warnDevice.ToolTip = tip;
@@ -1241,8 +1241,8 @@ public partial class MainWindow : Window
         {
             var result = await Task.Run(() => _api.Post("/api/vendor/stop", new JsonObject()));
             Toast(result.Ok
-                    ? "已退出原厂软件，EC 通信恢复"
-                    : result.Why("退出原厂软件失败"),
+                    ? Loc.T("已退出原厂软件，EC 通信恢复")
+                    : result.Why(Loc.T("退出原厂软件失败")),
                 result.Ok, ms: result.Ok ? 2600 : 7000);
         }
         finally
@@ -1265,7 +1265,7 @@ public partial class MainWindow : Window
 
         _warnStale.Visibility = Visibility.Visible;
         if (_warnStale.Child is TextBlock tb)
-            tb.Text = freshness.Failed ? "⚠ 采样失败" : $"⚠ 数据未更新 {freshness.AgeMs / 1000} 秒";
+            tb.Text = freshness.Failed ? Loc.T("⚠ 采样失败") : Loc.T($"⚠ 数据未更新 {freshness.AgeMs / 1000} 秒");
     }
 
     private static void ShowChip(FrameworkElement? chip, bool show)
@@ -1392,6 +1392,7 @@ public partial class MainWindow : Window
     /// <param name="ms">停留时长。反馈类短提示（如"已刷新"）传更小的值，别让一条语气词占着屏幕。</param>
     internal void Toast(string text, bool ok = true, int ms = 2600)
     {
+        text = Loc.T(text);
         if (string.IsNullOrWhiteSpace(text)) return;
 
         if (_toast is null)
@@ -1576,6 +1577,6 @@ public partial class MainWindow : Window
     {
         if (MaxButton is null) return;
         MaxButton.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
-        MaxButton.ToolTip = WindowState == WindowState.Maximized ? "还原" : "最大化";
+        MaxButton.ToolTip = WindowState == WindowState.Maximized ? Loc.T("还原") : Loc.T("最大化");
     }
 }

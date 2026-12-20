@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using QControl.Shared;
 
 namespace QControl.Boot.Ui;
 
@@ -40,8 +41,8 @@ internal partial class BootWindow : Window
         _args = args;
 
         SubTitle.Text = installedVersion is null
-            ? Program.ProductName + " · 绿色版"
-            : Program.ProductName + " · 绿色版 · 本机已有 " + installedVersion;
+            ? Program.ProductName + UiLoc.T(" · 绿色版")
+            : Program.ProductName + UiLoc.T(" · 绿色版 · 本机已有 ") + installedVersion;
 
         ShowPrompt();
     }
@@ -50,24 +51,24 @@ internal partial class BootWindow : Window
 
     private void ShowPrompt()
     {
-        HeadTitle.Text = "缺 .NET 10 桌面运行时";
+        HeadTitle.Text = UiLoc.T("缺 .NET 10 桌面运行时");
         SetPanel(PromptPanel, PromptButtons);
         FootHint.Text = "";   // 底栏左边留空：三个按钮已经占满，再塞提示只会被截成半句话
     }
 
     private void ShowProgress(string status, double percent = 0, string detail = "")
     {
-        HeadTitle.Text = "正在补齐运行环境";
+        HeadTitle.Text = UiLoc.T("正在补齐运行环境");
         SetPanel(ProgressPanel, ProgressButtons);
         StatusText.Text = status;
         Bar.Value = percent;
         DetailText.Text = detail;
-        FootHint.Text = "请勿关闭窗口";
+        FootHint.Text = UiLoc.T("请勿关闭窗口");
     }
 
     private void ShowFail(string message)
     {
-        HeadTitle.Text = "没能自动装好";
+        HeadTitle.Text = UiLoc.T("没能自动装好");
         SetPanel(FailPanel, FailButtons);
         ErrorText.Text = message;
         FootHint.Text = "";
@@ -135,7 +136,7 @@ internal partial class BootWindow : Window
         catch (Exception ex)
         {
             Log.Error("打开浏览器失败", ex);
-            MessageBox.Show("没打开浏览器。请手动访问：\n" + RuntimeInstaller.DownloadPageUrl,
+            MessageBox.Show(UiLoc.T("没打开浏览器。请手动访问：\n") + RuntimeInstaller.DownloadPageUrl,
                 Program.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
@@ -148,7 +149,7 @@ internal partial class BootWindow : Window
         _busy = true;
         _cts = new CancellationTokenSource();
 
-        ShowProgress("正在检查运行环境…");
+        ShowProgress(UiLoc.T("正在检查运行环境…"));
 
         // Progress<T> 在主线程构造 ⇒ 回调自动回到 UI 线程，不需要自己 Dispatcher.Invoke
         // 按 `IProgress<T>` 持有：net48 的引用程序集上 `Progress<T>` 取不到 `Report`，
@@ -158,8 +159,8 @@ internal partial class BootWindow : Window
             StatusText.Text = p.Text;
             Bar.Value = p.Percent;
             DetailText.Text = p.Percent >= 85
-                ? "正在静默安装到 C:\\Program Files\\dotnet（若弹出授权窗口请点「是」）"
-                : "下载完成后会自动开始安装，中途只需在授权窗口点一次「是」";
+                ? UiLoc.T("正在静默安装到 C:\\Program Files\\dotnet（若弹出授权窗口请点「是」）")
+                : UiLoc.T("下载完成后会自动开始安装，中途只需在授权窗口点一次「是」");
         });
 
         try
@@ -203,7 +204,7 @@ internal partial class BootWindow : Window
         //    我们堵在这句等待里），界面显示"未响应"，用户只能强杀引导器 —— 而这一路紧接着
         //    就要去启动主程序，杀掉它等于"装完运行时反而打不开控制中心"。
         //    状态沿用 progress 那条（不换面板）：标题写的是"补齐运行环境"，此刻驱动只是顺带。
-        progress.Report(new InstallerProgress("正在准备传感器驱动（可能要确认一次授权）…", 100));
+        progress.Report(new InstallerProgress(UiLoc.T("正在准备传感器驱动（可能要确认一次授权）…"), 100));
         try
         {
             await Task.Run(Program.TryEnsurePawnIo);
@@ -260,17 +261,17 @@ internal partial class BootWindow : Window
         }
 
         Render("-prompt", _ => { });
-        Render("-progress", w => w.ShowProgress("正在下载 .NET 10 桌面运行时… 12.4 / 57.3 MB（22%）", 22,
-            "下载完成后会自动开始安装，中途只需在授权窗口点一次「是」"));
-        Render("-installing", w => w.ShowProgress("正在安装 .NET 10 桌面运行时…", 88,
-            "正在静默安装到 C:\\Program Files\\dotnet（若弹出授权窗口请点「是」）"));
+        Render("-progress", w => w.ShowProgress(UiLoc.T("正在下载 .NET 10 桌面运行时… 12.4 / 57.3 MB（22%）"), 22,
+            UiLoc.T("下载完成后会自动开始安装，中途只需在授权窗口点一次「是」")));
+        Render("-installing", w => w.ShowProgress(UiLoc.T("正在安装 .NET 10 桌面运行时…"), 88,
+            UiLoc.T("正在静默安装到 C:\\Program Files\\dotnet（若弹出授权窗口请点「是」）")));
         Render("-fail", w => w.ShowFail(
-            "无法自动下载 .NET 10 桌面运行时（约 57 MB）。\n\n" +
-            "试过的 3 个下载地址都没成功：\n" +
-            "· aka.ms — 连接超时\n" +
-            "· dotnetcli.azureedge.net — 连接超时\n" +
-            "· dotnetcli.blob.core.windows.net — 域名解析失败（DNS）\n\n" +
-            "办法：连上网后重试；或手动下载安装，再重新运行本程序。\n" +
-            "（也可以把下载到的 exe 放到绿色版目录里，再试一次。）"));
+            UiLoc.T("无法自动下载 .NET 10 桌面运行时（约 57 MB）。\n\n") +
+            UiLoc.T("试过的 3 个下载地址都没成功：\n") +
+            UiLoc.T("· aka.ms — 连接超时\n") +
+            UiLoc.T("· dotnetcli.azureedge.net — 连接超时\n") +
+            UiLoc.T("· dotnetcli.blob.core.windows.net — 域名解析失败（DNS）\n\n") +
+            UiLoc.T("办法：连上网后重试；或手动下载安装，再重新运行本程序。\n") +
+            UiLoc.T("（也可以把下载到的 exe 放到绿色版目录里，再试一次。）")));
     }
 }

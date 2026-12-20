@@ -38,7 +38,7 @@ internal static class VendorRelease
         var modelPath = Path.Combine(o.DataDir, "model.json");
         var cfg = VendorReleaseConfig.ReadFile(modelPath);
         Log.Info($"恢复原厂自启：配置={(cfg.Present ? "已读到" : "不存在/读不出")}"
-                 + $"，抑制开关={cfg.BlockAutostart}，原服务启动类型={cfg.ServiceStart}");
+                 + UiLoc.T($"，抑制开关={cfg.BlockAutostart}，原服务启动类型={cfg.ServiceStart}"));
 
         try
         {
@@ -47,7 +47,7 @@ internal static class VendorRelease
             RunVendorIfIdle(taskReady);
 
             Log.Info("恢复配置文件里的抑制开关："
-                     + (VendorReleaseConfig.ClearBlockAutostartFile(modelPath) ? "已清除" : "未能清除（卸载继续）"));
+                     + (VendorReleaseConfig.ClearBlockAutostartFile(modelPath) ? UiLoc.T("已清除") : UiLoc.T("未能清除（卸载继续）")));
         }
         catch (Exception ex)
         {
@@ -146,7 +146,7 @@ internal static class VendorRelease
             var type = Type.GetTypeFromProgID("Schedule.Service");
             if (type is null)
             {
-                err = "Schedule.Service 不可用";
+                err = UiLoc.T("Schedule.Service 不可用");
             }
             else
             {
@@ -156,7 +156,7 @@ internal static class VendorRelease
                 dynamic task = svc.GetFolder(TaskDir).GetTask(TaskName);
                 task.Enabled = on;
                 if ((bool)task.Enabled == on) return true;
-                err = $"设置后回读仍为 {(bool)task.Enabled}";
+                err = UiLoc.T($"设置后回读仍为 {(bool)task.Enabled}");
             }
         }
         catch (Exception ex)
@@ -306,8 +306,8 @@ internal static class VendorRelease
         var full = TaskDir + @"\" + TaskName;
         var rc = Installer.RunHidden(System32("schtasks.exe"), $"/run /tn \"{full}\"", 10000);
         Log.Info(rc == 0
-            ? "恢复原厂自启：已执行原厂登录任务（守护进程与托盘恢复）"
-            : $"恢复原厂自启：执行原厂登录任务返回 {rc}");
+            ? UiLoc.T("恢复原厂自启：已执行原厂登录任务（守护进程与托盘恢复）")
+            : UiLoc.T($"恢复原厂自启：执行原厂登录任务返回 {rc}"));
     }
 
     private static string System32(string exe)

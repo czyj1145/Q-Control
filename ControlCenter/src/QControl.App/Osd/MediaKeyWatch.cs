@@ -76,7 +76,7 @@ internal sealed class MediaKeyWatch : IDisposable
         {
             if (old.IsAlive && !StopThread(old))
             {
-                _error ??= "上一个媒体键钩子线程还没退出";
+                _error ??= Loc.T("上一个媒体键钩子线程还没退出");
                 return false;
             }
             if (!old.IsAlive)
@@ -99,12 +99,12 @@ internal sealed class MediaKeyWatch : IDisposable
 
         if (!_ready.Wait(2000))
         {
-            _error = "媒体键钩子线程没起来（2 秒超时）";
+            _error = Loc.T("媒体键钩子线程没起来（2 秒超时）");
             return false;
         }
         if (!_installed)
         {
-            _error ??= "安装媒体键钩子失败";
+            _error ??= Loc.T("安装媒体键钩子失败");
             return false;
         }
         return true;
@@ -122,7 +122,7 @@ internal sealed class MediaKeyWatch : IDisposable
         {
             return true;
         }
-        _error = "媒体键钩子线程 1 秒内没退出";
+        _error = Loc.T("媒体键钩子线程 1 秒内没退出");
         return false;
     }
 
@@ -161,7 +161,7 @@ internal sealed class MediaKeyWatch : IDisposable
         var hook = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(null), 0);
         _hook = hook;
         if (hook == IntPtr.Zero)
-            _error = "安装媒体键钩子失败：" + Marshal.GetLastWin32Error();
+            _error = Loc.T("安装媒体键钩子失败：") + Marshal.GetLastWin32Error();
         else
             _installed = true;
 
@@ -206,10 +206,10 @@ internal sealed class MediaKeyWatch : IDisposable
                 {
                     switch (Marshal.ReadInt32(lParam))
                     {
-                        case VkMediaPlayPause: _osd.Show("media_play", "媒体播放", "播放 / 暂停"); break;
-                        case VkMediaStop: _osd.Show("media_stop", "媒体播放", "停止"); break;
-                        case VkMediaPrev: _osd.Show("media_prev", "媒体播放", "上一首"); break;
-                        case VkMediaNext: _osd.Show("media_next", "媒体播放", "下一首"); break;
+                        case VkMediaPlayPause: _osd.Show("media_play", Loc.T("媒体播放"), Loc.T("播放 / 暂停")); break;
+                        case VkMediaStop: _osd.Show("media_stop", Loc.T("媒体播放"), Loc.T("停止")); break;
+                        case VkMediaPrev: _osd.Show("media_prev", Loc.T("媒体播放"), Loc.T("上一首")); break;
+                        case VkMediaNext: _osd.Show("media_next", Loc.T("媒体播放"), Loc.T("下一首")); break;
                     }
                 }
             }

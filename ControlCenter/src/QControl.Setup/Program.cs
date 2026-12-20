@@ -26,6 +26,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] argv)
     {
+        UiLoc.ConfigureFromSystem();
         var options = SetupOptions.Parse(argv);
         Log.Init(options.Mode == SetupMode.Install && !options.Silent ? "" : options.Mode.ToString().ToLowerInvariant());
         Log.Info($"{SetupOptions.ProductName} {SetupOptions.Version} · 模式={options.Mode} · 管理员={Admin.IsElevated()}");
@@ -47,7 +48,7 @@ internal static class Program
             if (!Admin.IsElevated())
             {
                 Log.Error("没有管理员权限，拒绝继续");
-                if (!options.Silent) Complain("安装和卸载都需要管理员权限。\n请右键安装包，选择「以管理员身份运行」。");
+                if (!options.Silent) Complain(UiLoc.T("安装和卸载都需要管理员权限。\n请右键安装包，选择「以管理员身份运行」。"));
                 return ExitNotAdmin;
             }
 
@@ -172,7 +173,7 @@ internal static class Program
     {
         var dir = options.ExtractDir;
         if (string.IsNullOrWhiteSpace(dir))
-            throw new SetupException($"用法：{ExeName()} /extract=<目标目录>");
+            throw new SetupException(UiLoc.T($"用法：{ExeName()} /extract=<目标目录>"));
 
         var full = Path.GetFullPath(dir);
         Log.Info("解包到 " + full);

@@ -1,0 +1,90 @@
+using System.Globalization;
+using QControl.Core.Localization;
+
+namespace QControl.Tests;
+
+/// <summary>
+/// 界面语言解析与英文词典查询。
+/// 不改进程级 <see cref="Loc.Current"/>（避免并行测试里的 Humanize 等中文断言被带偏），
+/// 一律走纯函数 <see cref="Loc.Resolve"/> / <see cref="Loc.TranslateIn"/>。
+/// </summary>
+public class LocalizationTests
+{
+    [Theory]
+    [InlineData("zh-CN", UiLanguage.Zh)]
+    [InlineData("zh-TW", UiLanguage.Zh)]
+    [InlineData("zh-HK", UiLanguage.Zh)]
+    [InlineData("zh-Hans", UiLanguage.Zh)]
+    [InlineData("zh-Hant", UiLanguage.Zh)]
+    [InlineData("zh-SG", UiLanguage.Zh)]
+    [InlineData("en-US", UiLanguage.En)]
+    [InlineData("en-GB", UiLanguage.En)]
+    [InlineData("ja-JP", UiLanguage.En)]
+    [InlineData("de-DE", UiLanguage.En)]
+    [InlineData("fr-FR", UiLanguage.En)]
+    [InlineData("", UiLanguage.En)]
+    public void 自动语言_中文和繁中用中文_其余用英文(string cultureName, UiLanguage want)
+    {
+        var culture = cultureName.Length == 0 ? CultureInfo.InvariantCulture : new CultureInfo(cultureName);
+        Assert.Equal(want, Loc.Resolve(Loc.SettingAuto, culture));
+    }
+
+    [Theory]
+    [InlineData("zh", "en-US", UiLanguage.Zh)]
+    [InlineData("en", "zh-CN", UiLanguage.En)]
+    [InlineData("en", "zh-TW", UiLanguage.En)]
+    public void 手动设置优先于系统语言(string setting, string cultureName, UiLanguage want)
+        => Assert.Equal(want, Loc.Resolve(setting, new CultureInfo(cultureName)));
+
+    [Theory]
+    [InlineData(null, "auto")]
+    [InlineData("", "auto")]
+    [InlineData("fr", "auto")]
+    [InlineData("zh", "zh")]
+    [InlineData("en", "en")]
+    [InlineData("auto", "auto")]
+    public void 配置值归一(string? raw, string want)
+        => Assert.Equal(want, Loc.NormalizeSetting(raw));
+
+    [Fact]
+    public void 中文模式原样返回_英文模式查词典()
+    {
+        Assert.Equal("总览", Loc.TranslateIn(UiLanguage.Zh, "总览"));
+        Assert.Equal("Dashboard", Loc.TranslateIn(UiLanguage.En, "总览"));
+        Assert.Equal("English stays as is", Loc.TranslateIn(UiLanguage.En, "English stays as is"));
+    }
+
+    [Fact]
+    public void 插值模板按捕获组回填()
+    {
+        var zh = "还剩 12 秒 —— 没点的按「没做到」算，要延长就点小窗「再等 60 秒」";
+        var en = Loc.TranslateIn(UiLanguage.En, zh);
+        Assert.Contains("12", en);
+        Assert.Contains("seconds left", en);
+        Assert.DoesNotContain("秒", en);
+    }
+
+    [Fact]
+    public void 模板捕获里的中文会再翻一层()
+    {
+        var en = Loc.TranslateIn(UiLanguage.En, "已切到狂暴 · 风扇目标 100%");
+        Assert.Contains("Beast", en);
+        Assert.Contains("100%", en);
+        Assert.DoesNotContain("狂暴", en);
+    }
+
+    [Fact]
+    public void 词典没有的文案原样返回_不吞字()
+        => Assert.Equal("未收录的自定义文案", Loc.TranslateIn(UiLanguage.En, "未收录的自定义文案"));
+
+    [Fact]
+    public void XAML键查不到时原样返回()
+        => Assert.Equal("NOPE", Loc.TKey("NOPE"));
+
+    [Fact]
+    public void 英文词典已加载_XAML键有中文原文()
+    {
+        // X0001 = CPU 调校风险提示；中文模式下 TKey 返回原文（不依赖进程当前语言）
+        Assert.StartsWith("调校有风险", Loc.TKey("X0001"));
+    }
+}

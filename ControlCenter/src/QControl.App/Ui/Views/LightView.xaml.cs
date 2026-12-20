@@ -42,12 +42,12 @@ namespace QControl.App.Ui.Views;
 public partial class LightView : UserControl
 {
     /// <summary>灯效码 → 名字。码来自原厂抓包（DT3D 高半字节），不要列 0~15。</summary>
-    private static readonly (long Code, string Name, Geometry Icon)[] AllEffects =
+    private static (long Code, string Name, Geometry Icon)[] AllEffects =>
     [
-        (1, "常亮", Icons.EffSteady),
-        (3, "呼吸", Icons.EffBreath),
-        (6, "多彩循环", Icons.EffCycle),
-        (7, "流光溢彩", Icons.EffWave),
+        (1, Loc.T("常亮"), Icons.EffSteady),
+        (3, Loc.T("呼吸"), Icons.EffBreath),
+        (6, Loc.T("多彩循环"), Icons.EffCycle),
+        (7, Loc.T("流光溢彩"), Icons.EffWave),
     ];
 
     /// <summary>
@@ -59,7 +59,7 @@ public partial class LightView : UserControl
     private readonly (long Code, string Name, Geometry Icon)[] _effects;
 
     /// <summary>亮度档位 → 卡头/提示文案（与后端 server.BRI_SUBTITLE 一致）。</summary>
-    private static readonly string[] LevelNames = ["关闭", "低亮", "高亮"];
+    private static string[] LevelNames => [Loc.T("关闭"), Loc.T("低亮"), Loc.T("高亮")];
 
     /// <summary>
     /// 自动熄灭的特殊码：只锁屏/睡眠熄，闲置不熄（<see cref="AutoOffChoices"/> 用一个下拉表达，
@@ -67,14 +67,14 @@ public partial class LightView : UserControl
     /// </summary>
     private const int LockCode = -1;
 
-    private static readonly (int Code, string Label)[] AutoOffChoices =
+    private static (int Code, string Label)[] AutoOffChoices =>
     [
-        (0, "不自动熄灭"),
-        (1, "闲置 1 分钟"),
-        (3, "闲置 3 分钟"),
-        (5, "闲置 5 分钟"),
-        (10, "闲置 10 分钟"),
-        (LockCode, "锁屏 / 睡眠时"),
+        (0, Loc.T("不自动熄灭")),
+        (1, Loc.T("闲置 1 分钟")),
+        (3, Loc.T("闲置 3 分钟")),
+        (5, Loc.T("闲置 5 分钟")),
+        (10, Loc.T("闲置 10 分钟")),
+        (LockCode, Loc.T("锁屏 / 睡眠时")),
     ];
 
     /// <summary>下发的档位在这段时间内不被旧快照覆盖（5000ms）。</summary>
@@ -300,8 +300,8 @@ public partial class LightView : UserControl
                 // EC 地址写进提示：排障时一眼能对上抓包。
                 // 非三区时再补一句"位置是示意"—— 原厂只给了地址，没给物理位置，
                 // 图上按色彩数均分画，别让人以为那是标定过的分区边界。
-                ToolTip = "EC 地址 " + addrs[i]
-                          + (addrs.Length != 3 ? "（示意图按色彩数均分，不是实测分区位置）" : ""),
+                ToolTip = Loc.T("EC 地址 ") + addrs[i]
+                          + (addrs.Length != 3 ? Loc.T("（示意图按色彩数均分，不是实测分区位置）") : ""),
                 Tag = i,
             };
             tab.Click += Tab_Click;
@@ -323,9 +323,9 @@ public partial class LightView : UserControl
         {
             var tab = new CardButton
             {
-                Content = name == "logo" ? "LOGO" : "尾灯",
+                Content = name == "logo" ? "LOGO" : Loc.T("尾灯"),
                 Style = (Style)FindResource("KbTab"),
-                ToolTip = (name == "logo" ? "Logo 灯" : "尾灯") + "（EC 地址 " + addr + "，独立灯珠，不计入键盘分区）",
+                ToolTip = (name == "logo" ? Loc.T("Logo 灯") : Loc.T("尾灯")) + Loc.T("（EC 地址 ") + addr + Loc.T("，独立灯珠，不计入键盘分区）"),
                 Tag = name,
             };
             tab.Click += Tab_Click;
@@ -337,8 +337,8 @@ public partial class LightView : UserControl
     /// <summary>tab 名字。三区沿用 A/B/C（本机标定），其它数量按字母顺延。</summary>
     private static string[] ZoneNames(int count)
         => count <= 1
-            ? ["键盘"]
-            : Enumerable.Range(0, count).Select(i => "键盘" + (char)('A' + i) + "区").ToArray();
+            ? [Loc.T("键盘")]
+            : Enumerable.Range(0, count).Select(i => Loc.T("键盘") + (char)('A' + i) + Loc.T("区")).ToArray();
 
     private void BuildEffects()
     {
@@ -429,9 +429,9 @@ public partial class LightView : UserControl
     {
         (string Name, int[] Rgb)[] list =
         [
-            ("红", FromHue(0)), ("橙", FromHue(30)), ("黄", FromHue(60)), ("绿", FromHue(120)),
-            ("青", FromHue(180)), ("蓝", FromHue(240)), ("紫", FromHue(270)), ("品红", FromHue(300)),
-            ("白", [255, 255, 255]),
+            (Loc.T("红"), FromHue(0)), (Loc.T("橙"), FromHue(30)), (Loc.T("黄"), FromHue(60)), (Loc.T("绿"), FromHue(120)),
+            (Loc.T("青"), FromHue(180)), (Loc.T("蓝"), FromHue(240)), (Loc.T("紫"), FromHue(270)), (Loc.T("品红"), FromHue(300)),
+            (Loc.T("白"), [255, 255, 255]),
         ];
 
         foreach (var (name, rgb) in list)
@@ -633,7 +633,7 @@ public partial class LightView : UserControl
         {
             var name = new TextBlock
             {
-                Text = key == "custom" ? "自定义" : BacklightModes.Label(key) + "模式",
+                Text = key == "custom" ? Loc.T("自定义") : Loc.T(BacklightModes.Label(key)) + Loc.T("模式"),
                 Style = (Style)FindResource("KbModeText"),
             };
             var state = new TextBlock
@@ -729,7 +729,7 @@ public partial class LightView : UserControl
 
         if (status is null)
         {
-            LevelTag.Text = "读取中…";
+            LevelTag.Text = Loc.T("读取中…");
             return;
         }
 
@@ -741,9 +741,9 @@ public partial class LightView : UserControl
             RenderLevel(_level);
             LevelTag.Text = _level switch
             {
-                0 => "这一档：关闭 · 切过去才生效",
-                1 => "这一档：50% · 切过去才生效",
-                _ => "这一档：100% · 切过去才生效",
+                0 => Loc.T("这一档：关闭 · 切过去才生效"),
+                1 => Loc.T("这一档：50% · 切过去才生效"),
+                _ => Loc.T("这一档：100% · 切过去才生效"),
             };
             return;
         }
@@ -766,7 +766,7 @@ public partial class LightView : UserControl
         }
 
         RenderLevel(level);
-        LevelTag.Text = level is { } lv ? "档位 " + lv : "档位读不到";
+        LevelTag.Text = level is { } lv ? Loc.T("档位 ") + lv : Loc.T("档位读不到");
     }
 
     /// <summary>首帧：颜色 / 灯效 / 分区 / 联动开关从 presets 恢复一次（之后不覆盖用户正在调的值）。</summary>
@@ -876,14 +876,14 @@ public partial class LightView : UserControl
         {
             if (level is { } lv)
             {
-                BrightValue.Text = lv switch { 0 => "关闭", 1 => "50%", 2 => "100%", _ => lv + "/2" };
+                BrightValue.Text = lv switch { 0 => Loc.T("关闭"), 1 => "50%", 2 => "100%", _ => lv + "/2" };
                 // 手指还按在滑块上时别回写（否则拖到一半被拽回去）
                 if (!BrightSlider.IsMouseCaptureWithin) BrightSlider.Value = Math.Clamp(lv, 0, 2);
                 LightSwitch.IsOn = lv != 0;
             }
             else
             {
-                BrightValue.Text = "读取中…";
+                BrightValue.Text = Loc.T("读取中…");
             }
         }
         finally
@@ -896,7 +896,7 @@ public partial class LightView : UserControl
     {
         var on = ActiveEffect;
         var name = _effects.FirstOrDefault(e => e.Code == on).Name;
-        EffectTag.Text = name is null ? "无灯效" : "灯效 " + name;
+        EffectTag.Text = name is null ? Loc.T("无灯效") : Loc.T("灯效 ") + name;
     }
 
     /// <summary>
@@ -959,8 +959,8 @@ public partial class LightView : UserControl
             button.BorderBrush = (Brush)FindResource(name == _activeExtra ? "AccBrush" : "LineBrush");
             var effectName = _effects.FirstOrDefault(e => e.Code == EffectForLight(name)).Name;
             button.ToolTip = $"{(name == "logo" ? "Logo 灯" : "尾灯")} #{rgb[0]:X2}{rgb[1]:X2}{rgb[2]:X2}"
-                             + (effectName is null ? "" : " · 灯效 " + effectName)
-                             + " · 点这里再用下方色盘改色";
+                             + (effectName is null ? "" : Loc.T(" · 灯效 ") + effectName)
+                             + Loc.T(" · 点这里再用下方色盘改色");
         }
     }
 
@@ -975,16 +975,16 @@ public partial class LightView : UserControl
         {
             var isCurrent = key != "custom" && key == _lastCurMode;
             chip.State.Text = key == "custom"
-                ? (_customOverride ? "◆ 接管中" : " ")
-                : (isCurrent ? "● 当前" : " ");
+                ? (_customOverride ? Loc.T("◆ 接管中") : " ")
+                : (isCurrent ? Loc.T("● 当前") : " ");
             chip.Chip.IsOn = key == _editMode;
             chip.Chip.ToolTip = key == "custom"
                 ? (_customOverride
-                    ? "正在接管：办公 / 游戏 / 狂暴三个系统档都用这一套（点任一系统档退出）"
-                    : "点它 = 三个系统档都用这一套灯效（等同原厂 CustomOverride）")
+                    ? Loc.T("正在接管：办公 / 游戏 / 狂暴三个系统档都用这一套（点任一系统档退出）")
+                    : Loc.T("点它 = 三个系统档都用这一套灯效（等同原厂 CustomOverride）"))
                 : isCurrent
-                    ? $"系统现在就在「{BacklightModes.Label(key)}」档 —— 点它编辑这一档的灯效"
-                    : $"编辑「{BacklightModes.Label(key)}」档的灯效（切到该档时才会用上）";
+                    ? Loc.T($"系统现在就在「{BacklightModes.Label(key)}」档 —— 点它编辑这一档的灯效")
+                    : Loc.T($"编辑「{BacklightModes.Label(key)}」档的灯效（切到该档时才会用上）");
         }
     }
 
@@ -1003,8 +1003,8 @@ public partial class LightView : UserControl
         var (own, minutes, onLock) = _api.ModeAutoOff(_editMode);
         var want = onLock ? LockCode : minutes;
         var scope = own
-            ? $"「{BacklightModes.Label(_editMode)}」档自己的设置"
-            : $"「{BacklightModes.Label(_editMode)}」档还没设过：默认不自动熄灭";
+            ? Loc.T($"「{BacklightModes.Label(_editMode)}」档自己的设置")
+            : Loc.T($"「{BacklightModes.Label(_editMode)}」档还没设过：默认不自动熄灭");
 
         _autoOffSyncing = true;
         try
@@ -1016,13 +1016,13 @@ public partial class LightView : UserControl
             if (match is not null)
             {
                 AutoOffCombo.SelectedItem = match;
-                AutoOffCombo.ToolTip = "不动键鼠就关掉背光，一有输入立刻恢复（不改亮度档位与配色）\n" + scope;
+                AutoOffCombo.ToolTip = Loc.T("不动键鼠就关掉背光，一有输入立刻恢复（不改亮度档位与配色）\n") + scope;
             }
             else
             {
                 AutoOffCombo.SelectedIndex = -1;
                 AutoOffCombo.ToolTip =
-                    $"配置里是「闲置 {minutes} 分钟」+ 锁屏{(onLock ? "熄" : "不熄")}（不在选项里），从上面选一个即可覆盖\n" + scope;
+                    Loc.T($"配置里是「闲置 {minutes} 分钟」+ 锁屏{(onLock ? "熄" : "不熄")}（不在选项里），从上面选一个即可覆盖\n") + scope;
             }
         }
         finally
@@ -1103,16 +1103,16 @@ public partial class LightView : UserControl
             RenderEffectTag();
             RenderEffectSelection();
             RenderExtras();
-            var label = extra == "logo" ? "Logo 灯" : "尾灯";
+            var label = extra == "logo" ? Loc.T("Logo 灯") : Loc.T("尾灯");
             var name = _effects.FirstOrDefault(x => x.Code == code).Name ?? code.ToString();
-            _ = ApplyLightsAsync($"{label}灯效「{name}」已下发", extra);
+            _ = ApplyLightsAsync(Loc.T($"{label}灯效「{name}」已下发"), extra);
             return;
         }
 
         _effect = code;
         RenderEffectTag();
         RenderEffectSelection();
-        _ = ApplyAsync($"灯效「{_effects.FirstOrDefault(x => x.Code == code).Name}」已下发", force: true);
+        _ = ApplyAsync(Loc.T($"灯效「{_effects.FirstOrDefault(x => x.Code == code).Name}」已下发"), force: true);
     }
 
     private void Pure_Click(object sender, RoutedEventArgs e)
@@ -1156,7 +1156,7 @@ public partial class LightView : UserControl
             //    "改 Logo 带动尾灯"的来源。联动开着则两颗都要发：上面已把两颗都预览成新色，
             //    后端"点哪颗只写哪颗"，漏发一颗就是"开关说同色、灯却不同色"。
             var targets = BacklightLink.WriteTargets(_syncLights, extra, _extraColors.Keys);
-            _ = ApplyLightsAsync($"{(extra == "logo" ? "Logo 灯" : "尾灯")}颜色 {HexText.Text}", targets);
+            _ = ApplyLightsAsync(Loc.T($"{(extra == "logo" ? "Logo 灯" : "尾灯")}颜色 {HexText.Text}"), targets);
             return;
         }
 
@@ -1176,8 +1176,8 @@ public partial class LightView : UserControl
         // 联动关着时这是"只改一个区"—— EC 层会按颜色 diff 只发那一条，原厂就是这样直接变；
         // 联动开着时三个区都变了，一次三区连发。
         _ = ApplyAsync(_sync
-            ? $"{_zones.Length} 个分区联动为 {HexText.Text}"
-            : $"背光颜色 {HexText.Text}");
+            ? Loc.T($"{_zones.Length} 个分区联动为 {HexText.Text}")
+            : Loc.T($"背光颜色 {HexText.Text}"));
     }
 
     /// <summary>
@@ -1216,8 +1216,8 @@ public partial class LightView : UserControl
         RenderModes();
 
         Toast(key == _lastCurMode
-                ? $"正在编辑「{BacklightModes.Label(key)}」档（当前档）：改动会直接下发到键盘"
-                : $"正在编辑「{BacklightModes.Label(key)}」档：改动会记进这一档，切到该档时才用上", true);
+                ? Loc.T($"正在编辑「{BacklightModes.Label(key)}」档（当前档）：改动会直接下发到键盘")
+                : Loc.T($"正在编辑「{BacklightModes.Label(key)}」档：改动会记进这一档，切到该档时才用上"), true);
     }
 
     /// <summary>
@@ -1248,7 +1248,7 @@ public partial class LightView : UserControl
             {
                 _customOverride = !want;
                 RenderModes();
-                Toast(!result.Ok ? result.Why("自定义接管没保存") : note ?? "「自定义」这一档没能切换", false);
+                Toast(!result.Ok ? result.Why(Loc.T("自定义接管没保存")) : note ?? Loc.T("「自定义」这一档没能切换"), false);
                 return;
             }
             var applied = result.Raw?["applied"] is not JsonValue av
@@ -1265,16 +1265,16 @@ public partial class LightView : UserControl
             if (!applied)
             {
                 // 开关照留（配置已经是用户要的值），但别装作键盘已经变了
-                Toast((note ?? "已保存，但这次没能下发到键盘")
-                      + "；重开「EC 控制」总闸时会补一次", false);
+                Toast((note ?? Loc.T("已保存，但这次没能下发到键盘"))
+                      + Loc.T("；重开「EC 控制」总闸时会补一次"), false);
                 return;
             }
 
             Toast(want
-                ? "已接管：办公 / 游戏 / 狂暴三个系统档都用「自定义」档案这一套"
+                ? Loc.T("已接管：办公 / 游戏 / 狂暴三个系统档都用「自定义」档案这一套")
                 : editAfter is not null
-                    ? $"已退出接管：三档恢复各自灯效，正在编辑「{BacklightModes.Label(editAfter)}」档案"
-                    : "已退出接管：切系统档恢复各档自己的灯效", true);
+                    ? Loc.T($"已退出接管：三档恢复各自灯效，正在编辑「{BacklightModes.Label(editAfter)}」档案")
+                    : Loc.T("已退出接管：切系统档恢复各档自己的灯效"), true);
         }
         finally
         {
@@ -1305,14 +1305,14 @@ public partial class LightView : UserControl
         _suppress = false;
         RenderLevel(_level);
 
-        _ = ApplyAsync(want ? $"背光已打开（{LevelNames[_level]}）" : "背光已关闭", force: true);
+        _ = ApplyAsync(want ? Loc.T($"背光已打开（{LevelNames[_level]}）") : Loc.T("背光已关闭"), force: true);
     }
 
     private void Bright_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppress) return;
         _level = (int)Math.Round(BrightSlider.Value);
-        BrightValue.Text = _level switch { 0 => "关闭", 1 => "50%", _ => "100%" };
+        BrightValue.Text = _level switch { 0 => Loc.T("关闭"), 1 => "50%", _ => "100%" };
         LightSwitch.IsOn = _level != 0;
         if (EditingLive && _level > 0) _lastLevel = _level;
 
@@ -1351,7 +1351,7 @@ public partial class LightView : UserControl
             _brightTimer?.Start();
             return;
         }
-        _ = ApplyAsync($"背光档位 {_level}", force: true);
+        _ = ApplyAsync(Loc.T($"背光档位 {_level}"), force: true);
     }
 
     /// <summary>
@@ -1432,7 +1432,7 @@ public partial class LightView : UserControl
         Action? restorePreview = null)
     {
         var extra = key == "sync_lights";
-        var label = extra ? "灯珠联动" : "分区联动";
+        var label = extra ? Loc.T("灯珠联动") : Loc.T("分区联动");
         var body = new JsonObject
         {
             ["path"] = new JsonArray("backlight", key),
@@ -1453,15 +1453,15 @@ public partial class LightView : UserControl
             {
                 case LinkOutcome.Saved:
                     if (extra) _syncLights = on; else _sync = on;
-                    Toast(label + (on ? "已开启" : "已关闭"), true);
+                    Toast(label + (on ? Loc.T("已开启") : Loc.T("已关闭")), true);
                     break;
                 case LinkOutcome.ColorFailed:
                     restorePreview?.Invoke(); // 下发函数已经说明错误
                     break;
                 case LinkOutcome.SettingFailed:
-                    var reason = saved.Why("联动开关保存失败");
-                    Toast(applyColor is null ? $"{label}设置未更改：{reason}"
-                        : $"本次配色已应用到所选档位，{label}未开启：{reason}", false);
+                    var reason = saved.Why(Loc.T("联动开关保存失败"));
+                    Toast(applyColor is null ? Loc.T($"{label}设置未更改：{reason}")
+                        : Loc.T($"本次配色已应用到所选档位，{label}未开启：{reason}"), false);
                     break;
             }
         }
@@ -1500,9 +1500,9 @@ public partial class LightView : UserControl
         var label = BacklightModes.Label(_editMode);
         var message = code switch
         {
-            0 => $"已关闭「{label}」档的背光自动熄灭",
-            LockCode => $"「{label}」档：锁屏 / 睡眠时熄背光，解锁后恢复",
-            _ => $"「{label}」档：键鼠闲置 {minutes} 分钟后熄背光，一动就恢复",
+            0 => Loc.T($"已关闭「{label}」档的背光自动熄灭"),
+            LockCode => Loc.T($"「{label}」档：锁屏 / 睡眠时熄背光，解锁后恢复"),
+            _ => Loc.T($"「{label}」档：键鼠闲置 {minutes} 分钟后熄背光，一动就恢复"),
         };
         _ = SaveAutoOffAsync(body, message);
     }
@@ -1519,13 +1519,13 @@ public partial class LightView : UserControl
             var result = await Task.Run(() => _api.Post("/api/backlight/auto-off", body));
             if (!result.Ok)
             {
-                Toast(result.Why("自动熄灭没保存"), false);
+                Toast(result.Why(Loc.T("自动熄灭没保存")), false);
                 return;
             }
 
             // 改的是别的档 ⇒ 说明这次只记进那一档，现在的行为不变（免得用户以为立刻就生效了）
             var live = result.Raw?["live"] is JsonValue lv && lv.TryGetValue<bool>(out var b) && b;
-            Toast(live ? okMessage : okMessage + "（切到该档才生效）", true);
+            Toast(live ? okMessage : okMessage + Loc.T("（切到该档才生效）"), true);
         }
         finally
         {
@@ -1553,8 +1553,8 @@ public partial class LightView : UserControl
         RenderExtras();
         RenderLevel(_level);
         RenderEffectTag();
-        _ = ApplyAsync($"已恢复默认（{_zones.Length} 个分区白色"
-                       + (_extraColors.Count > 0 ? " + 独立灯珠白" : "") + " · 常亮 · 100%）", force: true);
+        _ = ApplyAsync(Loc.T($"已恢复默认（{_zones.Length} 个分区白色")
+                       + (_extraColors.Count > 0 ? Loc.T(" + 独立灯珠白") : "") + Loc.T(" · 常亮 · 100%）"), force: true);
     }
 
     // ================================================================ 写入
@@ -1632,7 +1632,7 @@ public partial class LightView : UserControl
             var result = await Task.Run(() => _api.Post("/api/ec/backlight", body));
 
             // 下发回到界面线程收尾（Toast / 重画标签 / 复位按钮）：卡在这里同样会冻住整个界面
-            UiHeartbeat.Step("背光:下发收尾");
+            UiHeartbeat.Step(Loc.T("背光:下发收尾"));
 
             if (result.Ok)
             {
@@ -1643,8 +1643,8 @@ public partial class LightView : UserControl
                     _levelWant = null;               // 没写 EC，别再护着这个档位
                     var stored = result.Raw?["stored"] is JsonValue sv && sv.TryGetValue<string>(out var sk)
                         ? sk : _editMode;
-                    if (okMessage is not null) Toast($"{okMessage} · 已记进「{BacklightModes.Label(stored)}」档"
-                          + "（切到该档才生效，键盘现在不变）", true);
+                    if (okMessage is not null) Toast(Loc.T($"{okMessage} · 已记进「{BacklightModes.Label(stored)}」档")
+                          + Loc.T("（切到该档才生效，键盘现在不变）"), true);
                     RenderEffectTag();
                     return true;
                 }
@@ -1657,7 +1657,7 @@ public partial class LightView : UserControl
             }
 
             _levelWant = null;                       // 没写成功就别再护着这个值
-            Toast(result.Why("背光写入失败"), false);
+            Toast(result.Why(Loc.T("背光写入失败")), false);
             return false;
         }
         finally
@@ -1706,7 +1706,7 @@ public partial class LightView : UserControl
                 {
                     var stored = result.Raw?["stored"] is JsonValue sv && sv.TryGetValue<string>(out var sk)
                         ? sk : _editMode;
-                    if (okMessage is not null) Toast($"{okMessage} · 已记进「{BacklightModes.Label(stored)}」档（切到该档才生效）", true);
+                    if (okMessage is not null) Toast(Loc.T($"{okMessage} · 已记进「{BacklightModes.Label(stored)}」档（切到该档才生效）"), true);
                     return true;
                 }
 
@@ -1714,7 +1714,7 @@ public partial class LightView : UserControl
                 return true;
             }
 
-            Toast(result.Why("灯珠写入失败"), false);
+            Toast(result.Why(Loc.T("灯珠写入失败")), false);
             return false;
         }
         finally

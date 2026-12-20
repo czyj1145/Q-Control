@@ -334,6 +334,8 @@ public sealed partial class AppState : IDisposable
     {
         Port = port;
         _model = new ModelStore(modelPath);
+        // 界面语言必须在任何托盘 / OSD / 窗口文案构造之前定下来（auto 按系统 UI 语言）。
+        Loc.Configure(Str(_model.Get("ui", "language")));
         // 功耗墙功能已删（2026-11-12）⇒ 老配置里那一段一并清掉，别让 /api/model 继续吐死数据
         PurgePowerWallPresets();
         // 锁定 Win 键改成"不跨重启"（2026-11-21）⇒ 之前落盘的 presets.keyboard 没人读了，
@@ -901,9 +903,9 @@ public sealed partial class AppState : IDisposable
     private void HealFanCurve()
     {
         // ⚠️ 观察原厂 / 一键采集期间**不许自愈**（2026-11-26 审查）：
-        //    采集会自己 `Stop(release:false)` 把转速钉住、满载采样，那段时间"曲线没在跑"
-        //    是**故意的**；接回来就等于在观察窗口里写 UFA —— `load_samples` 的转速序列
-        //    被打断，"原厂在控还是我们在控"的因果证据当场作废。
+        //    采集会自己 `Stop(release:false)` 把转速钉住，那段时间"曲线没在跑"
+        //    是**故意的**；接回来就等于在观察窗口里写 UFA —— 转速/温度的采样序列
+        //    被打断，"原厂在控还是我们在控"的证据当场作废。
         //    与 `TryFanStuckRescue` ②同一条闸门（那边 11-23 补过，这边当时漏了）。
         if (Observing || Adopting) return;
 

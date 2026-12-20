@@ -45,18 +45,18 @@ public partial class PerfView : UserControl
     private sealed record ModeSpec(string Key, int Number, string Name, string Desc, Geometry Icon);
 
     /// <summary>顺序 = 界面列序（办公 / 游戏 / 狂暴）；data-mode 1/2/3 与 EC 的 APMD 档位对应。</summary>
-    private static readonly ModeSpec[] Modes =
+    private static ModeSpec[] Modes =>
     [
-        new("office", 1, "办公模式", "安静省电 · 日常办公", Icons.ModeOffice),
-        new("game", 2, "游戏模式", "性能与噪音均衡", Icons.ModeGame),
-        new("beast", 3, "狂暴模式", "最高性能 · 风扇最激进", Icons.ModeBeast),
+        new("office", 1, Loc.T("办公模式"), Loc.T("安静省电 · 日常办公"), Icons.ModeOffice),
+        new("game", 2, Loc.T("游戏模式"), Loc.T("性能与噪音均衡"), Icons.ModeGame),
+        new("beast", 3, Loc.T("狂暴模式"), Loc.T("最高性能 · 风扇最激进"), Icons.ModeBeast),
     ];
 
-    private static readonly (long Code, string Name, string Desc, Geometry Icon)[] GfxModes =
+    private static (long Code, string Name, string Desc, Geometry Icon)[] GfxModes =>
     [
-        (1, "混合输出", "核显负责输出、独显按需参与渲染（日常省电）", Icons.GfxHybrid),
-        (2, "独显直连", "显示输出直连独显，核显被固件隐藏（游戏最高帧）", Icons.GfxDgpu),
-        (3, "集显输出", "只用核显出图，独显不参与（待机最省电）", Icons.GfxIgpu),
+        (1, Loc.T("混合输出"), Loc.T("核显负责输出、独显按需参与渲染（日常省电）"), Icons.GfxHybrid),
+        (2, Loc.T("独显直连"), Loc.T("显示输出直连独显，核显被固件隐藏（游戏最高帧）"), Icons.GfxDgpu),
+        (3, Loc.T("集显输出"), Loc.T("只用核显出图，独显不参与（待机最省电）"), Icons.GfxIgpu),
     ];
 
     /// <summary>写完 /api/status 多久之内以本地期望值为准（6000ms）。</summary>
@@ -236,12 +236,12 @@ public partial class PerfView : UserControl
     //    宽度不够时**收紧按钮内边距**，别再改名字（用途解释在悬停里）。
     private static readonly (string Plane, string Label, string Tooltip)[] VoltPlanes =
     [
-        ("core", "Core", "ThrottleStop 的 Core 平面：CPU 核心。主力欠压项，掉压先表现为算错/蓝屏"),
-        ("cache", "P Cache", "ThrottleStop 的 P Cache 平面：P 核缓存 / Ring（对应 MSR 0x150 的 Cache 域）。掉压往往先从这里崩"),
-        ("e_cache", "E Cache", "ThrottleStop 的 E Cache 平面：E 核 L2 缓存（Atom L2 平面）"),
-        ("gt", "GT", "ThrottleStop 的 GT 平面：核显 slice，独显直连下基本不影响"),
-        ("gt_unslice", "GT Unslice", "ThrottleStop 的 GT Unslice 平面：核显未切片域 / 媒体引擎，编解码与显示用"),
-        ("sa", "SA", "ThrottleStop 的 SA 平面：System Agent（内存控制器 / PCIe），压太狠先表现为内存不稳"),
+        ("core", "Core", Loc.T("ThrottleStop 的 Core 平面：CPU 核心。主力欠压项，掉压先表现为算错/蓝屏")),
+        ("cache", "P Cache", Loc.T("ThrottleStop 的 P Cache 平面：P 核缓存 / Ring（对应 MSR 0x150 的 Cache 域）。掉压往往先从这里崩")),
+        ("e_cache", "E Cache", Loc.T("ThrottleStop 的 E Cache 平面：E 核 L2 缓存（Atom L2 平面）")),
+        ("gt", "GT", Loc.T("ThrottleStop 的 GT 平面：核显 slice，独显直连下基本不影响")),
+        ("gt_unslice", "GT Unslice", Loc.T("ThrottleStop 的 GT Unslice 平面：核显未切片域 / 媒体引擎，编解码与显示用")),
+        ("sa", "SA", Loc.T("ThrottleStop 的 SA 平面：System Agent（内存控制器 / PCIe），压太狠先表现为内存不稳")),
     ];
 
     private readonly Dictionary<string, int> _voltMv = new(StringComparer.Ordinal);
@@ -392,8 +392,8 @@ public partial class PerfView : UserControl
             // 只在真变化时打一行（一天也就几次），排障时能看出"合盖判定到底有没有生效"
             if (lid is { } closedLid)
                 Console.WriteLine(closedLid
-                    ? "[lid] 已合盖：笔记本屏幕亮度不可调"
-                    : "[lid] 已开盖：恢复笔记本屏幕亮度控制");
+                    ? Loc.T("[lid] 已合盖：笔记本屏幕亮度不可调")
+                    : Loc.T("[lid] 已开盖：恢复笔记本屏幕亮度控制"));
             SyncBrightEnabled();
             if (lid == false) RefreshBrightness();   // 开盖：重新读一次真值再显示
         }
@@ -440,7 +440,7 @@ public partial class PerfView : UserControl
         //    这里说的是**这一项功能**档案里没有 —— 两件事混成一句话会让人以为"有机型档案就该有"。
         if (mode is null && !_hasPerf)
         {
-            PerfState.Text = "不支持";
+            PerfState.Text = Loc.T("不支持");
             foreach (var button in _modeButtons.Values) button.IsOn = false;
             return;
         }
@@ -460,7 +460,7 @@ public partial class PerfView : UserControl
                 if (_shownMode is not null && HasPendingChanges())
                 {
                     _voltPending.Clear();
-                    Toast("模式已切换：上一档没应用的改动已作废", false);
+                    Toast(Loc.T("模式已切换：上一档没应用的改动已作废"), false);
                 }
                 _shownMode = mode;
                 _plForceSync = true;          // 换了档：滑块该显示新档的值，旧改动一律作废
@@ -471,7 +471,7 @@ public partial class PerfView : UserControl
         else if (perf?.Apmd is not null && _perfWant is null)
         {
             // EC 读到了一个不认识的 APMD 码：如实说"未知档位"，别假装在某个模式上
-            PerfState.Text = "未知档位";
+            PerfState.Text = Loc.T("未知档位");
             foreach (var button in _modeButtons.Values) button.IsOn = false;
         }
     }
@@ -588,7 +588,7 @@ public partial class PerfView : UserControl
 
         if (!ecHit)
         {
-            Toast(error ?? "写入失败", false);
+            Toast(error ?? Loc.T("写入失败"), false);
             return false;
         }
 
@@ -598,7 +598,7 @@ public partial class PerfView : UserControl
         PerfState.Text = ModeLabel(key);
         foreach (var (name, button) in _modeButtons) button.IsOn = name == key;
 
-        Toast($"{ModeLabel(key)}：EC 已下发 · {PlanNote(plan)}", true);
+        Toast(Loc.T($"{ModeLabel(key)}：EC 已下发 · {PlanNote(plan)}"), true);
 
         // 与按 FN 键同一条反馈（OSD 由后端弹，失败也不影响切换结果）。
         // ⚠️ `quiet: true`：这个端点 `ok:false` 是**正常态** —— OSD 让位原厂
@@ -608,7 +608,7 @@ public partial class PerfView : UserControl
         await Task.Run(() => _api.Post("/api/osd", new JsonObject
         {
             ["kind"] = "perf",
-            ["title"] = "性能模式",
+            ["title"] = Loc.T("性能模式"),
             ["subtitle"] = ModeLabel(key),
             // 与 FN 键那条路同一个 level：没带过去时 OSD 只会画旧版蓝色闪电，
             // 用户点档位卡看不到羽毛/手柄和办公青/游戏蓝/狂暴红。
@@ -639,10 +639,10 @@ public partial class PerfView : UserControl
         // 「已经在位的档位再点一次 = 强制重写」是刻意保留的语义（固件把功耗墙调走后
         // 用户靠再点一次压回来），别优化成幂等。
         var armed = _api.Post("/api/ec/arm", new JsonObject { ["cmd"] = 0x0300 });
-        if (!armed.Ok) return (false, armed.Why("授权失败"), PlanOutcome.Missing);
+        if (!armed.Ok) return (false, armed.Why(Loc.T("授权失败")), PlanOutcome.Missing);
 
         var written = _api.Post("/api/ec/perf", new JsonObject { ["mode"] = number });
-        if (!written.Ok) return (false, written.Why("写入失败"), PlanOutcome.Missing);
+        if (!written.Ok) return (false, written.Why(Loc.T("写入失败")), PlanOutcome.Missing);
 
         var plan = PlanOutcome.Missing;
         try
@@ -689,10 +689,10 @@ public partial class PerfView : UserControl
     /// <summary>Toast 里那句话（三种"没切"必须能区分开，否则用户只能猜）。</summary>
     private static string PlanNote(PlanOutcome plan) => plan switch
     {
-        PlanOutcome.Switched => "电源计划已切换",
-        PlanOutcome.Kept => "电源计划保持不变（当前不是原厂方案）",
-        PlanOutcome.Failed => "电源计划切换失败（详见日志）",
-        _ => "没找到同名电源计划",
+        PlanOutcome.Switched => Loc.T("电源计划已切换"),
+        PlanOutcome.Kept => Loc.T("电源计划保持不变（当前不是原厂方案）"),
+        PlanOutcome.Failed => Loc.T("电源计划切换失败（详见日志）"),
+        _ => Loc.T("没找到同名电源计划"),
     };
 
     /// <summary>切档之后 Windows 电源计划的去向。</summary>
@@ -730,9 +730,9 @@ public partial class PerfView : UserControl
         {
             // 0x0203 属高危写命令：先 arm 授权 → 再下发（授权一次性）
             var armed = _api.Post("/api/ec/arm", new JsonObject { ["cmd"] = 0x0203 });
-            if (!armed.Ok) return (Ok: false, Error: armed.Why("授权失败"), Mode: code, Warnings: Array.Empty<string>());
+            if (!armed.Ok) return (Ok: false, Error: armed.Why(Loc.T("授权失败")), Mode: code, Warnings: Array.Empty<string>());
             var written = _api.Post("/api/ec/gfx", new JsonObject { ["mode"] = code });
-            if (!written.Ok) return (Ok: false, Error: written.Why("写入失败"), Mode: code, Warnings: Array.Empty<string>());
+            if (!written.Ok) return (Ok: false, Error: written.Why(Loc.T("写入失败")), Mode: code, Warnings: Array.Empty<string>());
 
             // 用**回包里的 mode**（后端按实际写入的档位回）：这才是"写进去的是什么"
             var applied = written.Raw?["mode"] is JsonValue v && v.TryGetValue<long>(out var m) ? m : code;
@@ -750,7 +750,7 @@ public partial class PerfView : UserControl
 
         if (!result.Ok)
         {
-            Toast(result.Error ?? "写入失败", false);
+            Toast(result.Error ?? Loc.T("写入失败"), false);
             return;
         }
 
@@ -768,19 +768,19 @@ public partial class PerfView : UserControl
         // 用户是在**决定要不要现在重启**，这时候说最有用。
         var warnBlock = result.Warnings.Length == 0
             ? ""
-            : "\n注意：\n" + string.Join("\n", result.Warnings.Select(w => "· " + w)) + "\n";
+            : Loc.T("\n注意：\n") + string.Join("\n", result.Warnings.Select(w => "· " + w)) + "\n";
 
-        var pick = await UiDialog.ChooseAsync(this, "显卡模式已写入 EC",
-            $"已写入 EC：模式 {result.Mode} · {appliedName}\n"
-            + "显示输出将在下次开机时由固件切换（与原厂一致），\n"
-            + "重启前不会发生变化。\n"
+        var pick = await UiDialog.ChooseAsync(this, Loc.T("显卡模式已写入 EC"),
+            Loc.T($"已写入 EC：模式 {result.Mode} · {appliedName}\n")
+            + Loc.T("显示输出将在下次开机时由固件切换（与原厂一致），\n")
+            + Loc.T("重启前不会发生变化。\n")
             + warnBlock
-            + "\n· 立即重启：立即重启电脑\n"
-            + "· 稍后重启：本次不执行任何操作，稍后自行重启\n\n"
-            + "已写入的值不会丢失，重启后生效。",
+            + Loc.T("\n· 立即重启：立即重启电脑\n")
+            + Loc.T("· 稍后重启：本次不执行任何操作，稍后自行重启\n\n")
+            + Loc.T("已写入的值不会丢失，重启后生效。"),
             [
-                ("now", "立即重启", true, false),
-                ("later", "稍后重启", false, false),
+                ("now", Loc.T("立即重启"), true, false),
+                ("later", Loc.T("稍后重启"), false, false),
             ]);
 
         if (pick == "now")
@@ -790,16 +790,16 @@ public partial class PerfView : UserControl
             {
                 ["seconds"] = 0,
                 ["mode"] = result.Mode,
-                ["reason"] = $"Q-Control 控制中心：显卡模式已切到「{result.Mode}」 {appliedName}，重启后生效",
+                ["reason"] = Loc.T($"Q-Control 控制中心：显卡模式已切到「{result.Mode}」 {appliedName}，重启后生效"),
             }));
             Toast(planned.Ok
-                ? "已发起重启，重启后新的显卡模式生效"
-                : planned.Why("重启失败"), planned.Ok);
+                ? Loc.T("已发起重启，重启后新的显卡模式生效")
+                : planned.Why(Loc.T("重启失败")), planned.Ok);
         }
         else
         {
             // 包括 Esc / 点遮罩：当成"稍后重启"，绝不在用户没确认时动系统电源
-            Toast($"已写入 EC：模式 {result.Mode} · {appliedName}，请稍后自行重启，重启后生效", true);
+            Toast(Loc.T($"已写入 EC：模式 {result.Mode} · {appliedName}，请稍后自行重启，重启后生效"), true);
         }
     }
 
@@ -822,7 +822,7 @@ public partial class PerfView : UserControl
         if (planned)
         {
             // ⚠️ 内容没变就别动控件：这一拍每秒都跑，每次赋 Text 都会连带重排这一行
-            var text = $"已计划重启：{remain} 秒后";
+            var text = Loc.T($"已计划重启：{remain} 秒后");
             if (RebootText.Text != text) RebootText.Text = text;
         }
 
@@ -847,11 +847,11 @@ public partial class PerfView : UserControl
             {
                 // 快照有一帧延迟，先自己收起来；真要没停住，下一拍后端会把它顶回来
                 RebootRow.Visibility = Visibility.Collapsed;
-                Toast("已取消重启 —— 显卡模式的值还在 EC 里，等下次重启才生效", true);
+                Toast(Loc.T("已取消重启 —— 显卡模式的值还在 EC 里，等下次重启才生效"), true);
             }
             else
             {
-                Toast(r.Why("取消重启失败"), false);
+                Toast(r.Why(Loc.T("取消重启失败")), false);
             }
         }
         finally
@@ -953,7 +953,7 @@ public partial class PerfView : UserControl
             // 读不到就直说，别留一个空盒子（"没数据"和"加载失败"在界面上是同一件事）
             PlansHost.Children.Add(new TextBlock
             {
-                Text = "读不到电源计划",
+                Text = Loc.T("读不到电源计划"),
                 Style = (Style)FindResource("HintText"),
             });
             return;
@@ -977,7 +977,7 @@ public partial class PerfView : UserControl
             {
                 var tag = new TextBlock
                 {
-                    Text = "当前",
+                    Text = Loc.T("当前"),
                     FontSize = 11,
                     Foreground = UiTheme.PaletteBrush("AccBrush"),
                     VerticalAlignment = VerticalAlignment.Center,
@@ -1023,7 +1023,7 @@ public partial class PerfView : UserControl
             {
                 var b = new TextBlock
                 {
-                    Text = $"亮度 {bright}%",
+                    Text = Loc.T($"亮度 {bright}%"),
                     FontSize = 11,
                     Foreground = UiTheme.PaletteBrush("DimBrush"),
                     VerticalAlignment = VerticalAlignment.Center,
@@ -1049,7 +1049,7 @@ public partial class PerfView : UserControl
                 row.Children.Add(num);
             }
 
-            var name = plan.Name ?? plan.Guid ?? "--";
+            var name = Loc.T(plan.Name ?? plan.Guid ?? "--");
 
             row.Children.Add(new TextBlock
             {
@@ -1081,9 +1081,9 @@ public partial class PerfView : UserControl
     /// <summary>来源 → 标签文字与解释；不认识或缺失就返回 null（不标）。</summary>
     private static (string Text, string Tip)? SourceLabel(string? source) => source switch
     {
-        "system" => ("系统", "Windows 自带的计划（名字跟随系统语言）。"),
-        "vendor" => ("厂商", "不是 Windows 自带的计划 —— 名字由创建它的程序写死，"
-                             + "本机这几条就是原厂控制中心的办公 / 游戏 / 狂暴三档。"),
+        "system" => (Loc.T("系统"), Loc.T("Windows 自带的计划（名字跟随系统语言）。")),
+        "vendor" => (Loc.T("厂商"), Loc.T("不是 Windows 自带的计划 —— 名字由创建它的程序写死，")
+                             + Loc.T("本机这几条就是原厂控制中心的办公 / 游戏 / 狂暴三档。")),
         _ => null,
     };
 
@@ -1091,7 +1091,7 @@ public partial class PerfView : UserControl
     {
         if (guid is null) return;
         var result = await Task.Run(() => _api.Post("/api/power/plan", new JsonObject { ["guid"] = guid }));
-        Toast(result.Ok ? "已切换电源计划" : result.Why("切换失败"), result.Ok);
+        Toast(result.Ok ? Loc.T("已切换电源计划") : result.Why(Loc.T("切换失败")), result.Ok);
         RefreshPlans();
         RefreshBrightness();      // 计划自带「显示器亮度」索引 ⇒ 切完亮度会跟着变
     }
@@ -1141,7 +1141,7 @@ public partial class PerfView : UserControl
         if (p.ActiveConfig is { Length: > 0 } activeKey)
         {
             _activeConfig = activeKey;
-            CpuConfigTag.Text = "CPU 调校 · 当前「" + AppState.CpuConfigLabel(activeKey) + "」";
+            CpuConfigTag.Text = Loc.T("CPU 调校 · 当前「") + AppState.CpuConfigLabel(activeKey) + "」";
         }
         if (p.Configs is { } cfgs) _configs = cfgs;
 
@@ -1162,11 +1162,11 @@ public partial class PerfView : UserControl
         if (TsTag.Visibility != tsTag) TsTag.Visibility = tsTag;
         if (tagOn)
         {
-            TsTagText.Text = p.TsRunning ? "TS 接管" : "XTU 接管";
+            TsTagText.Text = p.TsRunning ? Loc.T("TS 接管") : Loc.T("XTU 接管");
             TsTag.ToolTip = p.TsRunning
-                ? "ThrottleStop 正在运行：它按自己的设定持续守着功耗墙与偏移电压，本页这两项暂时改不了。退出 ThrottleStop 后自动恢复。"
-                : "Intel XTU 正在运行：它会在应用配置或系统恢复时改写功耗墙与偏移电压，"
-                  + "本页这两项暂时改不了。退出 XTU 后自动恢复。";
+                ? Loc.T("ThrottleStop 正在运行：它按自己的设定持续守着功耗墙与偏移电压，本页这两项暂时改不了。退出 ThrottleStop 后自动恢复。")
+                : Loc.T("Intel XTU 正在运行：它会在应用配置或系统恢复时改写功耗墙与偏移电压，")
+                  + Loc.T("本页这两项暂时改不了。退出 XTU 后自动恢复。");
         }
 
         // 面板开着时同步接管状态（面板只在"变成可见"时自己拉一次真值）
@@ -1223,23 +1223,23 @@ public partial class PerfView : UserControl
         CpuEntryLabel.Opacity = cpuLocked ? 0.45 : 1.0;
         CpuCfgSwitch.IsEnabled = !locked && (!isAmd || p.AmdSupported) && powerReason is null;
         CpuCfgSwitch.ToolTip = powerReason ?? (tsOn
-            ? "ThrottleStop 正在运行：它守着功耗墙与偏移电压，这里改了也会被它改回 —— 请先退出"
+            ? Loc.T("ThrottleStop 正在运行：它守着功耗墙与偏移电压，这里改了也会被它改回 —— 请先退出")
             : xtuOn
-                ? "Intel XTU 正在运行：它会在应用配置或系统恢复时改写同一批 MSR —— 请先退出"
+                ? Loc.T("Intel XTU 正在运行：它会在应用配置或系统恢复时改写同一批 MSR —— 请先退出")
                 : isAmd && !p.AmdSupported
-                    ? "当前 AMD 机型尚未完成适配：CPU 配置暂不可启用"
+                    ? Loc.T("当前 AMD 机型尚未完成适配：CPU 配置暂不可启用")
                     : isAmd
-                        ? "CPU 配置总开关（AMD 实验性功能，仅已标定机型可写）：关闭后交回固件默认，不再按配置写 CPU"
-                        : "CPU 配置总开关：关闭后交回固件功耗墙，不再按配置写 CPU");
+                        ? Loc.T("CPU 配置总开关（AMD 实验性功能，仅已标定机型可写）：关闭后交回固件默认，不再按配置写 CPU")
+                        : Loc.T("CPU 配置总开关：关闭后交回固件功耗墙，不再按配置写 CPU"));
         CpuDetailLink.ToolTip = powerReason ?? (tsOn
-            ? "ThrottleStop 正在运行：CPU 配置整块只读（连这里也进不去），请先退出"
+            ? Loc.T("ThrottleStop 正在运行：CPU 配置整块只读（连这里也进不去），请先退出")
             : xtuOn
-                ? "Intel XTU 正在运行：CPU 配置整块只读（连这里也进不去），请先退出 XTU"
+                ? Loc.T("Intel XTU 正在运行：CPU 配置整块只读（连这里也进不去），请先退出 XTU")
                 : isAmd && !p.AmdSupported
-                    ? "当前 AMD 机型尚未完成适配：CPU 功耗配置暂不可用"
+                    ? Loc.T("当前 AMD 机型尚未完成适配：CPU 功耗配置暂不可用")
                     : !p.CpuEnabled
-                        ? "CPU 配置总开关已关闭：请先打开开关"
-                        : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）");
+                        ? Loc.T("CPU 配置总开关已关闭：请先打开开关")
+                        : Loc.T("进入 CPU 调校（整张卡换成三套配置的完整编辑器）"));
         // 外面这张卡能"看 + 切"三套配置（但不能调数值，调数值要进详细视图）。
         if (p.Configs is { } cfgAll)
         {
@@ -1257,7 +1257,7 @@ public partial class PerfView : UserControl
                     var a3 = Int(c, "fppt_w");
                     _cfgVals[key].Text = a1 is { } x1
                         ? x1 + (a2 is { } x2 ? " / " + x2 : "") + (a3 is { } x3 ? " / " + x3 : "") + " W"
-                        : "固件默认";
+                        : Loc.T("固件默认");
                 }
                 else
                 {
@@ -1296,9 +1296,9 @@ public partial class PerfView : UserControl
             _cpuTunable = false;
 
             // 数值位置不摆一个"看起来能调"的瓦数 / mV（与亮度合盖时写"已合盖"同一口径）
-            Pl1Value.Text = "不可用";
-            Pl2Value.Text = "不可用";
-            VoltValue.Text = "不可用";
+            Pl1Value.Text = Loc.T("不可用");
+            Pl2Value.Text = Loc.T("不可用");
+            VoltValue.Text = Loc.T("不可用");
             LogCpuUi();
             return;
         }
@@ -1310,7 +1310,7 @@ public partial class PerfView : UserControl
         {
             PlBlock.Visibility = Visibility.Visible;
             PlSliders.Visibility = Visibility.Collapsed;
-            PlHint.Text = "ThrottleStop 正在运行：功耗墙与电压由它接管，退出后才能在这里调整。";
+            PlHint.Text = Loc.T("ThrottleStop 正在运行：功耗墙与电压由它接管，退出后才能在这里调整。");
             PlHint.Visibility = Visibility.Visible;
 
             // 滑块虽然收起，两个按钮仍要一起灰掉：点下去后端也是拒绝（TS 守着 MSR）
@@ -1327,7 +1327,7 @@ public partial class PerfView : UserControl
 
             if (p.Pl1 is { } pl1 && p.Pl2 is { } pl2)
             {
-                TsPl.Text = $"PL1 {pl1} W · PL2 {pl2} W（ThrottleStop 的设定）";
+                TsPl.Text = Loc.T($"PL1 {pl1} W · PL2 {pl2} W（ThrottleStop 的设定）");
                 TsPl.Visibility = Visibility.Visible;
             }
             else
@@ -1380,19 +1380,19 @@ public partial class PerfView : UserControl
         _pl1Off = hasPl && p.Pl1Enabled == false;
         _pl2Off = hasPl && p.Pl2Enabled == false;
         var tip = _pl1Off
-            ? "固件没有启用这条墙（使能位 bit15=0）：数值可以调，但 CPU 不会按它限功率"
+            ? Loc.T("固件没有启用这条墙（使能位 bit15=0）：数值可以调，但 CPU 不会按它限功率")
             : _dptfPl1 is { } cap1 && (_pl1 ?? 0) > cap1
-                ? $"BIOS/DPTF 按当前系统模式维护的 PL1 是 {cap1} W（原厂切档只改它、不写 MSR）。"
-                  + $"CPU 取它与 MSR 中更严的一份：这里设得再高，长时功耗也只有 {cap1} W。"
+                ? Loc.T($"BIOS/DPTF 按当前系统模式维护的 PL1 是 {cap1} W（原厂切档只改它、不写 MSR）。")
+                  + Loc.T($"CPU 取它与 MSR 中更严的一份：这里设得再高，长时功耗也只有 {cap1} W。")
                 : null;
         var overview = ConfigsText(_configs, isAmd);
         Pl1Value.ToolTip = tip is null ? overview
                          : overview is null ? tip
                          : tip + "\n" + overview;
         Pl2Value.ToolTip = _pl2Off
-            ? "固件没有启用这条墙（使能位 bit47=0）：数值可以调，但 CPU 不会按它限功率"
+            ? Loc.T("固件没有启用这条墙（使能位 bit47=0）：数值可以调，但 CPU 不会按它限功率")
             : Pl2BelowPl1Now()
-                ? "PL2 低于 PL1 时 Intel 会按 PL1 跑，这条形同摆设"
+                ? Loc.T("PL2 低于 PL1 时 Intel 会按 PL1 跑，这条形同摆设")
                 : null;
 
         PlHint.Visibility = Visibility.Collapsed;   // 常态不留提示行（只给 TS 接管 / 通道不可用用）
@@ -1478,8 +1478,8 @@ public partial class PerfView : UserControl
     private void RenderVolt()
     {
         var spec = VoltPlanes.FirstOrDefault(p => p.Plane == _voltPlane);
-        VoltSlider.ToolTip = (spec.Label ?? _voltPlane) + "：" + (spec.Tooltip ?? "") + "。负值＝欠压；起点是 CPU 里读回的真值。"
-                             + "再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放";
+        VoltSlider.ToolTip = (spec.Label ?? _voltPlane) + "：" + (spec.Tooltip ?? "") + Loc.T("。负值＝欠压；起点是 CPU 里读回的真值。")
+                             + Loc.T("再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放");
 
         int? shown = _voltPending.TryGetValue(_voltPlane, out var pending) ? pending
                    : _voltMv.TryGetValue(_voltPlane, out var mv) ? mv
@@ -1548,16 +1548,16 @@ public partial class PerfView : UserControl
                 var s3 = W("fppt_w");
                 parts.Add($"{name} {s1}"
                           + (s2 is { } q1 ? $" / {q1}" : "") + (s3 is { } q2 ? $" / {q2}" : "")
-                          + " W" + (saved ? "" : "（固件默认）"));
+                          + " W" + (saved ? "" : Loc.T("（固件默认）")));
                 continue;
             }
             if (W("pl1_w") is not { } p1) continue;
             var p2 = W("pl2_w");
             parts.Add($"{name} {p1}"
-                      + (p2 is { } q ? $" / {q}" : "") + " W" + (saved ? "" : "（初始值）"));
+                      + (p2 is { } q ? $" / {q}" : "") + " W" + (saved ? "" : Loc.T("（初始值）")));
         }
 
-        return parts.Count == 0 ? null : "三套配置：" + string.Join(" · ", parts);
+        return parts.Count == 0 ? null : Loc.T("三套配置：") + string.Join(" · ", parts);
     }
 
     /// <summary>
@@ -1569,11 +1569,11 @@ public partial class PerfView : UserControl
     private string PlText(bool isPl1, int watts)
     {
         var text = CpuPowerLimit.Label(watts);
-        if (isPl1 ? _pl1Off : _pl2Off) return text + " · 未启用";
+        if (isPl1 ? _pl1Off : _pl2Off) return text + Loc.T(" · 未启用");
         // 这一份（BIOS/DPTF 动态 PL1）比 MSR 更严时，CPU 实际按它跑。
         // 不标出来，办公档把墙拖到 110 就成了"写着 110、实际只有 35"的假状态（2026-11-29 实测）。
-        if (isPl1 && _dptfPl1 is { } cap && watts > cap) return text + $" · 实际 {cap} W";
-        if (!isPl1 && Pl2BelowPl1Now()) return text + " · 低于 PL1";
+        if (isPl1 && _dptfPl1 is { } cap && watts > cap) return text + Loc.T($" · 实际 {cap} W");
+        if (!isPl1 && Pl2BelowPl1Now()) return text + Loc.T(" · 低于 PL1");
         return text;
     }
 
@@ -1648,7 +1648,7 @@ public partial class PerfView : UserControl
 
             if (!result.Ok)
             {
-                Toast(result.Why("应用失败"), false);
+                Toast(result.Why(Loc.T("应用失败")), false);
                 RenderVolt();
                 return;
             }
@@ -1656,8 +1656,8 @@ public partial class PerfView : UserControl
             var saved = result.Raw?["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
             var warn = result.Raw?["warning"] is JsonValue wv && wv.TryGetValue<string>(out var ws) ? ws : null;
             Toast((saved
-                    ? $"已应用并记入「{CfgName(key)}」"
-                    : "已生效，但没能存进配置（下次切到这套会回到旧值）")
+                    ? Loc.T($"已应用并记入「{CfgName(key)}」")
+                    : Loc.T("已生效，但没能存进配置（下次切到这套会回到旧值）"))
                   + (warn is null ? "" : "；" + warn),
                 saved && warn is null);
             Console.WriteLine($"[cpu-apply] key={key} saved={saved} "
@@ -1737,7 +1737,7 @@ public partial class PerfView : UserControl
                 Cursor = Cursors.Hand,
                 Margin = new Thickness(12, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = "改这套的名字",
+                ToolTip = Loc.T("改这套的名字"),
             };
             pencil.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
             // 再点一次 ✎ = **只退出、不保存**：Preview（隧道）先记下"这次按在 ✎ 上"，
@@ -1793,7 +1793,7 @@ public partial class PerfView : UserControl
                 Tag = key,
                 Style = (Style)FindResource("PlanRow"),
                 Height = 41,   // 与电源计划行同高；定死后 TextBox 进出不会撑高这一行
-                ToolTip = "点这一行切到这套 CPU 配置（立即写进 CPU）",
+                ToolTip = Loc.T("点这一行切到这套 CPU 配置（立即写进 CPU）"),
             };
             btn.Click += (_, _) =>
             {
@@ -1878,7 +1878,7 @@ public partial class PerfView : UserControl
         label.Visibility = Visibility.Visible;
         if (name.Length is 0 or > 16)
         {
-            Toast("名字要 1~16 个字", false);
+            Toast(Loc.T("名字要 1~16 个字"), false);
             return;
         }
         if (name == label.Text) return;
@@ -1890,7 +1890,7 @@ public partial class PerfView : UserControl
             label.Text = name;
             if (_configs?[key] is JsonObject c) c["name"] = name;   // 悬停那一览也立刻跟上
         }
-        Toast(r.Ok ? $"已改名为「{name}」" : r.Why("改名失败"), r.Ok);
+        Toast(r.Ok ? Loc.T($"已改名为「{name}」") : r.Why(Loc.T("改名失败")), r.Ok);
     }
 
     /// <summary>点外面那行 = 切到这一套（不用进详细视图）。</summary>
@@ -1904,7 +1904,7 @@ public partial class PerfView : UserControl
             if (!r.Ok)
             {
                 // 没切成：后端那一套没动，别强制回填 —— 用户拖了没应用的滑块要留着。
-                Toast(r.Why("切换失败"), false);
+                Toast(r.Why(Loc.T("切换失败")), false);
                 return;
             }
             _plForceSync = true;
@@ -1922,7 +1922,7 @@ public partial class PerfView : UserControl
     {
         var want = !CpuCfgSwitch.IsOn;
         var r = await Task.Run(() => _api.Post("/api/power/cpu-config", new JsonObject { ["enabled"] = want }));
-        if (!r.Ok) Toast(r.Why("切换失败"), false);
+        if (!r.Ok) Toast(r.Why(Loc.T("切换失败")), false);
         _plForceSync = true;
         RefreshCpuPower();
         CpuPanel.Refresh();
@@ -1943,12 +1943,12 @@ public partial class PerfView : UserControl
             var isAmd = string.Equals(st.Vendor, "amd", StringComparison.OrdinalIgnoreCase);
             if (isAmd && !st.AmdSupported)
             {
-                Toast("当前 AMD 机型尚未完成适配：CPU 功耗配置暂不可用", false);
+                Toast(Loc.T("当前 AMD 机型尚未完成适配：CPU 功耗配置暂不可用"), false);
                 return;
             }
             if (!st.CpuEnabled && !(isAmd && st.CpuCanEdit))
             {
-                Toast("CPU 配置总开关已关闭：先打开开关", false);
+                Toast(Loc.T("CPU 配置总开关已关闭：先打开开关"), false);
                 return;
             }
             // ⚠️ TS / XTU 在跑 ⇒ 都不让进（2026-11-29 21:34 用户：「改成详细也不能点」；2026-12-13
@@ -1956,12 +1956,12 @@ public partial class PerfView : UserControl
             //    IsHitTestVisible 已挡住鼠标，这里再兜一次键盘 / 代码路径。
             if (st.TsRunning)
             {
-                Toast("ThrottleStop 正在运行：请先退出，再进入 CPU 调校", false);
+                Toast(Loc.T("ThrottleStop 正在运行：请先退出，再进入 CPU 调校"), false);
                 return;
             }
             if (st.XtuRunning)
             {
-                Toast("Intel XTU 正在运行：请先退出，再进入 CPU 调校", false);
+                Toast(Loc.T("Intel XTU 正在运行：请先退出，再进入 CPU 调校"), false);
                 return;
             }
             SysModeView.Visibility = Visibility.Collapsed;
@@ -2033,16 +2033,16 @@ public partial class PerfView : UserControl
 
             if (!result.Ok)
             {
-                Toast(result.Why("恢复默认失败"), false);
+                Toast(result.Why(Loc.T("恢复默认失败")), false);
                 return;
             }
 
             var saved = result.Raw?["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
             var warn = result.Raw?["warning"] is JsonValue wv && wv.TryGetValue<string>(out var ws) ? ws : null;
             Toast((d1 is { } q1 && d2 is { } q2
-                    ? $"「{CfgName(key)}」已回到初始值：六路偏移已写回 0 mV，功耗墙 {q1} / {q2} W"
-                      + (saved ? "（已记进这套配置）" : "；配置没存上")
-                    : "六路偏移已写回 0 mV（这套没有初始功耗墙，功耗没动）")
+                    ? Loc.T($"「{CfgName(key)}」已回到初始值：六路偏移已写回 0 mV，功耗墙 {q1} / {q2} W")
+                      + (saved ? Loc.T("（已记进这套配置）") : Loc.T("；配置没存上"))
+                    : Loc.T("六路偏移已写回 0 mV（这套没有初始功耗墙，功耗没动）"))
                   + (warn is null ? "" : "；" + warn),
                 saved && warn is null);
             Console.WriteLine($"[cpu-reset] key={key} ok={result.Ok} "
@@ -2119,57 +2119,57 @@ public partial class PerfView : UserControl
         {
             if (p.AmdSupported && p.CpuRequested && p.CpuPowerReason is { } powerReason)
             {
-                text = "供电暂停";
+                text = Loc.T("供电暂停");
                 tip = powerReason;
             }
             else if (p.AmdSupported)
             {
                 // 已标定 AMD 机型（R16 Pro DP118）：CPU 功耗配置走 EC 通道，SMU 回读确认。
-                text = "就绪";
-                tip = "AMD 平台（实验性功能，已标定机型）：CPU 配置通过 EC 写入 SPL / sPPT / fPPT，并用 SMU 回读确认。\n"
-                      + "当前仅橘宝 R16 Pro（Ryzen 7 8745HX / DP118）完成实机验证，其它 AMD 机型未适配、不开放写入。";
+                text = Loc.T("就绪");
+                tip = Loc.T("AMD 平台（实验性功能，已标定机型）：CPU 配置通过 EC 写入 SPL / sPPT / fPPT，并用 SMU 回读确认。\n")
+                      + Loc.T("当前仅橘宝 R16 Pro（Ryzen 7 8745HX / DP118）完成实机验证，其它 AMD 机型未适配、不开放写入。");
             }
             else
             {
-                text = "未适配 AMD";
-                tip = "本机 CPU 是 AMD，但当前机型尚未完成适配：CPU 功耗配置只对已标定的机型开放，"
-                      + "本机不写入任何 EC 字段。";
+                text = Loc.T("未适配 AMD");
+                tip = Loc.T("本机 CPU 是 AMD，但当前机型尚未完成适配：CPU 功耗配置只对已标定的机型开放，")
+                      + Loc.T("本机不写入任何 EC 字段。");
             }
         }
         else if (p.PlAvailable && p.VoltAvailable)
         {
-            text = "就绪";
+            text = Loc.T("就绪");
         }
         else if (vendor is "other")
         {
             // 2026-11-28 用户要求：不支持的原因**就写在这个标签上**，别让人去重装驱动。
             // 非 Intel 平台上这两块永远是灰的（下面 RenderCpuPower 会置灰而不收起）。
             var amd = vendor == "amd";
-            text = amd ? "不支持 AMD" : "不支持该 CPU";
-            tip = (amd ? "本机 CPU 是 AMD" : "本机 CPU 不是 Intel")
-                  + "：功耗墙（PL1/PL2，MSR 0x610）与六路欠压（MSR 0x150）都是 Intel 专有语义，"
-                  + "这套平台上没有这两条寄存器，PawnIO 的 IntelMSR 模块也不会放行。\n"
-                  + "所以下面两块只是摆在页面上（灰的）：滑块拖不动、按钮点不了 —— 不是驱动没装好。";
+            text = amd ? Loc.T("不支持 AMD") : Loc.T("不支持该 CPU");
+            tip = (amd ? Loc.T("本机 CPU 是 AMD") : Loc.T("本机 CPU 不是 Intel"))
+                  + Loc.T("：功耗墙（PL1/PL2，MSR 0x610）与六路欠压（MSR 0x150）都是 Intel 专有语义，")
+                  + Loc.T("这套平台上没有这两条寄存器，PawnIO 的 IntelMSR 模块也不会放行。\n")
+                  + Loc.T("所以下面两块只是摆在页面上（灰的）：滑块拖不动、按钮点不了 —— 不是驱动没装好。");
         }
         else if (!p.PlAvailable && !p.VoltAvailable)
         {
             // 设备打不开最常见的原因就是没提权：PawnIO 的 ioctl 要管理员令牌
             var needAdmin = reason.Contains("0x80070005", StringComparison.Ordinal)
-                            || reason.Contains("需要管理员", StringComparison.Ordinal);
+                            || reason.Contains(Loc.T("需要管理员"), StringComparison.Ordinal);
 
-            text = needAdmin ? "需管理员权限" : "通道不可用";
+            text = needAdmin ? Loc.T("需管理员权限") : Loc.T("通道不可用");
             tip = needAdmin
-                ? "PawnIO 的 MSR 设备要管理员权限才能打开：现在这个实例是普通权限，功耗墙与六路欠压都读不到、也写不了。\n"
-                  + "让它以管理员身份运行（退出后从开始菜单 / 托盘重新打开，Windows 会弹一次 UAC；"
-                  + "开机自启的计划任务本来就是提权启动的）。"
-                : "功耗墙与欠压不可用：" + (reason.Length > 0 ? reason : "MSR 通道不在（PawnIO 驱动没装 / 服务没起来）");
+                ? Loc.T("PawnIO 的 MSR 设备要管理员权限才能打开：现在这个实例是普通权限，功耗墙与六路欠压都读不到、也写不了。\n")
+                  + Loc.T("让它以管理员身份运行（退出后从开始菜单 / 托盘重新打开，Windows 会弹一次 UAC；")
+                  + Loc.T("开机自启的计划任务本来就是提权启动的）。")
+                : Loc.T("功耗墙与欠压不可用：") + (reason.Length > 0 ? reason : Loc.T("MSR 通道不在（PawnIO 驱动没装 / 服务没起来）"));
         }
         else
         {
             // 一半可用：读得出这个窗，另一个读不出来（典型是模块不放行 0x150）
-            text = p.PlAvailable ? "无电压通道" : "无功耗墙通道";
-            tip = "功耗墙与欠压走同一台 MSR 设备，但这一路读不出来："
-                  + (reason.Length > 0 ? reason : "模块没放行对应的 MSR");
+            text = p.PlAvailable ? Loc.T("无电压通道") : Loc.T("无功耗墙通道");
+            tip = Loc.T("功耗墙与欠压走同一台 MSR 设备，但这一路读不出来：")
+                  + (reason.Length > 0 ? reason : Loc.T("模块没放行对应的 MSR"));
         }
 
         if (CpuState.Text != text) CpuState.Text = text;
@@ -2222,7 +2222,7 @@ public partial class PerfView : UserControl
         _brightSyncing = false;
 
         // 合盖时数值位置不摆一个"看起来生效"的百分比 —— 那块屏根本没亮
-        BrightValue.Text = LidSwitch.IsClosed == true ? "已合盖" : level + "%";
+        BrightValue.Text = LidSwitch.IsClosed == true ? Loc.T("已合盖") : level + "%";
     }
 
     /// <summary>
@@ -2236,7 +2236,7 @@ public partial class PerfView : UserControl
         BrightSlider.IsEnabled = !closed;
 
         if (closed)
-            BrightValue.Text = "已合盖";
+            BrightValue.Text = Loc.T("已合盖");
         else if (_brightLevel is { } level)
             BrightValue.Text = level + "%";
     }
@@ -2301,7 +2301,7 @@ public partial class PerfView : UserControl
                 RenderBrightValue(keep);       // 连回读值都没有：退回上次真值
             }
 
-            if (!result.Ok) Toast(result.Why("调亮度失败"), false);
+            if (!result.Ok) Toast(result.Why(Loc.T("调亮度失败")), false);
         }
         finally
         {
@@ -2402,7 +2402,7 @@ public partial class PerfView : UserControl
         // 「已生效」= 驱动里此刻真正在用的偏移，和上面两个滑块的**待应用值**不是一回事：
         // 拖了滑块没点应用时，这两个数字不会变（这行就是用来区分"拖了"和"生效了"）。
         OcNow.Text = cap?.Ok == true
-            ? $"已生效 核心 {Signed(cap.Core?.Eff)} / 显存 {Signed(cap.Mem?.Eff)} MHz"
+            ? Loc.T($"已生效 核心 {Signed(cap.Core?.Eff)} / 显存 {Signed(cap.Mem?.Eff)} MHz")
             : "--";
 
         _ocNvml = dto.Status;
@@ -2422,19 +2422,19 @@ public partial class PerfView : UserControl
             // 否则用户只会看到开关自己变灰、以为设置丢了。
             demoted && !autoOn
                 ? (string.IsNullOrWhiteSpace(autoNote)
-                       ? "上次崩溃后已被自动关闭。确认机器稳定后可以重新打开。"
+                       ? Loc.T("上次崩溃后已被自动关闭。确认机器稳定后可以重新打开。")
                        : autoNote)
-                  + "\n不是故障：这是硬件防护在拦「重启后照旧写回可疑值」造成的连环崩溃。"
+                  + Loc.T("\n不是故障：这是硬件防护在拦「重启后照旧写回可疑值」造成的连环崩溃。")
                 : !autoOn
-                    ? "打开后，开机和睡眠唤醒时自动把已经生效的超频写回驱动"
-                      + "（驱动本身不保存超频值，重启必会归零）。\n"
-                      + "只记录已经生效的值：拖了滑块请先点「应用」，再打开这个开关。"
+                    ? Loc.T("打开后，开机和睡眠唤醒时自动把已经生效的超频写回驱动")
+                      + Loc.T("（驱动本身不保存超频值，重启必会归零）。\n")
+                      + Loc.T("只记录已经生效的值：拖了滑块请先点「应用」，再打开这个开关。")
                     : autoCore == 0 && autoMem == 0
-                        ? "已开启，但记住的是 0 / 0：先把滑块拖到想要的值点「应用」，"
-                          + "之后开机与睡眠唤醒才会写回。"
-                        : $"已开启：开机与睡眠唤醒时自动写回 核心 {Signed(autoCore)} / 显存 {Signed(autoMem)} MHz"
-                          + "（驱动本身不保存超频值，重启必会归零）。\n"
-                          + "改完点「应用」会自动更新记录；点「复位」会把记录清成 0，开机不再写回。";
+                        ? Loc.T("已开启，但记住的是 0 / 0：先把滑块拖到想要的值点「应用」，")
+                          + Loc.T("之后开机与睡眠唤醒才会写回。")
+                        : Loc.T($"已开启：开机与睡眠唤醒时自动写回 核心 {Signed(autoCore)} / 显存 {Signed(autoMem)} MHz")
+                          + Loc.T("（驱动本身不保存超频值，重启必会归零）。\n")
+                          + Loc.T("改完点「应用」会自动更新记录；点「复位」会把记录清成 0，开机不再写回。");
 
         SyncOcEnabled();
     }
@@ -2474,7 +2474,7 @@ public partial class PerfView : UserControl
         string? tip;
         if (live)
         {
-            text = dto!.AdminHint == false ? "需管理员权限" : "就绪";
+            text = dto!.AdminHint == false ? Loc.T("需管理员权限") : Loc.T("就绪");
             tip = null;
         }
         else
@@ -2494,17 +2494,17 @@ public partial class PerfView : UserControl
     {
         // 集显输出：固件把独显整个隐藏 —— 这是"核显模式"下超频用不了的直接原因
         if (_status?.GfxMode is 3)
-            return ("核显模式",
-                "现在是集显输出模式：独显不参与，NVIDIA 驱动不暴露设备，超频与复位都无处下发。\n"
-                + "在「显卡模式」里切回混合输出或独显直连，重启后这里会自动恢复可用。");
+            return (Loc.T("核显模式"),
+                Loc.T("现在是集显输出模式：独显不参与，NVIDIA 驱动不暴露设备，超频与复位都无处下发。\n")
+                + Loc.T("在「显卡模式」里切回混合输出或独显直连，重启后这里会自动恢复可用。"));
 
         if (dto is null)
-            return ("读不到 NVML",
-                "读不到 NVIDIA 的超频接口（nvml.dll）：驱动没装 / 没加载，或者独显被固件隐藏了。");
+            return (Loc.T("读不到 NVML"),
+                Loc.T("读不到 NVIDIA 的超频接口（nvml.dll）：驱动没装 / 没加载，或者独显被固件隐藏了。"));
 
         var why = dto.Cap?.Error is { ValueKind: JsonValueKind.String } err ? err.GetString() : null;
-        return ("不可用",
-            "NVML 读不到显卡，超频与复位都无处下发。"
+        return (Loc.T("不可用"),
+            Loc.T("NVML 读不到显卡，超频与复位都无处下发。")
             + (string.IsNullOrWhiteSpace(why) ? "" : "\n" + why));
     }
 
@@ -2550,15 +2550,15 @@ public partial class PerfView : UserControl
         // 行序（2026-11-29 用户指定）：温度 → 功耗 → 核心频率 → 显存频率 → 电源状态 → PCIe。
         // 温度/功耗压最上（一眼看负载与散热），PCIe 带宽压最底 —— 它说的是链路状态，
         // 和上面几行"这块卡现在多忙多热"不是一类，放最下当脚注看。
-        _ocRows["temp"] = UiKit.MakeKv(OcLive, "温度");
-        _ocRows["power"] = UiKit.MakeKv(OcLive, "功耗");
-        _ocRows["clock"] = UiKit.MakeKv(OcLive, "核心频率");
-        _ocRows["mem"] = UiKit.MakeKv(OcLive, "显存频率");
-        _ocRows["ps"] = UiKit.MakeKv(OcLive, "电源状态");
+        _ocRows["temp"] = UiKit.MakeKv(OcLive, Loc.T("温度"));
+        _ocRows["power"] = UiKit.MakeKv(OcLive, Loc.T("功耗"));
+        _ocRows["clock"] = UiKit.MakeKv(OcLive, Loc.T("核心频率"));
+        _ocRows["mem"] = UiKit.MakeKv(OcLive, Loc.T("显存频率"));
+        _ocRows["ps"] = UiKit.MakeKv(OcLive, Loc.T("电源状态"));
         _ocRows["pcie"] = UiKit.MakeKv(OcLive, "PCIe");
 
-        _ocRows["ps"].Root.ToolTip = "超频偏移只在 P0（最高性能档）生效；数字越大越省电";
-        _ocRows["pcie"].Root.ToolTip = "PCIe 当前协商链路与理论单向带宽；上限见「硬件信息」。省电时会掉档";
+        _ocRows["ps"].Root.ToolTip = Loc.T("超频偏移只在 P0（最高性能档）生效；数字越大越省电");
+        _ocRows["pcie"].Root.ToolTip = Loc.T("PCIe 当前协商链路与理论单向带宽；上限见「硬件信息」。省电时会掉档");
 
         // 六行在卡里均匀铺开（要 align-content:space-evenly 的效果；
         // StackPanel 只会挤在一起，卡片一高就差得很明显）。
@@ -2608,8 +2608,8 @@ public partial class PerfView : UserControl
                 if (result.Raw?[key]?["error"] is JsonValue err && err.TryGetValue<string>(out var s) && s.Length > 0)
                     detail.Add(s);
 
-            Toast(result.Ok ? "超频已生效"
-                    : detail.Count > 0 ? string.Join("；", detail) : result.Why("失败"),
+            Toast(result.Ok ? Loc.T("超频已生效")
+                    : detail.Count > 0 ? string.Join("；", detail) : result.Why(Loc.T("失败")),
                 result.Ok);
         }
         finally
@@ -2632,7 +2632,7 @@ public partial class PerfView : UserControl
         try
         {
             var result = await Task.Run(() => _api.Post("/api/gpu/oc/reset", new JsonObject()));
-            Toast(result.Ok ? "已复位出厂频率" : result.Why("复位失败"), result.Ok);
+            Toast(result.Ok ? Loc.T("已复位出厂频率") : result.Why(Loc.T("复位失败")), result.Ok);
         }
         finally
         {
@@ -2668,16 +2668,16 @@ public partial class PerfView : UserControl
 
             if (!result.Ok)
             {
-                Toast(result.Why("保存失败"), false);
+                Toast(result.Why(Loc.T("保存失败")), false);
                 return;
             }
 
             var noop = result.Raw?["noop"] is JsonValue nv && nv.TryGetValue<bool>(out var b) && b;
             Toast(want
                     ? noop
-                        ? "已开启：但当前偏移是 0，把滑块拖到想要的值点「应用」后才会被记住"
-                        : "已开启：开机与睡眠唤醒时自动写回这组超频值"
-                    : "已关闭：开机不再自动应用超频",
+                        ? Loc.T("已开启：但当前偏移是 0，把滑块拖到想要的值点「应用」后才会被记住")
+                        : Loc.T("已开启：开机与睡眠唤醒时自动写回这组超频值")
+                    : Loc.T("已关闭：开机不再自动应用超频"),
                 true);
         }
         finally
@@ -2715,7 +2715,7 @@ public partial class PerfView : UserControl
                 Style = (Style)FindResource("ModeCard"),
                 Margin = new Thickness(0),
                 // 2026-12-13：电源计划不再是"必跟"（只有当前那条是原厂方案本身才跟），文案别写成无条件
-                ToolTip = "往 EC 的 APMD 下发该档位；当前用的是原厂那条方案时，一并切到该档对应的那条",
+                ToolTip = Loc.T("往 EC 的 APMD 下发该档位；当前用的是原厂那条方案时，一并切到该档对应的那条"),
             };
             var number = spec.Number;
             button.Click += (_, _) => OnModeClick(spec.Key, number);
@@ -2751,11 +2751,11 @@ public partial class PerfView : UserControl
     private void BuildAutoRow()
     {
         AutoHost.Children.Add(BuildSwitchRow(
-            "拔电时自动切办公模式",
-            "原厂控制中心就是这样：用电池时自动切到办公模式（省电、更安静），"
-            + "插回适配器再恢复成拔电前那一档。\n"
-            + "在电池上自己换了档，就不再做恢复 —— 以你的选择为准。\n"
-            + "需要管理员权限且「EC 控制」开着，否则什么都不会发生（只记一行日志）。",
+            Loc.T("拔电时自动切办公模式"),
+            Loc.T("原厂控制中心就是这样：用电池时自动切到办公模式（省电、更安静），")
+            + Loc.T("插回适配器再恢复成拔电前那一档。\n")
+            + Loc.T("在电池上自己换了档，就不再做恢复 —— 以你的选择为准。\n")
+            + Loc.T("需要管理员权限且「EC 控制」开着，否则什么都不会发生（只记一行日志）。"),
             OnAutoOfficeClick, out _autoSwitch));
     }
 
@@ -2818,9 +2818,9 @@ public partial class PerfView : UserControl
 
             Toast(result.Ok
                     ? want
-                        ? "已开启：拔掉适配器自动切办公模式，插回电恢复原来那一档"
-                        : "已关闭：插拔电源不再改动性能模式"
-                    : result.Why("保存失败"),
+                        ? Loc.T("已开启：拔掉适配器自动切办公模式，插回电恢复原来那一档")
+                        : Loc.T("已关闭：插拔电源不再改动性能模式")
+                    : result.Why(Loc.T("保存失败")),
                 result.Ok);
         }
         finally
@@ -2871,7 +2871,7 @@ public partial class PerfView : UserControl
             {
                 content.Children.Add(new TextBlock
                 {
-                    Text = "未验证",
+                    Text = Loc.T("未验证"),
                     FontSize = 9.5,
                     FontWeight = FontWeights.SemiBold,
                     Margin = new Thickness(0, 3, 0, 0),
@@ -2886,7 +2886,7 @@ public partial class PerfView : UserControl
                 Style = (Style)FindResource("GfxCard"),
                 Margin = new Thickness(0, 0, i == n - 1 ? 0 : 8, 0),
                 // 说明只进 tooltip（卡上不放那行小字）
-                ToolTip = (proven ? "" : "这一档还没在本机验证过：写入前要勾选确认，固件是否接受只能重启后看。\n")
+                ToolTip = (proven ? "" : Loc.T("这一档还没在本机验证过：写入前要勾选确认，固件是否接受只能重启后看。\n"))
                           + (_api.GfxDesc(code) ?? desc),
             };
             var value = code;
@@ -2904,9 +2904,9 @@ public partial class PerfView : UserControl
 
     private static string ModeLabel(string key) => key switch
     {
-        "office" => "办公模式",
-        "game" => "游戏模式",
-        "beast" => "狂暴模式",
+        "office" => Loc.T("办公模式"),
+        "game" => Loc.T("游戏模式"),
+        "beast" => Loc.T("狂暴模式"),
         _ => key,
     };
 

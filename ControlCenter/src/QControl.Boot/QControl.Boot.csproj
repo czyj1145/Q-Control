@@ -59,6 +59,10 @@
       （见 src\Shared\PawnIoDriver.cs）。以前三处各写一份，修了一处漏两处。
     -->
     <Compile Include="..\Shared\PawnIoDriver.cs" Link="Shared\PawnIoDriver.cs" />
+    <!-- 绿色版引导器界面语言（net48 不能引用 Core，用共享的轻量词典；自动按系统语言选中/英）。 -->
+    <Compile Include="..\Shared\UiLoc.cs" Link="Shared\UiLoc.cs" />
+    <Compile Include="..\Shared\UiLocData.cs" Link="Shared\UiLocData.cs" />
+    <Compile Include="..\Shared\UiLocExtension.cs" Link="Shared\UiLocExtension.cs" />
   </ItemGroup>
 
   <ItemGroup>

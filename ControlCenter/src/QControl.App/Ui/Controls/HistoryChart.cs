@@ -55,22 +55,22 @@ internal sealed class HistoryChart : FrameworkElement
         double[]? Dash = null);
 
     // 顺序 = 图例顺序 = 提示框行顺序
-    private static readonly Series[] SeriesList =
+    private static Series[] SeriesList =>
     [
-        new("cpu_t", 100, Hex("#4dd6ff"), Hex("#0f86cc"), "CPU 温度",
+        new("cpu_t", 100, Hex("#4dd6ff"), Hex("#0f86cc"), Loc.T("CPU 温度"),
             v => Math.Round(v) + " °C", p => p.CpuT),
-        new("gpu_t", 100, Hex("#7c5cff"), Hex("#6a45f0"), "GPU 温度",
+        new("gpu_t", 100, Hex("#7c5cff"), Hex("#6a45f0"), Loc.T("GPU 温度"),
             v => Math.Round(v) + " °C", p => p.GpuT),
         // ⚠️ 「风扇」改叫「CPU 风扇」：散热页两个图案、曲线编辑器两条曲线都按
         //    CPU/GPU 分路（UFA1/UFA2），这里写「风扇」是唯一没跟上的一处。
         //    色号与 UiPalette.Ok / 图例 OkBrush 同源（暗 #39d98a / 亮 #12a05c）。
-        new("fan", 5000, Hex("#39d98a"), Hex("#12a05c"), "CPU 风扇",
+        new("fan", 5000, Hex("#39d98a"), Hex("#12a05c"), Loc.T("CPU 风扇"),
             v => Math.Round(v) + " RPM", p => p.Fan),
-        new("fan2", 5000, Hex("#2dd4bf"), Hex("#0f8f86"), "GPU 风扇",
+        new("fan2", 5000, Hex("#2dd4bf"), Hex("#0f8f86"), Loc.T("GPU 风扇"),
             v => Math.Round(v) + " RPM", p => p.Fan2, Dash: [4, 3]),
-        new("cpu_p", 180, Hex("#ff5c6c"), Hex("#d63a4c"), "CPU 功耗",
+        new("cpu_p", 180, Hex("#ff5c6c"), Hex("#d63a4c"), Loc.T("CPU 功耗"),
             v => v.ToString("F1", CultureInfo.InvariantCulture) + " W", p => p.CpuP),
-        new("gpu_p", 180, Hex("#ffb547"), Hex("#b0700a"), "GPU 功耗",
+        new("gpu_p", 180, Hex("#ffb547"), Hex("#b0700a"), Loc.T("GPU 功耗"),
             v => v.ToString("F1", CultureInfo.InvariantCulture) + " W", p => p.GpuP),
     ];
 
@@ -171,7 +171,7 @@ internal sealed class HistoryChart : FrameworkElement
         var points = _points;
         if (points is null || points.Count < 2)
         {
-            DrawHint(dc, pal, dpi, w, h, "等一秒，曲线就有第二个点了");
+            DrawHint(dc, pal, dpi, w, h, Loc.T("等一秒，曲线就有第二个点了"));
             return;
         }
 
@@ -286,7 +286,7 @@ internal sealed class HistoryChart : FrameworkElement
         }
 
         var age = (int)Math.Max(0, Math.Round((points[n - 1].T ?? 0) - (point.T ?? 0)));
-        var rows = new List<(string Text, Brush Brush)> { (age + " 秒前", MakeSolid(pal.Dim)) };
+        var rows = new List<(string Text, Brush Brush)> { (age + Loc.T(" 秒前"), MakeSolid(pal.Dim)) };
         foreach (var s in SeriesList)
         {
             if (_hidden.Contains(s.Key)) continue;      // 提示框里也照着隐藏，免得"图上看不见却有数"

@@ -48,7 +48,7 @@ internal static class StallDumper
         }
         catch (Exception e)
         {
-            error = "建目录失败：" + e.Message;
+            error = Loc.T("建目录失败：") + e.Message;
             return null;
         }
 
@@ -66,7 +66,7 @@ internal static class StallDumper
                 fs.Flush();
                 return path;
             }
-            error = "MiniDumpWriteDump 返回失败，Win32 错误 " + Marshal.GetLastWin32Error();
+            error = Loc.T("MiniDumpWriteDump 返回失败，Win32 错误 ") + Marshal.GetLastWin32Error();
             return null;
         }
         catch (Exception e)

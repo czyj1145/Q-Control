@@ -15,12 +15,16 @@
 [![.NET](https://img.shields.io/badge/.NET-10-512bd4)](#下载)
 [![Gitee](https://img.shields.io/badge/Gitee-镜像-c71d23?logo=gitee&logoColor=white)](https://gitee.com/czyj1145/Q-Control)
 
-**English:** An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the vendor's `NL5\ControlCenter`. Verified models are listed below; read-only elsewhere. Protocol reverse-engineered from stock firmware.
+**English:** An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the vendor's `NL5\ControlCenter`. Verified models are listed below; read-only elsewhere. Protocol reverse-engineered from stock firmware. See [README.en.md](README.en.md) for the full English README.
 
 面向广达 `RW_GMWMI` 机型的自研控制中心，替代原厂 `NL5\ControlCenter`。已验证的机型见下方「机型支持」表，其余默认只读。
 
+[English](README.en.md) | 简体中文
+
 </div>
 
+> 界面语言自动跟随 Windows 显示语言：中文（含繁中）用中文，其余语言用英文；也可在「设置 › 界面与按键」里手动切换（自动 / 简体中文 / English），切换后界面立即重建。
+>
 > ⚠️ 非官方第三方工具，与七彩虹、广达无关；协议逆向自出厂固件。写入 EC 会真实改变硬件行为，**风险自负**。
 
 ## 机型支持
