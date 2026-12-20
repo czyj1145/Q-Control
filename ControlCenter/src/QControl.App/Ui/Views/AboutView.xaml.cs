@@ -798,6 +798,8 @@ public partial class AboutView : UserControl
     {
         if (_adoptSegs.Length == 0) return;
 
+        // 所有调用方传来的阶段文本都可能是后端中文原值（EcTimingProbe 等），统一在这里翻
+        stage = Loc.T(stage);
         var names = (_adoptGuideExpected ? QControl.App.MachineAdopt.StepNames : NoGuideStepNames)
             .Select(Loc.T).ToArray();
         // 跳过引导时后端的第 3 步不存在（步号 1/2/4 映射到展示 1/2/3）

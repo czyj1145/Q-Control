@@ -828,7 +828,8 @@ internal static class UiLocData
         "]，都落在档案表 [", "], all within the profile table [", "] 里", "]", "（原厂对不用的那一路写 255，所以抓不到）⇒ 档案表保持不变。", "(the vendor writes 255 to the unused channel, so it cannot be captured) ⇒ profile table unchanged.", "按弹窗 {0} 步引导操作，取每个标记时间窗内的原厂写帧", "Follow the {0} walkthrough steps in the popup and take vendor write frames inside each marked time window",
         "（显卡模式需重启，不排步骤，按整轮观察认定）", "(graphics mode requires restart, not a step; determined from the whole-round observation)", "这一段没抓到 0x0300（原厂没切档，或原厂不走 EC 切）", "No 0x0300 captured in this segment (vendor did not switch modes, or does not switch via EC)", "这一段没抓到 0x0100（原厂没改灯，或灯不走 EC）", "No 0x0100 captured in this segment (vendor did not change lighting, or lighting does not use EC)", "分区地址 {0}", "Zone address {0}",
         "这一段只有初始化/熄灯帧，没有分区染色命令：分区数推不出来（也不等于「整键盘」）", "This segment only had init / lights-off frames, no zone coloring commands: zone count cannot be inferred (and does not mean \"whole keyboard\")", "未知步骤", "Unknown step", "分区地址 {0}（这次点到 {1}；", "Zone address {0} (clicked {1} this time;", "{0} 跟着变色，按 logo 灯 / 灯条处理）", "{0} changed color together, treated as logo / rear light)",
-        "这次点到的地址 {0}", "Address clicked this time: {0}", "（档案分区表仍按 {0}）", "(profile zone table still uses {0})",
+        "这次点到的地址 {0}", "Address clicked this time: {0}", "（档案分区表仍按 {0}）", "(profile zone table still uses {0})", "暂停风扇曲线，准备抓原厂命令…", "Pausing the fan curve, preparing to capture vendor commands…", "测背光连发间隔…", "Measuring backlight burst interval…",
+        "测读命令回显…", "Measuring read-command echo…", "测读间隔…", "Measuring read interval…", "已延长 {0} 秒 —— 接着做，每步点「完成这步」…", "Extended by {0} seconds — continue, clicking Done for each step…", "抓到写命令 0x{0}（第 {1} 条）…", "Captured write command 0x{0} (#{1})…",
     };
 
     public static readonly string[] KeyTriples =

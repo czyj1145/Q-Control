@@ -3293,7 +3293,13 @@
     "分区地址 {0}（这次点到 {1}；": "Zone address {0} (clicked {1} this time;",
     "{0} 跟着变色，按 logo 灯 / 灯条处理）": "{0} changed color together, treated as logo / rear light)",
     "这次点到的地址 {0}": "Address clicked this time: {0}",
-    "（档案分区表仍按 {0}）": "(profile zone table still uses {0})"
+    "（档案分区表仍按 {0}）": "(profile zone table still uses {0})",
+    "暂停风扇曲线，准备抓原厂命令…": "Pausing the fan curve, preparing to capture vendor commands…",
+    "测背光连发间隔…": "Measuring backlight burst interval…",
+    "测读命令回显…": "Measuring read-command echo…",
+    "测读间隔…": "Measuring read interval…",
+    "已延长 {0} 秒 —— 接着做，每步点「完成这步」…": "Extended by {0} seconds — continue, clicking Done for each step…",
+    "抓到写命令 0x{0}（第 {1} 条）…": "Captured write command 0x{0} (#{1})…"
   },
   "keys": {
     "X0001": [
