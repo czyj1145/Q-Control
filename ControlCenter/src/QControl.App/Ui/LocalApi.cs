@@ -402,7 +402,11 @@ internal sealed class LocalApi
         bool XtuRunning = false,
         // AMD 平台：已标定机型（R16 Pro DP118）开放 EC 功耗配置；AmdLive 是 SMU 当前读回的
         // 限值 `{ok, stapm_w, slow_w, fast_w}`（2 秒缓存），界面用它当滑块起点与状态说明。
-        bool AmdSupported = false, JsonObject? AmdLive = null);
+        bool AmdSupported = false, JsonObject? AmdLive = null, string? CpuPowerReason = null,
+        bool CpuCanEdit = false,
+        // 用户保存的 CPU 配置总开关偏好：AMD 电池供电暂停期间 CpuEnabled=false 但这里仍为 true，
+        // 界面据此区分「供电暂停」与「总开关本来就是关的」。
+        bool CpuRequested = false);
 
     /// <summary>
     /// 这台机器的**固件功耗墙**（机器级一对）。null = 档案没记、也还没观测到。
@@ -443,7 +447,10 @@ internal sealed class LocalApi
                 n["bios_offsets"] as JsonObject,
                 Bool("xtu_running") == true,
                 Bool("amd_supported") == true,
-                n["amd_live"] as JsonObject);
+                n["amd_live"] as JsonObject,
+                n["cpu_power_reason"] is JsonValue pr && pr.TryGetValue<string>(out var reason) ? reason : null,
+                Bool("cpu_can_edit") == true,
+                Bool("cpu_requested") == true);
 
             if (FakeAmd) return FakeAmdInfo(info);
             if (FakeIntel) return FakeIntelInfo(info);

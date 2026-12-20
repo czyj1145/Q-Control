@@ -30,6 +30,10 @@ public sealed partial class AppState
     private readonly object _amdLiveGate = new();
     private long _amdLiveAt;
     private JsonObject? _amdLiveCache;
+    private bool _amdPowerSuspended;
+
+    private CpuConfigPowerPolicy AmdCpuPowerState()
+        => new(CpuConfigRequested, SystemSensors.AcPlugged());
 
     /// <summary>
     /// 总开关关闭后 EC 覆盖还没完全交回（EC 超时 / 事务异常等）：采样拍每 5 秒重试，
@@ -137,6 +141,7 @@ public sealed partial class AppState
     private string? AmdWriteBlockedReason()
     {
         if (!AmdPptSupported) return "当前 AMD 机型尚未适配：" + AmdPowerUnsupportedReason();
+        if (AmdCpuPowerState().BlockReason is { } powerBlocked) return powerBlocked;
         if (!Current.WritesAllowed) return "EC 写入未开启（机型不允许写，或设置页「EC 控制」已关闭）。";
         if (!_ec.IsAdmin()) return "需要管理员权限（EC 端口写入要管理员令牌）。";
         if (VendorEcAlive) return "原厂控制中心正在运行：暂停 EC 写入，退出原厂软件后自动恢复。";
@@ -258,6 +263,25 @@ public sealed partial class AppState
     private void ApplyActiveAmdCpuConfigLocked(bool force)
     {
         var key = ActiveCpuConfig;
+        var power = AmdCpuPowerState();
+        if (power.BlockReason is { } powerBlocked)
+        {
+            if (!_amdPowerSuspended && power.Requested)
+                Console.WriteLine("[cpu] " + powerBlocked);
+            _amdPowerSuspended = true;
+            _cpuApplied = null;
+            _cpuLastError = null;
+            _cpuRetryAt = 0;
+            return;
+        }
+        if (_amdPowerSuspended)
+        {
+            _amdPowerSuspended = false;
+            _cpuApplied = null;
+            _cpuRetryAt = 0;
+            if (power.Requested)
+                Console.WriteLine($"[cpu] 已接入交流电：恢复 CPU 配置总开关，重新应用「{CpuConfigLabel(key)}」");
+        }
         if (!CpuConfigEnabled)
         {
             // 总开关关着：不重放配置；但残留覆盖必须继续交回（含上次进程失败 / 上次启动时
@@ -287,7 +311,8 @@ public sealed partial class AppState
                 // 没配过 / 已复位 ⇒ 跟随固件默认：把之前可能留下的覆盖释放掉。
                 var blocked = AmdWriteBlockedReason();
                 if (blocked is not null) throw new IOException(blocked);
-                ReleaseAmdOverrides(out _);
+                if (!ReleaseAmdOverrides(out _))
+                    throw new IOException("释放 EC 覆盖未确认，等待重新应用。");
                 _cpuApplied = key;
                 _cpuLastError = null;
                 InvalidateAmdLive();
@@ -308,7 +333,8 @@ public sealed partial class AppState
             if (error != _cpuLastError)
             {
                 _cpuLastError = error;
-                Console.Error.WriteLine($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{error}（30 秒后再试）");
+                Console.Error.WriteLine($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{error}"
+                    + (force ? "（本次操作未确认生效）" : "（30 秒后再试）"));
             }
         }
         catch (Exception ex)
@@ -317,7 +343,8 @@ public sealed partial class AppState
             if (ex.Message != _cpuLastError)
             {
                 _cpuLastError = ex.Message;
-                Console.Error.WriteLine($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{ex.Message}（30 秒后再试）");
+                Console.Error.WriteLine($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{ex.Message}"
+                    + (force ? "（本次操作未确认生效）" : "（30 秒后再试）"));
             }
         }
     }
@@ -358,8 +385,27 @@ public sealed partial class AppState
 
         foreach (var write in plan)
         {
-            var rb = EcRamPort.WriteDp118PptByte(write.Field, write.Watts, AmdPptProfile);
-            if (rb.Apmd != ec.Apmd) return (false, "写入期间性能档发生变化，未保存。");
+            if (AmdWriteBlockedReason() is { } writeBlocked) return (false, writeBlocked);
+            (byte Apmd, byte Nspl, byte Nspt, byte Nfpt) rb;
+            try { rb = EcRamPort.WriteDp118PptByte(write.Field, write.Watts, AmdPptProfile); }
+            catch (Exception ex)
+            {
+                return (false, $"{write.Field}={write.Watts} W 写入或回读未确认：{ex.Message}"
+                    + "；已有字段可能生效，需重新应用并确认配置。");
+            }
+            if (rb.Apmd != ec.Apmd)
+                return (false, $"{write.Field}={write.Watts} W 写入后检测到性能档变化"
+                    + $"（APMD 0x{ec.Apmd:X2}→0x{rb.Apmd:X2}），未保存；前面字段可能已生效，需重新应用确认配置。");
+            var actual = write.Field switch
+            {
+                Dp118EcPowerField.Nspl => rb.Nspl,
+                Dp118EcPowerField.Nspt => rb.Nspt,
+                Dp118EcPowerField.Nfpt => rb.Nfpt,
+                _ => -1,
+            };
+            if (actual != write.Watts)
+                return (false, $"{write.Field} 写入 {write.Watts} W，但 EC 回读为 {actual}，未确认生效；"
+                    + "前面字段可能已生效，需重新应用确认配置。");
             Console.WriteLine($"[cpu] AMD WRITE {write.Field}={write.Watts} W readback {rb}");
         }
 
@@ -368,6 +414,7 @@ public sealed partial class AppState
         var samples = new List<DragonRangePpt>();
         for (var i = 0; i < 40; i++)
         {
+            if (AmdCpuPowerState().BlockReason is { } powerBlocked) return (false, powerBlocked);
             if (AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } x)
             {
                 samples.Add(x);
@@ -411,6 +458,7 @@ public sealed partial class AppState
             new Dp118EcPowerBytes(ec.Nspl, ec.Nspt, ec.Nfpt), defaults?.SpptW, defaults?.FpptW);
         foreach (var write in plan)
         {
+            if (AmdWriteBlockedReason() is { } writeBlocked) throw new IOException(writeBlocked);
             var rb = EcRamPort.WriteDp118PptByte(write.Field, write.Watts, AmdPptProfile);
             if (rb.Apmd != ec.Apmd || ReadBack(rb, write.Field) != write.Watts) return false;
 
@@ -454,6 +502,7 @@ public sealed partial class AppState
         {
             for (var i = 0; i < 40; i++)
             {
+                if (AmdCpuPowerState().BlockReason is { } powerBlocked) throw new IOException(powerBlocked);
                 Thread.Sleep(50);
                 if (AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } x && ok(x)) return;
             }
@@ -507,16 +556,32 @@ public sealed partial class AppState
         {
             try
             {
-                if (key != ActiveCpuConfig)
+                var power = AmdCpuPowerState();
+                var isActive = key == ActiveCpuConfig;
+                if (isActive && !power.CanEdit)
+                    return new JsonObject { ["ok"] = false, ["error"] = "CPU 配置总开关已关闭：请先打开开关再应用。" };
+                if (!power.ShouldApply(isActive))
                 {
                     var savedOnly = _model.Set(["cpu", "profiles", key], profile.ToJson()).Ok;
                     if (savedOnly) _model.Set(["cpu", "follow_firmware", key], null);
+                    if (savedOnly && isActive)
+                    {
+                        _cpuApplied = null;
+                        _cpuRetryAt = 0;
+                    }
+                    // 只有正在使用的那套才存在"接入交流电后自动应用"；改未选中的那套只保存，
+                    // 无论供电如何都要切过去才生效（不报 pending_ac 误导界面）。
+                    var pendingAc = isActive && power.AcPlugged != true;
+                    var message = !savedOnly ? "配置写入磁盘失败。"
+                        : pendingAc
+                            ? $"已保存到「{CpuConfigLabel(key)}」：{profile.Summary()}。当前不写入硬件，接入交流电后应用选中的配置。"
+                            : $"已保存到「{CpuConfigLabel(key)}」：{profile.Summary()}。当前仍在用「{CpuConfigLabel(ActiveCpuConfig)}」，切到这一套后生效。";
+                    if (savedOnly) Console.WriteLine("[cpu] " + message);
                     return new JsonObject
                     {
                         ["ok"] = savedOnly, ["saved"] = savedOnly, ["key"] = key, ["offline"] = true,
-                        ["message"] = savedOnly
-                            ? $"已保存到「{CpuConfigLabel(key)}」：{profile.Summary()}。当前仍在用「{CpuConfigLabel(ActiveCpuConfig)}」，切到这一套后生效。"
-                            : "配置写入磁盘失败。",
+                        ["pending_ac"] = pendingAc,
+                        ["message"] = message,
                     };
                 }
                 if (!CpuConfigEnabled)
@@ -572,15 +637,26 @@ public sealed partial class AppState
         {
             try
             {
-                if (key != ActiveCpuConfig)
+                var power = AmdCpuPowerState();
+                var isActive = key == ActiveCpuConfig;
+                if (!isActive || (power.CanEdit && !power.Enabled))
                 {
                     var cleared = _model.Set(["cpu", "profiles", key], null).Ok;
                     if (cleared) _model.Set(["cpu", "follow_firmware", key], JsonValue.Create(true));
+                    if (cleared && isActive)
+                    {
+                        _cpuApplied = null;
+                        _cpuRetryAt = 0;
+                    }
+                    var pendingAc = isActive && power.AcPlugged != true;
                     return new JsonObject
                     {
                         ["ok"] = cleared, ["saved"] = cleared, ["key"] = key, ["offline"] = true,
+                        ["pending_ac"] = pendingAc,
                         ["message"] = cleared
-                            ? $"已删除「{CpuConfigLabel(key)}」的自定义配置，该套跟随固件默认；当前运行的「{CpuConfigLabel(ActiveCpuConfig)}」不受影响。"
+                            ? pendingAc
+                                ? $"已删除「{CpuConfigLabel(key)}」的自定义配置，当前不写入硬件；接入交流电后跟随固件默认。"
+                                : $"已删除「{CpuConfigLabel(key)}」的自定义配置，该套跟随固件默认；当前运行的「{CpuConfigLabel(ActiveCpuConfig)}」不受影响。"
                             : "删除配置失败。",
                     };
                 }
@@ -784,7 +860,11 @@ public sealed partial class AppState
             ["e_cache_offset_mv"] = null,
             ["bios_offsets"] = null,
         };
-        o["cpu_enabled"] = CpuConfigEnabled;
+        var power = AmdCpuPowerState();
+        o["cpu_enabled"] = power.Enabled;
+        o["cpu_can_edit"] = AmdPptSupported && power.CanEdit;
+        o["cpu_requested"] = power.Requested;
+        o["cpu_power_reason"] = power.BlockReason;
         o["amd_supported"] = AmdPptSupported;
         o["amd_live"] = AmdLiveLimitsState();
 

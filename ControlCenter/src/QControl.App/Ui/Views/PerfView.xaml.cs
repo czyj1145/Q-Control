@@ -170,6 +170,9 @@ public partial class PerfView : UserControl
     /// <summary>CPU 配置总开关的界面缓存（写入回包没带这个字段时兜底）。</summary>
     private bool _cpuEnabled = true;
 
+    /// <summary>CPU 配置开关偏好缓存（AMD 供电暂停时 Enabled=false 但 Requested=true，用于区分状态标签）。</summary>
+    private bool _cpuRequested;
+
     /// <summary>系统模式卡里那三行"CPU 配置"（与电源计划同款长条）。</summary>
     private readonly Dictionary<string, Button> _cfgRows = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBlock> _cfgNames = new(StringComparer.Ordinal);
@@ -1132,6 +1135,7 @@ public partial class PerfView : UserControl
         _pl2 = p.Pl2;
         _dptfPl1 = p.DptfPl1;
         _cpuEnabled = p.CpuEnabled;
+        _cpuRequested = p.CpuRequested;
         _defPl1 = p.DefaultPl1;
         _defPl2 = p.DefaultPl2;
         if (p.ActiveConfig is { Length: > 0 } activeKey)
@@ -1172,7 +1176,7 @@ public partial class PerfView : UserControl
         var driveTaken = p.TsRunning || p.XtuRunning;
         if (CpuPanel.Visibility == Visibility.Visible)
         {
-            if (_panelTsOn != driveTaken)
+            if (isAmd || _panelTsOn != driveTaken)
             {
                 _panelTsOn = driveTaken;
                 CpuPanel.RefreshTsState(p);
@@ -1208,14 +1212,17 @@ public partial class PerfView : UserControl
         // ⚠️ TS / XTU 在跑 ⇒ 连「详细 ›」也不让点（2026-11-29 21:34 用户：「改成详细也不能点」，
         //    推翻当天早些时候"别拦门、进去看看"的那条）：进去看到的每个控件都是灰的，
         //    放人进去只是白跑一趟。总开关关掉同款处理。XTU 与 TS 口径一致。
-        var cpuLocked = !p.CpuEnabled || locked || (isAmd && !p.AmdSupported);
+        var canEditCpu = p.CpuEnabled || (isAmd && p.CpuCanEdit);
+        // 未适配机型没有供电暂停策略：不要把电池供电的 BlockReason 当成适配失败的原因或提示。
+        var powerReason = isAmd && p.AmdSupported ? p.CpuPowerReason : null;
+        var cpuLocked = !canEditCpu || locked || (isAmd && !p.AmdSupported);
         CpuDetailLink.IsHitTestVisible = !cpuLocked;
         CpuDetailLink.Opacity = cpuLocked ? 0.4 : 1.0;
         // 三行的灰来自 PlanRow 模板的禁用触发器（IsEnabled=false 时整行 0.45），
         // 这里**只管标题**那一行 —— 别再给 CfgRows 叠一层 opacity，叠加会暗到看不见字。
         CpuEntryLabel.Opacity = cpuLocked ? 0.45 : 1.0;
-        CpuCfgSwitch.IsEnabled = !locked && (!isAmd || p.AmdSupported);
-        CpuCfgSwitch.ToolTip = tsOn
+        CpuCfgSwitch.IsEnabled = !locked && (!isAmd || p.AmdSupported) && powerReason is null;
+        CpuCfgSwitch.ToolTip = powerReason ?? (tsOn
             ? "ThrottleStop 正在运行：它守着功耗墙与偏移电压，这里改了也会被它改回 —— 请先退出"
             : xtuOn
                 ? "Intel XTU 正在运行：它会在应用配置或系统恢复时改写同一批 MSR —— 请先退出"
@@ -1223,8 +1230,8 @@ public partial class PerfView : UserControl
                     ? "当前 AMD 机型尚未完成适配：CPU 配置暂不可启用"
                     : isAmd
                         ? "CPU 配置总开关（AMD 实验性功能，仅已标定机型可写）：关闭后交回固件默认，不再按配置写 CPU"
-                        : "CPU 配置总开关：关闭后交回固件功耗墙，不再按配置写 CPU";
-        CpuDetailLink.ToolTip = tsOn
+                        : "CPU 配置总开关：关闭后交回固件功耗墙，不再按配置写 CPU");
+        CpuDetailLink.ToolTip = powerReason ?? (tsOn
             ? "ThrottleStop 正在运行：CPU 配置整块只读（连这里也进不去），请先退出"
             : xtuOn
                 ? "Intel XTU 正在运行：CPU 配置整块只读（连这里也进不去），请先退出 XTU"
@@ -1232,7 +1239,7 @@ public partial class PerfView : UserControl
                     ? "当前 AMD 机型尚未完成适配：CPU 功耗配置暂不可用"
                     : !p.CpuEnabled
                         ? "CPU 配置总开关已关闭：请先打开开关"
-                        : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）";
+                        : "进入 CPU 调校（整张卡换成三套配置的完整编辑器）");
         // 外面这张卡能"看 + 切"三套配置（但不能调数值，调数值要进详细视图）。
         if (p.Configs is { } cfgAll)
         {
@@ -1259,7 +1266,7 @@ public partial class PerfView : UserControl
                     _cfgVals[key].Text = p1 is { } w1 ? w1 + (p2 is { } w2 ? " / " + w2 : "") + " W" : "—";
                 }
                 btn.Style = (Style)FindResource(key == _activeConfig ? "PlanRowOn" : "PlanRow");
-                btn.IsEnabled = p.CpuEnabled && !locked && (!isAmd || p.AmdSupported);   // 总开关关掉 / TS、XTU 在跑 ⇒ 都不能切
+                btn.IsEnabled = canEditCpu && !locked && (!isAmd || p.AmdSupported);
             }
         }
 
@@ -1933,12 +1940,13 @@ public partial class PerfView : UserControl
         //    轮询先发后到时这次点击的判定会被自己丢掉（= 点了没反应）。
         Offload(() => _api.CpuPower(), st =>
         {
-            if (string.Equals(st.Vendor, "amd", StringComparison.OrdinalIgnoreCase) && !st.AmdSupported)
+            var isAmd = string.Equals(st.Vendor, "amd", StringComparison.OrdinalIgnoreCase);
+            if (isAmd && !st.AmdSupported)
             {
                 Toast("当前 AMD 机型尚未完成适配：CPU 功耗配置暂不可用", false);
                 return;
             }
-            if (!st.CpuEnabled)
+            if (!st.CpuEnabled && !(isAmd && st.CpuCanEdit))
             {
                 Toast("CPU 配置总开关已关闭：先打开开关", false);
                 return;
@@ -2080,7 +2088,10 @@ public partial class PerfView : UserControl
             I("dptf_pl1_w") ?? _dptfPl1,
             I("default_pl1_w") ?? _defPl1, I("default_pl2_w") ?? _defPl2,
             _activeConfig, _configs, B("cpu_enabled") ?? _cpuEnabled,
-            AmdSupported: _amdSupported, AmdLive: _amdLive));
+            AmdSupported: _amdSupported, AmdLive: _amdLive,
+            CpuPowerReason: raw?["cpu_power_reason"] is JsonValue pr && pr.TryGetValue<string>(out var reason) ? reason : null,
+            CpuCanEdit: B("cpu_can_edit") == true,
+            CpuRequested: B("cpu_requested") ?? _cpuRequested));
     }
 
     /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>
@@ -2106,7 +2117,12 @@ public partial class PerfView : UserControl
 
         if (vendor is "amd")
         {
-            if (p.AmdSupported)
+            if (p.AmdSupported && p.CpuRequested && p.CpuPowerReason is { } powerReason)
+            {
+                text = "供电暂停";
+                tip = powerReason;
+            }
+            else if (p.AmdSupported)
             {
                 // 已标定 AMD 机型（R16 Pro DP118）：CPU 功耗配置走 EC 通道，SMU 回读确认。
                 text = "就绪";

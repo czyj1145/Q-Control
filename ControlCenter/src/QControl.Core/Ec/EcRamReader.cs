@@ -13,8 +13,7 @@ public sealed class EcRamReader(Func<byte> status, Action beginRead, Action<byte
         // Bit 3 is CMD, not BURST. Bit 4 is BURST.
         var s = status();
         if ((s & (Obf | Ibf | BurstOrEvent)) != 0)
-            throw new IOException($"EC 忙或有待处理事件（0x{s:X2}），未发送读命令。");
-        var start = milliseconds();
+            throw new IOException($"EC 忙或有待处理事件（0x{s:X2}），未发送读命令（地址 0x{address:X2}）。");
         beginRead();
         Wait(false);
         sendAddress(address);
@@ -23,15 +22,19 @@ public sealed class EcRamReader(Func<byte> status, Action beginRead, Action<byte
 
         void Wait(bool reply)
         {
-            while (milliseconds() - start < TimeoutMs)
+            var start = milliseconds();
+            while (true)
             {
                 var current = status();
                 if ((current & BurstOrEvent) != 0 || !reply && (current & Obf) != 0)
-                    throw new IOException($"EC 事务异常（0x{current:X2}），停止读取。");
+                    throw new IOException($"EC 事务异常（0x{current:X2}，地址 0x{address:X2}），停止读取。");
                 if ((current & Ibf) == 0 && (!reply || (current & Obf) != 0)) return;
+                var elapsed = milliseconds() - start;
+                if (elapsed >= TimeoutMs)
+                    throw new TimeoutException($"EC {(reply ? "返回数据" : "接收读命令")}超时"
+                        + $"（地址 0x{address:X2}，状态 0x{current:X2}，阶段等待 {elapsed} ms）。");
                 Thread.SpinWait(32);
             }
-            throw new TimeoutException(reply ? "EC 返回数据超时。" : "EC 接收读命令超时。");
         }
     }
 

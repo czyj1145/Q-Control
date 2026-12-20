@@ -67,6 +67,7 @@ internal partial class CpuTuningPanel : UserControl
     private int? _spl, _sppt, _fppt;
     private int? _baseSpl, _baseSppt, _baseFppt;
     private bool _amdSaved;
+    private bool _amdSaveOnly;
 
     /// <summary>正在改名的那一套（null = 不在改名）。**唯一**的改名状态源，别再拿 TextBox.Visibility 判。</summary>
     private string? _renaming;
@@ -226,7 +227,24 @@ internal partial class CpuTuningPanel : UserControl
         // ⚠️ AMD 平台没有 TS/XTU 接管这一说，锁状态只由 RenderAmd 维护：这里**不能**碰 _reloadSeq，
         //    否则面板刚打开时外面那一拍 RefreshTsState 会把在途的首次 Reload 作废，
         //    界面就停在 Intel 布局的旧状态上（2026-12-17 截图复核发现）。
-        if (_amd || string.Equals(p.Vendor, "amd", StringComparison.OrdinalIgnoreCase)) return;
+        if (_amd || string.Equals(p.Vendor, "amd", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_amd && _hasRendered && !_busy)
+            {
+                var liveOk = p.AmdLive?["ok"] is JsonValue liveValue
+                    && liveValue.TryGetValue<bool>(out var liveReady) && liveReady;
+                // 首次渲染时 SMU 读不到 ⇒ 没有滑块基线（也没法拖出草稿）；通道恢复后要补一次
+                // 完整渲染，否则基线一直是 null，滑块与「应用」永久停在等待通道恢复的样子。
+                if (liveOk && _baseSpl is null)
+                {
+                    RenderAmd(p);
+                    return;
+                }
+                RenderConfigRows(p);
+                ApplyAmdLockState(p, liveOk);
+            }
+            return;
+        }
         // 首次 Reload 还没回来时也**不能**作废它（面板刚打开、后台读较慢时会被外面每拍一次的
         // RefreshTsState 把首帧冲掉，滑块/配置行永远停在"读取中…"）；把这份更新后的状态留到
         // Render 收尾时用，等首帧把控件填好再按它锁。
@@ -995,7 +1013,7 @@ internal partial class CpuTuningPanel : UserControl
             // 和电源计划同一套选中态（描边 + 淡底），不用额外的"当前"字样
             btn.Style = (Style)FindResource(key == _active ? "PlanRowOn" : "PlanRow");
             // Intel：TS 在跑也不能切（切套要写 MSR，会被它改回）；AMD：只有已适配机型可切。
-            btn.IsEnabled = p.CpuEnabled && !_busy && (_amd ? p.AmdSupported : !tsOn);
+            btn.IsEnabled = (p.CpuEnabled || (_amd && p.CpuCanEdit)) && !_busy && (_amd ? p.AmdSupported : !tsOn);
         }
     }
 
@@ -1047,7 +1065,17 @@ internal partial class CpuTuningPanel : UserControl
         var name2 = (p.Configs?[key2] is JsonObject co ? Str(co, "name") : null)
                     ?? AppState.CpuConfigLabel(key2);
         var hasBase = _baseSpl is not null && _baseSppt is not null && _baseFppt is not null;
-        _canEdit = p.CpuEnabled && p.AmdSupported && !_busy;
+        _canEdit = (p.CpuEnabled || p.CpuCanEdit) && p.AmdSupported && !_busy;
+        // 未适配机型没有供电暂停策略：电池供电的 BlockReason 不能盖住"机型未适配"的说明。
+        var powerReason = p.AmdSupported ? p.CpuPowerReason : null;
+        _amdSaveOnly = powerReason is not null;
+        ApplyButton.Content = _amdSaveOnly ? "保存" : "应用";
+        ApplyButton.ToolTip = _amdSaveOnly
+            ? "保存到当前配置，不改变电池供电时的功耗；接入交流电后自动应用当前选中的配置"
+            : "把滑块上的 SPL / sPPT / fPPT 应用到当前配置并保存";
+        ResetButton.ToolTip = _amdSaveOnly
+            ? "删除本套自定义参数，当前不改变功耗；接入交流电并使用该配置时跟随固件默认"
+            : "恢复本套为固件默认并清掉自定义参数";
 
         EditBlock.IsEnabled = _canEdit;
         ResetButton.IsEnabled = _canEdit && !_busy;
@@ -1060,8 +1088,8 @@ internal partial class CpuTuningPanel : UserControl
 
         StateLine.Visibility = !p.CpuEnabled || !p.AmdSupported || !liveOk || !hasBase || !_amdSaved
             ? Visibility.Visible : Visibility.Collapsed;
-        if (!p.CpuEnabled)
-            StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
+        if (powerReason is not null)
+            StateLine.Text = powerReason;
         else if (!p.AmdSupported)
         {
             var unsupportedWhy = p.AmdLive?["error"] is JsonValue uv && uv.TryGetValue<string>(out var us)
@@ -1069,6 +1097,8 @@ internal partial class CpuTuningPanel : UserControl
             StateLine.Text = "当前 AMD 机型尚未完成适配：CPU 功耗配置只对已标定的机型开放（本机不写入）"
                              + (unsupportedWhy is { Length: > 0 } ? $"（{unsupportedWhy}）" : "") + "。";
         }
+        else if (!p.CpuEnabled)
+            StateLine.Text = "CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。";
         else if (!liveOk)
         {
             var why = p.AmdLive?["error"] is JsonValue ev && ev.TryGetValue<string>(out var es) ? es : null;
@@ -1166,8 +1196,10 @@ internal partial class CpuTuningPanel : UserControl
         {
             var ok = await UiDialog.ConfirmAsync(this, "fPPT 高于常规上限",
                 $"fPPT 设为 {fppt} W，高于常规上限 {AmdCpuProfile.NormalFpptMaxW} W（硬上限 {AmdCpuProfile.HardFpptMaxW} W）。\n"
-                + "更高的峰值功耗意味着更高的温度与供电压力，确认要继续写入吗？",
-                "写入", "取消", danger: true);
+                + (_amdSaveOnly
+                    ? "此参数将在接入交流电后生效，更高的峰值功耗意味着更高的温度与供电压力，确认要保存吗？"
+                    : "更高的峰值功耗意味着更高的温度与供电压力，确认要继续写入吗？"),
+                _amdSaveOnly ? "保存" : "写入", "取消", danger: true);
             if (!ok) return;
         }
 

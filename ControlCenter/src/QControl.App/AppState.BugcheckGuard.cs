@@ -222,7 +222,9 @@ public sealed partial class AppState
             names.Add("「重启后自动应用」");
         }
 
-        var cpuWasOn = CpuConfigEnabled;
+        // AMD 在电池供电暂停期间 CpuConfigEnabled=false，但用户偏好仍是开：蓝屏后必须关掉偏好
+        // 并释放 EC 覆盖，否则接入交流电会按原开关自动重放，可能再次触发同样的蓝屏。
+        var cpuWasOn = IsAmdPlatform ? CpuConfigRequested : CpuConfigEnabled;
         if (cpuWasOn)
         {
             // 走配置而不是 SetCpuConfigEnabled(false)：后者会立刻写 MSR，而这里可能连 PawnIO

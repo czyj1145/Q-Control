@@ -81,6 +81,7 @@ public sealed partial class AppState
     /// <summary>
     /// CPU 配置总开关（**默认关**，2026-11-29 用户定：「CPU 配置应该默认关闭，默认配置一」）。
     ///
+    /// AMD 仅在确认交流电输入时启用；电池/供电未知期间暂停，保存的开关与三套参数不变。
     /// 关着时**一个字节都不往 MSR 写**：采样线程直接返回、开机 / 唤醒重放也不跑
     /// （见 Program.cs 与 <see cref="WatchWakeGap"/>），界面那三套只读。
     /// 打开后才按选中的那套写 —— 没选过就是 <see cref="ActiveCpuConfig"/> 的默认值「配置 1」（高功耗）。
@@ -88,12 +89,28 @@ public sealed partial class AppState
     /// ⚠️ 缺键 = 关。别把默认态改回开：默认开会被读成"装完就在改硬件"，那是本项目最忌讳的。
     /// </summary>
     public bool CpuConfigEnabled
+        => CpuConfigPowerPolicy.IsEnabledForPlatform(IsAmdPlatform, CpuConfigRequested,
+            IsAmdPlatform ? SystemSensors.AcPlugged() : null);
+
+    /// <summary>
+    /// 用户保存的总开关偏好（`presets.cpu.enabled`，缺键 = 关）。
+    /// AMD 电池供电暂停期间仍为 true：界面要显示暂停原因、开机日志与蓝屏降级也要按偏好处理。
+    /// </summary>
+    public bool CpuConfigRequested
         => _model.Get("cpu", "enabled") is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
     /// <summary>切总开关：开 = 立刻套用当前那套；关 = 交回固件墙，偏移电压不写（「不偏移」= 不干预）。返回最新状态。</summary>
     public JsonObject SetCpuConfigEnabled(bool enabled)
     {
-        _model.Set(["cpu", "enabled"], JsonValue.Create(enabled));
+        if (enabled && IsAmdPlatform && AmdCpuPowerState().BlockReason is { } powerBlocked)
+        {
+            var denied = CpuLimitState();
+            denied["ok"] = false;
+            denied["error"] = powerBlocked;
+            return denied;
+        }
+        if (!_model.Set(["cpu", "enabled"], JsonValue.Create(enabled)).Ok)
+            return new JsonObject { ["ok"] = false, ["error"] = "CPU 配置开关保存失败，未改变硬件。" };
 
         if (IsAmdPlatform)
         {
@@ -332,7 +349,9 @@ public sealed partial class AppState
     /// </summary>
     public void ApplyActiveCpuConfig(bool force = false)
     {
-        lock (_cpuGate)
+        if (force) Monitor.Enter(_cpuGate);
+        else if (!Monitor.TryEnter(_cpuGate)) return;
+        try
         {
             if (IsAmdPlatform)
             {
@@ -405,6 +424,7 @@ public sealed partial class AppState
                                         + "（30 秒后再试；界面上的值仍是从 MSR 读回来的真值）");
             }
         }
+        finally { Monitor.Exit(_cpuGate); }
     }
 
     /// <summary>
@@ -416,29 +436,36 @@ public sealed partial class AppState
         if (!CpuConfigKeys.Contains(key))
             return new JsonObject { ["ok"] = false, ["error"] = "不认识的配置键" };
 
-        var prev = ActiveCpuConfig;
-        _model.Set(["cpu", "active"], JsonValue.Create(key));
-        ApplyActiveCpuConfig(force: true);
-
-        // 写不进去（EC 超时 / MSR 被锁 / 通道不可用）就如实报错并退回原选中键：
-        // 否则模型与界面说"已切到新配置"，硬件却还是旧的那套（甚至只写了一半），
-        // 而且 `_cpuApplied` 仍是旧键、采样拍不会去修复半截状态。
         string? applyError = null;
+        string? recovery = null;
         lock (_cpuGate)
         {
+            var prev = ActiveCpuConfig;
+            if (!_model.Set(["cpu", "active"], JsonValue.Create(key)).Ok)
+                return new JsonObject { ["ok"] = false, ["error"] = "切换失败：配置写入磁盘失败，未应用硬件。" };
+            if (CpuConfigEnabled)
+            {
+                _cpuApplied = null;
+                _cpuLastError = null;
+            }
+            ApplyActiveCpuConfig(force: true);
+
             if (CpuConfigEnabled && _cpuApplied != key)
             {
                 applyError = _cpuLastError ?? "硬件未确认生效";
-                _cpuApplied = null;      // 下一拍重放原配置，把可能写了一半的硬件拉回一致
+                var restored = prev == key || _model.Set(["cpu", "active"], JsonValue.Create(prev)).Ok;
+                _cpuApplied = null;
                 _cpuRetryAt = 0;
+                recovery = restored
+                    ? $"已保留选择「{CpuConfigLabel(prev)}」，等待重新应用并确认硬件"
+                    : $"恢复原选择写盘失败，等待重新应用并确认「{CpuConfigLabel(ActiveCpuConfig)}」";
             }
         }
         if (applyError is not null)
         {
-            if (prev != key) _model.Set(["cpu", "active"], JsonValue.Create(prev));
             var failed = CpuLimitState();
             failed["ok"] = false;
-            failed["error"] = $"切换失败：{applyError}（仍保持「{CpuConfigLabel(prev)}」）";
+            failed["error"] = $"切换失败：{applyError}（{recovery}）";
             return failed;
         }
         return CpuLimitState();

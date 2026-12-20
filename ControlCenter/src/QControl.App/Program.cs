@@ -562,14 +562,21 @@ internal static class Program
                     _ = System.Threading.Tasks.Task.Run(
                         () => QControl.Hal.Msr.CpuPowerBoot.ApplySaved());
                 }
+                else if (state.IsAmdPlatform)
+                {
+                    if (state.CpuConfigRequested && !state.CpuConfigEnabled)
+                        Console.WriteLine("[cpu] 电池供电或供电未确认：AMD CPU 配置暂停写入，接入交流电后由采样线程按当前选中的配置套用");
+                    else if (!state.CpuConfigRequested)
+                        Console.WriteLine("[cpu] 总开关关着：跳过开机重放（不写 MSR）");
+                    else
+                    {
+                        // AMD 不写 MSR：开机重放由采样线程第一拍按 presets.cpu.active 套用（EC 通道）。
+                        Console.WriteLine("[cpu] AMD 平台：开机重放由采样线程按当前选中的配置套用（不写 MSR）");
+                    }
+                }
                 else if (!state.CpuConfigEnabled)
                 {
                     Console.WriteLine("[cpu] 总开关关着：跳过开机重放（不写 MSR）");
-                }
-                else if (state.IsAmdPlatform)
-                {
-                    // AMD 不写 MSR：开机重放由采样线程第一拍按 presets.cpu.active 套用（EC 通道）。
-                    Console.WriteLine("[cpu] AMD 平台：开机重放由采样线程按当前选中的配置套用（不写 MSR）");
                 }
 
                 // 显卡超频：NVML 的时钟偏移同样是易失的（驱动重载即归零），只能自己写回。
