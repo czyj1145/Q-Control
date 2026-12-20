@@ -156,6 +156,35 @@ public sealed class EcHal : IDisposable
     public bool OemFanMax { get => _oemFanMax; private set => _oemFanMax = value; }
 
     /// <summary>
+    /// 本会话内固件是否已经明确拒绝过 UFA（`0x0205`）写入。
+    ///
+    /// <para>
+    /// ZERO NLZE 的个别固件把 `0x0205` 整条写成 WMI「常规故障」；这时继续每拍重试只会
+    /// 反复进入「OMCC=1、UFA 没写进去」的半状态并让界面闪“运行中”。检测到 WMI 拒绝后
+    /// 标成 true：本会话不再发风扇写命令、曲线立即自停并关闭软件曲线总开关；下次重启
+    /// 允许用户重试（固件更新后可能恢复）。
+    /// </para>
+    /// </summary>
+    private volatile bool _fanWriteRejected;
+    public bool FanWriteRejected => _fanWriteRejected;
+
+    /// <summary>
+    /// 连续 WMI 明确拒绝 UFA 的计数 / 阈值。第一次「常规故障」可能是 EC 瞬时卡住（ZERO 现场），
+    /// 先把失败交回固件、下一拍再试；连续 3 次才判本会话固件不认 UFA 并收起入口。
+    /// </summary>
+    private const int FanWriteRejectThreshold = 3;
+    private int _fanWriteRejectStreak;
+
+    /// <summary>
+    /// 是否对 `0x0200` 读取做副作用保护（读状态会被固件当成"自定义控制=1"，见
+    /// `ReadStatusFrameGuarded`）。默认关闭以保持采集/探针等纯读调用方的只读语义；
+    /// AppState 在非采集运行态打开（g16pro- 已实证 `0x0200` 会把 `0x0206` 置 1）。
+    /// </summary>
+    public Func<bool>? StatusSideEffectGuard { get; set; }
+
+    private long _statusGuardWarnAt;
+
+    /// <summary>
     /// 「采集探针」的临时写授权（见 <see cref="OpenWriteProbe"/>）：
     /// 到期时刻 + 放行的子命令白名单。**只绕过机型/总闸那一道门**，管理员与 arm 照判。
     /// </summary>
@@ -771,11 +800,72 @@ public sealed class EcHal : IDisposable
     /// 那比"不显示"危险得多（用户定的规矩：宁慢也不显示错的）。
     /// </para>
     /// </summary>
+    /// <summary>
+    /// `0x0200` 状态读取带固件副作用：本机实测（g16pro- 同款广达固件）读一次会把 `0x0206`
+    /// 从 0 变成 1（进入"自定义接管"状态）。非接管期间读状态后必须恢复自动并复查，
+    /// 否则即使用户关掉自定义风扇，轮询又把固件切回接管。接管期间（我们正在写 UFA）保留 1。
+    /// 采集/观察/探针调用方（`StatusSideEffectGuard` 返回 false）保持纯读，避免写干扰采样。
+    /// </summary>
+    private EcFrame ReadStatusFrameGuarded()
+    {
+        lock (_fanOpLock)
+        {
+            var canGuard = _ec.Sub("omcc") >= 0
+                           && StatusSideEffectGuard?.Invoke() == true;
+            var controlling = _fanControlTaken || _oemFanMax
+                              || _duty[0] is not null || _duty[1] is not null || _duty[2] is not null;
+
+            uint before = uint.MaxValue;
+            if (canGuard && !controlling)
+            {
+                try
+                {
+                    var f = Exchange(EcCommand.Read(Sub("omcc")));
+                    before = ValueOf(f, (EcFrame.Dat2, 1));
+                }
+                catch
+                {
+                    // 读不到原状态就不贸然恢复；按普通读取处理。
+                }
+            }
+
+            var r = Exchange(EcCommand.Read(Sub("status")));
+
+            if (canGuard && !controlling && before == 0)
+            {
+                try
+                {
+                    // 本会话 UFA 已被拒时不再每拍撞 0x0205；只清接管标志让固件自己调速。
+                    if (_fanWriteRejected) SetFanControl(false, escape: true);
+                    else ReleaseToEcCore();
+                    var chk = ValueOf(Exchange(EcCommand.Read(Sub("omcc"))), (EcFrame.Dat2, 1));
+                    if (chk != 0) WarnStatusGuard($"恢复自动后 0x0206 仍为 {chk}");
+                }
+                catch (Exception e)
+                {
+                    WarnStatusGuard(e.Message);
+                }
+            }
+
+            return r;
+        }
+    }
+
+    private void WarnStatusGuard(string reason)
+    {
+        var now = Environment.TickCount64;
+        if (now - _statusGuardWarnAt < 60_000) return;
+        _statusGuardWarnAt = now;
+        Console.Error.WriteLine(
+            Loc.T("[ec] 0x0200 状态读取后的自动恢复失败（0x0206 可能保持接管，自定义风扇关闭后需手动交回）：")
+            + reason);
+    }
+
     public JsonObject ReadStatus()
     {
         ProbeSkuOnce();       // 顺带定风扇路数（只读、只探一次；档案没声明就什么都不做）
 
-        var r = Exchange(EcCommand.Read(Sub("status")));
+        var r = ReadStatusFrameGuarded();
         var st = new JsonObject { ["raw"] = r.Hex };
 
         if (_ec.LayoutVerified)
@@ -1356,7 +1446,7 @@ public sealed class EcHal : IDisposable
     /// UFA 写失败后的补救：把控制权交回固件（`0x0206=0` + UFA=`0xFF`），**失败不抛**。
     ///
     /// <para>
-    /// 2026-12-19 雷神 ZERO NLZE 现场：`0x0206=1` 写成功了，随后每一发 `0x0205` 都是
+    /// ZERO NLZE 的单台采集现场：`0x0206=1` 写成功了，随后每一发 `0x0205` 都是
     /// `ManagementException: 常规故障`。旧写法让异常直接冒出去，EC 里就留着 OMCC=1 却没有任何
     /// 目标转速 —— 固件已经停掉自己的曲线，风扇卡在旧值 / 不再跟随温度，而 `_duty` 是 null，
     /// 退出时的 `Stop(release:true)` 也不会来交回，只能重启。
@@ -1383,6 +1473,17 @@ public sealed class EcHal : IDisposable
     }
 
     /// <summary>
+    /// UFA 写失败是否是固件/驱动层明确拒绝（WMI ManagementException），而不是偶发超时。
+    /// 固件把 `0x0205` 写分支留空或直接报「常规故障」属于前者，继续重试没有意义。
+    /// </summary>
+    private static bool IsWmiFanWriteRejected(Exception e)
+    {
+        for (Exception? x = e; x is not null; x = x.InnerException)
+            if (x is System.Management.ManagementException) return true;
+        return false;
+    }
+
+    /// <summary>
     /// 手动风扇百分比。
     /// <para>
     /// ⚠️ **写 0 是停转，不是交回自动**（2026-10-13 二次实证：3500 RPM → 0，EC 不接管）。
@@ -1400,6 +1501,9 @@ public sealed class EcHal : IDisposable
 
     private JsonObject SetFansCore(int? cpu, int? gpu, int? sys)
     {
+        if (_fanWriteRejected)
+            throw new WriteDeniedException("本机固件已拒绝风扇写入（0x0205），本会话不再重试；重启控制中心后可重试");
+
         var lo = Bounds.Clamp("fan_duty",
             _model?.Get("fan", "min_duty") is JsonNode n && Bounds.TryToDouble(n, out var v) ? v : 30);
 
@@ -1452,16 +1556,23 @@ public sealed class EcHal : IDisposable
         {
             Exchange(EcCommand.Write(fanSub, args));
         }
-        catch
+        catch (Exception e)
         {
             // 接管标志已经立起来、UFA 却没写进去 ⇒ 不能把 EC 留在「OMCC=1 但没有目标转速」
-            // 的半状态：固件已经停掉自己的曲线，风扇会卡在旧值或不再跟随温度（2026-12-19
-            // 雷神 ZERO NLZE：0x0206=1 写进去了，0x0205 每次都是「常规故障」）。
+            // 的半状态：固件已经停掉自己的曲线，风扇会卡在旧值或不再跟随温度
+            // （ZERO NLZE 的单台采集：0x0206=1 写进去了，0x0205 每次都是「常规故障」）。
+            // WMI 明确拒绝（ManagementException）说明该固件不认 UFA：本会话标死，
+            // 曲线立即自停并关闭总开关，不再每拍重试；超时类异常保留原有重试语义。
+            if (IsWmiFanWriteRejected(e)
+                && ++_fanWriteRejectStreak >= FanWriteRejectThreshold)
+                _fanWriteRejected = true;
             // 尽力把控制权交回固件；交回也失败就不管了 —— 原始异常更重要，残留只能靠重启复位。
             TryReleaseAfterFailedFanWrite();
             throw;
         }
 
+        // 成功一次就清零连续拒绝计数（EC 瞬时卡住恢复后不该被累计成"不认 UFA"）。
+        _fanWriteRejectStreak = 0;
         // ⚠️ 只有**写成功之后**才更新 _duty：先记后写会让 WMI 瞬时故障时的
         //    DutyApplied 对外撒谎（界面显示"风扇停在 55%"，EC 里其实是上一次的值）。
         _duty = [d0, d1, d2];
@@ -1537,6 +1648,8 @@ public sealed class EcHal : IDisposable
 
     private JsonObject SetOemFanMaxCore()
     {
+        if (_fanWriteRejected)
+            throw new WriteDeniedException("本机固件已拒绝风扇写入（0x0205），本会话不再重试；重启控制中心后可重试");
         var fanSub = Sub("fan");
         if (fanSub < 0)
             throw new InvalidOperationException("机型档案没有声明 ec.cmd.fan，无法下发最大转速");
@@ -1551,14 +1664,18 @@ public sealed class EcHal : IDisposable
         {
             f = Exchange(EcCommand.Write(fanSub, args));
         }
-        catch
+        catch (Exception e)
         {
             // 同 SetFans：接管标志立了、UFA 没写进去，必须尽力交回，不留半状态。
+            if (IsWmiFanWriteRejected(e)
+                && ++_fanWriteRejectStreak >= FanWriteRejectThreshold)
+                _fanWriteRejected = true;
             TryReleaseAfterFailedFanWrite();
             throw;
         }
 
         // 只有写成功之后才记状态（同 SetFans 的理由）。
+        _fanWriteRejectStreak = 0;
         _duty = [duties[0], duties[1], duties[2]];
         OemFanMax = true;
 

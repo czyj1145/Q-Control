@@ -760,6 +760,13 @@ public sealed partial class AppState
                 // ⚠️ 三个键**恒存在**（空数组也发）：契约往返靠它们对齐，别按需省略。
                 if (snap["device"] is JsonObject devObj)
                 {
+                    // 本会话实测固件拒绝 0x0205：能力表按"不支持"下发，散热页才不会继续摆
+                    // 一颗点了必被拒的开关，也避免自愈/界面反复尝试。重启后重新判定。
+                    if (_ec.FanWriteRejected && devObj["caps"] is JsonObject fanCaps)
+                    {
+                        fanCaps["fan_manual"] = false;
+                        fanCaps["fan_curve"] = false;
+                    }
                     devObj["gfx_modes_accepted"] = Modes(GfxMemo?.Accepted(MachineKey));
                     devObj["gfx_modes_rejected"] = Modes(GfxMemo?.Rejected(MachineKey));
                     devObj["gfx_modes_acknowledged"] = GfxMemo?.IsAcknowledged(MachineKey) == true;

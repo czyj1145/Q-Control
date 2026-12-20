@@ -112,6 +112,14 @@ internal static class Program
         if (argv.Contains("--watchdog"))
             return Watchdog.Run(port, Path.GetDirectoryName(Paths.FindModel(modelPathArg)));
 
+        // 独立风扇恢复代理（由主进程在取得 EC 风扇占用后拉起；内部模式，不弹窗、不占端口）。
+        // 处理必须在自我提权与单实例检查之前：它继承父进程的管理员令牌，只等父进程退出/心跳超时。
+        if (argv.Contains("--fan-recovery-agent"))
+        {
+            var agentPid = int.TryParse(ArgValue(argv, "--fan-agent-pid"), out var ap) ? ap : 0;
+            return FanRecoveryAgent.Run(agentPid, ArgValue(argv, "--fan-lease"));
+        }
+
         // 界面相关开关（界面只有 WPF 一种）
         // ⚠️ `uiPage` 只是**本次启动**的落点：更新完成 / 提权重启的纸条、命令行 --page。
         //    它一次性用完就作废旧（见下面 startupPage），托盘左键与 UiSignal 一律不带页 ——
@@ -1022,6 +1030,7 @@ internal static class Program
         {
             try { tray?.Shutdown(1000); } catch { /* 退出路径不抛 */ }
             try { state?.Fan.Stop(release: true); } catch { /* 退出路径不抛 */ }
+            try { state?.ClearFanLeaseIfReleased(); } catch { /* 退出路径不抛 */ }
             quit.Set();
         };
         quit.Wait();
@@ -1036,6 +1045,7 @@ internal static class Program
         // ⚠️ 先摘图标再退：进程先死会让托盘留下幽灵图标（早先实现 2026-10-14 修过）
         tray?.Shutdown();
         try { state?.Fan.Stop(release: true); } catch { /* Ctrl+C 路径也交回 */ }
+        try { state?.ClearFanLeaseIfReleased(); } catch { /* 退出路径不抛 */ }
         server.Stop();
         state?.Dispose();
         Console.WriteLine(Loc.T("[quit] 已退出（曲线若在跑，已交回 EC 固件：0x0206=0 + UFA=0xFF）"));

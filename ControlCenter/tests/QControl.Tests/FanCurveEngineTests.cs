@@ -20,6 +20,7 @@ public sealed class FanCurveEngineTests
         public bool WritesAllowed { get; set; } = true;
         /// <summary>档案有没有风扇写命令（ec.cmd.fan）；false = 固件不认 UFA，Start 必须拒绝。</summary>
         public bool CanWriteFan { get; set; } = true;
+        public bool WriteRejected { get; set; }
         public bool AdminOk { get; set; } = true;
         public string? AdminHint => null;
 
@@ -237,8 +238,7 @@ public sealed class FanCurveEngineTests
     [Fact]
     public void 固件没有风扇写命令时拒绝启动并说明原因()
     {
-        // 2026-12-19 雷神 ZERO NLZE：固件不认 0x0205 / 0x0206（写进去全是 WMI 常规故障），
-        // 档案命令表里没有 ec.cmd.fan。这时起曲线线程只会每拍抛异常、30 轮才自停，
+        // 档案命令表里没有 ec.cmd.fan 的机型：起曲线线程只会每拍抛异常、30 轮才自停，
         // 必须直接拒绝，让风扇继续听固件自己的曲线。
         var (e, hw, _) = Make(cpu: 70);
         hw.CanWriteFan = false;
@@ -510,6 +510,22 @@ public sealed class FanCurveEngineTests
 
         Assert.False(e.Step());                     // false = 循环该退出
         Assert.False(e.Running);
+        Assert.Contains("0x0205", e.LastError);
+    }
+
+    [Fact]
+    public void 固件拒绝写入时立即停并复位曲线总开关()
+    {
+        // 固件把 0x0205 写成 WMI 常规故障：不能按"偶发异常"重试 30 轮，
+        // 也不能把 curve_enabled 留在 true 让下次启动/自愈再撞一次。
+        var (e, hw, _) = Make(cpu: 60);
+        hw.ThrowOnWrite = new FanWriteDeniedException("本机固件拒绝风扇写入（0x0205 返回 WMI 常规故障）");
+        hw.WriteRejected = true;
+
+        Assert.False(e.Step());
+        Assert.False(e.Running);
+        Assert.False(e.CurveEnabled);
+        Assert.False(e.State()["enabled"]!.GetValue<bool>());
         Assert.Contains("0x0205", e.LastError);
     }
 

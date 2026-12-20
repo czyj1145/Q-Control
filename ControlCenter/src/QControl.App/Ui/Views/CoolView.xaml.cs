@@ -776,8 +776,8 @@ public partial class CoolView : UserControl
         //                              2026-12-13 隐星 G15 24 现场：0x0205 写 100% 转速不动）；
         //   · 偏移没标定            ⇒ 采集一次即可。
         var noWrites = !manual && !curve;
-        // 总闸开着、档案两项能力都假 = 这台固件不提供风扇写命令（ZERO NLZE：0x0205 写进去全是
-        // WMI 常规故障）。卡头那颗「自定义风扇」也一起收掉 —— 留着一个点了必被拒的开关等于摆假功能。
+        // 总闸开着、档案两项能力都假 = 该机型档案不提供风扇写命令（ZERO NLZE 的单台采集
+        // 曾出现 0x0205 报 WMI 常规故障）。卡头那颗「自定义风扇」也一起收掉 —— 留着一个点了必被拒的开关等于摆假功能。
         // 用户自己在设置里关掉 EC 总闸时（writes=false）保持原样，设置页才是回去的入口。
         CurveGate.Visibility = noWrites && writes ? Visibility.Collapsed : Visibility.Visible;
         CoolNote.Visibility = noWrites ? Visibility.Visible : Visibility.Collapsed;

@@ -20,8 +20,11 @@ internal sealed class EcFanHardware(EcHal ec) : IFanHardware
     public bool WritesEnabled => ec.WritesEnabled;
     public bool WritesAllowed => ec.WritesAllowed;
 
-    /// <summary>档案声明了 `ec.cmd.fan`（0x0205）才有风扇写入口；摘掉 = 这台固件不认 UFA。</summary>
-    public bool CanWriteFan => ec.Spec.Sub("fan") >= 0;
+    /// <summary>档案声明了 `ec.cmd.fan`（0x0205）才有风扇写入口；摘掉 = 该机型不提供 UFA 写入口。
+    /// 运行期固件明确拒绝（WMI 常规故障）同样算没有入口，避免每拍重试。</summary>
+    public bool CanWriteFan => ec.Spec.Sub("fan") >= 0 && !ec.FanWriteRejected;
+
+    public bool WriteRejected => ec.FanWriteRejected;
 
     public bool AdminOk
     {
@@ -73,6 +76,12 @@ internal sealed class EcFanHardware(EcHal ec) : IFanHardware
         catch (WriteDeniedException e)
         {
             throw new FanWriteDeniedException(e.Message);
+        }
+        catch (Exception) when (ec.FanWriteRejected)
+        {
+            // EcHal 已识别为固件/驱动明确拒绝（WMI ManagementException）并尽力交回。
+            // 转成确定性失败让引擎立即自停，而不是再试 30 轮。
+            throw new FanWriteDeniedException("本机固件拒绝风扇写入（0x0205 返回 WMI 常规故障），已交回固件并停写");
         }
     }
 

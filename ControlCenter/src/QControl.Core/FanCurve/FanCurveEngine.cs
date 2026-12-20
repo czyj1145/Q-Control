@@ -1026,7 +1026,8 @@ public sealed class FanCurveEngine : IDisposable
         }
 
         var r = Start();
-        r["enabled"] = true;
+        if (!Truthy(r["ok"]) && _hw.WriteRejected) ResetEnabledAfterWriteRejected();
+        r["enabled"] = CurveEnabled;
         if (Truthy(r["ok"])) r["note"] = "已开启：由软件曲线按温度调速（CPU / GPU 各听各的曲线）";
         return r;
     }
@@ -1073,12 +1074,12 @@ public sealed class FanCurveEngine : IDisposable
             if (!_hw.WritesAllowed)
                 return Fail("EC 控制已关闭（设置页「EC 控制」开关），曲线无法接管风扇");
 
-            // 档案没有风扇写命令（`ec.cmd.fan`）⇒ 这台固件不认 UFA，风扇只能听固件的。
+            // 档案没有风扇写命令（`ec.cmd.fan`）⇒ 该机型不提供 UFA 写入口，风扇只能听固件的。
             // 不拦的话线程起来后每拍都在 Sub("fan") 抛「档案没有声明 ec.cmd.fan」，30 轮才自停，
-            // 期间界面还显示过「运行中」（2026-12-19 雷神 ZERO NLZE：0x0205 写进去全是 WMI 常规故障）。
+            // 期间界面还显示过「运行中」（ZERO NLZE 的单台采集曾出现 0x0205 全是 WMI 常规故障）。
             // force 也绕不过：没有写命令，硬接管同样写不进去。
             if (!_hw.CanWriteFan)
-                return Fail("本机固件不提供风扇转速控制（机型档案没有风扇写命令），风扇由固件自动调速");
+                return Fail("本机固件不提供风扇转速控制（档案没有写命令，或写入 0x0205 被固件拒绝），风扇由固件自动调速");
 
             // ⚠️ 非管理员时 WMI 写"被接受但静默不生效"：set_fans 不抛错、返回 ok。
             //    不在这里拦一道，曲线会永久假运行 —— 界面显示「运行中 / 目标 50%」，
@@ -1235,6 +1236,30 @@ public sealed class FanCurveEngine : IDisposable
         Protecting = false;
         ProtectTemp = null;
         YieldHw = false;
+    }
+
+    /// <summary>
+    /// 固件明确拒绝 UFA 写入后把软件曲线总开关复位为关（只改配置、不再写 EC）。
+    /// 与 <see cref="SetEnabled"/> 的关闭路径不同：此时连 `0x0205` 都写不进去，再发交回命令
+    /// 只会重复同一个失败；`EcHal` 已经在失败现场做过一次尽力交回。
+    /// </summary>
+    private void ResetEnabledAfterWriteRejected()
+    {
+        try
+        {
+            lock (_model.SyncRoot)
+            {
+                if (_model.Presets["fan"] is not JsonObject fan) return;
+                fan["curve_enabled"] = false;
+                fan["enabled"] = false;
+                if (Str(fan, "mode") == "manual") fan["mode"] = "auto";
+                _model.Save();
+            }
+        }
+        catch
+        {
+            // 配置写失败不影响已完成的停写；最坏下次启动再试一次，届时仍会被拒绝并复位。
+        }
     }
 
     /// <summary>
@@ -1730,8 +1755,11 @@ public sealed class FanCurveEngine : IDisposable
         }
         catch (FanWriteDeniedException e)
         {
-            // 确定性失败（开关被关 / 权限没了），不是抖动：每一轮都会同样失败。
+            // 确定性失败（开关被关 / 权限没了 / 固件拒绝 UFA），不是抖动：每一轮都会同样失败。
             Halt(e.Message.Length > 0 ? e.Message : "EC 写入被拒绝");
+            // 固件明确拒绝 0x0205（不是档案没声明、也不是总闸/权限）：把软件曲线总开关复位为关，
+            // 避免下次启动或 30 秒自愈再次撞上同一台不认 UFA 的固件。下次用户手动开启仍可重试。
+            if (_hw.WriteRejected) ResetEnabledAfterWriteRejected();
             return false;
         }
         catch (Exception e)

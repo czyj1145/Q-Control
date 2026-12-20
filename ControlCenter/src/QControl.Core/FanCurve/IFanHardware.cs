@@ -19,12 +19,19 @@ public interface IFanHardware
     /// 这台机器有没有风扇写命令（档案声明了 `ec.cmd.fan`）。默认 true：测试桩与旧实现不受影响。
     ///
     /// <para>
-    /// 档案把 `0x0205` 摘掉 = 固件不认用户自定义风扇（2026-12-19 雷神 ZERO NLZE：`0x0205` 写进去
-    /// 全是 WMI「常规故障」，`0x0201` 的 a0=269 低于原厂 512 门槛）。这时引擎必须**拒绝启动** ——
+    /// 档案把 `0x0205` 摘掉 = 该机型不提供风扇写命令（ZERO NLZE 的单台采集曾出现
+    /// WMI「常规故障」，`0x0201` 的 a0=269 低于原厂 512 门槛）。这时引擎必须**拒绝启动** ——
     /// 线程硬跑起来只会每拍抛「档案没有声明 ec.cmd.fan」，30 轮后自停，界面还显示过「运行中」。
     /// </para>
     /// </summary>
     bool CanWriteFan => true;
+
+    /// <summary>
+    /// 本会话是否已经实测到固件明确拒绝 UFA 写入（WMI ManagementException）。
+    /// true = 不是"档案没声明"，而是写下去被拒：引擎要立即自停并把曲线总开关关掉，
+    /// 避免每次开机/自愈都再撞一次失败、反复留下 OMCC=1 半状态。默认 false。
+    /// </summary>
+    bool WriteRejected => false;
 
     /// <summary>当前进程是不是管理员 —— 非管理员时 EC 写"被接受但不生效"。</summary>
     bool AdminOk { get; }
