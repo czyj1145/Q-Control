@@ -460,22 +460,35 @@ public partial class AboutView : UserControl
 
         if (!trusted)
         {
-            // 先把程序这边认到的路数摆出来（没有就不编），再问机身实物。
+            // 先把程序这边认到的路数摆出来（没有就不编），再列机身实物。
+            // 2026-12-20：这四问在引导小窗里当场问、答案进采集包。正文只**转述**答案，
+            // 没答的才退回旧问句 —— 不再让作者拿到包还得回帖追问一轮（issue #15 就是卡在这）。
             var seen = IntOf(raw?["fan_rpm"]?["count"]);
             var declared = IntOf(raw?["fan_rpm"]?["declared"]);
             var fanLine = seen > 0 ? $"EC 采样看到 {seen} 路" : "EC 扫速没认出几路";
             if (declared > 0 && declared != seen) fanLine += $"、档案声明 {declared} 路";
 
+            var answers = raw?["hardware_answers"] as JsonObject;
+            string Answer(string id) => answers?[id] is JsonNode v && v.GetValueKind() == System.Text.Json.JsonValueKind.String
+                ? Text(answers[id]) ?? "" : "";
+
             sb.AppendLine();
-            sb.AppendLine("**硬件实物**（这三项 EC 不会自报，只能照机身回答，决定档案怎么写）：");
-            sb.AppendLine("- 风扇：" + fanLine + " —— 机身实际有几把？含不归 EC 管的那把（电源 / 侧出风）。");
-            sb.AppendLine("- 灯：键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？有的话在原厂里能单独改颜色吗？");
-            sb.AppendLine("- 键盘：背光能不能分区改色（左中右各一种）？还是只有亮度档、整块同色？");
-            // 原厂那条并进同一张清单（2026-12-13）：它原先单独挂在末尾当「可选补充」，
-            // 与上面三问并列时像可答可不答；实际上它回答的是同一件事 —— 这台机器的能力边界。
-            sb.AppendLine(presence == QControl.Core.Devices.VendorPresence.Installed
-                ? "- 原厂：原厂 ControlCenter 里风扇页与三档性能模式是否可用（有页面但调节无效也算不可用）？"
-                : "- 原厂：这台机器没装原厂控制中心（或只卸载了一半），档位 / 分区 / 槽位没法对着原厂确认 —— 以前装过吗？");
+            sb.AppendLine("**硬件实物**（EC 不会自报，决定档案怎么写）：");
+            var hf = Answer("fans");
+            sb.AppendLine("- 风扇：" + (hf.Length > 0
+                ? hf + (seen > 0 ? $"（EC 采样看到 {seen} 路）" : "")
+                : fanLine + " —— 机身实际有几把？含不归 EC 管的那把（电源 / 侧出风）。"));
+            var hl = Answer("lights");
+            sb.AppendLine("- 灯：" + (hl.Length > 0 ? hl
+                : "键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？有的话在原厂里能单独改颜色吗？"));
+            var hk = Answer("keyboard");
+            sb.AppendLine("- 键盘：" + (hk.Length > 0 ? hk
+                : "背光能不能分区改色（左中右各一种）？还是只有亮度档、整块同色？"));
+            var hv = Answer("vendor");
+            sb.AppendLine("- 原厂：" + (hv.Length > 0 ? hv
+                : presence == QControl.Core.Devices.VendorPresence.Installed
+                    ? "ControlCenter 里风扇页与三档性能模式是否可用（有页面但调节无效也算不可用）？"
+                    : "这台机器没装原厂控制中心（或只卸载了一半），档位 / 分区 / 槽位没法对着原厂确认 —— 以前装过吗？"));
         }
 
         sb.AppendLine();

@@ -105,6 +105,50 @@
                 ToolTip="剩下的步骤不做了，提前结束观察、直接生成档案"/>
       </UniformGrid>
 
+      <!-- 硬件实物问卷（2026-12-20）：步骤走完后接着问，答案直接进采集包。
+           这四问 EC 永远自报不出来（风扇几把 / 有没有独立灯珠 / 键盘分区 / 原厂能力），
+           以前写在 issue 正文里，作者拿到包还得回帖追问一轮。现在同屏问、当场填。
+           默认收起；只有 finished 才展开，不挡原厂操作那几步。 -->
+      <StackPanel x:Name="HardwarePanel" Visibility="Collapsed" Margin="0,12,0,0">
+        <Separator Margin="0,0,0,10"/>
+        <TextBlock Text="硬件实物（照机身答，EC 查不到）" Style="{StaticResource SetTitle}"
+                   Margin="0,0,0,8"/>
+        <TextBlock Text="这几项决定档案怎么写；不知道就留空。答完点「提交答案」，采集包就带着走。"
+                   Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+        <TextBlock Text="机身实际有几把风扇？（含不归 EC 管的那把）"
+                   Style="{StaticResource SetDesc}" TextWrapping="Wrap"/>
+        <TextBox x:Name="HwFans" Margin="0,2,0,6" Height="24" Padding="4,2"
+                 Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
+                 BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                 ToolTip="例如：两把，加一个电源风扇"/>
+
+        <TextBlock Text="键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？原厂能单独改色吗？"
+                   Style="{StaticResource SetDesc}" TextWrapping="Wrap"/>
+        <TextBox x:Name="HwLights" Margin="0,2,0,6" Height="24" Padding="4,2"
+                 Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
+                 BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                 ToolTip="例如：只有 Logo 灯，能单独改色"/>
+
+        <TextBlock Text="键盘背光能分区改色（左中右各一种），还是只有亮度档？"
+                   Style="{StaticResource SetDesc}" TextWrapping="Wrap"/>
+        <TextBox x:Name="HwKeyboard" Margin="0,2,0,6" Height="24" Padding="4,2"
+                 Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
+                 BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                 ToolTip="例如：三区彩色 / 只有三档亮度 / 没背光"/>
+
+        <TextBlock Text="原厂 ControlCenter 里风扇页与三档性能模式可用吗？"
+                   Style="{StaticResource SetDesc}" TextWrapping="Wrap"/>
+        <TextBox x:Name="HwVendor" Margin="0,2,0,6" Height="24" Padding="4,2"
+                 Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
+                 BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
+                 ToolTip="例如：都能调 / 只有性能档能切 / 没装原厂"/>
+
+        <Button x:Name="HardwareSubmit" Content="提交答案" Style="{StaticResource MiniButtonAccent}"
+                Click="HardwareSubmit_Click"
+                ToolTip="把答案写进采集包；不答也行，点一下跳过"/>
+      </StackPanel>
+
     </StackPanel>
   </Border>
 </Window>

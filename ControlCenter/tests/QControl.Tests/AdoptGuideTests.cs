@@ -816,4 +816,43 @@ public class AdoptGuideTests
             profile["ec"]!["fan_slots"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray());
         Assert.Contains(profile["notes"]!.AsArray(), n => n!.ToString().Contains("保持不变"));
     }
+
+    // ---- 硬件实物问卷（2026-12-20，issue #15）----
+
+    /// <summary>
+    /// 四问的 id 是采集包的键，作者按它读答案 —— 改一个字就对不上旧包。
+    /// 顺序也要钉死：风扇 / 灯 / 键盘 / 原厂，与小窗里从上到下的顺序一致。
+    /// </summary>
+    [Fact]
+    public void 硬件问卷四问的id与顺序稳定()
+    {
+        Assert.Equal(new[] { "fans", "lights", "keyboard", "vendor" },
+            AdoptGuide.HardwareQuestions.Select(q => q.Id).ToArray());
+        Assert.Equal(4, AdoptGuide.HardwareQuestions.Count);
+        // 每问都得有给用户的原话和"为什么问"的提示，缺一项小窗就是空白。
+        Assert.All(AdoptGuide.HardwareQuestions, q =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(q.Question), q.Id);
+            Assert.False(string.IsNullOrWhiteSpace(q.Hint), q.Id);
+        });
+        // id 唯一（答案字典按 id 存，重名会互相覆盖）
+        Assert.Equal(4, AdoptGuide.HardwareQuestions.Select(q => q.Id).Distinct().Count());
+    }
+
+    /// <summary>
+    /// 旧 issue 模板里的四句话要还在（那是经过多轮修订的问法），
+    /// 否则小窗问的和作者看的正文对不上，用户答非所问。
+    /// </summary>
+    [Fact]
+    public void 硬件问卷沿用issue模板的问法()
+    {
+        var byId = AdoptGuide.HardwareQuestions.ToDictionary(q => q.Id);
+
+        Assert.Contains("几把风扇", byId["fans"].Question);
+        Assert.Contains("Logo 灯", byId["lights"].Question);
+        Assert.Contains("分区改色", byId["keyboard"].Question);
+        Assert.Contains("性能模式", byId["vendor"].Question);
+        // "含不归 EC 管的那把"是判路数的关键提示，不能省
+        Assert.Contains("不归 EC 管", byId["fans"].Hint);
+    }
 }

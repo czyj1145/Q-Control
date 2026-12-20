@@ -104,6 +104,7 @@ internal static class MachineAdopt
         //    这行原先写在 Observe 之前，取到的永远是空表 —— 不管用户点得多认真，收尾时
         //    都按"一步没做"处理（包里有写帧、没有 marks，报告里连 guide 段都不出现）。
         IReadOnlyList<GuideMark> guideMarks = [];
+        JsonObject hardwareAnswers = new();
         // 引导那一段被跳过的原因（没装 / 卸载没删干净）：报告里的"为什么没有引导结论"
         // 要照这个说，不能说成"观察了 N 秒但一条写命令都没抓到"—— 那等于把没做的事说成做过了。
         VendorGuideStep? vendorSkip = null;
@@ -201,6 +202,18 @@ internal static class MachineAdopt
         selfCheck.AddRange(sampleNotes);
         selfCheck.AddRange(probeOut.Notes);
         if (loadOut.Skip is { Length: > 0 } loadWhy) selfCheck.Add("加负载看风扇：没做成 —— " + loadWhy);
+
+        // 原厂打不开 / 没装 ⇒ 引导那半张纸拿不到，但**性能档是本机写验证做的，不依赖原厂**。
+        // 不说清这一点，作者看到"引导跳过"会以为三档也没验，白问一轮（2026-12-20 issue #15）。
+        var perfVerified = probeOut.WriteTest["perf"] is JsonObject po
+                           && po["effective"] is JsonValue ev && ev.TryGetValue<bool>(out var pe) && pe;
+        if (perfVerified && (vendorSkip is not null || observeSeconds <= 0))
+        {
+            selfCheck.Add("性能三档：这次没引导原厂（" + (vendorSkip is { } vs
+                              ? VendorGuidePlan.SkipNote(vs)
+                              : "原厂没打开 / 提前结束") + "），但三档是本机写 0/1/2 再读回验过的，"
+                          + "不依赖原厂 —— APMD 映射见 write_test.perf.steps，档案照此定档即可。");
+        }
 
         var identity = report["identity"] as JsonObject ?? new JsonObject();
         var candidates = report["vendor_candidates"] as JsonObject ?? new JsonObject();
@@ -411,6 +424,9 @@ internal static class MachineAdopt
                 observation = obs.Json;
                 observedWrites = obs.Writes;
                 guideMarks = st.Guide.Marks;
+                // 硬件实物问卷的答案在引导小窗里当场填（四问 EC 自报不出来）。
+                // 与标记同一时刻取走 —— 观察结束后 st.Guide 会被 End，但答案留在快照里。
+                hardwareAnswers = st.Guide.HardwareAnswers;
 
                 // 引导标记是"用户照面板做的"这一事实的唯一记录。没有标记（观察跳过 / 用户没点）
                 // 就不做语义推断 —— 拿一堆无标签的帧硬猜，比不猜更危险。
@@ -602,6 +618,10 @@ internal static class MachineAdopt
         // profile_draft（结论）、samples（每一帧 + 同刻的原生参照）、
         // write_test（写命令的读回验证），作者一条命令就能转成正式档案。
         report["write_test"] = probeOut.WriteTest;
+        // 硬件实物问卷（2026-12-20）：风扇几把 / 独立灯珠 / 键盘分区 / 原厂能力 ——
+        // EC 永远自报不出来，以前靠 issue 正文追问一轮，现在跟引导同屏填、直接进包。
+        // 没走引导（取消 / 没装原厂 / 只读采集）时是空对象，作者据此知道"这几项还没人答"。
+        report["hardware_answers"] = hardwareAnswers;
         // 显卡读数单独一块：它是唯一"不写 EC 也能拿到的显卡模式证据"，
         // 也是解释"为什么这台读到的模式和系统里的显卡对得上/对不上"的原始材料。
         report["gfx_probe"] = gfxProbe.DeepClone();

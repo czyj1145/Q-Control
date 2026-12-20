@@ -26,6 +26,12 @@ internal sealed partial class GuideWindow : Window
     /// <summary>刚点过「再等 60 秒」：在那之后的几秒里把这句留在提示行上，别让用户以为没点着。</summary>
     private DateTimeOffset _extendedUntil = DateTimeOffset.MinValue;
 
+    /// <summary>
+    /// 步骤走完后是否已经让用户填过硬件问卷。问卷只在观察阶段收答案，
+    /// 提交后立刻结束观察 —— 不提交就一直摆着，用户点「结束」也能收尾（答案留空）。
+    /// </summary>
+    private bool _hardwareShown;
+
     /// <summary>步骤条的格子（构造时按 XAML 顺序填；步骤比格子少时多出来的会藏掉）。</summary>
     private Border[] _segs = [];
 
@@ -103,9 +109,18 @@ internal sealed partial class GuideWindow : Window
             DoneButton.Content = "完成这步";
             if (_api.GuideMark(skip))
             {
-                _api.RequestObserveStop();
-                StepTitle.Text = "步骤做完了";
-                StepHint.Text = "正在生成档案，不用再操作原厂了";
+                // 步骤走完 ≠ 采集可以收尾：还有四问硬件实物要当场问（2026-12-20）。
+                // 以前这里直接 RequestObserveStop，用户还没填问卷采集就结束了 ——
+                // 答案没处写，作者又得回帖追问一轮。现在切到问卷页等提交。
+                _hardwareShown = true;
+                StepTitle.Text = "步骤做完了 · 还有 4 个硬件问题";
+                StepHint.Text = "下面几项 EC 查不到，照机身填完点「提交答案」即可";
+                HardwarePanel.Visibility = Visibility.Visible;
+                DoneButton.IsEnabled = SkipButton.IsEnabled = false;
+                BackButton.IsEnabled = ExtendButton.IsEnabled = false;
+                StopButton.IsEnabled = true;
+                Frames.Text = "不填也行：点「提交答案」跳过";
+                SetForeground(Frames, "DimBrush");
             }
         }
         catch (Exception ex)
@@ -113,6 +128,25 @@ internal sealed partial class GuideWindow : Window
             Frames.Text = "记步骤失败：" + ex.Message;
             SetForeground(Frames, "HotBrush");
         }
+    }
+
+    /// <summary>
+    /// 提交硬件问卷答案。四问都写进采集包（空串 = 跳过，与"没问"分开），
+    /// 然后结束观察 —— 用户不用再回去点「结束」。
+    /// </summary>
+    private void HardwareSubmit_Click(object sender, RoutedEventArgs e)
+    {
+        if (_api is null) return;       // 演示快照：没人收答案
+
+        _api.GuideAnswer("fans", HwFans.Text);
+        _api.GuideAnswer("lights", HwLights.Text);
+        _api.GuideAnswer("keyboard", HwKeyboard.Text);
+        _api.GuideAnswer("vendor", HwVendor.Text);
+
+        HardwareSubmit.IsEnabled = false;
+        StepTitle.Text = "答案已记下";
+        StepHint.Text = "正在生成采集包，不用再操作了";
+        _api.RequestObserveStop();
     }
 
     /// <summary>
@@ -158,6 +192,9 @@ internal sealed partial class GuideWindow : Window
         //    这一支；留着是因为 --ui-shot --ui-dialog guide-warmup 还拿它当快照样本。
         if (phase == "warmup")
         {
+            _hardwareShown = false;
+            HardwarePanel.Visibility = Visibility.Collapsed;
+            HardwareSubmit.IsEnabled = true;
             StepNo.Text = "准备";
             // ⚠️ 2026-12-06：这一段现在原厂是**关着**的（采集要先独占 EC 标定，
             //    标定完才请用户打开原厂做引导），所以不能说"别动原厂"。
@@ -190,8 +227,13 @@ internal sealed partial class GuideWindow : Window
         if (total <= 0) total = AdoptGuide.Steps.Count;
 
         StepNo.Text = finished ? "完成" : $"{index + 1}/{total}";
-        StepTitle.Text = finished ? "步骤做完了" : Text(g["title"]) ?? "";
-        StepHint.Text = finished ? "正在生成档案，不用再操作原厂了" : Text(g["hint"]) ?? "";
+        // 问卷页自己的标题/提示由 Mark/HardwareSubmit 写，轮询不许覆盖（300ms 一次，
+        // 覆盖了用户就看不到"提交答案"这颗按钮是干什么的）。
+        if (!_hardwareShown)
+        {
+            StepTitle.Text = finished ? "步骤做完了" : Text(g["title"]) ?? "";
+            StepHint.Text = finished ? "正在生成档案，不用再操作原厂了" : Text(g["hint"]) ?? "";
+        }
 
         var frames = IntOf(g["frames"]);
         // -1 = 还没开始观察（后端没交 deadline）。用 IntOfOr，别把"没有"当成"还剩 0 秒"。
@@ -211,8 +253,11 @@ internal sealed partial class GuideWindow : Window
 
         if (finished)
         {
-            Frames.Text = "";
-            SetForeground(Frames, "DimBrush");
+            if (!_hardwareShown)
+            {
+                Frames.Text = "";
+                SetForeground(Frames, "DimBrush");
+            }
         }
         else
         {
@@ -224,13 +269,13 @@ internal sealed partial class GuideWindow : Window
             SetForeground(Frames, remaining is >= 0 and <= 5 ? "HotBrush" : warn ? "WarnBrush" : "DimBrush");
         }
 
-        DoneButton.IsEnabled = !finished;
-        SkipButton.IsEnabled = !finished;
-        BackButton.IsEnabled = !finished && index > 0;
-        StopButton.IsEnabled = !finished;
-        // 这颗**始终在**（2026-11-17）：跟着状态隐藏/出现会把第二排按钮整排挤动，
-        // 而且观察里它是唯一能挽回"到点收尾"的入口，藏起来等于让人找不到。
-        ExtendButton.IsEnabled = !finished;
+        DoneButton.IsEnabled = !finished && !_hardwareShown;
+        SkipButton.IsEnabled = !finished && !_hardwareShown;
+        BackButton.IsEnabled = !finished && !_hardwareShown && index > 0;
+        ExtendButton.IsEnabled = !finished && !_hardwareShown;
+        StopButton.IsEnabled = !finished || _hardwareShown;   // 问卷页仍能「结束」（跳过不答）
+        // 「再等 60 秒」始终摆着（2026-11-17：藏起来会把第二排挤动），但问卷页不让它再延长 ——
+        // 那一步已经走完，再等只会把用户晾在一份已经填完答案的问卷前。
 
         PaintStepBar(index, total, finished, g["steps"] as JsonArray);
     }

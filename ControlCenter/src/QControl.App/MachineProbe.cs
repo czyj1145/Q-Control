@@ -114,11 +114,28 @@ internal static class MachineProbe
             w["perf"] = perf;
 
             stage("验证键盘背光…");
+            // 背光写之前先探活（2026-12-20，issue #15）：固件在性能档那几发之后可能已经
+            // 卡在半条命令上。这时再写 0x0100 会把 EC 彻底钉死，后面所有读全超时 ——
+            // 包里只剩一堆 apmd_error，性能档好不容易验出来的证据也跟着废了。
+            // 探活只读一帧 status，不改变任何状态；读不到就跳过背光，保住已拿到的证据。
+            var aliveWhy = "";
+            var alive = statusSub > 0 && ChannelAlive(st, (ushort)statusSub, out aliveWhy);
+            w["channel_alive_before_backlight"] = alive;
+            if (!alive)
+            {
+                w["channel_probe_error"] = aliveWhy;
+                notes.Add("背光没验：性能档验证之后 EC 通道读不到 status（" + aliveWhy
+                          + "），再写 0x0100 会把固件钉死，所以跳过背光写；"
+                          + "性能档的结论照常保留，其余段能读多少是多少。");
+            }
+
             var bl = backlightSub <= 0 || statusSub <= 0
                 ? new BacklightResult(NotInProfile("backlight", backlightSub), null)
                 : !dev.BacklightWritable
                     ? new BacklightResult(BacklightNotTaken(), null)
-                    : BacklightProbe(st, (ushort)backlightSub, (ushort)statusSub, notes);
+                    : !alive
+                        ? new BacklightResult(ChannelDead(aliveWhy), null)
+                        : BacklightProbe(st, (ushort)backlightSub, (ushort)statusSub, notes);
             w["backlight"] = bl.Json;
             backlightOffset = bl.Offset;
 
@@ -206,6 +223,42 @@ internal static class MachineProbe
             ["skip"] = "这台机器的键盘背光不接管（档案 ec.backlight_mode = none）："
                        + "0x0100 会让它的 EC 卡在半条命令上（现场：隐星 G15 写一条就 8 秒不返回，"
                        + "之后关机要长按、拔电 30 秒才能复位），所以采集不测这一条。",
+        };
+
+    /// <summary>
+    /// 写背光之前探一次通道：只读一帧 status，能读回就算活。
+    /// 读失败的原因原样带出去 —— 报告里要说清"为什么跳过"，不能只写"通道不可用"。
+    /// </summary>
+    private static bool ChannelAlive(AppState st, ushort statusSub, out string why)
+    {
+        try
+        {
+            var s = st.Ec.ReadStatus();
+            // status 帧读到了但全 0 也算不活（快照里没有温度 —— 与 AppState.Readings 同口径）。
+            if (s is not null && (s["cpu_temp"] is not null || s["gpu_temp"] is not null))
+            {
+                why = "";
+                return true;
+            }
+            why = s is null ? "status 帧读不到" : "status 帧没有有效温度（EC 可能在半条命令上卡住）";
+            return false;
+        }
+        catch (Exception e)
+        {
+            why = e.Message;
+            return false;
+        }
+    }
+
+    /// <summary>通道已死时的背光跳过说明（形状同 <see cref="BacklightNotTaken"/>）。</summary>
+    private static JsonObject ChannelDead(string why)
+        => new()
+        {
+            ["attempted"] = false,
+            ["cmd"] = CmdTable.Hex(0x0100),
+            ["skip"] = "性能档验证之后 EC 通道已不响应（" + why + "）："
+                       + "这时写 0x0100 会把固件彻底钉死，之前验出的性能档证据也跟着废掉，"
+                       + "所以跳过背光写。请重启控制中心再采一次（必要时拔电长按 30 秒）。",
         };
 
 

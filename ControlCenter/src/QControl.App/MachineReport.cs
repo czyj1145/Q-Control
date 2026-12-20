@@ -67,6 +67,9 @@ internal static partial class MachineReport
             ["device"] = null,
             ["ec"] = null,
             ["hardware"] = null,
+            // 硬件实物问卷：EC 自报不出来、只能照机身答的四项（风扇 / 灯 / 键盘 / 原厂）。
+            // 引导小窗里当场填，收尾时由 MachineAdopt 写进来；没填就是空对象。
+            ["hardware_answers"] = new JsonObject(),
             ["pawnio"] = null,
             ["amd_power"] = null,
             ["firmware_pl"] = null,

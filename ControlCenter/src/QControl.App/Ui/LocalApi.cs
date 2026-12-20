@@ -162,6 +162,12 @@ internal sealed class LocalApi
     /// <summary>退回上一步（点错了 / 原厂那一下没写 EC）。返回 false = 已经在第一步。</summary>
     public bool GuideBack() => _state?.Guide.Back() ?? false;
 
+    /// <summary>
+    /// 记一条硬件实物答案（EC 自报不出来、只能照机身答的那四问）。
+    /// 与标记同一条内存通道，不走 HTTP —— 问卷就在引导小窗里，跟步骤同屏。
+    /// </summary>
+    public void GuideAnswer(string id, string? answer) => _state?.Guide.AnswerHardware(id, answer);
+
     /// <summary>请求提前结束当前观察窗口（「完成观察」按钮）。</summary>
     public void RequestObserveStop() => _state?.RequestObserveStop();
 

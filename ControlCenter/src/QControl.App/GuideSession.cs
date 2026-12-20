@@ -39,6 +39,13 @@ internal sealed class GuideSession
     private readonly List<GuideMark> _marks = [];
     private readonly int[] _frames = new int[AdoptGuide.Steps.Count];
 
+    /// <summary>
+    /// 硬件实物问卷的答案（按问题 id → 用户原话）。**空串 = 跳过**，与没答区分开。
+    /// 只有 <see cref="GuidePhase.Observing"/> 时才收 —— 与标记同一道闸，
+    /// 免得 warmup 阶段误触把答案写进上一轮。
+    /// </summary>
+    private readonly Dictionary<string, string> _hardwareAnswers = new(StringComparer.Ordinal);
+
     private DateTimeOffset _started = DateTimeOffset.Now;
     private int _index;
     private bool _active;
@@ -80,6 +87,7 @@ internal sealed class GuideSession
         {
             _marks.Clear();
             Array.Clear(_frames);
+            _hardwareAnswers.Clear();
             _index = 0;
             _started = DateTimeOffset.Now;
             _deadline = DateTimeOffset.MinValue;
@@ -184,6 +192,34 @@ internal sealed class GuideSession
     }
 
     /// <summary>
+    /// 记一条硬件实物答案。<paramref name="answer"/> 为 null / 全空白 = 用户点「跳过」，
+    /// 按已作答（空串）记，免得报告里把"没答"和"答了没有"混成一件事。
+    /// </summary>
+    public void AnswerHardware(string id, string? answer)
+    {
+        lock (_lock)
+        {
+            if (_phase != GuidePhase.Observing) return;
+            _hardwareAnswers[id] = answer?.Trim() ?? "";
+        }
+    }
+
+    /// <summary>这一轮硬件问卷的答案（采集收尾时取走）。按问题顺序排，没答的不出现。</summary>
+    public JsonObject HardwareAnswers
+    {
+        get
+        {
+            lock (_lock)
+            {
+                var o = new JsonObject();
+                foreach (var q in AdoptGuide.HardwareQuestions)
+                    if (_hardwareAnswers.TryGetValue(q.Id, out var a)) o[q.Id] = a;
+                return o;
+            }
+        }
+    }
+
+    /// <summary>
     /// 退回上一步。用户在引导里点错、或者原厂那一下没写 EC（这一步抓到 0 条）时要能重做 ——
     /// 没有这条路，一次误点就把这一步的窗口废掉了，只能整轮重采（两分钟）。
     ///
@@ -255,6 +291,8 @@ internal sealed class GuideSession
                 ["hint"] = current?.Hint,
                 ["frames"] = current is null ? 0 : _frames[_index],
                 ["steps"] = steps,
+                // 硬件问卷的当前答案（小窗按这个预填输入框，轮询期间不覆盖正在编辑的文字）。
+                ["hardware_answers"] = HardwareAnswers,
             };
         }
     }

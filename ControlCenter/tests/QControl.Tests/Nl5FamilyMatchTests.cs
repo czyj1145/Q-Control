@@ -1162,4 +1162,117 @@ public class Nl5FamilyMatchTests
 
         Assert.Equal("quanta-gmwmi-generic", DeviceResolver.Resolve(ident, null, null).Id);
     }
+
+    // ---- 神舟 QNLXS（2026-12-19 issue #15 采集包 adopt-QNLXS-20261219-193142）----
+
+    private static JsonObject QnxsIdent() => new()
+    {
+        ["system_vendor"] = "Hasee Computer",
+        ["system_product"] = "QNLXS",
+        ["system_version"] = "Type1Version",
+        ["system_family"] = "Type1Family",
+        ["board_vendor"] = "Type2Manufacturer",
+        ["board_product"] = "Type2ProjectName",
+        ["bios_vendor"] = "AMI",
+        ["bios_version"] = "SQ111",
+        ["vendor_registry"] = new JsonObject { ["NL5"] = true },
+        ["wmi_classes"] = new JsonObject { ["RW_GMWMI"] = true },
+    };
+
+    [Fact]
+    public void 神舟QNLXS落到自己的档案_按G16P给风扇与温度偏移()
+    {
+        // 采集包 identity 原样：厂商 Hasee Computer、型号名 QNLXS、板号被 OEM 填成
+        // Type2ProjectName、BIOS SQ111、原厂注册表项目号 NL5。
+        // 家族档案的 calibrated_for 只认 G16 / QNLYS ⇒ 过去这台 MachineTrusted 为假、
+        // EC 一个字节都不发。专属档案必须按型号名认领并放行。
+        var dev = DeviceResolver.Resolve(QnxsIdent(), null, null);
+
+        Assert.Equal("hasee-qnlxs", dev.Id);
+        Assert.Contains("QNLXS", dev.Name);
+        Assert.True(dev.Verified);
+        Assert.True(dev.CalibratedForMachine);
+        Assert.True(dev.MachineTrusted);          // 型号名在 calibrated_for ⇒ EC 准入开着
+        Assert.True(dev.WritesAllowed);           // 0x0300 写 0/1/2 读回全一致
+        Assert.Equal(2, dev.Ec.Fans);
+        Assert.False(dev.SysChannelAllowed);      // 两风扇 ⇒ 不读 0x0207、UFA3 只写 255
+
+        // 温度偏移与风扇归属按 G16 Pro（用户 2026-12-20 指定；采集那 16 帧没证据）
+        var layout = dev.Raw["ec"]!["layout"]!.AsObject();
+        Assert.Equal(4, layout["cpu_temp"]![0]!.GetValue<int>());
+        Assert.Equal(8, layout["gpu_temp"]![0]!.GetValue<int>());
+        Assert.Equal(12, layout["fan1_rpm"]![0]!.GetValue<int>());
+        Assert.Equal(16, layout["fan2_rpm"]![0]!.GetValue<int>());
+        Assert.True(dev.Caps()["fan_manual"]!.GetValue<bool>());
+        Assert.True(dev.Caps()["fan_curve"]!.GetValue<bool>());
+        Assert.Equal(["office", "game", "beast"], dev.Caps()["perf_modes"]!.AsArray()
+                                                        .Select(x => x!.GetValue<string>()).ToArray());
+    }
+
+    [Fact]
+    public void QNLXS不接管会卡EC的背光_显卡三档按G16Pro给()
+    {
+        // 采集包 write_test.log：19:30:41 第一条 0x0100 写 8 秒不返回，之后四条读全超时；
+        // 19:30:32 最后一次 0x0300 写还是 ok ⇒ 0x0100 把 EC 卡住了（与 G15 同一现象）。
+        // 显卡三档按用户 2026-12-20 指定照 G16 Pro：写 GFXT 重启才生效，
+        // 0x0203 读到 2 但核显独显都在是「上次开机档」的表现，不代表没有 MUX。
+        var dev = DeviceResolver.Resolve(QnxsIdent(), null, null);
+
+        Assert.False(dev.BacklightWritable);             // 0x0100 一条都不发
+        Assert.Equal(0, dev.KbZones);
+        Assert.False(dev.Caps()["keyboard_rgb"]!.GetValue<bool>());
+        Assert.Empty(dev.ExtraLightAddrs);               // 没证据有 Logo / 尾灯
+        Assert.True(dev.Caps()["gfx_switch"]!.GetValue<bool>());
+        Assert.Equal([1, 2, 3], dev.Caps()["gfx_modes"]!.AsArray()
+                                     .Select(x => x!.GetValue<int>()).ToArray());
+
+        var ec = dev.Raw["ec"]!.AsObject();
+        Assert.Null(ec["cmd"]!["backlight"]);
+        Assert.NotNull(ec["cmd"]!["gfx"]);
+        Assert.Null(ec["cmd"]!["sys_info"]);
+        Assert.Null(ec["cmd"]!["gpu_info"]);
+        Assert.Null(ec["fans_by_sku"]);
+    }
+
+    [Fact]
+    public void 原厂注册表键没了_QNLXS仍靠型号名认出来()
+    {
+        // 原厂控制中心卸载后注册表键随时会被清掉：只剩 SMBIOS 也要认得出。
+        var ident = QnxsIdent();
+        ident.Remove("vendor_registry");
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("hasee-qnlxs", dev.Id);
+        Assert.True(dev.MachineTrusted);
+    }
+
+    [Fact]
+    public void 别家厂商叫QNLXS不许认成神舟()
+    {
+        // QNLXS 只是这块板的型号名（SMBIOS 里谁都能填），证据只覆盖神舟这一档。
+        var ident = QnxsIdent();
+        ident["system_vendor"] = "ASUS";
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.NotEqual("hasee-qnlxs", dev.Id);
+        Assert.False(dev.MachineTrusted);
+    }
+
+    [Fact]
+    public void QNLXS档案说明不残留无手动风扇的旧结论()
+    {
+        // 12-19 那次按 a0=269 判过「无手动风扇」，12-20 撤销了：
+        // 采集根本没测风扇写，a0 只是原厂界面门槛（G15 24 同值却照 G16 Pro 开放）。
+        // 档案 notes 里只能把它写成排查线索，不能留成当前结论。
+        var raw = DeviceResolver.AllProfiles.First(p => p.Id == "hasee-qnlxs").Raw;
+        var text = string.Join("\n", raw["notes"]!.AsArray().Select(n => n!.GetValue<string>()));
+
+        Assert.True(raw["caps"]!["fan_manual"]!.GetValue<bool>());
+        Assert.NotNull(raw["ec"]!["cmd"]!["fan"]);
+        Assert.NotNull(raw["ec"]!["cmd"]!["omcc"]);
+        Assert.Contains("排查线索", text);
+        Assert.DoesNotContain("固件不提供用户自定义风扇", text);
+    }
 }

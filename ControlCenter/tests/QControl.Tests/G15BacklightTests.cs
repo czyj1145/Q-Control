@@ -128,9 +128,11 @@ public class G15BacklightTests
     public void 不写backlight_mode的档案仍然允许写背光()
     {
         // 默认值是"允许"—— 这条不能改：别的机型（NL5 / 猎刃16 / ZERO）都靠它。
-        // 例外是「命令表里压根没有 0x0100」的机型（colorful-g15，含 G15 24）：
-        // 它不是靠状态键关掉背光，而是没有那条命令（2026-12-12 G15 24 采集时同样卡死）。
-        foreach (var p in DeviceResolver.AllProfiles.Where(p => p.Id != "colorful-g15"))
+        // 例外是「命令表里压根没有 0x0100」的机型：
+        //  · colorful-g15（含 G15 24）：2026-12-10 / 12-12 两次采集都写 0x0100 卡死 EC；
+        //  · hasee-qnlxs：2026-12-19 issue #15 采集包同一现象（写下去 8 秒不回、之后读全超时）。
+        // 它们不是靠状态键关掉背光，而是没有那条命令 —— 新采到同类机器时把 id 加进这里。
+        foreach (var p in DeviceResolver.AllProfiles.Where(p => p.Id is not ("colorful-g15" or "hasee-qnlxs")))
             Assert.True(new Device(p.Raw).BacklightWritable, p.Id + " 不该被这条新开关波及");
     }
 

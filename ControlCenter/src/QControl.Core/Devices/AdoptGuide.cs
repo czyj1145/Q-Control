@@ -22,6 +22,22 @@ public sealed record GuideStep(string Id, string Title, string Hint, GuideStepKi
 /// <summary>用户点的一次"这一步做完了"（<see cref="Skipped"/> = 这台机器没这项）。</summary>
 public sealed record GuideMark(string Step, DateTimeOffset At, bool Skipped = false);
 
+/// <summary>
+/// 硬件实物问卷：**EC 永远自报不出来、只能照机身回答**的那几项。
+///
+/// 为什么做进采集（2026-12-20，issue #15）：这四问以前写在 issue 正文的模板里，
+/// 作者收到包还得回帖追问一轮 —— 有的用户不再回，适配就卡死在这里；有的凭印象答，
+/// 与机器实际不符（机械师曙光16 那次是靠用户口头确认才没把不存在的灯写进档案）。
+/// 现在它们跟引导步骤同屏问、答案直接进采集包，作者拿到包就能定档案，不用再往返。
+///
+/// <see cref="Id"/> 是采集包里的键（稳定，作者按它读）；<see cref="Question"/> 是给用户的原话，
+/// 保持与旧 issue 模板一致 —— 那几句话经过多次修订，既问到了要点又不吓人。
+/// </summary>
+/// <param name="Id">采集包键名。</param>
+/// <param name="Question">给用户的问句（照机身答）。</param>
+/// <param name="Hint">为什么问这个、怎么答（小窗里第二行）。</param>
+public sealed record HardwareQuestion(string Id, string Question, string Hint);
+
 /// <summary>一步的结论：抓到了几条、读出了什么、为什么没成。</summary>
 public sealed record GuideFinding(
     string Step,
@@ -131,6 +147,26 @@ public static class AdoptGuide
             // 灯效页就不知道该不该给这两路。所以提示里点名——有就一起改，没有就跳过。
             "换个颜色；分区键盘把 A/B/C 各改一次；另有 Logo / 尾灯就各改一次",
             GuideStepKind.Keyboard, null),
+    ];
+
+    /// <summary>
+    /// 硬件实物问卷（四问，与旧 issue 模板逐字对应）。
+    ///
+    /// 顺序固定：风扇 → 灯 → 键盘 → 原厂。前三问决定档案怎么写（风扇路数 / 独立灯珠 / 分区），
+    /// 第四问是"这台的能力边界"，前三项答不上时它给旁证。
+    /// 不改成"是/否"多选题：这四个问题的答案往往是"2 把但第三把不归 EC 管"这种句子，
+    /// 只有自由文本才装得下。
+    /// </summary>
+    public static readonly IReadOnlyList<HardwareQuestion> HardwareQuestions =
+    [
+        new("fans", "机身实际有几把风扇？",
+            "含不归 EC 管的那把（电源 / 侧出风）。EC 采样只能看到它管的那几路。"),
+        new("lights", "键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？",
+            "有的话，原厂里能单独改颜色吗？"),
+        new("keyboard", "键盘背光能不能分区改色（左中右各一种）？",
+            "还是只有亮度档、整块同色？"),
+        new("vendor", "原厂 ControlCenter 里风扇页与三档性能模式是否可用？",
+            "有页面但调节无效也算不可用；没装原厂就写「没装」。"),
     ];
 
     /// <summary>显卡那条 finding 的 step 标识（它没有引导步骤，但结论要单独一行摆出来）。</summary>
