@@ -38,7 +38,7 @@ namespace QControl.App.Ui.Views;
 public partial class SettingsView : UserControl
 {
     /// <summary>启动默认页的可选项 —— 六项（不带硬件/关于）。</summary>
-    private static readonly (string Key, string Label)[] StartPages =
+    private static (string Key, string Label)[] StartPages =>
     [
         ("dash", Loc.T("总览")),
         ("perf", Loc.T("性能")),
@@ -75,7 +75,7 @@ public partial class SettingsView : UserControl
     /// 提示条归属五选一（2026-12-12 加「关闭」）。原厂 OSD 是单体进程，**按不了单个键**，
     /// 所以只能在这几个粒度上选；文案要让人一眼看出"另一边的代价"。
     /// </summary>
-    private static readonly (string Key, string Label)[] OsdModes =
+    private static (string Key, string Label)[] OsdModes =>
     [
         ("vendor_backlight", Loc.T("原厂 + 补背光")),
         ("vendor", Loc.T("只用原厂")),

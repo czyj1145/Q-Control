@@ -29,7 +29,7 @@ internal partial class CpuTuningPanel : UserControl
     private readonly Dictionary<string, TextBlock> _voltValues = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _voltMv = new(StringComparer.Ordinal);
 
-    private static readonly (string Plane, string Label, string Tip)[] VoltPlanes =
+    private static (string Plane, string Label, string Tip)[] VoltPlanes =>
     [
         ("core", "Core", Loc.T("Core 平面：CPU 核心。主力欠压项，掉压先表现为算错 / 蓝屏")),
         ("cache", "P Cache", Loc.T("P Cache 平面：P 核缓存 / Ring（MSR 0x150 的 Cache 域）。掉压往往先从这里崩")),

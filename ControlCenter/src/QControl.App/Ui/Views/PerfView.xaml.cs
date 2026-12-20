@@ -234,7 +234,7 @@ public partial class PerfView : UserControl
     // ⚠️ 标签直接用 ThrottleStop FIVR 窗口的叫法（2026-11-28 用户："对齐 TS 的叫法"），
     //    不再自造「缓存 / E缓 / 显媒」这类简称。六段胶囊 + 滑块 + 读数仍在一行；
     //    宽度不够时**收紧按钮内边距**，别再改名字（用途解释在悬停里）。
-    private static readonly (string Plane, string Label, string Tooltip)[] VoltPlanes =
+    private static (string Plane, string Label, string Tooltip)[] VoltPlanes =>
     [
         ("core", "Core", Loc.T("ThrottleStop 的 Core 平面：CPU 核心。主力欠压项，掉压先表现为算错/蓝屏")),
         ("cache", "P Cache", Loc.T("ThrottleStop 的 P Cache 平面：P 核缓存 / Ring（对应 MSR 0x150 的 Cache 域）。掉压往往先从这里崩")),
