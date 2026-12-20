@@ -163,7 +163,7 @@ internal sealed class LocalApi
     public bool GuideBack() => _state?.Guide.Back() ?? false;
 
     /// <summary>
-    /// 记一条硬件实物答案（EC 自报不出来、只能照机身答的那四问）。
+    /// 记一条硬件实物答案（EC 自报不出来、只能照机身答的那几问）。
     /// 与标记同一条内存通道，不走 HTTP —— 问卷就在引导小窗里，跟步骤同屏。
     /// </summary>
     public void GuideAnswer(string id, string? answer) => _state?.Guide.AnswerHardware(id, answer);

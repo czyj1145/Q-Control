@@ -400,7 +400,7 @@ internal static class MachineAdopt
                 observation = obs.Json;
                 observedWrites = obs.Writes;
                 guideMarks = st.Guide.Marks;
-                // 硬件实物问卷的答案在引导小窗里当场填（四问 EC 自报不出来）。
+                // 硬件实物问卷的答案在引导小窗里当场填（EC 自报不出来）。
                 // 与标记同一时刻取走 —— 观察结束后 st.Guide 会被 End，但答案留在快照里。
                 hardwareAnswers = st.Guide.HardwareAnswers;
 
@@ -593,8 +593,9 @@ internal static class MachineAdopt
         // profile_draft（结论）、samples（每一帧 + 同刻的原生参照）、
         // write_test（写命令的读回验证），作者一条命令就能转成正式档案。
         report["write_test"] = probeOut.WriteTest;
-        // 硬件实物问卷（2026-12-20）：风扇几把 / 独立灯珠 / 键盘分区 / 原厂能力 ——
-        // EC 永远自报不出来，以前靠 issue 正文追问一轮，现在跟引导同屏填、直接进包。
+        // 硬件实物问卷（2026-12-20）：风扇几把 / 独立灯珠 / 键盘分区与单区调色 /
+        // 原厂自定义风扇 / 性能档数 —— EC 永远自报不出来，以前靠 issue 正文追问一轮，
+        // 现在跟引导同屏填、直接进包。
         // 没走引导（取消 / 没装原厂 / 只读采集）时是空对象，作者据此知道"这几项还没人答"。
         report["hardware_answers"] = hardwareAnswers;
         // 显卡读数单独一块：它是唯一"不写 EC 也能拿到的显卡模式证据"，

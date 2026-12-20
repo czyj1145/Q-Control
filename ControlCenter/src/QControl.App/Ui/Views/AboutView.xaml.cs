@@ -461,7 +461,7 @@ public partial class AboutView : UserControl
         if (!trusted)
         {
             // 先把程序这边认到的路数摆出来（没有就不编），再列机身实物。
-            // 2026-12-20：这四问在引导小窗里当场问、答案进采集包。正文只**转述**答案，
+            // 2026-12-20：硬件问卷在引导小窗里当场问、答案进采集包。正文只**转述**答案，
             // 没答的才退回旧问句 —— 不再让作者拿到包还得回帖追问一轮（issue #15 就是卡在这）。
             var seen = IntOf(raw?["fan_rpm"]?["count"]);
             var declared = IntOf(raw?["fan_rpm"]?["declared"]);
@@ -482,13 +482,19 @@ public partial class AboutView : UserControl
             sb.AppendLine("- 灯：" + (hl.Length > 0 ? hl
                 : Loc.T("键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？有的话在原厂里能单独改颜色吗？")));
             var hk = Answer("keyboard");
-            sb.AppendLine("- 键盘：" + (hk.Length > 0 ? hk
-                : Loc.T("背光能不能分区改色（左中右各一种）？还是只有亮度档、整块同色？")));
-            var hv = Answer("vendor");
-            sb.AppendLine("- 原厂：" + (hv.Length > 0 ? hv
+            sb.AppendLine("- 键盘分区：" + (hk.Length > 0 ? hk
+                : Loc.T("背光有没有分区（左中右各一种颜色），还是整块同色？")));
+            var hkc = Answer("keyboard_color");
+            sb.AppendLine("- 单区调色：" + (hkc.Length > 0 ? hkc
+                : Loc.T("没分区（单区）的键盘能不能调色？")));
+            var hv = Answer("vendor_fan");
+            sb.AppendLine("- 原厂自定义风扇：" + (hv.Length > 0 ? hv
                 : presence == QControl.Core.Devices.VendorPresence.Installed
-                    ? Loc.T("ControlCenter 里风扇页与三档性能模式是否可用（有页面但调节无效也算不可用）？")
-                    : Loc.T("这台机器没装原厂控制中心（或只卸载了一半），档位 / 分区 / 槽位没法对着原厂确认 —— 以前装过吗？")));
+                    ? Loc.T("ControlCenter 里有没有自定义风扇（手动拉转速 / 自定义曲线）？")
+                    : Loc.T("这台机器没装原厂控制中心（或只卸载了一半），自定义风扇 / 分区 / 槽位没法对着原厂确认 —— 以前装过吗？")));
+            var hp = Answer("perf");
+            sb.AppendLine("- 性能档数：" + (hp.Length > 0 ? hp
+                : Loc.T("原厂里能切几档性能模式（2 档 / 3 档）？")));
         }
 
         sb.AppendLine();
@@ -1852,11 +1858,11 @@ public partial class AboutView : UserControl
         // 识别不出（Unknown）就当无事发生 —— 不误报、不把广达机说成别的模具。
         var odm = _api.Odm();
         var nonQuanta = odm.IsNonQuanta;
-        _devValue.Text = (string.IsNullOrEmpty(v.Device) ? Loc.T("未知机型") : v.Device!)
+        _devValue.Text = (string.IsNullOrEmpty(v.Device) ? Loc.T("未知机型") : Loc.T(v.Device!))
             + (v.DeviceVerified == true ? Loc.T(" · 已验证") : Loc.T(" · 未验证"))
             + (nonQuanta ? Loc.T(" · 非广达（") + odm.Name + "）" : "");
         _devValue.ToolTip = nonQuanta
-            ? _devValue.Text + Loc.T("\n本机识别为") + odm.Name + Loc.T("模具，不是广达模具；本程序仅支持广达机型。")
+            ? _devValue.Text + Loc.T("\n本机识别为") + Loc.T(odm.Name) + Loc.T("模具，不是广达模具；本程序仅支持广达机型。")
             : _devValue.Text;
         _portValue.Text = v.Port?.ToString(CultureInfo.InvariantCulture) ?? "--";
         _startedValue.Text = string.IsNullOrEmpty(v.Started) ? "--" : v.Started!;

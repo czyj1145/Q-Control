@@ -113,7 +113,7 @@ internal sealed partial class GuideWindow : Window
             DoneButton.Content = Loc.T("完成这步");
             if (_api.GuideMark(skip))
             {
-                // 步骤走完 ≠ 采集可以收尾：还有四问硬件实物要当场问（2026-12-20）。
+                // 步骤走完 ≠ 采集可以收尾：还有硬件实物问卷要当场问（2026-12-20）。
                 // 以前这里直接 RequestObserveStop，用户还没填问卷采集就结束了 ——
                 // 答案没处写，作者又得回帖追问一轮。现在切到问卷页等提交。
                 _hardwareShown = true;
@@ -135,18 +135,26 @@ internal sealed partial class GuideWindow : Window
     }
 
     /// <summary>
-    /// 把四问的选项灌进下拉框。选项清单只有一份真源（<see cref="AdoptGuide.HardwareQuestions"/>），
-    /// 别在 XAML 再抄一遍：两边各写一份，改了一边另一边会悄悄过期。
+    /// 把六问的文案与选项灌进控件。文案与选项只有一份真源
+    /// （<see cref="AdoptGuide.HardwareQuestions"/>），XAML 里只摆控件 ——
+    /// 两边各抄一份，改了一边另一边会悄悄过期。
     /// </summary>
     private void FillHardwareChoices()
     {
-        HwFans.ItemsSource = Options("fans");
-        HwLights.ItemsSource = Options("lights");
-        HwKeyboard.ItemsSource = Options("keyboard");
-        HwVendor.ItemsSource = Options("vendor");
+        Bind(HwFansQ, HwFans, "fans");
+        Bind(HwLightsQ, HwLights, "lights");
+        Bind(HwKeyboardQ, HwKeyboard, "keyboard");
+        Bind(HwKeyboardColorQ, HwKeyboardColor, "keyboard_color");
+        Bind(HwVendorFanQ, HwVendorFan, "vendor_fan");
+        Bind(HwPerfQ, HwPerf, "perf");
 
-        static IReadOnlyList<string> Options(string id)
-            => AdoptGuide.HardwareQuestions.First(q => q.Id == id).Options;
+        void Bind(TextBlock label, ComboBox combo, string id)
+        {
+            var q = AdoptGuide.HardwareQuestions.First(x => x.Id == id);
+            label.Text = Loc.T(q.Question);
+            combo.ToolTip = Loc.T(q.Hint);
+            combo.ItemsSource = q.Options;
+        }
     }
 
     /// <summary>
@@ -160,7 +168,9 @@ internal sealed partial class GuideWindow : Window
             nameof(HwFans) => HwFansOther,
             nameof(HwLights) => HwLightsOther,
             nameof(HwKeyboard) => HwKeyboardOther,
-            nameof(HwVendor) => HwVendorOther,
+            nameof(HwKeyboardColor) => HwKeyboardColorOther,
+            nameof(HwVendorFan) => HwVendorFanOther,
+            nameof(HwPerf) => HwPerfOther,
             _ => null,
         };
         if (other is null) return;
@@ -176,13 +186,14 @@ internal sealed partial class GuideWindow : Window
         return sel == AdoptGuide.HardwareOther ? other.Text : sel;
     }
 
-    /// <summary>把四问的控件恢复成初始（没选、没填）。</summary>
+    /// <summary>把六问的控件恢复成初始（没选、没填）。</summary>
     private void ResetHardware()
     {
         foreach (var (combo, other) in new[]
                  {
                      (HwFans, HwFansOther), (HwLights, HwLightsOther),
-                     (HwKeyboard, HwKeyboardOther), (HwVendor, HwVendorOther),
+                     (HwKeyboard, HwKeyboardOther), (HwKeyboardColor, HwKeyboardColorOther),
+                     (HwVendorFan, HwVendorFanOther), (HwPerf, HwPerfOther),
                  })
         {
             combo.SelectedIndex = -1;
@@ -193,7 +204,7 @@ internal sealed partial class GuideWindow : Window
     }
 
     /// <summary>
-    /// 提交硬件问卷答案。四问都写进采集包（空串 = 跳过，与"没问"分开），
+    /// 提交硬件问卷答案。六问都写进采集包（空串 = 跳过，与"没问"分开），
     /// 然后结束观察 —— 用户不用再回去点「结束」。
     /// </summary>
     private void HardwareSubmit_Click(object sender, RoutedEventArgs e)
@@ -203,7 +214,9 @@ internal sealed partial class GuideWindow : Window
         _api.GuideAnswer("fans", AnswerOf(HwFans, HwFansOther));
         _api.GuideAnswer("lights", AnswerOf(HwLights, HwLightsOther));
         _api.GuideAnswer("keyboard", AnswerOf(HwKeyboard, HwKeyboardOther));
-        _api.GuideAnswer("vendor", AnswerOf(HwVendor, HwVendorOther));
+        _api.GuideAnswer("keyboard_color", AnswerOf(HwKeyboardColor, HwKeyboardColorOther));
+        _api.GuideAnswer("vendor_fan", AnswerOf(HwVendorFan, HwVendorFanOther));
+        _api.GuideAnswer("perf", AnswerOf(HwPerf, HwPerfOther));
 
         HardwareSubmit.IsEnabled = false;
         StepTitle.Text = Loc.T("答案已记下");
