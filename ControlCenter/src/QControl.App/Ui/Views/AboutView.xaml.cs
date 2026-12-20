@@ -296,6 +296,12 @@ public partial class AboutView : UserControl
     /// <summary>四段进度的格子（构造时按 XAML 里的顺序填，别在这里 new 一堆 Border）。</summary>
     private Border[] _adoptSegs = [];
 
+    /// <summary>这一轮是否包含「引导原厂」那一段（跳过引导 / 没装原厂时进度条只画 3 段）。</summary>
+    private bool _adoptGuideExpected = true;
+
+    /// <summary>跳过引导时的三段进度名（对应后端步号 1 采样 / 2 验证写入 / 4 生成档案）。</summary>
+    private static readonly string[] NoGuideStepNames = ["采样", "验证写入", "生成档案"];
+
     /// <summary>已经启动脉动动画的那一段（-1 = 没有）。见 <see cref="PaintAdoptProgress"/>。</summary>
     private int _pulseStep = -1;
 
@@ -563,6 +569,8 @@ public partial class AboutView : UserControl
             AdoptHint.Text = gate == VendorGate.SkipGuide || !installed
                 ? Loc.T("全程约 2 分钟（不引导原厂，只采本机这一段）")
                 : Loc.T("全程约 2 分半；中途会提示你打开原厂控制中心，照小窗点几步");
+            // 跳过引导（自己点的或这台没装原厂）⇒ 进度条不出现「引导原厂」那一段。
+            _adoptGuideExpected = gate != VendorGate.SkipGuide && installed && observeSeconds > 0;
             AdoptProgressBox.Visibility = Visibility.Visible;
             RenderAdoptProgress(1, Loc.T("读机型信息…"));
             StartAdoptPoll();
@@ -790,28 +798,53 @@ public partial class AboutView : UserControl
     {
         if (_adoptSegs.Length == 0) return;
 
-        for (var i = 0; i < _adoptSegs.Length; i++)
+        var names = _adoptGuideExpected ? QControl.App.MachineAdopt.StepNames : NoGuideStepNames;
+        // 跳过引导时后端的第 3 步不存在（步号 1/2/4 映射到展示 1/2/3）
+        var shownStep = _adoptGuideExpected ? step : Math.Min(step, names.Length);
+        var segs = _adoptGuideExpected
+            ? _adoptSegs
+            : new[] { _adoptSegs[0], _adoptSegs[1], _adoptSegs[3] };
+
+        // 段数跟着这一轮真的会走的步骤变（跳过引导时没有「引导原厂」那一段）
+        if (AdoptSegGrid.ColumnDefinitions.Count != segs.Length)
         {
-            var seg = _adoptSegs[i];
+            AdoptSegGrid.ColumnDefinitions.Clear();
+            for (var c = 0; c < segs.Length; c++)
+                AdoptSegGrid.ColumnDefinitions.Add(new ColumnDefinition
+                {
+                    Width = new GridLength(1, GridUnitType.Star),
+                });
+        }
+        foreach (var s in _adoptSegs) s.Visibility = Visibility.Collapsed;
+        for (var i = 0; i < segs.Length; i++)
+        {
+            segs[i].Visibility = Visibility.Visible;
+            Grid.SetColumn(segs[i], i);
+            segs[i].Margin = new Thickness(0, 0, i == segs.Length - 1 ? 0 : 3, 0);
+        }
+
+        for (var i = 0; i < segs.Length; i++)
+        {
+            var seg = segs[i];
             var n = i + 1;
 
             // ⚠️ 只在"当前段变了"时才清动画。这段进度每 300ms 轮询重画一次，
             //    旧写法每拍 `BeginAnimation(null)` + 新建 720ms `Forever` 动画 ⇒
             //    呼吸被每 300ms 掐断，看到的是 1↔0.85 闪跳（"当前段一直在闪"），
             //    还每秒白建三条动画时钟。
-            var keepPulse = n == step && _pulseStep == step;
+            var keepPulse = n == shownStep && _pulseStep == shownStep;
             if (!keepPulse)
             {
                 seg.BeginAnimation(OpacityProperty, null);   // 清掉上一帧的脉动
                 seg.Opacity = 1;
             }
 
-            if (n < step)
+            if (n < shownStep)
             {
                 seg.SetResourceReference(Border.BackgroundProperty, "AccBrush");
                 seg.Opacity = 0.5;                      // 走完的段：压暗，别和"正在做"抢眼
             }
-            else if (n == step)
+            else if (n == shownStep)
             {
                 seg.SetResourceReference(Border.BackgroundProperty, "AccBrush");
                 // 脉动只在 0.85~1：当前格必须始终比"已完成"(0.5) 亮一档，
@@ -830,12 +863,12 @@ public partial class AboutView : UserControl
             }
         }
 
-        var names = QControl.App.MachineAdopt.StepNames;
-        _pulseStep = step;
-        var head = step >= 1 && step <= names.Length ? $"{step}/{names.Length} {names[step - 1]}" : "";
-        // 第 3 段把阶段文本挪到下面那行显眼的提示里（它带「还剩 N 秒」倒计时），
+        _pulseStep = shownStep;
+        var head = shownStep >= 1 && shownStep <= names.Length ? $"{shownStep}/{names.Length} {names[shownStep - 1]}" : "";
+        // 引导那一段（第 3 段）把阶段文本挪到下面那行显眼的提示里（它带「还剩 N 秒」倒计时），
         // 进度行只留"3/4 引导原厂"—— 否则同一句倒计时会在两行里各显示一遍。
-        var stageGoesToHint = step == 3 && stage is { Length: > 0 };
+        var guideStage = _adoptGuideExpected && shownStep == 3;
+        var stageGoesToHint = guideStage && stage is { Length: > 0 };
         AdoptProgressText.Text = stageGoesToHint
             ? head
             : stage is { Length: > 0 }
@@ -848,7 +881,7 @@ public partial class AboutView : UserControl
         // 提示行直接念后端交来的阶段文本：它自带「还剩 N 秒」倒计时（每半秒刷新），
         // 不用在这里解析字符串，也不会出现两行数字对不上。
         // ⚠️ 用户已经按了「结束」就不再改这行：否则"正在结束"会被改回"请打开原厂"。
-        if (step == 3 && !_adoptStopping)
+        if (guideStage && !_adoptStopping)
         {
             AdoptHint.Text = stageGoesToHint
                 ? stage!.TrimEnd('…')
@@ -858,7 +891,7 @@ public partial class AboutView : UserControl
 
         // 标定阶段（1~2 段）原厂本该是关的：被计划任务/服务拉回来就当场给一颗按钮退掉。
         // 第 3 段反过来要它在跑，所以那时不显示。
-        AdoptVendorButton.Visibility = step is >= 1 and <= 2 && _api.VendorEcRunning
+        AdoptVendorButton.Visibility = shownStep is >= 1 and <= 2 && _api.VendorEcRunning
             ? Visibility.Visible
             : Visibility.Collapsed;
     }

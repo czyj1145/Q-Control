@@ -261,7 +261,7 @@
                    不是把总时长平均切开凑的百分比 —— 编出来的进度条本项目不做。
                    采集期间才出现；结束后收掉，位置让给一行结论。 -->
               <StackPanel x:Name="AdoptProgressBox" Margin="0,10,0,0" Visibility="Collapsed">
-                <Grid Height="4">
+                <Grid x:Name="AdoptSegGrid" Height="4">
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
