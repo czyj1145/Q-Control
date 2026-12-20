@@ -852,12 +852,12 @@ public class AdoptGuideTests
 
         Assert.Contains("几把风扇", byId["fans"].Question);
         Assert.Contains("多选", byId["lights"].Question);
-        // 灯光题是多选：Logo 灯 / 尾灯 / A 面灯条各自一项 + 全都没有（与其它互斥）
+        // 灯光题是多选：Logo 灯 / 尾灯各自一项 + 全都没有（与其它互斥）+ 其他（填别的灯）
         Assert.True(byId["lights"].Multi);
         Assert.Contains("Logo 灯", byId["lights"].Options);
         Assert.Contains("尾灯", byId["lights"].Options);
-        Assert.Contains("A 面灯条", byId["lights"].Options);
         Assert.Contains(AdoptGuide.HardwareAllNone, byId["lights"].Options);
+        Assert.DoesNotContain("A 面灯条", byId["lights"].Options);   // 2026-12-20 用户：去掉，有的填其他
         Assert.All(AdoptGuide.HardwareQuestions.Where(q => q.Id != "lights"), q => Assert.False(q.Multi, q.Id));
         Assert.Contains("分区", byId["keyboard"].Question);
         Assert.Contains("A/B/C", byId["keyboard"].Question);
