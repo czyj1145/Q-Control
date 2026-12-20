@@ -97,6 +97,11 @@ public sealed class FanCurveEngineTests
             Releases++;
             _applied[0] = _applied[1] = _applied[2] = null;   // 交回后 EC 里不再有"我们钉的值"
         }
+
+        /// <summary>接管心跳清 0x0206 缓存的次数。</summary>
+        public int ControlCacheResets { get; private set; }
+
+        public void ResetFanControlCache() => ControlCacheResets++;
     }
 
     /// <summary>建一个引擎 + 一条固定曲线。时间由 `now` 变量控制。</summary>
@@ -179,6 +184,132 @@ public sealed class FanCurveEngineTests
         var (e, hw, _) = Make(cpu: null, gpu: null);
         Assert.True(e.Step());
         Assert.Empty(hw.Writes);
+    }
+
+    [Fact]
+    public void 连续18秒无有效温度后交回固件_温度恢复后重新接管()
+    {
+        var (e, hw, now) = Make(cpu: 60, gpu: 55);
+        Assert.True(e.Step());
+        var writes = hw.Writes.Count;
+        var gpuWrites = hw.GpuWrites.Count;
+        Assert.True(writes > 0);
+        Assert.Equal(0, hw.Releases);
+        Assert.False(e.TempFailSafe);
+
+        hw.Cpu = null;
+        hw.Gpu = null;
+        now[0] += 10;
+        Assert.True(e.Step());                       // 计时起点
+        Assert.Equal(0, hw.Releases);
+        Assert.False(e.TempFailSafe);
+
+        now[0] += 17.9;
+        Assert.True(e.Step());                       // 17.9 秒 < 18 秒
+        Assert.Equal(0, hw.Releases);
+
+        now[0] += 0.1;
+        Assert.True(e.Step());                       // 满 18 秒：交回固件并停写
+        Assert.Equal(1, hw.Releases);
+        Assert.True(e.TempFailSafe);
+        Assert.Null(hw.DutyApplied);
+        Assert.Null(e.LastDuty);
+        Assert.Equal(writes, hw.Writes.Count);       // 交回本身不写目标值
+        Assert.Equal(gpuWrites, hw.GpuWrites.Count);
+
+        now[0] += 60;
+        Assert.True(e.Step());                       // 继续无温度：不重复交回、不写
+        Assert.Equal(1, hw.Releases);
+        Assert.Equal(writes, hw.Writes.Count);
+
+        hw.Cpu = 60;
+        hw.Gpu = 55;
+        now[0] += 1;
+        Assert.True(e.Step());                       // 温度恢复：重新接管并写回目标
+        Assert.False(e.TempFailSafe);
+        Assert.Equal(writes + 1, hw.Writes.Count);
+        Assert.Equal(gpuWrites + 1, hw.GpuWrites.Count);
+        Assert.Equal(1, hw.Releases);
+        Assert.Equal(55, e.LastDuty);
+    }
+
+    [Fact]
+    public void 无温度计时在温度恢复后清零再重新计时()
+    {
+        var (e, hw, now) = Make(cpu: 60, gpu: 55);
+        Assert.True(e.Step());
+
+        hw.Cpu = null;
+        hw.Gpu = null;
+        Assert.True(e.Step());                       // t=1000，开始计时
+        now[0] += 10;
+        Assert.True(e.Step());                       // 10 秒
+        Assert.Equal(0, hw.Releases);
+
+        hw.Cpu = 60;
+        hw.Gpu = 55;
+        now[0] += 1;
+        Assert.True(e.Step());                       // 温度恢复（目标未变），计时清零
+        Assert.Equal(0, hw.Releases);
+
+        hw.Cpu = null;
+        hw.Gpu = null;
+        now[0] += 1;
+        Assert.True(e.Step());                       // 重新开始计时（t=1012）
+        now[0] += 17;
+        Assert.True(e.Step());                       // 17 秒，不应交回
+        Assert.Equal(0, hw.Releases);
+
+        now[0] += 1;
+        Assert.True(e.Step());                       // 满 18 秒
+        Assert.Equal(1, hw.Releases);
+        Assert.True(e.TempFailSafe);
+    }
+
+    [Fact]
+    public void 没写过目标时无温度只进入安全态_不发交回命令()
+    {
+        var (e, hw, now) = Make(cpu: null, gpu: null);
+        Assert.True(e.Step());
+        now[0] += 18;
+        Assert.True(e.Step());
+
+        Assert.Equal(0, hw.Releases);                // 没钉过目标，无需交回
+        Assert.True(e.TempFailSafe);
+        Assert.Empty(hw.Calls);
+
+        hw.Cpu = 60;
+        hw.Gpu = 55;
+        now[0] += 1;
+        Assert.True(e.Step());
+        Assert.False(e.TempFailSafe);
+        Assert.NotEmpty(hw.Writes);                  // 温度恢复后正常写入
+    }
+
+    [Fact]
+    public void 运行时每10秒接管心跳重写目标并清接管缓存()
+    {
+        var (e, hw, now) = Make(cpu: 60, gpu: 55);
+        e.Running = true;                            // 模拟曲线线程在跑（Step 直调默认 false）
+        Assert.True(e.Step());
+        Assert.Single(hw.Writes);
+        Assert.Equal(0, hw.ControlCacheResets);
+
+        now[0] += 9;
+        Assert.True(e.Step());                       // 未到心跳，温度没变 ⇒ 不写
+        Assert.Single(hw.Writes);
+        Assert.Equal(0, hw.ControlCacheResets);
+
+        now[0] += 1;
+        Assert.True(e.Step());                       // 满 10 秒：重写目标并清 0x0206 缓存
+        Assert.Equal([55, 55], hw.Writes);
+        Assert.Equal(1, hw.ControlCacheResets);
+        Assert.Equal(2, hw.Calls.Count);
+
+        now[0] += 10;
+        Assert.True(e.Step());                       // 下一个心跳周期
+        Assert.Equal(3, hw.Calls.Count);
+        Assert.Equal(2, hw.ControlCacheResets);
     }
 
     [Fact]

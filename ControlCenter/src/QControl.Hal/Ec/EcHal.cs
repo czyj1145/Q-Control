@@ -1413,6 +1413,16 @@ public sealed class EcHal : IDisposable
         lock (_fanOpLock) return ReleaseToEcCore();
     }
 
+    /// <summary>
+    /// 接管心跳前清掉「0x0206 已写过」的进程内缓存，让下一次 <see cref="SetFans"/>
+    /// 重新走 <see cref="EnsureFanControl"/> 并写 <c>0x0206=1</c>。
+    /// 固件或睡眠唤醒可能把接管标志和 UFA 目标一起清掉，只在缓存为真时写 UFA 不会恢复接管。
+    /// </summary>
+    public void ResetFanControlCache()
+    {
+        lock (_fanCtlLock) _fanControlTaken = false;
+    }
+
     private JsonObject ReleaseToEcCore()
     {
         var fanSub = Sub("fan");

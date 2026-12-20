@@ -31,6 +31,18 @@ public sealed class FanCurveEngine : IDisposable
     public const int FailHaltRounds = 30;
 
     /// <summary>
+    /// 连续这么多秒没有任何有效温度读数时，主动把风扇交回 EC 固件并停写。
+    /// 否则曲线线程继续"运行中"，EC 却仍钉在最后一次 UFA 目标上，无法随固件内部温度保护升速。
+    /// </summary>
+    public const double NoTempReleaseSeconds = 18.0;
+
+    /// <summary>
+    /// 接管心跳周期：温度稳定、目标没变时也定期重新下发并重写 0x0206=1。
+    /// 固件或睡眠唤醒可能清掉接管标志与 UFA 目标，只在目标变化时写会漏掉这种情况。
+    /// </summary>
+    public const double ControlHeartbeatSeconds = 10.0;
+
+    /// <summary>
     /// 温度读数合理区间，**开区间**：之外一律当无效。
     ///
     /// EC 回全 0 buffer 时 `cpu_temp = 0` 是"合法解析值"但只可能是坏数据 ——
@@ -69,6 +81,7 @@ public sealed class FanCurveEngine : IDisposable
         _now = now ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0);
         _sleep = sleep;
         _lastWrite = 0.0;
+        _lastHeartbeat = _now();
     }
 
     // ================================================================ 状态
@@ -125,7 +138,15 @@ public sealed class FanCurveEngine : IDisposable
     public string? LastError { get; private set; }
 
     private double _lastWrite;
+    private double _lastHeartbeat;
     private int _failStreak;
+
+    /// <summary>连续无有效温度的起点；有任意一路有效温度或正式下发后清空。</summary>
+    private double? _noTempSince;
+    private bool _tempFailSafe;
+
+    /// <summary>当前是否因连续无有效温度已交回固件（等待温度恢复后重新接管）。</summary>
+    public bool TempFailSafe => _tempFailSafe;
 
     /// <summary>
     /// SYS 温度"是镜像"的票数 / 例外票数（见 <see cref="Step"/> 里那段判别）。
@@ -1120,6 +1141,9 @@ public sealed class FanCurveEngine : IDisposable
             //    接管是用户明确要求的动作，和 `ApplyModeCurve()` / 切固定档一样
             //    应当立刻生效；节流是给**连续调速**用的，不该跨接管边界延续。
             _lastWrite = 0.0;
+            _lastHeartbeat = _now();
+            _noTempSince = null;
+            _tempFailSafe = false;
 
             var gen = ++_gen;
 
@@ -1203,6 +1227,8 @@ public sealed class FanCurveEngine : IDisposable
             LastDuty = null;
             LastDutyGpu = null;
             LastDutySys = null;
+            _noTempSince = null;
+            _tempFailSafe = false;
             var stuck = hadManual && released is false;
             LastError = stuck ? $"交回固件失败（风扇停在原值）：{err}" : null;
 
@@ -1233,6 +1259,8 @@ public sealed class FanCurveEngine : IDisposable
         //    会拿它做迟滞比较 —— 落在迟滞带内就不写这一路，而同一帧里 CPU/GPU 的写入
         //    又会顺手把 SYS 顶成"上一笔那个旧值"，于是它一直停在一个早就过期的目标上。
         LastDutySys = null;
+        _noTempSince = null;
+        _tempFailSafe = false;
         Protecting = false;
         ProtectTemp = null;
         YieldHw = false;
@@ -1639,7 +1667,30 @@ public sealed class FanCurveEngine : IDisposable
             var sysCurve = CurveSys;
             var sysControlled = sysOk && sysCurve.Count > 0;
 
-            if (!cpuOk && !gpuOk && !sysControlled) return true;
+            if (!cpuOk && !gpuOk && !sysControlled)
+            {
+                HandleNoValidTemp(gen);
+                return true;
+            }
+
+            // 有任意一路有效温度：清掉"无有效温度"的计时；若之前已为安全交回固件，
+            // 清掉旧目标与节流，让本拍按正常曲线重新接管。
+            if (_noTempSince is not null || _tempFailSafe)
+            {
+                _noTempSince = null;
+                if (_tempFailSafe)
+                {
+                    _tempFailSafe = false;
+                    LastDuty = null;
+                    LastDutyGpu = null;
+                    LastDutySys = null;
+                    Protecting = false;
+                    ProtectTemp = null;
+                    _lastWrite = 0.0;
+                    _lastHeartbeat = _now();
+                    Console.WriteLine(Loc.T("[fancurve] 温度读数恢复，软件曲线重新接管"));
+                }
+            }
 
             LastTempCpu = cpuOk ? cpu : null;
             LastTempGpu = gpuOk ? gpu : null;
@@ -1711,15 +1762,27 @@ public sealed class FanCurveEngine : IDisposable
             //    变成负数后，旧写法 `>= MinInterval` 会**在整个回拨区间里恒为 false** ——
             //    曲线显示"运行中"、duty 纹丝不动，连温度墙都进不去（它同样被这里门控）。
             //    负值一律当作"早该写了"。
-            var sinceWrite = _now() - _lastWrite;
+            var nowTs = _now();
+            var sinceWrite = nowTs - _lastWrite;
             var enoughTime = sinceWrite < 0 || sinceWrite >= MinInterval;
+
+            // 接管心跳：即使温度稳定、目标没变，也每 10 秒重新确认一次。
+            // 固件或睡眠唤醒可能把 0x0206 接管标志和 0x0205 目标一起清掉；只在目标变化时写
+            // 会一直停在"运行中"而 EC 已回到固件控制。先清接管缓存，下一次 SetFans 会重写 0x0206=1。
+            var hbElapsed = nowTs - _lastHeartbeat;
+            var heartbeatDue = Running
+                               && (hbElapsed < 0 || hbElapsed >= ControlHeartbeatSeconds)
+                               && (dutyCpu is not null || dutyGpu is not null || dutySys is not null);
+            if (heartbeatDue) _hw.ResetFanControlCache();
 
             // 温度保护是**跳变**，不参与缓调节流：进入保护那一拍就要拉满。
             // （旧实现保护也要等满 min_interval，最长 6 秒后才真升速 —— 而这 6 秒正是最热的时候。）
             if (Protecting && (needCpu || needGpu || needSys)) enoughTime = true;
+            if (heartbeatDue) enoughTime = true;
 
-            if ((needCpu || needGpu || needSys) && enoughTime)
+            if ((needCpu || needGpu || needSys || heartbeatDue) && enoughTime)
             {
+                int? sysSlot;
                 // 闸内再确认代际：检查与写入必须原子，否则 Stop 可能在两者之间插进来
                 // 完成交回，然后这笔写入把 UFA 又盖回去（见 _hwGate 注释）。
                 lock (_hwGate)
@@ -1728,6 +1791,7 @@ public sealed class FanCurveEngine : IDisposable
                     if (!StillOwner(gen)) return false;
 
                     // 没变的那路传 null ⇒ EcHal 保持 EC 里的当前值，不会把另一路刷下来。
+                    // 心跳时把当前有效目标全部重写，让 EC 丢掉的 UFA 恢复。
                     //
                     // ⚠️ **SYS 是例外**（2026-12-10 修）：`EcHal.SetFans(sys: null)` 不是
                     //    "别动这一路"——三风扇机型会把它改成 `max(CPU, GPU)`，两风扇写 255。
@@ -1736,13 +1800,19 @@ public sealed class FanCurveEngine : IDisposable
                     //    "系统风扇跟着 CPU 跑、SYS 曲线没生效"）。
                     //    只要这一路归我们管就**始终带上目标值**：没到迟滞就沿用上一笔写过的值，
                     //    既不改动它、也不让同一帧里的 CPU 写入顺手把它改掉。
-                    var sysSlot = sysControlled ? (needSys ? dutySys : LastDutySys ?? dutySys) : null;
-                    _hw.SetFans(needCpu ? dutyCpu : null, needGpu ? dutyGpu : null, sysSlot);
+                    sysSlot = sysControlled
+                        ? ((needSys || heartbeatDue) ? dutySys : (LastDutySys ?? dutySys))
+                        : null;
+                    _hw.SetFans((needCpu || heartbeatDue) && dutyCpu is not null ? dutyCpu : null,
+                                (needGpu || heartbeatDue) && dutyGpu is not null ? dutyGpu : null,
+                                sysSlot);
                 }
-                if (needCpu) LastDuty = dutyCpu!.Value;
-                if (needGpu) LastDutyGpu = dutyGpu!.Value;
-                if (needSys) LastDutySys = dutySys!.Value;
-                _lastWrite = _now();
+                if ((needCpu || heartbeatDue) && dutyCpu is not null) LastDuty = dutyCpu!.Value;
+                if ((needGpu || heartbeatDue) && dutyGpu is not null) LastDutyGpu = dutyGpu!.Value;
+                if (sysControlled && (needSys || heartbeatDue) && sysSlot is not null)
+                    LastDutySys = sysSlot.Value;
+                _lastWrite = nowTs;
+                _lastHeartbeat = nowTs;
                 LastError = null;
                 _failStreak = 0;
 
@@ -1774,6 +1844,48 @@ public sealed class FanCurveEngine : IDisposable
             }
             return true;
         }
+    }
+
+    /// <summary>
+    /// 没有任何一路有效温度时的安全兜底：计时达到 <see cref="NoTempReleaseSeconds"/>
+    /// 就主动交回 EC 固件，避免 UFA 停在最后一次写入的低目标上。
+    /// 温度恢复后由 <see cref="Step"/> 重新接管；期间曲线线程继续运行以等待读数。
+    /// </summary>
+    private void HandleNoValidTemp(int gen)
+    {
+        var now = _now();
+        if (_noTempSince is null || now < _noTempSince.Value) _noTempSince = now;
+        if (_tempFailSafe) return;
+        if (now - _noTempSince.Value < NoTempReleaseSeconds) return;
+
+        // 没写过 UFA（或已交回过）：EC 本来就由固件调速，不需要发交回命令。
+        if (_hw.DutyApplied is null)
+        {
+            _tempFailSafe = true;
+            LastDuty = null;
+            LastDutyGpu = null;
+            LastDutySys = null;
+            _lastWrite = 0.0;
+            _lastHeartbeat = now;
+            Console.WriteLine(Loc.T("[fancurve] 连续 18 秒没有有效温度读数，保持 EC 固件调速；温度恢复后重新接管"));
+            return;
+        }
+
+        lock (_hwGate)
+        {
+            if (!StillOwner(gen)) return;
+            _hw.ReleaseToEc();
+        }
+
+        _tempFailSafe = true;
+        LastDuty = null;
+        LastDutyGpu = null;
+        LastDutySys = null;
+        Protecting = false;
+        ProtectTemp = null;
+        _lastWrite = 0.0;
+        _lastHeartbeat = now;
+        Console.WriteLine(Loc.T("[fancurve] 连续 18 秒没有有效温度读数，已交回 EC 固件并停写；温度恢复后重新接管"));
     }
 
     // ================================================================ 温度选择

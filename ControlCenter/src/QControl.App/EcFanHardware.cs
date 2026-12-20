@@ -101,6 +101,9 @@ internal sealed class EcFanHardware(EcHal ec) : IFanHardware
         }
     }
 
+    /// <summary>接管心跳前清掉 0x0206 缓存，让下一次 SetFans 重新写 0x0206=1。</summary>
+    public void ResetFanControlCache() => ec.ResetFanControlCache();
+
     public (double? Cpu, double? Gpu) Temps(TimeSpan maxAge)
     {
         var st = ec.CachedStatus(maxAge);

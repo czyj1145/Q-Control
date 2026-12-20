@@ -1251,6 +1251,12 @@ public sealed partial class AppState
             .Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null);
         var reason = EcContention.Reason(names);
 
+        // 进程名单是主判据；FanControlStatus=1 是辅助证据：原厂进程名不在名单里、
+        // 但运行中把标志置 1 ⇒ 同样暂停 EC 通信。
+        var oemFanStatus = OemFanOwnershipRegistry.ReadStatus();
+        if (_oemFanClaim.Observe(oemFanStatus, allowClaim: reason is null) && reason is null)
+            reason = Loc.T("原厂控制中心已重新启用风扇控制（FanControlStatus=1）：暂停全部 EC 通信，待原厂关闭风扇控制后恢复。");
+
         if (string.Equals(reason, _ecBlock, StringComparison.Ordinal)) return;
 
         // 只在**原厂退出**（非 null → null）时补做被推迟的接管；

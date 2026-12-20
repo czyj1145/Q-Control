@@ -64,6 +64,51 @@ public sealed class EcContentionTests
         Assert.DoesNotContain("hkeyuserps.exe", EcContention.EcClients);
     }
 
+    [Fact]
+    public void 原厂风扇状态_首个样本只建基线_不把遗留值当成接管()
+    {
+        var t = new OemFanOwnershipTracker();
+        Assert.False(t.Observe(1));                  // 启动时遗留的 1：只记基线
+        Assert.False(t.Claimed);
+        Assert.False(t.Observe(1));                  // 仍为 1，不是新的接管
+        Assert.False(t.Observe(0));                  // 回 0
+        Assert.False(t.Claimed);
+    }
+
+    [Fact]
+    public void 原厂风扇状态_运行中从0变1记为接管_回到0解除()
+    {
+        var t = new OemFanOwnershipTracker();
+        Assert.False(t.Observe(0));
+        Assert.True(t.Observe(1));                   // 0 → 1：原厂重新启用
+        Assert.True(t.Claimed);
+        Assert.True(t.Observe(1));                   // 维持
+        Assert.False(t.Observe(0));                  // 回 0：解除
+        Assert.False(t.Claimed);
+    }
+
+    [Fact]
+    public void 原厂风扇状态_读不到不改变已有判定()
+    {
+        var t = new OemFanOwnershipTracker();
+        Assert.False(t.Observe(0));
+        Assert.True(t.Observe(1));
+        Assert.True(t.Observe(null));                // 读失败保持接管判定
+        Assert.True(t.Claimed);
+        Assert.True(t.Observe(null, allowClaim: false)); // 无新样本，不清已有判定
+    }
+
+    [Fact]
+    public void 原厂风扇状态_进程名单已拦截时不让余值继续封锁()
+    {
+        var t = new OemFanOwnershipTracker();
+        Assert.False(t.Observe(0));
+        Assert.False(t.Observe(1, allowClaim: false));   // 已知原厂进程在跑，由名单拦截
+        Assert.False(t.Claimed);
+        Assert.False(t.Observe(1));                      // 进程退出后余值仍为 1，不额外封锁
+        Assert.False(t.Claimed);
+    }
+
     private static int CountOccurrences(string haystack, string needle, StringComparison cmp)
     {
         var n = 0;

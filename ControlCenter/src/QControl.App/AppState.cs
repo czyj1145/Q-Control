@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using QControl.Core.Devices;
+using QControl.Core.Ec;
 using QControl.Core.FanCurve;
 using QControl.Core.History;
 using QControl.App.HotKey;
@@ -203,6 +204,12 @@ public sealed partial class AppState : IDisposable
     /// `volatile`：写线程（采样 / 退出原厂软件）改，采样线程和 HTTP 线程读。
     /// </summary>
     private volatile string? _ecBlock;
+
+    /// <summary>
+    /// 原厂 <c>FanControlStatus</c> 的辅助仲裁：运行中看到它从非 1 变成 1 时，
+    /// 即使原厂进程名没在名单里也暂停 EC 通信；已知原厂进程在跑时只看进程名单。
+    /// </summary>
+    private readonly OemFanOwnershipTracker _oemFanClaim = new();
 
     /// <summary>系统正在关机 / 重启 / 注销（见 <see cref="PrepareShutdown"/>）。</summary>
     private volatile bool _shuttingDown;

@@ -95,6 +95,18 @@ public interface IFanHardware
     /// </summary>
     void ReleaseToEc() { }
 
+    /// <summary>
+    /// 接管心跳时清掉「`0x0206` 接管标志已经写过」的进程内缓存，让下一次
+    /// <see cref="SetFans"/> 重新写 <c>0x0206=1</c>。
+    ///
+    /// <para>
+    /// 固件或睡眠唤醒可能同时清掉接管标志与 UFA 目标；如果缓存仍认为已接管，
+    /// 心跳写 UFA 时不会再补 <c>0x0206=1</c>，目标写进去也不生效。默认 no-op：
+    /// 没有接管标志概念的实现（测试桩）不受影响。
+    /// </para>
+    /// </summary>
+    void ResetFanControlCache() { }
+
     /// <summary>读温度。读数超过 <paramref name="maxAge"/> 视为没有（返回 null）。</summary>
     (double? Cpu, double? Gpu) Temps(TimeSpan maxAge);
 
