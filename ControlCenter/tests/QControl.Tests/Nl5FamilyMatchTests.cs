@@ -225,6 +225,9 @@ public class Nl5FamilyMatchTests
         Assert.DoesNotContain("固件不认用户自定义风扇", text);
         Assert.DoesNotContain("caps.fan_manual / fan_curve = false", text);
         Assert.Contains("写入失败", text);
+        Assert.Contains("adopt-ZERO-20261220-185137", text);
+        Assert.Contains("a0 = 512", text);
+        Assert.Contains("fan_sweep", text);
     }
 
     [Fact]
