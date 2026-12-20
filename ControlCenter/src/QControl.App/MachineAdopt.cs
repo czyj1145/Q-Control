@@ -45,7 +45,7 @@ internal static class MachineAdopt
     /// </summary>
     /// ⚠️ 顺序 = **实际执行顺序**（2026-12-06 起「引导原厂」在最后一段之前：
     ///    原厂在跑就要让出 EC，所以只能等本机这一段全做完再请它出场）。
-    public static readonly string[] StepNames = ["读偏移", "验证写入", "引导原厂", "生成档案"];
+    public static readonly string[] StepNames = ["采样", "验证写入", "引导原厂", "生成档案"];
 
     public static JsonObject Collect(AppState st, string version, int seconds, bool probe,
                                      int observeSeconds = 0, Action<string>? stage = null,
@@ -84,8 +84,12 @@ internal static class MachineAdopt
         if (CancelAbort() is { } cancelled) return cancelled;
         if (ContendedAbort() is { } aborted) return aborted;
 
-        // 3) 推断 + 草案
-        var advice = EcLayoutAdvisor.Advise(samples);
+        // 3) 布局**按隐星 G16 Pro（NL5 家族）标定**，不再从采样里推断偏移（2026-12-20 用户定：
+        //    CPU / GPU 风扇与温度偏移都按 G16 Pro，采集不再逐台"认偏移"—— 同模具布局固定，
+        //    推断只会把已知的东西再猜一遍，认不出还把 layout_verified 打成 false、温度不显示）。
+        //    采样段保留，只作逐帧读数证据写进包里。
+        var generic = EmbeddedData.ReadObject("devices/quanta-gmwmi-generic.json");
+        var advice = CalibratedAdvice(generic);
 
         // 3.4) 显卡模式的读侧证据：纯读（0x0203 + 显示拓扑），不写、不重启。
         //      切换要重启 ⇒ 观察会话抓不到写字，这一项程序验不了（2026-11-22 起按默认
@@ -129,40 +133,13 @@ internal static class MachineAdopt
             advice = EcLayoutAdvisor.WithBacklightProbe(advice, blOff, 4,
                 "写入 0/2 档后在同一偏移读回一致（写探针，不是值域猜的）");
 
-        // 3.51) 风扇扫速（2026-12-06）：自己把风扇拉满再降到 40%，采转速形状。
-        //       放在这里而不是引导那一段 —— 引导时原厂在跑、我们的 EC 读全停，
-        //       快照里没有转速字段（见 FanSweepProbe 的头注）。
-        //       ⚠️ 它要写风扇（0x0206 + UFA），所以必须排在时序自检之前：
-        //          那条自检测的是"读得多快"，前面写东西会让它测出的间隔不作数。
-        var sweepOut = FanSweepProbe.Run(st, probe, stage, () => st.ObserveStopRequested);
-        report["fan_sweep"] = sweepOut.Json.DeepClone();
-
-        // 扫速交还失败 ⇒ **再补一次**（2026-12-10）。
-        // 不补的后果：风扇钉在最后一档、`0x0206` 留在 EC 里，只有重启/睡眠唤醒能清；
-        // 而且采集一结束闸门就落下，之后再没有合法路径交还（ReleaseToEc 现在带 escape，
-        // 就是为了让这一次重试真的发得出去）。失败也要如实写进采集包。
-        if (sweepOut.Json["released"] is JsonValue relV && relV.TryGetValue<bool>(out var released) && !released)
-        {
-            try
-            {
-                st.Ec.ReleaseToEc();
-                sweepOut.Json["released"] = true;
-                sweepOut.Json["released_retry"] = true;
-                report["fan_sweep"] = sweepOut.Json.DeepClone();
-            }
-            catch (Exception e)
-            {
-                var ns = sweepOut.Json["notes"] as JsonArray ?? new JsonArray();
-                ns.Add("风扇交回固件重试仍失败（风扇可能停在最后一档，重启或睡眠唤醒可复位）：" + e.Message);
-                sweepOut.Json["notes"] = ns;
-                report["fan_sweep"] = sweepOut.Json.DeepClone();
-            }
-        }
+        // 3.51) 风扇扫速（2026-12-06）已撤（2026-12-20 用户定）：风扇偏移与归属都按隐星 G16 Pro
+        //       标定（fan1_rpm@12 ← CPU、fan2_rpm@16 ← GPU），不再拉满/降到 40% 去认形状 ——
+        //       那一段要写风扇（0x0206 + UFA），对未知固件还有卡住的风险，而结果本就固定。
+        //       （下面 3.5 段自检仍保留，写探针 / 时序自检的读数不受影响。）
 
         if (CancelAbort() is { } cancelled3) return cancelled3;
-        if (ContendedAbort() is { } aborted2) return aborted2;
-
-        var generic = EmbeddedData.ReadObject("devices/quanta-gmwmi-generic.json");
+        if (ContendedAbort() is { } aborted3) return aborted3;
 
         // 3.53) 时序与回显自检（纯读）：测出 `read_gap` 建议值与哪些读命令回显可校验。
         //       必须放在**最后** —— 前面几段会写 EC，那时测出来的间隔不作数。
@@ -304,7 +281,7 @@ internal static class MachineAdopt
                 // 不在这里 stage：紧接着的 Observe 会立刻返回并说同一件事（"…，跳过引导…"），
                 // 两条连着写只会让提示行抖一下、文案还重复。
                 vendorSkip = guidePlan;
-                Console.WriteLine("[adopt] 引导跳过："
+                Console.WriteLine(Loc.T("[adopt] 引导跳过：")
                                   + (guidePlan == VendorGuideStep.SkipStaleEntry ? "stale_entry" : "not_installed"));
             }
             else if (guidePlan == VendorGuideStep.WaitForUser)
@@ -443,22 +420,9 @@ internal static class MachineAdopt
         if (report["amd_power"] is JsonObject apVerdict)
             st.EnrichAmdPowerVerdict(apVerdict, observation);
 
-        // 3.95) 风扇转速：只用扫速那一段的样本 ——
-        //       引导里不再有风扇步骤（原厂在跑时我们整个让出了 EC，读不到转速），
-        //       形状样本全部来自采集前段的扫速（我们拉满→40%，最干净）。
-        //       靠"变速的形状"认（不是相关性，也不是值域瞎猜）。认出来就补 fan1/fan2，
-        //       连带把路数定下来 —— 这一步不写 EC，纯读。
-        var fanAll = new List<LayoutSample>(sweepOut.Samples);
-        var fanAdvice = FanLayoutAdvisor.Advise(fanAll, TakenSlots(advice), TempCmd(advice));
-        if (fanAdvice.Layout.Count > 0) advice = EcLayoutAdvisor.WithFans(advice, fanAdvice);
-
-        // 认出转速时它的 notes 已经并进 advice.Notes（会出现在报告的"还差什么/说明"里）；
-        // 没认出来时那些话只能走自检，否则"为什么没有转速"在包里一个字都看不到。
-        // 只有真跑过扫速（完整采集、管理员）才谈得上"样本不够"；
-        // 只读采集根本没扫，加这条只会让人以为采坏了。
-        if (fanAdvice.Layout.Count == 0 && sweepOut.Json["ran"] is JsonValue ranV
-            && ranV.TryGetValue<bool>(out var ran) && ran)
-            selfCheck.AddRange(fanAdvice.Notes);
+        // 3.95) 风扇转速：偏移与归属**按隐星 G16 Pro 标定**（fan1_rpm@12 ← CPU 风扇、
+        //       fan2_rpm@16 ← GPU 风扇），采集不再做扫速/认偏移（2026-12-20 用户定）。
+        //       下面的 fanAdvice 仅留给"未按此标定的旧流程"？—— 没有了：一律按标定布局。
 
         step(4);
         stage("生成档案…");
@@ -512,30 +476,15 @@ internal static class MachineAdopt
                 + "（SYS 路不在 0x0200 帧里，转速采样数不到它，只能单独读那条子命令）。");
         if (profile["adopt"] is JsonObject adoptFan)
         {
-            // 只读采集本来就一个字节都不写：风扇扫速与引导两路样本都不会有，
-            // 这时候摆一句"只拿到 0 个样本，这一段没标定"会让人以为采坏了。
-            // 换成"为什么没有"（2026-12-06）。
-            var fanNotes = new List<string>();
-            if (!probe && fanAll.Count == 0)
-                fanNotes.Add("只读采集不写风扇，风扇扫速也跳过：转速偏移按通用档案继承"
-                             + "（要在这台机器上标定，点「一键采集」）。");
-            else
-                fanNotes.AddRange(fanAdvice.Notes);
-            // 风扇扫速那一段没采到样本（samples=0）、但 layout 里确实有转速偏移时，
-            // 别让档案自己打架：上面 notes 写着"这一段没标定"，下面 layout 却列着 fan1/fan2。
-            // 口径写清：归属按 G16 Pro 标定（fan1←CPU / fan2←GPU），偏移来自档案继承。
-            var fansInLayout = advice.Layout.Keys.Count(k => k is "fan1_rpm" or "fan2_rpm" or "fan3_rpm");
-            if (fanAll.Count < FanLayoutAdvisor.MinSamples && fansInLayout > 0)
-                fanNotes.Add("转速偏移不是风扇扫速那一段标出来的（那段只拿到 "
-                    + fanAll.Count + " 个样本）：按隐星 G16 Pro 标定沿用 fan1←CPU / fan2←GPU。");
-
             adoptFan["fan_rpm"] = new JsonObject
             {
                 ["count"] = fanCount,
                 ["declared"] = declaredFans,
-                ["samples"] = fanAll.Count,
+                ["samples"] = samples.Count,
                 ["layout"] = FanLayoutJson(advice.Layout),
-                ["notes"] = ToArray(fanNotes),
+                ["notes"] = new JsonArray(
+                    "转速偏移与归属按隐星 G16 Pro 标定：fan1_rpm@12 ← CPU 风扇、fan2_rpm@16 ← GPU 风扇；"
+                    + "采集不再做风扇扫速 / 认偏移。"),
                 // 归属按隐星 G16 Pro 标定：fan1←CPU / fan2←GPU（不做负载采样）
                 ["roles_decided"] = true,
             };
@@ -603,20 +552,19 @@ internal static class MachineAdopt
         report["gfx_probe"] = gfxProbe.DeepClone();
         if (observation is not null) report["observation"] = observation;
 
-        // 风扇转速单独一块：它是唯一靠"变速的形状"认出来的东西（不是相关性），
-        // 与 samples 那套判据不是一回事，复核时要能分开看。
+        // 风扇转速单独一块：偏移与归属按隐星 G16 Pro 标定（fan1_rpm@12 ← CPU、fan2_rpm@16 ← GPU），
+        // 采集不再做风扇扫速 / 认偏移（2026-12-20 用户定）。
         report["fan_rpm"] = new JsonObject
         {
-            // count = **采样能看到的**路数（只读 0x0200 帧）；declared = 档案/SKU 判出来的路数。
+            // count = 按标定布局的风扇路数；declared = 档案/SKU/0x0207 判出来的路数。
             // 三风扇机上两者会不相等（SYS 在 0x0207），草案按 declared 保留，见 3.51。
             ["count"] = fanCount,
             ["declared"] = declaredFans,
-            ["samples"] = fanAll.Count,
+            ["samples"] = samples.Count,
             ["layout"] = FanLayoutJson(advice.Layout),
-            ["notes"] = ToArray(fanAdvice.Notes),
-            // 认出来的那两路，把整段序列原样贴上：形状判定（而不是相关性）最容易出的错
-            // 是"把温度×100 这类平滑字段当成转速"，作者扫一眼数字量级就能否掉。
-            ["series"] = FanSeriesJson(fanAll, fanAdvice),
+            ["notes"] = new JsonArray(
+                "风扇转速偏移与归属按隐星 G16 Pro 标定（fan1_rpm@12 ← CPU 风扇、fan2_rpm@16 ← GPU 风扇）；"
+                + "采集不再做风扇扫速 / 认偏移。"),
         };
 
         // 风扇路数这一次**是谁说的**：运行档案 / 身份判定各一份。两者不一致时，
@@ -1157,19 +1105,17 @@ internal static class MachineAdopt
     // ================================================================ 采样
 
     /// <summary>
-    /// 每轮把"档案声明可读"的命令全读一遍，同时抓一帧原生参照。
+    /// 逐帧读一遍"档案声明可读"的命令，作为采集包里的读数证据。
     ///
-    /// 参照为什么是这三个：
-    ///   · CPU 功耗（PDH RAPL）—— 原生直读，是最普适的"负载"代理；
-    ///   · 显卡温度（NVML）—— 原生直读，比任何 EC 字段都可信；
-    ///   · CPU 温度（EC）—— 只有 layout 已经标定过的机器才有，属于加分项。
-    /// 三个都没有时不硬凑：<see cref="EcLayoutAdvisor"/> 会说"没参照，判不了"。
+    /// 2026-12-20 起**不再用来推断偏移**：布局按隐星 G16 Pro 标定（见 <see cref="CalibratedAdvice"/>），
+    /// 这里只是把 EC 帧原样存进包（samples），便于作者复核读数是否合理。
     /// </summary>
     private static (List<LayoutSample> Samples, JsonObject Refs, List<string> Notes) Sample(
         AppState st, int seconds, Action<string> stage)
     {
         var notes = new List<string>();
         var samples = new List<LayoutSample>();
+        // 不再推断偏移 ⇒ 原生参照不采（refs 三项固定 false，samples 里参照为 null）。
         var refs = new JsonObject { ["cpu_power"] = false, ["cpu_temp"] = false, ["gpu_temp"] = false };
 
         // 0x0207 不在这张表里，除非这台机器被证明有三风扇（见 EcReadGuard）：
@@ -1188,36 +1134,22 @@ internal static class MachineAdopt
             return (samples, refs, notes);
         }
 
-        // 每轮只读 `status`（温度/转速/背光都在这一帧里 —— 档案的 `layout` 也**只从它读**，
-        // 见 `EcHal.ReadStatus`），其它读命令每 5 轮才走一遍。
-        //
-        // ⚠️ 2026-11-16 试过"主命令每轮 + 其余命令轮转"，想让别的命令也拿到 ≥6 个样本，
-        //    结果在 NL5 上直接把 gpu_temp 标成了 `gpu_info@4`（那帧的 DAT2 确实是显卡温度，
-        //    但 layout 没有"来源命令"这一维，读的时候永远读 status ⇒ 显示成 CPU 温度）。
-        //    真机采集包 `adopt-20261116-183221` 就是活证据：cpu_temp 与 gpu_temp 都写成 @4。
-        //    ⇒ 在 layout 有来源命令之前，**别的命令的样本不许参与标定**：
-        //      这里不轮转，`EcLayoutAdvisor` 也只认 `status` 那一帧（双保险）。
-        //
+        // 每轮只读 `status`（温度/转速/背光都在这一帧里），其它读命令每 5 轮才走一遍。
         // 为什么不一轮全读：实测一轮全读 ≈ 3.5 秒（4 条命令 × WMI 往返 + min_gap），
-        // 14 秒才凑 4 帧，连 MinSamples 都到不了 —— 那这功能就等于"点了没用"。
+        // 14 秒才凑 4 帧，太慢。
         var statusName = reads.FirstOrDefault(r => r.Name == "status").Name;
         const int targetRounds = 16;
         var deadline = DateTime.UtcNow.AddSeconds(Math.Max(seconds * 2, 35));
         var lastTs = double.NaN;
-        var refsDone = false;           // 参照来源只提一次（见下面的注释）
-        var refsWarned = false;         // "两个参照都没读到"也只提一次
 
         while (samples.Count < targetRounds && DateTime.UtcNow < deadline
                && !st.ObserveStopRequested)   // 「结束」在采样段也要当场停（2026-12-06）
         {
             // 界面靠它显示真实进度（不是"转圈"）：采到第几帧是这段最慢的部分，
             // 用户得知道还要等多久，否则 20 秒的静默按钮会被当成卡死。
-            stage($"采样 {samples.Count + 1}/{targetRounds}（跑点负载更好认温度）…");
+            stage($"采样 {samples.Count + 1}/{targetRounds}…");
 
-            // ⚠️ 卡着快照的节拍走：参照值来自采样线程每秒刷新的那一帧，
-            //    若我们每 400ms 采一次，就会有几个样本共用同一个参照值 —— 相关性里
-            //    混进"阶梯状"的假象，实测把 CPU 温度判成了显卡温度（2026-10-31 真机踩到）。
-            //    等 `ts` 变了再采，保证一帧样本配一帧独立的参照。
+            // 卡着快照的节拍走（每秒一帧），别高频刷 EC 通道。
             var snap = WaitSnapshot(st, lastTs, 1500);
             if (snap is null) { Thread.Sleep(200); continue; }
             lastTs = Num(snap["ts"]) ?? lastTs;
@@ -1239,7 +1171,6 @@ internal static class MachineAdopt
                             (uint)Math.Max(0, Num(u["DAT4@12"]) ?? 0),
                             (uint)Math.Max(0, Num(u["DAT5@16"]) ?? 0),
                             (uint)Math.Max(0, Num(u["DAT6@20"]) ?? 0),
-                            // 数据区尾部：别的模具可能把温度/转速放这里（标定只在标准槽没结论时才看）
                             (uint)Math.Max(0, Num(u["DAT7@24"]) ?? 0),
                             (uint)Math.Max(0, Num(u["DAT8@28"]) ?? 0),
                         ];
@@ -1251,66 +1182,14 @@ internal static class MachineAdopt
             }
             if (frames.Count == 0) break;
 
-            double? cpuW = null, cpuT = null, gpuT = null;
-            bool layoutUnverified = false;
-            try
-            {
-                cpuW = Num(snap["cpu"]?["power"]);
-                gpuT = Num(snap["gpu"]?["temp"]);
-                layoutUnverified = snap["ec"]?["layout_unverified"] is JsonValue lv
-                                   && lv.TryGetValue<bool>(out var lu) && lu;
-                // CPU 温度参照**一律**直读 CPU 内部的 DTS（`HwCpuTempC` → MSR 0x1B1），
-                // 不用快照里的 `ec.cpu_temp`：
-                //   · 已标定机型：快照值现在就是同一个 DTS（见 FillEcFromNative），但
-                //     待验证的那一路是 EC 偏移，拿同一份数据当参照是循环论证；
-                //   · 未标定机型：2026-11-22 起它们借 `quanta-gmwmi-generic` 的偏移表读 EC，
-                //     快照里的 cpu_temp 有可能是**EC 自己读的**（偏移还没验证！）—— 那就是
-                //     拿自己证自己，逐帧完全相等 ⇒ 方差 0 ⇒ 相关系数算不出。
-                // DTS 是硅片内部读数、不经过 EC，才是干净的外部参照；读不到就留 null，
-                // 让报告说"判不了"。
-                cpuT = st.HwCpuTempC();
-            }
-            catch { /* 参照拿不到就留空，不猜 */ }
-
-            // 参照的来源必须写进报告：复核的人要知道 CPU 温度是**外部**读数，
-            // 而不是 EC 自己那个偏移 —— 后者会把"自证"包装成很强的相关性。
-            if (!refsDone && cpuT is not null)
-            {
-                refsDone = true;
-                notes.Add(layoutUnverified
-                    ? "CPU 温度参照来自 CPU 内部的 DTS（MSR 0x1B1，本机 EC 偏移未标定）："
-                      + "相关性照样算得出，但请按「外部参照」看待，不要当成 EC 自己的读数。"
-                    : "CPU 温度参照取自 CPU 内部的 DTS（MSR 0x1B1，**不是** EC 自己那个偏移）—— "
-                      + "已标定的机器上拿 EC 读数当参照是循环论证，算出来的相关会是假的 1.00。");
-            }
-            if (cpuT is null && cpuW is null && !refsWarned)
-            {
-                refsWarned = true;
-                notes.Add("CPU 温度与功耗两个参照都没读到（PawnIO 通道没通？）："
-                          + "温度偏移只剩「值域像不像℃」这一条弱证据，这次不据此下结论。");
-            }
-
-            refs["cpu_power"] = (bool)refs["cpu_power"]! || cpuW is not null;
-            refs["cpu_temp"] = (bool)refs["cpu_temp"]! || cpuT is not null;
-            refs["gpu_temp"] = (bool)refs["gpu_temp"]! || gpuT is not null;
-
-            samples.Add(new LayoutSample(
-                cpuW ?? double.NaN, cpuT ?? double.NaN, gpuT ?? double.NaN, frames));
+            samples.Add(new LayoutSample(double.NaN, double.NaN, double.NaN, frames));
         }
 
-        if (samples.Count > 0 && samples.Count < EcLayoutAdvisor.MinSamples)
-            notes.Add($"只采到 {samples.Count} 帧（要 {EcLayoutAdvisor.MinSamples} 帧才够算相关性）："
-                      + "EC 每次往返比预期慢，或这轮采集被打断。再采一次即可。");
-
-        if (!RefsAny(refs))
-            notes.Add("这段采样没有任何原生参照（CPU 功耗 / CPU 温度 / 显卡温度都没读到）—— "
-                      + "偏移只能靠值域猜，所以一个字都没写进档案。");
+        if (samples.Count > 0 && samples.Count < targetRounds)
+            notes.Add($"只采到 {samples.Count} 帧（预期 {targetRounds} 帧）：EC 往返比预期慢，或被提前结束。");
 
         return (samples, refs, notes);
     }
-
-    private static bool RefsAny(JsonObject refs)
-        => (bool)refs["cpu_power"]! || (bool)refs["cpu_temp"]! || (bool)refs["gpu_temp"]!;
 
     /// <summary>
     /// 把采样序列写成 json：每一帧 = 各读命令 7 个偏移的原始值 + 同刻的三个原生参照。
@@ -1452,7 +1331,7 @@ internal static class MachineAdopt
             if (stale)
                 sb.AppendLine("    残留不影响使用：那两条入口拉不起任何东西，Q-Control 也不碰它们；"
                               + "想清掉就去「任务计划程序」删掉 ControlCenter 任务、服务里删掉 hkosdservice。");
-            sb.AppendLine("    其余照做：身份 / 命令表 / 读数偏移 / 写入验证 / 风扇归属都在这份包里；"
+            sb.AppendLine("    其余照做：身份 / 命令表 / 标定偏移 / 写入验证 / 风扇归属都在这份包里；"
                           + "想补这三项，装上原厂再采一次（或作者按同模具别的机器复核）。");
             sb.AppendLine();
         }
@@ -1476,7 +1355,7 @@ internal static class MachineAdopt
         {
             sb.AppendLine("  只读采集能做到哪一步：");
             sb.AppendLine("    · 认机型 —— 按注册表项目号出 match 规则，同模具的机器共用这一份；");
-            sb.AppendLine("    · 读数回来 —— 认出温度/转速在 EC 里的位置，重启后就是 EC 原生读数，");
+            sb.AppendLine("    · 读数回来 —— 按隐星 G16 Pro 标定的偏移显示温度/转速，重启后就是 EC 原生读数，");
             sb.AppendLine("      历史曲线也接着有数据；");
             if (GuideConfirmedAny(report))
             {
@@ -1643,16 +1522,9 @@ internal static class MachineAdopt
         sb.AppendLine("    作者一条命令就能转成正式机型档案。聊天窗口贴不了文件的话，贴同名 .txt 全文。");
         sb.AppendLine();
 
-        sb.AppendLine("  自动识别出的偏移：");
-        if (advice.Guesses.Count == 0)
-        {
-            sb.AppendLine("    （没有）");
-        }
-        else
-        {
-            foreach (var g in advice.Guesses)
-                sb.AppendLine($"    {g.Field,-16} {g.Cmd}@{g.Offset,-3} [{g.Confidence}]  {g.Why}");
-        }
+        sb.AppendLine("  偏移（按隐星 G16 Pro / NL5 家族标定，不再逐台推断）：");
+        foreach (var (field, (off, len)) in advice.Layout.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            sb.AppendLine($"    {field,-16} @{off} ({len} 字节)");
         sb.AppendLine();
 
         if (advice.Missing.Count > 0)
@@ -1684,44 +1556,32 @@ internal static class MachineAdopt
         => advice.Layout.Keys.Count(k => k is "fan1_rpm" or "fan2_rpm" or "fan3_rpm");
 
     /// <summary>
-    /// 认出来的那几路，整段序列原样贴进包里。
-    /// 形状判定最怕的错是"把温度×100 这类平滑字段当成转速"—— 作者看一眼量级就能否掉，
-    /// 只给一个偏移数字则看不出来。
+    /// 采集用的**标定布局**（2026-12-20）：按隐星 G16 Pro / NL5 家族的偏移表，
+    /// 偏移取自通用档案 `quanta-gmwmi-generic.json`（cpu_temp@4 / gpu_temp@8 / fan1_rpm@12 /
+    /// fan2_rpm@16 / backlight_level@20），不再从采样逐台推断。
     /// </summary>
-    private static JsonObject FanSeriesJson(IReadOnlyList<LayoutSample> samples, FanAdvice a)
+    private static LayoutAdvice CalibratedAdvice(JsonObject generic)
     {
-        var o = new JsonObject();
-        foreach (var g in a.Guesses)
+        var layout = new Dictionary<string, (int Offset, int Len)>(StringComparer.Ordinal);
+        if (generic["ec"]?["layout"] is JsonObject lo)
         {
-            if (g.Field is not ("fan1_rpm" or "fan2_rpm" or "fan3_rpm")) continue;
-            // 偏移 → 帧数组下标：DAT2..DAT8 = 4/8/12/16/20/24/28 → 0..6。
-            // 别写死 5 项（2026-11-16）：数据区尾巴上那两路也可以是转速。
-            var idx = g.Offset is >= 4 and <= 28 && g.Offset % 4 == 0 ? g.Offset / 4 - 1 : -1;
-            if (idx < 0) continue;
-
-            var arr = new JsonArray();
-            foreach (var s in samples)
-                if (s.Frames.TryGetValue(g.Cmd, out var vals) && idx < vals.Length)
-                    arr.Add((int)vals[idx]);
-            o[g.Field] = arr;
+            foreach (var (field, node) in lo)
+                if (node is JsonArray a && a.Count == 2
+                    && Num(a[0]) is { } off && Num(a[1]) is { } len)
+                    layout[field] = ((int)off, (int)len);
         }
-        return o;
+        return new LayoutAdvice(
+            Stats: [],
+            Guesses: [],
+            Layout: layout,
+            Notes:
+            [
+                "偏移按隐星 G16 Pro（NL5 家族）标定：CPU 温度@4 / 显卡温度@8 / fan1_rpm@12 / fan2_rpm@16 / "
+                + "背光@20；采集不再逐台推断偏移。",
+            ],
+            LayoutVerified: layout.ContainsKey("cpu_temp") && layout.ContainsKey("gpu_temp"),
+            Missing: []);
     }
-
-    /// <summary>
-    /// 已经认给别的字段的 (命令, 偏移)。
-    /// 少了这一步，温度那个偏移会被风扇判定再认一遍 —— 界面上就会有一个"转速"显示成 58。
-    /// </summary>
-    private static IEnumerable<(string Cmd, int Offset)> TakenSlots(LayoutAdvice advice)
-        => advice.Guesses
-            .Where(g => g.Confidence is "high" or "medium"
-                        && g.Field is not ("fan1_rpm" or "fan2_rpm" or "fan3_rpm"))
-            .Select(g => (g.Cmd, g.Offset));
-
-    /// <summary>温度认在哪条读命令里 —— 转速与温度通常在同一帧（`status`），优先从那一条里找。</summary>
-    private static string? TempCmd(LayoutAdvice advice)
-        => advice.Guesses.FirstOrDefault(g =>
-            (g.Field is "cpu_temp" or "gpu_temp") && (g.Confidence is "high" or "medium"))?.Cmd;
 
     private static double? Num(JsonNode? n)
     {

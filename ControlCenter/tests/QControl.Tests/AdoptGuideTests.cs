@@ -821,13 +821,13 @@ public class AdoptGuideTests
 
     /// <summary>
     /// 六问的 id 是采集包的键，作者按它读答案 —— 改一个字就对不上旧包。
-    /// 顺序也要钉死：风扇 / 灯 / 键盘分区 / 单区调色 / 原厂自定义风扇 / 性能档数，
+    /// 顺序也要钉死：风扇 / 灯 / 键盘分区 / 单区调色 / 原厂自定义风扇 / 显卡档数，
     /// 与小窗里从上到下的顺序一致。
     /// </summary>
     [Fact]
     public void 硬件问卷六问的id与顺序稳定()
     {
-        Assert.Equal(new[] { "fans", "lights", "keyboard", "keyboard_color", "vendor_fan", "perf" },
+        Assert.Equal(new[] { "fans", "lights", "keyboard", "keyboard_color", "vendor_fan", "gfx" },
             AdoptGuide.HardwareQuestions.Select(q => q.Id).ToArray());
         Assert.Equal(6, AdoptGuide.HardwareQuestions.Count);
         // 每问都得有给用户的原话和"为什么问"的提示，缺一项小窗就是空白。
@@ -842,21 +842,27 @@ public class AdoptGuideTests
 
     /// <summary>
     /// 2026-12-20 用户修订：原厂不再问「风扇页与三档性能模式是否可用」，只问有没有自定义风扇；
-    /// 性能模式肯定有，问有几档；键盘拆成「有没有分区」与「没分区的单区能不能调色」两问。
+    /// 系统性能模式固定三档，问的是**显卡模式**有几档；键盘问「有没有分区（A/B/C 三区）」，
+    /// 单区调色只在选了「没有分区（整块同色）」时适用。
     /// </summary>
     [Fact]
-    public void 硬件问卷按机身实物提问_原厂只问自定义风扇与性能档数()
+    public void 硬件问卷按机身实物提问_原厂只问自定义风扇与显卡档数()
     {
         var byId = AdoptGuide.HardwareQuestions.ToDictionary(q => q.Id);
 
         Assert.Contains("几把风扇", byId["fans"].Question);
         Assert.Contains("Logo 灯", byId["lights"].Question);
         Assert.Contains("分区", byId["keyboard"].Question);
+        Assert.Contains("A/B/C", byId["keyboard"].Question);
         Assert.Contains("调色", byId["keyboard_color"].Question);
         Assert.Contains("自定义风扇", byId["vendor_fan"].Question);
-        Assert.Contains("几档", byId["perf"].Question);
+        Assert.Contains("显卡模式", byId["gfx"].Question);
+        Assert.Contains("几档", byId["gfx"].Question);
+        Assert.DoesNotContain("性能模式", byId["gfx"].Question);
         Assert.DoesNotContain("风扇页", byId["vendor_fan"].Question);
         Assert.DoesNotContain("三档", byId["vendor_fan"].Question);
+        // 键盘"单区调色"只在选了「没有分区（整块同色）」时才问 —— 常量必须是 keyboard 的选项之一。
+        Assert.Contains(AdoptGuide.HardwareNoZones, byId["keyboard"].Options);
         // "含不归 EC 管的那把"是判路数的关键提示，不能省
         Assert.Contains("不归 EC 管", byId["fans"].Hint);
     }

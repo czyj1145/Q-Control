@@ -146,7 +146,7 @@ internal sealed partial class GuideWindow : Window
         Bind(HwKeyboardQ, HwKeyboard, "keyboard");
         Bind(HwKeyboardColorQ, HwKeyboardColor, "keyboard_color");
         Bind(HwVendorFanQ, HwVendorFan, "vendor_fan");
-        Bind(HwPerfQ, HwPerf, "perf");
+        Bind(HwGfxQ, HwGfx, "gfx");
 
         void Bind(TextBlock label, ComboBox combo, string id)
         {
@@ -156,6 +156,26 @@ internal sealed partial class GuideWindow : Window
             // 显示翻成当前语言；提交时按下标映射回原始选项（采集包里的值保持稳定）
             combo.ItemsSource = q.Options.Select(o => Loc.T(o)).ToArray();
             combo.Tag = q.Options;
+        }
+        SyncKeyboardColor();
+    }
+
+    /// <summary>
+    /// 只有键盘选了「没有分区（整块同色）」才问单区能不能调色；有分区 / 没背光都不问（2026-12-20 用户）。
+    /// </summary>
+    private void SyncKeyboardColor()
+    {
+        var originals = HwKeyboard.Tag as IReadOnlyList<string>;
+        var idx = HwKeyboard.SelectedIndex;
+        var sel = originals is not null && idx >= 0 && idx < originals.Count ? originals[idx] : null;
+        var show = sel == AdoptGuide.HardwareNoZones;
+        HwKeyboardColorQ.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        HwKeyboardColor.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show)
+        {
+            HwKeyboardColor.SelectedIndex = -1;
+            HwKeyboardColorOther.Text = "";
+            HwKeyboardColorOther.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -172,9 +192,10 @@ internal sealed partial class GuideWindow : Window
             nameof(HwKeyboard) => HwKeyboardOther,
             nameof(HwKeyboardColor) => HwKeyboardColorOther,
             nameof(HwVendorFan) => HwVendorFanOther,
-            nameof(HwPerf) => HwPerfOther,
+            nameof(HwGfx) => HwGfxOther,
             _ => null,
         };
+        if (cb.Name == nameof(HwKeyboard)) SyncKeyboardColor();
         if (other is null) return;
         var originals = cb.Tag as IReadOnlyList<string>;
         var idx = cb.SelectedIndex;
@@ -201,13 +222,14 @@ internal sealed partial class GuideWindow : Window
                  {
                      (HwFans, HwFansOther), (HwLights, HwLightsOther),
                      (HwKeyboard, HwKeyboardOther), (HwKeyboardColor, HwKeyboardColorOther),
-                     (HwVendorFan, HwVendorFanOther), (HwPerf, HwPerfOther),
+                     (HwVendorFan, HwVendorFanOther), (HwGfx, HwGfxOther),
                  })
         {
             combo.SelectedIndex = -1;
             other.Text = "";
             other.Visibility = Visibility.Collapsed;
         }
+        SyncKeyboardColor();
         HardwareSubmit.IsEnabled = true;
     }
 
@@ -224,7 +246,7 @@ internal sealed partial class GuideWindow : Window
         _api.GuideAnswer("keyboard", AnswerOf(HwKeyboard, HwKeyboardOther));
         _api.GuideAnswer("keyboard_color", AnswerOf(HwKeyboardColor, HwKeyboardColorOther));
         _api.GuideAnswer("vendor_fan", AnswerOf(HwVendorFan, HwVendorFanOther));
-        _api.GuideAnswer("perf", AnswerOf(HwPerf, HwPerfOther));
+        _api.GuideAnswer("gfx", AnswerOf(HwGfx, HwGfxOther));
 
         HardwareSubmit.IsEnabled = false;
         StepTitle.Text = Loc.T("答案已记下");

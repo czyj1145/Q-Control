@@ -20,7 +20,7 @@
     小窗置顶 + ShowActivated=False（不抢原厂窗口的焦点），用户余光就能看到下一步。
 
     ⚠️ 2026-11-17 起**只在轮到用户操作时才弹出**（观察真的开始了）：
-       采集前那 30 多秒（读机型 / 采样 / 读显卡）由主界面的五段进度交代，
+       采集前那 30 多秒（读机型 / 采样 / 读显卡）由主界面的四段进度交代，
        不必让一个还没用的空窗压在原厂窗口上面。
 
     刻意做得很窄、可拖动：置顶窗最怕挡住原厂里正好要点的那个按钮。默认落在
@@ -139,9 +139,10 @@
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"/>
 
-        <TextBlock x:Name="HwKeyboardColorQ" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+        <TextBlock x:Name="HwKeyboardColorQ" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,6,0,0"
+                   Visibility="Collapsed"/>
         <ComboBox x:Name="HwKeyboardColor" Style="{StaticResource Select}" HorizontalAlignment="Stretch"
-                  Margin="0,3,0,0" SelectionChanged="HwChoice_Changed"/>
+                  Margin="0,3,0,0" SelectionChanged="HwChoice_Changed" Visibility="Collapsed"/>
         <TextBox x:Name="HwKeyboardColorOther" Visibility="Collapsed" Margin="0,3,0,0" Height="24" Padding="4,2"
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"/>
@@ -153,10 +154,10 @@
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"/>
 
-        <TextBlock x:Name="HwPerfQ" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-        <ComboBox x:Name="HwPerf" Style="{StaticResource Select}" HorizontalAlignment="Stretch"
+        <TextBlock x:Name="HwGfxQ" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+        <ComboBox x:Name="HwGfx" Style="{StaticResource Select}" HorizontalAlignment="Stretch"
                   Margin="0,3,0,0" SelectionChanged="HwChoice_Changed"/>
-        <TextBox x:Name="HwPerfOther" Visibility="Collapsed" Margin="0,3,0,0" Height="24" Padding="4,2"
+        <TextBox x:Name="HwGfxOther" Visibility="Collapsed" Margin="0,3,0,0" Height="24" Padding="4,2"
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"/>
 

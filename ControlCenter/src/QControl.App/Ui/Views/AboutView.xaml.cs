@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -266,7 +266,7 @@ public partial class AboutView : UserControl
     // ================================================================ 机型适配
     //
     // 给**别的广达机型**用户留的出口。**一次采集做完两件事**（2026-11-08）：
-    //   · 读：多帧采样 → 自动判 EC 偏移（layout）→ 本机档案；
+    //   · 读：多帧采样（偏移按 G16 Pro 标定）→ 本机档案；
     //   · 写：性能档 APMD 逐值写入读回 + 键盘背光换档读回（写前读原值、写完恢复）。
     // 以前这两半分在两次采集里，中间还要求用户自己去设置页开总闸试写 —— 三跳，
     // 绝大多数人走到第二跳就散了，于是采集包里永远只有"读"的证据，那台机器就永远适配不了。
@@ -437,14 +437,12 @@ public partial class AboutView : UserControl
     {
         var name = Text(raw?["name"]);
         var samples = raw?["samples"]?.ToJsonString() ?? "?";
-        var recognized = (raw?["recognized"] as JsonArray)?.Count ?? 0;
 
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("**机型**：" + (name is { Length: > 0 } n ? n : "（见采集包）"));
         sb.AppendLine("**程序**：Q-Control " + AppState.AppVersion);
-        sb.Append(Loc.T("**采集**：")).Append(samples).Append(Loc.T(" 帧采样 · 认出 "))
-          .Append(recognized).Append(Loc.T(" 项偏移 · "))
-          .Append(layoutVerified ? Loc.T("温度/转速偏移已认出") : Loc.T("温度偏移没高置信认出（跑点负载重采更好）"));
+        sb.Append(Loc.T("**采集**：")).Append(samples).Append(Loc.T(" 帧采样 · "))
+          .Append(layoutVerified ? Loc.T("偏移按隐星 G16 Pro 标定") : Loc.T("偏移没标定（见采集包）"));
         sb.AppendLine();
 
         if (!probe) sb.AppendLine("**写入**：这次是只读采集，没有验证写入。");
@@ -465,7 +463,7 @@ public partial class AboutView : UserControl
             // 没答的才退回旧问句 —— 不再让作者拿到包还得回帖追问一轮（issue #15 就是卡在这）。
             var seen = IntOf(raw?["fan_rpm"]?["count"]);
             var declared = IntOf(raw?["fan_rpm"]?["declared"]);
-            var fanLine = seen > 0 ? Loc.T($"EC 采样看到 {seen} 路") : Loc.T("EC 扫速没认出几路");
+            var fanLine = seen > 0 ? Loc.T($"EC 采样看到 {seen} 路") : Loc.T("没认出风扇路数");
             if (declared > 0 && declared != seen) fanLine += Loc.T($"、档案声明 {declared} 路");
 
             var answers = raw?["hardware_answers"] as JsonObject;
@@ -483,18 +481,23 @@ public partial class AboutView : UserControl
                 : Loc.T("键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？有的话在原厂里能单独改颜色吗？")));
             var hk = Answer("keyboard");
             sb.AppendLine("- 键盘分区：" + (hk.Length > 0 ? hk
-                : Loc.T("背光有没有分区（左中右各一种颜色），还是整块同色？")));
+                : Loc.T("背光有没有分区（A/B/C 三区各一色），还是整块同色？")));
             var hkc = Answer("keyboard_color");
-            sb.AppendLine("- 单区调色：" + (hkc.Length > 0 ? hkc
-                : Loc.T("没分区（单区）的键盘能不能调色？")));
+            // 只有"没有分区（整块同色）"才需要答单区调色；有分区 / 没背光不适用，别再追问。
+            var kbNoZones = hk == QControl.Core.Devices.AdoptGuide.HardwareNoZones;
+            sb.AppendLine("- 单区调色：" + (hkc.Length > 0
+                ? hkc
+                : hk.Length == 0 || kbNoZones
+                    ? Loc.T("没分区（单区）的键盘能不能调色？")
+                    : Loc.T("不适用（不是单区键盘）")));
             var hv = Answer("vendor_fan");
             sb.AppendLine("- 原厂自定义风扇：" + (hv.Length > 0 ? hv
                 : presence == QControl.Core.Devices.VendorPresence.Installed
                     ? Loc.T("ControlCenter 里有没有自定义风扇（手动拉转速 / 自定义曲线）？")
                     : Loc.T("这台机器没装原厂控制中心（或只卸载了一半），自定义风扇 / 分区 / 槽位没法对着原厂确认 —— 以前装过吗？")));
-            var hp = Answer("perf");
-            sb.AppendLine("- 性能档数：" + (hp.Length > 0 ? hp
-                : Loc.T("原厂里能切几档性能模式（2 档 / 3 档）？")));
+            var hg = Answer("gfx");
+            sb.AppendLine("- 显卡模式：" + (hg.Length > 0 ? hg
+                : Loc.T("原厂里能切几档显卡模式（混合 / 独显直连 / 集显）？")));
         }
 
         sb.AppendLine();
@@ -680,14 +683,14 @@ public partial class AboutView : UserControl
     }
 
     /// <summary>
-    /// 采完那一行。只留四件事：**偏移认没认出** → **写入验没验成** → **引导拿到几项** → **下一步**。
-    /// 抓了几条写命令、风扇归属怎么判的，都在报告里 —— 提示行堆满六段，用户就不看了。
+    /// 采完那一行。只留四件事：**偏移（G16 Pro 标定）** → **写入验没验成** → **引导拿到几项** → **下一步**。
+    /// 抓了几条写命令、风扇归属按 G16 Pro 标定，都在报告里 —— 提示行堆满六段，用户就不看了。
     /// </summary>
     private static string AdoptSummary(JsonObject? raw, bool probe, bool layoutVerified, bool profileWritten,
                                        bool writesOn)
     {
         var sb = new System.Text.StringBuilder();
-        sb.Append(layoutVerified ? Loc.T("偏移已认出") : Loc.T("温度偏移没认出（重采时跑点负载）"));
+        sb.Append(layoutVerified ? Loc.T("偏移按隐星 G16 Pro 标定") : Loc.T("偏移标定缺失（见报告）"));
 
         // 风扇转速单独报一句：它只在那一步真把风扇拉起来时才认得出（靠变速的形状），
         // 不说这句，用户会以为顺手做的那个动作没派上用场。
@@ -878,7 +881,7 @@ public partial class AboutView : UserControl
     /// <summary>
     /// 「结束」：提前结束这次采集（与小窗那颗同名同义，**任何阶段**都能按）。
     ///
-    /// 只置一个标志 —— 后端在各阶段边界检查它：采样 / 写验证 / 风扇扫速各自会在
+    /// 只置一个标志 —— 后端在各阶段边界检查它：采样 / 写验证各自会在
     /// 当前这一小步收尾时停；第 4 段（引导原厂）等同于"观察到此为止"，
     /// 已经抓到的写帧照常进档案。前 3 段停下则本轮作废（不写半份档案）。
     /// 这里不做乐观隐藏：真停下之后由 <see cref="AdoptAsync"/> 的收尾统一收进度区。

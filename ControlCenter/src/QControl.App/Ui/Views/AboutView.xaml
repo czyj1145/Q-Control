@@ -256,8 +256,8 @@
                 </DockPanel>
               </Border>
 
-              <!-- 采集进度（2026-11-17）：五段 = 后端真实的五个段边界
-                   （读偏移 / 引导原厂 / 验证写入 / 风扇负载 / 生成档案），
+              <!-- 采集进度（2026-11-17）：四段 = 后端真实的四个段边界
+                   （采样 / 验证写入 / 引导原厂 / 生成档案），
                    不是把总时长平均切开凑的百分比 —— 编出来的进度条本项目不做。
                    采集期间才出现；结束后收掉，位置让给一行结论。 -->
               <StackPanel x:Name="AdoptProgressBox" Margin="0,10,0,0" Visibility="Collapsed">
@@ -267,22 +267,19 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="*"/>
                   </Grid.ColumnDefinitions>
                   <Border x:Name="AdoptSeg1" Grid.Column="0" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0086}"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="1 采样：读机型信息、采样 EC 帧（只读）"/>
                   <Border x:Name="AdoptSeg2" Grid.Column="1" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0085}"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="2 验证写入：切一圈性能档/背光，读回后恢复"/>
                   <Border x:Name="AdoptSeg3" Grid.Column="2" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0084}"/>
-                  <Border x:Name="AdoptSeg4" Grid.Column="3" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0083}"/>
-                  <Border x:Name="AdoptSeg5" Grid.Column="4" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0082}"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="3 引导原厂：打开原厂照小窗做几步，抓它的写命令"/>
+                  <Border x:Name="AdoptSeg4" Grid.Column="3" CornerRadius="2"
+                          Background="{DynamicResource LineBrush}" ToolTip="4 生成档案：写机型档案与采集包"/>
                 </Grid>
                 <TextBlock x:Name="AdoptProgressText" Style="{StaticResource SetDesc}"
                            TextWrapping="Wrap" Margin="0,7,0,0" Text="{loc:T X0081}"/>
-                <!-- 标定阶段（1~3 段）原厂本该是关的：万一它被计划任务/服务拉回来，
+                <!-- 标定阶段（1~2 段）原厂本该是关的：万一它被计划任务/服务拉回来，
                      这里给一颗按钮直接退掉，省得用户自己去设置页找（2026-12-06）。 -->
                 <Button x:Name="AdoptVendorButton" Style="{StaticResource MiniButton}"
                         Content="{loc:T X0080}" HorizontalAlignment="Left" Margin="0,8,0,0"

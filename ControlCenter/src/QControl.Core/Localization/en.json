@@ -1803,7 +1803,7 @@
     "键盘背光有没有分区？": "Does the keyboard backlight have zones?",
     "左中右各一种颜色 = 有分区；整块只能同色 = 没有分区。": "Left/center/right different colors = zoned; one color for the whole keyboard = no zones.",
     "有分区（左中右各一色）": "Zoned (left/center/right colors)",
-    "没有分区（整块同色）": "No zones (single color)",
+    "没有分区（整块同色）": "No zones (whole keyboard one color)",
     "没有键盘背光": "No keyboard backlight",
     "没分区（单区）的键盘能不能调色？": "Can a non-zoned (single-zone) keyboard change colors?",
     "能换颜色 = 能调色；只有亮度档 = 不能调色。有分区或没背光的这题可留空。": "Can change colors = color capable; brightness levels only = not color capable. Leave blank if zoned or no backlight.",
@@ -2751,7 +2751,26 @@
     "风扇 {0}/{1}/{2} RPM": "Fans {0}/{1}/{2} RPM",
     "风扇 {0}/{1} RPM": "Fans {0}/{1} RPM",
     "模式 {0}": "Mode {0}",
-    "EC写:": "EC writes: "
+    "EC写:": "EC writes: ",
+    "键盘背光有没有分区（A/B/C 三区各一色）？": "Does the keyboard backlight have zones (A/B/C, one color each)?",
+    "分区一般是 A/B/C 三区、各一种颜色；整块只能同色 = 没有分区（单区）。": "Zones are usually A/B/C with one color each; same color on the whole keyboard = no zones (single zone).",
+    "有分区（A/B/C 三区各一色）": "Has zones (A/B/C, one color each)",
+    "单区键盘能不能调色？": "Can a single-zone keyboard change colors?",
+    "只有键盘选了「没有分区（整块同色）」才需要答：能换颜色 = 能调色；只有亮度档 = 不能调色。": "Answer only when the keyboard is set to \"No zones (whole keyboard one color)\": changing colors = color capable; brightness levels only = not color capable.",
+    "显卡模式有几档？": "How many graphics modes are available?",
+    "原厂里能切的显卡模式总数（混合 / 独显直连 / 集显）；没有切换就选「没有」。系统性能模式固定三档，不用答。": "Total graphics modes available in the vendor tool (hybrid / discrete / integrated); choose \"None\" if there is no switch. System performance modes are always three; no need to answer that.",
+    "2 档（混合 / 独显直连）": "2 modes (hybrid / discrete)",
+    "3 档（集显 / 混合 / 独显直连）": "3 modes (integrated / hybrid / discrete)",
+    "没有切换": "No switch",
+    "背光有没有分区（A/B/C 三区各一色），还是整块同色？": "Does the backlight have zones (A/B/C, one color each), or is the whole keyboard one color?",
+    "不适用（不是单区键盘）": "Not applicable (not a single-zone keyboard)",
+    "原厂里能切几档显卡模式（混合 / 独显直连 / 集显）？": "How many graphics modes can be switched in the vendor tool (hybrid / discrete / integrated)?",
+    "偏移按隐星 G16 Pro 标定": "Offsets calibrated to Colorful G16 Pro",
+    "偏移没标定（见采集包）": "Offsets not calibrated (see capture package)",
+    "偏移标定缺失（见报告）": "Offset calibration missing (see report)",
+    "没认出风扇路数": "Fan channel count not identified",
+    "偏移按隐星 G16 Pro（NL5 家族）标定：CPU 温度@4 / 显卡温度@8 / fan1_rpm@12 / fan2_rpm@16 / 背光@20；采集不再逐台推断偏移。": "Offsets calibrated to Colorful G16 Pro (NL5 family): CPU temp@4 / GPU temp@8 / fan1_rpm@12 / fan2_rpm@16 / backlight@20; capture no longer infers offsets per machine.",
+    "偏移按隐星 G16 Pro（NL5 家族）标定：CPU 温度@4 / 显卡温度@8 / fan1_rpm@12 / fan2_rpm@16 / 背光@20 ⇒ layout_verified=true，采集不再逐台推断偏移。": "Offsets calibrated to Colorful G16 Pro (NL5 family): CPU temp@4 / GPU temp@8 / fan1_rpm@12 / fan2_rpm@16 / backlight@20 => layout_verified=true; capture no longer infers offsets per machine."
   },
   "keys": {
     "X0001": [
@@ -3063,8 +3082,8 @@
       "Hardware protection"
     ],
     "X0078": [
-      "完整采集会写 EC（性能档 / 背光 / 风扇各一次，都恢复）并让 CPU 满载 45 秒；报告不含序列号、UUID、MAC、IP、用户名与路径。只读采集一个字节都不写。",
-      "Full capture writes EC (performance mode / backlight / fan once each, all restored) and runs the CPU at full load for 45 seconds; the report contains no serial number, UUID, MAC, IP, username or paths. Read-only capture writes nothing at all."
+      "完整采集会写 EC（性能档 / 背光各写一次，都恢复）；报告不含序列号、UUID、MAC、IP、用户名与路径。只读采集一个字节都不写。",
+      "Full capture writes EC (performance mode and backlight once each, all restored); the report contains no serial number, UUID, MAC, IP, username or paths. Read-only capture writes nothing at all."
     ],
     "X0079": [
       "原厂控制中心正在运行，它和我们抢同一条 EC 通道：点这里退出它，采集继续",
@@ -3079,20 +3098,20 @@
       "Preparing…"
     ],
     "X0082": [
-      "5 生成档案：写机型档案与采集包",
-      "5 Generate profile: write the machine profile and capture package"
+      "4 生成档案：写机型档案与采集包",
+      "4 Generate profile: write the machine profile and capture package"
     ],
     "X0083": [
-      "4 引导原厂：打开原厂照小窗做几步，抓它的写命令",
-      "4 Vendor walkthrough: open the vendor tool and follow the small window to capture its write commands"
+      "3 引导原厂：打开原厂照小窗做几步，抓它的写命令",
+      "3 Vendor walkthrough: open the vendor tool and follow the small window to capture its write commands"
     ],
     "X0084": [
-      "3 风扇负载：CPU 满载 + 风扇扫速，认转速偏移",
-      "3 Fan load: CPU full load + fan sweep to identify fan-speed offsets"
-    ],
-    "X0085": [
       "2 验证写入：切一圈性能档/背光，读回后恢复",
       "2 Verify writes: cycle performance modes/backlight, read back and restore"
+    ],
+    "X0085": [
+      "1 采样：读机型信息、采样 EC 帧（只读）",
+      "1 Sample: read machine info and sample EC frames (read-only)"
     ],
     "X0086": [
       "1 读偏移：采样 EC 帧、认出温度在哪",

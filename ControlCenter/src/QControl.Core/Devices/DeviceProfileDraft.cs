@@ -254,28 +254,37 @@ public static class DeviceProfileDraft
 
         if (advice.LayoutVerified)
         {
-            // 别把"认出来了"一律说成"高置信"：置信度是**逐项**的，写进 `adopt.guesses`，
-            // 报告里那句话必须跟着它走。2026-11-23 12:21 真机就是这样打脸的：
-            // `cpu_temp` 在 adopt.guesses 里是 medium（16 帧全是 55，EC 那一路一次没变，
-            // 只证明数值对得上），档案备注却写着"已高置信认出：CPU 温度 + 显卡温度 + 背光"。
-            (string Field, string Label)[] fields =
-                [("cpu_temp", "CPU 温度"), ("gpu_temp", "显卡温度"), ("backlight_level", "背光")];
+            if (advice.Guesses.Count == 0)
+            {
+                // 2026-12-20：采集改用隐星 G16 Pro（NL5 家族）标定布局，不再从采样推断偏移。
+                arr.Add("偏移按隐星 G16 Pro（NL5 家族）标定：CPU 温度@4 / 显卡温度@8 / fan1_rpm@12 / "
+                        + "fan2_rpm@16 / 背光@20 ⇒ layout_verified=true，采集不再逐台推断偏移。");
+            }
+            else
+            {
+                // 别把"认出来了"一律说成"高置信"：置信度是**逐项**的，写进 `adopt.guesses`，
+                // 报告里那句话必须跟着它走。2026-11-23 12:21 真机就是这样打脸的：
+                // `cpu_temp` 在 adopt.guesses 里是 medium（16 帧全是 55，EC 那一路一次没变，
+                // 只证明数值对得上），档案备注却写着"已高置信认出：CPU 温度 + 显卡温度 + 背光"。
+                (string Field, string Label)[] fields =
+                    [("cpu_temp", "CPU 温度"), ("gpu_temp", "显卡温度"), ("backlight_level", "背光")];
 
-            string? Conf(string field)
-                => advice.Guesses.FirstOrDefault(g => g.Field == field)?.Confidence;
+                string? Conf(string field)
+                    => advice.Guesses.FirstOrDefault(g => g.Field == field)?.Confidence;
 
-            var high = fields.Where(f => advice.Layout.ContainsKey(f.Field) && Conf(f.Field) == "high")
-                             .Select(f => f.Label).ToList();
-            var weak = fields.Where(f => advice.Layout.ContainsKey(f.Field) && Conf(f.Field) != "high")
-                             .Select(f => f.Label).ToList();
+                var high = fields.Where(f => advice.Layout.ContainsKey(f.Field) && Conf(f.Field) == "high")
+                                 .Select(f => f.Label).ToList();
+                var weak = fields.Where(f => advice.Layout.ContainsKey(f.Field) && Conf(f.Field) != "high")
+                                 .Select(f => f.Label).ToList();
 
-            var text = high.Count > 0 ? "已高置信认出：" + string.Join(" + ", high) : "";
-            if (weak.Count > 0)
-                text += (text.Length > 0 ? "；" : "已认出（中等信心，采样里变化不足、只对上了数值）：")
-                        + string.Join(" + ", weak);
+                var text = high.Count > 0 ? "已高置信认出：" + string.Join(" + ", high) : "";
+                if (weak.Count > 0)
+                    text += (text.Length > 0 ? "；" : "已认出（中等信心，采样里变化不足、只对上了数值）：")
+                            + string.Join(" + ", weak);
 
-            arr.Add((text.Length > 0 ? text : "已认出部分字段") + " ⇒ layout_verified=true，"
-                    + "档案加载后这些读数就能显示。没认出的项一个都没写进去。");
+                arr.Add((text.Length > 0 ? text : "已认出部分字段") + " ⇒ layout_verified=true，"
+                        + "档案加载后这些读数就能显示。没认出的项一个都没写进去。");
+            }
         }
         else
             arr.Add("温度两路没齐 ⇒ layout_verified=false：程序只回原始字节、不显示温度。"
