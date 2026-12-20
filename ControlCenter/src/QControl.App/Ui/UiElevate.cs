@@ -36,7 +36,7 @@ internal static class UiElevate
             return ElevateResult.Started();
         }
 
-        Console.WriteLine("[elevate] " + detail + " —— 退回 UAC 提权。");
+        Console.WriteLine("[elevate] " + detail + Loc.T(" —— 退回 UAC 提权。"));
 
         // [0] 是本进程的可执行文件，其余才是用户/启动链传来的参数
         var argv = Environment.GetCommandLineArgs().Skip(1).ToArray();

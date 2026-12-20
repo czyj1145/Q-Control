@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json.Nodes;
 using QControl.Core.Power;
+using QControl.Core.Localization;
 
 namespace QControl.Hal.Msr;
 
@@ -108,42 +109,42 @@ public static class CpuPowerBoot
         if (!BootSession.IsFresh(upSec, lastUptime))
         {
             Console.WriteLine(lastUptime is null
-                ? $"[cpu] 固件基线跳过：本次开机已经运行 {upSec / 60} 分钟，此刻 0x150 里的值"
-                  + "可能已经是别人（或我们自己上一版）写进去的，不能当固件值 —— 下次开机第一次启动再采"
-                : "[cpu] 固件基线跳过：本次开机已经采过（这次读到的可能就是我们重放进去的值）");
+                ? Loc.T($"[cpu] 固件基线跳过：本次开机已经运行 {upSec / 60} 分钟，此刻 0x150 里的值")
+                  + Loc.T("可能已经是别人（或我们自己上一版）写进去的，不能当固件值 —— 下次开机第一次启动再采")
+                : Loc.T("[cpu] 固件基线跳过：本次开机已经采过（这次读到的可能就是我们重放进去的值）"));
             return false;
         }
 
         if (ThrottleStopGuard.IsRunning())
         {
-            Console.WriteLine("[cpu] 固件基线跳过：ThrottleStop 正在运行，此刻 0x150 里是它的设定");
+            Console.WriteLine(Loc.T("[cpu] 固件基线跳过：ThrottleStop 正在运行，此刻 0x150 里是它的设定"));
             return false;
         }
 
         if (XtuGuard.IsRunning())
         {
-            Console.WriteLine("[cpu] 固件基线跳过：Intel XTU 正在运行，此刻 0x150 里是它的设定");
+            Console.WriteLine(Loc.T("[cpu] 固件基线跳过：Intel XTU 正在运行，此刻 0x150 里是它的设定"));
             return false;
         }
 
         if (!EnsureDriver())
         {
-            Console.WriteLine("[cpu] 固件基线跳过：MSR 通道不可用");
+            Console.WriteLine(Loc.T("[cpu] 固件基线跳过：MSR 通道不可用"));
             return false;
         }
 
         if (FivrOffset.ReadAll() is not { Complete: true } v)
         {
-            Console.WriteLine("[cpu] 固件基线跳过：六路没全读到（缺的那几路之后一律按「不动」处理）");
+            Console.WriteLine(Loc.T("[cpu] 固件基线跳过：六路没全读到（缺的那几路之后一律按「不动」处理）"));
             return false;
         }
 
         var fw = new CpuFirmwareOffsets(v.Core, v.Cache, v.Gt, v.GtUnslice, v.Sa, v.ECache);
         Journal.SetFirmwareOffsets(fw, upSec, DateTimeOffset.Now);
-        Console.WriteLine("[cpu] 记下本次开机的固件电压基线："
+        Console.WriteLine(Loc.T("[cpu] 记下本次开机的固件电压基线：")
                           + $"Core {MvText(fw.Core)} / P Cache {MvText(fw.Cache)} / E Cache {MvText(fw.ECache)}"
                           + $" / GT {MvText(fw.Gt)} / GT Unslice {MvText(fw.GtUnslice)} / SA {MvText(fw.Sa)}"
-                          + "（只用于界面说明：本程序的「不偏移」= 不写电压，不覆盖这些值）");
+                          + Loc.T("（只用于界面说明：本程序的「不偏移」= 不写电压，不覆盖这些值）"));
         return true;
 
         static string MvText(int? mv) => mv is { } m
@@ -199,14 +200,14 @@ public static class CpuPowerBoot
         if (!Journal.Pending) return;
         if (Journal.RetryIn(NowUnix) > 0) return;
         if (Journal.Commit())
-            Console.WriteLine($"[cpu] 本次写入已确认（稳定运行 {Journal.StableSeconds:0} 秒），提交为下次开机的重放值");
+            Console.WriteLine(Loc.T($"[cpu] 本次写入已确认（稳定运行 {Journal.StableSeconds:0} 秒），提交为下次开机的重放值"));
     }
 
     /// <summary>用户正常退出 / 关总开关时主动提交：别把"关个程序"留成"疑似崩溃"。</summary>
     public static void CommitNow(string? log = null)
     {
         if (!Journal.Commit()) return;
-        Console.WriteLine(log ?? "[cpu] 退出前提交本次写入（不是崩溃，下次开机照常重放）");
+        Console.WriteLine(log ?? Loc.T("[cpu] 退出前提交本次写入（不是崩溃，下次开机照常重放）"));
     }
 
     /// <summary>
@@ -240,15 +241,15 @@ public static class CpuPowerBoot
                 return null;
 
             case PendingOutcome.Kept:
-                Console.WriteLine("[cpu] 上次关机前改的设定还没到确认时间（不是崩溃，是正常关机）："
-                                  + $"照常保留 {Describe(r.Abandoned)}，开机继续重放");
+                Console.WriteLine(Loc.T("[cpu] 上次关机前改的设定还没到确认时间（不是崩溃，是正常关机）：")
+                                  + Loc.T($"照常保留 {Describe(r.Abandoned)}，开机继续重放"));
                 return null;
 
             default:
                 LastRollback = (r.Abandoned, r.Restored);
-                Console.Error.WriteLine("[cpu] 上次写入后没能确认（同一次开机内被强杀，或系统记录了蓝屏）："
-                                        + $"已放弃 {Describe(r.Abandoned)}，记录回退到 {Describe(r.Restored)}"
-                                        + "（总开关随之关闭，不往 MSR 写值）");
+                Console.Error.WriteLine(Loc.T("[cpu] 上次写入后没能确认（同一次开机内被强杀，或系统记录了蓝屏）：")
+                                        + Loc.T($"已放弃 {Describe(r.Abandoned)}，记录回退到 {Describe(r.Restored)}")
+                                        + Loc.T("（总开关随之关闭，不往 MSR 写值）"));
                 return (r.Abandoned, r.Restored);
         }
     }
@@ -279,14 +280,14 @@ public static class CpuPowerBoot
         //    开机自启 / 睡眠唤醒这两条路以前不查它 —— 那正是"还会不会和 TS 冲突"的答案（2026-12-13）。
         if (ThrottleStopGuard.IsRunning())
         {
-            Console.WriteLine("[cpu] 重放跳过：ThrottleStop 正在运行（功耗墙与电压由它接管，我们一个字节都不写）");
+            Console.WriteLine(Loc.T("[cpu] 重放跳过：ThrottleStop 正在运行（功耗墙与电压由它接管，我们一个字节都不写）"));
             return (true, false);
         }
 
         // XTU 同理：它会在应用配置 / 系统恢复时重写同一批 MSR，我们这一笔随后会被改回。
         if (XtuGuard.IsRunning())
         {
-            Console.WriteLine("[cpu] 重放跳过：Intel XTU 正在运行（功耗墙与偏移电压由它接管，我们一个字节都不写）");
+            Console.WriteLine(Loc.T("[cpu] 重放跳过：Intel XTU 正在运行（功耗墙与偏移电压由它接管，我们一个字节都不写）"));
             return (true, false);
         }
 

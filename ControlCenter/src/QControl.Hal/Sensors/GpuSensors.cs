@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using QControl.Core.Sensors;
 using QControl.Hal.Nvml;
 using QControl.Hal.Pdh;
+using QControl.Core.Localization;
 
 namespace QControl.Hal.Sensors;
 
@@ -276,7 +277,7 @@ public sealed class GpuSensors : IDisposable
             // 一行就够：完整报文往往带换行和提示语，日志里会糊成一片
             var oneLine = string.Join(" ", detail.Split('\n', StringSplitOptions.RemoveEmptyEntries))
                                 .Trim();
-            Console.Error.WriteLine("[gpu] 没有可用的 NVIDIA 显卡：" + oneLine);
+            Console.Error.WriteLine(Loc.T("[gpu] 没有可用的 NVIDIA 显卡：") + oneLine);
         }
 
         return Unavailable();

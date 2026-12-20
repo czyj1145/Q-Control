@@ -668,7 +668,7 @@ public sealed partial class AppState
                     {
                         _perfErrLogged = why;
                         Console.Error.WriteLine(
-                            "[perf] 读系统模式失败（这一帧 perf 为空，界面会停在「读取中…」）：" + why);
+                            Loc.T("[perf] 读系统模式失败（这一帧 perf 为空，界面会停在「读取中…」）：") + why);
                     }
                     snap["perf"] = null;
                 }
@@ -843,7 +843,7 @@ public sealed partial class AppState
             SegLogAt[name] = now;
         }
         Console.Error.WriteLine(
-            $"[sample] 展示段 {name} 拼装失败（这一帧里这一段缺席，其它段与 EC 照常）："
+            Loc.T($"[sample] 展示段 {name} 拼装失败（这一帧里这一段缺席，其它段与 EC 照常）：")
             + $"{e.GetType().Name}: {e.Message}");
     }
 

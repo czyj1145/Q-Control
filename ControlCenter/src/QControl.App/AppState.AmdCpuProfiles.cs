@@ -85,9 +85,9 @@ public sealed partial class AppState
             if (InitialAmdCpuConfig(key) is not { } p) continue;
             if (!_model.Set(["cpu", "profiles", key], p.ToJson()).Ok) continue;
             filled++;
-            Console.WriteLine($"[cpu] 补齐「{CpuConfigLabel(key)}」的 AMD 初始配置：{p.Summary()}");
+            Console.WriteLine(Loc.T($"[cpu] 补齐「{CpuConfigLabel(key)}」的 AMD 初始配置：{p.Summary()}"));
         }
-        if (filled > 0) Console.WriteLine($"[cpu] AMD 本次补齐 {filled} 套；当前选「{CpuConfigLabel(active)}」");
+        if (filled > 0) Console.WriteLine(Loc.T($"[cpu] AMD 本次补齐 {filled} 套；当前选「{CpuConfigLabel(active)}」"));
     }
 
     /// <summary>AMD 当前运行限值（SMU PM 表回读，2 秒缓存）。界面起点 / 状态用。</summary>
@@ -186,16 +186,16 @@ public sealed partial class AppState
                 {
                     _amdReleasePending = true;
                     _amdReleaseRetryAt = Environment.TickCount64 + AmdReleaseRetryMs;
-                    Console.Error.WriteLine("[cpu] 总开关已关闭，但未释放 AMD EC 覆盖：" + blocked
-                                            + "（之后自动重试，期间不重放配置）");
+                    Console.Error.WriteLine(Loc.T("[cpu] 总开关已关闭，但未释放 AMD EC 覆盖：") + blocked
+                                            + Loc.T("（之后自动重试，期间不重放配置）"));
                     return;
                 }
                 if (!ReleaseAmdOverrides(out var apmd))
                 {
                     _amdReleasePending = true;
                     _amdReleaseRetryAt = Environment.TickCount64 + AmdReleaseRetryMs;
-                    Console.Error.WriteLine("[cpu] 总开关已关闭，但 AMD EC 覆盖未完全交回"
-                                            + "（之后自动重试，期间不重放配置）");
+                    Console.Error.WriteLine(Loc.T("[cpu] 总开关已关闭，但 AMD EC 覆盖未完全交回")
+                                            + Loc.T("（之后自动重试，期间不重放配置）"));
                     return;
                 }
                 _amdReleasePending = false;
@@ -203,15 +203,15 @@ public sealed partial class AppState
                 CpuPowerBoot.CommitNow("[cpu] 总开关已关闭：清除待确认写入标记");
                 if (AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } live
                     && AmdBaselineMismatch(live, AmdCpuProfile.ModeKeyForApmd(apmd)) is { } mismatch)
-                    Console.Error.WriteLine("[cpu] 总开关已关闭，但 AMD 读回与固件基线不符：" + mismatch);
-                Console.WriteLine("[cpu] 总开关已关闭：AMD EC 覆盖已交回固件默认");
+                    Console.Error.WriteLine(Loc.T("[cpu] 总开关已关闭，但 AMD 读回与固件基线不符：") + mismatch);
+                Console.WriteLine(Loc.T("[cpu] 总开关已关闭：AMD EC 覆盖已交回固件默认"));
             }
             catch (Exception e)
             {
                 _amdReleasePending = true;
                 _amdReleaseRetryAt = Environment.TickCount64 + AmdReleaseRetryMs;
-                Console.Error.WriteLine("[cpu] 总开关已关闭，交回固件失败：" + e.Message
-                                        + "（之后自动重试，期间不重放配置）");
+                Console.Error.WriteLine(Loc.T("[cpu] 总开关已关闭，交回固件失败：") + e.Message
+                                        + Loc.T("（之后自动重试，期间不重放配置）"));
             }
         }
     }
@@ -241,8 +241,8 @@ public sealed partial class AppState
             CpuPowerBoot.CommitNow("[cpu] 总开关关闭期间：清除待确认写入标记");
             if (AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } live
                 && AmdBaselineMismatch(live, AmdCpuProfile.ModeKeyForApmd(apmd)) is { } mismatch)
-                Console.Error.WriteLine("[cpu] 总开关关闭期间交回完成，但 AMD 读回与固件基线不符：" + mismatch);
-            Console.WriteLine("[cpu] 总开关关闭期间：AMD EC 覆盖已自动交回固件默认");
+                Console.Error.WriteLine(Loc.T("[cpu] 总开关关闭期间交回完成，但 AMD 读回与固件基线不符：") + mismatch);
+            Console.WriteLine(Loc.T("[cpu] 总开关关闭期间：AMD EC 覆盖已自动交回固件默认"));
         }
         catch (Exception e)
         {
@@ -255,8 +255,8 @@ public sealed partial class AppState
     {
         if (why == _amdReleaseLastLog) return;
         _amdReleaseLastLog = why;
-        Console.Error.WriteLine("[cpu] 总开关关闭中，交回固件尚未完成：" + why
-                                + "（每 5 秒自动重试，期间不重放配置）");
+        Console.Error.WriteLine(Loc.T("[cpu] 总开关关闭中，交回固件尚未完成：") + why
+                                + Loc.T("（每 5 秒自动重试，期间不重放配置）"));
     }
 
     /// <summary>采样每拍调（在 <c>_cpuGate</c> 内）：套用当前选中的 AMD 配置。</summary>
@@ -280,7 +280,7 @@ public sealed partial class AppState
             _cpuApplied = null;
             _cpuRetryAt = 0;
             if (power.Requested)
-                Console.WriteLine($"[cpu] 已接入交流电：恢复 CPU 配置总开关，重新应用「{CpuConfigLabel(key)}」");
+                Console.WriteLine(Loc.T($"[cpu] 已接入交流电：恢复 CPU 配置总开关，重新应用「{CpuConfigLabel(key)}」"));
         }
         if (!CpuConfigEnabled)
         {
@@ -316,7 +316,7 @@ public sealed partial class AppState
                 _cpuApplied = key;
                 _cpuLastError = null;
                 InvalidateAmdLive();
-                Console.WriteLine($"[cpu] 「{CpuConfigLabel(key)}」还没配过 ⇒ 跟随固件默认（AMD EC 覆盖已释放）");
+                Console.WriteLine(Loc.T($"[cpu] 「{CpuConfigLabel(key)}」还没配过 ⇒ 跟随固件默认（AMD EC 覆盖已释放）"));
                 return;
             }
 
@@ -326,15 +326,15 @@ public sealed partial class AppState
                 _cpuApplied = key;
                 _cpuLastError = null;
                 InvalidateAmdLive();
-                Console.WriteLine($"[cpu] 已套用「{CpuConfigLabel(key)}」：{p.Summary()}（AMD EC）");
+                Console.WriteLine(Loc.T($"[cpu] 已套用「{CpuConfigLabel(key)}」：{p.Summary()}（AMD EC）"));
                 return;
             }
             _cpuRetryAt = Environment.TickCount64 + 30_000;
             if (error != _cpuLastError)
             {
                 _cpuLastError = error;
-                Console.Error.WriteLine($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{error}"
-                    + (force ? "（本次操作未确认生效）" : "（30 秒后再试）"));
+                Console.Error.WriteLine(Loc.T($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{error}")
+                    + (force ? Loc.T("（本次操作未确认生效）") : Loc.T("（30 秒后再试）")));
             }
         }
         catch (Exception ex)
@@ -343,8 +343,8 @@ public sealed partial class AppState
             if (ex.Message != _cpuLastError)
             {
                 _cpuLastError = ex.Message;
-                Console.Error.WriteLine($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{ex.Message}"
-                    + (force ? "（本次操作未确认生效）" : "（30 秒后再试）"));
+                Console.Error.WriteLine(Loc.T($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{ex.Message}")
+                    + (force ? Loc.T("（本次操作未确认生效）") : Loc.T("（30 秒后再试）")));
             }
         }
     }
@@ -448,8 +448,8 @@ public sealed partial class AppState
             if (defaults is { } d0
                 && AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } settled
                 && (Math.Abs(settled.Slow - d0.SpptW) > 0.6f || Math.Abs(settled.Fast - d0.FpptW) > 0.6f))
-                Console.Error.WriteLine($"[cpu] AMD EC 覆盖已为 0，但 SMU 读回（{settled.Describe()}）"
-                                        + $"与当前档固件默认（{d0.Summary()}）不一致");
+                Console.Error.WriteLine(Loc.T($"[cpu] AMD EC 覆盖已为 0，但 SMU 读回（{settled.Describe()}）")
+                                        + Loc.T($"与当前档固件默认（{d0.Summary()}）不一致"));
             InvalidateAmdLive();
             return true;
         }
@@ -519,19 +519,19 @@ public sealed partial class AppState
             if (!AmdPptSupported) return true;
             if (AmdWriteBlockedReason() is { } blocked)
             {
-                Console.Error.WriteLine($"[cpu] {why}：未释放 AMD EC 覆盖（{blocked}）");
+                Console.Error.WriteLine(Loc.T($"[cpu] {why}：未释放 AMD EC 覆盖（{blocked}）"));
                 return false;
             }
             var released = ReleaseAmdOverrides(out _);
             if (released) CpuPowerBoot.SaveAmd(null, null, null);
             Console.Error.WriteLine(released
-                ? $"[cpu] {why}：AMD EC 覆盖已释放，交回固件默认"
-                : $"[cpu] {why}：释放 AMD EC 覆盖未确认");
+                ? Loc.T($"[cpu] {why}：AMD EC 覆盖已释放，交回固件默认")
+                : Loc.T($"[cpu] {why}：释放 AMD EC 覆盖未确认"));
             return released;
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"[cpu] {why}：释放 AMD EC 覆盖失败：{e.Message}");
+            Console.Error.WriteLine(Loc.T($"[cpu] {why}：释放 AMD EC 覆盖失败：{e.Message}"));
             return false;
         }
     }
@@ -686,7 +686,7 @@ public sealed partial class AppState
                     if (AmdBaselineMismatch(x, modeKey) is { } mismatch)
                     {
                         baselineNote = "；" + mismatch;
-                        Console.Error.WriteLine("[cpu] AMD 复位后 " + mismatch);
+                        Console.Error.WriteLine(Loc.T("[cpu] AMD 复位后 ") + mismatch);
                     }
                     else ObserveAmdPower(x, "reset", modeKey);
                 }

@@ -138,7 +138,7 @@ public sealed partial class AppState
         catch (Exception e)
         {
             ecError = $"{e.GetType().Name}: {e.Message}";
-            Console.WriteLine($"[winkey] EC 写失败（{ecError}）—— 内建键盘这一半没锁上");
+            Console.WriteLine(Loc.T($"[winkey] EC 写失败（{ecError}）—— 内建键盘这一半没锁上"));
         }
 
         // ② 钩子：外接键盘（系统输入层，进程内）
@@ -146,7 +146,7 @@ public sealed partial class AppState
 
         if (!ecOk && !hookOk)
         {
-            Console.WriteLine($"[winkey] 锁定 Win 键失败：EC 与钩子都没成功（{_winLock.Error}）");
+            Console.WriteLine(Loc.T($"[winkey] 锁定 Win 键失败：EC 与钩子都没成功（{_winLock.Error}）"));
             try { _hotkey.ShowOsd("win", "Win 键", "锁定失败", "warn"); } catch { }
             return new JsonObject
             {
@@ -168,12 +168,12 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            Console.WriteLine("[winkey] OSD 提示失败：" + e.Message);
+            Console.WriteLine(Loc.T("[winkey] OSD 提示失败：") + e.Message);
         }
 
-        Console.WriteLine($"[winkey] Win 键 → {(on ? "锁定" : "解锁")}"
-            + $"（EC {(ecOk ? "ok" : "失败")} / 钩子 {(hookOk ? "ok" : "失败")}"
-            + $"，吞掉 {_winLock.Blocked} 次）");
+        Console.WriteLine(Loc.T($"[winkey] Win 键 → {(on ? "锁定" : "解锁")}")
+            + Loc.T($"（EC {(ecOk ? "ok" : "失败")} / 钩子 {(hookOk ? "ok" : "失败")}")
+            + Loc.T($"，吞掉 {_winLock.Blocked} 次）"));
         return new JsonObject
         {
             ["ok"] = true,
@@ -210,7 +210,7 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            Console.WriteLine($"[winkey] 读注册表失败，跳过 Win 键恢复：{e.Message}");
+            Console.WriteLine(Loc.T($"[winkey] 读注册表失败，跳过 Win 键恢复：{e.Message}"));
             return;
         }
         if (stored is not true) return;
@@ -224,12 +224,12 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"[winkey] 恢复 EC 锁失败（{e.GetType().Name}: {e.Message}）");
+            Console.Error.WriteLine(Loc.T($"[winkey] 恢复 EC 锁失败（{e.GetType().Name}: {e.Message}）"));
         }
 
         var hookOk = _winLock.Set(true);          // 外接键盘那一半
-        Console.WriteLine($"[winkey] 按注册表恢复：内建键盘 EC {(ecOk ? "已锁" : "未锁")}"
-                          + $" / 外接键盘钩子 {(hookOk ? "已锁" : "未锁")}");
+        Console.WriteLine(Loc.T($"[winkey] 按注册表恢复：内建键盘 EC {(ecOk ? "已锁" : "未锁")}")
+                          + Loc.T($" / 外接键盘钩子 {(hookOk ? "已锁" : "未锁")}"));
     }
 
     /// <summary>
@@ -894,7 +894,7 @@ public sealed partial class AppState
     {
         // ① 提示条归属：`ours` ↔ `vendor_backlight` 之间会差一次服务的停/起。
         try { ApplyOsdMode(); }
-        catch (Exception e) { Console.Error.WriteLine("[reset] 提示条归属重放失败：" + e.Message); }
+        catch (Exception e) { Console.Error.WriteLine(Loc.T("[reset] 提示条归属重放失败：") + e.Message); }
 
         // ② 日志总开关：与设置页那条路径同一套语义（停之前先把区间记录收尾导出）。
         try
@@ -906,10 +906,10 @@ public sealed partial class AppState
                     Logging.LogCapture.Stop(out _, out _, out _);
                 Logging.FileLog.SetEnabled(wantLog, out var why);
                 if (!wantLog && why is { Length: > 0 })
-                    Console.Error.WriteLine("[reset] 停日志失败：" + why);
+                    Console.Error.WriteLine(Loc.T("[reset] 停日志失败：") + why);
             }
         }
-        catch (Exception e) { Console.Error.WriteLine("[reset] 日志总开关重放失败：" + e.Message); }
+        catch (Exception e) { Console.Error.WriteLine(Loc.T("[reset] 日志总开关重放失败：") + e.Message); }
 
         // ③ 自动记录（`log.auto` / `log.auto_temp`）：默认是**关**，恢复出厂很容易
         //    把一个用户特意打开的自动记录关掉 —— 只改配置的话它会一直录下去。
@@ -921,12 +921,12 @@ public sealed partial class AppState
             if (wantAuto != Logging.LogCapture.AutoOn || wantTemp != Logging.LogCapture.AutoTemp)
                 Logging.LogCapture.SetAuto(wantAuto, wantTemp);
         }
-        catch (Exception e) { Console.Error.WriteLine("[reset] 自动记录重放失败：" + e.Message); }
+        catch (Exception e) { Console.Error.WriteLine(Loc.T("[reset] 自动记录重放失败：") + e.Message); }
 
         // ④ 自动熄灯：策略可能从"会熄"变回"不熄"。状态机不重置的话，灯正黑着时
         //    没人会把它恢复（`_autoOffBy != 0` 但新策略说不熄 = 两条路都走不到）。
         try { ResetAutoOffState(); }
-        catch (Exception e) { Console.Error.WriteLine("[reset] 自动熄灯状态重置失败：" + e.Message); }
+        catch (Exception e) { Console.Error.WriteLine(Loc.T("[reset] 自动熄灯状态重置失败：") + e.Message); }
     }
 
     // ================================================================ GPU 超频（NVML）
@@ -1001,7 +1001,7 @@ public sealed partial class AppState
         if (res["ok"] is JsonValue v && v.TryGetValue<bool>(out var ok) && ok)
         {
             try { SyncGpuOcAutoAfterApply(); }
-            catch (Exception e) { Console.Error.WriteLine("[gpu-oc] 同步记忆值失败：" + e.Message); }
+            catch (Exception e) { Console.Error.WriteLine(Loc.T("[gpu-oc] 同步记忆值失败：") + e.Message); }
         }
         return res;
     }
@@ -1025,9 +1025,9 @@ public sealed partial class AppState
                 try
                 {
                     SaveGpuOcPreset(true, 0, 0, 0, 0);
-                    Console.WriteLine("[gpu-oc] 已复位：记住的超频值同步清零（开关保持开启，开机不再写回旧值）");
+                    Console.WriteLine(Loc.T("[gpu-oc] 已复位：记住的超频值同步清零（开关保持开启，开机不再写回旧值）"));
                 }
-                catch (Exception e) { Console.Error.WriteLine("[gpu-oc] 复位后清记忆失败：" + e.Message); }
+                catch (Exception e) { Console.Error.WriteLine(Loc.T("[gpu-oc] 复位后清记忆失败：") + e.Message); }
             }
         }
         return res;
@@ -1258,7 +1258,7 @@ public sealed partial class AppState
         var lifted = _ecBlock is not null && reason is null;
         _ecBlock = reason;
         Console.WriteLine(reason is null
-            ? "[ec] 原厂软件已退出，EC 通信恢复"
+            ? Loc.T("[ec] 原厂软件已退出，EC 通信恢复")
             : "[ec] " + reason);
 
         if (!lifted) return;
@@ -1278,13 +1278,13 @@ public sealed partial class AppState
             {
                 var resumed = Fan.Start();
                 Console.WriteLine(resumed["ok"]?.GetValue<bool>() == true
-                    ? "[ec] 原厂已退出，自定义风扇曲线已接管"
-                    : "[ec] 原厂已退出，但曲线没接上：" + (resumed["error"]?.GetValue<string>() ?? "未知原因"));
+                    ? Loc.T("[ec] 原厂已退出，自定义风扇曲线已接管")
+                    : Loc.T("[ec] 原厂已退出，但曲线没接上：") + (resumed["error"]?.GetValue<string>() ?? Loc.T("未知原因")));
             }
         }
         catch (Exception e)
         {
-            Console.WriteLine("[ec] 原厂已退出，恢复曲线失败：" + e.Message);
+            Console.WriteLine(Loc.T("[ec] 原厂已退出，恢复曲线失败：") + e.Message);
         }
 
         // 背光同理：占用期间切过的档只存了配置、没下发。
@@ -1295,7 +1295,7 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            Console.WriteLine("[ec] 原厂已退出，补发背光失败：" + e.Message);
+            Console.WriteLine(Loc.T("[ec] 原厂已退出，补发背光失败：") + e.Message);
         }
     }
 

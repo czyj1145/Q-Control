@@ -80,7 +80,7 @@ internal static class RuntimeInstaller
 
         if (InstalledVersion() is { } already)
         {
-            Log.Info($"{DisplayName} 已就绪：{already}");
+            Log.Info(UiLoc.T($"{DisplayName} 已就绪：{already}"));
             progress?.Report(new InstallerProgress(UiLoc.T($"{DisplayName} {already} 已就绪"), 100));
             return already;
         }
@@ -89,7 +89,7 @@ internal static class RuntimeInstaller
         try
         {
             var installed = Install(setup, progress);
-            Log.Info($"{DisplayName} 安装完成：{installed}");
+            Log.Info(UiLoc.T($"{DisplayName} 安装完成：{installed}"));
             progress?.Report(new InstallerProgress(UiLoc.T($"{DisplayName} {installed} 已就绪"), 100));
             return installed;
         }
@@ -123,7 +123,7 @@ internal static class RuntimeInstaller
     {
         var halfInstalled = DotnetDesktopRuntime.IsHalfInstalled(Log.Info);
         if (DotnetDesktopRuntime.RebootPending)
-            Log.Info("注意：系统有挂起的重启标记，MSI 可能跳过安装或要求重启后才生效");
+            Log.Info(UiLoc.T("注意：系统有挂起的重启标记，MSI 可能跳过安装或要求重启后才生效"));
 
         var actions = halfInstalled
             ? new[] { UninstallAction, InstallAction }
@@ -206,7 +206,7 @@ internal static class RuntimeInstaller
     {
         if (FindLocalInstaller() is { } local)
         {
-            Log.Info("使用绿色版目录里的运行时安装包：" + local);
+            Log.Info(UiLoc.T("使用绿色版目录里的运行时安装包：") + local);
             progress?.Report(new InstallerProgress(UiLoc.T("使用目录里已有的运行时安装包…"), 60));
             return (local, false);
         }
@@ -241,7 +241,7 @@ internal static class RuntimeInstaller
         }
         catch (Exception ex)
         {
-            Log.Info("查找本地运行时安装包失败：" + ex.Message);
+            Log.Info(UiLoc.T("查找本地运行时安装包失败：") + ex.Message);
         }
         return null;
     }
@@ -268,7 +268,7 @@ internal static class RuntimeInstaller
                 Log.Info,
                 ct);
 
-            Log.Info("下载完成 → " + target);
+            Log.Info(UiLoc.T("下载完成 → ") + target);
             progress?.Report(new InstallerProgress(UiLoc.T("下载完成，准备安装…"), 85));
         }
         catch (OperationCanceledException)
@@ -277,7 +277,7 @@ internal static class RuntimeInstaller
         }
         catch (Exception ex)
         {
-            Log.Error("下载失败", ex);
+            Log.Error(UiLoc.T("下载失败"), ex);
             throw new BootException(RuntimeDownload.FailureText(ex,
                 UiLoc.T("也可以把下载到的 windowsdesktop-runtime-10.x.x-win-x64.exe 放到绿色版目录里，再试一次。")));
         }
@@ -307,7 +307,7 @@ internal static class RuntimeInstaller
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
         {
-            Log.Info("用户在 UAC 上取消了授权");
+            Log.Info(UiLoc.T("用户在 UAC 上取消了授权"));
             throw new BootException(
                 UiLoc.T("已取消管理员授权，运行时没有安装。\n\n") +
                 UiLoc.T("再点一次「自动下载并安装」并允许授权即可；\n") +

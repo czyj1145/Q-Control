@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Win32;
+using QControl.Core.Localization;
 
 namespace QControl.Hal.Sys;
 
@@ -64,7 +65,7 @@ internal static class OemModeRegistry
     {
         if (apmd > MaxMode)
         {
-            Console.Error.WriteLine($"[perf/oem] APMD {apmd} 超出原厂三档 0..{MaxMode}，跳过 ModeBeforeDC 同步");
+            Console.Error.WriteLine(Loc.T($"[perf/oem] APMD {apmd} 超出原厂三档 0..{MaxMode}，跳过 ModeBeforeDC 同步"));
             return false;
         }
 
@@ -76,7 +77,7 @@ internal static class OemModeRegistry
             using var key = root.OpenSubKey(RegistryPath, writable: true);
             if (key is null)
             {
-                Console.WriteLine("[perf/oem] 本机没有原厂 ControlCenter 注册表键，跳过 ModeBeforeDC 同步");
+                Console.WriteLine(Loc.T("[perf/oem] 本机没有原厂 ControlCenter 注册表键，跳过 ModeBeforeDC 同步"));
                 return false;
             }
 
@@ -89,13 +90,13 @@ internal static class OemModeRegistry
 
             key.SetValue(ValueName, (int)apmd, RegistryValueKind.DWord);
             Console.WriteLine($"[perf/oem] ModeBeforeDC {raw?.ToString() ?? "(无)"} → {apmd}"
-                               + "（与 EC APMD 对齐，原厂打开时不会覆盖回去）");
+                               + Loc.T("（与 EC APMD 对齐，原厂打开时不会覆盖回去）"));
             return true;
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"[perf/oem] 同步 {ValueName}={apmd} 失败：{e.Message}"
-                                    + "（EC 档位已切换成功，仅原厂显示/恢复档不同步）");
+            Console.Error.WriteLine(Loc.T($"[perf/oem] 同步 {ValueName}={apmd} 失败：{e.Message}")
+                                    + Loc.T("（EC 档位已切换成功，仅原厂显示/恢复档不同步）"));
             return false;
         }
     }

@@ -106,7 +106,7 @@ internal static class UiHeartbeat
         if (last > 0 && now - last / 1000.0 > 0.3 && now - _lastSlowLogged > 5)
         {
             _lastSlowLogged = now;
-            Console.WriteLine($"[ui] 慢步骤：{prev} 用了 {(now - last / 1000.0) * 1000:0} ms");
+            Console.WriteLine(Loc.T($"[ui] 慢步骤：{prev} 用了 {(now - last / 1000.0) * 1000:0} ms"));
         }
 
         var n = Interlocked.Increment(ref _stepCount);
@@ -169,7 +169,7 @@ internal static class UiHeartbeat
                     Console.Error.WriteLine(
                         Loc.T($"[ui] 界面线程已 {lag:0} 秒没有心跳（最后一步：{Volatile.Read(ref _phase)}）")
                         + Loc.T(" —— 窗口与托盘会一起无响应；后端与 EC 是否正常看同期的 [ec] 行"));
-                    Console.Error.WriteLine("[ui] 卡住前最后几步：" + DumpSteps(Ring));
+                    Console.Error.WriteLine(Loc.T("[ui] 卡住前最后几步：") + DumpSteps(Ring));
                 }
 
                 // 卡到 20 秒还没有恢复 ⇒ 落一份转储（见 StallDumper 的注释：进程是提权跑的，
@@ -200,7 +200,7 @@ internal static class UiHeartbeat
                     }
                     catch (Exception e)
                     {
-                        Console.Error.WriteLine("[ui] 自救回调失败：" + e.Message);
+                        Console.Error.WriteLine(Loc.T("[ui] 自救回调失败：") + e.Message);
                     }
                 }
             }

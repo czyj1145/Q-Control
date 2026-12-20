@@ -3,6 +3,7 @@ using System.Management;
 using QControl.Core.Devices;
 using QControl.Core.Ec;
 using QControl.Core.Model;
+using QControl.Core.Localization;
 
 namespace QControl.Hal.Wmi;
 
@@ -379,8 +380,8 @@ public sealed class GmWmi : IDisposable
             {
                 probeHeld = true;
                 Console.Error.WriteLine(
-                    "[ec] 通道闩锁：冷却到点，放一条读往返探通"
-                    + (isWrite ? "（写仍被挡）" : ""));
+                    Loc.T("[ec] 通道闩锁：冷却到点，放一条读往返探通")
+                    + (isWrite ? Loc.T("（写仍被挡）") : ""));
             }
             if (latchBlock is not null)
                 throw new EcTransportException(latchBlock);
@@ -442,7 +443,7 @@ public sealed class GmWmi : IDisposable
                     // 探通那条读也失败 ⇒ 闩锁重新锁上、冷却翻倍（只有它处在探通态时才会生效）
                     if (Channel.Fail(NowSec, reason))
                         Console.Error.WriteLine(
-                            $"[ec] 探通失败：通道仍不可用，{Channel.Cooldown:0} 秒后再试（{reason}）");
+                            Loc.T($"[ec] 探通失败：通道仍不可用，{Channel.Cooldown:0} 秒后再试（{reason}）"));
                     // `attempt.Sent` = Put 已经做过却没拿到应答 ⇒ 这才是"这条命令不回话"。
                     // 没 Put 成功的那些（取不到实例 / 写不进缓冲区）不算，见 EcTransportException.NoResponse。
                     throw new EcTransportException(reason, e)
@@ -474,7 +475,7 @@ public sealed class GmWmi : IDisposable
                 LastError = null;
                 Breaker.Success();
                 if (Channel.Success())
-                    Console.Error.WriteLine("[ec] 通道闩锁已解除：EC 恢复应答，收发全部放行");
+                    Console.Error.WriteLine(Loc.T("[ec] 通道闩锁已解除：EC 恢复应答，收发全部放行"));
                 return resp;
             }
         }
@@ -497,7 +498,7 @@ public sealed class GmWmi : IDisposable
         NoteFailure(sub, isWrite, 0, lastReason);
         if (Channel.Fail(NowSec, lastReason))
             Console.Error.WriteLine(
-                $"[ec] 探通失败：通道仍不可用，{Channel.Cooldown:0} 秒后再试（{lastReason}）");
+                Loc.T($"[ec] 探通失败：通道仍不可用，{Channel.Cooldown:0} 秒后再试（{lastReason}）"));
         throw new EcTransportException($"EC 往返失败（试了 {tries} 次）：{lastReason}");
     }
 
@@ -518,7 +519,7 @@ public sealed class GmWmi : IDisposable
         _lastFailLogAt = now;
         var dir = isWrite ? "写" : "读";
         var spent = seconds > 0 ? $"（本次阻塞 {seconds * 1000:0} ms）" : "";
-        Console.Error.WriteLine($"[ec] 往返失败 {CmdTable.Hex(sub)} {dir}{spent}：{reason}");
+        Console.Error.WriteLine(Loc.T($"[ec] 往返失败 {CmdTable.Hex(sub)} {dir}{spent}：{reason}"));
         if (error is not null) Console.Error.WriteLine(error);
     }
 
@@ -546,8 +547,8 @@ public sealed class GmWmi : IDisposable
         if (now - _lastLockWaitLog < 5) return;
         _lastLockWaitLog = now;
         Console.Error.WriteLine(
-            $"[ec] 等 EC 锁 {waited:0.0} 秒才发 {CmdTable.Hex(sub)}（{(isWrite ? "写" : "读")}，"
-            + $"线程 {Environment.CurrentManagedThreadId}）：");
+            Loc.T($"[ec] 等 EC 锁 {waited:0.0} 秒才发 {CmdTable.Hex(sub)}（{(isWrite ? "写" : "读")}，")
+            + Loc.T($"线程 {Environment.CurrentManagedThreadId}）："));
         // 栈只印前十行：再长就没人看了，足够认出是哪条调用链
         var frames = Environment.StackTrace.Split('\n');
         for (var i = 1; i < Math.Min(frames.Length, 12); i++)
@@ -636,8 +637,8 @@ public sealed class GmWmi : IDisposable
             var t = NowSec;
             if (t >= _slowWriteGapUntil)
                 Console.Error.WriteLine(
-                    $"[ec] 一次写往返 {seconds * 1000:0} ms（正常约 46 ms）⇒ 停止写批连发，"
-                    + $"写间隔临时降到 {SlowWriteGap * 1000:0} ms，{SlowHoldSeconds:0} 秒后恢复");
+                    Loc.T($"[ec] 一次写往返 {seconds * 1000:0} ms（正常约 46 ms）⇒ 停止写批连发，")
+                    + Loc.T($"写间隔临时降到 {SlowWriteGap * 1000:0} ms，{SlowHoldSeconds:0} 秒后恢复"));
             _slowWriteGapUntil = t + SlowHoldSeconds;
         }
 
@@ -652,9 +653,9 @@ public sealed class GmWmi : IDisposable
         var now = NowSec;
         if (now >= _slowReadGapUntil)
             Console.Error.WriteLine(
-                $"[ec] 连续 {SlowHitsToThrottle} 次往返超过 {SlowRoundTripSec * 1000:0} ms"
-                + $"（最近一次 {seconds * 1000:0} ms）⇒ 读间隔临时降到 {SlowReadGap * 1000:0} ms，"
-                + $"{SlowHoldSeconds:0} 秒后恢复");
+                Loc.T($"[ec] 连续 {SlowHitsToThrottle} 次往返超过 {SlowRoundTripSec * 1000:0} ms")
+                + Loc.T($"（最近一次 {seconds * 1000:0} ms）⇒ 读间隔临时降到 {SlowReadGap * 1000:0} ms，")
+                + Loc.T($"{SlowHoldSeconds:0} 秒后恢复"));
         _slowReadGapUntil = now + SlowHoldSeconds;
     }
 
@@ -835,8 +836,8 @@ public sealed class GmWmi : IDisposable
         _sessions.Reset(); // 下一条探针独立建连；在途调用持有的对象由它自己收尾释放。
         Channel.Arm(reason, task, NowSec);
         Console.Error.WriteLine(
-            $"[ec] 看门狗：一次往返超过 {ExchangeTimeoutMs / 1000} 秒未返回 ⇒ 暂停全部收发，"
-            + $"{(int)EcChannelLatch.FirstCooldownSeconds} 秒后用一条读探通（{Channel.Reason}）");
+            Loc.T($"[ec] 看门狗：一次往返超过 {ExchangeTimeoutMs / 1000} 秒未返回 ⇒ 暂停全部收发，")
+            + Loc.T($"{(int)EcChannelLatch.FirstCooldownSeconds} 秒后用一条读探通（{Channel.Reason}）"));
         // 那次调用迟早会抛（或被放弃）；不观察它的异常，别让它污染未观察异常回调。
         _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
         // 看门狗超时**一律算"发了没回"**：那条线程还在往下走，命令随时可能顶进通道，
@@ -1021,7 +1022,7 @@ public sealed class GmWmi : IDisposable
             fresh?.Dispose();
             session.InstancePath = null;      // 实例被重建 / 路径过期：下次重新枚举
             if (Interlocked.Exchange(ref _fallbackLogged, 1) == 0)
-                Console.WriteLine("[ec] 按路径重取 WMI 实例失败，已回退枚举：" + e.Message);
+                Console.WriteLine(Loc.T("[ec] 按路径重取 WMI 实例失败，已回退枚举：") + e.Message);
             return FindInstance(session);
         }
     }

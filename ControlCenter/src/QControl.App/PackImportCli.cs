@@ -36,16 +36,16 @@ internal static class PackImportCli
     {
         var rule = new string('-', Width);
 
-        Console.WriteLine("Q-Control 机型采集包 → 机型档案");
+        Console.WriteLine(Loc.T("Q-Control 机型采集包 → 机型档案"));
         Console.WriteLine(rule);
         Console.WriteLine();
 
         // ---------------------------------------------------------------- 读包
         if (!File.Exists(packPath))
         {
-            Console.Error.WriteLine($"[x] 找不到采集包：{packPath}");
-            Console.Error.WriteLine("    用户在「关于 › 机型适配 › 一键采集」采完之后，文件在控制中心的");
-            Console.Error.WriteLine("    logs 目录里，名字形如 adopt-<机型>-<时间>.json。");
+            Console.Error.WriteLine(Loc.T($"[x] 找不到采集包：{packPath}"));
+            Console.Error.WriteLine(Loc.T("    用户在「关于 › 机型适配 › 一键采集」采完之后，文件在控制中心的"));
+            Console.Error.WriteLine(Loc.T("    logs 目录里，名字形如 adopt-<机型>-<时间>.json。"));
             return ExitBadPack;
         }
 
@@ -56,12 +56,12 @@ internal static class PackImportCli
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"[x] 这个文件不是合法的 JSON：{e.Message}");
+            Console.Error.WriteLine(Loc.T($"[x] 这个文件不是合法的 JSON：{e.Message}"));
             return ExitBadPack;
         }
         if (pack is null)
         {
-            Console.Error.WriteLine("[x] 这个文件不是采集包（顶层不是 JSON 对象）。");
+            Console.Error.WriteLine(Loc.T("[x] 这个文件不是采集包（顶层不是 JSON 对象）。"));
             return ExitBadPack;
         }
 
@@ -78,27 +78,27 @@ internal static class PackImportCli
         }
 
         Console.WriteLine(review.Ready
-            ? "  结论      : 可以并入（下面「需要知道的」请先过一遍）"
-            : "  结论      : 不能并入 —— 先处理下面这些阻塞项");
+            ? Loc.T("  结论      : 可以并入（下面「需要知道的」请先过一遍）")
+            : Loc.T("  结论      : 不能并入 —— 先处理下面这些阻塞项"));
         Console.WriteLine();
 
         if (review.Blockers.Count > 0)
         {
-            Console.WriteLine("  阻塞项");
+            Console.WriteLine(Loc.T("  阻塞项"));
             foreach (var b in review.Blockers) Console.WriteLine("    [x] " + b);
             Console.WriteLine();
         }
 
         if (review.Warnings.Count > 0)
         {
-            Console.WriteLine("  需要知道的");
+            Console.WriteLine(Loc.T("  需要知道的"));
             foreach (var w in review.Warnings) Console.WriteLine("    [!] " + w);
             Console.WriteLine();
         }
 
         if (review.Notes.Count > 0)
         {
-            Console.WriteLine("  依据");
+            Console.WriteLine(Loc.T("  依据"));
             foreach (var n in review.Notes) Console.WriteLine("    · " + n);
             Console.WriteLine();
         }
@@ -107,7 +107,7 @@ internal static class PackImportCli
         {
             // 走到这里 = 有阻塞项。不写文件，但仍然告诉人"改什么就能过"
             Console.WriteLine(rule);
-            Console.WriteLine("  没有写出任何文件。");
+            Console.WriteLine(Loc.T("  没有写出任何文件。"));
             return ExitBadPack;
         }
 
@@ -118,24 +118,24 @@ internal static class PackImportCli
         var id = Str(profile["id"]);
         var target = Path.Combine(dir, id + ".json");
 
-        Console.WriteLine("  档案 id   : " + id);
-        Console.WriteLine("  档案名    : " + Str(profile["name"]));
-        Console.WriteLine("  写入权限  : " + (Bool(profile["verified"]) ? "开（作者显式 --allow-write）" : "关（只读展示）"));
-        Console.WriteLine("  目标位置  : " + target);
+        Console.WriteLine(Loc.T("  档案 id   : ") + id);
+        Console.WriteLine(Loc.T("  档案名    : ") + Str(profile["name"]));
+        Console.WriteLine(Loc.T("  写入权限  : ") + (Bool(profile["verified"]) ? Loc.T("开（作者显式 --allow-write）") : Loc.T("关（只读展示）")));
+        Console.WriteLine(Loc.T("  目标位置  : ") + target);
         Console.WriteLine();
 
         if (dryRun)
         {
             Console.WriteLine(rule);
-            Console.WriteLine("  --dry-run：只看结论，没有写文件。");
+            Console.WriteLine(Loc.T("  --dry-run：只看结论，没有写文件。"));
             return ExitOk;
         }
 
         if (File.Exists(target) && !force)
         {
-            Console.Error.WriteLine("[x] 目标文件已经存在（默认不覆盖）：" + target);
-            Console.Error.WriteLine("    devices\\*.json 是手改的唯一真源，覆盖没有补救途径。");
-            Console.Error.WriteLine("    确认要替换就再加 --force。");
+            Console.Error.WriteLine(Loc.T("[x] 目标文件已经存在（默认不覆盖）：") + target);
+            Console.Error.WriteLine(Loc.T("    devices\\*.json 是手改的唯一真源，覆盖没有补救途径。"));
+            Console.Error.WriteLine(Loc.T("    确认要替换就再加 --force。"));
             return ExitWriteFailed;
         }
 
@@ -150,12 +150,12 @@ internal static class PackImportCli
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine("[x] 写不进 " + target + "：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[x] 写不进 ") + target + "：" + e.Message);
             return ExitWriteFailed;
         }
 
         Console.WriteLine(rule);
-        Console.WriteLine("  已写入    : " + target);
+        Console.WriteLine(Loc.T("  已写入    : ") + target);
         Console.WriteLine();
         NextSteps(profile);
         return ExitOk;
@@ -167,13 +167,13 @@ internal static class PackImportCli
         var app = pack["app"] as JsonObject;
         var adopt = pack["profile_draft"]?["adopt"] as JsonObject;
 
-        Console.WriteLine("  包        : " + Path.GetFullPath(packPath));
-        Console.WriteLine("  采集时间  : " + Str(pack["created"]));
-        Console.WriteLine("  采集程序  : " + Str(app?["version"]));
-        Console.WriteLine("  采样帧数  : " + ((pack["samples"] as JsonArray)?.Count ?? 0));
-        Console.WriteLine("  机型      : " + Join(" / ", Str(identity?["system_vendor"]), Str(identity?["system_product"])));
-        Console.WriteLine("  模具      : " + Str(pack["profile_draft"]?["mold"]));
-        Console.WriteLine("  采集结果  : " + (Bool(adopt?["layout_verified"]) ? "认出了温度偏移" : "没认出温度偏移（只认机型）"));
+        Console.WriteLine(Loc.T("  包        : ") + Path.GetFullPath(packPath));
+        Console.WriteLine(Loc.T("  采集时间  : ") + Str(pack["created"]));
+        Console.WriteLine(Loc.T("  采集程序  : ") + Str(app?["version"]));
+        Console.WriteLine(Loc.T("  采样帧数  : ") + ((pack["samples"] as JsonArray)?.Count ?? 0));
+        Console.WriteLine(Loc.T("  机型      : ") + Join(" / ", Str(identity?["system_vendor"]), Str(identity?["system_product"])));
+        Console.WriteLine(Loc.T("  模具      : ") + Str(pack["profile_draft"]?["mold"]));
+        Console.WriteLine(Loc.T("  采集结果  : ") + (Bool(adopt?["layout_verified"]) ? Loc.T("认出了温度偏移") : Loc.T("没认出温度偏移（只认机型）")));
         Console.WriteLine();
     }
 
@@ -185,21 +185,21 @@ internal static class PackImportCli
     {
         var writeOn = Bool(profile["verified"]);
 
-        Console.WriteLine("  下一步");
-        Console.WriteLine("    1. 复核 caps：这份档案现在照抄的是通用档案 —— 风扇几路、有没有 MUX、");
-        Console.WriteLine("       RGB 几个区、三档性能对应哪个 APMD，都要按原厂行为确认（docs/DEVICES.md 第三步）。");
-        Console.WriteLine("    2. 用真机验读数：装到那台机器上（或它同模具的机器），看温度/转速是否合理。");
+        Console.WriteLine(Loc.T("  下一步"));
+        Console.WriteLine(Loc.T("    1. 复核 caps：这份档案现在照抄的是通用档案 —— 风扇几路、有没有 MUX、"));
+        Console.WriteLine(Loc.T("       RGB 几个区、三档性能对应哪个 APMD，都要按原厂行为确认（docs/DEVICES.md 第三步）。"));
+        Console.WriteLine(Loc.T("    2. 用真机验读数：装到那台机器上（或它同模具的机器），看温度/转速是否合理。"));
         if (!writeOn)
         {
-            Console.WriteLine("    3. 写行为确认之后才开写权限：加 --allow-write 重新导入，或手改 verified=true。");
-            Console.WriteLine("       采集只能证明「读得出来」，证明不了「写进去是对的」。");
+            Console.WriteLine(Loc.T("    3. 写行为确认之后才开写权限：加 --allow-write 重新导入，或手改 verified=true。"));
+            Console.WriteLine(Loc.T("       采集只能证明「读得出来」，证明不了「写进去是对的」。"));
         }
         else
         {
-            Console.WriteLine("    3. 这份档案已带写权限（--allow-write）：先在原厂软件里把各模式/灯效拍一张，写错了能照着恢复。");
+            Console.WriteLine(Loc.T("    3. 这份档案已带写权限（--allow-write）：先在原厂软件里把各模式/灯效拍一张，写错了能照着恢复。"));
         }
-        Console.WriteLine("    4. 回归：dotnet test tests\\QControl.Tests -c Release");
-        Console.WriteLine("       然后打包发版（src\\pack-release.cmd）。");
+        Console.WriteLine(Loc.T("    4. 回归：dotnet test tests\\QControl.Tests -c Release"));
+        Console.WriteLine(Loc.T("       然后打包发版（src\\pack-release.cmd）。"));
         Console.WriteLine();
     }
 

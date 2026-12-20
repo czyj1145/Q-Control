@@ -130,7 +130,7 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine("[guard] 检查上次是否崩溃过时出错（跳过降级）：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[guard] 检查上次是否崩溃过时出错（跳过降级）：") + e.Message);
         }
     }
 
@@ -183,7 +183,7 @@ public sealed partial class AppState
         catch (Exception e)
         {
             // 写不进去只影响"下次能不能判定"，不影响本次启动
-            Console.Error.WriteLine("[guard] 写会话锚点失败：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[guard] 写会话锚点失败：") + e.Message);
         }
     }
 
@@ -248,8 +248,8 @@ public sealed partial class AppState
                                + "详情见「关于 → 硬件防护」，确认稳定后可重新打开。";
 
         Console.Error.WriteLine(
-            $"[guard] 上次运行以蓝屏结束（{hit.Detail}，系统记录于 {when}{tdrNote}）：{what}。"
-            + "确认机器稳定后，再在性能页重新打开。");
+            Loc.T($"[guard] 上次运行以蓝屏结束（{hit.Detail}，系统记录于 {when}{tdrNote}）：{what}。")
+            + Loc.T("确认机器稳定后，再在性能页重新打开。"));
 
         _guardLog.Add(new GuardAlert(
             GuardCodes.BugcheckRollback,
@@ -283,8 +283,8 @@ public sealed partial class AppState
                                + "详情见「关于 → 硬件防护」，把偏移降一档、稳定后可重新打开。";
 
         Console.Error.WriteLine(
-            $"[guard] 上次运行期间显卡驱动被重置 {tdr.Count} 次（TDR 4101，最近 {last}）：{what}。"
-            + "CPU 调校未受影响（TDR 与 CPU 降压无关）。");
+            Loc.T($"[guard] 上次运行期间显卡驱动被重置 {tdr.Count} 次（TDR 4101，最近 {last}）：{what}。")
+            + Loc.T("CPU 调校未受影响（TDR 与 CPU 降压无关）。"));
 
         _guardLog.Add(new GuardAlert(
             GuardCodes.TdrRepeat,
@@ -300,7 +300,7 @@ public sealed partial class AppState
     private void WarnSingleTdr(DateTimeOffset at)
     {
         var when = at.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
-        Console.WriteLine($"[guard] 上次运行期间显卡驱动被重置过 1 次（TDR 4101，{when}）：只提示，不关任何开关");
+        Console.WriteLine(Loc.T($"[guard] 上次运行期间显卡驱动被重置过 1 次（TDR 4101，{when}）：只提示，不关任何开关"));
 
         _guardLog.Add(new GuardAlert(
             GuardCodes.TdrOnce,

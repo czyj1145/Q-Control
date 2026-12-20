@@ -402,7 +402,7 @@ internal static class PostHandlers
         var tail = ok
             ? r["note"]?.GetValue<string>() ?? ""
             : "失败：" + (r["error"]?.GetValue<string>() ?? r.ToJsonString());
-        Console.WriteLine($"[fancurve] 自定义风扇 → {(on ? "开" : "关")}：{tail}");
+        Console.WriteLine(Loc.T($"[fancurve] 自定义风扇 → {(on ? "开" : "关")}：{tail}"));
         return Ok(r);
     }
 
@@ -867,8 +867,8 @@ internal static class PostHandlers
         // 用户在这个 tab 里设的颜色从来没出现在键盘上过。LEDModule 不动（现在显示的不是它）。
         st.MirrorOemLed(mode, setModule: false);
 
-        Console.WriteLine($"[light] 背光页在「{BacklightModes.Label(mode)}」档调色（系统现在不在这一档）："
-                          + "只记进这一档的档案，不下发键盘");
+        Console.WriteLine(Loc.T($"[light] 背光页在「{BacklightModes.Label(mode)}」档调色（系统现在不在这一档）：")
+                          + Loc.T("只记进这一档的档案，不下发键盘"));
 
         return new JsonObject
         {
@@ -1915,7 +1915,7 @@ internal static class PostHandlers
             // 曲线接回来：钉在最后一次 UFA 上比"跟着温度走"危险得多。
             try { st.Fan.Start(); } catch { /* 接不回来就只能维持现状，照实报错 */ }
 
-            Console.Error.WriteLine("[fan] 退出被拦下：风扇交回固件失败（" + why + "），进程继续运行。");
+            Console.Error.WriteLine(Loc.T("[fan] 退出被拦下：风扇交回固件失败（") + why + Loc.T("），进程继续运行。"));
             return Ok(new JsonObject
             {
                 ["ok"] = false,

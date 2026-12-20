@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using QControl.Core.Startup;
+using QControl.Core.Localization;
 
 namespace QControl.Hal.Sys;
 
@@ -476,7 +477,7 @@ public static class Autostart
         if (count is null)
         {
             // 读不到 ≠ 需要修。但要留一行，否则"补设置没生效"永远查不出卡在哪一步
-            Console.Error.WriteLine("[autostart] 读不到任务设置（Definition 被拒？），本次跳过补设置");
+            Console.Error.WriteLine(Loc.T("[autostart] 读不到任务设置（Definition 被拒？），本次跳过补设置"));
             return null;
         }
 
@@ -495,29 +496,29 @@ public static class Autostart
         var target = TaskTarget();
         if (string.IsNullOrEmpty(target) || !CopyIdentity.SamePath(target, cmd.Exe))
         {
-            Console.Error.WriteLine("[autostart] 自启任务的目标读不到或不是本程序这份，跳过补设置");
+            Console.Error.WriteLine(Loc.T("[autostart] 自启任务的目标读不到或不是本程序这份，跳过补设置"));
             return null;
         }
 
         // 注册失败就放弃：下次以管理员启动会再试一次。
         if (!TaskScheduler.Register(@"\", TaskName, BuildTaskXml(cmd), Who(), out var regErr))
         {
-            Console.Error.WriteLine("[autostart] 重注册自启任务失败：" + regErr);
+            Console.Error.WriteLine(Loc.T("[autostart] 重注册自启任务失败：") + regErr);
             return null;
         }
 
         var (now, _) = TaskScheduler.RestartPolicy(@"\", TaskName);
         if (now is null || now < TaskRestartCount)
         {
-            Console.Error.WriteLine($"[autostart] 重注册后回读失败重启设置仍不对"
-                                    + $"（读到 {(now is null ? "读不到" : now.ToString())}）");
+            Console.Error.WriteLine(Loc.T($"[autostart] 重注册后回读失败重启设置仍不对")
+                                    + Loc.T($"（读到 {(now is null ? "读不到" : now.ToString())}）"));
             return null;
         }
         // 空闲段也要回读：元素名写错 / 位置不认，Windows 都是静默忽略，任务照样建得出来
         if (TaskScheduler.StopOnIdleEnd(@"\", TaskName) is var idleBack && idleBack is not false)
         {
-            Console.Error.WriteLine($"[autostart] 重注册后回读空闲设置仍不是关"
-                                    + $"（读到 {(idleBack is null ? "读不到" : idleBack.ToString())}）");
+            Console.Error.WriteLine(Loc.T($"[autostart] 重注册后回读空闲设置仍不是关")
+                                    + Loc.T($"（读到 {(idleBack is null ? "读不到" : idleBack.ToString())}）"));
             return null;
         }
 

@@ -49,14 +49,14 @@ internal static class PawnIoInstall
         }
         catch (Exception e)
         {
-            Log.Warn("PawnIO：释放 " + LibName + " 失败（" + e.Message + "）");
+            Log.Warn(UiLoc.T("PawnIO：释放 ") + LibName + UiLoc.T(" 失败（") + e.Message + "）");
         }
 
         // 2) 驱动已经在（用户自己装过 / 上一版我们装过 / 节点好的）⇒ 直接返回
         var problem = PawnIoDriver.Problem();
         if (problem == 0)
         {
-            Log.Info("PawnIO 已安装（" + PawnIoDriver.DescribeProblem(0) + "）");
+            Log.Info(UiLoc.T("PawnIO 已安装（") + PawnIoDriver.DescribeProblem(0) + "）");
             return (true, UiLoc.T("已安装"));
         }
 
@@ -72,12 +72,12 @@ internal static class PawnIoInstall
             if (!PawnIoDriver.Ensure(temp, Log.Info))
                 return (false, UiLoc.T("驱动安装失败：") + PawnIoDriver.DescribeProblem(PawnIoDriver.Problem()));
 
-            Log.Info("PawnIO 驱动已安装");
+            Log.Info(UiLoc.T("PawnIO 驱动已安装"));
             return (true, UiLoc.T("已安装"));
         }
         catch (Exception e)
         {
-            Log.Warn("PawnIO：安装异常（" + e.Message + "）");
+            Log.Warn(UiLoc.T("PawnIO：安装异常（") + e.Message + "）");
             return (false, UiLoc.T("安装异常：") + e.Message);
         }
         finally

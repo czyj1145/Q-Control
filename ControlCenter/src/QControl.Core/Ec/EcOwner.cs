@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using QControl.Core.Localization;
 
 namespace QControl.Core.Ec;
 
@@ -39,14 +40,14 @@ public sealed class EcOwner : IDisposable
     public const string DefaultName = "QControl-EcOwner";
 
     /// <summary>拿不到通道时给用户看的那句话（也进 `/api/status.ec.error`）。</summary>
-    public const string BusyMessage =
-        "EC 通道正被另一个控制中心进程占用（同一时刻仅允许一个进程访问）："
-        + "请退出多余的实例（托盘图标 → 退出），或重启本程序。";
+    public static string BusyMessage =>
+        Loc.T("EC 通道正被另一个控制中心进程占用（同一时刻仅允许一个进程访问）：")
+        + Loc.T("请退出多余的实例（托盘图标 → 退出），或重启本程序。");
 
     /// <summary>连互斥体都建不出来（通常是本进程不是管理员）时给用户看的那句话。</summary>
-    public const string NoChannelMessage =
-        "本进程没能拿到整机唯一的 EC 通道锁：EC 读写已停用。"
-        + "以管理员身份重启本程序即可恢复（只读模式下风扇转速等 EC 读数会整行隐藏）。";
+    public static string NoChannelMessage =>
+        Loc.T("本进程没能拿到整机唯一的 EC 通道锁：EC 读写已停用。")
+        + Loc.T("以管理员身份重启本程序即可恢复（只读模式下风扇转速等 EC 读数会整行隐藏）。");
 
     /// <summary>实际用的互斥体名（含 `Global\` / `Local\` 前缀），诊断用。</summary>
     public string Name { get; }

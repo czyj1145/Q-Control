@@ -156,8 +156,8 @@ internal static class UiRefreshSelfTest
                 }
 
                 if (fail is null)
-                    Console.WriteLine($"[refresh] 全部通过（{passed} 页各点两下：切过去 + 原地刷新；"
-                        + "设置页「跟随系统外观」随模式当场归位）");
+                    Console.WriteLine(Loc.T($"[refresh] 全部通过（{passed} 页各点两下：切过去 + 原地刷新；")
+                        + Loc.T("设置页「跟随系统外观」随模式当场归位）"));
             }
             catch (Exception ex)
             {

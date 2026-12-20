@@ -35,8 +35,8 @@ internal static class Program
         UiLoc.ConfigureFromSystem();
         var logPath = Log.Init();
         Log.Reset();
-        Log.Info("QControl.Boot 启动 · 参数：" + string.Join(" ", argv));
-        Log.Info("日志：" + logPath);
+        Log.Info(UiLoc.T("QControl.Boot 启动 · 参数：") + string.Join(" ", argv));
+        Log.Info(UiLoc.T("日志：") + logPath);
 
         // 提权子进程：只装传感器驱动（见 PawnIoSetup），装完就退，不启动主程序。
         // 必须放在最前面 —— 它带着同一个 exe 的参数跑起来，任何别的分支都不该碰它。
@@ -50,9 +50,9 @@ internal static class Program
         var layout = AppLayout.Detect();
         var installed = RuntimeInstaller.InstalledVersion();
 
-        Log.Info($"绿色版根：{layout.RootDir}");
-        Log.Info($"主程序目录：{layout.AppDir}（主程序：{layout.MainExe ?? "未找到"}）");
-        Log.Info("运行时：" + (installed ?? "未安装"));
+        Log.Info(UiLoc.T($"绿色版根：{layout.RootDir}"));
+        Log.Info(UiLoc.T($"主程序目录：{layout.AppDir}（主程序：{layout.MainExe ?? "未找到"}）"));
+        Log.Info(UiLoc.T("运行时：") + (installed ?? UiLoc.T("未安装")));
 
         if (selftest) return SelfTest(layout, installed);
 
@@ -117,8 +117,8 @@ internal static class Program
         // 报告写在日志旁边（exe 目录优先），不依赖 TEMP —— 这台机器上 TEMP 可不可写
         // 本身就是我们要排查的东西之一
         var written = Log.WriteSibling("boot-selftest.log", lines);
-        if (written is null) Log.Error("自检报告写入失败（日志位置：" + Log.LogPath + "）");
-        else Log.Info("自检结果写入 " + written);
+        if (written is null) Log.Error(UiLoc.T("自检报告写入失败（日志位置：") + Log.LogPath + "）");
+        else Log.Info(UiLoc.T("自检结果写入 ") + written);
 
         return layout.Found ? ExitOk : ExitFailed;
     }
@@ -132,12 +132,12 @@ internal static class Program
     {
         try
         {
-            if (PawnIoSetup.EnsureInstalled()) Log.Info("PawnIO：驱动就绪");
-            else Log.Info("PawnIO：未就绪（PCH 温度 / CPU 电压 / PL1·PL2 会整行隐藏）");
+            if (PawnIoSetup.EnsureInstalled()) Log.Info(UiLoc.T("PawnIO：驱动就绪"));
+            else Log.Info(UiLoc.T("PawnIO：未就绪（PCH 温度 / CPU 电压 / PL1·PL2 会整行隐藏）"));
         }
         catch (Exception e)
         {
-            Log.Error("PawnIO：补装流程异常（忽略，继续启动）：" + e.Message);
+            Log.Error(UiLoc.T("PawnIO：补装流程异常（忽略，继续启动）：") + e.Message);
         }
     }
 
@@ -162,7 +162,7 @@ internal static class Program
     private static bool TakeFlag(List<string> args, string name)
     {
         var hit = args.RemoveAll(a => a.Equals(name, StringComparison.OrdinalIgnoreCase)) > 0;
-        if (hit) Log.Info("摘掉引导器开关：" + name);
+        if (hit) Log.Info(UiLoc.T("摘掉引导器开关：") + name);
         return hit;
     }
 
@@ -173,7 +173,7 @@ internal static class Program
 
         var value = args[index].Substring(name.Length + 1);
         args.RemoveAt(index);
-        Log.Info($"摘掉引导器开关：{name}={value}");
+        Log.Info(UiLoc.T($"摘掉引导器开关：{name}={value}"));
         return string.IsNullOrWhiteSpace(value) ? Path.Combine(Path.GetTempPath(), "qcontrol-boot") : value;
     }
 }

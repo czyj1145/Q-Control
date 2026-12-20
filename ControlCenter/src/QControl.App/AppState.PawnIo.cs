@@ -76,17 +76,17 @@ public sealed partial class AppState
                 Interlocked.Exchange(ref _pawnRetryAt, Environment.TickCount64 + PawnRetryCooldownMs);
                 // 只在第一次失败时说一句：没装的机器上这行不该反复刷屏
                 if (_pawnFailStreak++ == 0)
-                    Console.WriteLine("[pawnio] 不可用：" + (PawnIo.LastError ?? "未知原因")
-                                      + "（CPU/PCH 温度与功耗退回 EC/原生）");
+                    Console.WriteLine(Loc.T("[pawnio] 不可用：") + (PawnIo.LastError ?? Loc.T("未知原因"))
+                                      + Loc.T("（CPU/PCH 温度与功耗退回 EC/原生）"));
                 return null;
             }
 
             _pawn = made;
             _pawnFailStreak = 0;
             _pawnDetail = "已就绪";
-            Console.WriteLine($"[pawnio] 就绪：TjMax={made.TjMax}℃"
-                              + $"，PCH 路线={made.PchRoute}"
-                              + (made.TjMax > 0 ? "" : "（温度这条不可用）"));
+            Console.WriteLine(Loc.T($"[pawnio] 就绪：TjMax={made.TjMax}℃")
+                              + Loc.T($"，PCH 路线={made.PchRoute}")
+                              + (made.TjMax > 0 ? "" : Loc.T("（温度这条不可用）")));
             return made;
         }
     }

@@ -201,7 +201,7 @@ internal static class HistoryStore
             long bytes;
             try { bytes = new FileInfo(full).Length; } catch { bytes = 0; }
 
-            Console.WriteLine($"[history] 已导出 {rows} 行 → {full}");
+            Console.WriteLine(Loc.T($"[history] 已导出 {rows} 行 → {full}"));
             return new ExportResult(true, null, full, rows, bytes, minT, maxT);
         }
         catch (Exception e)
@@ -251,7 +251,7 @@ internal static class HistoryStore
         _dead = true;
         _error = why;
         CloseWriterLocked();
-        Console.Error.WriteLine("[history] " + why + "（本次运行不再写历史档）");
+        Console.Error.WriteLine("[history] " + why + Loc.T("（本次运行不再写历史档）"));
     }
 
     /// <summary>跨天换文件（同时清旧档）。首次写入时也走这里。</summary>

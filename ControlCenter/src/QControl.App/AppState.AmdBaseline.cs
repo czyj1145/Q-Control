@@ -40,7 +40,7 @@ public sealed partial class AppState
             }
             catch (Exception e)
             {
-                Console.Error.WriteLine($"[cpu] 读不了 amd-power-baseline.json（{e.Message}）：基线先只放内存里");
+                Console.Error.WriteLine(Loc.T($"[cpu] 读不了 amd-power-baseline.json（{e.Message}）：基线先只放内存里"));
             }
             return _amdPowerBook ??= AmdPowerBaseline.NewBook();
         }
@@ -57,7 +57,7 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"[cpu] 写不了 amd-power-baseline.json（{e.Message}）：本次观测没留下");
+            Console.Error.WriteLine(Loc.T($"[cpu] 写不了 amd-power-baseline.json（{e.Message}）：本次观测没留下"));
         }
     }
 
@@ -99,50 +99,50 @@ public sealed partial class AppState
 
             if (!fresh)
             {
-                Console.WriteLine("[cpu] AMD 基线跳过：本次开机已经跑过一次，此刻 PM 表里可能已经是我们的配置");
+                Console.WriteLine(Loc.T("[cpu] AMD 基线跳过：本次开机已经跑过一次，此刻 PM 表里可能已经是我们的配置"));
                 return;
             }
             if (!Current.WritesAllowed)
             {
-                Console.WriteLine("[cpu] AMD 基线跳过：EC 写入未开启");
+                Console.WriteLine(Loc.T("[cpu] AMD 基线跳过：EC 写入未开启"));
                 return;
             }
             if (!_ec.IsAdmin())
             {
-                Console.WriteLine("[cpu] AMD 基线跳过：没有管理员权限（EC 端口读不到）");
+                Console.WriteLine(Loc.T("[cpu] AMD 基线跳过：没有管理员权限（EC 端口读不到）"));
                 return;
             }
             if (VendorEcAlive)
             {
-                Console.WriteLine("[cpu] AMD 基线跳过：原厂控制中心正在运行");
+                Console.WriteLine(Loc.T("[cpu] AMD 基线跳过：原厂控制中心正在运行"));
                 return;
             }
 
             var ec = EcRamPort.ReadDp118Power(AmdPptProfile);
             if (ec.Nspl != 0 || ec.Nspt != 0 || ec.Nfpt != 0)
             {
-                Console.WriteLine("[cpu] AMD 基线跳过：EC 覆盖字段不全为 0"
+                Console.WriteLine(Loc.T("[cpu] AMD 基线跳过：EC 覆盖字段不全为 0")
                                   + $"（0x29={ec.Nspl} / 0x2A={ec.Nspt} / 0x2B={ec.Nfpt}），"
-                                  + "此刻读到的可能是我们上次设的值");
+                                  + Loc.T("此刻读到的可能是我们上次设的值"));
                 return;
             }
 
             var r = AmdDragonRangePower.ReadLimits(AmdPptProfile);
             if (r.Limits is not { } lv)
             {
-                Console.WriteLine("[cpu] AMD 基线跳过：SMU 读回失败 —— " + r.Message);
+                Console.WriteLine(Loc.T("[cpu] AMD 基线跳过：SMU 读回失败 —— ") + r.Message);
                 return;
             }
             if (!lv.ValidBaseline)
             {
-                Console.WriteLine("[cpu] AMD 基线跳过：SMU 当前限值不合理");
+                Console.WriteLine(Loc.T("[cpu] AMD 基线跳过：SMU 当前限值不合理"));
                 return;
             }
             ObserveAmdPower(lv, "boot", AmdCpuProfile.ModeKeyForApmd(ec.Apmd));
         }
         catch (Exception e)
         {
-            Console.WriteLine($"[cpu] AMD 固件基线快照失败（不影响运行）：{e.Message}");
+            Console.WriteLine(Loc.T($"[cpu] AMD 固件基线快照失败（不影响运行）：{e.Message}"));
         }
     }
 
@@ -162,18 +162,18 @@ public sealed partial class AppState
 
             SaveAmdPowerBook();
             var after = AmdBaselineEntry(modeKey);
-            Console.WriteLine($"[cpu] 记下本机 AMD 固件基线"
-                              + (modeKey is { Length: > 0 } ? $"（{modeKey} 档）" : "")
+            Console.WriteLine(Loc.T($"[cpu] 记下本机 AMD 固件基线")
+                              + (modeKey is { Length: > 0 } ? Loc.T($"（{modeKey} 档）") : "")
                               + $"：{AmdPowerBaseline.Describe(after!.Value)}"
-                              + $"（来源 {source}，累计 {after.Value.Samples} 次"
+                              + Loc.T($"（来源 {source}，累计 {after.Value.Samples} 次")
                               + (before is { } b && (b.Spl != spl || b.Sppt != sppt || b.Fppt != fppt)
-                                    ? $"，旧值 {AmdPowerBaseline.Describe(b)} 已留在 prev"
+                                    ? Loc.T($"，旧值 {AmdPowerBaseline.Describe(b)} 已留在 prev")
                                     : "")
                               + "）");
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"[cpu] 记 AMD 固件基线失败（不影响运行）：{e.Message}");
+            Console.Error.WriteLine(Loc.T($"[cpu] 记 AMD 固件基线失败（不影响运行）：{e.Message}"));
         }
     }
 }

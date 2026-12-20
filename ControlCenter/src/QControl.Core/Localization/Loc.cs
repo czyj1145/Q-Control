@@ -97,7 +97,9 @@ public static class Loc
     {
         if (string.IsNullOrEmpty(text)) return false;
         foreach (var ch in text)
-            if (ch is >= '\u4e00' and <= '\u9fff') return true;
+            if (ch is >= '\u4e00' and <= '\u9fff'
+                or >= '\u3000' and <= '\u303f'
+                or >= '\uff00' and <= '\uffef') return true;
         return false;
     }
 

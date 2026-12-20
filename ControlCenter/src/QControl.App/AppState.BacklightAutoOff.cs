@@ -164,11 +164,11 @@ public sealed partial class AppState
         var live = IsLiveBacklightMode(key);
         if (live) ResetAutoOffState();
 
-        Console.WriteLine($"[light] 自动熄灭：把「{BacklightModes.Label(key)}」档设为 "
+        Console.WriteLine(Loc.T($"[light] 自动熄灭：把「{BacklightModes.Label(key)}」档设为 ")
                           + (minutes <= 0 && !onLock
-                              ? "不自动熄灭"
-                              : (onLock ? "锁屏 / 睡眠时熄" : $"闲置 {minutes} 分钟熄"))
-                          + (live ? "（当前档，立即生效）" : "（切到该档才生效）"));
+                              ? Loc.T("不自动熄灭")
+                              : (onLock ? Loc.T("锁屏 / 睡眠时熄") : Loc.T($"闲置 {minutes} 分钟熄")))
+                          + (live ? Loc.T("（当前档，立即生效）") : Loc.T("（切到该档才生效）")));
 
         return new JsonObject
         {
@@ -192,7 +192,7 @@ public sealed partial class AppState
             if (!_autoOffDeniedLogged)
             {
                 _autoOffDeniedLogged = true;
-                Console.Error.WriteLine("[light] 自动熄灯没生效：现在不允许写 EC（" + Current.DenyHint() + "）");
+                Console.Error.WriteLine(Loc.T("[light] 自动熄灯没生效：现在不允许写 EC（") + Current.DenyHint() + "）");
             }
             return Task.CompletedTask;
         }
@@ -246,13 +246,13 @@ public sealed partial class AppState
                 _autoOffBy = 0;
                 _autoOffSavedLevel = -1;
                 _autoOffCooldownUntil = Environment.TickCount64 + AutoOffCooldownMs;
-                Console.Error.WriteLine("[light] 自动熄灯失败：" + error);
+                Console.Error.WriteLine(Loc.T("[light] 自动熄灯失败：") + error);
                 return;
             }
 
             Console.WriteLine(kind == 2
-                ? "[light] 锁屏：键盘背光已熄灭"
-                : "[light] 闲置：键盘背光已熄灭");
+                ? Loc.T("[light] 锁屏：键盘背光已熄灭")
+                : Loc.T("[light] 闲置：键盘背光已熄灭"));
         });
     }
 
@@ -307,7 +307,7 @@ public sealed partial class AppState
                     //    键盘就会一直黑着（用户只会以为背光坏了）。冷却交给 TryAutoOffBacklight，
                     //    30 秒后自动重试；这期间不重复写 EC。
                     _autoOffCooldownUntil = Environment.TickCount64 + AutoOffCooldownMs;
-                    Console.Error.WriteLine("[light] 自动熄灯后恢复失败：" + error);
+                    Console.Error.WriteLine(Loc.T("[light] 自动熄灯后恢复失败：") + error);
                     return;
                 }
 
@@ -317,7 +317,7 @@ public sealed partial class AppState
                 _blSeenLit = true;
                 _blUserOff = false;
                 NoteLastKnownLevel(saved);
-                Console.WriteLine($"[light] {why}：键盘背光已回到档位 {saved}");
+                Console.WriteLine(Loc.T($"[light] {why}：键盘背光已回到档位 {saved}"));
 
                 // ⚠️ 灯亮回来时（2026-11-21）：上面只写回了**亮度**，颜色仍可能停在旧色 ——
                 //    唤醒补写的 3s / 10s 两次会被「锁屏自动熄灭」挡掉（合盖睡眠醒来就是锁屏态）；
@@ -331,7 +331,7 @@ public sealed partial class AppState
                 if (ResumeReplayPending()
                     && BacklightModes.ReplayKey(CurrentPerfKey(), BacklightCustomOverride) is { } target)
                 {
-                    Console.WriteLine("[light] 背光恢复：补一次本档灯效（先前那次重放被自动熄灭挡掉了）");
+                    Console.WriteLine(Loc.T("[light] 背光恢复：补一次本档灯效（先前那次重放被自动熄灭挡掉了）"));
                     ScheduleBacklightApply(target, "恢复后补写");
                 }
             }
@@ -339,7 +339,7 @@ public sealed partial class AppState
             {
                 // 异常与写失败同样处理：保留状态，冷却后下一拍再试
                 _autoOffCooldownUntil = Environment.TickCount64 + AutoOffCooldownMs;
-                Console.Error.WriteLine("[light] 恢复背光异常：" + e.Message);
+                Console.Error.WriteLine(Loc.T("[light] 恢复背光异常：") + e.Message);
             }
         });
     }
@@ -367,7 +367,7 @@ public sealed partial class AppState
         return Task.Run(async () =>
         {
             try { await work().ConfigureAwait(false); }
-            catch (Exception e) { Console.Error.WriteLine("[light] 自动背光异常：" + e.Message); }
+            catch (Exception e) { Console.Error.WriteLine(Loc.T("[light] 自动背光异常：") + e.Message); }
             finally { Interlocked.Exchange(ref _autoOffBusy, 0); }
         });
     }

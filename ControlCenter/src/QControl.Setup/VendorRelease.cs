@@ -37,7 +37,7 @@ internal static class VendorRelease
     {
         var modelPath = Path.Combine(o.DataDir, "model.json");
         var cfg = VendorReleaseConfig.ReadFile(modelPath);
-        Log.Info($"恢复原厂自启：配置={(cfg.Present ? "已读到" : "不存在/读不出")}"
+        Log.Info(UiLoc.T($"恢复原厂自启：配置={(cfg.Present ? "已读到" : "不存在/读不出")}")
                  + UiLoc.T($"，抑制开关={cfg.BlockAutostart}，原服务启动类型={cfg.ServiceStart}"));
 
         try
@@ -46,12 +46,12 @@ internal static class VendorRelease
             RestoreService(cfg.EffectiveServiceStart());
             RunVendorIfIdle(taskReady);
 
-            Log.Info("恢复配置文件里的抑制开关："
+            Log.Info(UiLoc.T("恢复配置文件里的抑制开关：")
                      + (VendorReleaseConfig.ClearBlockAutostartFile(modelPath) ? UiLoc.T("已清除") : UiLoc.T("未能清除（卸载继续）")));
         }
         catch (Exception ex)
         {
-            Log.Warn("恢复原厂自启时出错（卸载继续）：" + ex.Message);
+            Log.Warn(UiLoc.T("恢复原厂自启时出错（卸载继续）：") + ex.Message);
         }
     }
 
@@ -62,7 +62,7 @@ internal static class VendorRelease
         var (exists, enabled, exe, workDir) = QueryTask();
         if (!exists)
         {
-            Log.Info("恢复原厂自启：没有原厂计划任务，跳过");
+            Log.Info(UiLoc.T("恢复原厂自启：没有原厂计划任务，跳过"));
             return false;
         }
 
@@ -72,18 +72,18 @@ internal static class VendorRelease
             {
                 var after = QueryTask();
                 enabled = after.Enabled;
-                Log.Info("恢复原厂自启：计划任务已重新启用");
+                Log.Info(UiLoc.T("恢复原厂自启：计划任务已重新启用"));
             }
             else
             {
-                Log.Warn("恢复原厂自启：原厂计划任务没能重新启用");
+                Log.Warn(UiLoc.T("恢复原厂自启：原厂计划任务没能重新启用"));
             }
         }
 
         if (enabled != true) return false;
         if (TaskTargetExists(exe, workDir)) return true;
 
-        Log.Info("恢复原厂自启：计划任务目标文件不存在（原厂已被卸载），不执行该任务");
+        Log.Info(UiLoc.T("恢复原厂自启：计划任务目标文件不存在（原厂已被卸载），不执行该任务"));
         return false;
     }
 
@@ -177,7 +177,7 @@ internal static class VendorRelease
         var check = QueryTask();
         if (check.Exists && check.Enabled == on) return true;
 
-        Log.Warn($"恢复原厂计划任务失败：COM={err}；schtasks rc={rc}");
+        Log.Warn(UiLoc.T($"恢复原厂计划任务失败：COM={err}；schtasks rc={rc}"));
         return false;
     }
 
@@ -206,7 +206,7 @@ internal static class VendorRelease
         var start = ReadServiceStart();
         if (start is null)
         {
-            Log.Info("恢复原厂自启：没有 hkosdservice，跳过");
+            Log.Info(UiLoc.T("恢复原厂自启：没有 hkosdservice，跳过"));
             return;
         }
 
@@ -215,7 +215,7 @@ internal static class VendorRelease
         {
             var want = savedStart == "demand" ? "auto" : savedStart;
             if (SetServiceStart(want))
-                Log.Info($"恢复原厂自启：hkosdservice 启动类型已从 demand 恢复为 {want}");
+                Log.Info(UiLoc.T($"恢复原厂自启：hkosdservice 启动类型已从 demand 恢复为 {want}"));
             start = ReadServiceStart();
         }
 
@@ -269,7 +269,7 @@ internal static class VendorRelease
             using var svc = new ServiceController(ServiceName);
             if (svc.Status is ServiceControllerStatus.Running or ServiceControllerStatus.StartPending)
             {
-                Log.Info("恢复原厂自启：hkosdservice 已在运行");
+                Log.Info(UiLoc.T("恢复原厂自启：hkosdservice 已在运行"));
                 return;
             }
         }
@@ -279,7 +279,7 @@ internal static class VendorRelease
         }
 
         var rc = Installer.RunHidden(System32("sc.exe"), $"start {ServiceName}", 12000);
-        Log.Info(rc == 0 ? "恢复原厂自启：hkosdservice 已启动" : $"恢复原厂自启：hkosdservice 启动返回 {rc}");
+        Log.Info(rc == 0 ? UiLoc.T("恢复原厂自启：hkosdservice 已启动") : UiLoc.T($"恢复原厂自启：hkosdservice 启动返回 {rc}"));
     }
 
     // ---------------------------------------------------------------- 拉起原厂
@@ -294,12 +294,12 @@ internal static class VendorRelease
         });
         if (running)
         {
-            Log.Info("恢复原厂自启：原厂进程已在运行，不再拉起");
+            Log.Info(UiLoc.T("恢复原厂自启：原厂进程已在运行，不再拉起"));
             return;
         }
         if (!taskReady)
         {
-            Log.Info("恢复原厂自启：原厂登录任务不可用，未拉起原厂进程");
+            Log.Info(UiLoc.T("恢复原厂自启：原厂登录任务不可用，未拉起原厂进程"));
             return;
         }
 

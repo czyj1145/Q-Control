@@ -90,19 +90,19 @@ internal static class Watchdog
         {
             case { Verdict: HealVerdict.Stop } stop:
                 if (book.AllowLog("stop", now))
-                    Console.Error.WriteLine($"[watchdog] 常驻实例无应答，但最近一小时已自救 {stop.Attempts} 次："
-                                            + "停止自动重启，需要人工介入（手动启动一次即可恢复运行）");
+                    Console.Error.WriteLine(Loc.T($"[watchdog] 常驻实例无应答，但最近一小时已自救 {stop.Attempts} 次：")
+                                            + Loc.T("停止自动重启，需要人工介入（手动启动一次即可恢复运行）"));
                 return 0;
 
             case { Verdict: HealVerdict.Wait } wait:
                 if (book.AllowLog("wait", now))
-                    Console.Error.WriteLine($"[watchdog] 常驻实例无应答，但距上次自救太近："
-                                            + $"{Math.Ceiling(wait.WaitFor.TotalMinutes):0} 分钟后才会重启");
+                    Console.Error.WriteLine(Loc.T($"[watchdog] 常驻实例无应答，但距上次自救太近：")
+                                            + Loc.T($"{Math.Ceiling(wait.WaitFor.TotalMinutes):0} 分钟后才会重启"));
                 return 0;
         }
 
-        Console.Error.WriteLine($"[watchdog] 127.0.0.1:{port} 不应答"
-                                + (listening ? "（端口在监听：进程活着但卡住了）" : "（端口没人监听：常驻进程不在了）"));
+        Console.Error.WriteLine(Loc.T($"[watchdog] 127.0.0.1:{port} 不应答")
+                                + (listening ? Loc.T("（端口在监听：进程活着但卡住了）") : Loc.T("（端口没人监听：常驻进程不在了）")));
         book.Note(now);
 
         // ② 端口还通：先请它自己退（正常退出路径会交回风扇），别一上来就强杀
@@ -112,8 +112,8 @@ internal static class Watchdog
             {
                 var ok = WaitPortFree(port, QuitWaitMs);
                 Console.Error.WriteLine(ok
-                    ? "[watchdog] 旧实例已接受退出请求并让出端口"
-                    : $"[watchdog] 旧实例 {QuitWaitMs / 1000} 秒内没让出端口（它已经交不回风扇了）");
+                    ? Loc.T("[watchdog] 旧实例已接受退出请求并让出端口")
+                    : Loc.T($"[watchdog] 旧实例 {QuitWaitMs / 1000} 秒内没让出端口（它已经交不回风扇了）"));
             }
 
             if (PortListening(port)) ForceKill(port);
@@ -123,19 +123,19 @@ internal static class Watchdog
         // ③ 拉起
         if (!StartResident(port, out var error))
         {
-            Console.Error.WriteLine("[watchdog] 重新拉起失败：" + error
-                                    + " —— 这次没有自动恢复，需要手动启动控制中心");
+            Console.Error.WriteLine(Loc.T("[watchdog] 重新拉起失败：") + error
+                                    + Loc.T(" —— 这次没有自动恢复，需要手动启动控制中心"));
             return 2;
         }
 
         if (WaitHealthy(port, BootWaitMs))
         {
-            Console.Error.WriteLine("[watchdog] 已重新拉起并恢复应答");
+            Console.Error.WriteLine(Loc.T("[watchdog] 已重新拉起并恢复应答"));
             return 0;
         }
 
-        Console.Error.WriteLine($"[watchdog] 已重新拉起，但 {BootWaitMs / 1000} 秒内仍不应答"
-                                + " —— 请手动检查（这次会话的日志里有它自己的启动记录）");
+        Console.Error.WriteLine(Loc.T($"[watchdog] 已重新拉起，但 {BootWaitMs / 1000} 秒内仍不应答")
+                                + Loc.T(" —— 请手动检查（这次会话的日志里有它自己的启动记录）"));
         return 3;
     }
 
@@ -223,7 +223,7 @@ internal static class Watchdog
         var pid = ListenerPid(port);
         if (pid is null or <= 0)
         {
-            Console.Error.WriteLine("[watchdog] 查不到端口归属的进程，放弃强制结束（不敢按名字乱杀）");
+            Console.Error.WriteLine(Loc.T("[watchdog] 查不到端口归属的进程，放弃强制结束（不敢按名字乱杀）"));
             return;
         }
         if (pid == Environment.ProcessId) return;
@@ -239,17 +239,17 @@ internal static class Watchdog
             if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(self)
                 || !string.Equals(Path.GetFullPath(path), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase))
             {
-                Console.Error.WriteLine($"[watchdog] 端口被 pid {pid} 占着，但它不是本程序（{path ?? "路径读不到"}），不动它");
+                Console.Error.WriteLine(Loc.T($"[watchdog] 端口被 pid {pid} 占着，但它不是本程序（{path ?? "路径读不到"}），不动它"));
                 return;
             }
 
             proc.Kill();
-            Console.Error.WriteLine($"[watchdog] 已强制结束无响应的常驻进程 pid {pid}"
-                                    + "（它已经交不回风扇；重新拉起后按曲线接管）");
+            Console.Error.WriteLine(Loc.T($"[watchdog] 已强制结束无响应的常驻进程 pid {pid}")
+                                    + Loc.T("（它已经交不回风扇；重新拉起后按曲线接管）"));
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"[watchdog] 结束 pid {pid} 失败：{e.Message}");
+            Console.Error.WriteLine(Loc.T($"[watchdog] 结束 pid {pid} 失败：{e.Message}"));
         }
     }
 

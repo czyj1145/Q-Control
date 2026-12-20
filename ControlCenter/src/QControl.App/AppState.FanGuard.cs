@@ -82,7 +82,7 @@ public sealed partial class AppState
         if (!_guardForced && _forcedRestarts == 0) return;
         _guardForced = false;
         _forcedRestarts = 0;
-        Console.WriteLine("[fanguard] 强制接管已结束（用户动作）");
+        Console.WriteLine(Loc.T("[fanguard] 强制接管已结束（用户动作）"));
     }
 
     private static double NowSec => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
@@ -120,7 +120,7 @@ public sealed partial class AppState
         if (note.Length > 0 && note != _fanGuardCfgNote)
         {
             _fanGuardCfgNote = note;
-            Console.Error.WriteLine("[fanguard] 配置被纠正：" + note);
+            Console.Error.WriteLine(Loc.T("[fanguard] 配置被纠正：") + note);
         }
         else if (note.Length == 0)
         {
@@ -154,11 +154,11 @@ public sealed partial class AppState
                 if (_fan.Running)
                 {
                     var r = _fan.Stop(release: true);
-                    Console.WriteLine("[fanguard] 自救总开关已关：强制接管结束，"
-                                      + (r["released"] == null ? "本次没写过 UFA，无需交回"
+                    Console.WriteLine(Loc.T("[fanguard] 自救总开关已关：强制接管结束，")
+                                      + (r["released"] == null ? Loc.T("本次没写过 UFA，无需交回")
                                          : r["stuck"]?.GetValue<bool>() == true
-                                             ? "交回固件失败（风扇停在原值）"
-                                             : "已交回 EC 固件"));
+                                             ? Loc.T("交回固件失败（风扇停在原值）")
+                                             : Loc.T("已交回 EC 固件")));
                 }
             }
             return;
@@ -167,10 +167,10 @@ public sealed partial class AppState
         // ② 正在「观察原厂」/ 一键采集 ⇒ 连判定都不做：那段时间风扇本来就是
         //    被我们故意停写的，温度摆动 10 度是采集动作造成的，判出来全是噪声。
         //
-        //    ⚠️ 采集**整轮**都要挡（2026-11-23 审查发现的漏）：第 4 段「加 CPU 负载」会
-        //    自己 `Stop(release:false)` 把转速钉住、满载 30 秒，正好命中「高温不动」；
+        //    ⚠️ 采集**整轮**都要挡（2026-11-23 审查发现的漏）：采集会
+        //    自己 `Stop(release:false)` 把转速钉住，正好命中「高温不动」；
         //    以前只判 `Observing`（观察原厂那一段），于是自救会在采集途中写 0x0206/0xFF，
-        //    把 `load_samples` 的转速序列打断 —— 风扇归属的因果证据当场作废。
+        //    把转速 / 温度采样序列打断。
         if (Observing || Adopting)
         {
             if (_fanGuard.Attempts > 0 || _fanGuard.Stuck) _fanGuard.Reset();
@@ -210,19 +210,19 @@ public sealed partial class AppState
                     var r = _fan.Start(force: true);
                     if (r["ok"]?.GetValue<bool>() == true)
                     {
-                        Console.WriteLine($"[fanguard] 强制接管中断，已按曲线接回（第 {_forcedRestarts} 次）");
+                        Console.WriteLine(Loc.T($"[fanguard] 强制接管中断，已按曲线接回（第 {_forcedRestarts} 次）"));
                         return;      // 这一拍不再往下判卡死
                     }
                 }
                 catch (Exception e)
                 {
-                    Console.Error.WriteLine("[fanguard] 强制接管没能接回：" + e.Message);
+                    Console.Error.WriteLine(Loc.T("[fanguard] 强制接管没能接回：") + e.Message);
                 }
             }
 
             _guardForced = false;
             _forcedRestarts = 0;
-            Console.WriteLine("[fanguard] 强制接管结束：曲线没能继续运行，交回下一轮卡死判定");
+            Console.WriteLine(Loc.T("[fanguard] 强制接管结束：曲线没能继续运行，交回下一轮卡死判定"));
         }
 
         var ec = snap?["ec"] as JsonObject;
@@ -270,7 +270,7 @@ public sealed partial class AppState
                     var how = !_guardLastRescueOk ? ""
                         : _guardLastRescueKind == "software" ? "（已由控制中心接管调速）"
                         : "（交回固件后由固件调速）";
-                    Console.WriteLine("[fanguard] 风扇恢复：转速已重新跟随温度" + how);
+                    Console.WriteLine(Loc.T("[fanguard] 风扇恢复：转速已重新跟随温度") + how);
                 }
             }
             return;
@@ -281,14 +281,14 @@ public sealed partial class AppState
             _guardStuckLogged = true;
             // 日志要能回答"为什么是现在动手"：温度多少、温度在不在爬、按这次的风险要求等多久。
             // 用户复盘时拿这几项对时间线，比一个光秃秃的秒数有用得多。
-            Console.WriteLine($"[fanguard] 判定风扇卡住：{FanName(v.Fan)} {v.Rpm ?? 0} RPM / "
+            Console.WriteLine(Loc.T($"[fanguard] 判定风扇卡住：{FanName(v.Fan)} {v.Rpm ?? 0} RPM / ")
                               + $"{(v.Temp is { } t ? t.ToString("0.0") : "?")} °C"
-                              + $"（风险 {RiskName(v.Risk)}"
+                              + Loc.T($"（风险 {RiskName(v.Risk)}")
                               + (v.RisePerMin is { } rise && Math.Abs(rise) >= 0.3
                                   ? $"，{(rise >= 0 ? "升温" : "降温")} {Math.Abs(rise):0.0} °C/min"
                                   : "")
-                              + $"，需持续 {v.NeedSeconds:0} 秒）"
-                              + $"，实际已持续 {v.FrozenSeconds:0} 秒（{ReasonText(v.Reason)}）");
+                              + Loc.T($"，需持续 {v.NeedSeconds:0} 秒）")
+                              + Loc.T($"，实际已持续 {v.FrozenSeconds:0} 秒（{ReasonText(v.Reason)}）"));
         }
 
         if (!v.RescueNow) return;
@@ -381,12 +381,12 @@ public sealed partial class AppState
             var how = !wasRunning ? "（0x0206=0 + UFA=0xFF）"
                 : restartFailed ? "（0x0206=0 + UFA=0xFF），但曲线没能重新接管：" + err
                 : "（0x0206=0 + UFA=0xFF），曲线已重新接管";
-            Console.WriteLine($"[fanguard] 自救（第 {attempt} 次·交回固件）：{what} → 已交回 EC 固件"
-                              + how + "；30 秒内转速还不跟就改由控制中心接管");
+            Console.WriteLine(Loc.T($"[fanguard] 自救（第 {attempt} 次·交回固件）：{what} → 已交回 EC 固件")
+                              + how + Loc.T("；30 秒内转速还不跟就改由控制中心接管"));
         }
         else
         {
-            Console.Error.WriteLine($"[fanguard] 自救失败（第 {attempt} 次·交回固件）：{what} → 交回被拒：{err}");
+            Console.Error.WriteLine(Loc.T($"[fanguard] 自救失败（第 {attempt} 次·交回固件）：{what} → 交回被拒：{err}"));
         }
     }
 
@@ -436,10 +436,10 @@ public sealed partial class AppState
         var attempt = $"{_fanGuard.Attempts}/{_fanGuard.MaxAttempts}";
 
         if (ok)
-            Console.WriteLine($"[fanguard] 自救（第 {attempt} 次·软件接管）：{what} → 交回固件无效，"
-                              + "改由控制中心按曲线调速（0x0206=1 + UFA，「自定义风扇」开关保持用户设置）");
+            Console.WriteLine(Loc.T($"[fanguard] 自救（第 {attempt} 次·软件接管）：{what} → 交回固件无效，")
+                              + Loc.T("改由控制中心按曲线调速（0x0206=1 + UFA，「自定义风扇」开关保持用户设置）"));
         else
-            Console.Error.WriteLine($"[fanguard] 自救失败（第 {attempt} 次·软件接管）：{what} → 接管被拒：{err}");
+            Console.Error.WriteLine(Loc.T($"[fanguard] 自救失败（第 {attempt} 次·软件接管）：{what} → 接管被拒：{err}"));
     }
 
     private void RecordRescue(bool ok, string kind, string? err)

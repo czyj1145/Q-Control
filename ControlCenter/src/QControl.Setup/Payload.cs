@@ -60,7 +60,7 @@ internal static class Payload
         }
         catch (Exception ex)
         {
-            Log.Warn("读取载荷清单失败：" + ex.Message);
+            Log.Warn(UiLoc.T("读取载荷清单失败：") + ex.Message);
             set.Clear();
         }
         return set;

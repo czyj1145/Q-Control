@@ -79,7 +79,7 @@ internal static class UiActions
             // ⚠️ `quiet` 只给"本来就是锦上添花"的调用方（目前只有 OSD）：那种端点
             //    `ok:false` 是**正常态**（OSD 让位原厂 / 设置里关了 / 1.5 秒内重复），
             //    记成 ERR 会让日志里每次切档都多一条看着像故障的行（2026-11-28 修）。
-            Console.Error.WriteLine($"[ui] POST {path} 失败：{error ?? "（后端没给原因）"}");
+            Console.Error.WriteLine(Loc.T($"[ui] POST {path} 失败：{error ?? "（后端没给原因）"}"));
         return new ActResult(ok, ok ? null : error ?? Loc.T("失败"), node);
     }
 

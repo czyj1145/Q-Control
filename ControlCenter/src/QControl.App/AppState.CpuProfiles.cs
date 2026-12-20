@@ -145,14 +145,14 @@ public sealed partial class AppState
             // 写不进去就如实说：总开关已经关了（配置不再重放），但硬件这一刻还是旧值。
             if (ok)
                 Console.WriteLine((fw is { } done
-                    ? $"[cpu] 总开关已关闭：交回固件功耗墙 {done.Pl1} / {done.Pl2} W；偏移电压不写入（「不偏移」表示不干预）"
-                    : "[cpu] 总开关已关闭：偏移电压不写入（无固件功耗墙记录，功耗墙维持当前值）")
-                    + (voltKept ? "；硬件维持当前偏移" : ""));
+                    ? Loc.T($"[cpu] 总开关已关闭：交回固件功耗墙 {done.Pl1} / {done.Pl2} W；偏移电压不写入（「不偏移」表示不干预）")
+                    : Loc.T("[cpu] 总开关已关闭：偏移电压不写入（无固件功耗墙记录，功耗墙维持当前值）"))
+                    + (voltKept ? Loc.T("；硬件维持当前偏移") : ""));
             else
-                Console.Error.WriteLine("[cpu] 总开关已关闭，交回固件失败："
+                Console.Error.WriteLine(Loc.T("[cpu] 总开关已关闭，交回固件失败：")
                     + (r["error"] is JsonValue ev && ev.TryGetValue<string>(out var s)
                         ? s : r.ToJsonString())
-                    + "（硬件维持当前值；总开关关闭期间不会重放）");
+                    + Loc.T("（硬件维持当前值；总开关关闭期间不会重放）"));
         }
         return CpuLimitState();
     }
@@ -254,7 +254,7 @@ public sealed partial class AppState
         //    分两步走深度路径；**写成功了才删旧键**，失败就原样留着，下次启动再试。
         if (!_model.Set(["cpu", "profiles"], profiles).Ok)
         {
-            Console.Error.WriteLine("[cpu] 迁移失败：三套配置没写进去，旧配置保持原样（下次启动再试）");
+            Console.Error.WriteLine(Loc.T("[cpu] 迁移失败：三套配置没写进去，旧配置保持原样（下次启动再试）"));
             return;
         }
         _model.Set(["cpu", "active"], JsonValue.Create(active));
@@ -266,7 +266,7 @@ public sealed partial class AppState
         foreach (var (_, mode) in pairs)
             _model.Set(["perf", "modes", mode, "cpu"], null);
 
-        Console.WriteLine($"[cpu] 已把按档配置迁到三套 CPU 配置：搬了 {moved} 套，当前选「{CpuConfigLabel(active)}」");
+        Console.WriteLine(Loc.T($"[cpu] 已把按档配置迁到三套 CPU 配置：搬了 {moved} 套，当前选「{CpuConfigLabel(active)}」"));
     }
 
     /// <summary>
@@ -307,7 +307,7 @@ public sealed partial class AppState
         else if (active is "c3") _model.Set(["cpu", "active"], JsonValue.Create("c1"));
 
         _model.Set(["cpu", "layout_rev"], JsonValue.Create(1));
-        Console.WriteLine("[cpu] 三套配置键位已按「高功耗 = 配置 1」对调：c1 ↔ c3（值 / 名字 / 当前选中一起搬）");
+        Console.WriteLine(Loc.T("[cpu] 三套配置键位已按「高功耗 = 配置 1」对调：c1 ↔ c3（值 / 名字 / 当前选中一起搬）"));
     }
 
     /// <summary>
@@ -323,7 +323,7 @@ public sealed partial class AppState
         if (Str(_model.Get("cpu", "active")) is not { } saved || !CpuConfigKeys.Contains(saved))
         {
             if (_model.Set(["cpu", "active"], JsonValue.Create(active)).Ok)
-                Console.WriteLine($"[cpu] 当前配置没存过 ⇒ 记为「{CpuConfigLabel(active)}」");
+                Console.WriteLine(Loc.T($"[cpu] 当前配置没存过 ⇒ 记为「{CpuConfigLabel(active)}」"));
         }
 
         var filled = 0;
@@ -338,9 +338,9 @@ public sealed partial class AppState
             if (InitialCpuConfig(key) is not { } p) continue;
             if (!_model.Set(["cpu", "profiles", key], p.ToJson()).Ok) continue;
             filled++;
-            Console.WriteLine($"[cpu] 补齐「{CpuConfigLabel(key)}」的初始配置：{p.Summary()}");
+            Console.WriteLine(Loc.T($"[cpu] 补齐「{CpuConfigLabel(key)}」的初始配置：{p.Summary()}"));
         }
-        if (filled > 0) Console.WriteLine($"[cpu] 本次补齐 {filled} 套；当前选「{CpuConfigLabel(active)}」");
+        if (filled > 0) Console.WriteLine(Loc.T($"[cpu] 本次补齐 {filled} 套；当前选「{CpuConfigLabel(active)}」"));
     }
 
     /// <summary>
@@ -369,7 +369,7 @@ public sealed partial class AppState
             if (CpuConfigFor(key) is not { } p)
             {
                 _cpuApplied = key;
-                Console.WriteLine($"[cpu] 「{CpuConfigLabel(key)}」还没配过 ⇒ 功耗墙与六路欠压保持当前值（不猜）");
+                Console.WriteLine(Loc.T($"[cpu] 「{CpuConfigLabel(key)}」还没配过 ⇒ 功耗墙与六路欠压保持当前值（不猜）"));
                 return;
             }
 
@@ -404,11 +404,11 @@ public sealed partial class AppState
                 // 六路都是「不偏移」+ 墙只存了一头 ⇒ 这一拍其实一个字节都没写。
                 // 说清"没写"而不是说"已套用"，否则日志和硬件对不上。
                 Console.WriteLine(!wallsComplete && !voltWritten
-                    ? $"[cpu] 「{CpuConfigLabel(key)}」的六路偏移均为「不偏移」，不执行写入；"
-                      + "功耗墙仅存单侧，维持当前值（本次未写入任何 MSR）"
+                    ? Loc.T($"[cpu] 「{CpuConfigLabel(key)}」的六路偏移均为「不偏移」，不执行写入；")
+                      + Loc.T("功耗墙仅存单侧，维持当前值（本次未写入任何 MSR）")
                     : wallsComplete
-                        ? $"[cpu] 已套用「{CpuConfigLabel(key)}」：{p.Summary()}"
-                        : $"[cpu] 已套用「{CpuConfigLabel(key)}」的偏移电压：该套功耗墙仅存单侧，功耗墙维持当前值（{p.Summary()}）");
+                        ? Loc.T($"[cpu] 已套用「{CpuConfigLabel(key)}」：{p.Summary()}")
+                        : Loc.T($"[cpu] 已套用「{CpuConfigLabel(key)}」的偏移电压：该套功耗墙仅存单侧，功耗墙维持当前值（{p.Summary()}）"));
                 return;
             }
 
@@ -420,8 +420,8 @@ public sealed partial class AppState
             if (why != _cpuLastError)
             {
                 _cpuLastError = why;
-                Console.Error.WriteLine($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{why}"
-                                        + "（30 秒后再试；界面上的值仍是从 MSR 读回来的真值）");
+                Console.Error.WriteLine(Loc.T($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{why}")
+                                        + Loc.T("（30 秒后再试；界面上的值仍是从 MSR 读回来的真值）"));
             }
         }
         finally { Monitor.Exit(_cpuGate); }
@@ -531,7 +531,7 @@ public sealed partial class AppState
         try { rb = QControl.Hal.Msr.CpuPowerBoot.RollbackUnconfirmed(crashEvidence); }
         catch (Exception e)
         {
-            Console.Error.WriteLine("[cpu] 检查未确认写入时出错（跳过回退）：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[cpu] 检查未确认写入时出错（跳过回退）：") + e.Message);
             return;
         }
         if (rb is not { } r) return;
@@ -544,9 +544,9 @@ public sealed partial class AppState
         // AMD 的 EC 覆盖在重启后不一定随固件复位：关掉总开关的同时把 EC 字段释放回固件默认。
         if (IsAmdPlatform) TryReleaseAmdOverrides("CPU 调校已自动回退");
 
-        Console.Error.WriteLine("[cpu] CPU 调校已自动关闭：上次写入后机器没能确认，"
-                                + "上一份已确认的值只回到记录里（总开关关着不写 MSR），当前按固件值运行；"
-                                + "先确认欠压与功耗墙没问题，再在性能页重新打开");
+        Console.Error.WriteLine(Loc.T("[cpu] CPU 调校已自动关闭：上次写入后机器没能确认，")
+                                + Loc.T("上一份已确认的值只回到记录里（总开关关着不写 MSR），当前按固件值运行；")
+                                + Loc.T("先确认欠压与功耗墙没问题，再在性能页重新打开"));
 
         _guardLog.Add(new GuardAlert(
             GuardCodes.CpuRollback,
@@ -585,8 +585,8 @@ public sealed partial class AppState
         {
             _msrReasonLogged = reason;
             Console.WriteLine(reason is null
-                ? "[msr] 通道恢复：功耗墙与六路欠压可读"
-                : "[msr] 不可用：" + reason);
+                ? Loc.T("[msr] 通道恢复：功耗墙与六路欠压可读")
+                : Loc.T("[msr] 不可用：") + reason);
         }
 
         var live = QControl.Hal.Msr.MchBarPowerLimit.Read();

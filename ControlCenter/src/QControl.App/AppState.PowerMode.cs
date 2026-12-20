@@ -179,7 +179,7 @@ public sealed partial class AppState
             return;
         }
         if (!_acProbeLatch.Observe(SystemSensors.AcPlugged())) return;
-        Console.WriteLine("[perf] 检测到适配器回插：立即唤醒采样，恢复原档");
+        Console.WriteLine(Loc.T("[perf] 检测到适配器回插：立即唤醒采样，恢复原档"));
         _wake.Set();
     }
 
@@ -203,7 +203,7 @@ public sealed partial class AppState
         {
             // 上一拍还在观察、而"已确认的值"正好就是现在这个 ⇒ 观察被打断了，是一次抖动
             if (_acSeen is not null && _acConfirmed == plugged)
-                Console.WriteLine($"[perf] 电源读数只闪了 {now - _acFlippedAt} ms 就恢复了，已忽略：不切档");
+                Console.WriteLine(Loc.T($"[perf] 电源读数只闪了 {now - _acFlippedAt} ms 就恢复了，已忽略：不切档"));
 
             _acSeen = plugged;      // 新读数：重新计时
             _acFlippedAt = now;
@@ -232,7 +232,7 @@ public sealed partial class AppState
             // 电池上用户自己换了档 ⇒ 之前记的"插回电恢复"作废（别拿旧档覆盖他的选择）
             if (!plugged && PowerModePolicy.UserTookOver(mode, RememberedBeforeBattery(out _)))
             {
-                Console.WriteLine($"[perf] 电池上已手动切到 {mode}：插回适配器时不再恢复旧档");
+                Console.WriteLine(Loc.T($"[perf] 电池上已手动切到 {mode}：插回适配器时不再恢复旧档"));
                 _autoPerfBefore = null;
                 // ⚠️ 只销"拔电"那笔账：`auto-switch.json` 是**两件事共用**的（见 AppState.AutoLink
                 //    的类注释）。盘上若是进程联动刚写下的 `reason="link"`，顺手删掉会让联动进程
@@ -331,8 +331,8 @@ public sealed partial class AppState
             if (!_gapLogged)
             {
                 _gapLogged = true;
-                Console.WriteLine($"[perf] {why}，本来要切到「{label}」，先等一拍："
-                                  + "距上次自动切换不到 5 秒（插头在反复通断？）");
+                Console.WriteLine(Loc.T($"[perf] {why}，本来要切到「{label}」，先等一拍：")
+                                  + Loc.T("距上次自动切换不到 5 秒（插头在反复通断？）"));
             }
             return AutoWrite.Retry;
         }
@@ -379,7 +379,7 @@ public sealed partial class AppState
 
             Console.WriteLine(toBattery
                 ? $"[perf] {why}：{from ?? "?"} → {label}（APMD={got}）"
-                : $"[perf] {why}：恢复成 {label}（APMD={got}）");
+                : Loc.T($"[perf] {why}：恢复成 {label}（APMD={got}）"));
 
             SyncPlanFor(target);        // 与手动切档同一条规矩：EC 写成了才跟电源计划
             _hotkey.ShowOsd("perf", "性能模式", label, null, HotKey.HotkeyService.PerfLevel(target), 3);
@@ -396,14 +396,14 @@ public sealed partial class AppState
 
         AutoWrite Fail(string reason)
         {
-            Console.Error.WriteLine($"[perf] {why}，自动切到「{label}」失败：{reason}"
-                                    + "（模式没变，风扇曲线仍是原来那一档）");
+            Console.Error.WriteLine(Loc.T($"[perf] {why}，自动切到「{label}」失败：{reason}")
+                                    + Loc.T("（模式没变，风扇曲线仍是原来那一档）"));
             return AutoWrite.GaveUp;
         }
 
         AutoWrite Skipped(string reason)
         {
-            Console.WriteLine($"[perf] {why}，本来要切到「{label}」，跳过：{reason}");
+            Console.WriteLine(Loc.T($"[perf] {why}，本来要切到「{label}」，跳过：{reason}"));
             return AutoWrite.GaveUp;
         }
     }
@@ -439,9 +439,9 @@ public sealed partial class AppState
             {
                 var cur = PowerPlanFollow.ActiveName(candidates, active);
                 Console.WriteLine(cur is null
-                    ? $"[perf] 读不到当前电源计划，保留不动（只切了「{ModeLabelOf(modeKey)}」）"
-                    : $"[perf] 当前电源计划是「{cur}」，不是原厂那条，保留不动"
-                      + $"（只切了「{ModeLabelOf(modeKey)}」，原有计划名「{want}」）");
+                    ? Loc.T($"[perf] 读不到当前电源计划，保留不动（只切了「{ModeLabelOf(modeKey)}」）")
+                    : Loc.T($"[perf] 当前电源计划是「{cur}」，不是原厂那条，保留不动")
+                      + Loc.T($"（只切了「{ModeLabelOf(modeKey)}」，原有计划名「{want}」）"));
                 return;
             }
 
@@ -449,24 +449,24 @@ public sealed partial class AppState
 
             if (guid is null)
             {
-                Console.Error.WriteLine($"[perf] 没找到名为「{want}」的电源计划，跳过切换");
+                Console.Error.WriteLine(Loc.T($"[perf] 没找到名为「{want}」的电源计划，跳过切换"));
                 return;
             }
             if (matches > 1)
             {
-                Console.WriteLine($"[perf] 有 {matches} 个同名「{want}」电源计划，用 {guid}"
+                Console.WriteLine(Loc.T($"[perf] 有 {matches} 个同名「{want}」电源计划，用 {guid}")
                                   + $"（{(guid == active ? "正在用的那条" : PowerPlans.IsStock(guid) ? "系统自带的那条" : "列表里第一条")}）");
             }
             if (guid == active) return;        // 已经在用的计划不必再 setactive（会整套重放）
 
             var r = PowerPlans.SetActive(guid);
             if (!Truthy(r["ok"]))
-                Console.Error.WriteLine($"[perf] 电源计划切到「{want}」失败："
+                Console.Error.WriteLine(Loc.T($"[perf] 电源计划切到「{want}」失败：")
                                         + (Str(r["error"]) ?? r.ToJsonString()));
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine("[perf] 切电源计划异常：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[perf] 切电源计划异常：") + e.Message);
         }
     }
 
@@ -563,12 +563,12 @@ public sealed partial class AppState
         {
             _bootModeDone = true;
             if (_bootRestoreAttempts > 0)
-                Console.WriteLine($"[perf] 开机恢复档位：{BootModeRestoreWindowMs / 1000} 秒内重试 "
-                                  + $"{_bootRestoreAttempts} 次仍未成功，这次开机不再重试");
+                Console.WriteLine(Loc.T($"[perf] 开机恢复档位：{BootModeRestoreWindowMs / 1000} 秒内重试 ")
+                                  + Loc.T($"{_bootRestoreAttempts} 次仍未成功，这次开机不再重试"));
             else if (currentMode is null)
-                Console.WriteLine("[perf] 开机恢复档位：等不到 EC 报出当前档位，这次开机不动硬件");
+                Console.WriteLine(Loc.T("[perf] 开机恢复档位：等不到 EC 报出当前档位，这次开机不动硬件"));
             else if (plugged is null)
-                Console.WriteLine("[perf] 开机恢复档位：等不到确认过的供电形态，这次开机不动硬件");
+                Console.WriteLine(Loc.T("[perf] 开机恢复档位：等不到确认过的供电形态，这次开机不动硬件"));
             return;
         }
         if (currentMode is null) return;        // EC 还没就绪，下一拍再看
@@ -580,9 +580,9 @@ public sealed partial class AppState
         {
             _bootModeDone = true;
             if (last is null)
-                Console.WriteLine("[perf] 开机恢复档位：还没有选过档位，不动硬件");
+                Console.WriteLine(Loc.T("[perf] 开机恢复档位：还没有选过档位，不动硬件"));
             else if (currentMode is null)
-                Console.WriteLine("[perf] 开机恢复档位：这一拍没读到当前档位，不动硬件");
+                Console.WriteLine(Loc.T("[perf] 开机恢复档位：这一拍没读到当前档位，不动硬件"));
             return;
         }
 
@@ -595,7 +595,7 @@ public sealed partial class AppState
                 return;                         // 下一拍再看，超出窗口按上面的超时收场
             case PowerModePolicy.BootPowerVerdict.SkipBattery:
                 _bootModeDone = true;
-                Console.WriteLine("[perf] 开机恢复档位：当前用电池，跳过（不替你拉功耗）");
+                Console.WriteLine(Loc.T("[perf] 开机恢复档位：当前用电池，跳过（不替你拉功耗）"));
                 return;
         }
 
@@ -606,12 +606,12 @@ public sealed partial class AppState
             // 同档也要重放：热重启后 EC 的 APMD 保留、界面读回已是这一档，但显卡 TGP 墙
             // 仍是固件默认（见 PowerModePolicy.BootRestoreTarget）。日志要写清为什么还写一次。
             Console.WriteLine(last == currentMode
-                ? $"[perf] 开机恢复档位：EC 读回已是 {ModeLabelOf(want)}，仍重放一次 0x0300"
-                  + "（固件按写档重设显卡功耗墙）"
-                : $"[perf] 开机恢复档位：{currentMode} → {ModeLabelOf(want)}（上次选的档位）");
+                ? Loc.T($"[perf] 开机恢复档位：EC 读回已是 {ModeLabelOf(want)}，仍重放一次 0x0300")
+                  + Loc.T("（固件按写档重设显卡功耗墙）")
+                : Loc.T($"[perf] 开机恢复档位：{currentMode} → {ModeLabelOf(want)}（上次选的档位）"));
         }
         else
-            Console.WriteLine($"[perf] 开机恢复档位：重试第 {_bootRestoreAttempts + 1} 次："
+            Console.WriteLine(Loc.T($"[perf] 开机恢复档位：重试第 {_bootRestoreAttempts + 1} 次：")
                               + $"{currentMode} → {ModeLabelOf(want)}");
         _bootRestoreAttempts++;
         var outcome = SwitchModeForAuto(want, "开机恢复上次选定的性能档位", "restore");
@@ -634,6 +634,6 @@ public sealed partial class AppState
         if (_model.Get("perf") is not JsonObject perf || !perf.Remove("restore_on_boot")) return;
 
         _model.Save();
-        Console.WriteLine("[perf] 已清掉 presets.perf.restore_on_boot（开机恢复档位改为固定行为，不再有开关）");
+        Console.WriteLine(Loc.T("[perf] 已清掉 presets.perf.restore_on_boot（开机恢复档位改为固定行为，不再有开关）"));
     }
 }

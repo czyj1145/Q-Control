@@ -46,7 +46,7 @@ public sealed partial class AppState
                     }
                     catch (Exception e)
                     {
-                        Console.Error.WriteLine("[gpu-oc] 看护异常（下次再试）：" + e.Message);
+                        Console.Error.WriteLine(Loc.T("[gpu-oc] 看护异常（下次再试）：") + e.Message);
                     }
 
                     await Task.Delay(GpuOcKeeperIntervalMs).ConfigureAwait(false);
@@ -54,7 +54,7 @@ public sealed partial class AppState
             }
             catch (Exception e)
             {
-                Console.Error.WriteLine("[gpu-oc] 看护线程退出：" + e.Message);
+                Console.Error.WriteLine(Loc.T("[gpu-oc] 看护线程退出：") + e.Message);
             }
         });
     }

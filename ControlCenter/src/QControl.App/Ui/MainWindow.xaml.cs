@@ -187,7 +187,7 @@ public partial class MainWindow : Window
             {
                 _firstPaint = true;
                 _firstPaintMs = _openClock.ElapsedMilliseconds;
-                Console.WriteLine($"[ui] 首帧(精简) {_firstPaintMs} ms"
+                Console.WriteLine(Loc.T($"[ui] 首帧(精简) {_firstPaintMs} ms")
                                   + Loc.T(" —— 温度/转速/占用先上屏，展示段随全量帧补全"));
             }
             // 兜底：全量帧迟迟不来时别让 150 ms 空转（见 _warmupDeadline）。
@@ -195,7 +195,7 @@ public partial class MainWindow : Window
             {
                 _firstData = true;
                 _timer.Interval = IdleTick;
-                Console.WriteLine("[ui] 全量帧 3 秒内没到，刷新节奏先收回 1 秒（展示段暂缺）");
+                Console.WriteLine(Loc.T("[ui] 全量帧 3 秒内没到，刷新节奏先收回 1 秒（展示段暂缺）"));
             }
             return;
         }
@@ -572,7 +572,7 @@ public partial class MainWindow : Window
 
         // 只有动手了才记一行：正常启动不该在日志里刷噪音。
         if (moved)
-            Console.WriteLine($"[win] 窗口越界已夹回：{ActualWidth:0}x{ActualHeight:0} @({origin.X:0},{origin.Y:0})"
+            Console.WriteLine(Loc.T($"[win] 窗口越界已夹回：{ActualWidth:0}x{ActualHeight:0} @({origin.X:0},{origin.Y:0})")
                               + $" → work({work.Left:0},{work.Top:0},{work.Width:0}x{work.Height:0})");
     }
 
@@ -792,7 +792,7 @@ public partial class MainWindow : Window
             view = CreatePage(key);
             _pages[key] = view;
             var cost = Environment.TickCount64 - started;
-            if (cost >= 60) Console.WriteLine($"[ui] 首次构建 {key} 页 {cost} ms");
+            if (cost >= 60) Console.WriteLine(Loc.T($"[ui] 首次构建 {key} 页 {cost} ms"));
         }
         else if (changed)
         {
@@ -917,7 +917,7 @@ public partial class MainWindow : Window
             if (++_skippedTicks == 60 && Environment.TickCount64 - _skipLoggedAt >= 300_000)
             {
                 _skipLoggedAt = Environment.TickCount64;
-                Console.WriteLine($"[ui] 窗口被判为最小化已 60 拍，暂停刷新"
+                Console.WriteLine(Loc.T($"[ui] 窗口被判为最小化已 60 拍，暂停刷新")
                                   + $"（WindowState={WindowState} / IsActive={IsActive} / IsVisible={IsVisible}）");
             }
             return;
@@ -1016,7 +1016,7 @@ public partial class MainWindow : Window
         if (Environment.TickCount64 - _healLoggedAt >= 60_000)
         {
             _healLoggedAt = Environment.TickCount64;
-            Console.Error.WriteLine($"[ui] 刷新已停 {gap / 1000} 秒（窗口可见）⇒ 强制补一帧"
+            Console.Error.WriteLine(Loc.T($"[ui] 刷新已停 {gap / 1000} 秒（窗口可见）⇒ 强制补一帧")
                                     + $"（WindowState={WindowState} / IsActive={IsActive}）");
         }
         OnTick(null, EventArgs.Empty);
@@ -1081,7 +1081,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             _guideWindow = null;
-            Console.Error.WriteLine($"[WARN] 引导弹窗没打开：{ex}");
+            Console.Error.WriteLine(Loc.T($"[WARN] 引导弹窗没打开：{ex}"));
         }
     }
 

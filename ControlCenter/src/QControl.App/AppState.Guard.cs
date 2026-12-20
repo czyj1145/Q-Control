@@ -69,12 +69,12 @@ public sealed partial class AppState
 
         if (verbose)
         {
-            foreach (var n in notes) Console.WriteLine("[guard] 配置：" + n);
-            Console.WriteLine($"[guard] 策略已套用（总开关常开）"
-                              + $"，高温 {p.CpuWarnC:0.#}/{p.CpuCritC:0.#} ℃（CPU）"
-                              + $"、{p.GpuWarnC:0.#}/{p.GpuCritC:0.#} ℃（GPU）"
-                              + $"，写入护栏 {(p.StormEnforce ? "拦截" : "只告警")}"
-                              + $" {p.StormMaxWrites} 次 / {p.StormWindowSeconds:0} 秒");
+            foreach (var n in notes) Console.WriteLine(Loc.T("[guard] 配置：") + n);
+            Console.WriteLine(Loc.T($"[guard] 策略已套用（总开关常开）")
+                              + Loc.T($"，高温 {p.CpuWarnC:0.#}/{p.CpuCritC:0.#} ℃（CPU）")
+                              + Loc.T($"，{p.GpuWarnC:0.#}/{p.GpuCritC:0.#} ℃（GPU）")
+                              + Loc.T($"，写入护栏 {(p.StormEnforce ? "拦截" : "只告警")}")
+                              + Loc.T($" {p.StormMaxWrites} 次 / {p.StormWindowSeconds:0} 秒"));
         }
         return notes;
     }
@@ -144,7 +144,7 @@ public sealed partial class AppState
         }
 
         foreach (var code in res.Cleared)
-            Console.WriteLine($"[guard] 恢复：{GuardCodes.Title(code)}");
+            Console.WriteLine(Loc.T($"[guard] 恢复：{GuardCodes.Title(code)}"));
     }
 
     /// <summary>

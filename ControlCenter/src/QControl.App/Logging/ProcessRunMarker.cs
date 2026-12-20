@@ -30,8 +30,8 @@ internal static class ProcessRunMarker
                 // 走标准输出而不是标准错误：这是提示性 WARN，不该带 ERR 标记、不该被
                 // 自动记录当成"出现错误"去触发一段录制。
                 Console.WriteLine(prev is null
-                    ? "[WARN] 上次进程未正常退出（运行标记残留但读不出内容：崩溃 / 被强杀 / 断电）"
-                    : $"[WARN] 上次进程未正常退出（{prev.Describe()}：崩溃 / 被强杀 / 断电）");
+                    ? Loc.T("[WARN] 上次进程未正常退出（运行标记残留但读不出内容：崩溃 / 被强杀 / 断电）")
+                    : Loc.T($"[WARN] 上次进程未正常退出（{prev.Describe()}：崩溃 / 被强杀 / 断电）"));
             }
         }
         catch { /* 读不出按"没有残留"继续，别挡启动 */ }

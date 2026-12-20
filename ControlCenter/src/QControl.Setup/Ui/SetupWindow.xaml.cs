@@ -156,7 +156,7 @@ internal partial class SetupWindow : Window
         }
         catch (Exception ex)
         {
-            Log.Warn("打开目录选择框失败：" + ex.Message);
+            Log.Warn(UiLoc.T("打开目录选择框失败：") + ex.Message);
         }
     }
 
@@ -215,7 +215,7 @@ internal partial class SetupWindow : Window
         }
         catch (SetupException ex)
         {
-            Log.Warn("安装/卸载中止：" + ex.Message);
+            Log.Warn(UiLoc.T("安装/卸载中止：") + ex.Message);
             ShowError(ex.Message);
         }
         catch (Exception ex)
@@ -303,7 +303,7 @@ internal partial class SetupWindow : Window
             }
             catch (Exception ex)
             {
-                Log.Warn("启动失败：" + ex.Message);
+                Log.Warn(UiLoc.T("启动失败：") + ex.Message);
             }
         }
         Close();

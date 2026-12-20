@@ -176,8 +176,8 @@ public sealed partial class AppState
             if (plugged == false)
             {
                 _autoStateRestored = true;
-                Console.WriteLine($"[auto] 上次（{st.At}）拔电自动切到「{ModeLabelOf(st.Target)}」后没来得及还回去；"
-                                  + "现在仍在用电池，先不动它（插回适配器时再恢复）");
+                Console.WriteLine(Loc.T($"[auto] 上次（{st.At}）拔电自动切到「{ModeLabelOf(st.Target)}」后没来得及还回去；")
+                                  + Loc.T("现在仍在用电池，先不动它（插回适配器时再恢复）"));
                 return false;
             }
 
@@ -189,8 +189,8 @@ public sealed partial class AppState
             {
                 if (Environment.TickCount64 - _startedTick <= BootModeRestoreWindowMs) return false;
                 _autoStateRestored = true;
-                Console.WriteLine($"[auto] 上次（{st.At}）拔电自动切到「{ModeLabelOf(st.Target)}」后没来得及还回去；"
-                                  + "一直读不到供电形态，先不动它（插回适配器时再恢复）");
+                Console.WriteLine(Loc.T($"[auto] 上次（{st.At}）拔电自动切到「{ModeLabelOf(st.Target)}」后没来得及还回去；")
+                                  + Loc.T("一直读不到供电形态，先不动它（插回适配器时再恢复）"));
                 return false;
             }
         }
@@ -200,8 +200,8 @@ public sealed partial class AppState
         var want = ProcessLinkPolicy.RestoreTarget(currentMode, st.Target, st.Prev);
         if (want is null)
         {
-            Console.WriteLine($"[auto] 上次记录（{st.Reason}：{st.Target}←{st.Prev ?? "?"}）已不成立："
-                              + $"当前档位是 {currentMode}，不动它");
+            Console.WriteLine(Loc.T($"[auto] 上次记录（{st.Reason}：{st.Target}←{st.Prev ?? "?"}）已不成立：")
+                              + Loc.T($"当前档位是 {currentMode}，不动它"));
             ClearAutoState();
             return false;
         }
@@ -241,7 +241,7 @@ public sealed partial class AppState
                 }
                 else if (Environment.TickCount64 >= _linkRestoreRetryAt)
                 {
-                    Console.WriteLine($"[link] 联动已关闭：把档位还回 {ModeLabelOf(back)}");
+                    Console.WriteLine(Loc.T($"[link] 联动已关闭：把档位还回 {ModeLabelOf(back)}"));
                     // ⚠️ 先写成功再销账（2026-12-08 审查）：以前无条件 ClearAutoState()，
                     //    EC 写入被拒 / 回读不一致时机器永久停在联动档，且没有任何重试路径。
                     if (SwitchModeForAuto(back, "联动关闭后还档", "restore") == AutoWrite.Done)
@@ -297,14 +297,14 @@ public sealed partial class AppState
             var back = ProcessLinkPolicy.RestoreTarget(currentMode, st.Target, st.Prev);
             if (back is null)
             {
-                Console.WriteLine($"[link] 联动进程已退出，但当前档位是 {currentMode ?? "?"}（不是我们切的），不还档");
+                Console.WriteLine(Loc.T($"[link] 联动进程已退出，但当前档位是 {currentMode ?? "?"}（不是我们切的），不还档"));
                 ClearAutoState();
                 _linkRestoreRetryAt = 0;
                 return;
             }
             // 上一次还档失败还在冷却：保留状态，等 EC / 权限恢复后再试。
             if (Environment.TickCount64 < _linkRestoreRetryAt) return;
-            Console.WriteLine($"[link] 联动进程已退出：{ModeLabelOf(st.Target)} → {ModeLabelOf(back)}");
+            Console.WriteLine(Loc.T($"[link] 联动进程已退出：{ModeLabelOf(st.Target)} → {ModeLabelOf(back)}"));
             // ⚠️ 销账必须排在写入成功之后（同上）：清了再写，写失败就再也找不到原档了。
             if (SwitchModeForAuto(back, "联动进程已退出，还回原档", "restore") == AutoWrite.Done)
             {
@@ -375,7 +375,7 @@ public sealed partial class AppState
             SyncPlanFor(target);
             _hotkey.ShowOsd("perf", "性能模式", ModeLabelOf(target), null,
                             HotKey.HotkeyService.PerfLevel(target), 3);
-            Console.WriteLine($"[auto] {why}：已切到 {ModeLabelOf(target)}（APMD={got}）");
+            Console.WriteLine(Loc.T($"[auto] {why}：已切到 {ModeLabelOf(target)}（APMD={got}）"));
             return AutoWrite.Done;
         }
         catch (Exception e)
@@ -389,7 +389,7 @@ public sealed partial class AppState
 
         AutoWrite AutoFail(string w, string reasonText, bool retry)
         {
-            Console.Error.WriteLine($"[auto] {w}，切到「{ModeLabelOf(target)}」失败：{reasonText}");
+            Console.Error.WriteLine(Loc.T($"[auto] {w}，切到「{ModeLabelOf(target)}」失败：{reasonText}"));
             return retry ? AutoWrite.Retry : AutoWrite.GaveUp;
         }
     }

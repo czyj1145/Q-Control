@@ -1,5 +1,6 @@
 ﻿using System.Text.Json.Nodes;
 using QControl.Core.Model;
+using QControl.Core.Localization;
 
 namespace QControl.Core.FanCurve;
 
@@ -1591,9 +1592,9 @@ public sealed class FanCurveEngine : IDisposable
             if (sysEcho && !_sysEchoLogged)
             {
                 _sysEchoLogged = true;
-                Console.WriteLine("[fancurve] SYS 温度判定：0x0207 的 a2 恒等于 CPU/GPU 温度"
-                                  + $"（{_sysEchoHits} 拍镜像 / {_sysOwnHits} 拍例外），"
-                                  + "按三路里最热那一路调速");
+                Console.WriteLine(Loc.T("[fancurve] SYS 温度判定：0x0207 的 a2 恒等于 CPU/GPU 温度")
+                                  + Loc.T($"（{_sysEchoHits} 拍镜像 / {_sysOwnHits} 拍例外），")
+                                  + Loc.T("按三路里最热那一路调速"));
             }
 
             var sys = sysRaw;

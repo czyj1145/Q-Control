@@ -29,12 +29,12 @@ internal static class Program
         UiLoc.ConfigureFromSystem();
         var options = SetupOptions.Parse(argv);
         Log.Init(options.Mode == SetupMode.Install && !options.Silent ? "" : options.Mode.ToString().ToLowerInvariant());
-        Log.Info($"{SetupOptions.ProductName} {SetupOptions.Version} · 模式={options.Mode} · 管理员={Admin.IsElevated()}");
+        Log.Info(UiLoc.T($"{SetupOptions.ProductName} {SetupOptions.Version} · 模式={options.Mode} · 管理员={Admin.IsElevated()}"));
 
         // 这两行是"卸载删错目录 / 升级装出两套"的第一手证据：
         // 用户报障时先看它，就知道程序认为该动的是哪个目录、凭什么这么认为。
         if (options.Mode is SetupMode.Install or SetupMode.Uninstall)
-            Log.Info($"安装目录：{options.InstallDir}（{options.InstallDirSource}）");
+            Log.Info(UiLoc.T($"安装目录：{options.InstallDir}（{options.InstallDirSource}）"));
 
         try
         {
@@ -47,7 +47,7 @@ internal static class Program
 
             if (!Admin.IsElevated())
             {
-                Log.Error("没有管理员权限，拒绝继续");
+                Log.Error(UiLoc.T("没有管理员权限，拒绝继续"));
                 if (!options.Silent) Complain(UiLoc.T("安装和卸载都需要管理员权限。\n请右键安装包，选择「以管理员身份运行」。"));
                 return ExitNotAdmin;
             }
@@ -125,14 +125,14 @@ internal static class Program
         for (var i = 0; i < 12 && !AppAlreadyUp(); i++) Thread.Sleep(500);
         if (AppAlreadyUp())
         {
-            Log.Info(rc == 0 ? "已通过自启任务重新拉起控制中心" : "控制中心已重新运行（任务调用未返回成功）");
+            Log.Info(rc == 0 ? UiLoc.T("已通过自启任务重新拉起控制中心") : UiLoc.T("控制中心已重新运行（任务调用未返回成功）"));
             return;
         }
 
         var exe = Path.Combine(options.InstallDir, SetupOptions.MainExe);
         if (!File.Exists(exe))
         {
-            Log.Error("自动重启失败：安装目录里没有 " + exe);
+            Log.Error(UiLoc.T("自动重启失败：安装目录里没有 ") + exe);
             return;
         }
         try
@@ -144,11 +144,11 @@ internal static class Program
                 Arguments = "--tray --port " + SetupOptions.Port,
                 WorkingDirectory = options.InstallDir,
             });
-            Log.Info("已直接重新拉起控制中心：" + exe);
+            Log.Info(UiLoc.T("已直接重新拉起控制中心：") + exe);
         }
         catch (Exception ex)
         {
-            Log.Error("自动重启失败：" + ex.Message);
+            Log.Error(UiLoc.T("自动重启失败：") + ex.Message);
         }
     }
 
@@ -176,7 +176,7 @@ internal static class Program
             throw new SetupException(UiLoc.T($"用法：{ExeName()} /extract=<目标目录>"));
 
         var full = Path.GetFullPath(dir);
-        Log.Info("解包到 " + full);
+        Log.Info(UiLoc.T("解包到 ") + full);
         Payload.ExtractTo(full, null, 0, 100, CancellationToken.None);
 
         // 便携版要 exe 旁边就有一份 model.json，否则主程序会退回"纯桩模式"。
@@ -186,14 +186,14 @@ internal static class Program
         var modelPath = Path.Combine(full, "model.json");
         if (File.Exists(modelPath))
         {
-            Log.Info("配置已存在，保留：" + modelPath);
+            Log.Info(UiLoc.T("配置已存在，保留：") + modelPath);
         }
         else if (Payload.ReadModelBytes() is { } model)
         {
             File.WriteAllText(modelPath, model);
         }
 
-        Log.Info("解包完成：" + full);
+        Log.Info(UiLoc.T("解包完成：") + full);
         return ExitOk;
     }
 
@@ -244,7 +244,7 @@ internal static class Program
             var path = prefix + suffix + ".png";
             using (var fs = File.Create(path)) encoder.Save(fs);
 
-            Log.Info("截图：" + path);
+            Log.Info(UiLoc.T("截图：") + path);
             win.Close();
         }
 

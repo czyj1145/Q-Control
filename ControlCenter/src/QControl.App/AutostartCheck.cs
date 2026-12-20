@@ -32,39 +32,39 @@ internal static class AutostartCheck
         var cmd = Autostart.TrayCommand(port);
 
         Console.WriteLine(new string('=', 66));
-        Console.WriteLine(" 开机自启自检（临时名字，不碰真实自启入口）");
+        Console.WriteLine(Loc.T(" 开机自启自检（临时名字，不碰真实自启入口）"));
         Console.WriteLine(new string('=', 66));
 
         // ---- [1] 现状 ----
         Console.WriteLine();
-        Console.WriteLine("[1] 当前状态");
+        Console.WriteLine(Loc.T("[1] 当前状态"));
         var task = Scheduler.Query(@"\", Autostart.TaskName);
-        Console.WriteLine($"  管理员           : {(Autostart.IsAdmin() ? "是" : "否（注册最高权限任务会失败，这是预期）")}");
-        Console.WriteLine($"  真实任务存在     : {(task.Exists ? "是" : "否")}"
-                          + (task.Exists ? $"（启用：{task.Enabled}）" : ""));
-        Console.WriteLine($"  Run 项           : {Autostart.RunValue() ?? "（空）"}");
+        Console.WriteLine(Loc.T($"  管理员           : {(Autostart.IsAdmin() ? "是" : "否（注册最高权限任务会失败，这是预期）")}"));
+        Console.WriteLine(Loc.T($"  真实任务存在     : {(task.Exists ? "是" : "否")}")
+                          + (task.Exists ? Loc.T($"（启用：{task.Enabled}）") : ""));
+        Console.WriteLine(Loc.T($"  Run 项           : {Autostart.RunValue() ?? "（空）"}"));
         var wd = Scheduler.Query(@"\", Autostart.WatchdogTaskName);
-        Console.WriteLine($"  看护任务         : {(wd.Exists ? "存在" : "**没有**（卡死时没有进程外兜底）")}"
-                          + (wd.Exists ? $"（启用：{wd.Enabled}）" : ""));
+        Console.WriteLine(Loc.T($"  看护任务         : {(wd.Exists ? "存在" : "**没有**（卡死时没有进程外兜底）")}")
+                          + (wd.Exists ? Loc.T($"（启用：{wd.Enabled}）") : ""));
         Console.WriteLine($"  IsOn()           : {(Autostart.IsOn() ? "开" : "关")}");
         // 任务"存在"和"起得来"是两件事：升级后指向的目标 exe 可能已经不在了
         var (taskExe, taskArgs) = Scheduler.ActionCommand(@"\", Autostart.TaskName);
-        Console.WriteLine($"  任务实际指向     : {(taskExe ?? "（读不到）")}"
+        Console.WriteLine(Loc.T($"  任务实际指向     : {(taskExe ?? "（读不到）")}")
                           + (taskArgs is null ? "" : " " + taskArgs));
         if (taskExe is not null && !File.Exists(taskExe))
-            Console.WriteLine("  [WARN] 上面这个路径不存在 —— 开机不会起任何东西"
-                              + "（下次以管理员启动时会自动改指回主程序）");
+            Console.WriteLine(Loc.T("  [WARN] 上面这个路径不存在 —— 开机不会起任何东西")
+                              + Loc.T("（下次以管理员启动时会自动改指回主程序）"));
         Console.WriteLine();
-        Console.WriteLine("  自启将拉起：");
+        Console.WriteLine(Loc.T("  自启将拉起："));
         Console.WriteLine($"    exe            : {cmd.Exe}");
         Console.WriteLine($"    args           : {cmd.Args}");
         Console.WriteLine($"    cwd            : {cmd.WorkingDir}");
-        Console.WriteLine($"    入口可用        : {(Autostart.SelfEntryPresent(cmd) ? "是（主程序自己，无控制台）" : "**否** — 主程序不在：" + cmd.Exe)}");
+        Console.WriteLine(Loc.T($"    入口可用        : {(Autostart.SelfEntryPresent(cmd) ? "是（主程序自己，无控制台）" : "**否** — 主程序不在：" + cmd.Exe)}"));
         if (!Autostart.SelfEntryPresent(cmd)) failed++;
 
         // ---- [2] 计划任务往返 ----
         Console.WriteLine();
-        Console.WriteLine("[2] 计划任务注册 / 回读 / 删除（临时任务名）");
+        Console.WriteLine(Loc.T("[2] 计划任务注册 / 回读 / 删除（临时任务名）"));
 
         // 非管理员注册不了 HighestAvailable，但「XML 能不能被 Windows 解析」
         // 这件事必须验证 —— 退回成 LeastPrivilege 的临时任务只验通路，
@@ -72,29 +72,29 @@ internal static class AutostartCheck
         var admin = Autostart.IsAdmin();
         var runLevel = admin ? "HighestAvailable" : "LeastPrivilege";
         if (!admin)
-            Console.WriteLine("  非管理员：临时任务改用 LeastPrivilege 注册，只验 XML/COM 通路；"
-                              + "\n           真实注册需要管理员（开 UAC 后重跑本自检即可全绿）");
+            Console.WriteLine(Loc.T("  非管理员：临时任务改用 LeastPrivilege 注册，只验 XML/COM 通路；")
+                              + Loc.T("\n           真实注册需要管理员（开 UAC 后重跑本自检即可全绿）"));
 
         var xml = Autostart.BuildTaskXml(cmd, runLevel);
         var who = $"{Environment.UserDomainName}\\{Environment.UserName}";
 
         if (Scheduler.Register(@"\", TempTask, xml, who, out var err))
         {
-            Console.WriteLine($"  [ OK ] RegisterTask 成功（{runLevel}）");
+            Console.WriteLine(Loc.T($"  [ OK ] RegisterTask 成功（{runLevel}）"));
             if (Scheduler.Query(@"\", TempTask).Exists)
             {
-                Console.WriteLine("  [ OK ] 回读：任务存在");
+                Console.WriteLine(Loc.T("  [ OK ] 回读：任务存在"));
 
                 // XML 里加了 <RestartOnFailure>（2026-11-02）——「能被注册」不等于「真生效」：
                 // 元素名拼错、放到 schema 不认的位置，Windows 都是**静默忽略**，任务照样建得出来。
                 // 所以必须回读设置本身，这是本项目对 COM 的一贯口径（别只看 S_OK）。
                 var (rc, ri) = Scheduler.RestartPolicy(@"\", TempTask);
                 if (rc == Autostart.TaskRestartCount)
-                    Console.WriteLine($"  [ OK ] 失败重启：{rc} 次 / 间隔 {ri ?? "（读不到）"}");
+                    Console.WriteLine(Loc.T($"  [ OK ] 失败重启：{rc} 次 / 间隔 {ri ?? "（读不到）"}"));
                 else
                 {
-                    Console.WriteLine($"  [FAIL] 失败重启没写进任务设置（读到 {(rc is null ? "读不到" : rc.ToString())}，"
-                                      + $"应为 {Autostart.TaskRestartCount}）");
+                    Console.WriteLine(Loc.T($"  [FAIL] 失败重启没写进任务设置（读到 {(rc is null ? "读不到" : rc.ToString())}，")
+                                      + Loc.T($"应为 {Autostart.TaskRestartCount}）"));
                     failed++;
                 }
 
@@ -103,27 +103,27 @@ internal static class AutostartCheck
                 // （2026-12-04）。XML 里必须显式关掉，而且要回读确认 —— 元素名写错时 Windows 静默忽略。
                 var idle = Scheduler.StopOnIdleEnd(@"\", TempTask);
                 if (idle is false)
-                    Console.WriteLine("  [ OK ] 空闲停止：关（系统不再空闲时不会杀掉常驻进程）");
+                    Console.WriteLine(Loc.T("  [ OK ] 空闲停止：关（系统不再空闲时不会杀掉常驻进程）"));
                 else if (idle is null)
-                    Console.WriteLine("  [ -- ] 空闲停止：读不到（非管理员下 Definition 可能被拒，不算失败）");
+                    Console.WriteLine(Loc.T("  [ -- ] 空闲停止：读不到（非管理员下 Definition 可能被拒，不算失败）"));
                 else
                 {
-                    Console.WriteLine("  [FAIL] 空闲停止仍是开：打游戏 / 重负载时任务会把常驻进程杀掉"
-                                      + "（<IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd> 没生效）");
+                    Console.WriteLine(Loc.T("  [FAIL] 空闲停止仍是开：打游戏 / 重负载时任务会把常驻进程杀掉")
+                                      + Loc.T("（<IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd> 没生效）"));
                     failed++;
                 }
             }
             else
             {
-                Console.WriteLine("  [FAIL] 回读：任务不存在（COM 说成功但系统里没有）");
+                Console.WriteLine(Loc.T("  [FAIL] 回读：任务不存在（COM 说成功但系统里没有）"));
                 failed++;
             }
         }
         else
         {
-            Console.WriteLine("  [FAIL] RegisterTask 失败：" + err);
-            if (!admin) Console.WriteLine("         权限导致的失败在管理员下会消失，"
-                                          + "但这里算失败，别把「没验到」当成「验过了」");
+            Console.WriteLine(Loc.T("  [FAIL] RegisterTask 失败：") + err);
+            if (!admin) Console.WriteLine(Loc.T("         权限导致的失败在管理员下会消失，")
+                                          + Loc.T("但这里算失败，别把「没验到」当成「验过了」"));
             failed++;
         }
 
@@ -131,10 +131,10 @@ internal static class AutostartCheck
         {
             if (Scheduler.Delete(@"\", TempTask, out var delErr)
                 && !Scheduler.Query(@"\", TempTask).Exists)
-                Console.WriteLine("  [ OK ] 已删除，回读确认不存在");
+                Console.WriteLine(Loc.T("  [ OK ] 已删除，回读确认不存在"));
             else
             {
-                Console.WriteLine("  [FAIL] 删除失败：" + delErr);
+                Console.WriteLine(Loc.T("  [FAIL] 删除失败：") + delErr);
                 failed++;
             }
         }
@@ -146,16 +146,16 @@ internal static class AutostartCheck
         // 一次都不会按周期跑，而这件事在"卡死那天"之前没有任何表象。
         // 同样用临时名字，注册 → 回读 → 删除，不碰真实入口。
         Console.WriteLine();
-        Console.WriteLine("[2b] 看护任务 XML（临时任务名）");
+        Console.WriteLine(Loc.T("[2b] 看护任务 XML（临时任务名）"));
         var wdCmd = Autostart.WatchdogCommand(port);
         Console.WriteLine($"    exe / args     : {wdCmd.Exe} {wdCmd.Args}");
         var wdXml = Autostart.BuildWatchdogTaskXml(wdCmd, runLevel);
         if (Scheduler.Register(@"\", TempWdTask, wdXml, who, out var wdErr))
         {
-            Console.WriteLine($"  [ OK ] RegisterTask 成功（{runLevel}）");
+            Console.WriteLine(Loc.T($"  [ OK ] RegisterTask 成功（{runLevel}）"));
             if (Scheduler.Query(@"\", TempWdTask).Exists)
             {
-                Console.WriteLine("  [ OK ] 回读：任务存在");
+                Console.WriteLine(Loc.T("  [ OK ] 回读：任务存在"));
 
                 // 关键：**周期**必须活到任务属性里。写错位置（比如 <Repetition> 放到 Trigger 外面）
                 // Windows 静默忽略 —— 任务建得出来，但只在 StartBoundary 那一次跑过，之后再也不跑。
@@ -165,57 +165,57 @@ internal static class AutostartCheck
                                  && xmlBack.Contains($"<Interval>PT{Autostart.WatchdogIntervalMin}M</Interval>",
                                                      StringComparison.OrdinalIgnoreCase);
                 if (intervalOk)
-                    Console.WriteLine($"  [ OK ] 周期回读：每 {Autostart.WatchdogIntervalMin} 分钟（Repetition 生效）");
+                    Console.WriteLine(Loc.T($"  [ OK ] 周期回读：每 {Autostart.WatchdogIntervalMin} 分钟（Repetition 生效）"));
                 else
                 {
-                    Console.WriteLine("  [FAIL] 周期没写进任务定义：看护只会在建任务那一刻跑一次"
-                                      + "（卡死时没人救）");
+                    Console.WriteLine(Loc.T("  [FAIL] 周期没写进任务定义：看护只会在建任务那一刻跑一次")
+                                      + Loc.T("（卡死时没人救）"));
                     failed++;
                 }
 
                 if (Scheduler.Delete(@"\", TempWdTask, out var wdDelErr) && !Scheduler.Query(@"\", TempWdTask).Exists)
-                    Console.WriteLine("  [ OK ] 已删除，回读确认不存在");
+                    Console.WriteLine(Loc.T("  [ OK ] 已删除，回读确认不存在"));
                 else
                 {
-                    Console.WriteLine("  [FAIL] 删除临时看护任务失败：" + wdDelErr);
+                    Console.WriteLine(Loc.T("  [FAIL] 删除临时看护任务失败：") + wdDelErr);
                     failed++;
                 }
             }
             else
             {
-                Console.WriteLine("  [FAIL] 回读：任务不存在（COM 说成功但系统里没有）");
+                Console.WriteLine(Loc.T("  [FAIL] 回读：任务不存在（COM 说成功但系统里没有）"));
                 failed++;
             }
         }
         else
         {
-            Console.WriteLine("  [FAIL] 看护任务 RegisterTask 失败：" + wdErr);
+            Console.WriteLine(Loc.T("  [FAIL] 看护任务 RegisterTask 失败：") + wdErr);
             failed++;
         }
 
         // ---- [3] 注册表 Run 往返 ----
         Console.WriteLine();
-        Console.WriteLine("[3] 注册表 Run 项往返（临时值名）");
+        Console.WriteLine(Loc.T("[3] 注册表 Run 项往返（临时值名）"));
         if (Autostart.SetRun(cmd, TempRun))
         {
             var back = Autostart.ReadRun(TempRun);
-            Console.WriteLine($"  [ OK ] 写入并回读：{back}");
+            Console.WriteLine(Loc.T($"  [ OK ] 写入并回读：{back}"));
             if (back != cmd.CommandLine)
             {
-                Console.WriteLine($"  [FAIL] 回读值与预期不同：{cmd.CommandLine}");
+                Console.WriteLine(Loc.T($"  [FAIL] 回读值与预期不同：{cmd.CommandLine}"));
                 failed++;
             }
         }
         else
         {
-            Console.WriteLine("  [FAIL] 写入 HKCU Run 项失败");
+            Console.WriteLine(Loc.T("  [FAIL] 写入 HKCU Run 项失败"));
             failed++;
         }
         if (Autostart.DeleteRun(TempRun) && Autostart.ReadRun(TempRun) is null)
-            Console.WriteLine("  [ OK ] 已删除，回读为空");
+            Console.WriteLine(Loc.T("  [ OK ] 已删除，回读为空"));
         else
         {
-            Console.WriteLine("  [FAIL] 删除临时 Run 项失败");
+            Console.WriteLine(Loc.T("  [FAIL] 删除临时 Run 项失败"));
             failed++;
         }
 
@@ -223,8 +223,8 @@ internal static class AutostartCheck
         Console.WriteLine();
         Console.WriteLine(new string('=', 66));
         Console.WriteLine(failed == 0
-            ? " => 通过：自启链路可用（真实自启入口未改动）"
-            : $" => 不通过：{failed} 项失败");
+            ? Loc.T(" => 通过：自启链路可用（真实自启入口未改动）")
+            : Loc.T($" => 不通过：{failed} 项失败"));
         Console.WriteLine(new string('=', 66));
         return failed == 0 ? 0 : 1;
     }

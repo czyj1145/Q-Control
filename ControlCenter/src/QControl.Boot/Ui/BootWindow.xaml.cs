@@ -99,7 +99,7 @@ internal partial class BootWindow : Window
         // 下载途中可以取消；安装阶段（RunInstaller 阻塞）点了不会立刻生效，
         // 但也不会出错 —— 装完照样复检、照样启动
         _cts?.Cancel();
-        Log.Info("用户点了取消");
+        Log.Info(UiLoc.T("用户点了取消"));
     }
 
     /// <summary>安装流程结束后释放 CTS（它带内核等待句柄，不能留给终结器）。取消键要先 Cancel，不能提前 Dispose。</summary>
@@ -131,11 +131,11 @@ internal partial class BootWindow : Window
         {
             // UseShellExecute=true 才会交给默认浏览器打开（false 是"执行这个文件"）
             Process.Start(new ProcessStartInfo(RuntimeInstaller.DownloadPageUrl) { UseShellExecute = true });
-            Log.Info("已打开官网下载页：" + RuntimeInstaller.DownloadPageUrl);
+            Log.Info(UiLoc.T("已打开官网下载页：") + RuntimeInstaller.DownloadPageUrl);
         }
         catch (Exception ex)
         {
-            Log.Error("打开浏览器失败", ex);
+            Log.Error(UiLoc.T("打开浏览器失败"), ex);
             MessageBox.Show(UiLoc.T("没打开浏览器。请手动访问：\n") + RuntimeInstaller.DownloadPageUrl,
                 Program.ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
         }
@@ -169,7 +169,7 @@ internal partial class BootWindow : Window
         }
         catch (OperationCanceledException)
         {
-            Log.Info("下载已取消");
+            Log.Info(UiLoc.T("下载已取消"));
             _busy = false;
             DisposeCts();
             ShowPrompt();
@@ -177,7 +177,7 @@ internal partial class BootWindow : Window
         }
         catch (BootException ex)
         {
-            Log.Error("安装运行时失败：" + ex.Message);
+            Log.Error(UiLoc.T("安装运行时失败：") + ex.Message);
             _busy = false;
             DisposeCts();
             ShowFail(ex.Message);
@@ -185,7 +185,7 @@ internal partial class BootWindow : Window
         }
         catch (Exception ex)
         {
-            Log.Error("安装运行时出错", ex);
+            Log.Error(UiLoc.T("安装运行时出错"), ex);
             _busy = false;
             DisposeCts();
             ShowFail("安装时出错：" + ex.Message + "\n\n日志：" + Log.LogPath);
@@ -213,7 +213,7 @@ internal partial class BootWindow : Window
         {
             // TryEnsurePawnIo 自己已经吞掉业务异常；这里只兜"后台线程起不来"这类，
             // 且绝不能拦下主程序启动（驱动缺了只是少几行读数）。
-            Log.Error("PawnIO：补装流程异常（忽略，继续启动）：" + ex.Message);
+            Log.Error(UiLoc.T("PawnIO：补装流程异常（忽略，继续启动）：") + ex.Message);
         }
 
         if (!Launcher.TryLaunch(_layout, _args, out var error))
@@ -256,7 +256,7 @@ internal partial class BootWindow : Window
             var path = prefix + suffix + ".png";
             using (var fs = File.Create(path)) encoder.Save(fs);
 
-            Log.Info("截图：" + path);
+            Log.Info(UiLoc.T("截图：") + path);
             win.Close();
         }
 

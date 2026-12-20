@@ -31,9 +31,9 @@ internal static class GlobalExceptionLog
                 // 先落独立的崩溃现场文件（堆栈 + 进程信息 + 日志尾部），再写日志行。
                 var dump = CrashDump.Write(e.ExceptionObject, e.IsTerminating);
                 // Exception.ToString() 带类型、消息与完整堆栈；非 Exception 对象退回 ToString。
-                Console.Error.WriteLine($"[FATAL] 未处理异常（IsTerminating={e.IsTerminating}）：{e.ExceptionObject}");
+                Console.Error.WriteLine(Loc.T($"[FATAL] 未处理异常（IsTerminating={e.IsTerminating}）：{e.ExceptionObject}"));
                 if (dump is not null)
-                    Console.Error.WriteLine($"[FATAL] 崩溃现场已写入：{dump}");
+                    Console.Error.WriteLine(Loc.T($"[FATAL] 崩溃现场已写入：{dump}"));
             }
             catch { /* 兜底：处理器自身不抛 */ }
         };
@@ -45,7 +45,7 @@ internal static class GlobalExceptionLog
                 // AggregateException 的 ToString 会列出每个内层异常的堆栈。
                 // 走标准输出：没人观察的任务异常由终结器线程扫到，程序没崩、也不一定影响
                 // 功能 —— 作为 WARN 留下线索即可，不带 ERR 标记、不触发自动记录。
-                Console.WriteLine($"[WARN] 未观察的任务异常：{e.Exception}");
+                Console.WriteLine(Loc.T($"[WARN] 未观察的任务异常：{e.Exception}"));
             }
             catch { /* 同上 */ }
             try { e.SetObserved(); } catch { }

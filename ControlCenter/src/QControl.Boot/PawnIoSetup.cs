@@ -76,11 +76,11 @@ internal static class PawnIoSetup
     {
         if (IsInstalled())
         {
-            Log.Info("PawnIO：已安装");
+            Log.Info(UiLoc.T("PawnIO：已安装"));
             return true;
         }
 
-        Log.Info("PawnIO：未就绪，开始补装（绿色版首次运行）");
+        Log.Info(UiLoc.T("PawnIO：未就绪，开始补装（绿色版首次运行）"));
 
         // 已提权（比如用户自己用管理员开的）：直接装
         if (IsElevated()) return DoInstall();
@@ -92,7 +92,7 @@ internal static class PawnIoSetup
                       ?? System.Reflection.Assembly.GetEntryAssembly()?.Location;
             if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
             {
-                Log.Error("PawnIO：拿不到引导器自身路径，跳过安装");
+                Log.Error(UiLoc.T("PawnIO：拿不到引导器自身路径，跳过安装"));
                 return false;
             }
 
@@ -102,24 +102,24 @@ internal static class PawnIoSetup
                 Verb = "runas",                 // runas 只有 ShellExecute 认
                 WorkingDirectory = Path.GetDirectoryName(exe)!,
             };
-            Log.Info("PawnIO：请求提权安装（会弹一次 UAC）");
+            Log.Info(UiLoc.T("PawnIO：请求提权安装（会弹一次 UAC）"));
             using var p = Process.Start(psi);
-            if (p is null) { Log.Error("PawnIO：提权进程没起来"); return false; }
+            if (p is null) { Log.Error(UiLoc.T("PawnIO：提权进程没起来")); return false; }
             p.WaitForExit(120_000);
 
             var ok = IsInstalled();
-            Log.Info("PawnIO：提权安装结束，驱动" + (ok ? "已就绪" : "仍不可用"));
+            Log.Info(UiLoc.T("PawnIO：提权安装结束，驱动") + (ok ? UiLoc.T("已就绪") : UiLoc.T("仍不可用")));
             return ok;
         }
         catch (Win32Exception e) when (e.NativeErrorCode == 1223)
         {
             // ERROR_CANCELLED：用户在 UAC 上点了「否」—— 这是他的选择，照常启动
-            Log.Info("PawnIO：用户取消了 UAC，跳过安装");
+            Log.Info(UiLoc.T("PawnIO：用户取消了 UAC，跳过安装"));
             return false;
         }
         catch (Exception e)
         {
-            Log.Error("PawnIO：提权安装异常：" + e.Message);
+            Log.Error(UiLoc.T("PawnIO：提权安装异常：") + e.Message);
             return false;
         }
     }
@@ -127,9 +127,9 @@ internal static class PawnIoSetup
     /// <summary>`--install-pawnio` 的入口：只装驱动，返回进程退出码。</summary>
     public static int ElevatedMain()
     {
-        Log.Info("PawnIO：提权安装进程启动（管理员=" + IsElevated() + "）");
+        Log.Info(UiLoc.T("PawnIO：提权安装进程启动（管理员=") + IsElevated() + "）");
         var ok = DoInstall();
-        Log.Info("PawnIO：安装" + (ok ? "成功" : "失败"));
+        Log.Info(UiLoc.T("PawnIO：安装") + (ok ? UiLoc.T("成功") : UiLoc.T("失败")));
         return ok ? 0 : 1;
     }
 
@@ -146,7 +146,7 @@ internal static class PawnIoSetup
         {
             // 提权子进程里抛异常会变成"未处理异常"退出码，父进程看到的就是一个莫名其妙的失败码；
             // 这里兜住，让它安静地回 false（父进程据此照常启动主程序）。
-            Log.Error("PawnIO：安装流程异常：" + e.Message);
+            Log.Error(UiLoc.T("PawnIO：安装流程异常：") + e.Message);
             return false;
         }
     }
@@ -156,13 +156,13 @@ internal static class PawnIoSetup
         // 1) 本地驱动包（首选）
         if (FindDriverPack() is { } pack)
         {
-            Log.Info("PawnIO：使用本地驱动包 " + pack);
+            Log.Info(UiLoc.T("PawnIO：使用本地驱动包 ") + pack);
             if (InstallFromPack(pack)) return true;
-            Log.Error("PawnIO：本地驱动包安装失败，改试下载官方安装包");
+            Log.Error(UiLoc.T("PawnIO：本地驱动包安装失败，改试下载官方安装包"));
         }
         else
         {
-            Log.Info("PawnIO：包里没有驱动文件，改试下载");
+            Log.Info(UiLoc.T("PawnIO：包里没有驱动文件，改试下载"));
         }
 
         // 2) 下载官方安装包（兜底：会弹它自己的界面）
@@ -207,7 +207,7 @@ internal static class PawnIoSetup
             dir = PrepareDownloadDir();
             exe = Path.Combine(dir, "PawnIO_setup.exe");
 
-            Log.Info("PawnIO：下载 " + DownloadUrl);
+            Log.Info(UiLoc.T("PawnIO：下载 ") + DownloadUrl);
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             using (var wc = new WebClient())
             {
@@ -217,16 +217,16 @@ internal static class PawnIoSetup
             RejectLink(exe, file: true);
 
             var len = new FileInfo(exe).Length;
-            Log.Info($"PawnIO：下载完成 {len / 1024} KB → {exe}");
+            Log.Info(UiLoc.T($"PawnIO：下载完成 {len / 1024} KB → {exe}"));
             if (len < 500 * 1024)        // 完整包约 3.2 MB；太小多半是错误页
             {
-                Log.Error("PawnIO：下载到的文件太小，判定失败");
+                Log.Error(UiLoc.T("PawnIO：下载到的文件太小，判定失败"));
                 return false;
             }
 
             if (!Authenticode.IsValidSigned(exe, out var why))
             {
-                Log.Error("PawnIO：下载到的安装包签名不可信，拒绝执行（" + why + "）");
+                Log.Error(UiLoc.T("PawnIO：下载到的安装包签名不可信，拒绝执行（") + why + "）");
                 return false;
             }
             // 验签之后到启动之前还要过一道：目录 ACL 已收紧，正常进程进不来；这一道是
@@ -235,7 +235,7 @@ internal static class PawnIoSetup
             RejectLink(exe, file: true);
             if (!string.Equals(verified, Sha256Of(exe), StringComparison.OrdinalIgnoreCase))
             {
-                Log.Error("PawnIO：安装包在校验后被改动，拒绝执行");
+                Log.Error(UiLoc.T("PawnIO：安装包在校验后被改动，拒绝执行"));
                 return false;
             }
 
@@ -245,12 +245,12 @@ internal static class PawnIoSetup
             p.WaitForExit(600_000);
 
             var ok = IsInstalled();
-            Log.Info("PawnIO：官方安装包退出，驱动" + (ok ? "已就绪" : "仍不可用"));
+            Log.Info(UiLoc.T("PawnIO：官方安装包退出，驱动") + (ok ? UiLoc.T("已就绪") : UiLoc.T("仍不可用")));
             return ok;
         }
         catch (Exception e)
         {
-            Log.Error("PawnIO：下载/运行官方安装包失败：" + e.Message);
+            Log.Error(UiLoc.T("PawnIO：下载/运行官方安装包失败：") + e.Message);
             return false;
         }
         finally
@@ -270,7 +270,7 @@ internal static class PawnIoSetup
 
         var rc = RunHidden("icacls.exe",
             $"\"{baseDir}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F /C /Q");
-        if (rc != 0) Log.Info("PawnIO：警告：下载目录加固失败（icacls " + rc + "）：" + baseDir);
+        if (rc != 0) Log.Info(UiLoc.T("PawnIO：警告：下载目录加固失败（icacls ") + rc + "）：" + baseDir);
 
         var dir = Path.Combine(baseDir, "pawnio-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -292,7 +292,7 @@ internal static class PawnIoSetup
             if (!p.WaitForExit(15000)) { try { p.Kill(); } catch { } return -1; }
             return p.ExitCode;
         }
-        catch (Exception e) { Log.Info("PawnIO：警告：执行 " + exe + " 失败：" + e.Message); return -1; }
+        catch (Exception e) { Log.Info(UiLoc.T("PawnIO：警告：执行 ") + exe + UiLoc.T(" 失败：") + e.Message); return -1; }
     }
 
     /// <summary>路径被换成符号链接 / 联接点就拒绝（提权进程不能顺着它写文件）。</summary>

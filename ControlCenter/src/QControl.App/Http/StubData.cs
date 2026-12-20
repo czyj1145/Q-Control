@@ -45,7 +45,7 @@ internal sealed class StubData
         {
             // 「样本缺失」和「磁盘/权限故障」不能长得一模一样：原先一律静默回 false，
             // 于是桩缺一份与文件读不出来在日志里都是「桩数据缺失」500，查不出根因。
-            Console.Error.WriteLine($"[stub] 读不出 {path}：{e.GetType().Name}: {e.Message}");
+            Console.Error.WriteLine(Loc.T($"[stub] 读不出 {path}：{e.GetType().Name}: {e.Message}"));
             body = [];
             return false;
         }

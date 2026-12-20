@@ -403,8 +403,8 @@ public sealed partial class AppState : IDisposable
         // 唯一放行的是用户主动发起的「一键采集 / 观察」—— 那本来就是明确要碰这台 EC。
         // （闸门挂在下面构造的主 GmWmi 上；这里先判事实，避免对未适配机器发任何探测。）
         if (!_device.MachineTrusted)
-            Console.WriteLine("[ec] 未适配机型：EC 读写已停用（" + _device.Name + "）"
-                              + "—— 温度与占用走 CPU/GPU 原生读数；采集完成后启用");
+            Console.WriteLine(Loc.T("[ec] 未适配机型：EC 读写已停用（") + _device.Name + "）"
+                              + Loc.T("—— 温度与占用走 CPU/GPU 原生读数；采集完成后启用"));
 
         // SKU 认家族 / 升级：名字没认出来的机器按 EC 自报 SKU 认；已经被家族档案认出的机器，
         // 如果 SKU 说它是三风扇、而更专用的档案写了 `sku_claim_fans`，也在这里升级过去
@@ -421,8 +421,8 @@ public sealed partial class AppState : IDisposable
             && FamilyFallback.TryResolveBySku(_device, _model, _fanMemo, _fanMemoKey) is { } family)
         {
             _device = family;
-            Console.WriteLine($"[device] EC SKU 认领到专用档案：{family.Id}"
-                              + $"（依据 {string.Join(" / ", family.MatchedBy)}）");
+            Console.WriteLine(Loc.T($"[device] EC SKU 认领到专用档案：{family.Id}")
+                              + Loc.T($"（依据 {string.Join(" / ", family.MatchedBy)}）"));
         }
 
         // 显卡世代定风扇路数（档案 `ec.fans_by_gpu`，2026-12-12）：同一型号、同一个 SKU 也可能
@@ -434,7 +434,7 @@ public sealed partial class AppState : IDisposable
         if (_device.Ec.FansByGpu.Count > 0 && GpuNameForFans() is { Length: > 0 } gpuName
             && _device.Ec.ApplyGpu(gpuName) is { } gpuFans)
         {
-            Console.WriteLine($"[device] 按显卡定为 {gpuFans} 路风扇（{gpuName}）");
+            Console.WriteLine(Loc.T($"[device] 按显卡定为 {gpuFans} 路风扇（{gpuName}）"));
         }
 
         // ⚠️ 主传输层必须在 SKU 升级**之后**才构造（2026-12-08 回归修复）：
@@ -448,7 +448,7 @@ public sealed partial class AppState : IDisposable
         // 见 EcOwner：两个进程轮流写同一个单槽缓冲区，会把对方的命令顶掉。
         if (!io.OwnsEcChannel)
             Console.WriteLine("[ec] " + GmWmi.OwnerBusyMessage
-                              + $"（互斥体 {io.EcOwnerName}）");
+                              + Loc.T($"（互斥体 {io.EcOwnerName}）"));
 
         // 两道闸门（2026-12-10 拆开）：
         //   GateHard = 「原厂在跑 / 关机中」—— 通道真的被别人占着，连交还风扇也绕不过；
@@ -578,8 +578,8 @@ public sealed partial class AppState : IDisposable
         try { _sampler?.Interrupt(); } catch { /* 关机路径不抛 */ }
         try { _wake.Set(); } catch { /* 同上 */ }
         Console.WriteLine(why is null
-            ? "[quit] 系统关机 / 注销：已停止 EC 通信，采样线程收尾中"
-            : $"[quit] 自救重启（{why}）：已停止 EC 通信，采样线程收尾中");
+            ? Loc.T("[quit] 系统关机 / 注销：已停止 EC 通信，采样线程收尾中")
+            : Loc.T($"[quit] 自救重启（{why}）：已停止 EC 通信，采样线程收尾中"));
 
         // 系统关机 / 注销 ⇒ 这台机器上不该再拉起常驻实例，看护任务看到这一位就不再动它。
         // ⚠️ 自救重启（why 非 null）**不能**写 false：那时我们正要它被拉起来。
@@ -722,8 +722,8 @@ public sealed partial class AppState : IDisposable
         {
             _model.Set(["backlight", "zones"], new JsonArray());
             _model.Save();
-            Console.WriteLine($"[backlight] 本机键盘没有分区（只有亮度），已清掉配置里多余的"
-                              + $" {zones.Count} 条分区");
+            Console.WriteLine(Loc.T($"[backlight] 本机键盘没有分区（只有亮度），已清掉配置里多余的")
+                              + Loc.T($" {zones.Count} 条分区"));
             return;
         }
 
@@ -733,8 +733,8 @@ public sealed partial class AppState : IDisposable
 
         _model.Set(["backlight", "zones"], kept);
         _model.Save();
-        Console.WriteLine($"[backlight] 分区表清掉 {removed} 条多余条目"
-                          + $"（机型声明 {max} 区，原表 {zones.Count} 条）");
+        Console.WriteLine(Loc.T($"[backlight] 分区表清掉 {removed} 条多余条目")
+                          + Loc.T($"（机型声明 {max} 区，原表 {zones.Count} 条）"));
     }
 
     /// <summary>
@@ -757,7 +757,7 @@ public sealed partial class AppState : IDisposable
         if (!dirty) return;
 
         _model.Save();
-        Console.WriteLine("[perf] 已清掉三档预设里的功耗墙段（该功能已移除）");
+        Console.WriteLine(Loc.T("[perf] 已清掉三档预设里的功耗墙段（该功能已移除）"));
     }
 
     /// <summary>
@@ -771,7 +771,7 @@ public sealed partial class AppState : IDisposable
         if (_model.Presets is not JsonObject presets || !presets.Remove("keyboard")) return;
 
         _model.Save();
-        Console.WriteLine("[winkey] 已清掉 presets.keyboard（锁定状态不再跨重启保留）");
+        Console.WriteLine(Loc.T("[winkey] 已清掉 presets.keyboard（锁定状态不再跨重启保留）"));
     }
 
     /// <summary>
@@ -786,7 +786,7 @@ public sealed partial class AppState : IDisposable
         {
             if (!Elevation.IsElevated())
             {
-                Console.WriteLine("[vendor] 启动：开关已开，但当前不是管理员，跳过（只读实例不动别人的进程）");
+                Console.WriteLine(Loc.T("[vendor] 启动：开关已开，但当前不是管理员，跳过（只读实例不动别人的进程）"));
                 return;
             }
 
@@ -796,19 +796,19 @@ public sealed partial class AppState : IDisposable
             _vendor = null;                     // 快照缓存：下一帧就按"已经不在了"报
 
             if (errors.Length > 0)
-                Console.Error.WriteLine($"[vendor] 启动：退出原厂软件未完全成功 —— {errors}"
-                                        + (killed.Length > 0 ? $"（已退出：{killed}）" : ""));
+                Console.Error.WriteLine(Loc.T($"[vendor] 启动：退出原厂软件未完全成功 —— {errors}")
+                                        + (killed.Length > 0 ? Loc.T($"（已退出：{killed}）") : ""));
             else if (killed.Length > 0)
-                Console.WriteLine($"[vendor] 启动：已退出原厂软件（{killed}）");
+                Console.WriteLine(Loc.T($"[vendor] 启动：已退出原厂软件（{killed}）"));
             else
-                Console.WriteLine("[vendor] 启动：原厂软件本来就没在跑");
+                Console.WriteLine(Loc.T("[vendor] 启动：原厂软件本来就没在跑"));
 
             static string Names(JsonNode? arr)
                 => arr is JsonArray a ? string.Join(" / ", a.Select(n => n?.ToString() ?? "")) : "";
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine("[vendor] 启动：退出原厂软件异常 —— " + ex.Message);
+            Console.Error.WriteLine(Loc.T("[vendor] 启动：退出原厂软件异常 —— ") + ex.Message);
         }
         finally
         {
@@ -854,8 +854,8 @@ public sealed partial class AppState : IDisposable
             // 交回只在用户关开关 / 退出程序时做，不在开机时猜。
             if (!_fan.CurveEnabled)
             {
-                Console.WriteLine("[fancurve] 软件曲线未开启（默认）：风扇由 EC 固件按温度自动调速，"
-                                  + "本程序不写风扇；需要自定义曲线请在散热页打开「软件曲线」");
+                Console.WriteLine(Loc.T("[fancurve] 软件曲线未开启（默认）：风扇由 EC 固件按温度自动调速，")
+                                  + Loc.T("本程序不写风扇；需要自定义曲线请在散热页打开「软件曲线」"));
                 return;
             }
 
@@ -865,27 +865,27 @@ public sealed partial class AppState : IDisposable
                 // 真接管了才归位：曲线在下一次 Step 里就会按温度写转速
                 if (_fan.FanMode != "auto")
                 {
-                    Console.WriteLine("[fancurve] 启动：上次停在手动模式，已被自动曲线接管");
+                    Console.WriteLine(Loc.T("[fancurve] 启动：上次停在手动模式，已被自动曲线接管"));
                     lock (_model.SyncRoot)
                     {
                         if (_model.Presets["fan"] is JsonObject fan) fan["mode"] = "auto";
                         _model.Save();
                     }
                 }
-                Console.WriteLine("[fancurve] 已接管风扇（软件曲线按温度调速）");
+                Console.WriteLine(Loc.T("[fancurve] 已接管风扇（软件曲线按温度调速）"));
             }
             else
             {
                 Console.Error.WriteLine(
-                    "[fancurve] 接管失败：" + (r["error"]?.GetValue<string>() ?? r.ToJsonString())
-                    + "\n           风扇暂时由 EC 固件控制。这类拒绝（权限 / EC 总闸）自愈不会重试，"
-                    + "\n           修好原因后重启即可接管。配置保持原样（没接管成功就不改用户的模式选择），"
-                    + "\n           手动模式下散热页的转速滑块仍可用。");
+                    Loc.T("[fancurve] 接管失败：") + (r["error"]?.GetValue<string>() ?? r.ToJsonString())
+                    + Loc.T("\n           风扇暂时由 EC 固件控制。这类拒绝（权限 / EC 总闸）自愈不会重试，")
+                    + Loc.T("\n           修好原因后重启即可接管。配置保持原样（没接管成功就不改用户的模式选择），")
+                    + Loc.T("\n           手动模式下散热页的转速滑块仍可用。"));
             }
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine("[fancurve] 接管异常：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[fancurve] 接管异常：") + e.Message);
         }
     }
 
@@ -987,8 +987,8 @@ public sealed partial class AppState : IDisposable
             if (Environment.TickCount64 - _samplerReviveLoggedAt >= 60_000)
             {
                 _samplerReviveLoggedAt = Environment.TickCount64;
-                Console.Error.WriteLine("[sample] 采样线程已结束（不在运行），已重新拉起："
-                                        + "界面与历史曲线会自己接上，无需重开程序");
+                Console.Error.WriteLine(Loc.T("[sample] 采样线程已结束（不在运行），已重新拉起：")
+                                        + Loc.T("界面与历史曲线会自己接上，无需重开程序"));
             }
         }
     }
@@ -1083,10 +1083,10 @@ public sealed partial class AppState : IDisposable
         EnsureBackgroundLoops(first: false);
 
         if (wasShutdown || !wasRunning)
-            Console.WriteLine($"[resume] {where}：会话并没有结束"
-                              + (wasShutdown ? "，EC 闸门已重新打开" : "")
-                              + (wasRunning ? "" : "，采样与自救巡查已恢复")
-                              + "（不需要退出重开）");
+            Console.WriteLine(Loc.T($"[resume] {where}：会话并没有结束")
+                              + (wasShutdown ? Loc.T("，EC 闸门已重新打开") : "")
+                              + (wasRunning ? "" : Loc.T("，采样与自救巡查已恢复"))
+                              + Loc.T("（不需要退出重开）"));
     }
 
     private void Loop()
@@ -1174,9 +1174,9 @@ public sealed partial class AppState : IDisposable
                 {
                     _beatFailLoggedAt = Environment.TickCount64;
                     Console.Error.WriteLine(
-                        $"[sample] 这一拍拼快照失败（{(full ? "全量" : "精简")}档）："
+                        Loc.T($"[sample] 这一拍拼快照失败（{(full ? "全量" : "精简")}档）：")
                         + $"{e.GetType().Name}: {e.Message}"
-                        + " —— 界面这一拍没有数据，会保留上一份并挂「采样失败」");
+                        + Loc.T(" —— 界面这一拍没有数据，会保留上一份并挂「采样失败」"));
                 }
             }
 
@@ -1228,8 +1228,8 @@ public sealed partial class AppState : IDisposable
             {
                 _onBatteryLogged = _onBattery;
                 Console.WriteLine(_onBattery
-                    ? $"[sample] 电池供电：采样间隔 {SampleIntervalBattMs} ms（风扇曲线仍每秒一轮）"
-                    : $"[sample] 已接电源：采样间隔 {SampleIntervalAcMs} ms");
+                    ? Loc.T($"[sample] 电池供电：采样间隔 {SampleIntervalBattMs} ms（风扇曲线仍每秒一轮）")
+                    : Loc.T($"[sample] 已接电源：采样间隔 {SampleIntervalAcMs} ms"));
             }
 
             // 这一拍的分配量（含 Status 拼快照 + 历史追加 + 各守卫）。放在"干完活"之后、
@@ -1251,8 +1251,8 @@ public sealed partial class AppState : IDisposable
             if (spent >= SlowTickMs && Environment.TickCount64 - _slowLoggedAt >= 60_000)
             {
                 _slowLoggedAt = Environment.TickCount64;
-                Console.Error.WriteLine($"[sample] 这一拍花了 {spent / 1000.0:0.#} 秒（EC 慢或卡住）："
-                                        + "界面上的读数会停在这一拍之前，恢复后自动继续");
+                Console.Error.WriteLine(Loc.T($"[sample] 这一拍花了 {spent / 1000.0:0.#} 秒（EC 慢或卡住）：")
+                                        + Loc.T("界面上的读数会停在这一拍之前，恢复后自动继续"));
             }
             var wait = interval - (int)spent;
             if (wait > 0)
@@ -1317,13 +1317,13 @@ public sealed partial class AppState : IDisposable
             // AMD 的 EC 覆盖写在 EC RAM 里，睡眠唤醒后是否保留取决于固件；下一拍按当前这套
             // 重新套用一次（同一个 WatchCpuConfig 时钟，不需要另起 MSR 重放线程）。
             lock (_cpuGate) { _cpuApplied = null; }
-            Console.WriteLine($"[power] 墙钟跳了 {gap / 1000} 秒（睡眠/休眠唤醒？）：AMD CPU 功耗配置将在下一拍重新套用");
+            Console.WriteLine(Loc.T($"[power] 墙钟跳了 {gap / 1000} 秒（睡眠/休眠唤醒？）：AMD CPU 功耗配置将在下一拍重新套用"));
             return;
         }
 
         if (Interlocked.Exchange(ref _wakeReplayBusy, 1) == 1) return;
 
-        Console.WriteLine($"[power] 墙钟跳了 {gap / 1000} 秒（睡眠/休眠唤醒？）：重放功耗墙与电压偏移");
+        Console.WriteLine(Loc.T($"[power] 墙钟跳了 {gap / 1000} 秒（睡眠/休眠唤醒？）：重放功耗墙与电压偏移"));
         _ = Task.Run(() =>
         {
             try
@@ -1336,13 +1336,13 @@ public sealed partial class AppState : IDisposable
                 var (driver, applied) = QControl.Hal.Msr.CpuPowerBoot.ApplySaved();
                 Console.WriteLine(driver
                     ? applied
-                        ? "[power] 唤醒重放完成：功耗墙与电压已写回"
-                        : "[power] 唤醒重放：没有可重放的设定（或写入未生效）"
-                    : "[power] 唤醒重放跳过：MSR 通道不可用（PawnIO / IntelMSR 模块没准备好）");
+                        ? Loc.T("[power] 唤醒重放完成：功耗墙与电压已写回")
+                        : Loc.T("[power] 唤醒重放：没有可重放的设定（或写入未生效）")
+                    : Loc.T("[power] 唤醒重放跳过：MSR 通道不可用（PawnIO / IntelMSR 模块没准备好）"));
             }
             catch (Exception e)
             {
-                Console.Error.WriteLine("[power] 唤醒重放异常：" + e.Message);
+                Console.Error.WriteLine(Loc.T("[power] 唤醒重放异常：") + e.Message);
             }
             finally
             {
@@ -1382,13 +1382,13 @@ public sealed partial class AppState : IDisposable
         if (ec is not null)
             // 三风扇机型（layout 认到 fan3_rpm）就把第三路也写进这一行；没有就还是两路。
             parts.Add(I0(ec["fan3_rpm"]) is { } f3
-                ? $"风扇 {I0(ec["fan1_rpm"]) ?? 0}/{I0(ec["fan2_rpm"]) ?? 0}/{f3} RPM"
-                : $"风扇 {I0(ec["fan1_rpm"]) ?? 0}/{I0(ec["fan2_rpm"]) ?? 0} RPM");
+                ? Loc.T($"风扇 {I0(ec["fan1_rpm"]) ?? 0}/{I0(ec["fan2_rpm"]) ?? 0}/{f3} RPM")
+                : Loc.T($"风扇 {I0(ec["fan1_rpm"]) ?? 0}/{I0(ec["fan2_rpm"]) ?? 0} RPM"));
         if (duty is not null) parts.Add($"duty {I0(duty)}%");
-        if (perf is not null) parts.Add($"模式 {Str(perf["mode"]) ?? "-"}");
-        parts.Add("EC写:" + (Truthy(snap["ec_writes"]) ? "开" : "关"));
+        if (perf is not null) parts.Add(Loc.T($"模式 {Str(perf["mode"]) ?? "-"}"));
+        parts.Add(Loc.T("EC写:") + (Truthy(snap["ec_writes"]) ? Loc.T("开") : Loc.T("关")));
 
-        Console.WriteLine("[记录] " + string.Join(" | ", parts));
+        Console.WriteLine(Loc.T("[记录] ") + string.Join(" | ", parts));
     }
 
     /// <summary>

@@ -137,12 +137,12 @@ internal static class UiShot
                     try
                     {
                         Save(shotTarget, outPath, popup: fakeVendor is not null);
-                        Console.WriteLine($"[shot] 已写入 {outPath}");
+                        Console.WriteLine(Loc.T($"[shot] 已写入 {outPath}"));
                         exit = 0;
                     }
                     catch (Exception ex)
                     {
-                        Console.Error.WriteLine($"[shot] 渲染失败：{ex.GetType().Name}: {ex.Message}");
+                        Console.Error.WriteLine(Loc.T($"[shot] 渲染失败：{ex.GetType().Name}: {ex.Message}"));
                         exit = 2;
                     }
                     Dispatcher.CurrentDispatcher.InvokeShutdown();
@@ -152,7 +152,7 @@ internal static class UiShot
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine("[shot] 启动失败：" + ex);
+                Console.Error.WriteLine(Loc.T("[shot] 启动失败：") + ex);
                 exit = 2;
             }
         })
@@ -370,7 +370,7 @@ internal static class UiShot
         var layer = Descendants(combo).OfType<Popup>().FirstOrDefault(p => p.IsOpen)?.Child as FrameworkElement;
         if (layer is null)
         {
-            Console.WriteLine("[shot] 下拉层没打开（没找到 Popup）");
+            Console.WriteLine(Loc.T("[shot] 下拉层没打开（没找到 Popup）"));
             return;
         }
 
@@ -378,7 +378,7 @@ internal static class UiShot
         var ph = (int)Math.Ceiling(layer.ActualHeight);
         if (pw <= 0 || ph <= 0)
         {
-            Console.WriteLine($"[shot] 下拉层尺寸异常 {pw}x{ph}");
+            Console.WriteLine(Loc.T($"[shot] 下拉层尺寸异常 {pw}x{ph}"));
             return;
         }
 
@@ -389,7 +389,7 @@ internal static class UiShot
         popupEncoder.Frames.Add(BitmapFrame.Create(popupBitmap));
         using var popupStream = File.Create(popupPath);
         popupEncoder.Save(popupStream);
-        Console.WriteLine($"[shot] 下拉层 {popupPath} ({pw}x{ph})");
+        Console.WriteLine(Loc.T($"[shot] 下拉层 {popupPath} ({pw}x{ph})"));
     }
 
     /// <summary>
@@ -403,12 +403,12 @@ internal static class UiShot
     {
         if (FindOsdCombo(root) is not { } cb)
         {
-            Console.WriteLine("[shot] 没找到「FN 提示条」下拉框（这一页没加载？）");
+            Console.WriteLine(Loc.T("[shot] 没找到「FN 提示条」下拉框（这一页没加载？）"));
             return;
         }
 
         var items = cb.Items.OfType<ComboBoxItem>().ToList();
-        Console.WriteLine("[shot] FN 提示条选项：");
+        Console.WriteLine(Loc.T("[shot] FN 提示条选项："));
         foreach (var item in items)
             Console.WriteLine($"[shot]   {item.Content,-8} tag={(string?)item.Tag,-18} enabled={item.IsEnabled}");
     }

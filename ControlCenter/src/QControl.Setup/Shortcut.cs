@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using QControl.Shared;
 
 namespace QControl.Setup;
 
@@ -28,7 +29,7 @@ internal static class Shortcut
             shellLink.SetIconLocation(iconPath, 0);
 
             ((IPersistFile)link).Save(lnkPath, true);
-            Log.Info("快捷方式已建：" + lnkPath);
+            Log.Info(UiLoc.T("快捷方式已建：") + lnkPath);
         }
         finally
         {

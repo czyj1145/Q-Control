@@ -47,7 +47,7 @@ internal static class Installer
         // 解包之后这个目录一定"像安装目录"、旧 exe 也已被覆盖，再判就全是升级。
         var overwriting = SetupOptions.LooksLikeInstallDir(installDir);
         var previousVersion = ReadInstalledVersion(o);
-        Log.Info($"安装开始：{installDir}（来源：{o.InstallDirSource}，覆盖安装={overwriting}，旧版本={previousVersion ?? "无"}）");
+        Log.Info(UiLoc.T($"安装开始：{installDir}（来源：{o.InstallDirSource}，覆盖安装={overwriting}，旧版本={previousVersion ?? "无"}）"));
 
         // ⚠️ 先确认这个目录能装（2026-11-23 审查发现）：`/dir=` 是用户/脚本给的，
         //    而下面的 CleanStale 会删掉"不在载荷清单里"的文件 —— 指到一个已有内容的目录
@@ -70,7 +70,7 @@ internal static class Installer
         }
         else
         {
-            Log.Info("沙箱自检：跳过运行时检查（不联网、不装系统组件）");
+            Log.Info(UiLoc.T("沙箱自检：跳过运行时检查（不联网、不装系统组件）"));
         }
 
         // ---- 1. 先让正在跑的实例自己退出 -------------------------------------
@@ -111,11 +111,11 @@ internal static class Installer
             progress?.Report(new SetupProgress(89, UiLoc.T("正在准备传感器驱动…")));
             var (pawnOk, pawnNote) = PawnIoInstall.Ensure(installDir);
             if (pawnOk) Log.Info("PawnIO：" + pawnNote);
-            else Log.Warn("PawnIO 未就绪（PCH 温度 / CPU 电压 / PL1·PL2 会整行隐藏）：" + pawnNote);
+            else Log.Warn(UiLoc.T("PawnIO 未就绪（PCH 温度 / CPU 电压 / PL1·PL2 会整行隐藏）：") + pawnNote);
         }
         else
         {
-            Log.Info("沙箱自检：跳过 PawnIO 驱动安装");
+            Log.Info(UiLoc.T("沙箱自检：跳过 PawnIO 驱动安装"));
         }
 
         // ---- 4. 卸载程序副本（卸载入口指向它，原下载文件删了也能卸） -------------
@@ -143,17 +143,17 @@ internal static class Installer
             try
             {
                 UpdateHandoff.WriteResult(true, SetupOptions.Version, null, previousVersion);
-                Log.Info("已写入更新完成提示（覆盖安装）");
+                Log.Info(UiLoc.T("已写入更新完成提示（覆盖安装）"));
             }
             catch (Exception ex)
             {
                 // 纸条写不出来不该把已经装好的程序说成失败。
-                Log.Warn("写入更新完成提示失败（不影响安装）：" + ex.Message);
+                Log.Warn(UiLoc.T("写入更新完成提示失败（不影响安装）：") + ex.Message);
             }
         }
 
         progress?.Report(new SetupProgress(100, UiLoc.T("安装完成")));
-        Log.Info("安装完成");
+        Log.Info(UiLoc.T("安装完成"));
     }
 
     /// <summary>
@@ -172,7 +172,7 @@ internal static class Installer
         }
         catch (Exception ex)
         {
-            Log.Warn("读卸载项版本失败（退回 exe 版本）：" + ex.Message);
+            Log.Warn(UiLoc.T("读卸载项版本失败（退回 exe 版本）：") + ex.Message);
         }
 
         try
@@ -186,7 +186,7 @@ internal static class Installer
         }
         catch (Exception ex)
         {
-            Log.Warn("读旧 exe 版本失败：" + ex.Message);
+            Log.Warn(UiLoc.T("读旧 exe 版本失败：") + ex.Message);
         }
         return null;
     }
@@ -210,14 +210,14 @@ internal static class Installer
         var modelPath = Path.Combine(dataDir, "model.json");
         if (File.Exists(modelPath))
         {
-            Log.Info("配置已存在，保留：" + modelPath);
+            Log.Info(UiLoc.T("配置已存在，保留：") + modelPath);
             return;
         }
 
         var seed = Payload.ReadModelBytes()
             ?? throw new SetupException(UiLoc.T("安装包里没有默认配置（model.json）。这是打包错误。"));
         File.WriteAllText(modelPath, seed);
-        Log.Info("已写入默认配置：" + modelPath);
+        Log.Info(UiLoc.T("已写入默认配置：") + modelPath);
     }
 
 
@@ -236,8 +236,8 @@ internal static class Installer
     private static void GrantDataWrite(string dataDir)
     {
         var rc = RunHidden("icacls.exe", $"\"{dataDir}\" /grant *S-1-5-32-545:(OI)(CI)M /T /C /Q", 30000);
-        if (rc != 0) Log.Warn($"icacls 返回 {rc}：配置目录可能无法被普通用户写入（{dataDir}）");
-        else Log.Info("配置目录已授权 Users 修改：" + dataDir);
+        if (rc != 0) Log.Warn(UiLoc.T($"icacls 返回 {rc}：配置目录可能无法被普通用户写入（{dataDir}）"));
+        else Log.Info(UiLoc.T("配置目录已授权 Users 修改：") + dataDir);
     }
 
     /// <summary>
@@ -254,7 +254,7 @@ internal static class Installer
         var keep = Payload.EntryRelativePaths();
         if (keep.Count == 0)
         {
-            Log.Warn("读不到载荷清单，跳过残留清理（升级安装可能留下旧文件）");
+            Log.Warn(UiLoc.T("读不到载荷清单，跳过残留清理（升级安装可能留下旧文件）"));
             return;
         }
 
@@ -278,7 +278,7 @@ internal static class Installer
             }
             catch (Exception ex)
             {
-                Log.Warn($"清理残留失败（{rel}）：{ex.Message}");
+                Log.Warn(UiLoc.T($"清理残留失败（{rel}）：{ex.Message}"));
             }
         }
 
@@ -308,7 +308,7 @@ internal static class Installer
         var self = Process.GetCurrentProcess().MainModule?.FileName;
         if (string.IsNullOrEmpty(self) || !File.Exists(self))
         {
-            Log.Warn("拿不到安装器自身路径，跳过卸载程序副本");
+            Log.Warn(UiLoc.T("拿不到安装器自身路径，跳过卸载程序副本"));
             return;
         }
 
@@ -317,7 +317,7 @@ internal static class Installer
             return;                                  // 就是从安装目录里重装的：不用自己拷自己
 
         File.Copy(self, target, overwrite: true);
-        Log.Info("卸载程序已就位：" + target);
+        Log.Info(UiLoc.T("卸载程序已就位：") + target);
     }
 
     private static void CreateShortcuts(SetupOptions o, bool desktop)
@@ -355,7 +355,7 @@ internal static class Installer
         }
         else
         {
-            Log.Warn("没有卸载程序副本，跳过「卸载」快捷方式：" + o.InstalledSetupExe);
+            Log.Warn(UiLoc.T("没有卸载程序副本，跳过「卸载」快捷方式：") + o.InstalledSetupExe);
         }
 
         if (desktop)
@@ -377,7 +377,7 @@ internal static class Installer
             : Process.GetCurrentProcess().MainModule?.FileName ?? o.InstalledSetupExe;
 
         if (!string.Equals(uninstallExe, o.InstalledSetupExe, StringComparison.OrdinalIgnoreCase))
-            Log.Warn("卸载项退回指向当前安装包（安装目录里没有副本）：" + uninstallExe);
+            Log.Warn(UiLoc.T("卸载项退回指向当前安装包（安装目录里没有副本）：") + uninstallExe);
 
         // 加引号 —— Program Files 有空格，不加就必然失败。
         var uninstall = $"\"{uninstallExe}\" /uninstall";
@@ -395,7 +395,7 @@ internal static class Installer
         key.SetValue("NoModify", 1, Microsoft.Win32.RegistryValueKind.DWord);
         key.SetValue("NoRepair", 1, Microsoft.Win32.RegistryValueKind.DWord);
         key.SetValue("EstimatedSize", EstimateSizeKb(o.InstallDir), Microsoft.Win32.RegistryValueKind.DWord);
-        Log.Info("卸载项已写入：" + o.UninstallKeyPath);
+        Log.Info(UiLoc.T("卸载项已写入：") + o.UninstallKeyPath);
     }
 
     /// <summary>目录占用（KB）：给界面显示"当前占用"、给卸载项的 EstimatedSize 用。</summary>
@@ -419,7 +419,7 @@ internal static class Installer
                                  IProgress<SetupProgress>? progress, CancellationToken ct)
     {
         var installDir = o.InstallDir;
-        Log.Info($"卸载开始：{installDir}（来源：{o.InstallDirSource}，删除配置={purgeData}）");
+        Log.Info(UiLoc.T($"卸载开始：{installDir}（来源：{o.InstallDirSource}，删除配置={purgeData}）"));
 
         progress?.Report(new SetupProgress(4, UiLoc.T("正在停止控制中心…")));
         // 停不掉也继续：卸载不该被一个卡住的进程永远卡死。沙箱里同样跳过（见 Install 里那条注释）
@@ -448,11 +448,11 @@ internal static class Installer
         try
         {
             o.UninstallRootKey.DeleteSubKeyTree(o.UninstallKeyPath, throwOnMissingSubKey: false);
-            Log.Info("卸载项已移除");
+            Log.Info(UiLoc.T("卸载项已移除"));
         }
         catch (Exception ex)
         {
-            Log.Warn("移除卸载项失败：" + ex.Message);
+            Log.Warn(UiLoc.T("移除卸载项失败：") + ex.Message);
         }
 
         if (purgeData)
@@ -476,16 +476,16 @@ internal static class Installer
         }
         else if (Directory.Exists(installDir))
         {
-            Log.Warn($"安装目录里没有 Q-Control 程序，跳过递归删除（{installDir}）");
+            Log.Warn(UiLoc.T($"安装目录里没有 Q-Control 程序，跳过递归删除（{installDir}）"));
             TryDeleteEmptyDirectory(installDir);
         }
         else
         {
-            Log.Info("安装目录已不存在，无需删除：" + installDir);
+            Log.Info(UiLoc.T("安装目录已不存在，无需删除：") + installDir);
         }
 
         progress?.Report(new SetupProgress(100, UiLoc.T("卸载完成")));
-        Log.Info("卸载完成（目录将在几秒后删除）");
+        Log.Info(UiLoc.T("卸载完成（目录将在几秒后删除）"));
     }
 
     /// <summary>
@@ -500,16 +500,16 @@ internal static class Installer
             if (!Directory.EnumerateFileSystemEntries(dir).Any())
             {
                 Directory.Delete(dir);
-                Log.Info("已删除空目录：" + dir);
+                Log.Info(UiLoc.T("已删除空目录：") + dir);
             }
             else
             {
-                Log.Warn("目录非空且不像安装目录，保留原样：" + dir);
+                Log.Warn(UiLoc.T("目录非空且不像安装目录，保留原样：") + dir);
             }
         }
         catch (Exception ex)
         {
-            Log.Warn($"删除空目录失败（{dir}）：{ex.Message}");
+            Log.Warn(UiLoc.T($"删除空目录失败（{dir}）：{ex.Message}"));
         }
     }
 
@@ -605,7 +605,7 @@ internal static class Installer
     private static void DeleteTask()
     {
         var rc = RunHidden("schtasks.exe", $"/delete /tn \"\\{SetupOptions.TaskName}\" /f", 20000);
-        Log.Info($"schtasks /delete 返回 {rc}（0=删掉了，非 0 通常是本来就没有）");
+        Log.Info(UiLoc.T($"schtasks /delete 返回 {rc}（0=删掉了，非 0 通常是本来就没有）"));
     }
 
     private static void DeleteShortcuts(SetupOptions o)
@@ -620,11 +620,11 @@ internal static class Installer
         {
             try
             {
-                if (File.Exists(lnk)) { File.Delete(lnk); Log.Info("已删除：" + lnk); }
+                if (File.Exists(lnk)) { File.Delete(lnk); Log.Info(UiLoc.T("已删除：") + lnk); }
             }
             catch (Exception ex)
             {
-                Log.Warn($"删除快捷方式失败（{lnk}）：{ex.Message}");
+                Log.Warn(UiLoc.T($"删除快捷方式失败（{lnk}）：{ex.Message}"));
             }
         }
 
@@ -634,12 +634,12 @@ internal static class Installer
             if (Directory.Exists(o.ProgramMenuDir) && !Directory.EnumerateFileSystemEntries(o.ProgramMenuDir).Any())
             {
                 Directory.Delete(o.ProgramMenuDir);
-                Log.Info("已删除开始菜单文件夹：" + o.ProgramMenuDir);
+                Log.Info(UiLoc.T("已删除开始菜单文件夹：") + o.ProgramMenuDir);
             }
         }
         catch (Exception ex)
         {
-            Log.Warn($"删除开始菜单文件夹失败（{o.ProgramMenuDir}）：{ex.Message}");
+            Log.Warn(UiLoc.T($"删除开始菜单文件夹失败（{o.ProgramMenuDir}）：{ex.Message}"));
         }
     }
 
@@ -647,11 +647,11 @@ internal static class Installer
     {
         try
         {
-            if (Directory.Exists(dir)) { Directory.Delete(dir, recursive: true); Log.Info("已删除目录：" + dir); }
+            if (Directory.Exists(dir)) { Directory.Delete(dir, recursive: true); Log.Info(UiLoc.T("已删除目录：") + dir); }
         }
         catch (Exception ex)
         {
-            Log.Warn($"删除目录失败（{dir}）：{ex.Message}");
+            Log.Warn(UiLoc.T($"删除目录失败（{dir}）：{ex.Message}"));
         }
     }
 
@@ -690,7 +690,7 @@ internal static class Installer
             ":qc_done\r\n" +
             "del /f /q \"%~f0\"\r\n" +
             "rd \"%~dp0\" 2>nul\r\n");
-        Log.Info("已安排删除安装目录（整目录，每秒重试直到消失）：" + dir);
+        Log.Info(UiLoc.T("已安排删除安装目录（整目录，每秒重试直到消失）：") + dir);
     }
 
     /// <summary>
@@ -711,7 +711,7 @@ internal static class Installer
         body.Append("rd \"%~dp0\" 2>nul\r\n");
 
         StartDetachedScript("qcontrol-cleanup-", "@echo off\r\n" + body);
-        Log.Info($"已安排退出后删除 {files.Count} 个占用中的旧文件（每轮重试，最多约 15 秒）");
+        Log.Info(UiLoc.T($"已安排退出后删除 {files.Count} 个占用中的旧文件（每轮重试，最多约 15 秒）"));
     }
 
     /// <summary>
@@ -747,7 +747,7 @@ internal static class Installer
         // S-1-5-18 = SYSTEM，S-1-5-32-544 = Administrators（SID 不随系统语言变）
         var rc = RunHidden("icacls.exe",
             $"\"{dir}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F /C /Q", 15000);
-        if (rc != 0) Log.Warn($"清理脚本目录加固失败（icacls 返回 {rc}）：{dir}");
+        if (rc != 0) Log.Warn(UiLoc.T($"清理脚本目录加固失败（icacls 返回 {rc}）：{dir}"));
         if (runId is null) return dir;
 
         // ⚠️ 每次脚本独占一层随机子目录。脚本结尾的 rd "%~dp0" 只删自己这一层：
@@ -795,7 +795,7 @@ internal static class Installer
         }
         catch (Exception ex)
         {
-            Log.Error("安排后台清理失败：" + ex.Message);
+            Log.Error(UiLoc.T("安排后台清理失败：") + ex.Message);
         }
     }
 
@@ -817,11 +817,11 @@ internal static class Installer
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
             using var _ = http.PostAsync($"http://127.0.0.1:{SetupOptions.Port}/api/app/quit", null)
                               .GetAwaiter().GetResult();
-            Log.Info("已请求控制中心退出（/api/app/quit）");
+            Log.Info(UiLoc.T("已请求控制中心退出（/api/app/quit）"));
         }
         catch (Exception ex)
         {
-            Log.Warn("请求退出失败（可能端口被改过）：" + ex.Message);
+            Log.Warn(UiLoc.T("请求退出失败（可能端口被改过）：") + ex.Message);
         }
 
         var deadline = DateTime.UtcNow + wait;
@@ -882,7 +882,7 @@ internal static class Installer
             if (!p.WaitForExit(timeoutMs))
             {
                 try { p.Kill(); } catch { /* 已经退了 */ }
-                Log.Warn($"{exe} 超时（{timeoutMs} ms），已终止");
+                Log.Warn(UiLoc.T($"{exe} 超时（{timeoutMs} ms），已终止"));
                 return -1;
             }
 
@@ -894,7 +894,7 @@ internal static class Installer
         }
         catch (Exception ex)
         {
-            Log.Warn($"{exe} 执行失败：{ex.Message}");
+            Log.Warn(UiLoc.T($"{exe} 执行失败：{ex.Message}"));
             return -1;
         }
     }

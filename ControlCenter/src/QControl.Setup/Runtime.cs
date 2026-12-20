@@ -100,13 +100,13 @@ internal static class DotnetRuntime
         var installed = InstalledVersion();
         if (installed is not null)
         {
-            Log.Info($"{DisplayName} 已安装：{installed}");
+            Log.Info(UiLoc.T($"{DisplayName} 已安装：{installed}"));
             progress?.Report(new SetupProgress(fromPercent, UiLoc.T($"{DisplayName} {installed} 已就绪")));
             return;
         }
 
-        Log.Info($"{DisplayName} 未安装，准备下载：" + RuntimeDownload.LatestChannelUrl);
-        Log.Info("安装目标：默认位置 " + DefaultRoot + "（不传自定义目录 —— 微软安装器不认那个开关）");
+        Log.Info(UiLoc.T($"{DisplayName} 未安装，准备下载：") + RuntimeDownload.LatestChannelUrl);
+        Log.Info(UiLoc.T("安装目标：默认位置 ") + DefaultRoot + UiLoc.T("（不传自定义目录 —— 微软安装器不认那个开关）"));
 
         var (setup, downloaded) = AcquireInstaller(progress, fromPercent,
                                                    fromPercent + (toPercent - fromPercent) * 3 / 4, ct);
@@ -115,18 +115,18 @@ internal static class DotnetRuntime
         {
             installed = Install(setup, progress, fromPercent + (toPercent - fromPercent) * 3 / 4);
 
-            Log.Info($"{DisplayName} 安装完成：{installed}");
+            Log.Info(UiLoc.T($"{DisplayName} 安装完成：{installed}"));
 
             // 落点复核：正常情况下就在 %ProgramFiles%\dotnet。装在别处只可能是"机器上原本
             // 就装在别处"（微软安装器只做原位升级、不会搬家）—— 记一笔，但不算失败：
             // .NET host 认的是注册表登记的位置，程序照样起得来。
             var root = RootOf(installed);
             if (root is null)
-                Log.Warn($"检测到 {installed}，但找不到它的目录 —— 有多个 dotnet 根目录？");
+                Log.Warn(UiLoc.T($"检测到 {installed}，但找不到它的目录 —— 有多个 dotnet 根目录？"));
             else if (string.Equals(Path.GetFullPath(root), Path.GetFullPath(DefaultRoot), StringComparison.OrdinalIgnoreCase))
-                Log.Info($"运行时落在默认位置：{root}");
+                Log.Info(UiLoc.T($"运行时落在默认位置：{root}"));
             else
-                Log.Warn($"运行时不在默认位置（{root}）—— 本机原本就装在别处，微软安装器只做原位升级");
+                Log.Warn(UiLoc.T($"运行时不在默认位置（{root}）—— 本机原本就装在别处，微软安装器只做原位升级"));
 
             progress?.Report(new SetupProgress(toPercent, UiLoc.T($"{DisplayName} {installed} 已就绪")));
         }
@@ -155,7 +155,7 @@ internal static class DotnetRuntime
         var local = FindLocalInstaller();
         if (local is not null)
         {
-            Log.Info("使用安装包旁边的运行时安装文件：" + local);
+            Log.Info(UiLoc.T("使用安装包旁边的运行时安装文件：") + local);
             progress?.Report(new SetupProgress(to, UiLoc.T($"使用本地 {DisplayName} 安装包…")));
             return (local, false);
         }
@@ -189,7 +189,7 @@ internal static class DotnetRuntime
         }
         catch (Exception ex)
         {
-            Log.Warn("查找本地运行时安装包失败：" + ex.Message);
+            Log.Warn(UiLoc.T("查找本地运行时安装包失败：") + ex.Message);
         }
         return null;
     }
@@ -219,7 +219,7 @@ internal static class DotnetRuntime
                 Log.Info,
                 ct);
 
-            Log.Info("下载完成 → " + target);
+            Log.Info(UiLoc.T("下载完成 → ") + target);
             progress?.Report(new SetupProgress(to, UiLoc.T("下载完成，准备安装…")));
         }
         catch (OperationCanceledException)
@@ -228,7 +228,7 @@ internal static class DotnetRuntime
         }
         catch (Exception ex)
         {
-            Log.Error("下载失败：" + ex);
+            Log.Error(UiLoc.T("下载失败：") + ex);
             throw new SetupException(RuntimeDownload.FailureText(ex,
                 UiLoc.T("也可以把下载到的 exe 放到安装包旁边，安装器会自动使用它。")));
         }
@@ -247,7 +247,7 @@ internal static class DotnetRuntime
     {
         var halfInstalled = DotnetDesktopRuntime.IsHalfInstalled(Log.Warn);
         if (DotnetDesktopRuntime.RebootPending)
-            Log.Warn("系统有挂起的重启标记，MSI 可能跳过安装或要求重启后才生效");
+            Log.Warn(UiLoc.T("系统有挂起的重启标记，MSI 可能跳过安装或要求重启后才生效"));
 
         var actions = halfInstalled
             ? new[] { UninstallAction, InstallAction }

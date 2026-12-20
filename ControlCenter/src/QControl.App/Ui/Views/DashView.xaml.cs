@@ -321,7 +321,7 @@ public partial class DashView : UserControl
 
             var rows = result.Raw?["rows"]?.GetValue<int>() ?? 0;
             Toast(Loc.T($"已导出 {rows} 行 → {System.IO.Path.GetFileName(dlg.FileName)}"), true);
-            Console.WriteLine($"[history] 界面导出 {rows} 行 → {dlg.FileName}");
+            Console.WriteLine(Loc.T($"[history] 界面导出 {rows} 行 → {dlg.FileName}"));
         }
         catch (Exception ex)
         {

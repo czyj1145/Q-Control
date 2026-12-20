@@ -76,7 +76,7 @@ internal static class OemLedRegistry
             // 探不到就当没有：原厂镜像本来就是加分项，不能让异常挡住灯效主流程
         }
 
-        Console.WriteLine("[light/oem] 没找到原厂 ControlCenter 的 LED 键：跳过灯效同步与颜色播种");
+        Console.WriteLine(Loc.T("[light/oem] 没找到原厂 ControlCenter 的 LED 键：跳过灯效同步与颜色播种"));
         return _path = null;
     }
 
@@ -136,8 +136,8 @@ internal static class OemLedRegistry
                 if (!_missingLogged)
                 {
                     _missingLogged = true;
-                    Console.WriteLine("[light/oem] 本机没有原厂 ControlCenter 注册表键，跳过灯效同步"
-                                      + "（原厂 daemon 不会替我们重放灯，无需镜像）");
+                    Console.WriteLine(Loc.T("[light/oem] 本机没有原厂 ControlCenter 注册表键，跳过灯效同步")
+                                      + Loc.T("（原厂 daemon 不会替我们重放灯，无需镜像）"));
                 }
                 return false;
             }
@@ -160,15 +160,15 @@ internal static class OemLedRegistry
             key.SetValue(name, value, RegistryValueKind.String);
             if (module is { } v) key.SetValue(ModuleValue, v, RegistryValueKind.DWord);
 
-            Console.WriteLine($"[light/oem] 已同步原厂「{name}」= {value}"
+            Console.WriteLine(Loc.T($"[light/oem] 已同步原厂「{name}」= {value}")
                               + (module is { } mm
-                                  ? $"（LEDModule={mm}，daemon 下次重放就是这套颜色）"
-                                  : "（只记档案，不动 LEDModule）"));
+                                  ? Loc.T($"（LEDModule={mm}，daemon 下次重放就是这套颜色）")
+                                  : Loc.T("（只记档案，不动 LEDModule）")));
             return true;
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine("[light/oem] 同步原厂灯效失败：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[light/oem] 同步原厂灯效失败：") + e.Message);
             return false;
         }
     }
@@ -188,11 +188,11 @@ internal static class OemLedRegistry
             if (key is null) return;
             if (key.GetValue(ModuleValue) is int i && (uint)i == want) return;
             key.SetValue(ModuleValue, want, RegistryValueKind.DWord);
-            Console.WriteLine($"[light/oem] 原厂当前灯效策略 → LEDModule={want}（{ValueNameOf(modeKey)}）");
+            Console.WriteLine(Loc.T($"[light/oem] 原厂当前灯效策略 → LEDModule={want}（{ValueNameOf(modeKey)}）"));
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine("[light/oem] 写 LEDModule 失败：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[light/oem] 写 LEDModule 失败：") + e.Message);
         }
     }
 

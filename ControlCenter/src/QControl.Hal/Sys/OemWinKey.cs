@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Win32;
+using QControl.Core.Localization;
 
 namespace QControl.Hal.Sys;
 
@@ -64,7 +65,7 @@ internal static class OemWinKey
             using var key = root.OpenSubKey(RegistryPath, writable: true);
             if (key is null)
             {
-                Console.WriteLine("[winkey] 本机没有原厂 ControlCenter 注册表键，跳过 WinKey 同步");
+                Console.WriteLine(Loc.T("[winkey] 本机没有原厂 ControlCenter 注册表键，跳过 WinKey 同步"));
                 return false;
             }
 
@@ -77,13 +78,13 @@ internal static class OemWinKey
                 return true;                     // 已经一致：不重复写
 
             key.SetValue(ValueName, want, RegistryValueKind.DWord);
-            Console.WriteLine($"[winkey] WinKey {raw?.ToString() ?? "(无)"} → {want}（1 = 禁用、0 = 可用）");
+            Console.WriteLine(Loc.T($"[winkey] WinKey {raw?.ToString() ?? "(无)"} → {want}（1 = 禁用、0 = 可用）"));
             return true;
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"[winkey] 同步 {ValueName}={disabled} 失败：{e.Message}"
-                                    + "（EC 已写成功，仅重启后无法恢复状态）");
+            Console.Error.WriteLine(Loc.T($"[winkey] 同步 {ValueName}={disabled} 失败：{e.Message}")
+                                    + Loc.T("（EC 已写成功，仅重启后无法恢复状态）"));
             return false;
         }
     }

@@ -108,7 +108,7 @@ internal sealed class MiniHttpServer
                 // 「后端未响应」，日志里只剩一行。现在退一步：记一行、等一秒再接着接。
                 // Stop 之后抛的 InvalidOperationException 也是停机，不该在这里刷日志。
                 if (_stopping) return;
-                Console.Error.WriteLine("[http] 接连接循环异常（1 秒后继续接）：" + ex);
+                Console.Error.WriteLine(Loc.T("[http] 接连接循环异常（1 秒后继续接）：") + ex);
                 try { await Task.Delay(1000).ConfigureAwait(false); }
                 catch { return; }
                 continue;
@@ -124,7 +124,7 @@ internal sealed class MiniHttpServer
             _ = Task.Run(async () =>
             {
                 try { await HandleAsync(client).ConfigureAwait(false); }
-                catch (Exception ex) { Console.WriteLine("[http] 处理连接时出错：" + ex); }
+                catch (Exception ex) { Console.WriteLine(Loc.T("[http] 处理连接时出错：") + ex); }
                 finally { _slots.Release(); }
             });
         }
@@ -232,7 +232,7 @@ internal sealed class MiniHttpServer
                 var query = string.IsNullOrEmpty(req.Query) ? "" : "?" + req.Query;
                 try
                 {
-                    Console.WriteLine($"[http] 慢请求 {totalMs} ms（处理 {handleMs} / 回写 {totalMs - handleMs}）："
+                    Console.WriteLine(Loc.T($"[http] 慢请求 {totalMs} ms（处理 {handleMs} / 回写 {totalMs - handleMs}）：")
                                       + $"{req.Method} {req.Path}{query} → {res.Status}");
                 }
                 catch { /* 控制台没了不影响响应 */ }
@@ -252,7 +252,7 @@ internal sealed class MiniHttpServer
     {
         // ⚠️ 500 不能只出现在响应里：以前这条路径一条日志都不留，界面只说"内部错误"，
         //    而堆栈没人见过。现在每次都落一行（FileLog 的 tee 包着 Console.Out）。
-        try { Console.WriteLine("[http] 内部错误：" + ex); } catch { /* 控制台没了不影响回包 */ }
+        try { Console.WriteLine(Loc.T("[http] 内部错误：") + ex); } catch { /* 控制台没了不影响回包 */ }
 
         // ⚠️ 用序列化器拼，别手插字符串：ex.Message 里的引号 / 反斜杠 / 换行
         //    会把 JSON 拼坏，客户端拿到的是解析失败而不是一条能读的错误。

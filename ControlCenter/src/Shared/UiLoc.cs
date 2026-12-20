@@ -65,7 +65,9 @@ public static class UiLoc
     private static bool HasCjk(string s)
     {
         foreach (var ch in s)
-            if (ch >= '\u4e00' && ch <= '\u9fff') return true;
+            if ((ch >= '\u4e00' && ch <= '\u9fff')
+                || (ch >= '\u3000' && ch <= '\u303f')
+                || (ch >= '\uff00' && ch <= '\uffef')) return true;
         return false;
     }
 

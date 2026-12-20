@@ -20,7 +20,7 @@ internal static class UiActionsCheck
     {
         if (state is null)
         {
-            Console.Error.WriteLine("[uiact] 没有 AppState（没找到 model.json），无法自检");
+            Console.Error.WriteLine(Loc.T("[uiact] 没有 AppState（没找到 model.json），无法自检"));
             return 1;
         }
 
@@ -37,7 +37,7 @@ internal static class UiActionsCheck
         //       连 EC 通道都进不去，所以这条用例是安全的。
         if (state.Ec.IsAdmin())
         {
-            Console.WriteLine("[uiact] SKIP 403 映射（当前是管理员：这条用例会真的写风扇）");
+            Console.WriteLine(Loc.T("[uiact] SKIP 403 映射（当前是管理员：这条用例会真的写风扇）"));
         }
         else
         {
@@ -67,7 +67,7 @@ internal static class UiActionsCheck
             !bad.Ok && !string.IsNullOrWhiteSpace(bad.Error), bad.Error);
         if (bad.Ok || string.IsNullOrWhiteSpace(bad.Error)) failed++;
 
-        Console.WriteLine(failed == 0 ? "[uiact] 全部通过" : $"[uiact] 失败 {failed} 条");
+        Console.WriteLine(failed == 0 ? Loc.T("[uiact] 全部通过") : Loc.T($"[uiact] 失败 {failed} 条"));
         return failed == 0 ? 0 : 2;
     }
 

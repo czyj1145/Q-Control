@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using QControl.Shared;
 
 namespace QControl.Setup;
 
@@ -47,7 +48,7 @@ internal static class SelfTest
             }
         }
 
-        Log.Info("沙箱：" + sandbox);
+        Log.Info(UiLoc.T("沙箱：") + sandbox);
         Directory.CreateDirectory(sandbox);
 
         // ---------------------------------------------------------- 载荷
@@ -84,9 +85,9 @@ internal static class SelfTest
 
         // 运行时只报告不判定：开发机装了、用户的干净机器没装，两种都是"正常"。
         Log.Info(DotnetRuntime.IsInstalled
-            ? $"[ INFO ] {DotnetRuntime.StatusLine()}（本机安装时会跳过下载）"
-            : $"[ INFO ] {DotnetRuntime.StatusLine()}（本机装的话会走下载分支）");
-        Log.Info("[ INFO ] 运行时的默认安装位置：" + DotnetRuntime.DefaultRoot);
+            ? UiLoc.T($"[ INFO ] {DotnetRuntime.StatusLine()}（本机安装时会跳过下载）")
+            : UiLoc.T($"[ INFO ] {DotnetRuntime.StatusLine()}（本机装的话会走下载分支）"));
+        Log.Info(UiLoc.T("[ INFO ] 运行时的默认安装位置：") + DotnetRuntime.DefaultRoot);
 
         // ---------------------------------------------------------- 联网（可选）
         // 只有 `/selftest /net` 才跑：它会真的下 55 MB。
@@ -109,7 +110,7 @@ internal static class SelfTest
                     if (fs.ReadByte() != 'M' || fs.ReadByte() != 'Z') return "下下来的不是 PE 文件（被重定向到网页了？）";
                 }
 
-                Log.Info($"       运行时安装包 {size / 1048576d:F1} MB，PE 头正常");
+                Log.Info(UiLoc.T($"       运行时安装包 {size / 1048576d:F1} MB，PE 头正常"));
                 File.Delete(target);
                 return null;
             });
@@ -170,7 +171,7 @@ internal static class SelfTest
                 var sw = Stopwatch.StartNew();
                 Installer.Install(options, desktopShortcut: true, progress: null, CancellationToken.None);
                 sw.Stop();
-                Log.Info($"       安装耗时 {sw.Elapsed.TotalSeconds:F1}s");
+                Log.Info(UiLoc.T($"       安装耗时 {sw.Elapsed.TotalSeconds:F1}s"));
 
                 if (File.Exists(staleRoot))
                     return "早先实现平铺在根目录的 dll 没被清掉 —— 覆盖安装后会新旧文件混在一起";
@@ -249,7 +250,7 @@ internal static class SelfTest
                     return $"探测到 {probed.InstallDir}（{probed.InstallDirSource}），实际装在 {options.InstallDir}";
                 if (probed.DetectedDir is null) return "没识别到既有安装（DetectedDir 为空）";
 
-                Log.Info($"       识别来源：{probed.DetectedSource}");
+                Log.Info(UiLoc.T($"       识别来源：{probed.DetectedSource}"));
                 return null;
             });
 
@@ -275,10 +276,10 @@ internal static class SelfTest
         }
 
         // ---------------------------------------------------------- 收尾
-        try { Directory.Delete(sandbox, recursive: true); } catch { Log.Warn("沙箱没删干净：" + sandbox); }
+        try { Directory.Delete(sandbox, recursive: true); } catch { Log.Warn(UiLoc.T("沙箱没删干净：") + sandbox); }
 
         Log.Info("");
-        Log.Info($"=== 自检结束：{pass} 通过 / {fail} 失败 ===");
+        Log.Info(UiLoc.T($"=== 自检结束：{pass} 通过 / {fail} 失败 ==="));
         return fail == 0 ? 0 : 1;
     }
 

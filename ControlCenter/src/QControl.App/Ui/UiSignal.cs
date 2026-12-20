@@ -32,7 +32,7 @@ internal static class UiSignal
         catch (Exception ex)
         {
             // 信号起不来只影响"第二次双击能不能叫出窗口"，后端功能不受影响
-            Console.Error.WriteLine($"[WARN] 界面信号量创建失败：{ex.Message}");
+            Console.Error.WriteLine(Loc.T($"[WARN] 界面信号量创建失败：{ex.Message}"));
         }
     }
 

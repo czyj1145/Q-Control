@@ -231,7 +231,7 @@ internal static class UiHost
             //    都在这条线程上跑，它们抛异常时兜底还没挂上，界面线程当场就没了。
             Dispatcher.CurrentDispatcher.UnhandledException += (s, e) =>
             {
-                Console.Error.WriteLine($"[WARN] WPF 界面未处理异常（已保住窗口）：{e.Exception}");
+                Console.Error.WriteLine(Loc.T($"[WARN] WPF 界面未处理异常（已保住窗口）：{e.Exception}"));
                 e.Handled = true;
             };
 
@@ -275,7 +275,7 @@ internal static class UiHost
             // UI 起不来不能拖垮后端：记一行日志（会进 cc-yyyy-MM-dd.log），后端照常服务
             // ⚠️ 必须是 ex 全量（ToString 带堆栈），不是 Type:Message ——
             //    "调用线程无法访问此对象"这类没有堆栈根本查不出是谁（见上方保险注释）。
-            Console.Error.WriteLine($"[WARN] WPF 界面启动失败：{ex}");
+            Console.Error.WriteLine(Loc.T($"[WARN] WPF 界面启动失败：{ex}"));
             // 订阅可能已经挂上（构造后半段炸的）：不退就会漏给下一个窗口
             window?.DetachTheme();
             // 构造中途炸掉时字典里可能已经登记了半成品窗口：同样放手（下一次开窗

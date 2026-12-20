@@ -256,10 +256,10 @@ internal static class MemTrim
             var wsSaved = after > 0 && before > after;
             var commitSaved = commitBefore > 0 && commitAfter > 0 && commitBefore > commitAfter + 0.5;
             if (wsSaved || commitSaved)
-                Console.WriteLine($"[mem] 归还工作集（{why}）：{before:0.0} → {after:0.0} MB，"
-                                  + $"提交 {commitBefore:0.0} → {commitAfter:0.0} MB，"
-                                  + $"GC 提交 {gcBefore:0.0} → {gcAfter:0.0} MB，"
-                                  + $"耗时 {sw.ElapsedMilliseconds} ms");
+                Console.WriteLine(Loc.T($"[mem] 归还工作集（{why}）：{before:0.0} → {after:0.0} MB，")
+                                  + Loc.T($"提交 {commitBefore:0.0} → {commitAfter:0.0} MB，")
+                                  + Loc.T($"GC 提交 {gcBefore:0.0} → {gcAfter:0.0} MB，")
+                                  + Loc.T($"耗时 {sw.ElapsedMilliseconds} ms"));
         }
     }
 

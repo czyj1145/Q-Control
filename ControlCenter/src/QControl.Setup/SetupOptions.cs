@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.Win32;
+using QControl.Shared;
 
 namespace QControl.Setup;
 
@@ -311,7 +312,7 @@ internal sealed class SetupOptions
         catch (Exception ex)
         {
             // 读不到注册表不该让安装/卸载失败：后面还有默认位置兜底
-            Log.Warn("读卸载项失败（继续用默认位置）：" + ex.Message);
+            Log.Warn(UiLoc.T("读卸载项失败（继续用默认位置）：") + ex.Message);
         }
 
         // 2. InstallLocation（⚠️ 要验证目录还像我们的：用户可能把程序目录改名或删了）
@@ -421,7 +422,7 @@ internal sealed class SetupOptions
         }
         catch (Exception ex)
         {
-            Log.Warn($"读目录失败（路径大小写按原样保留）：{parent} —— {ex.Message}");
+            Log.Warn(UiLoc.T($"读目录失败（路径大小写按原样保留）：{parent} —— {ex.Message}"));
         }
         return null;
     }

@@ -1,3 +1,5 @@
+using QControl.Core.Localization;
+
 namespace QControl.Core.Ec;
 
 /// <summary>
@@ -71,10 +73,9 @@ public static class EcContention
         }
         if (hit.Count == 0) return null;
 
-        return "原厂控制中心正在运行（" + string.Join("、", hit) + "），"
-             + "它和我们共用同一条 EC 通道（WMI RW_GMWMI 的单槽缓冲区，没有跨进程锁）："
-             + "两边同时发命令会互相顶掉，严重时 EC 会卡在半条命令上 —— "
-             + "关机/重启卡住、风扇失控就是这么来的。"
-             + "所以这里暂停全部 EC 通信（读也不发），退出原厂软件后自动恢复。";
+        return Loc.T("原厂控制中心正在运行（") + string.Join(Loc.IsEnglish ? ", " : "、", hit) + Loc.T("），它和我们共用同一条 EC 通道（WMI RW_GMWMI 的单槽缓冲区，没有跨进程锁）：")
+             + Loc.T("两边同时发命令会互相顶掉，严重时 EC 会卡在半条命令上 —— ")
+             + Loc.T("关机/重启卡住、风扇失控就是这么来的。")
+             + Loc.T("所以这里暂停全部 EC 通信（读也不发），退出原厂软件后自动恢复。");
     }
 }

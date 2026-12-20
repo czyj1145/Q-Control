@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using QControl.Shared;
+using QControl.Core.Localization;
 
 namespace QControl.Hal.PawnIo;
 
@@ -136,9 +137,9 @@ public static class PawnIo
         => hr == HrFileNotFound && _rebuilds < MaxRebuilds ? 3_000 : 60_000;
 
     internal static string DescribeOpenFail(int hr)
-        => $"打开 PawnIO 设备失败 HR=0x{hr:X8}"
-           + (hr == HrAccessDenied ? "（需要管理员）"
-              : hr == HrFileNotFound ? "（设备节点不在：驱动没加载，或正被重新枚举）"
+        => Loc.T($"打开 PawnIO 设备失败 HR=0x{hr:X8}")
+           + (hr == HrAccessDenied ? Loc.T("（需要管理员）")
+              : hr == HrFileNotFound ? Loc.T("（设备节点不在：驱动没加载，或正被重新枚举）")
               : "");
 
     // ---------------------------------------------------------------- 设备节点重建
@@ -170,14 +171,14 @@ public static class PawnIo
         var pack = Path.Combine(AppContext.BaseDirectory, PawnIoDriver.PackDirName);
         if (!File.Exists(Path.Combine(pack, "pawnio.inf")))
         {
-            Console.WriteLine("[pawnio] 设备节点不在，且没有驱动包可重建：" + pack);
+            Console.WriteLine(Loc.T("[pawnio] 设备节点不在，且没有驱动包可重建：") + pack);
             return false;
         }
 
         var ok = PawnIoDriver.Ensure(pack, m => Console.WriteLine("[pawnio] " + m));
         Console.WriteLine(ok
-            ? "[pawnio] 驱动已就位（Root\\PawnIO），重试打开设备"
-            : "[pawnio] 驱动仍不可用（装不上只是少几项读数）");
+            ? Loc.T("[pawnio] 驱动已就位（Root\\PawnIO），重试打开设备")
+            : Loc.T("[pawnio] 驱动仍不可用（装不上只是少几项读数）"));
         return ok;
     }
 

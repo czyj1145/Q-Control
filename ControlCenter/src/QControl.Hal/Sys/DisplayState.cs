@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using QControl.Core.Localization;
 
 namespace QControl.Hal.Sys;
 
@@ -95,15 +96,15 @@ public static class DisplayState
                     ref guid, DeviceNotifyCallback, ref parameters, out _);
 
                 if (rc != 0)
-                    Console.WriteLine($"[light] 订阅屏幕开关状态失败（PowerSettingRegisterNotification={rc}）："
-                                      + "熄屏时 EC 把亮度清零会被当成用户关灯");
+                    Console.WriteLine(Loc.T($"[light] 订阅屏幕开关状态失败（PowerSettingRegisterNotification={rc}）：")
+                                      + Loc.T("熄屏时 EC 把亮度清零会被当成用户关灯"));
                 else
-                    Console.WriteLine("[light] 已订阅屏幕开关状态（熄屏 / 亮屏会实时回报）");
+                    Console.WriteLine(Loc.T("[light] 已订阅屏幕开关状态（熄屏 / 亮屏会实时回报）"));
             }
             catch (Exception e)
             {
                 // 老系统没有这个导出 / 权限异常 ⇒ 当"不知道"，按屏幕亮着处理
-                Console.WriteLine("[light] 订阅屏幕开关状态异常：" + e.Message);
+                Console.WriteLine(Loc.T("[light] 订阅屏幕开关状态异常：") + e.Message);
             }
         }
     }

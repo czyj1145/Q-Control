@@ -247,16 +247,16 @@ internal sealed class HotkeyService : IDisposable
             // ⚠️ 必须落到日志里（2026-12-10 审查）：这两个错误原文只进 `/api/osd` 的 JSON，
             //    而界面没有任何一处读它。订阅失败时用户按 FN 键毫无反应，既看不出是坏了、
             //    也无从判断坏在哪 —— 项目口径是"报障要根因"，静默失败不合格。
-            Console.Error.WriteLine($"[hotkey] FN 事件订阅失败（{GmcClass}）：{_hotkeyError}"
-                                    + " —— 快捷键不会触发，性能模式/背光/风扇的按键联动全部失效");
+            Console.Error.WriteLine(Loc.T($"[hotkey] FN 事件订阅失败（{GmcClass}）：{_hotkeyError}")
+                                    + Loc.T(" —— 快捷键不会触发，性能模式/背光/风扇的按键联动全部失效"));
         }
 
         _cbwmi = new WmiEventWatcher(CbwmiClass);
         if (!_cbwmi.Start(OnCbwmiEvent))
         {
             _cbwmiError = _cbwmi.LastError;
-            Console.Error.WriteLine($"[hotkey] 摄像头键订阅失败（{CbwmiClass}）：{_cbwmiError}"
-                                    + " —— 摄像头物理键不会有反应，其余 FN 组合键不受影响");
+            Console.Error.WriteLine(Loc.T($"[hotkey] 摄像头键订阅失败（{CbwmiClass}）：{_cbwmiError}")
+                                    + Loc.T(" —— 摄像头物理键不会有反应，其余 FN 组合键不受影响"));
         }
 
         // 基线在后台建：两次 EC 读约 0.9s，不能挡在启动路径上
@@ -422,7 +422,7 @@ internal sealed class HotkeyService : IDisposable
         {
             // 采集期间不切档：那一下写进 EC 会把正在采的帧带偏（见 _probing 的说明）。
             ShowOsd("perf", "性能模式", "采集中，先不改档位", "warn");
-            Console.WriteLine("[hotkey] 采集中，FN+3 切档已忽略");
+            Console.WriteLine(Loc.T("[hotkey] 采集中，FN+3 切档已忽略"));
             return;
         }
 
@@ -705,7 +705,7 @@ internal sealed class HotkeyService : IDisposable
         }
         catch (Exception e)
         {
-            if (log) Console.WriteLine("[camera] 建相机位基线失败（不影响其它功能）：" + e.Message);
+            if (log) Console.WriteLine(Loc.T("[camera] 建相机位基线失败（不影响其它功能）：") + e.Message);
             return false;
         }
     }
@@ -753,7 +753,7 @@ internal sealed class HotkeyService : IDisposable
         _ = Task.Run(() =>
         {
             try { CameraKeyCore(b6); }
-            catch (Exception e) { Console.WriteLine("[camera] 处理失败：" + e.Message); }
+            catch (Exception e) { Console.WriteLine(Loc.T("[camera] 处理失败：") + e.Message); }
             finally { Interlocked.Exchange(ref _cameraBusy, 0); }
         });
     }
@@ -769,7 +769,7 @@ internal sealed class HotkeyService : IDisposable
         var r = CameraSwitch.Set(target);
         var ok = r["ok"]?.GetValue<bool>() == true;
         Console.WriteLine($"[camera] {(target ? "启用" : "禁用")}：ok={ok} changed={r["changed"]} "
-                          + $"耗时={Environment.TickCount64 - _cameraT0}ms "
+                          + Loc.T($"耗时={Environment.TickCount64 - _cameraT0}ms ")
                           + (r["error"]?.GetValue<string>() ?? ""));
         ShowOsd("camera", "摄像头", ok ? (target ? "已开启" : "已关闭")
                                        : "操作失败：" + (r["error"]?.GetValue<string>() ?? "未知原因"),
@@ -785,7 +785,7 @@ internal sealed class HotkeyService : IDisposable
                 if (hw["camera"] is JsonValue v && v.TryGetValue<uint>(out var c) && c <= 0xFF
                     && (int)c != b6)
                 {
-                    Console.WriteLine($"[camera] 注意：事件 [6]={b6} 与 EC 相机位={c} 不一致，以 EC 为准");
+                    Console.WriteLine(Loc.T($"[camera] 注意：事件 [6]={b6} 与 EC 相机位={c} 不一致，以 EC 为准"));
                     Interlocked.Exchange(ref _cameraLatch, (int)c);   // 0 = 后续一律放过
                 }
             }
@@ -835,7 +835,7 @@ internal sealed class HotkeyService : IDisposable
         if (_probing())
         {
             ShowOsd("fan", "风扇", "采集中，先不动风扇", "warn");
-            Console.WriteLine("[hotkey] 采集中，FN+1 已忽略（不写 UFA）");
+            Console.WriteLine(Loc.T("[hotkey] 采集中，FN+1 已忽略（不写 UFA）"));
             return;
         }
 

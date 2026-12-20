@@ -235,7 +235,7 @@ internal static class LogCapture
                 else if (recentError)
                 {
                     _hotSince = null;
-                    StartLocked(auto: true, "出现错误");
+                    StartLocked(auto: true, Loc.T("出现错误"));
                 }
                 return;
             }
@@ -282,8 +282,8 @@ internal static class LogCapture
         }
 
         Console.WriteLine(auto
-            ? $"===== 区间记录开始 #{_seq}（自动：{reason}）====="
-            : $"===== 区间记录开始 #{_seq} =====");
+            ? Loc.T($"===== 区间记录开始 #{_seq}（自动：{reason}）=====")
+            : Loc.T($"===== 区间记录开始 #{_seq} ====="));
     }
 
     /// <summary>这条错误画出来的签名，最近 <see cref="ErrRepeatHold"/> 内没有被算过触发 ⇔ true。</summary>
@@ -376,7 +376,7 @@ internal static class LogCapture
         }
         var lines = Math.Max(0, CountLines(body) - 1);
 
-        Console.WriteLine($"===== 区间记录结束 #{seq} · 内容 {lines} 行 =====");
+        Console.WriteLine(Loc.T($"===== 区间记录结束 #{seq} · 内容 {lines} 行 ====="));
 
         // ⚠️ 收摊必须在**结束标记落盘之后**，而且路径与切换清单都要**重取**（2026-12-10 审查）：
         //    旧写法在写这行标记之前就把 `_active` 置了 false，于是那一行触发的 8 MB 轮转

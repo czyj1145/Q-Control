@@ -595,7 +595,7 @@ internal sealed class TrayMenu : IDisposable
             PngSave.FromCanvas(c, Path.Combine(dir, stem + "-" + v.Name + ".png"));
         }
 
-        Console.WriteLine($"[shot] 已写入 {Path.Combine(dir, stem)}-dark.png / -light.png");
+        Console.WriteLine(Loc.T($"[shot] 已写入 {Path.Combine(dir, stem)}-dark.png / -light.png"));
         return 0;
     }
 

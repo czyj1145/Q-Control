@@ -377,9 +377,9 @@ public sealed partial class AppState
         var dir = Path.Combine(LogDirectory, "acpi-" + stamp);
         var result = AcpiTables.Dump(dir);
         if (result["ok"]?.GetValue<bool>() == true)
-            Console.WriteLine($"[acpi] 已导出 ACPI 表到 {dir}");
+            Console.WriteLine(Loc.T($"[acpi] 已导出 ACPI 表到 {dir}"));
         else
-            Console.WriteLine("[acpi] 导出失败：" + (result["error"]?.GetValue<string>() ?? "原因未知"));
+            Console.WriteLine(Loc.T("[acpi] 导出失败：") + (result["error"]?.GetValue<string>() ?? Loc.T("原因未知")));
         return result;
     }
 

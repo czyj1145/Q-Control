@@ -40,7 +40,7 @@ public sealed partial class AppState
             catch (Exception e)
             {
                 // 巡查本身不许把进程带崩；节流后只留一行现场
-                Console.Error.WriteLine("[vendor] 原厂守护进程巡查异常：" + e.Message);
+                Console.Error.WriteLine(Loc.T("[vendor] 原厂守护进程巡查异常：") + e.Message);
                 Thread.Sleep(5000);
             }
             Thread.Sleep(700);
@@ -66,8 +66,8 @@ public sealed partial class AppState
 
         var (ok, detail) = VendorStartup.StartDaemon();
         Console.WriteLine(ok
-            ? "[vendor] 原厂界面手动打开但守护进程不在，已按原任务动作拉起守护进程（恢复托盘与后台驻留）：" + detail
-            : "[vendor] 原厂界面手动打开但守护进程拉起失败：" + detail);
+            ? Loc.T("[vendor] 原厂界面手动打开但守护进程不在，已按原任务动作拉起守护进程（恢复托盘与后台驻留）：") + detail
+            : Loc.T("[vendor] 原厂界面手动打开但守护进程拉起失败：") + detail);
     }
 
     /// <summary>

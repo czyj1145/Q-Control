@@ -31,13 +31,13 @@ internal static class UiReopenSelfTest
         {
             if (!OneSession(out var error))
             {
-                Console.Error.WriteLine($"[reopen] FAIL 第 {i} 次会话（开窗→关窗）：{error}");
+                Console.Error.WriteLine(Loc.T($"[reopen] FAIL 第 {i} 次会话（开窗→关窗）：{error}"));
                 return 2;
             }
-            Console.WriteLine($"[reopen] PASS 第 {i} 次会话（开窗→关窗）");
+            Console.WriteLine(Loc.T($"[reopen] PASS 第 {i} 次会话（开窗→关窗）"));
         }
 
-        Console.WriteLine($"[reopen] 全部通过（{Sessions} 次开/关，主题切换各一次）");
+        Console.WriteLine(Loc.T($"[reopen] 全部通过（{Sessions} 次开/关，主题切换各一次）"));
         return 0;
     }
 

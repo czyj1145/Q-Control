@@ -286,8 +286,8 @@ public sealed partial class AppState
                 // 区分靠「墙钟 − 醒着的时间」有没有跳（见 SleptSinceLastRun）。
                 if (SleptSinceLastRun == false)
                 {
-                    Console.WriteLine("[light] 启动恢复跳过：这是一次纯进程重启（EC 没断过电），"
-                                      + "键盘保持现状 —— 不拿这一档的档案去覆盖用户现在的灯");
+                    Console.WriteLine(Loc.T("[light] 启动恢复跳过：这是一次纯进程重启（EC 没断过电），")
+                                      + Loc.T("键盘保持现状 —— 不拿这一档的档案去覆盖用户现在的灯"));
                     return;
                 }
 
@@ -297,10 +297,10 @@ public sealed partial class AppState
                 var (light, why) = BacklightBootPolicy.ShouldLight(LastKnownBacklightLevel());
                 if (!light)
                 {
-                    Console.WriteLine($"[light] 启动恢复「{BacklightModes.Label(bootTarget)}」不点亮：{why}");
+                    Console.WriteLine(Loc.T($"[light] 启动恢复「{BacklightModes.Label(bootTarget)}」不点亮：{why}"));
                     return;
                 }
-                Console.WriteLine($"[light] 启动恢复「{BacklightModes.Label(bootTarget)}」：{why}");
+                Console.WriteLine(Loc.T($"[light] 启动恢复「{BacklightModes.Label(bootTarget)}」：{why}"));
                 ScheduleBacklightApply(bootTarget, BootReplayWhy);
                 return;
             }
@@ -432,16 +432,16 @@ public sealed partial class AppState
         if (_blHealCount >= HealMaxPerHour)
         {
             if (_blHealCount++ == HealMaxPerHour)
-                Console.Error.WriteLine("[light] 亮度自愈已经补了 " + HealMaxPerHour
-                                        + " 次仍然回到 0：不再写（反复写只会掩盖固件层面的问题），"
-                                        + "请把日志发给作者");
+                Console.Error.WriteLine(Loc.T("[light] 亮度自愈已经补了 ") + HealMaxPerHour
+                                        + Loc.T(" 次仍然回到 0：不再写（反复写只会掩盖固件层面的问题），")
+                                        + Loc.T("请把日志发给作者"));
             return;
         }
 
         _blHealAt = now;
         _blHealCount++;
-        Console.WriteLine($"[light] 亮度自愈：「{BacklightModes.Label(key)}」档案是 {want} 而 EC 报 0"
-                          + "（本次会话里见过它亮着，且不是用户关的）⇒ 重放一次");
+        Console.WriteLine(Loc.T($"[light] 亮度自愈：「{BacklightModes.Label(key)}」档案是 {want} 而 EC 报 0")
+                          + Loc.T("（本次会话里见过它亮着，且不是用户关的）⇒ 重放一次"));
         ScheduleBacklightApply(key, "亮度自愈");
     }
 
@@ -467,7 +467,7 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine("[light] 上次亮度记录读不到（按没有记录处理）：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[light] 上次亮度记录读不到（按没有记录处理）：") + e.Message);
         }
         return _blLastKnownLevel;
     }
@@ -510,7 +510,7 @@ public sealed partial class AppState
         catch (Exception e)
         {
             // 写不上只影响"下次睡醒怎么判"，不影响本次行为
-            Console.Error.WriteLine("[light] 上次亮度记录没写成：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[light] 上次亮度记录没写成：") + e.Message);
         }
     }
 
@@ -548,7 +548,7 @@ public sealed partial class AppState
         }
         if (prev is not { } p || Math.Abs(skew - p) < ResumeJumpMs) return;
 
-        Console.WriteLine("[light] 检测到睡眠唤醒：EC 会把灯效重置成上电默认色，稍后补回当前档的档案");
+        Console.WriteLine(Loc.T("[light] 检测到睡眠唤醒：EC 会把灯效重置成上电默认色，稍后补回当前档的档案"));
 
         // ⚠️ 唤醒后的第一拍亮度读数**不当成用户动作**：EC 刚被重新初始化，它报的 0 是"EC 丢了"，
         // 不是"用户按 FN 关了灯"。清掉基线 —— 否则这一拍会被判成外部改动，进而被记成
@@ -582,7 +582,7 @@ public sealed partial class AppState
                 }
                 catch (Exception e)
                 {
-                    Console.Error.WriteLine("[light] 唤醒恢复异常：" + e.Message);
+                    Console.Error.WriteLine(Loc.T("[light] 唤醒恢复异常：") + e.Message);
                 }
             }
         });
@@ -613,7 +613,7 @@ public sealed partial class AppState
         if (Environment.TickCount64 - at <= ResumePendingLifeMs) return true;
 
         if (Interlocked.Exchange(ref _blResumeReplayPending, 0) == 1)
-            Console.WriteLine("[light] 唤醒补写的待办已过期（超过 10 分钟），作废：解锁时不再补这一次");
+            Console.WriteLine(Loc.T("[light] 唤醒补写的待办已过期（超过 10 分钟），作废：解锁时不再补这一次"));
         return false;
     }
 
@@ -634,8 +634,8 @@ public sealed partial class AppState
             return (long)(ticks / 10_000UL);       // 100ns → ms
 
         if (Interlocked.Exchange(ref _awakeClockWarned, 1) == 0)
-            Console.Error.WriteLine("[light] QueryUnbiasedInterruptTime 不可用："
-                                    + "睡眠唤醒检测这次运行内失效（其它背光逻辑不受影响）");
+            Console.Error.WriteLine(Loc.T("[light] QueryUnbiasedInterruptTime 不可用：")
+                                    + Loc.T("睡眠唤醒检测这次运行内失效（其它背光逻辑不受影响）"));
         return Environment.TickCount64;
     }
 
@@ -697,8 +697,8 @@ public sealed partial class AppState
             if (prev is { } p && p != lv && Environment.TickCount64 - _blSuppressedLoggedAt >= 60_000)
             {
                 _blSuppressedLoggedAt = Environment.TickCount64;
-                Console.WriteLine($"[light] 锁屏 / 熄屏 / 刚唤醒 / 自动熄灯期间 EC 亮度 {p} → {lv}："
-                                  + "不记作用户操作（不是 FN 键，亮着的话亮度自愈会补回来）");
+                Console.WriteLine(Loc.T($"[light] 锁屏 / 熄屏 / 刚唤醒 / 自动熄灯期间 EC 亮度 {p} → {lv}：")
+                                  + Loc.T("不记作用户操作（不是 FN 键，亮着的话亮度自愈会补回来）"));
             }
             return;
         }
@@ -719,8 +719,8 @@ public sealed partial class AppState
         if (lv == 0)
         {
             // 以前这里静默返回，日志里完全看不出灯是什么时候、因为什么黑的（2026-12-15 排查）
-            Console.WriteLine("[light] 键盘亮度被外部改成 0（FN 灯键 / 原厂软件）：记为「用户关灯」，"
-                              + "亮度自愈不会点回来；要亮起来按一次 FN 亮度键");
+            Console.WriteLine(Loc.T("[light] 键盘亮度被外部改成 0（FN 灯键 / 原厂软件）：记为「用户关灯」，")
+                              + Loc.T("亮度自愈不会点回来；要亮起来按一次 FN 亮度键"));
             return;
         }
 
@@ -752,8 +752,8 @@ public sealed partial class AppState
             _model.Save();
         }
 
-        Console.WriteLine($"[light] 键盘亮度被外部改成 {lv}（FN 键 / 原厂软件）："
-                          + $"已记进「{BacklightModes.Label(key)}」档，切走再切回来就是这个亮度");
+        Console.WriteLine(Loc.T($"[light] 键盘亮度被外部改成 {lv}（FN 键 / 原厂软件）：")
+                          + Loc.T($"已记进「{BacklightModes.Label(key)}」档，切走再切回来就是这个亮度"));
     }
 
     /// <summary>
@@ -773,8 +773,8 @@ public sealed partial class AppState
         if (Adopting || Observing)
         {
             lock (_blFollowLock) _blDeferred = (key, why);
-            Console.WriteLine($"[light] {why}「{BacklightModes.Label(key)}」推迟："
-                              + "一键采集 / 观察正在占用 EC，结束后再补");
+            Console.WriteLine(Loc.T($"[light] {why}「{BacklightModes.Label(key)}」推迟：")
+                              + Loc.T("一键采集 / 观察正在占用 EC，结束后再补"));
             return;
         }
 
@@ -804,7 +804,7 @@ public sealed partial class AppState
             }
             catch (Exception e)
             {
-                Console.Error.WriteLine("[light] 按模式重放灯效异常：" + e.Message);
+                Console.Error.WriteLine(Loc.T("[light] 按模式重放灯效异常：") + e.Message);
             }
             finally
             {
@@ -839,7 +839,7 @@ public sealed partial class AppState
         }
         if (pending is not { } p) return;
 
-        Console.WriteLine($"[light] 采集结束：补上推迟的「{BacklightModes.Label(p.Key)}」重放");
+        Console.WriteLine(Loc.T($"[light] 采集结束：补上推迟的「{BacklightModes.Label(p.Key)}」重放"));
         ScheduleBacklightApply(p.Key, p.Why);
     }
 
@@ -892,8 +892,8 @@ public sealed partial class AppState
             if (!_blExtraSkipLogged)
             {
                 _blExtraSkipLogged = true;
-                Console.WriteLine($"[light] 灯效「流光溢彩」只作用于键盘：{string.Join("/", skipped)} "
-                                  + "保持上一次的颜色（原厂同样的边界）");
+                Console.WriteLine(Loc.T($"[light] 灯效「流光溢彩」只作用于键盘：{string.Join("/", skipped)} ")
+                                  + Loc.T("保持上一次的颜色（原厂同样的边界）"));
             }
             return;
         }
@@ -946,12 +946,12 @@ public sealed partial class AppState
         var dev = Current;
         if (!dev.WritesAllowed)
         {
-            Console.WriteLine($"[light] {why}「{BacklightModes.Label(key)}」失败：EC 写入未开启（{dev.DenyHint()}）");
+            Console.WriteLine(Loc.T($"[light] {why}「{BacklightModes.Label(key)}」失败：EC 写入未开启（{dev.DenyHint()}）"));
             return Note(false, key, "EC 写入未开启（" + dev.DenyHint() + "）");
         }
         if (!_ec.WritesEnabled)
         {
-            Console.WriteLine($"[light] {why}「{BacklightModes.Label(key)}」失败：进程内部 EC 总闸是关的");
+            Console.WriteLine(Loc.T($"[light] {why}「{BacklightModes.Label(key)}」失败：进程内部 EC 总闸是关的"));
             return Note(false, key, "进程内部 EC 总闸是关的");
         }
 
@@ -960,8 +960,8 @@ public sealed partial class AppState
         // 否则日志里只剩一句"被守卫拒绝"，看的人会以为是权限或总闸的问题。
         if (!dev.BacklightWritable)
         {
-            Console.WriteLine($"[light] {why}「{BacklightModes.Label(key)}」跳过：{dev.Name} 的键盘背光不接管"
-                              + "（0x0100 会让它的 EC 卡住）");
+            Console.WriteLine(Loc.T($"[light] {why}「{BacklightModes.Label(key)}」跳过：{dev.Name} 的键盘背光不接管")
+                              + Loc.T("（0x0100 会让它的 EC 卡住）"));
             return Note(false, key, "这台机器的键盘背光不接管（0x0100 会让它的 EC 卡住）");
         }
 
@@ -969,7 +969,7 @@ public sealed partial class AppState
         // 后台重放走不到这里（ScheduleBacklightApply 已经推迟），这一道专挡 HTTP / 热键。
         if (Adopting || Observing)
         {
-            Console.WriteLine($"[light] {why}「{BacklightModes.Label(key)}」跳过：一键采集 / 观察正在占用 EC");
+            Console.WriteLine(Loc.T($"[light] {why}「{BacklightModes.Label(key)}」跳过：一键采集 / 观察正在占用 EC"));
             return Note(false, key, "一键采集 / 观察正在占用 EC，这次不写背光");
         }
 
@@ -996,8 +996,8 @@ public sealed partial class AppState
             if (_blMissingLogged != key)
             {
                 _blMissingLogged = key;
-                Console.WriteLine($"[light] {why}「{BacklightModes.Label(key)}」：这一档还没有灯效档案，"
-                                  + "键盘保持现状（在背光页调一次色就会记成这一档的）");
+                Console.WriteLine(Loc.T($"[light] {why}「{BacklightModes.Label(key)}」：这一档还没有灯效档案，")
+                                  + Loc.T("键盘保持现状（在背光页调一次色就会记成这一档的）"));
             }
             return Note(false, key, "这一档还没有灯效档案");
         }
@@ -1011,8 +1011,8 @@ public sealed partial class AppState
             // 这次没写 EC ⇒ ScheduleBacklightApply 会把这一档当成"已应用"销账，
             // 之后没有路径再补。挂个待办，让恢复亮度那一步按当前档重放颜色 / 灯效。
             MarkResumeReplayPending();
-            Console.WriteLine($"[light] {why}「{BacklightModes.Label(key)}」跳过："
-                              + "键盘背光正被「自动熄灭」关着，等灯亮回来再补这一档");
+            Console.WriteLine(Loc.T($"[light] {why}「{BacklightModes.Label(key)}」跳过：")
+                              + Loc.T("键盘背光正被「自动熄灭」关着，等灯亮回来再补这一档"));
             return Note(false, key, "键盘背光正被「自动熄灭」关着，这次不点亮");
         }
 
@@ -1076,8 +1076,8 @@ public sealed partial class AppState
             }
             NoteLastKnownLevel(profile.Level);
 
-            Console.WriteLine($"[light] {why}「{BacklightModes.Label(key)}」：已重放该档灯效"
-                              + $"（灯效 {profile.Effect} / 档位 {profile.Level} / {wrote} 个分区）");
+            Console.WriteLine(Loc.T($"[light] {why}「{BacklightModes.Label(key)}」：已重放该档灯效")
+                              + Loc.T($"（灯效 {profile.Effect} / 档位 {profile.Level} / {wrote} 个分区）"));
 
             // 把同一套配色写进原厂 LED 注册表（原厂存哪我们就存哪）：daemon 会在我们之后启动、
             // 按那边的 `LEDModule` 重放一次（本机 = PERF = 纯红），不镜像就永远"蓝一下又变红"。
@@ -1099,7 +1099,7 @@ public sealed partial class AppState
         catch (Exception e)
         {
             lock (_blFollowLock) _blApplyNote = e.Message;
-            Console.Error.WriteLine($"[light] 切到「{BacklightModes.Label(key)}」档，重放灯效失败：{e.Message}");
+            Console.Error.WriteLine(Loc.T($"[light] 切到「{BacklightModes.Label(key)}」档，重放灯效失败：{e.Message}"));
             return Note(false, key, e.Message);
         }
     }
@@ -1179,8 +1179,8 @@ public sealed partial class AppState
                 lights.Logo,
                 lights.Tail);
 
-            Console.WriteLine($"[light/oem] 「{BacklightModes.Label(key)}」档我们这边没有档案，"
-                              + "用原厂注册表里的两路灯色补上（EC 读不回颜色）");
+            Console.WriteLine(Loc.T($"[light/oem] 「{BacklightModes.Label(key)}」档我们这边没有档案，")
+                              + Loc.T("用原厂注册表里的两路灯色补上（EC 读不回颜色）"));
             WriteProfileForMode(key, seededLights);
             return seededLights;
         }
@@ -1211,8 +1211,8 @@ public sealed partial class AppState
         // 播进来这一档以后每次切过去都是黑的（EC 的 level 0 = 关闭），宁可继续"缺档不凑"。
         if (seeded.Level == 0 || seeded.Effect == 0)
         {
-            Console.WriteLine($"[light/oem] 「{BacklightModes.Label(key)}」档原厂那边存的是关灯"
-                              + $"（灯效 {seeded.Effect} / 档位 {seeded.Level}），不拿它播种");
+            Console.WriteLine(Loc.T($"[light/oem] 「{BacklightModes.Label(key)}」档原厂那边存的是关灯")
+                              + Loc.T($"（灯效 {seeded.Effect} / 档位 {seeded.Level}），不拿它播种"));
             return null;
         }
 
@@ -1239,11 +1239,11 @@ public sealed partial class AppState
             logo is null ? null : current.LogoEffect,
             tail is null ? null : current.TailEffect);
 
-        Console.WriteLine($"[light/oem] 「{BacklightModes.Label(key)}」档我们这边没有档案，"
-                          + $"用原厂注册表里的配色补上（灯效 {profile.Effect} / 档位 {profile.Level} / "
-                          + $"{profile.Zones.Length} 个分区"
+        Console.WriteLine(Loc.T($"[light/oem] 「{BacklightModes.Label(key)}」档我们这边没有档案，")
+                          + Loc.T($"用原厂注册表里的配色补上（灯效 {profile.Effect} / 档位 {profile.Level} / ")
+                          + Loc.T($"{profile.Zones.Length} 个分区")
                           + (profile.Logo is not null ? " + Logo" : "")
-                          + (profile.Tail is not null ? " + 尾灯" : "") + "）");
+                          + (profile.Tail is not null ? Loc.T(" + 尾灯") : "") + "）");
         WriteProfileForMode(key, profile);
         return profile;
     }
@@ -1278,7 +1278,7 @@ public sealed partial class AppState
                     // 与 TryBootApply「绝不凭空点亮一盏关着的灯」同一条规矩。
                     if (EcBacklightLevelNow() is 0)
                     {
-                        Console.WriteLine("[light] 开机核对：键盘背光是关着的，不点亮");
+                        Console.WriteLine(Loc.T("[light] 开机核对：键盘背光是关着的，不点亮"));
                         return;
                     }
 
@@ -1288,11 +1288,11 @@ public sealed partial class AppState
                     return;
                 }
 
-                Console.WriteLine("[light] 开机核对：三分钟内一直有别处的重放在跑，这次跳过（下次切档会自然对齐）");
+                Console.WriteLine(Loc.T("[light] 开机核对：三分钟内一直有别处的重放在跑，这次跳过（下次切档会自然对齐）"));
             }
             catch (Exception e)
             {
-                Console.Error.WriteLine("[light] 开机核对异常：" + e.Message);
+                Console.Error.WriteLine(Loc.T("[light] 开机核对异常：") + e.Message);
             }
         });
     }
@@ -1331,11 +1331,11 @@ public sealed partial class AppState
         if (seeded is not null) res["seeded"] = seeded;
 
         Console.WriteLine(on
-            ? "[light] 已开启「自定义接管」：不管系统档怎么切都用「自定义」档案这一套"
-              + (seeded is null ? "" : "（原来没有 Custom 档案，已补原厂默认白/常亮/50%）")
-              + (applied ? "" : "（本次没能下发，见上一条日志；重开 EC 总闸会补）")
-            : "[light] 已关闭「自定义接管」：回到按系统档重放"
-              + (applied ? "" : "（本次没能下发，见上一条日志）"));
+            ? Loc.T("[light] 已开启「自定义接管」：不管系统档怎么切都用「自定义」档案这一套")
+              + (seeded is null ? "" : Loc.T("（原来没有 Custom 档案，已补原厂默认白/常亮/50%）"))
+              + (applied ? "" : Loc.T("（本次没能下发，见上一条日志；重开 EC 总闸会补）"))
+            : Loc.T("[light] 已关闭「自定义接管」：回到按系统档重放")
+              + (applied ? "" : Loc.T("（本次没能下发，见上一条日志）")));
 
         return res;
     }

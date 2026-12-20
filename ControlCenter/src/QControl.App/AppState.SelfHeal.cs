@@ -138,11 +138,11 @@ public sealed partial class AppState
             // 失败每 10 分钟会重复一次：1 小时内只写一行（结论变化时立即写）
             if (!changed && Environment.TickCount64 - _watchdogFailLoggedAt < 3_600_000) return;
             _watchdogFailLoggedAt = Environment.TickCount64;
-            Console.WriteLine("[watchdog] 看护任务没装上：" + note);
+            Console.WriteLine(Loc.T("[watchdog] 看护任务没装上：") + note);
             return;
         }
 
-        if (announce || changed) Console.WriteLine("[watchdog] 看护任务：" + note);
+        if (announce || changed) Console.WriteLine(Loc.T("[watchdog] 看护任务：") + note);
     }
 
     /// <summary>
@@ -241,27 +241,27 @@ public sealed partial class AppState
         switch (HealBook.Ask(DateTimeOffset.Now))
         {
             case { Verdict: HealVerdict.Stop } stop:
-                Console.Error.WriteLine($"[selfheal] {why}，但最近一小时内已经自救 {stop.Attempts} 次："
-                                        + "停止自动重启（反复重启只会冲掉现场）。"
-                                        + "请手动退出控制中心后重新启动；若再次卡死，请把日志发给作者");
+                Console.Error.WriteLine(Loc.T($"[selfheal] {why}，但最近一小时内已经自救 {stop.Attempts} 次：")
+                                        + Loc.T("停止自动重启（反复重启只会冲掉现场）。")
+                                        + Loc.T("请手动退出控制中心后重新启动；若再次卡死，请把日志发给作者"));
                 return;   // _selfHealFired 保持 1：这台进程不再自救，交给人
 
             case { Verdict: HealVerdict.Wait } wait:
-                Console.Error.WriteLine($"[selfheal] {why}，但距上次自救太近："
-                                        + $"还要等 {Math.Ceiling(wait.WaitFor.TotalMinutes):0} 分钟才会再次重启"
-                                        + "（到点后看护任务或下一轮巡查会接手）");
+                Console.Error.WriteLine(Loc.T($"[selfheal] {why}，但距上次自救太近：")
+                                        + Loc.T($"还要等 {Math.Ceiling(wait.WaitFor.TotalMinutes):0} 分钟才会再次重启")
+                                        + Loc.T("（到点后看护任务或下一轮巡查会接手）"));
                 Interlocked.Exchange(ref _selfHealFired, 0);   // 允许之后再试
                 return;
         }
 
-        Console.Error.WriteLine($"[selfheal] {why} ⇒ 自动重启控制中心："
-                                + "先交回风扇转速与 EC 控制权，再重新拉起（这次会话的历史曲线会重新开始）");
+        Console.Error.WriteLine(Loc.T($"[selfheal] {why} ⇒ 自动重启控制中心：")
+                                + Loc.T("先交回风扇转速与 EC 控制权，再重新拉起（这次会话的历史曲线会重新开始）"));
         HealBook.Note(DateTimeOffset.Now);
         _selfHealRestarting = true;
 
         if (!TrySpawnRelauncher(out var error) && error is not null)
-            Console.Error.WriteLine("[selfheal] 重新拉起的进程没起来：" + error
-                                    + "（看护任务会在 2 分钟内补一次）");
+            Console.Error.WriteLine(Loc.T("[selfheal] 重新拉起的进程没起来：") + error
+                                    + Loc.T("（看护任务会在 2 分钟内补一次）"));
 
         PrepareShutdown(why);       // 闸门落下：之后一条 EC 命令都不发（日志写明是自救重启）
         Program.RequestQuit();      // 主循环收尾（摘托盘 / 交回风扇 / 停 HTTP / 退出）

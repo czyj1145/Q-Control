@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using QControl.Core.Localization;
 
 namespace QControl.Core.Safety;
 
@@ -126,7 +127,7 @@ public sealed class SelfHealBook
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine("[selfheal] 账本没写成（不影响运行）：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[selfheal] 账本没写成（不影响运行）：") + e.Message);
         }
     });
 
@@ -163,7 +164,7 @@ public sealed class SelfHealBook
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine("[selfheal] 自救时刻没记上（下次可能重复自救）：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[selfheal] 自救时刻没记上（下次可能重复自救）：") + e.Message);
         }
     });
 

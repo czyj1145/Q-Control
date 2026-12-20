@@ -1,4 +1,5 @@
 using DiskInfoToolkit;
+using QControl.Core.Localization;
 
 namespace QControl.Hal.Sensors;
 
@@ -84,7 +85,7 @@ public static class DiskSmart
                 }
                 catch (Exception e)
                 {
-                    if (!_loggedFail) { _loggedFail = true; Console.Error.WriteLine("[smart] 单盘读取失败：" + e.Message); }
+                    if (!_loggedFail) { _loggedFail = true; Console.Error.WriteLine(Loc.T("[smart] 单盘读取失败：") + e.Message); }
                 }
             }
         }
@@ -94,7 +95,7 @@ public static class DiskSmart
             if (!_loggedFail)
             {
                 _loggedFail = true;
-                Console.WriteLine("[smart] 原生 SMART 不可用：" + e.Message + "（按缺失处理）");
+                Console.WriteLine(Loc.T("[smart] 原生 SMART 不可用：") + e.Message + Loc.T("（按缺失处理）"));
             }
         }
         return list;

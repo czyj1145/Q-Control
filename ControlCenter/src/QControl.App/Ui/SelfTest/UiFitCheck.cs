@@ -49,8 +49,8 @@ internal static class UiFitCheck
                 if (height > 0) window.Height = height;
 
                 window.Show();
-                Console.WriteLine($"[fit] 窗口 {window.ActualWidth:0}×{window.ActualHeight:0}"
-                    + $"（页面视口 {window.ActualWidth - 84:0}×{window.ActualHeight - 56:0}）");
+                Console.WriteLine(Loc.T($"[fit] 窗口 {window.ActualWidth:0}×{window.ActualHeight:0}")
+                    + Loc.T($"（页面视口 {window.ActualWidth - 84:0}×{window.ActualHeight - 56:0}）"));
 
                 foreach (var page in Pages)
                 {
@@ -61,12 +61,12 @@ internal static class UiFitCheck
 
                     var (ok, hasScroll, scrollable, content, viewport) = Measure(window);
                     if (!hasScroll)
-                        Console.WriteLine($"[fit] PASS {page,-6} 无滚动区（整页居中，不可能出滚动条）");
+                        Console.WriteLine(Loc.T($"[fit] PASS {page,-6} 无滚动区（整页居中，不可能出滚动条）"));
                     else if (ok)
-                        Console.WriteLine($"[fit] PASS {page,-6} 滚动量 0（内容区 {content:0.#} / 视口 {viewport:0.#}）");
+                        Console.WriteLine(Loc.T($"[fit] PASS {page,-6} 滚动量 0（内容区 {content:0.#} / 视口 {viewport:0.#}）"));
                     else
-                        Console.WriteLine($"[fit] FAIL {page,-6} 滚动量 {scrollable:0.#}"
-                            + $"（内容 {content:0.#} > 视口 {viewport:0.#}）—— 这一页会挂一条滚动条");
+                        Console.WriteLine(Loc.T($"[fit] FAIL {page,-6} 滚动量 {scrollable:0.#}")
+                            + Loc.T($"（内容 {content:0.#} > 视口 {viewport:0.#}）—— 这一页会挂一条滚动条"));
 
                     if (!ok) failed++;
                 }
@@ -76,7 +76,7 @@ internal static class UiFitCheck
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine("[fit] 自检失败：" + ex);
+                Console.Error.WriteLine(Loc.T("[fit] 自检失败：") + ex);
                 exit = 2;
             }
             finally
@@ -93,8 +93,8 @@ internal static class UiFitCheck
         thread.Join();
 
         Console.WriteLine(failed == 0
-            ? $"[fit] {Pages.Length} 页全部一屏装得下（不含关于页）"
-            : $"[fit] 失败 {failed} 页：会需要滚动条");
+            ? Loc.T($"[fit] {Pages.Length} 页全部一屏装得下（不含关于页）")
+            : Loc.T($"[fit] 失败 {failed} 页：会需要滚动条"));
         return exit;
     }
 

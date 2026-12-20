@@ -191,10 +191,10 @@ internal static class GcWatchdog
             // 只打第一行。之后每 10 来分钟一条会把日志刷成一片 —— 稳态是不是真的低，
             // 看 `/api/debug/mem` 的 `gc_watchdog.runs / saved_total_mb` 更准。
             if (first && saved > 0.5)
-                Console.WriteLine($"[mem] GC 提交看门狗首次生效（{why}）："
-                                  + $"提交 {before:0.0} → {after:0.0} MB（活堆 {heap:0.00} MB），"
-                                  + $"耗时 {sw.ElapsedMilliseconds} ms；"
-                                  + "此后只在空闲段超过 4 MB 时再收，不再逐条记日志");
+                Console.WriteLine(Loc.T($"[mem] GC 提交看门狗首次生效（{why}）：")
+                                  + Loc.T($"提交 {before:0.0} → {after:0.0} MB（活堆 {heap:0.00} MB），")
+                                  + Loc.T($"耗时 {sw.ElapsedMilliseconds} ms；")
+                                  + Loc.T("此后只在空闲段超过 4 MB 时再收，不再逐条记日志"));
         }
     }
 

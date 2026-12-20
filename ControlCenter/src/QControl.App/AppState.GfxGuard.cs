@@ -35,7 +35,7 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine("[gfx] 记账失败（不影响本次写入）：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[gfx] 记账失败（不影响本次写入）：") + e.Message);
         }
     }
 
@@ -60,7 +60,7 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine("[gfx] 开机读 SAPD 失败（下次开机再判）：" + e.Message);
+            Console.Error.WriteLine(Loc.T("[gfx] 开机读 SAPD 失败（下次开机再判）：") + e.Message);
             return;
         }
         if (current is not { } cur) return;
@@ -71,12 +71,12 @@ public sealed partial class AppState
         var curName = GfxName(res.Current);
         if (res.Applied)
         {
-            Console.WriteLine($"[gfx] 上次切换已生效：请求「{reqName}」，本次开机读到的就是它");
+            Console.WriteLine(Loc.T($"[gfx] 上次切换已生效：请求「{reqName}」，本次开机读到的就是它"));
             return;
         }
 
-        Console.Error.WriteLine($"[gfx] 上次切换**没有生效**：请求「{reqName}」({res.Requested})，"
-                                + $"本次开机读到「{curName}」({res.Current})");
+        Console.Error.WriteLine(Loc.T($"[gfx] 上次切换**没有生效**：请求「{reqName}」({res.Requested})，")
+                                + Loc.T($"本次开机读到「{curName}」({res.Current})"));
 
         _guardLog.Add(new GuardAlert(
             GuardCodes.GfxSwitchFailed,

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using QControl.Core.Localization;
 
 namespace QControl.Hal.Sys;
 
@@ -93,15 +94,15 @@ public static class LidSwitch
                     ref guid, DeviceNotifyCallback, ref parameters, out _);
 
                 if (rc != 0)
-                    Console.WriteLine($"[lid] 订阅盖子状态失败（PowerSettingRegisterNotification={rc}）："
-                                      + "亮度行不会因合盖置灰");
+                    Console.WriteLine(Loc.T($"[lid] 订阅盖子状态失败（PowerSettingRegisterNotification={rc}）：")
+                                      + Loc.T("亮度行不会因合盖置灰"));
                 else
-                    Console.WriteLine("[lid] 已订阅盖子状态（开合盖会实时回报）");
+                    Console.WriteLine(Loc.T("[lid] 已订阅盖子状态（开合盖会实时回报）"));
             }
             catch (Exception e)
             {
                 // 老系统没有这个导出 / 权限异常 ⇒ 当"不知道"，界面按不置灰处理
-                Console.WriteLine("[lid] 订阅盖子状态异常：" + e.Message);
+                Console.WriteLine(Loc.T("[lid] 订阅盖子状态异常：") + e.Message);
             }
         }
     }

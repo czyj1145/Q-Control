@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using QControl.Core.Localization;
 
 namespace QControl.Hal.Sensors;
 
@@ -128,7 +129,7 @@ public sealed class StatusSnapshot : IDisposable
             SegLogAt[key] = now;
         }
         Console.Error.WriteLine(
-            $"[sample] 展示段 {key} 读取失败（这一帧里这一段缺席，其它段照常）："
+            Loc.T($"[sample] 展示段 {key} 读取失败（这一帧里这一段缺席，其它段照常）：")
             + $"{e.GetType().Name}: {e.Message}");
     }
 

@@ -105,14 +105,14 @@ internal static class FamilyFallback
             if (memo?.GetSku(machineKey) is not { } remembered)
             {
                 // 这行是唯一能区分"SKU 没读到"和"档案没认领"的证据，别删
-                Console.WriteLine($"[device] 0x0201 连试 {SkuAttempts} 次没读到 SKU，备忘里也没有："
-                                  + "机型只按名字/家族认（同模具三风扇机的风扇路数仍有 sys_probe 兜底，"
-                                  + "但 Logo 灯与背光分区会缺）");
+                Console.WriteLine(Loc.T($"[device] 0x0201 连试 {SkuAttempts} 次没读到 SKU，备忘里也没有：")
+                                  + Loc.T("机型只按名字/家族认（同模具三风扇机的风扇路数仍有 sys_probe 兜底，")
+                                  + Loc.T("但 Logo 灯与背光分区会缺）"));
                 return null;
             }
             value = remembered;
-            Console.WriteLine($"[device] 0x0201 本次没读到，按备忘里的 SKU 0x{value:X} 认机型"
-                              + "（风扇路数、Logo 灯与背光分区都按这份档案走）");
+            Console.WriteLine(Loc.T($"[device] 0x0201 本次没读到，按备忘里的 SKU 0x{value:X} 认机型")
+                              + Loc.T("（风扇路数、Logo 灯与背光分区都按这份档案走）"));
         }
 
         var profile = DeviceResolver.BetterBySku(current, value);
@@ -147,8 +147,8 @@ internal static class FamilyFallback
             // —— 用户看到的就是「一开始能用、重启以后 SYS 就没了」（2026-11-30 报障）。
             // SKU 是固件自己报的，和三路实测同级可信，够资格进备忘。
             memo?.Set(machineKey, upgraded.Ec.Fans, "sku", value);
-            Console.WriteLine($"[device] 已记下这台是 {upgraded.Ec.Fans} 路风扇（依据 EC SKU 0x{value:X}），"
-                              + "下次开机不必再等 SKU / SYS 转速");
+            Console.WriteLine(Loc.T($"[device] 已记下这台是 {upgraded.Ec.Fans} 路风扇（依据 EC SKU 0x{value:X}），")
+                              + Loc.T("下次开机不必再等 SKU / SYS 转速"));
         }
 
         return upgraded;

@@ -62,9 +62,21 @@ internal static class Program
         // ⚠️ 「关」不是"写了再删"，而是**根本不挂**：句柄都不开，磁盘上一个字节都不多。
         var noLog = argv.Contains("--no-log");
         var modelPathArg = ArgValue(argv, "--model");
+        // 界面语言要在启动横幅之前定下来：AppState 还没构造，这里先从 model.json 读一次
+        var earlyModelPath = Paths.FindModel(modelPathArg);
+        try
+        {
+            if (earlyModelPath is not null)
+            {
+                var earlyRoot = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(earlyModelPath));
+                var earlyLang = earlyRoot?["presets"]?["ui"]?["language"]?.GetValue<string>();
+                Loc.Configure(earlyLang);
+            }
+        }
+        catch { /* 配置读不到就按默认中文，AppState 构造时还会再按同一份配置定一次 */ }
         if (noLog)
             FileLog.Skip("本次启动带了 --no-log（命令行）");
-        else if (!FileLog.PrefEnabled(Paths.FindModel(modelPathArg)))
+        else if (!FileLog.PrefEnabled(earlyModelPath))
             FileLog.Skip("日志总开关已关闭");
         else if (FileLog.Attach(ArgValue(argv, "--log")) is not null)
         {
@@ -73,7 +85,7 @@ internal static class Program
             // ⚠️ 看护模式（--watchdog）不写这一行：它每 2 分钟被任务拉起一次，写横幅就是刷屏；
             //    它只在**真的动手**（结束 / 拉起）时才留日志，正常时一行都不写。
             if (!argv.Contains("--watchdog"))
-                FileLog.Note($"===== 进程启动 pid={Environment.ProcessId} 版本={AppState.AppVersion} 参数={string.Join(' ', argv)} =====");
+                FileLog.Note(Loc.T($"===== 进程启动 pid={Environment.ProcessId} 版本={AppState.AppVersion} 参数={string.Join(' ', argv)} ====="));
         }
 
         // 进程级未处理异常兜底（后台线程 / 未观察任务）：挂得越早越好，漏网的异常也要
@@ -143,8 +155,8 @@ internal static class Program
         if (ArgValue(argv, "--update-source") is { Length: > 0 } updateSource)
         {
             Updates.UpdateChecker.SourceOverride = updateSource;
-            Console.WriteLine("[update] ⚠ 检查更新已指向调试源：" + updateSource
-                              + "（这不是真实的 GitHub / Gitee）");
+            Console.WriteLine(Loc.T("[update] ⚠ 检查更新已指向调试源：") + updateSource
+                              + Loc.T("（这不是真实的 GitHub / Gitee）"));
         }
 
         if (argv.Contains("--help") || argv.Contains("-h"))
@@ -260,8 +272,8 @@ internal static class Program
             {
                 var woke = UiSignal.Trigger(port);
                 Console.WriteLine(woke
-                    ? "已有一个控制中心在运行，已请它把窗口打开（本次不再重复提权）。"
-                    : "已有一个控制中心在运行（旧版本，不接「打开界面」的请求）。");
+                    ? Loc.T("已有一个控制中心在运行，已请它把窗口打开（本次不再重复提权）。")
+                    : Loc.T("已有一个控制中心在运行（旧版本，不接「打开界面」的请求）。"));
                 return 0;
             }
 
@@ -295,40 +307,40 @@ internal static class Program
                         var opened = !wantsWindow || UiSignal.Trigger(port);
                         Console.WriteLine("[elevate] " + run.Detail
                             + (wantsWindow
-                                ? (opened ? "；已把界面叫到前台"
-                                          : "；实例在托盘里，但它不接「打开界面」的信号")
-                                : "；按 --tray 只进托盘"));
+                                ? (opened ? Loc.T("；已把界面叫到前台")
+                                          : Loc.T("；实例在托盘里，但它不接「打开界面」的信号"))
+                                : Loc.T("；按 --tray 只进托盘")));
                         return 0;
                     }
 
-                    Console.Error.WriteLine("[elevate] " + run.Detail + "，但 15 秒内端口没就绪。");
-                    Console.Error.WriteLine("          看 ControlCenter\\logs\\ 当天的日志；"
-                                            + "要强制重启请双击 run-as-admin.cmd 并加 console 开关。");
+                    Console.Error.WriteLine("[elevate] " + run.Detail + Loc.T("，但 15 秒内端口没就绪。"));
+                    Console.Error.WriteLine(Loc.T("          看 ControlCenter\\logs\\ 当天的日志；")
+                                            + Loc.T("要强制重启请双击 run-as-admin.cmd 并加 console 开关。"));
                     return 7;
                 }
 
-                Console.WriteLine("[elevate] " + run.Detail + " —— 退回 UAC 提权（只需要这一次）。");
+                Console.WriteLine("[elevate] " + run.Detail + Loc.T(" —— 退回 UAC 提权（只需要这一次）。"));
             }
 
             var elevated = Elevation.RestartSelf(argv);
             switch (elevated.Status)
             {
                 case ElevateStatus.Started:
-                    Console.WriteLine("[elevate] 已请求管理员权限，本次启动交给新的管理员进程。");
+                    Console.WriteLine(Loc.T("[elevate] 已请求管理员权限，本次启动交给新的管理员进程。"));
                     return 0;
 
                 case ElevateStatus.Cancelled:
                     // ⚠️ 不接着以只读身份起后端：8765 一旦被非管理员进程占住，用户再双击
                     //    run-as-admin.cmd 也只会把那个只读界面叫到前台 —— 形成"怎么点都
                     //    写不进去"的死循环。宁可当场退出，把端口留给真正的管理员实例。
-                    Console.Error.WriteLine("[elevate] UAC 被取消，本次不启动。");
-                    Console.Error.WriteLine("          EC 写入必须要管理员。只想看温度/曲线的话，"
-                                            + "加 --no-elevate 以只读模式运行。");
+                    Console.Error.WriteLine(Loc.T("[elevate] UAC 被取消，本次不启动。"));
+                    Console.Error.WriteLine(Loc.T("          EC 写入必须要管理员。只想看温度/曲线的话，")
+                                            + Loc.T("加 --no-elevate 以只读模式运行。"));
                     return 6;
 
                 default:
-                    Console.Error.WriteLine("[elevate] 提权启动失败：" + elevated.Detail);
-                    Console.Error.WriteLine("          要照常启动，请加 --no-elevate（只读模式，写操作会 403）。");
+                    Console.Error.WriteLine(Loc.T("[elevate] 提权启动失败：") + elevated.Detail);
+                    Console.Error.WriteLine(Loc.T("          要照常启动，请加 --no-elevate（只读模式，写操作会 403）。"));
                     return 6;
             }
         }
@@ -336,7 +348,7 @@ internal static class Program
         // 走到这里要么已经是管理员，要么这次调用本来就不该提权。只读模式要说清楚 ——
         // 界面上的每个写按钮都会 403，用户得先知道原因在权限，不在功能。
         if (!Elevation.IsElevated() && argv.Contains(ElevationPlan.NoElevateFlag))
-            Console.WriteLine("[elevate] --no-elevate：以只读模式运行（EC 写操作会 403）。");
+            Console.WriteLine(Loc.T("[elevate] --no-elevate：以只读模式运行（EC 写操作会 403）。"));
 
         // NVML 超频自检：读能力/状态 + 温和写一次 + 复位（要管理员才写得进去）
         if (argv.Contains("--gpu-oc-selftest"))
@@ -349,16 +361,16 @@ internal static class Program
             var rows = QControl.Hal.Msr.FivrOffset.Scan();
             if (rows.Count == 0)
             {
-                Console.Error.WriteLine("[fivr] MSR 通道不可用：PawnIO 没装 / 不是管理员 / IntelMSR 模块没放行。");
+                Console.Error.WriteLine(Loc.T("[fivr] MSR 通道不可用：PawnIO 没装 / 不是管理员 / IntelMSR 模块没放行。"));
                 return 3;
             }
 
-            Console.WriteLine("[fivr] MSR 0x150 电压域扫描（只读，不改任何设定）：");
+            Console.WriteLine(Loc.T("[fivr] MSR 0x150 电压域扫描（只读，不改任何设定）："));
             foreach (var (domain, raw, mv) in rows)
             {
                 Console.WriteLine($"  domain {domain}: raw=0x{raw:X16}  "
                                   + (mv is { } m ? $"{m} mV"
-                                                 : "无值（0 mV，或这一域不存在 —— 回读分不出）"));
+                                                 : Loc.T("无值（0 mV，或这一域不存在 —— 回读分不出）")));
             }
             return 0;
         }
@@ -374,15 +386,15 @@ internal static class Program
         {
             if (!IsOurInstance(port)) return 4;
             var woke = UiSignal.Trigger(port);
-            Console.WriteLine(woke ? "[show] 已请旧实例打开界面" : "[show] 旧实例不接信号（旧版本）");
+            Console.WriteLine(woke ? Loc.T("[show] 已请旧实例打开界面") : Loc.T("[show] 旧实例不接信号（旧版本）"));
             return woke ? 0 : 5;
         }
 
         if (fixturesDir is null)
         {
-            Console.Error.WriteLine("[FATAL] 找不到 tests/fixtures 目录。");
-            Console.Error.WriteLine("        这是契约样本，缺了就没法起服务（绝不用空对象冒充）。");
-            Console.Error.WriteLine("        用 --fixtures <dir> 显式指定，或先跑 spike/_grab_contract.py。");
+            Console.Error.WriteLine(Loc.T("[FATAL] 找不到 tests/fixtures 目录。"));
+            Console.Error.WriteLine(Loc.T("        这是契约样本，缺了就没法起服务（绝不用空对象冒充）。"));
+            Console.Error.WriteLine(Loc.T("        用 --fixtures <dir> 显式指定，或先跑 spike/_grab_contract.py。"));
             return 2;
         }
 
@@ -405,12 +417,12 @@ internal static class Program
             var (ok, detail) = HandoverPort(port);
             if (!ok)
             {
-                Console.Error.WriteLine("[FATAL] 接管端口 127.0.0.1:" + port + " 失败 —— " + detail);
-                Console.Error.WriteLine("        旧实例可能是别的程序占着这个端口"
-                                        + "\n        先跑一次 stop.cmd 再启动。");
+                Console.Error.WriteLine(Loc.T("[FATAL] 接管端口 127.0.0.1:") + port + Loc.T(" 失败 —— ") + detail);
+                Console.Error.WriteLine(Loc.T("        旧实例可能是别的程序占着这个端口")
+                                        + Loc.T("\n        先跑一次 stop.cmd 再启动。"));
                 return 3;
             }
-            Console.WriteLine("[elevate] 已接管端口：" + detail);
+            Console.WriteLine(Loc.T("[elevate] 已接管端口：") + detail);
         }
 
         // ------------------------------------------------------------ 真数据源
@@ -427,7 +439,7 @@ internal static class Program
         if (!string.IsNullOrWhiteSpace(forcedDevice))
         {
             QControl.Core.Devices.DeviceResolver.ForceId = forcedDevice.Trim();
-            Console.WriteLine($"[device] **调试用**：强制预览档案「{forcedDevice.Trim()}」（写入口强制关闭）");
+            Console.WriteLine(Loc.T($"[device] **调试用**：强制预览档案「{forcedDevice.Trim()}」（写入口强制关闭）"));
         }
 
         // 有 model.json 就接真数据（P6）：/api/status 与 /api/model 现算；
@@ -465,14 +477,14 @@ internal static class Program
             if (reqPage is not null) uiPage = reqPage;
 
             var quiet = (argv.Contains("--tray") || argv.Contains("--no-open")) && !requested;
-            Console.WriteLine($"[instance] 127.0.0.1:{port} 上已有实例在跑：本次只把界面叫出来，不初始化数据源");
+            Console.WriteLine(Loc.T($"[instance] 127.0.0.1:{port} 上已有实例在跑：本次只把界面叫出来，不初始化数据源"));
             if (!quiet) OpenUi(state: null, port, page: uiPage);
             return 0;
         }
 
         if (modelPath is null)
         {
-            Console.Error.WriteLine("[WARN] 没找到 model.json —— 退回纯桩模式（GET 全是旧快照）。");
+            Console.Error.WriteLine(Loc.T("[WARN] 没找到 model.json —— 退回纯桩模式（GET 全是旧快照）。"));
         }
         else
         {
@@ -511,9 +523,9 @@ internal static class Program
                 // model.json 里那几个键不见了 —— 日志里必须有这一行，否则就是"配置被吃了"。
                 var moved = state.Model.LastMigration;
                 if (moved.Changed)
-                    Console.WriteLine($"[conf] 档位档案已归位到 perf.modes："
-                                      + $"{moved.Modes} 个档位 / {moved.FanCurves} 条风扇曲线 / {moved.Lights} 套灯效"
-                                      + "（老的 fan.mode_curves* 与 backlight.mode_profiles 已并入并删除）");
+                    Console.WriteLine(Loc.T($"[conf] 档位档案已归位到 perf.modes：")
+                                      + Loc.T($"{moved.Modes} 个档位 / {moved.FanCurves} 条风扇曲线 / {moved.Lights} 套灯效")
+                                      + Loc.T("（老的 fan.mode_curves* 与 backlight.mode_profiles 已并入并删除）"));
 
                 // 开机恢复上次选的性能档位（固定行为）挂在采样拍上，
                 // 但只给常驻服务路径放行：截图 / 自检实例与常驻实例同进程共存，
@@ -565,18 +577,18 @@ internal static class Program
                 else if (state.IsAmdPlatform)
                 {
                     if (state.CpuConfigRequested && !state.CpuConfigEnabled)
-                        Console.WriteLine("[cpu] 电池供电或供电未确认：AMD CPU 配置暂停写入，接入交流电后由采样线程按当前选中的配置套用");
+                        Console.WriteLine(Loc.T("[cpu] 电池供电或供电未确认：AMD CPU 配置暂停写入，接入交流电后由采样线程按当前选中的配置套用"));
                     else if (!state.CpuConfigRequested)
-                        Console.WriteLine("[cpu] 总开关关着：跳过开机重放（不写 MSR）");
+                        Console.WriteLine(Loc.T("[cpu] 总开关关着：跳过开机重放（不写 MSR）"));
                     else
                     {
                         // AMD 不写 MSR：开机重放由采样线程第一拍按 presets.cpu.active 套用（EC 通道）。
-                        Console.WriteLine("[cpu] AMD 平台：开机重放由采样线程按当前选中的配置套用（不写 MSR）");
+                        Console.WriteLine(Loc.T("[cpu] AMD 平台：开机重放由采样线程按当前选中的配置套用（不写 MSR）"));
                     }
                 }
                 else if (!state.CpuConfigEnabled)
                 {
-                    Console.WriteLine("[cpu] 总开关关着：跳过开机重放（不写 MSR）");
+                    Console.WriteLine(Loc.T("[cpu] 总开关关着：跳过开机重放（不写 MSR）"));
                 }
 
                 // 显卡超频：NVML 的时钟偏移同样是易失的（驱动重载即归零），只能自己写回。
@@ -675,11 +687,11 @@ internal static class Program
                 // 还留着这个开关是因为老的 .cmd / 手打命令可能带着它，
                 // 直接报"未知参数"会让那些人以为坏了。
                 if (argv.Contains("--fancurve"))
-                    Console.WriteLine("[fancurve] --fancurve 已不需要：请在散热页打开「自定义风扇」");
+                    Console.WriteLine(Loc.T("[fancurve] --fancurve 已不需要：请在散热页打开「自定义风扇」"));
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"[WARN] 真数据源初始化失败，退回纯桩模式：{ex.Message}");
+                Console.Error.WriteLine(Loc.T($"[WARN] 真数据源初始化失败，退回纯桩模式：{ex.Message}"));
                 state = null;
             }
         }
@@ -759,16 +771,16 @@ internal static class Program
         var auth = ApiAuth.Create(port);
         if (auth.Ready)
         {
-            Console.WriteLine($"  写凭据   : {Path.GetFileName(auth.FilePath)}（仅管理员可读；"
-                              + "外部脚本写接口需带 X-QC-Token）");
+            Console.WriteLine(Loc.T($"  写凭据   : {Path.GetFileName(auth.FilePath)}（仅管理员可读；")
+                              + Loc.T("外部脚本写接口需带 X-QC-Token）"));
         }
         else
         {
             // 说清楚"哪一半不能用了"，别让用户以为只是某条命令坏了
-            Console.Error.WriteLine("[WARN] 写凭据不可用，HTTP 写接口将一律拒绝：" + auth.Error);
-            Console.Error.WriteLine("       界面内的所有操作不受影响；/api/status 等只读口照常。"
-                                    + "脚本里只调 quit 的（stop.cmd / 安装器）也照常。");
-            Logging.FileLog.Note("写凭据不可用（HTTP 写接口已拒绝）：" + auth.Error);
+            Console.Error.WriteLine(Loc.T("[WARN] 写凭据不可用，HTTP 写接口将一律拒绝：") + auth.Error);
+            Console.Error.WriteLine(Loc.T("       界面内的所有操作不受影响；/api/status 等只读口照常。")
+                                    + Loc.T("脚本里只调 quit 的（stop.cmd / 安装器）也照常。"));
+            Logging.FileLog.Note(Loc.T("写凭据不可用（HTTP 写接口已拒绝）：") + auth.Error);
         }
 
         var server = new MiniHttpServer(port, req => Dispatch(req, fixtures), auth);
@@ -799,13 +811,13 @@ internal static class Program
                 // 辅助进程），绝不 taskkill —— 那条路会跳过 on_quit 把风扇卡住。
                 if (Elevation.IsElevated() && InstanceIsReadOnly(port))
                 {
-                    Console.WriteLine($"[elevate] 127.0.0.1:{port} 上跑的是只读实例，请它退出后接管……");
+                    Console.WriteLine(Loc.T($"[elevate] 127.0.0.1:{port} 上跑的是只读实例，请它退出后接管……"));
                     var (hOk, hDetail) = HandoverPort(port);
                     Console.WriteLine("[elevate] " + hDetail);
 
                     if (!hOk)
                     {
-                        Console.Error.WriteLine("[FATAL] 接管只读实例失败 —— " + hDetail);
+                        Console.Error.WriteLine(Loc.T("[FATAL] 接管只读实例失败 —— ") + hDetail);
                         return 3;
                     }
 
@@ -815,13 +827,13 @@ internal static class Program
                     }
                     catch (Exception ex2)
                     {
-                        Console.Error.WriteLine("[FATAL] 接管后仍无法监听 —— " + ex2.Message);
+                        Console.Error.WriteLine(Loc.T("[FATAL] 接管后仍无法监听 —— ") + ex2.Message);
                         return 3;
                     }
                 }
                 else
                 {
-                    Console.WriteLine($"已有一个控制中心在 127.0.0.1:{port} 上运行。");
+                    Console.WriteLine(Loc.T($"已有一个控制中心在 127.0.0.1:{port} 上运行。"));
                     if (!quietStart || hasOpenRequest)
                         OpenUi(state: null, port, page: uiPage);
                     return 0;
@@ -829,9 +841,9 @@ internal static class Program
             }
             else
             {
-                Console.Error.WriteLine($"[FATAL] 无法监听 127.0.0.1:{port} —— {ex.Message}");
-                Console.Error.WriteLine("        端口被占用？先跑一次 src\\verify-port.cmd 或 stop.cmd，"
-                                        + "\n        确认 8765 上没有残留实例（先跑 src\\verify-port.cmd 或 stop.cmd）。");
+                Console.Error.WriteLine(Loc.T($"[FATAL] 无法监听 127.0.0.1:{port} —— {ex.Message}"));
+                Console.Error.WriteLine(Loc.T("        端口被占用？先跑一次 src\\verify-port.cmd 或 stop.cmd，")
+                                        + Loc.T("\n        确认 8765 上没有残留实例（先跑 src\\verify-port.cmd 或 stop.cmd）。"));
                 return 3;
             }
         }
@@ -912,8 +924,8 @@ internal static class Program
                 onResume: () => state?.ResumeFromSleep("系统从睡眠 / 休眠恢复"));
 
             if (tray is null)
-                Console.Error.WriteLine("[WARN] 托盘图标没起来：" + trayError
-                                        + "\n       后端照常工作；界面仍可从开始菜单 / 桌面快捷方式重新打开。");
+                Console.Error.WriteLine(Loc.T("[WARN] 托盘图标没起来：") + trayError
+                                        + Loc.T("\n       后端照常工作；界面仍可从开始菜单 / 桌面快捷方式重新打开。"));
         }
 
         // ------------------------------------------------------------ 自启维护
@@ -960,7 +972,7 @@ internal static class Program
                                     || VendorStartup.ServiceSuppressed(svcNow);
                     if (taskLocked && svcLocked) return;
 
-                    Console.WriteLine("[vendor] 抑制态被改回来了，重新钉住……");
+                    Console.WriteLine(Loc.T("[vendor] 抑制态被改回来了，重新钉住……"));
                     var r = state.SetVendorBlock(true);
                     var logs = r["log"] is JsonArray l && l.Count > 0
                         ? string.Join("；", l.Select(x => x?.ToString()))
@@ -968,11 +980,11 @@ internal static class Program
                     var errs = r["errors"] is JsonArray e && e.Count > 0
                         ? "；失败：" + string.Join("；", e.Select(x => x?.ToString()))
                         : "";
-                    Console.WriteLine("[vendor] 抑制自启复核：" + logs + errs);
+                    Console.WriteLine(Loc.T("[vendor] 抑制自启复核：") + logs + errs);
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine("[vendor] 抑制自启复核异常：" + ex.Message);
+                    Console.WriteLine(Loc.T("[vendor] 抑制自启复核异常：") + ex.Message);
                 }
             });
         }
@@ -980,21 +992,21 @@ internal static class Program
         // ------------------------------------------------------------ 打开界面
         if (quietStart)
         {
-            Console.WriteLine(" 界面     : 未自动打开（--tray / 启动方式=托盘）；托盘左键可打开");
+            Console.WriteLine(Loc.T(" 界面     : 未自动打开（--tray / 启动方式=托盘）；托盘左键可打开"));
         }
         else
         {
             OpenUi(state, port, startupPage);
         }
 
-        Console.WriteLine($" 启动耗时 {sw.ElapsedMilliseconds} ms");
+        Console.WriteLine(Loc.T($" 启动耗时 {sw.ElapsedMilliseconds} ms"));
         Console.WriteLine();
-        Console.WriteLine($" API      : {url}api/status   （脚本与诊断用；界面不走 HTTP）");
+        Console.WriteLine(Loc.T($" API      : {url}api/status   （脚本与诊断用；界面不走 HTTP）"));
         // 没有控制台（双击启动 / 开机自启）时，"Ctrl+C" 这句话是错的 —— 那会儿唯一的
         // 正常退出方式是托盘菜单。GUI 子系统之后这条分支才真正用得上。
         Console.WriteLine(ConsoleHost.IsRealConsole()
-            ? " 退出     : Ctrl+C 或 POST /api/app/quit —— 关窗口只关界面，后端与托盘继续跑"
-            : " 退出     : 托盘图标右键 → 退出（或 POST /api/app/quit）—— 关窗口只关界面，后端与托盘继续跑");
+            ? Loc.T(" 退出     : Ctrl+C 或 POST /api/app/quit —— 关窗口只关界面，后端与托盘继续跑")
+            : Loc.T(" 退出     : 托盘图标右键 → 退出（或 POST /api/app/quit）—— 关窗口只关界面，后端与托盘继续跑"));
         Console.WriteLine();
 
         // `quit` 已在 server.Start() 之前建好（见上面那段注释）
@@ -1026,7 +1038,7 @@ internal static class Program
         try { state?.Fan.Stop(release: true); } catch { /* Ctrl+C 路径也交回 */ }
         server.Stop();
         state?.Dispose();
-        Console.WriteLine("[quit] 已退出（曲线若在跑，已交回 EC 固件：0x0206=0 + UFA=0xFF）");
+        Console.WriteLine(Loc.T("[quit] 已退出（曲线若在跑，已交回 EC 固件：0x0206=0 + UFA=0xFF）"));
         return 0;
     }
 
@@ -1043,12 +1055,12 @@ internal static class Program
         // 只能是"请它把窗口叫出来"。
         if (state is null && UiSignal.Trigger(port))
         {
-            Console.WriteLine(" 界面     : 已有实例在跑，已让它把窗口叫到前台");
+            Console.WriteLine(Loc.T(" 界面     : 已有实例在跑，已让它把窗口叫到前台"));
             return;
         }
 
         UiEntry.Show(state, page);
-        Console.WriteLine(" 界面     : 已打开 WPF 界面（关窗口即释放界面内存）");
+        Console.WriteLine(Loc.T(" 界面     : 已打开 WPF 界面（关窗口即释放界面内存）"));
     }
 
     /// <summary>解析 <c>--size 1320x880</c>。写错就当没写（用窗口默认尺寸），不抛。</summary>
@@ -1246,18 +1258,18 @@ internal static class Program
         var posts = all.Count(e => e.Method == "POST");
 
         Line();
-        Console.WriteLine(" Q-Control 控制中心 · C# 后端   [P8 · 主端口 8765 · 风扇默认交回 EC]");
-        Console.WriteLine($" 版本     : {AppState.AppVersion}");
+        Console.WriteLine(Loc.T(" Q-Control 控制中心 · C# 后端   [P8 · 主端口 8765 · 风扇默认交回 EC]"));
+        Console.WriteLine(Loc.T($" 版本     : {AppState.AppVersion}"));
         Line();
-        Console.WriteLine($" 端口     : {port}   （{(port == DefaultPort ? "主端口" : "非默认端口")}）");
+        Console.WriteLine(Loc.T($" 端口     : {port}   （{(port == DefaultPort ? "主端口" : "非默认端口")}）"));
         Console.WriteLine($" 路由     : {Router.Count} 条（GET {gets} / POST {posts}）");
-        Console.WriteLine($" 契约样本 : {fixturesDir}");
+        Console.WriteLine(Loc.T($" 契约样本 : {fixturesDir}"));
 
         var report = fixtures.Report(["status", "hardware", "history", "power_plans",
             "fancurve", "gpu_info", "gpu_oc", "app_settings", "vendor_state",
             "osd", "device", "model", "app_about", "app_log_usage", "app_update"]).ToList();
         var okCount = report.Count(r => r.Ok);
-        Console.WriteLine($" 桩数据   : {okCount}/{report.Count} 就位"
+        Console.WriteLine(Loc.T($" 桩数据   : {okCount}/{report.Count} 就位")
             + (okCount < report.Count
                 ? "   ⚠️ " + string.Join(", ", report.Where(r => !r.Ok).Select(r => r.Name))
                 : ""));
@@ -1265,24 +1277,24 @@ internal static class Program
         // 权限一行要显式：非管理员时所有写操作都会 403，界面上体现为"点了没反应"。
         // 启动横幅里先说清，用户才知道该去点 UAC 而不是查功能。
         Console.WriteLine(Elevation.IsElevated()
-            ? " 权限     : 管理员（EC 可写）"
-            : " 权限     : 非管理员 — 只读（EC 写会 403；--no-elevate 下就是这样）");
+            ? Loc.T(" 权限     : 管理员（EC 可写）")
+            : Loc.T(" 权限     : 非管理员 — 只读（EC 写会 403；--no-elevate 下就是这样）"));
         Console.WriteLine(modelPath is null
-            ? " 数据源   : 纯桩（GET 全是旧快照）"
-            : " 数据源   : 真数据 — /api/status 与 /api/model 现算");
+            ? Loc.T(" 数据源   : 纯桩（GET 全是旧快照）")
+            : Loc.T(" 数据源   : 真数据 — /api/status 与 /api/model 现算"));
         // 条数**现算**，别再写死数字（加一条 POST 就会变成假话）
-        Console.WriteLine($" 写操作   : {posts}/{posts} 条 POST 已接真"
-                          + "（GPU 超频/重启 需要管理员，没权限会如实报原因）");
-        Console.WriteLine(" 诊断     : /api/debug/pawnio 已接真（ring0 通道 / PCH 路线 / 各项读数命中）");
-        Console.WriteLine(" 内存     : 关窗与空闲时归还工作集（/api/debug/mem 看拆账，/mem/trim 手动收一次）");
-        Console.WriteLine(" 风扇曲线 : 默认交回 EC 固件；在散热页打开「自定义风扇」后才由软件曲线接管"
-                          + "（失败每 30 秒自动重试）");
+        Console.WriteLine(Loc.T($" 写操作   : {posts}/{posts} 条 POST 已接真")
+                          + Loc.T("（GPU 超频/重启 需要管理员，没权限会如实报原因）"));
+        Console.WriteLine(Loc.T(" 诊断     : /api/debug/pawnio 已接真（ring0 通道 / PCH 路线 / 各项读数命中）"));
+        Console.WriteLine(Loc.T(" 内存     : 关窗与空闲时归还工作集（/api/debug/mem 看拆账，/mem/trim 手动收一次）"));
+        Console.WriteLine(Loc.T(" 风扇曲线 : 默认交回 EC 固件；在散热页打开「自定义风扇」后才由软件曲线接管")
+                          + Loc.T("（失败每 30 秒自动重试）"));
         Console.WriteLine(FileLog.Active
-            ? $" 日志     : {FileLog.CurrentPath}   （每行落盘，保留 {FileLog.KeepDays} 天）"
-            : $" 日志     : 未启用（{FileLog.OffReason ?? "目录不可写"} → 只输出到控制台）");
+            ? Loc.T($" 日志     : {FileLog.CurrentPath}   （每行落盘，保留 {FileLog.KeepDays} 天）")
+            : Loc.T($" 日志     : 未启用（{FileLog.OffReason ?? "目录不可写"} → 只输出到控制台）"));
         Console.WriteLine();
-        Console.WriteLine(" ⚠️ 开机自启入口全机唯一（任务名 QControl），当前指向本程序："
-                          + "\n    被别的程序抢走时，下次开机跑起来的就是它。");
+        Console.WriteLine(Loc.T(" ⚠️ 开机自启入口全机唯一（任务名 QControl），当前指向本程序：")
+                          + Loc.T("\n    被别的程序抢走时，下次开机跑起来的就是它。"));
         Line();
     }
 
@@ -1328,28 +1340,28 @@ internal static class SelfTest
     public static int Run(StubData fixtures)
     {
         Console.WriteLine(new string('=', 66));
-        Console.WriteLine(" P1 契约自检");
+        Console.WriteLine(Loc.T(" P1 契约自检"));
         Console.WriteLine(new string('=', 66));
 
         // ---- [1] 路由清单 ----
         Console.WriteLine();
-        Console.WriteLine("[1] 冻结的路由");
+        Console.WriteLine(Loc.T("[1] 冻结的路由"));
         var all = Router.AllEndpoints.OrderBy(e => e.Method).ThenBy(e => e.Path).ToList();
         foreach (var e in all)
             Console.WriteLine($"  {e.Method,-5} {e.Path,-32} {e.Notes}");
-        Console.WriteLine($"  合计 {all.Count} 条（GET {all.Count(x => x.Method == "GET")}"
+        Console.WriteLine(Loc.T($"  合计 {all.Count} 条（GET {all.Count(x => x.Method == "GET")}")
                           + $" / POST {all.Count(x => x.Method == "POST")}）");
 
         // ---- [2] DTO 往返 ----
         Console.WriteLine();
-        Console.WriteLine("[2] DTO 往返一致性（JSON → DTO → JSON，逐字段比对）");
+        Console.WriteLine(Loc.T("[2] DTO 往返一致性（JSON → DTO → JSON，逐字段比对）"));
         var failed = 0;
         var totalFields = 0;
         foreach (var (fixture, dto) in Cases)
         {
             if (!fixtures.TryGet(fixture, out var raw))
             {
-                Console.WriteLine($"  [FAIL] {fixture,-14} 样本缺失");
+                Console.WriteLine(Loc.T($"  [FAIL] {fixture,-14} 样本缺失"));
                 failed++;
                 continue;
             }
@@ -1369,17 +1381,17 @@ internal static class SelfTest
                 totalFields += original.Count;
                 if (missing.Count == 0 && extra.Count == 0 && differ.Count == 0)
                 {
-                    Console.WriteLine($"  [ OK ] {fixture,-14} {original.Count,4} 个字段全部往返一致");
+                    Console.WriteLine(Loc.T($"  [ OK ] {fixture,-14} {original.Count,4} 个字段全部往返一致"));
                 }
                 else
                 {
                     failed++;
-                    Console.WriteLine($"  [FAIL] {fixture,-14} 缺失 {missing.Count} / 多出 {extra.Count}"
-                                      + $" / 值不同 {differ.Count}");
-                    foreach (var k in missing.Take(6)) Console.WriteLine($"         缺失 {k}");
-                    foreach (var k in extra.Take(6)) Console.WriteLine($"         多出 {k}");
+                    Console.WriteLine(Loc.T($"  [FAIL] {fixture,-14} 缺失 {missing.Count} / 多出 {extra.Count}")
+                                      + Loc.T($" / 值不同 {differ.Count}"));
+                    foreach (var k in missing.Take(6)) Console.WriteLine(Loc.T($"         缺失 {k}"));
+                    foreach (var k in extra.Take(6)) Console.WriteLine(Loc.T($"         多出 {k}"));
                     foreach (var k in differ.Take(6))
-                        Console.WriteLine($"         不同 {k}: 原 {original[k]} → 回 {back[k]}");
+                        Console.WriteLine(Loc.T($"         不同 {k}: 原 {original[k]} → 回 {back[k]}"));
                 }
             }
             catch (Exception ex)
@@ -1393,8 +1405,8 @@ internal static class SelfTest
         Console.WriteLine();
         Console.WriteLine(new string('=', 66));
         Console.WriteLine(failed == 0
-            ? $" => 通过：{all.Count} 条路由冻结，{totalFields} 个字段零丢失"
-            : $" => 不通过：{failed} 项失败");
+            ? Loc.T($" => 通过：{all.Count} 条路由冻结，{totalFields} 个字段零丢失")
+            : Loc.T($" => 不通过：{failed} 项失败"));
         Console.WriteLine(new string('=', 66));
         return failed == 0 ? 0 : 1;
     }

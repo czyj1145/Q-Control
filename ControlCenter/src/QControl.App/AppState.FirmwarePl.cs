@@ -47,7 +47,7 @@ public sealed partial class AppState
             }
             catch (Exception e)
             {
-                Console.Error.WriteLine($"[perf] 读不了 stock-pl.json（{e.Message}）：开机观测先只放内存里");
+                Console.Error.WriteLine(Loc.T($"[perf] 读不了 stock-pl.json（{e.Message}）：开机观测先只放内存里"));
             }
             return _firmwareBook ??= FirmwarePlBook.NewBook();
         }
@@ -67,7 +67,7 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"[perf] 写不了 stock-pl.json（{e.Message}）：本次观测没留下");
+            Console.Error.WriteLine(Loc.T($"[perf] 写不了 stock-pl.json（{e.Message}）：本次观测没留下"));
         }
     }
 
@@ -110,15 +110,15 @@ public sealed partial class AppState
 
             if (!fresh)
             {
-                Console.WriteLine($"[perf] 开机快照跳过：本次开机已经跑过一次（系统已运行 {upSec / 60} 分钟），"
-                                  + "现在读到的可能是我们自己上次写进去的值");
+                Console.WriteLine(Loc.T($"[perf] 开机快照跳过：本次开机已经跑过一次（系统已运行 {upSec / 60} 分钟），")
+                                  + Loc.T("现在读到的可能是我们自己上次写进去的值"));
                 return;
             }
 
             if (_device.FirmwarePl() is { } known)
             {
-                Console.WriteLine($"[perf] 开机快照跳过：机型档案已记录固件墙 {known.Pl1} / {known.Pl2} W"
-                                  + "（作者实测值优先于本机观测）");
+                Console.WriteLine(Loc.T($"[perf] 开机快照跳过：机型档案已记录固件墙 {known.Pl1} / {known.Pl2} W")
+                                  + Loc.T("（作者实测值优先于本机观测）"));
                 return;
             }
 
@@ -129,19 +129,19 @@ public sealed partial class AppState
             //    （用户报「TS 的配置怎么显示在我们的 CPU 配置里」就是这么来的）。
             if (QControl.Hal.Msr.ThrottleStopGuard.IsRunning())
             {
-                Console.WriteLine("[perf] 开机快照跳过：ThrottleStop 正在运行，此刻 MSR 里是它的设定、不是固件墙");
+                Console.WriteLine(Loc.T("[perf] 开机快照跳过：ThrottleStop 正在运行，此刻 MSR 里是它的设定、不是固件墙"));
                 return;
             }
 
             if (QControl.Hal.Msr.PkgPowerLimitMsr.Read() is not { } pl)
             {
-                Console.WriteLine("[perf] 开机快照跳过：读不到 MSR 0x610（没提权 / 模块不可用）");
+                Console.WriteLine(Loc.T("[perf] 开机快照跳过：读不到 MSR 0x610（没提权 / 模块不可用）"));
                 return;
             }
 
             if (!CpuFirmwarePl.IsPlausible(pl.Pl1Watts, pl.Pl2Watts))
             {
-                Console.WriteLine($"[perf] 开机快照跳过：读到的 {pl.Pl1Watts} / {pl.Pl2Watts} W 不合理");
+                Console.WriteLine(Loc.T($"[perf] 开机快照跳过：读到的 {pl.Pl1Watts} / {pl.Pl2Watts} W 不合理"));
                 return;
             }
 
@@ -149,7 +149,7 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            Console.WriteLine($"[perf] 开机快照失败（不影响运行）：{e.Message}");
+            Console.WriteLine(Loc.T($"[perf] 开机快照失败（不影响运行）：{e.Message}"));
         }
     }
 
@@ -162,10 +162,10 @@ public sealed partial class AppState
 
         SaveBook();
         var after = FirmwarePlBook.Get(Book, _device.Id);
-        Console.WriteLine($"[perf] 记下本机固件墙观测：{pl1} / {pl2} W"
-                          + $"（来源 {source}，累计 {after?.Samples ?? 1} 次"
+        Console.WriteLine(Loc.T($"[perf] 记下本机固件墙观测：{pl1} / {pl2} W")
+                          + Loc.T($"（来源 {source}，累计 {after?.Samples ?? 1} 次")
                           + (before is { } b && (b.Pl1 != pl1 || b.Pl2 != pl2)
-                                ? $"，旧值 {b.Pl1} / {b.Pl2} W 已留在 prev 里"
+                                ? Loc.T($"，旧值 {b.Pl1} / {b.Pl2} W 已留在 prev 里")
                                 : "")
                           + "）");
     }

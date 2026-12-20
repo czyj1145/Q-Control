@@ -64,7 +64,7 @@ public sealed partial class AppState
         if (!on)
         {
             SaveGpuOcPreset(false, GpuOcAutoPref.Core, GpuOcAutoPref.Mem);
-            Console.WriteLine("[gpu-oc] 已关闭「重启后自动应用」：开机 / 唤醒不再写驱动");
+            Console.WriteLine(Loc.T("[gpu-oc] 已关闭「重启后自动应用」：开机 / 唤醒不再写驱动"));
             return new JsonObject { ["ok"] = true, ["enabled"] = false, ["applied"] = false };
         }
 
@@ -95,7 +95,7 @@ public sealed partial class AppState
         if (!live && !cfg.HasLast)
         {
             var why = Str(cap["error"]) ?? "未知原因";
-            Console.WriteLine("[gpu-oc] 开启「重启后自动应用」失败：读不到显卡（" + why + "）");
+            Console.WriteLine(Loc.T("[gpu-oc] 开启「重启后自动应用」失败：读不到显卡（") + why + "）");
             return new JsonObject
             {
                 ["ok"] = false,
@@ -108,10 +108,10 @@ public sealed partial class AppState
 
         var noop = core == 0 && mem == 0;
         Console.WriteLine(noop
-            ? "[gpu-oc] 已开启「重启后自动应用」，但当前偏移是 0 / 0（先把滑块拖到想要的值并点「应用」）"
-            : $"[gpu-oc] 已开启「重启后自动应用」："
-              + (reused ? "沿用上次生效值" : "记下当前生效值")
-              + $" 核心 {Signed(core)} / 显存 {Signed(mem)} MHz");
+            ? Loc.T("[gpu-oc] 已开启「重启后自动应用」，但当前偏移是 0 / 0（先把滑块拖到想要的值并点「应用」）")
+            : Loc.T($"[gpu-oc] 已开启「重启后自动应用」：")
+              + (reused ? Loc.T("沿用上次生效值") : Loc.T("记下当前生效值"))
+              + Loc.T($" 核心 {Signed(core)} / 显存 {Signed(mem)} MHz"));
 
         return new JsonObject
         {
@@ -157,9 +157,9 @@ public sealed partial class AppState
             core, mem);
 
         Console.WriteLine(targetChanged
-            ? $"[gpu-oc] 记住的超频值已跟着更新：核心 {Signed(core)} / 显存 {Signed(mem)} MHz"
-            : $"[gpu-oc] 已记下最后生效值：核心 {Signed(core)} / 显存 {Signed(mem)} MHz"
-              + "（「重启后自动应用」关着，开机不会写）");
+            ? Loc.T($"[gpu-oc] 记住的超频值已跟着更新：核心 {Signed(core)} / 显存 {Signed(mem)} MHz")
+            : Loc.T($"[gpu-oc] 已记下最后生效值：核心 {Signed(core)} / 显存 {Signed(mem)} MHz")
+              + Loc.T("（「重启后自动应用」关着，开机不会写）"));
     }
 
     /// <summary>
@@ -194,7 +194,7 @@ public sealed partial class AppState
                 }
                 catch (Exception e)
                 {
-                    Console.Error.WriteLine($"[gpu-oc] {why}异常：{e.Message}");
+                    Console.Error.WriteLine(Loc.T($"[gpu-oc] {why}异常：{e.Message}"));
                     return;
                 }
             }
@@ -221,7 +221,7 @@ public sealed partial class AppState
             if (_skipReplayForCrash)
             {
                 if (!quiet)
-                    Console.WriteLine($"[gpu-oc] {why}跳过：上次运行以崩溃结束，已关闭「重启后自动应用」");
+                    Console.WriteLine(Loc.T($"[gpu-oc] {why}跳过：上次运行以崩溃结束，已关闭「重启后自动应用」"));
                 return new JsonObject
                 {
                     ["ok"] = true,
@@ -242,7 +242,7 @@ public sealed partial class AppState
             {
                 // 没开启这条不该刷日志（每台机器每次开机一行废话）；其余跳过原因值得留痕。
                 // 看护线程（quiet）连"已经是这组值"也不打 —— 那是它的常态。
-                if (cfg.Enabled && !quiet) Console.WriteLine($"[gpu-oc] {why}跳过：{plan.Why}");
+                if (cfg.Enabled && !quiet) Console.WriteLine(Loc.T($"[gpu-oc] {why}跳过：{plan.Why}"));
                 return new JsonObject { ["ok"] = true, ["applied"] = false, ["why"] = plan.Why };
             }
 
@@ -250,8 +250,8 @@ public sealed partial class AppState
             var applied = res["ok"] is JsonValue rv && rv.TryGetValue<bool>(out var r) && r;
 
             Console.WriteLine(applied
-                ? $"[gpu-oc] {why}已写回：{plan.Why}"
-                : $"[gpu-oc] {why}失败：{Str(res["error"]) ?? "驱动拒绝写入"}（下次开机 / 唤醒会再试）");
+                ? Loc.T($"[gpu-oc] {why}已写回：{plan.Why}")
+                : Loc.T($"[gpu-oc] {why}失败：{Str(res["error"]) ?? "驱动拒绝写入"}（下次开机 / 唤醒会再试）"));
 
             res["applied"] = applied;
             res["why"] = plan.Why;
@@ -259,7 +259,7 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            Console.Error.WriteLine($"[gpu-oc] {why}异常：{e.Message}");
+            Console.Error.WriteLine(Loc.T($"[gpu-oc] {why}异常：{e.Message}"));
             return new JsonObject { ["ok"] = false, ["applied"] = false, ["error"] = e.Message };
         }
         finally

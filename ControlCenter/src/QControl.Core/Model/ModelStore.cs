@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using QControl.Core.Localization;
 
 namespace QControl.Core.Model;
 
@@ -125,7 +126,7 @@ public sealed class ModelStore
         if (now - _lastWaitLog < 5) return;
         _lastWaitLog = now;
         Console.Error.WriteLine(
-            $"[model] 等配置锁 {waited:0.0} 秒才进 {op}，线程 {Environment.CurrentManagedThreadId}：");
+            Loc.T($"[model] 等配置锁 {waited:0.0} 秒才进 {op}，线程 {Environment.CurrentManagedThreadId}："));
         var frames = Environment.StackTrace.Split('\n');
         for (var i = 1; i < Math.Min(frames.Length, 10); i++)
             if (!string.IsNullOrWhiteSpace(frames[i]))

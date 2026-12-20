@@ -37,13 +37,13 @@ internal static class Launcher
         try
         {
             Process.Start(psi);
-            Log.Info("已启动主程序：" + exe + (args.Count > 0 ? " " + psi.Arguments : ""));
+            Log.Info(UiLoc.T("已启动主程序：") + exe + (args.Count > 0 ? " " + psi.Arguments : ""));
             error = "";
             return true;
         }
         catch (Exception ex)
         {
-            Log.Error("启动主程序失败：" + exe, ex);
+            Log.Error(UiLoc.T("启动主程序失败：") + exe, ex);
             error = UiLoc.T("启动主程序失败：") + ex.Message;
             return false;
         }

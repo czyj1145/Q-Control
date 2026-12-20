@@ -5,6 +5,7 @@ using QControl.Core.Model;
 using QControl.Core.Safety;
 using QControl.Hal.Sys;
 using QControl.Hal.Wmi;
+using QControl.Core.Localization;
 
 namespace QControl.Hal.Ec;
 
@@ -499,8 +500,8 @@ public sealed class EcHal : IDisposable
         Exchange(EcCommand.Write(sub, EcArgs.Empty.With(EcSlot.D4, a6)));
 
         var persisted = persist && OemWinKey.Sync(locked);
-        Console.WriteLine($"[winkey] EC 0x{sub:X4} 写 a6={a6}（{(locked ? "锁定" : "解锁")}）"
-                          + (persist ? $"，注册表{(persisted ? "已同步" : "未同步")}" : "，未落盘"));
+        Console.WriteLine(Loc.T($"[winkey] EC 0x{sub:X4} 写 a6={a6}（{(locked ? "锁定" : "解锁")}）")
+                          + (persist ? Loc.T($"，注册表{(persisted ? "已同步" : "未同步")}") : Loc.T("，未落盘")));
         return new JsonObject
         {
             ["ok"] = true,
@@ -908,8 +909,8 @@ public sealed class EcHal : IDisposable
                 if (e is EcTransportException { NoResponse: true })
                 {
                     if (_sysBlocked is null)
-                        Console.Error.WriteLine($"[ec] 0x{_ec.SysSub:X4} 没有得到应答（{e.Message}）："
-                                                + "已停止读取 SYS 路，重启控制中心后重试一次");
+                        Console.Error.WriteLine(Loc.T($"[ec] 0x{_ec.SysSub:X4} 没有得到应答（{e.Message}）：")
+                                                + Loc.T("已停止读取 SYS 路，重启控制中心后重试一次"));
                     _sysBlocked = e.Message;
                 }
             }
@@ -1377,7 +1378,7 @@ public sealed class EcHal : IDisposable
         catch (Exception e)
         {
             Console.Error.WriteLine(
-                "[ec] UFA 写失败后交回固件也失败（EC 里的接管标志只能靠重启/睡眠唤醒复位）：" + e.Message);
+                Loc.T("[ec] UFA 写失败后交回固件也失败（EC 里的接管标志只能靠重启/睡眠唤醒复位）：") + e.Message);
         }
     }
 

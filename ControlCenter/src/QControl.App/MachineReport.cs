@@ -81,9 +81,9 @@ internal static partial class MachineReport
         {
             stage(label);
             var sw = Stopwatch.StartNew();
-            Console.WriteLine($"[adopt] 开始：{label}");
+            Console.WriteLine(Loc.T($"[adopt] 开始：{label}"));
             work();
-            Console.WriteLine($"[adopt] 完成：{label}（{sw.ElapsedMilliseconds} ms）");
+            Console.WriteLine(Loc.T($"[adopt] 完成：{label}（{sw.ElapsedMilliseconds} ms）"));
         }
 
         Step("读应用信息…", () => report["app"] = AppBlock(st, version));

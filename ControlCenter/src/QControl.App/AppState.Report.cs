@@ -438,11 +438,11 @@ public sealed partial class AppState
             var stop = _fan.Stop(release: true);
             var released = stop["released"] is JsonValue rv && rv.TryGetValue<bool>(out var rb) ? rb : (bool?)null;
             if (released == true)
-                Console.WriteLine("[adopt] 自定义风扇已暂停并交回 EC 固件（采完自动恢复，转速由固件自己调）");
+                Console.WriteLine(Loc.T("[adopt] 自定义风扇已暂停并交回 EC 固件（采完自动恢复，转速由固件自己调）"));
             else
-                Console.Error.WriteLine("[adopt] 自定义风扇已暂停，但交回固件没成功（"
-                    + (Str(stop["last_error"]) ?? "原因未知")
-                    + "）—— 采集期间风扇可能停在原转速，靠转速的判据会打折");
+                Console.Error.WriteLine(Loc.T("[adopt] 自定义风扇已暂停，但交回固件没成功（")
+                    + (Str(stop["last_error"]) ?? Loc.T("原因未知"))
+                    + Loc.T("）—— 采集期间风扇可能停在原转速，靠转速的判据会打折"));
         }
 
         try
@@ -465,12 +465,12 @@ public sealed partial class AppState
                 {
                     var back = _fan.Start();
                     Console.WriteLine(back["ok"] is JsonValue okv && okv.TryGetValue<bool>(out var okb) && okb
-                        ? "[adopt] 采集结束，自定义风扇已恢复"
-                        : "[adopt] 采集结束，自定义风扇恢复失败：" + (Str(back["error"]) ?? "未知原因"));
+                        ? Loc.T("[adopt] 采集结束，自定义风扇已恢复")
+                        : Loc.T("[adopt] 采集结束，自定义风扇恢复失败：") + (Str(back["error"]) ?? Loc.T("未知原因")));
                 }
                 catch (Exception e)
                 {
-                    Console.Error.WriteLine("[adopt] 恢复自定义风扇失败：" + e.Message);
+                    Console.Error.WriteLine(Loc.T("[adopt] 恢复自定义风扇失败：") + e.Message);
                 }
             }
 
@@ -951,7 +951,7 @@ public sealed partial class AppState
         if (_winEcLocked)
         {
             try { _ec.SetWinKeyLock(locked: false); }
-            catch (Exception e) { Console.Error.WriteLine($"[winkey] 退出时解锁失败：{e.Message}"); }
+            catch (Exception e) { Console.Error.WriteLine(Loc.T($"[winkey] 退出时解锁失败：{e.Message}")); }
         }
         // 插电探测只是线程池定时器，先收掉；它不持有 EC / 传感器句柄。
         try { _acProbe?.Dispose(); } catch { /* 退出路径不抛 */ }
