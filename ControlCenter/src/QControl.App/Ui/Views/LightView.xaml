@@ -11,7 +11,8 @@
       左：分区 tab 在最上；键盘示意图居中（占满剩下的高度）；**四颗模式按钮压在底部**
           （办公 / 游戏 / 狂暴 / 自定义，图标在上、名字在下，与原厂那一排一致）；
       右：一整块独立面板（Panel2 底），从上到下 =
-          ① 三格：灯光开关 / 分区联动 / 恢复默认（控件在上、文字在下）
+          ① 顶栏：灯光总开关 / 分区联动·灯珠联动（二选一，按选中目标） / 神光同步全同步总开关 / 恢复默认
+             （控件在上、文字在下；不适用项由 code-behind 收掉并改列数）
           ② 灯效四个图标横排（常亮 / 呼吸 / 多彩循环 / 流光溢彩）
           ③ 大色盘 + 一排预设纯色
           ④ 亮度（左标签、右大号数字）+ 满宽滑块
@@ -117,11 +118,11 @@
                       内容一超高就被裁剪（滑块、色值直接看不见）；现在超高就撑高卡片、出滚动条。 -->
               <StackPanel x:Name="Ctl" VerticalAlignment="Center">
 
-                <!-- ① 三格：控件在上、文字在下。两颗联动**按当前选中目标二选一**（键盘 → 分区联动；
-                     选 Logo / 尾灯 → 灯珠联动），只有一颗灯珠的机器选中它时两个都不摆
-                     （code-behind 同时改列数，不留空位）。键盘有流光溢彩、灯珠没有，
-                     两条灯路的联动语义不一样，不能并排摆成两颗同级的开关。 -->
-                <UniformGrid x:Name="TopGrid" Columns="3" Height="56">
+                <!-- ① 顶栏最多四格：灯光总开关 / 联动（按选中目标二选一：键盘 → 分区联动；
+                     选 Logo / 尾灯 → 灯珠联动）/ 神光同步全同步总开关 / 恢复默认。
+                     后两路联动各自按可调目标数决定摆不摆，「神光同步」在可调目标超过一路时摆，
+                     code-behind 同时改列数，不留空位。 -->
+                <UniformGrid x:Name="TopGrid" Columns="4" Height="56">
                   <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                     <ctrl:SwitchButton x:Name="LightSwitch" Style="{StaticResource SwitchButton}"
                                        HorizontalAlignment="Center" Click="Light_Click"
@@ -139,6 +140,12 @@
                                        HorizontalAlignment="Center" Click="LightSync_Click"
                                        ToolTip="{loc:T X0168}"/>
                     <TextBlock Text="{loc:T X0167}" Style="{StaticResource KbCellText}"/>
+                  </StackPanel>
+                  <StackPanel x:Name="SecAllSync" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <ctrl:SwitchButton x:Name="FullSyncSwitch" Style="{StaticResource SwitchButton}"
+                                       HorizontalAlignment="Center" Click="FullSync_Click"
+                                       ToolTip="{loc:T X0244}"/>
+                    <TextBlock Text="{loc:T X0243}" Style="{StaticResource KbCellText}"/>
                   </StackPanel>
                   <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                     <ctrl:CardButton x:Name="ResetButton" Style="{StaticResource KbGhost}"

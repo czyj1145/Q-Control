@@ -11,13 +11,18 @@ namespace QControl.App.Ui;
 /// <summary>
 /// 已保存的背光（`presets.backlight`）。<c>Zones</c> 恒为 3 项，下标 = 界面 A/B/C（EC 地址 5/4/3）。
 /// <c>Effect</c> 是 EC 灯效码（常亮 1 / 呼吸 3 / 多彩循环 6 / 流光溢彩 7），null = 配置里没有。
-/// <c>Sync</c> = 分区联动（原厂叫神光同步）：开启后调任一区，其余分区跟着变；配置里缺省 false。
+/// <c>Sync</c> = 分区联动：开启后调任一区，其余键盘分区跟着变；配置里缺省 false。
+/// <c>SyncLights</c> = 灯珠联动：Logo 与尾灯同色；<c>SyncAll</c> = 神光同步全同步总开关：
+/// 键盘分区、Logo 灯与尾灯全部同色（与上面两项并存，开启时覆盖它们）。
+/// <c>Power</c> = 灯光总开关（`presets.backlight.enabled`，缺省 true；关闭时写灯效码 0 锁定）。
 /// </summary>
 internal readonly record struct BacklightPreset(int[][] Zones, long? Effect, bool Sync,
                                                int[]? Logo = null, int[]? Tail = null,
                                                long? Level = null,
                                                long? LogoEffect = null, long? TailEffect = null,
-                                               bool SyncLights = false);
+                                               bool SyncLights = false,
+                                               bool SyncAll = false,
+                                               bool Power = true);
 
 /// <summary>
 /// WPF 界面的数据入口 —— **进程内直读**，不走 HTTP。
@@ -752,6 +757,8 @@ internal sealed class LocalApi
         long? logoEff;
         long? tailEff;
         bool syncLights;
+        bool syncAll;
+        bool power;
         try
         {
             // ⚠️ 整段读配置都要持 SyncRoot：后台重放线程（ApplyBacklightForMode /
@@ -794,6 +801,8 @@ internal sealed class LocalApi
                 logoEff = NumOf(model.Get("backlight", "logo_effect")) is { } le ? (long)Math.Round(le) : (long?)null;
                 tailEff = NumOf(model.Get("backlight", "tail_effect")) is { } te ? (long)Math.Round(te) : (long?)null;
                 syncLights = SyncLightsOn(model);
+                syncAll = SyncAllOn(model);
+                power = PowerOn(model);
             }
         }
         catch
@@ -804,10 +813,12 @@ internal sealed class LocalApi
             logoEff = null;
             tailEff = null;
             syncLights = false;
+            syncAll = false;
+            power = true;
         }
 
         return new BacklightPreset(zones, effect, sync, logo, tail, null, logoEff, tailEff,
-                                   syncLights);
+                                   syncLights, syncAll, power);
     }
 
     /// <summary>
@@ -866,11 +877,17 @@ internal sealed class LocalApi
         var addrs = KbZoneAddrs;
         BacklightProfile? profile;
         bool sync;
+        bool syncLights;
+        bool syncAll;
+        bool power;
         lock (model.SyncRoot)
         {
             // 后台重放线程会改同一棵 presets 树（见 SavedBacklight 的说明）
             profile = QControl.Core.Devices.BacklightModes.ForMode(model.Presets, mode, maxZones);
             sync = SyncOn(model);
+            syncLights = SyncLightsOn(model);
+            syncAll = SyncAllOn(model);
+            power = PowerOn(model);
         }
         if (profile is null) return null;
 
@@ -882,7 +899,7 @@ internal sealed class LocalApi
         }
         return new BacklightPreset(zones, profile.Effect, sync, profile.Logo, profile.Tail,
                                    profile.Level, profile.LogoEffect, profile.TailEffect,
-                                   SyncLightsOn(model));
+                                   syncLights, syncAll, power);
     }
 
     /// <summary>
@@ -920,6 +937,17 @@ internal sealed class LocalApi
     /// </summary>
     private static bool SyncLightsOn(QControl.Core.Model.ModelStore model)
         => model.Get("backlight", "sync_lights") is JsonValue sv && sv.TryGetValue<bool>(out var b) && b;
+
+    /// <summary>
+    /// 神光同步全同步总开关（`presets.backlight.sync_all`）：开启后键盘分区、Logo 灯与尾灯
+    /// 全部同色；与分区联动 / 灯珠联动并存，缺省 false。
+    /// </summary>
+    private static bool SyncAllOn(QControl.Core.Model.ModelStore model)
+        => model.Get("backlight", "sync_all") is JsonValue sv && sv.TryGetValue<bool>(out var b) && b;
+
+    /// <summary>灯光总开关（`presets.backlight.enabled`）：缺键视为开；false 时 EC 写入被锁定为灯效码 0。</summary>
+    private static bool PowerOn(QControl.Core.Model.ModelStore model)
+        => !(model.Get("backlight", "enabled") is JsonValue ev && ev.TryGetValue<bool>(out var on) && !on);
 
     /// <summary>
     /// 界面 tab 顺序对应的 EC 地址，**数量 = 配置里的分区数**（1~N，不再固定三区）。

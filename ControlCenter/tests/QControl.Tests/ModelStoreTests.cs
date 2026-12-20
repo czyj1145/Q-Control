@@ -49,6 +49,30 @@ public sealed class ModelStoreTests : IDisposable
         Assert.True(NewStore().Get("backlight", "sync")!.GetValue<bool>());
     }
 
+    [Fact]
+    public void BacklightLinkKeepsSyncLightsAndSyncAllIndependent()
+    {
+        var m = NewStore();
+        m.Set(["backlight"], new JsonObject { ["sync"] = false, ["sync_lights"] = true, ["sync_all"] = false });
+        Assert.True(m.SetBacklightLink("sync_all", true).Ok);
+        Assert.True(m.Get("backlight", "sync_all")!.GetValue<bool>());
+        Assert.False(m.Get("backlight", "sync")!.GetValue<bool>());
+        Assert.True(m.Get("backlight", "sync_lights")!.GetValue<bool>());
+        Assert.True(NewStore().Get("backlight", "sync_all")!.GetValue<bool>());
+        Assert.True(m.SetBacklightLink("sync_lights", false).Ok);
+        Assert.False(m.Get("backlight", "sync_lights")!.GetValue<bool>());
+        Assert.True(m.Get("backlight", "sync_all")!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void BacklightMasterSwitchDefaultsOnAndPersistsOff()
+    {
+        var m = NewStore();
+        Assert.Null(m.Get("backlight", "enabled"));
+        Assert.True(m.Set(["backlight", "enabled"], JsonValue.Create(false)).Ok);
+        Assert.False(NewStore().Get("backlight", "enabled")!.GetValue<bool>());
+    }
+
     // ---------------------------------------------------------------- 首次运行
 
     [Fact]

@@ -431,10 +431,13 @@ public sealed class ModelStore
 
     public JsonNode? Get(params string[] path) => Get(null, path);
 
-    /// <summary>保存联动标志。落盘失败时保留原值，刷新界面时不会读到未保存的开关。</summary>
+    /// <summary>
+    /// 保存联动标志（`sync` 分区联动 / `sync_lights` 灯珠联动 / `sync_all` 神光同步总开关）。
+    /// 只写点名的那个键；落盘失败时保留原值，刷新界面时不会读到未保存的开关。
+    /// </summary>
     public SetResult SetBacklightLink(string key, bool enabled)
     {
-        if (key is not ("sync" or "sync_lights")) return SetResult.Fail("未知灯效联动开关");
+        if (key is not ("sync" or "sync_lights" or "sync_all")) return SetResult.Fail("未知灯效联动开关");
         using (Gate())
         {
             var previous = _presets["backlight"]?.DeepClone();

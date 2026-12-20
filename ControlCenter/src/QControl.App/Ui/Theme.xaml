@@ -1377,7 +1377,7 @@
     </Setter>
   </Style>
 
-  <!-- 三格下方的说明文字（灯光 / 分区联动 / 恢复默认） -->
+  <!-- 三格下方的说明文字（灯光 / 神光同步 / 恢复默认） -->
   <Style x:Key="KbCellText" TargetType="TextBlock">
     <Setter Property="FontSize" Value="11"/>
     <Setter Property="HorizontalAlignment" Value="Center"/>

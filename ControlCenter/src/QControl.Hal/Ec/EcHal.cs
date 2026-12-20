@@ -1861,17 +1861,21 @@ public sealed class EcHal : IDisposable
                 "这台机器的键盘背光不接管（机型档案没有声明背光命令 0x0100）："
                 + "0x0100 会让它的 EC 卡在半条命令上，只能拔电复位");
 
-        var lvl = Bounds.Clamp("backlight_level", level);
+        // 灯光总开关（`presets.backlight.enabled`，缺键 = 开）：关闭时所有写入强制变成
+        // 「档位 0 + 灯效码 0 + 黑色」，FN 亮度键改不动灯效码、任何重放 / 自愈也点不亮。
+        var masterOn = !(_model?.Get("backlight", "enabled") is JsonValue ev
+                         && ev.TryGetValue<bool>(out var on) && !on);
+        var lvl = masterOn ? Bounds.Clamp("backlight_level", level) : 0;
         var ledAddr = Bounds.Clamp("backlight_alpha",
             addr ?? (_model?.Get("backlight", "addr") is JsonNode an && Bounds.TryToDouble(an, out var av) ? av : 6));
-        var eff = ResolveEffect(effect);
+        var eff = masterOn ? ResolveEffect(effect) : 0;
         var dt3d = (byte)((eff << 4) | (lvl & 0x0F));
 
         // ⚠️ 返回的 rgb 必须是**钳制后**的值：server 会把它原样落进
         //    presets.backlight.rgb，返回未钳制的输入会让越界值持久化到配置里。
-        var rb = Bounds.Clamp("backlight_rgb", r);
-        var gb = Bounds.Clamp("backlight_rgb", g);
-        var bb = Bounds.Clamp("backlight_rgb", b);
+        var rb = masterOn ? Bounds.Clamp("backlight_rgb", r) : 0;
+        var gb = masterOn ? Bounds.Clamp("backlight_rgb", g) : 0;
+        var bb = masterOn ? Bounds.Clamp("backlight_rgb", b) : 0;
 
         // 槽位按 DSDT：d0 = LED 地址，a/b/c = B/G/R，d = (effect<<4)|level
         var args = EcArgs.Empty

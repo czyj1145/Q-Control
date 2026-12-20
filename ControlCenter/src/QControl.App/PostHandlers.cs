@@ -539,6 +539,25 @@ internal static class PostHandlers
             return BadRequest("这台机器的键盘背光不接管（0x0100 会让它的 EC 卡住），"
                               + "控制中心不写背光；键盘亮度请用 Fn 键或原厂控制中心调");
 
+        // 灯光总开关（`enabled`）：关闭时写灯效码 0 锁定（FN+2 亮度键也点不亮），
+        // 打开时按当前档位恢复档案里的颜色 / 灯效。与亮度 0 档是两个状态。
+        if (body["enabled"] is JsonValue pv && pv.TryGetValue<bool>(out var power))
+        {
+            var lv = OptRoundInt(body["level"]) ?? (st.EcBacklightLevelNow() is { } cur and > 0 ? cur : 2);
+            return Guarded(() =>
+            {
+                var err = st.SetBacklightPower(power, lv);
+                return err is null
+                    ? new JsonObject { ["ok"] = true, ["enabled"] = power }
+                    : new JsonObject { ["ok"] = false, ["error"] = err };
+            }, out _);
+        }
+
+        // 总开关关着：其它调色 / 亮度请求一律拒绝，别在锁定时改档案或写半状态。
+        if (st.Model.Get("backlight", "enabled") is JsonValue mev
+            && mev.TryGetValue<bool>(out var masterOn) && !masterOn)
+            return Ok(new JsonObject { ["ok"] = false, ["error"] = "灯光总开关已关闭，背光已锁定" });
+
         // ⚠️ 缺 `level` **绝不能当成 0**：0 = 关灯，而且紧接着的 MirrorBacklightProfile
         //    会把这个 0 永久写进该档档案 ⇒ 以后每次切到这档都是黑的（只能手动再拖亮度）。
         //    文档里 `zones` 形态本来就不要求 level，脚本按文档发一次就踩。

@@ -107,6 +107,15 @@ public partial class LightView : UserControl
     private bool _syncBusy;
 
     /// <summary>
+    /// 神光同步（全同步总开关，`presets.backlight.sync_all`）：开启后调任意一路颜色，
+    /// 键盘分区、Logo 灯与尾灯全部同色。与分区联动 / 灯珠联动并存，开启时覆盖它们。
+    /// </summary>
+    private bool _syncAll;
+
+    /// <summary>灯光总开关（`presets.backlight.enabled`，缺键视为开；关闭时写灯效码 0 锁定）。</summary>
+    private bool _power = true;
+
+    /// <summary>
     /// 灯珠联动（Logo / 尾灯同色，`presets.backlight.sync_lights`）—— **和键盘的分区联动分开**。
     /// 键盘有流光溢彩、灯珠没有，一个开关管两边迟早出现"键盘转彩、灯珠被写成单色"的怪状态。
     /// 缺省 false（各自独立）。
@@ -397,7 +406,7 @@ public partial class LightView : UserControl
     /// </summary>
     private void LayoutEffects()
     {
-        var showFlow = _activeExtra is null;
+        var showFlow = _activeExtra is null && !_syncAll;
         var visible = _effects.Where(e => showFlow || e.Code != BacklightModes.EffectAmbilight).ToArray();
 
         foreach (var (code, _, _) in _effects)
@@ -486,14 +495,20 @@ public partial class LightView : UserControl
     /// </summary>
     private void RenderSyncLayout()
     {
-        var target = BacklightLink.VisibleSwitch(_activeExtra, _api.KbZoneAddrs.Length, _api.ExtraLightAddrs.Count);
+        var zones = _api.KbZoneAddrs.Length;
+        var lights = _api.ExtraLightAddrs.Count;
+        var target = BacklightLink.VisibleSwitch(_activeExtra, zones, lights);
         var showKb = target == LinkTarget.Keyboard;
         var showLight = target == LinkTarget.ExtraLights;
+        // 全同步只在同时声明且可调色的 Logo 灯 + 尾灯都在时提供（缺一颗不摆）
+        var showAll = BacklightLink.ShowSyncAll(_api.ExtraLightAddrs.ContainsKey("logo"),
+                                                _api.ExtraLightAddrs.ContainsKey("tail"));
 
         SecSync.Visibility = showKb ? Visibility.Visible : Visibility.Collapsed;
         SecLightSync.Visibility = showLight ? Visibility.Visible : Visibility.Collapsed;
-        // UniformGrid 会留空位 ⇒ 列数必须跟着实际摆出来的格子数改
-        TopGrid.Columns = 2 + (showKb || showLight ? 1 : 0);
+        SecAllSync.Visibility = showAll ? Visibility.Visible : Visibility.Collapsed;
+        // UniformGrid 会留空位 ⇒ 列数必须跟着实际摆出来的格子数改（灯光 + 恢复默认 + 两路联动）
+        TopGrid.Columns = 2 + (showKb || showLight ? 1 : 0) + (showAll ? 1 : 0);
     }
 
     /// <summary>
@@ -628,7 +643,6 @@ public partial class LightView : UserControl
             ModeHost.Visibility = Visibility.Collapsed;
             return;
         }
-
         foreach (var key in BacklightModes.Keys)
         {
             var name = new TextBlock
@@ -675,6 +689,7 @@ public partial class LightView : UserControl
 
         if (ModeHost.Children.Count > 0)
             ((FrameworkElement)ModeHost.Children[^1]).Margin = new Thickness(0);
+        ModeHost.Visibility = Visibility.Visible;
     }
 
     // ================================================================ 每秒刷新
@@ -748,6 +763,14 @@ public partial class LightView : UserControl
             return;
         }
 
+        // 灯光总开关关着：EC 亮度被锁成 0 是总开关的结果，不能拿它覆盖记忆档位。
+        if (!_power)
+        {
+            RenderLevel(_level);
+            LevelTag.Text = Loc.T("灯光总开关已关闭，背光已锁定");
+            return;
+        }
+
         var level = status.Ec?.BacklightLevel is { } v ? (int)v : (int?)null;
         if (level is { } now)
         {
@@ -792,6 +815,15 @@ public partial class LightView : UserControl
         if (saved.Effect is { } eff && _effects.Any(e => e.Code == eff)) _effect = eff;
         _sync = saved.Sync;
         _syncLights = saved.SyncLights;
+        _syncAll = saved.SyncAll;
+        _power = saved.Power;
+
+        // 模式按钮由 AppState 就绪时机决定：构造时读不到就等首帧配置加载后再补建一次。
+        if (_modeChips.Count == 0 && _api.HasPerfModes) BuildModes();
+
+        // 神光同步要求键盘与两颗灯珠同色；流光溢彩只走键盘（原厂边界），
+        // 从配置恢复时若仍是 7，界面先切到常亮，避免显示"同步中"却只有键盘在变。
+        if (_syncAll && _effect == BacklightModes.EffectAmbilight) _effect = 1;
 
         // 亮度：**这一档档案里记住的那一档**。
         //   · 编辑的就是键盘上这一套 ⇒ 亮度该跟 EC 走（真状态），交给 Update；
@@ -826,6 +858,7 @@ public partial class LightView : UserControl
         RenderEffectTag();
         RenderZones();
         RenderSync();
+        RenderPower();
         RenderExtras();
         RenderModes();
         SyncAutoOff();
@@ -879,12 +912,13 @@ public partial class LightView : UserControl
                 BrightValue.Text = lv switch { 0 => Loc.T("关闭"), 1 => "50%", 2 => "100%", _ => lv + "/2" };
                 // 手指还按在滑块上时别回写（否则拖到一半被拽回去）
                 if (!BrightSlider.IsMouseCaptureWithin) BrightSlider.Value = Math.Clamp(lv, 0, 2);
-                LightSwitch.IsOn = lv != 0;
             }
             else
             {
                 BrightValue.Text = Loc.T("读取中…");
             }
+            LightSwitch.IsOn = _power;
+            RenderPower();
         }
         finally
         {
@@ -928,12 +962,34 @@ public partial class LightView : UserControl
         foreach (var (code, button) in _effButtons) button.IsOn = code == on;
     }
 
-    /// <summary>两颗联动开关的显示。真值只来自 `presets.backlight.sync` / `sync_lights`（写失败会拨回去）。</summary>
+    /// <summary>联动开关的显示。真值只来自 `presets.backlight.sync` / `sync_lights` / `sync_all`（写失败会拨回去）。</summary>
     private void RenderSync()
     {
         SyncSwitch.IsOn = _sync;
         LightSyncSwitch.IsOn = _syncLights;
-        SyncSwitch.IsEnabled = LightSyncSwitch.IsEnabled = !_syncBusy;
+        FullSyncSwitch.IsOn = _syncAll;
+        // 全同步开启时两路联动也保持开启；仍允许单独关掉其中一路（会连带关闭全同步）
+        SyncSwitch.IsEnabled = LightSyncSwitch.IsEnabled = !_syncBusy && _power;
+        FullSyncSwitch.IsEnabled = !_syncBusy && _power;
+    }
+
+    /// <summary>
+    /// 灯光总开关关闭时右栏可编辑部分置灰（原厂行为）：灯效、色盘、纯色、亮度滑块、
+    /// 独立灯珠与联动开关全部禁用；只有灯光总开关本身可操作。
+    /// </summary>
+    private void RenderPower()
+    {
+        var on = _power;
+        foreach (var el in new UIElement[]
+                 {
+                     EffHost, Wheel, PuresHost, BrightSlider, SecExtraLights,
+                     ResetButton, SecSync, SecLightSync, SecAllSync,
+                 })
+        {
+            el.IsEnabled = on;
+            el.Opacity = on ? 1 : 0.45;
+        }
+        RenderSync();
     }
 
     /// <summary>独立灯珠色块：颜色是真值，边框表示色盘当前在改哪一路。</summary>
@@ -1133,24 +1189,32 @@ public partial class LightView : UserControl
         // 没有分区、也没有独立灯珠 ⇒ 这台机器根本没有可调的颜色
         if (_zones.Length == 0 && _activeExtra is null) return;
 
-        // 色盘正在改独立灯珠：只动那一路，键盘三区表一个字节都不碰
+        // 色盘正在改独立灯珠：神光同步关着时只动这一路（或灯珠联动两颗），键盘表不碰；
+        // 神光同步开着时键盘分区、Logo 与尾灯全部同色并一起下发。
         if (_activeExtra is { } extra)
         {
             _extraColors[extra] = [rgb[0], rgb[1], rgb[2]];
             // 灯珠联动：两颗灯同色（**不是**键盘的「分区联动」：键盘那一档可能是流光溢彩，
             // 灯珠没有这档灯效，混用一个开关会把键盘色硬塞给不可彩的那两颗）
-            if (_syncLights)
+            if (_syncLights || _syncAll)
                 foreach (var name in _extraColors.Keys.ToList())
                 {
                     _extraColors[name] = [rgb[0], rgb[1], rgb[2]];
                     _extraKnown.Add(name);
                 }
+            if (_syncAll)
+                for (var i = 0; i < _zones.Length; i++) _zones[i] = [rgb[0], rgb[1], rgb[2]];
             RenderZones();
             RenderExtras();
             if (!commit || _busy) return;
             // 用户亲手给这一路选过色 ⇒ 从此它就是"我们知道的那个颜色"，
             // 后面的亮度 / 灯效批量下发可以带着它一起走（见 _extraKnown）。
             _extraKnown.Add(extra);
+            if (_syncAll)
+            {
+                _ = ApplyAsync(Loc.T($"神光同步为 {HexText.Text}"));
+                return;
+            }
             // ⚠️ 联动关着时只写这一颗（连它自己的灯效一起带下去）：走键盘那条下发会把
             //    三区 + 另一颗灯重新写一遍，而 `effect` 又是键盘那一档的 —— 那正是
             //    "改 Logo 带动尾灯"的来源。联动开着则两颗都要发：上面已把两颗都预览成新色，
@@ -1160,11 +1224,17 @@ public partial class LightView : UserControl
             return;
         }
 
-        if (_sync)
+        if (_sync || _syncAll)
         {
             // 联动：拖色盘时**所有分区一起预览**（松手才写 EC），松手后一次三区连发。
             // 预览不同步的话，用户会以为只有当前区在变，直到松手才"跳"成全色。
             for (var i = 0; i < _zones.Length; i++) _zones[i] = [rgb[0], rgb[1], rgb[2]];
+            if (_syncAll)
+                foreach (var name in _extraColors.Keys.ToList())
+                {
+                    _extraColors[name] = [rgb[0], rgb[1], rgb[2]];
+                    _extraKnown.Add(name);
+                }
         }
         else
         {
@@ -1172,12 +1242,15 @@ public partial class LightView : UserControl
         }
 
         RenderZones();
+        RenderExtras();
         if (!commit || _busy) return;
         // 联动关着时这是"只改一个区"—— EC 层会按颜色 diff 只发那一条，原厂就是这样直接变；
         // 联动开着时三个区都变了，一次三区连发。
-        _ = ApplyAsync(_sync
-            ? Loc.T($"{_zones.Length} 个分区联动为 {HexText.Text}")
-            : Loc.T($"背光颜色 {HexText.Text}"));
+        _ = ApplyAsync(_syncAll
+            ? Loc.T($"神光同步为 {HexText.Text}")
+            : _sync
+                ? Loc.T($"{_zones.Length} 个分区联动为 {HexText.Text}")
+                : Loc.T($"背光颜色 {HexText.Text}"));
     }
 
     /// <summary>
@@ -1282,30 +1355,65 @@ public partial class LightView : UserControl
         }
     }
 
+    /// <summary>
+    /// 灯光总开关（原厂「灯光」）：不是把亮度档位设成 0，而是写灯效码 0 锁定整条灯路。
+    /// 关闭后 Fn+2 亮度键也点不亮；再打开时恢复关灯前记住的亮度档位与配色。
+    /// 关闭期间右栏其它控件置灰（原厂行为）。
+    /// </summary>
     private void Light_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _syncBusy || _suppress) return;
-        var want = !LightSwitch.IsOn;
+        var want = !_power;
 
         if (want)
         {
             // 非当前档时 _level 是这一档的记忆值，亮着就直接用它；关着才退回"关灯前那档"
             _level = _level > 0 ? _level : (_lastLevel > 0 ? _lastLevel : 2);
         }
-        else
+        else if (EditingLive)
         {
             // 「关灯前记住的档位」只属于键盘上这一套：给别的档设开关不该污染它
-            if (EditingLive) _lastLevel = _level > 0 ? _level : 2;
-            _level = 0;
+            _lastLevel = _level > 0 ? _level : 2;
         }
 
-        // 先按用户意图点亮/熄掉，写失败再由 RenderLevel(真值) 拨回来
+        _power = want;
         _suppress = true;
         LightSwitch.IsOn = want;
         _suppress = false;
         RenderLevel(_level);
+        _ = TogglePowerAsync(want);
+    }
 
-        _ = ApplyAsync(want ? Loc.T($"背光已打开（{LevelNames[_level]}）") : Loc.T("背光已关闭"), force: true);
+    private async Task TogglePowerAsync(bool want)
+    {
+        _busy = true;
+        try
+        {
+            var body = new JsonObject { ["enabled"] = want };
+            if (want) body["level"] = _level;
+            var res = await Task.Run(() => _api.Post("/api/ec/backlight", body));
+            if (!res.Ok)
+            {
+                _power = !want;
+                _suppress = true;
+                LightSwitch.IsOn = _power;
+                _suppress = false;
+                RenderLevel(_level);
+                Toast(res.Why(Loc.T("背光写入失败")), false);
+                return;
+            }
+            if (want)
+            {
+                _levelWant = _level;
+                _levelWantAt = Environment.TickCount64;
+            }
+            RenderLevel(_level);
+            Toast(want ? Loc.T("灯光总开关已打开") : Loc.T("灯光总开关已关闭，背光已锁定"), true);
+        }
+        finally
+        {
+            _busy = false;
+        }
     }
 
     private void Bright_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1313,7 +1421,6 @@ public partial class LightView : UserControl
         if (_suppress) return;
         _level = (int)Math.Round(BrightSlider.Value);
         BrightValue.Text = _level switch { 0 => Loc.T("关闭"), 1 => "50%", _ => "100%" };
-        LightSwitch.IsOn = _level != 0;
         if (EditingLive && _level > 0) _lastLevel = _level;
 
         // ⚠️ **立刻**占住"待确认"窗口，不能等 ApplyAsync（它 180ms 后才跑）。
@@ -1369,7 +1476,9 @@ public partial class LightView : UserControl
         var want = !_sync;
         if (!want)
         {
-            _ = ChangeSyncAsync("sync", false);
+            // 全同步时两路联动都会打开；关掉任一路时全同步不再成立，一并关掉。
+            _ = ChangeSyncAsync("sync", false,
+                extraFlags: _syncAll ? new Dictionary<string, bool> { ["sync_all"] = false } : null);
             return;
         }
 
@@ -1395,7 +1504,8 @@ public partial class LightView : UserControl
         var want = !_syncLights;
         if (!want)
         {
-            _ = ChangeSyncAsync("sync_lights", false);
+            _ = ChangeSyncAsync("sync_lights", false,
+                extraFlags: _syncAll ? new Dictionary<string, bool> { ["sync_all"] = false } : null);
             return;
         }
 
@@ -1425,18 +1535,79 @@ public partial class LightView : UserControl
     }
 
     /// <summary>
+    /// **神光同步**（全同步总开关，`presets.backlight.sync_all`）：在原有分区联动 / 灯珠联动之外，
+    /// 再提供一颗统一开关 —— 开启后调任意一路颜色，键盘分区、Logo 灯与尾灯全部同色。
+    /// 开启时以当前正在编辑那一路的颜色铺满全部目标并一次下发，然后才落盘；失败退回预览。
+    /// 关闭只落盘（灯保持现状，回到各分区 / 灯珠联动各自的开关状态）。
+    /// </summary>
+    private void FullSync_Click(object sender, RoutedEventArgs e)
+    {
+        if (_syncBusy || _busy || _customBusy) return;
+        if (_zones.Length + _extraColors.Count < 2) return;
+        var want = !_syncAll;
+        if (!want)
+        {
+            // 关闭全同步只关总开关：两路联动保持开启，仍是各自范围内的持续联动。
+            _ = ChangeSyncAsync("sync_all", false,
+                extraFlags: new Dictionary<string, bool> { ["sync"] = true, ["sync_lights"] = true });
+            return;
+        }
+
+        // 原厂对流光溢彩只写键盘三区，对 Logo / 尾灯一个字节都不发；
+        // 全同步期间把它换成灯珠也能用的常亮，关闭后用户可再选回流光溢彩。
+        var effectBefore = _effect;
+        if (effectBefore == BacklightModes.EffectAmbilight) _effect = 1;
+
+        var rgb = _activeExtra is { } cur && _extraColors.TryGetValue(cur, out var picked)
+            ? picked
+            : _zones.Length > 0 ? _zones[_active] : _extraColors.Values.FirstOrDefault();
+        if (rgb is null) return;
+
+        var beforeZones = _zones.Select(z => (int[])z.Clone()).ToArray();
+        var beforeExtras = _extraColors.ToDictionary(kv => kv.Key, kv => (int[])kv.Value.Clone(), StringComparer.Ordinal);
+        var beforeKnown = new HashSet<string>(_extraKnown, StringComparer.Ordinal);
+
+        for (var i = 0; i < _zones.Length; i++) _zones[i] = [rgb[0], rgb[1], rgb[2]];
+        foreach (var name in _extraColors.Keys.ToList())
+        {
+            _extraColors[name] = [rgb[0], rgb[1], rgb[2]];
+            _extraKnown.Add(name);
+        }
+        RenderZones();
+        RenderExtras();
+        _ = ChangeSyncAsync("sync_all", true, () => ApplyAsync(null, force: true, syncAll: true),
+            extraFlags: new Dictionary<string, bool> { ["sync"] = true, ["sync_lights"] = true },
+            restorePreview: () =>
+            {
+                _zones = beforeZones;
+                foreach (var (name, color) in beforeExtras) _extraColors[name] = color;
+                _extraKnown.Clear();
+                foreach (var name in beforeKnown) _extraKnown.Add(name);
+                _effect = effectBefore;
+            });
+    }
+
+    /// <summary>
     /// 只把联动开关落盘（`presets.backlight.&lt;key&gt;`，按节合并写，不碰 zones / effect）。
     /// 失败一律把开关拨回真值 —— 停在用户点出来的样子等于告诉他"设置成功了"。
     /// </summary>
     private async Task ChangeSyncAsync(string key, bool on, Func<Task<bool>>? applyColor = null,
-        Action? restorePreview = null)
+        Action? restorePreview = null, IReadOnlyDictionary<string, bool>? extraFlags = null)
     {
-        var extra = key == "sync_lights";
-        var label = extra ? Loc.T("灯珠联动") : Loc.T("分区联动");
+        var label = key switch
+        {
+            "sync_all" => Loc.T("神光同步"),
+            "sync_lights" => Loc.T("灯珠联动"),
+            _ => Loc.T("分区联动"),
+        };
+        // 一次落盘整节：全同步开启时把两路联动一起打开；关掉任一路时把全同步一起关掉。
+        var patch = new JsonObject { [key] = on };
+        if (extraFlags is not null)
+            foreach (var (flag, value) in extraFlags) patch[flag] = value;
         var body = new JsonObject
         {
-            ["path"] = new JsonArray("backlight", key),
-            ["value"] = on,
+            ["path"] = new JsonArray("backlight"),
+            ["value"] = patch,
         };
 
         _syncBusy = true;
@@ -1452,7 +1623,16 @@ public partial class LightView : UserControl
             switch (outcome)
             {
                 case LinkOutcome.Saved:
-                    if (extra) _syncLights = on; else _sync = on;
+                    foreach (var (flag, value) in patch)
+                    {
+                        if (value is not JsonValue jv || !jv.TryGetValue<bool>(out var enabled)) continue;
+                        switch (flag)
+                        {
+                            case "sync_all": _syncAll = enabled; break;
+                            case "sync_lights": _syncLights = enabled; break;
+                            case "sync": _sync = enabled; break;
+                        }
+                    }
                     Toast(label + (on ? Loc.T("已开启") : Loc.T("已关闭")), true);
                     break;
                 case LinkOutcome.ColorFailed:
@@ -1473,7 +1653,9 @@ public partial class LightView : UserControl
             RenderExtras();
             RenderEffectSelection();
             RenderEffectTag();
+            LayoutEffects();
             RenderSync();
+            RenderPower();
         }
     }
 
@@ -1570,7 +1752,8 @@ public partial class LightView : UserControl
     ///
     /// 返回是否写成功；开启分区联动要等配色提交后才保存开关。
     /// </summary>
-    private async Task<bool> ApplyAsync(string? okMessage, bool force = false, bool zonesOnly = false)
+    private async Task<bool> ApplyAsync(string? okMessage, bool force = false, bool zonesOnly = false,
+                                        bool syncAll = false)
     {
         _busy = true;
         ResetButton.IsEnabled = false;
@@ -1618,8 +1801,11 @@ public partial class LightView : UserControl
                 {
                     if (_activeExtra != name && !_extraKnown.Contains(name)) continue;
                     body[name] = new JsonArray(rgb[0], rgb[1], rgb[2]);
-                    // 这一路自己设过灯效才带（没设过由后端沿用配置里的，仍是最初那份"跟键盘"）
+                    // 这一路自己设过灯效才带（没设过由后端沿用配置里的，仍是最初那份"跟键盘"）；
+                    // 神光同步下发时若键盘当前是流光溢彩（7），必须显式给灯珠它能用的灯效，
+                    // 否则后端拿 7 下发会按原厂边界整颗跳过，灯珠颜色就留在旧值上。
                     if (_extraEffects.TryGetValue(name, out var eff)) body[name + "_effect"] = eff;
+                    else if (_syncAll || syncAll) body[name + "_effect"] = EffectForLight(name);
                 }
             // 告诉后端这一笔算**哪一档**的改动：
             // 用户在办公档页面里调色、而系统正跑游戏档时，这笔要记进办公档的档案。
@@ -1663,7 +1849,7 @@ public partial class LightView : UserControl
         finally
         {
             _busy = false;
-            ResetButton.IsEnabled = true;
+            ResetButton.IsEnabled = _power;
         }
     }
 
@@ -1720,7 +1906,7 @@ public partial class LightView : UserControl
         finally
         {
             _busy = false;
-            ResetButton.IsEnabled = true;
+            ResetButton.IsEnabled = _power;
         }
     }
 

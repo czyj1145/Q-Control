@@ -345,15 +345,24 @@ internal sealed class HotkeyService : IDisposable
         {
             if (bri is { } level)
             {
-                // 帧里就有答案就别等 EC：这是 OSD "跟手"的唯一来源（差分最慢要 1 秒多）
-                var same = _prev.TryGetValue("backlight", out var oldBri) && Equals(oldBri, level);
-                if (!same)
+                // 灯光总开关关闭（灯效码 0 锁定）期间不弹背光 OSD：按 Fn 亮度键灯依然是黑的，
+                // 弹「低亮 / 高亮」与实际状态相反；总开关打开恢复后差分基线正常。
+                if (BacklightMasterLocked())
                 {
-                    var sub = BriSubtitle.TryGetValue(level, out var s) ? s : $"档位 {level}";
-                    ShowOsd("backlight", "键盘背光", sub, level > 0 ? "ok" : "off", level, 3);
-                    _prev["backlight"] = level;             // 差分别再弹一次
                     _briSuppressUntil = DateTime.UtcNow.AddSeconds(1.2);
-                    found = true;
+                }
+                else
+                {
+                    // 帧里就有答案就别等 EC：这是 OSD "跟手"的唯一来源（差分最慢要 1 秒多）
+                    var same = _prev.TryGetValue("backlight", out var oldBri) && Equals(oldBri, level);
+                    if (!same)
+                    {
+                        var sub = BriSubtitle.TryGetValue(level, out var s) ? s : $"档位 {level}";
+                        ShowOsd("backlight", "键盘背光", sub, level > 0 ? "ok" : "off", level, 3);
+                        _prev["backlight"] = level;             // 差分别再弹一次
+                        _briSuppressUntil = DateTime.UtcNow.AddSeconds(1.2);
+                        found = true;
+                    }
                 }
             }
 
@@ -542,6 +551,10 @@ internal sealed class HotkeyService : IDisposable
     ///    某次按 FN 时突然越过阈值，平白弹一个「风扇」出来。
     /// ⚠️ 一次事件只弹一条（背光优先于性能模式）：逐条弹会连闪两次。
     /// </summary>
+    /// <summary>灯光总开关锁定中（`presets.backlight.enabled=false`）：不弹背光 OSD。</summary>
+    private bool BacklightMasterLocked()
+        => _model.Get("backlight", "enabled") is JsonValue ev && ev.TryGetValue<bool>(out var on) && !on;
+
     private bool Fire(Dictionary<string, object?> cur, string source, JsonObject? rawDiff = null)
     {
         var changed = new Dictionary<string, (object? Old, object? New)>();
@@ -565,7 +578,8 @@ internal sealed class HotkeyService : IDisposable
 
         // 帧里已经弹过背光（见 OnGmcEvent）：这一窗户里的背光变化一律不信 ——
         // EC 慢一拍读到的是旧值，弹出来就是"按一下闪两下、后一条还是错的"。
-        if (changed.ContainsKey("backlight") && DateTime.UtcNow < _briSuppressUntil)
+        if (changed.ContainsKey("backlight")
+            && (DateTime.UtcNow < _briSuppressUntil || BacklightMasterLocked()))
             changed.Remove("backlight");
 
         if (changed.ContainsKey("backlight"))

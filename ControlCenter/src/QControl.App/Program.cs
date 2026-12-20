@@ -127,8 +127,7 @@ internal static class Program
         var uiPage = ArgValue(argv, "--page");
         var shotPath = ArgValue(argv, "--ui-shot");
         var shotTheme = ArgValue(argv, "--theme");
-        // 背光页的联动开关是"选键盘 → 分区联动 / 选灯珠 → 灯珠联动"二选一，
-        // 只拍键盘 tab 永远看不到灯珠那一格 ⇒ 截图时可以直接指定停在某一颗灯珠上。
+        // 背光页只拍键盘 tab 看不到独立灯珠的编辑状态 ⇒ 截图时可以直接指定停在某一颗灯珠上。
         // ⚠️ 只在**真的带了**这个参数时才碰（2026-12-05）：`LightView` 是 UserControl，
         //    哪怕只是给它的静态字段赋一个 null，JIT 编译 Main 时也会把该类型连同
         //    PresentationFramework/Core/WindowsBase 一起解析进来 —— 托盘常驻一整晚、

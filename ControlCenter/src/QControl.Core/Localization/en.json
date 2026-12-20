@@ -929,6 +929,10 @@
     "背光档位 {0}": "Backlight level {0}",
     "灯珠联动": "LED link",
     "分区联动": "Zone link",
+    "神光同步": "Aura Sync",
+    "神光同步为 {0}": "Aura Sync set to {0}",
+    "灯光总开关已关闭，背光已锁定": "Master light switch off; backlight locked",
+    "灯光总开关已打开": "Master light switch on",
     "联动开关保存失败": "Failed to save link switch",
     "{0}设置未更改：{1}": "{0} setting unchanged: {1}",
     "本次配色已应用到所选档位，{0}未开启：{1}": "Colors applied to the selected mode; {0} is off: {1}",
@@ -4004,8 +4008,8 @@
       "Lighting"
     ],
     "X0172": [
-      "关 = 亮度档位 0，重新打开时回到关灯前的档位",
-      "Off = brightness level 0; turning it back on returns to the level before off"
+      "总开关：关闭时写入灯效码 0 并锁定，Fn+2 亮度键也无法点亮；亮度滑块 0 档只是当前零亮度，不锁定",
+      "Master switch: off writes effect code 0 and locks the light, so Fn+2 brightness keys cannot turn it on; brightness slider 0 is merely zero brightness, not a lock"
     ],
     "X0173": [
       "点键盘图上的任一分区，切到该分区调色（与上方分区按钮同一件事）",
@@ -4286,6 +4290,14 @@
     "X0242": [
       "4 生成档案：写机型档案与采集包",
       "4 Generate profile: write the machine profile and capture package"
+    ],
+    "X0243": [
+      "神光同步",
+      "Aura Sync"
+    ],
+    "X0244": [
+      "神光同步：全同步总开关，开启后键盘分区、Logo 灯与尾灯全部同色（改任意一路颜色其余一起变；灯效各随其灯）",
+      "Aura Sync: all-sync switch; when on, keyboard zones, Logo light and rear light share one color (changing any target updates all; effects stay per light)"
     ]
   },
   "phrases": {

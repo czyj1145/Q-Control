@@ -493,6 +493,42 @@ public sealed partial class AppState
         }
     }
 
+    /// <summary>
+    /// 灯光总开关（`presets.backlight.enabled`）。关闭时先把开关落盘再写「灯效码 0 + 零亮度 + 黑色」：
+    /// `EcHal.SetBacklight` 在总开关关闭期间把任何写入都强制成这一帧，FN 亮度键与后台重放都点不亮。
+    /// 打开时恢复档案里的颜色 / 灯效与当前档位。返回 null = 成功，否则是错误说明。
+    /// </summary>
+    internal string? SetBacklightPower(bool on, int level)
+    {
+        var saved = _model.Set(["backlight", "enabled"], JsonValue.Create(on));
+        if (!saved.Ok) return saved.Error;
+        try
+        {
+            NotifyBacklightUserWrite();
+            var lv = on ? Math.Clamp(level <= 0 ? 2 : level, 1, 2) : 0;
+            var err = WriteBacklightLevel(lv);
+            if (err is null && !on)
+            {
+                // 键盘灯效为流光溢彩（7）时 ApplyExtraLights 按原厂边界跳过独立灯珠；
+                // 但总开关关灯必须把 Logo / 尾灯也一起熄掉，这里逐路补一条全零。
+                foreach (var addr in Current.ExtraLightAddrs.Values)
+                    _ec.SetBacklight(0, 0, 0, 0, addr, effect: 0);
+            }
+            if (err is not null)
+            {
+                _model.Set(["backlight", "enabled"], JsonValue.Create(!on));
+                return err;
+            }
+            NoteBacklightUserLevel(lv);
+            return null;
+        }
+        catch (Exception e)
+        {
+            _model.Set(["backlight", "enabled"], JsonValue.Create(!on));
+            return "切换灯光总开关失败：" + e.Message;
+        }
+    }
+
     // ================================================================ 平台探测
 
     [StructLayout(LayoutKind.Sequential)]
