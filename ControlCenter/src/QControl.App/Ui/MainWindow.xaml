@@ -12,7 +12,7 @@
              xmlns:loc="clr-namespace:QControl.App.Ui">
 
   <!--
-    窗口外壳：左侧 84px 图标栏 + 右侧（顶栏 + 页面）。
+    窗口外壳：左侧图标栏（中文 84px / 英文 100px）+ 右侧（顶栏 + 页面）。
 
     为什么 WindowStyle=None 而不是留系统标题栏：
       应用自己的顶栏里已经有"当前页 + 四个状态胶囊"，再叠一条系统标题栏就是两行标题。
@@ -49,7 +49,8 @@
 
     <Grid>
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="100"/>
+        <!-- 中文两字标签用 84px，英文长标签才用 100px（见 UiMetricExtension）。 -->
+        <ColumnDefinition Width="{loc:UiMetric RailWidth}"/>
         <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
 
@@ -58,7 +59,7 @@
       <Border Grid.Column="0" Background="{DynamicResource RailBrush}"
               BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0"
               CornerRadius="0,14,14,0">
-        <Grid Margin="8,12,8,12">
+        <Grid Margin="{loc:UiMetric RailMargin}">
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>

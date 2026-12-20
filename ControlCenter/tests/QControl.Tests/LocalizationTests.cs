@@ -74,6 +74,14 @@ public class LocalizationTests
     }
 
     [Fact]
+    public void 配置名与不偏移在英文下有词条()
+    {
+        Assert.Equal("Profile 1", Loc.TranslateIn(UiLanguage.En, "配置 1"));
+        Assert.Equal("No offset", Loc.TranslateIn(UiLanguage.En, "不偏移"));
+        Assert.Equal("Discrete GPU only", Loc.TranslateIn(UiLanguage.En, "独显直连"));
+    }
+
+    [Fact]
     public void 词典没有的文案原样返回_不吞字()
         => Assert.Equal("未收录的自定义文案", Loc.TranslateIn(UiLanguage.En, "未收录的自定义文案"));
 

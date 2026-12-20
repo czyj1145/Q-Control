@@ -45,7 +45,8 @@ internal static class GfxPrompt
         bool verified, string? deviceName, bool acknowledged)
     {
         var ask = Loc.T($"本次操作将把显卡模式切换为「{name}」\n")
-                  + (string.IsNullOrWhiteSpace(currentName) ? Loc.T("当前模式未知") : Loc.T("当前模式：") + currentName)
+                  // 档位名来自机型档案，可能是中文原文；拼在 Loc.T 外面就漏翻（英文界面会冒出中文）。
+                  + (string.IsNullOrWhiteSpace(currentName) ? Loc.T("当前模式未知") : Loc.T("当前模式：") + Loc.T(currentName))
                   + "\n\n"
                   + Loc.T("· 写入：向 EC 的 0xFB00（GFXT）写入该模式\n")
                   + Loc.T("· 生效：需重启计算机，由固件于下次启动时应用（与原厂一致）\n")

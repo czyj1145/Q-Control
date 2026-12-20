@@ -310,7 +310,8 @@ internal partial class CpuTuningPanel : UserControl
             var nameHost = new Grid();
             var label = new TextBlock
             {
-                Text = AppState.CpuConfigLabel(key),
+                // 档位名是中文原文（配置 1/2/3），英文界面要翻；用户自己改过的名字查不到就原样显示。
+                Text = Loc.T(AppState.CpuConfigLabel(key)),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -398,7 +399,8 @@ internal partial class CpuTuningPanel : UserControl
                 if (_syncing) return;
                 var mv = (int)Math.Round(e.NewValue);
                 _voltMv[plane] = mv;
-                val.Text = CpuVoltageLimit.Label(mv);
+                // 0 的文案是「不偏移」，英文界面要走词典；数值那几路翻不动就原样返回。
+                val.Text = Loc.T(CpuVoltageLimit.Label(mv));
             };
 
             row.Children.Add(head);
@@ -532,7 +534,7 @@ internal partial class CpuTuningPanel : UserControl
         foreach (var (plane, _, _) in VoltPlanes)
         {
             var mv = _voltMv[plane];
-            _voltValues[plane].Text = CpuVoltageLimit.Label(mv);
+            _voltValues[plane].Text = Loc.T(CpuVoltageLimit.Label(mv));
             _voltSliders[plane].Value = Math.Clamp(mv, CpuVoltageLimit.Min, CpuVoltageLimit.Max);
             _baseMv[plane] = mv;
         }
@@ -989,7 +991,7 @@ internal partial class CpuTuningPanel : UserControl
             if (p.Configs?[key] is JsonObject cfg)
             {
                 var name = Str(cfg, "name") ?? AppState.CpuConfigLabel(key);
-                _nameLabels[key].Text = name;
+                _nameLabels[key].Text = Loc.T(name);
                 if (_nameEdits[key].Visibility != Visibility.Visible) _nameEdits[key].Text = name;
                 if (_amd)
                 {

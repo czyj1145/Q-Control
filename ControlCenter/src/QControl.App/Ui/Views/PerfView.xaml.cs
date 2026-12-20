@@ -1248,7 +1248,7 @@ public partial class PerfView : UserControl
                 if (!_cfgRows.TryGetValue(key, out var btn) || cfgAll[key] is not JsonObject c) continue;
 
                 var name = Str(c, "name") ?? AppState.CpuConfigLabel(key);
-                _cfgNames[key].Text = name;
+                _cfgNames[key].Text = Loc.T(name);
                 if (_cfgEdits[key].Visibility != Visibility.Visible) _cfgEdits[key].Text = name;
                 if (isAmd)
                 {
@@ -2866,6 +2866,12 @@ public partial class PerfView : UserControl
                 Text = name,
                 Style = (Style)FindResource("CardButtonName"),
                 FontSize = 12.5,
+                // 英文的 "Discrete GPU only" / "Integrated GPU only" 比中文四字长，
+                // 卡片内容宽只有约 118px，不换行会被右边缘裁掉（见 2026-12-20 截图）。
+                // 限宽后只在英文下折成两行；卡片 MinHeight=97 还容得下，不会顶高整排。
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 110,
+                LineHeight = 15,
             });
             if (!proven)
             {
