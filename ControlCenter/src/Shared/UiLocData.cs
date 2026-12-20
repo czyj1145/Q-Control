@@ -914,5 +914,9 @@ internal static class UiLocData
         "X0232", "自动下载并安装", "Download and install automatically", "X0233", "这一步失败不影响已经解压的程序。自己到官网下载「Windows 桌面运行时 10.0.x · x64」装好，再双击 Q-Control.exe 就行。", "Failure at this step does not affect the extracted program. Download \"Windows Desktop Runtime 10.0.x · x64\" from the official site, install it, then double-click Q-Control.exe.", "X0234", "正在准备…", "Preparing…",
         "X0235", "连不上网？把 windowsdesktop-runtime-10.x.x-win-x64.exe 放进本文件夹，再点「自动下载并安装」即可，不必等下载。", "No internet? Put windowsdesktop-runtime-10.x.x-win-x64.exe in this folder, then click \"Download and install automatically\"; no need to wait for download.", "X0236", "装到 C:\\Program Files\\dotnet，需要管理员权限（会弹一次授权）", "Installs to C:\\Program Files\\dotnet; requires administrator privileges (one authorization prompt)", "X0237", "Q-Control 本体只有 2 MB，运行时（约 57 MB）故意没有跟着打包 —— 装进去会让下载体积多出 130 多 MB。它装一次就够，之后升级版本、换目录都不用再管。", "Q-Control itself is only 2 MB; the runtime (about 57 MB) is intentionally not bundled — bundling it would add over 130 MB to the download. It is installed once and then upgrades or folder changes need no extra setup.",
         "X0238", "缺 .NET 10 桌面运行时", ".NET 10 Desktop Runtime missing",
+        "X0239", "1 采样：读机型信息、采样 EC 帧（只读）", "1 Sampling: read machine info and sample EC frames (read-only)",
+        "X0240", "2 验证写入：切一圈性能档/背光，读回后恢复", "2 Verify writes: cycle performance modes/backlight, read back and restore",
+        "X0241", "3 引导原厂：打开原厂照小窗做几步，抓它的写命令", "3 Vendor walkthrough: open the vendor tool and follow the popup steps to capture its write commands",
+        "X0242", "4 生成档案：写机型档案与采集包", "4 Generate profile: write the machine profile and capture package",
     };
 }

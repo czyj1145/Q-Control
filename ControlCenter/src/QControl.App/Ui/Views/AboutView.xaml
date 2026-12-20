@@ -269,13 +269,13 @@
                     <ColumnDefinition Width="*"/>
                   </Grid.ColumnDefinitions>
                   <Border x:Name="AdoptSeg1" Grid.Column="0" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="1 采样：读机型信息、采样 EC 帧（只读）"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0239}"/>
                   <Border x:Name="AdoptSeg2" Grid.Column="1" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="2 验证写入：切一圈性能档/背光，读回后恢复"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0240}"/>
                   <Border x:Name="AdoptSeg3" Grid.Column="2" Margin="0,0,3,0" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="3 引导原厂：打开原厂照小窗做几步，抓它的写命令"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0241}"/>
                   <Border x:Name="AdoptSeg4" Grid.Column="3" CornerRadius="2"
-                          Background="{DynamicResource LineBrush}" ToolTip="4 生成档案：写机型档案与采集包"/>
+                          Background="{DynamicResource LineBrush}" ToolTip="{loc:T X0242}"/>
                 </Grid>
                 <TextBlock x:Name="AdoptProgressText" Style="{StaticResource SetDesc}"
                            TextWrapping="Wrap" Margin="0,7,0,0" Text="{loc:T X0081}"/>

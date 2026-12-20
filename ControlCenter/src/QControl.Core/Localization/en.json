@@ -4253,6 +4253,22 @@
     "X0238": [
       "缺 .NET 10 桌面运行时",
       ".NET 10 Desktop Runtime missing"
+    ],
+    "X0239": [
+      "1 采样：读机型信息、采样 EC 帧（只读）",
+      "1 Sampling: read machine info and sample EC frames (read-only)"
+    ],
+    "X0240": [
+      "2 验证写入：切一圈性能档/背光，读回后恢复",
+      "2 Verify writes: cycle performance modes/backlight, read back and restore"
+    ],
+    "X0241": [
+      "3 引导原厂：打开原厂照小窗做几步，抓它的写命令",
+      "3 Vendor walkthrough: open the vendor tool and follow the popup steps to capture its write commands"
+    ],
+    "X0242": [
+      "4 生成档案：写机型档案与采集包",
+      "4 Generate profile: write the machine profile and capture package"
     ]
   },
   "phrases": {
