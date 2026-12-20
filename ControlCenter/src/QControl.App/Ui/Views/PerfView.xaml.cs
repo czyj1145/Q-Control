@@ -2724,7 +2724,10 @@ public partial class PerfView : UserControl
             // 每档下面原来还会挂一行「CPU 35 W」的功耗墙，2026-11-12 整块删了
             // （用户："CPU 的功耗墙也删了"）—— 它靠"进档后采一次"学出来，而固件那头
             // 的墙会随温度和过渡期漂，永远有一部分时间对不上，不如不显示。
-            var box = new StackPanel { Margin = new Thickness(0, 0, i == Modes.Length - 1 ? 0 : 8, 0) };
+            // ⚠️ 必须是 Grid 不是 StackPanel：StackPanel 按内容高度排按钮，
+            // 说明文字多一行的那档会比其余两档高；Grid 会把按钮拉到整行高度，
+            // 配合 ModesHost/GfxHost 的共享行高，三档与显卡三档一起等高。
+            var box = new Grid { Margin = new Thickness(0, 0, i == Modes.Length - 1 ? 0 : 8, 0) };
             box.Children.Add(button);
 
             Grid.SetColumn(box, i);
