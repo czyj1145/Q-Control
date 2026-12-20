@@ -13,17 +13,13 @@
 [![.NET](https://img.shields.io/badge/.NET-10-512bd4)](#download)
 [![Gitee](https://img.shields.io/badge/Gitee-mirror-c71d23?logo=gitee&logoColor=white)](https://gitee.com/czyj1145/Q-Control)
 
-**English** · [简体中文](README.md)
-
 An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the vendor's `NL5\ControlCenter`. Verified models are listed below; other models are read-only by default. The protocol was reverse-engineered from stock firmware.
+
+[简体中文](README.md) · **English**
 
 </div>
 
 > ⚠️ Unofficial third-party tool, not affiliated with Colorful or Quanta. Writing to EC really changes hardware behavior — **use at your own risk**.
-
-## Language
-
-The UI automatically follows the Windows display language: Chinese (Simplified or Traditional) uses the Chinese UI, and every other language uses English. You can override it at any time under **Settings › Interface & keys › language** (Auto / 简体中文 / English); the UI rebuilds immediately.
 
 ## Supported models
 
@@ -32,7 +28,7 @@ The UI automatically follows the Windows display language: Chinese (Simplified o
 | Colorful YinXing G16 Pro (NL5) | ✅ Verified | Full features, calibrated on hardware |
 | Colorful YinXing G16 | ✅ Verified | 50-series tri-fan (extra SYS channel); 40-series dual-fan |
 | Colorful R16 Pro | ✅ Same mold | Quanta version (5070 Ti / 5080); 5060 / 5070 use a Clevo mold and are not supported |
-| Colorful YinXing G15 | ✅ Verified | No per-zone keyboard color; brightness levels only |
+| Colorful YinXing G15 | ✅ Verified | No backlight page |
 | Thunderobot Leiren 16 | ✅ Same mold | Extra SYS fan channel and separate Logo light |
 | Thunderobot ZERO 2023 / 2024 (NLZD) | ✅ Verified | Three-zone backlight + Logo / rear light |
 | Thunderobot ZERO 2023 (NLZE · RTX 4060) | ✅ Verified | No per-zone keyboard color; brightness levels and Logo / rear light only |

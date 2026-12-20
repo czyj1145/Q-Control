@@ -15,16 +15,12 @@
 [![.NET](https://img.shields.io/badge/.NET-10-512bd4)](#下载)
 [![Gitee](https://img.shields.io/badge/Gitee-镜像-c71d23?logo=gitee&logoColor=white)](https://gitee.com/czyj1145/Q-Control)
 
-**English:** An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the vendor's `NL5\ControlCenter`. Verified models are listed below; read-only elsewhere. Protocol reverse-engineered from stock firmware. See [README.en.md](README.en.md) for the full English README.
-
 面向广达 `RW_GMWMI` 机型的自研控制中心，替代原厂 `NL5\ControlCenter`。已验证的机型见下方「机型支持」表，其余默认只读。
 
-[English](README.en.md) | 简体中文
+简体中文 | [English](README.en.md)
 
 </div>
 
-> 界面语言自动跟随 Windows 显示语言：中文（含繁中）用中文，其余语言用英文；也可在「设置 › 界面与按键」里手动切换（自动 / 简体中文 / English），切换后界面立即重建。
->
 > ⚠️ 非官方第三方工具，与七彩虹、广达无关；协议逆向自出厂固件。写入 EC 会真实改变硬件行为，**风险自负**。
 
 ## 机型支持
@@ -34,12 +30,12 @@
 | 七彩虹 隐星 G16 Pro（NL5） | ✅&nbsp;已&#8288;验&#8288;证 | 全功能，真机标定 |
 | 七彩虹 隐星 G16 | ✅&nbsp;已&#8288;验&#8288;证 | 50 系三风扇（多一路 SYS），40 系两风扇 |
 | 七彩虹 橘宝 R16 Pro | ✅&nbsp;同&#8288;模&#8288;具 | 广达版（5070 Ti / 5080）；5060 / 5070 是蓝天模具，不支持 |
-| 七彩虹 隐星 G15 | ✅&nbsp;已&#8288;验&#8288;证 | 无键盘分区彩色，只留三档亮度 |
+| 七彩虹 隐星 G15 | ✅&nbsp;已&#8288;验&#8288;证 | 无背光页 |
 | 雷神 猎刃 16 | ✅&nbsp;同&#8288;模&#8288;具 | 多一路 SYS 风扇与独立 Logo 灯 |
 | 雷神 ZERO 2023 / 2024（NLZD） | ✅&nbsp;已&#8288;验&#8288;证 | 三区背光 + Logo / 尾灯 |
 | 雷神 ZERO 2023（NLZE · RTX 4060） | ✅&nbsp;已&#8288;验&#8288;证 | 无键盘分区彩色，只留三档亮度与Logo / 尾灯 |
 | 神舟 战神 T8 Pro / T10 Pro / T11 Pro / T12 Pro | ✅&nbsp;同&#8288;模&#8288;具 | 配置通用 |
-| 神舟 QNLXS | ✅&nbsp;同&#8288;模&#8288;具 | 温转速偏移按隐星 G16 Pro；性能三档、显卡三档、手动风扇与曲线；无键盘分区彩色，背光不接管 |
+| 神舟 QNLXS | ✅&nbsp;同&#8288;模&#8288;具 | 无背光页 |
 | 机械师 曙光16（NLYA） | ✅&nbsp;已&#8288;验&#8288;证 | 三区背光 + Logo / 尾灯 |
 | 其它广达 `RW_GMWMI` | 🔌&nbsp;需&#8288;采&#8288;集 | 识别机型但不读写 EC，一键采集得到本机档案后启用 |
 
