@@ -40,7 +40,9 @@ public sealed record GuideMark(string Step, DateTimeOffset At, bool Skipped = fa
 /// <param name="Question">给用户的问句（照机身答）。</param>
 /// <param name="Hint">为什么问这个、怎么答（小窗里第二行）。</param>
 /// <param name="Options">下拉选项；最后一个固定是 <see cref="AdoptGuide.HardwareOther"/>。</param>
-public sealed record HardwareQuestion(string Id, string Question, string Hint, IReadOnlyList<string> Options);
+/// <param name="Multi">true = 多选（勾选框，可同时勾多个）；答案用「、」拼成一串。</param>
+public sealed record HardwareQuestion(string Id, string Question, string Hint, IReadOnlyList<string> Options,
+                                      bool Multi = false);
 
 /// <summary>一步的结论：抓到了几条、读出了什么、为什么没成。</summary>
 public sealed record GuideFinding(
@@ -170,14 +172,17 @@ public static class AdoptGuide
     /// <summary>键盘题里"没有分区（整块同色）"这一项：只有它才接着问单区能不能调色。</summary>
     public const string HardwareNoZones = "没有分区（整块同色）";
 
+    /// <summary>灯光题（多选）里的"全都没有"：勾它会把其它灯取消，反之亦然。</summary>
+    public const string HardwareAllNone = "全都没有";
+
     public static readonly IReadOnlyList<HardwareQuestion> HardwareQuestions =
     [
         new("fans", "机身实际有几把风扇？",
             "含不归 EC 管的那把（电源 / 侧出风）。EC 采样只能看到它管的那几路。",
             ["2 把", "3 把", HardwareOther]),
-        new("lights", "键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？",
-            "有的话，原厂里能单独改颜色吗？",
-            ["没有", "有，能单独改色", "有，不能单独改色", HardwareOther]),
+        new("lights", "键盘之外有没有这些灯？（可多选）",
+            "Logo 灯、尾灯（机身后侧灯条）、A 面灯条（屏盖灯带）有哪样勾哪样；都没有就勾「全都没有」。",
+            ["Logo 灯", "尾灯", "A 面灯条", HardwareAllNone, HardwareOther], Multi: true),
         new("keyboard", "键盘背光有没有分区（A/B/C 三区各一色）？",
             "分区一般是 A/B/C 三区、各一种颜色；整块只能同色 = 没有分区（单区）。",
             ["有分区（A/B/C 三区各一色）", HardwareNoZones, "没有键盘背光", HardwareOther]),

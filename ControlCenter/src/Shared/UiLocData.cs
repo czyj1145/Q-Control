@@ -708,6 +708,8 @@ internal static class UiLocData
         "（功耗墙与偏移电压都会被覆盖），这里改的值随后会被改回。", " (power limits and voltage offsets are overwritten); values changed here will be reverted.", "请先退出 XTU，再在这里调整。", "Exit XTU first, then adjust here.", "没有可用的 MSR 通道（PawnIO / IntelMSR 模块不可用）", "No MSR channel available (PawnIO / IntelMSR module unavailable)", "部分电压已生效（{0}），", "Some voltages already applied ({0}), ",
         "读不到 MSR 0x610", "Cannot read MSR 0x610", "没有可写入的项", "Nothing to write", "MSR 0x610 被固件锁定", "MSR 0x610 is locked by firmware", "硬件实物问卷", "Hardware details",
         "引导已跳过：下面几项照机身答完点「提交答案」即可", "Walkthrough skipped: answer these from the chassis and click \"Submit answers\"", "问卷", "Questionnaire", "步骤做完了 · 还有 6 个硬件问题", "Steps done · 6 hardware questions left", "照机身答几个硬件问题（不用操作原厂）…", "Answer a few hardware questions from the chassis (no vendor tool needed)…",
+        "键盘之外有没有这些灯？（可多选）", "Any of these lights besides the keyboard? (multi-select)", "Logo 灯、尾灯（机身后侧灯条）、A 面灯条（屏盖灯带）有哪样勾哪样；都没有就勾「全都没有」。", "Tick whichever exist: Logo light, rear light (light strip on the rear), lid light bar (strip on the lid); if none, tick \"None at all\".", "A 面灯条", "Lid light bar", "全都没有", "None at all",
+        "键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？（可多选）", "Any Logo light / rear light / lid light bar besides the keyboard? (multi-select)",
     };
 
     public static readonly string[] KeyTriples =

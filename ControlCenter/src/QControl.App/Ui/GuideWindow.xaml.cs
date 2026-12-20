@@ -142,7 +142,7 @@ internal sealed partial class GuideWindow : Window
     private void FillHardwareChoices()
     {
         Bind(HwFansQ, HwFans, "fans");
-        Bind(HwLightsQ, HwLights, "lights");
+        BindMulti(HwLightsQ, HwLightsChecks, "lights");
         Bind(HwKeyboardQ, HwKeyboard, "keyboard");
         Bind(HwKeyboardColorQ, HwKeyboardColor, "keyboard_color");
         Bind(HwVendorFanQ, HwVendorFan, "vendor_fan");
@@ -157,7 +157,83 @@ internal sealed partial class GuideWindow : Window
             combo.ItemsSource = q.Options.Select(o => Loc.T(o)).ToArray();
             combo.Tag = q.Options;
         }
+
+        void BindMulti(TextBlock label, StackPanel panel, string id)
+        {
+            var q = AdoptGuide.HardwareQuestions.First(x => x.Id == id);
+            label.Text = Loc.T(q.Question);
+            label.ToolTip = Loc.T(q.Hint);
+            panel.Children.Clear();
+            foreach (var o in q.Options)
+            {
+                var cb = new CheckBox
+                {
+                    Content = Loc.T(o),
+                    Tag = o,           // 原始选项（采集包里的值不随界面语言变）
+                    Style = (Style)FindResource("DialogCheck"),
+                    Margin = new Thickness(0, 3, 0, 0),
+                    ToolTip = Loc.T(q.Hint),
+                };
+                cb.Checked += HwLight_Changed;
+                cb.Unchecked += HwLight_Changed;
+                panel.Children.Add(cb);
+            }
+        }
         SyncKeyboardColor();
+    }
+
+    /// <summary>多选防抖：程序改勾选时会触发事件，别让"全都没有"和单项互相把对方取消成空。</summary>
+    private bool _bindingLights;
+
+    /// <summary>
+    /// 灯光题多选：专项之间随便叠（有些只有 Logo、有些只有尾灯、有些全无），
+    /// 但「全都没有」与其它项互斥；勾到「其他」才展开输入框。
+    /// </summary>
+    private void HwLight_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_bindingLights) return;
+        if (sender is not CheckBox cb) return;
+        _bindingLights = true;
+        try
+        {
+            var checks = HwLightsChecks.Children.OfType<CheckBox>().ToList();
+            var original = cb.Tag as string;
+            if (cb.IsChecked == true)
+            {
+                if (original == AdoptGuide.HardwareAllNone)
+                {
+                    foreach (var c in checks)
+                        if (!ReferenceEquals(c, cb)) c.IsChecked = false;
+                }
+                else
+                {
+                    foreach (var c in checks)
+                        if ((c.Tag as string) == AdoptGuide.HardwareAllNone) c.IsChecked = false;
+                }
+            }
+            var otherCheck = checks.FirstOrDefault(c => (c.Tag as string) == AdoptGuide.HardwareOther);
+            HwLightsOther.Visibility = otherCheck?.IsChecked == true
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+        finally
+        {
+            _bindingLights = false;
+        }
+    }
+
+    /// <summary>灯光题答案：勾中的原始选项用「、」连成一串（「其他」用输入框内容）；一个没勾 = 空串（跳过）。</summary>
+    private string AnswerOfLights()
+    {
+        var picked = new List<string>();
+        foreach (var cb in HwLightsChecks.Children.OfType<CheckBox>())
+        {
+            if (cb.IsChecked != true) continue;
+            var original = cb.Tag as string ?? "";
+            var text = original == AdoptGuide.HardwareOther ? HwLightsOther.Text.Trim() : original;
+            if (text.Length > 0) picked.Add(text);
+        }
+        return string.Join("、", picked);
     }
 
     /// <summary>
@@ -188,7 +264,6 @@ internal sealed partial class GuideWindow : Window
         var other = cb.Name switch
         {
             nameof(HwFans) => HwFansOther,
-            nameof(HwLights) => HwLightsOther,
             nameof(HwKeyboard) => HwKeyboardOther,
             nameof(HwKeyboardColor) => HwKeyboardColorOther,
             nameof(HwVendorFan) => HwVendorFanOther,
@@ -220,7 +295,7 @@ internal sealed partial class GuideWindow : Window
     {
         foreach (var (combo, other) in new[]
                  {
-                     (HwFans, HwFansOther), (HwLights, HwLightsOther),
+                     (HwFans, HwFansOther),
                      (HwKeyboard, HwKeyboardOther), (HwKeyboardColor, HwKeyboardColorOther),
                      (HwVendorFan, HwVendorFanOther), (HwGfx, HwGfxOther),
                  })
@@ -229,6 +304,15 @@ internal sealed partial class GuideWindow : Window
             other.Text = "";
             other.Visibility = Visibility.Collapsed;
         }
+        _bindingLights = true;
+        try
+        {
+            foreach (var cb in HwLightsChecks.Children.OfType<CheckBox>())
+                cb.IsChecked = false;
+        }
+        finally { _bindingLights = false; }
+        HwLightsOther.Text = "";
+        HwLightsOther.Visibility = Visibility.Collapsed;
         SyncKeyboardColor();
         HardwareSubmit.IsEnabled = true;
     }
@@ -242,7 +326,7 @@ internal sealed partial class GuideWindow : Window
         if (_api is null) return;       // 演示快照：没人收答案
 
         _api.GuideAnswer("fans", AnswerOf(HwFans, HwFansOther));
-        _api.GuideAnswer("lights", AnswerOf(HwLights, HwLightsOther));
+        _api.GuideAnswer("lights", AnswerOfLights());
         _api.GuideAnswer("keyboard", AnswerOf(HwKeyboard, HwKeyboardOther));
         _api.GuideAnswer("keyboard_color", AnswerOf(HwKeyboardColor, HwKeyboardColorOther));
         _api.GuideAnswer("vendor_fan", AnswerOf(HwVendorFan, HwVendorFanOther));

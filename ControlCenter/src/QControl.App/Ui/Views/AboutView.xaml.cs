@@ -478,7 +478,7 @@ public partial class AboutView : UserControl
                 : fanLine + Loc.T(" —— 机身实际有几把？含不归 EC 管的那把（电源 / 侧出风）。")));
             var hl = Answer("lights");
             sb.AppendLine("- 灯：" + (hl.Length > 0 ? hl
-                : Loc.T("键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？有的话在原厂里能单独改颜色吗？")));
+                : Loc.T("键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？（可多选）")));
             var hk = Answer("keyboard");
             sb.AppendLine("- 键盘分区：" + (hk.Length > 0 ? hk
                 : Loc.T("背光有没有分区（A/B/C 三区各一色），还是整块同色？")));
