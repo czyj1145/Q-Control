@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -308,41 +309,31 @@ internal static class MachineAdopt
                         stage($"请现在打开原厂控制中心 · 还剩 {left} 秒（打开后自动继续）…");
                     }
 
-                    // ⚠️ **进程起来 ≠ 界面起来了**（2026-12-10，隐星 G15 现场）。
+                    // ⚠️ **进程起来 ≠ 界面起来了 ≠ 界面加载完了**（2026-12-10 / 2026-12-20 两次现场）。
                     //
                     // 旧写法只等 `VendorEcAlive`：用户双击原厂，进程一秒内出现，这里立刻放行，
-                    // 紧接着 Observe 就用**高频轮询**压上去（当时是零 sleep，约 500 次/秒的
-                    // WMI 整类枚举），而原厂的主窗口还在初始化、正在做它自己的那几拍 EC 查询。
-                    // 两边的查询排在同一个 `WmiPrvSE` 队列里 —— 原厂界面就一直白屏不渲染。
-                    // 用户看到的就是「采集到要打开原厂的时候，原厂打不开」。
+                    // 紧接着 Observe 就用**高频轮询**压上去，而原厂的主窗口还在初始化、正在做它自己的那几拍
+                    // EC 查询 —— 两边挤同一个 `WmiPrvSE` 队列，原厂界面一直白屏不渲染。
+                    // 12-10 改成等主窗口可见（VendorUi == WindowReady）+ 1.5 秒；但**窗口一创建就可见**，
+                    // 里面还在加载（白屏）时就被当成"画出来"，用户 12-20 仍看到"原厂界面还没完全打开就开始读取"。
                     //
-                    // 所以先等**主窗口真的画出来**（VendorUi == WindowReady），再多给它
-                    // 1.5 秒把启动期那几拍查询做完，然后才开始抓帧。
-                    const int uiWaitSeconds = 25;
-                    const int uiSettleMs = 1500;
+                    // 所以现在等**界面真的可交互**：可见不最小化 + 能应答窗口消息 + 启动期的 CPU 忙完
+                    // （连续约 1.2 秒低于单核 8%，且窗口已可见至少 2.5 秒），最多等 30 秒。
+                    const int uiWaitSeconds = 30;
                     if (st.VendorEcAlive && !st.ObserveStopRequested)
                     {
-                        var uiUntil = DateTime.UtcNow.AddSeconds(uiWaitSeconds);
-                        var uiReady = false;
-                        while (!st.ObserveStopRequested && DateTime.UtcNow < uiUntil)
+                        if (WaitVendorUiLoaded(st, stage, () => st.ObserveStopRequested, uiWaitSeconds))
                         {
-                            if (st.VendorUi() == VendorUiState.WindowReady) { uiReady = true; break; }
-                            stage("原厂正在启动，等它的界面画出来再开始抓（这时压上去会把它顶成白屏）…");
-                            Thread.Sleep(500);
+                            Thread.Sleep(600);   // 让最后一拍收尾
                         }
-
-                        if (uiReady)
+                        else if (!st.ObserveStopRequested)
                         {
-                            Thread.Sleep(uiSettleMs);   // 启动后还会连着读几拍 EC
-                        }
-                        else
-                        {
-                            // 25 秒还画不出界面 ⇒ 原厂自己已经不对劲了。这时候再拿轮询压上去，
+                            // 30 秒还等不到界面稳定 ⇒ 原厂自己已经不对劲了。这时候再拿轮询压上去，
                             // 只会把"白屏"变成"白屏 + 卡死"，而且也抓不到任何写命令（它根本没在发）。
                             // 宁可跳过引导、把原因如实写进报告。
-                            stage("原厂界面 25 秒没出来，跳过引导（不抓帧）…");
+                            stage($"原厂界面 {uiWaitSeconds} 秒没就绪，跳过引导（不抓帧）…");
                             selfCheck.Add(
-                                "引导原厂：进程起来了，但主窗口 " + uiWaitSeconds + " 秒没画出来，"
+                                "引导原厂：进程起来了，但主窗口 " + uiWaitSeconds + " 秒没就绪（可见、响应、加载稳定），"
                                 + "已跳过抓帧。这通常说明原厂自己卡在启动上（EC 可能已经不响应）——"
                                 + "请退出原厂、拔电源长按 30 秒后再采一次。");
                             observeSeconds = 0;
@@ -1117,6 +1108,100 @@ internal static class MachineAdopt
     /// <summary>风扇转速命令号（没有就 0 = 不折叠）。见 <see cref="EcWriteLog.ToText"/> 的 hideSub。</summary>
     private static ushort FanSubOf(AppState st)
         => st.Ec.Spec.Sub("fan") is var s and > 0 and <= 0xFFFF ? (ushort)s : (ushort)0;
+
+    /// <summary>
+    /// 等原厂**界面真的可交互**再开始抓帧（2026-12-20：用户报「原厂界面还没完全打开就开始读取了」）。
+    ///
+    /// 只看 `VendorUi == WindowReady` 不够：主窗口一创建就可见，里面可能还在加载（白屏 / 数据没填）。
+    /// 判据改成同时成立并持续一小段：
+    ///   · 主窗口可见、没最小化（<see cref="AppState.VendorUi"/> == WindowReady）；
+    ///   · 进程能应答窗口消息（<see cref="Process.Responding"/>，不卡）；
+    ///   · 启动期 CPU 忙完：进程 CPU 占用连续约 1.2 秒低于单核 8%，且窗口已可见 ≥ 2.5 秒。
+    /// 读不到 CPU 时间时退化成"窗口可见且响应 ≥ 3 秒"。
+    /// </summary>
+    private static bool WaitVendorUiLoaded(AppState st, Action<string> stage, Func<bool> stop, int waitSeconds)
+    {
+        var until = DateTime.UtcNow.AddSeconds(waitSeconds);
+        var shownAt = DateTimeOffset.MinValue;
+        var idleAt = DateTimeOffset.MinValue;
+        var lastCpu = TimeSpan.MinValue;
+        var lastAt = DateTime.UtcNow;
+        var cpuSeen = false;
+        while (!stop() && DateTime.UtcNow < until)
+        {
+            Process? target = null;
+            if (st.VendorUi() == VendorUiState.WindowReady)
+            {
+                var procs = Process.GetProcessesByName("ControlCenter");
+                foreach (var p in procs)
+                {
+                    try
+                    {
+                        if (target is null && p.MainWindowHandle != IntPtr.Zero) target = p;
+                        else p.Dispose();
+                    }
+                    catch { p.Dispose(); }
+                }
+            }
+            try
+            {
+                if (target is null || !target.Responding)
+                {
+                    shownAt = DateTimeOffset.MinValue;
+                    idleAt = DateTimeOffset.MinValue;
+                    lastCpu = TimeSpan.MinValue;
+                    stage("原厂正在启动，等它的界面画出来再开始抓（这时压上去会把它顶成白屏）…");
+                    Thread.Sleep(300);
+                    continue;
+                }
+
+                var now = DateTime.UtcNow;
+                if (shownAt == DateTimeOffset.MinValue) shownAt = DateTimeOffset.UtcNow;
+                var shownMs = (DateTimeOffset.UtcNow - shownAt).TotalMilliseconds;
+                var shownLongEnough = shownMs >= 2500;
+                var idleLongEnough = false;
+                if (shownLongEnough)
+                {
+                    try
+                    {
+                        var cpu = target.TotalProcessorTime;
+                        if (lastCpu != TimeSpan.MinValue)
+                        {
+                            var wall = (now - lastAt).TotalMilliseconds;
+                            var busy = (cpu - lastCpu).TotalMilliseconds;
+                            cpuSeen = true;
+                            if (wall > 0 && busy <= wall * 0.08)
+                            {
+                                if (idleAt == DateTimeOffset.MinValue) idleAt = DateTimeOffset.UtcNow;
+                                idleLongEnough = (DateTimeOffset.UtcNow - idleAt).TotalMilliseconds >= 1200;
+                            }
+                            else
+                            {
+                                idleAt = DateTimeOffset.MinValue;
+                            }
+                        }
+                        lastCpu = cpu;
+                        lastAt = now;
+                    }
+                    catch { /* 读不到 CPU 时间：退化成"可见且响应 3 秒" */ }
+                    if (!cpuSeen && shownMs >= 3000) idleLongEnough = true;
+                }
+
+                if (shownLongEnough && idleLongEnough)
+                {
+                    stage("原厂界面已就绪，开始抓帧…");
+                    return true;
+                }
+                stage("原厂界面刚出来、还在加载，等它稳定下来再开始抓（这时压上去会把它顶成白屏）…");
+                Thread.Sleep(300);
+            }
+            finally
+            {
+                target?.Dispose();
+            }
+        }
+        return false;
+    }
 
     // ================================================================ 采样
 

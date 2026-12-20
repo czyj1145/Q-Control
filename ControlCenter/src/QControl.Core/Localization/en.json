@@ -2818,7 +2818,10 @@
     "全都没有": "None at all",
     "键盘之外有没有 Logo 灯 / 尾灯 / A 面灯条？（可多选）": "Any Logo light / rear light / lid light bar besides the keyboard? (multi-select)",
     "Logo 灯、尾灯（机身后侧灯条）有哪样勾哪样；都没有就勾「全都没有」；其它灯勾「其他」自己填。": "Tick whichever exist: Logo light, rear light (light strip on the rear); if none, tick \"None at all\"; for other lights tick \"Other\" and type it in.",
-    "键盘之外有没有 Logo 灯 / 尾灯？（可多选）": "Any Logo light / rear light besides the keyboard? (multi-select)"
+    "键盘之外有没有 Logo 灯 / 尾灯？（可多选）": "Any Logo light / rear light besides the keyboard? (multi-select)",
+    "原厂界面已就绪，开始抓帧…": "Vendor UI is ready; starting frame capture…",
+    "原厂界面刚出来、还在加载，等它稳定下来再开始抓（这时压上去会把它顶成白屏）…": "Vendor UI just appeared and is still loading; waiting for it to settle before capture (polling now would white-screen it)…",
+    "原厂界面 {0} 秒没就绪，跳过引导（不抓帧）…": "Vendor UI not ready after {0} seconds; skipping walkthrough (no frame capture)…"
   },
   "keys": {
     "X0001": [
