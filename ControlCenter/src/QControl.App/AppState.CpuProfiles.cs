@@ -41,8 +41,8 @@ public sealed partial class AppState
     /// <summary>套用 / 存盘的串行锁：采样线程与 HTTP 都会进。</summary>
     private readonly object _cpuGate = new();
 
-    /// <summary>下次允许重试的时刻（`Environment.TickCount64`）。失败一次退 30 秒。</summary>
-    private long _cpuRetryAt;
+    /// <summary>开机 / 唤醒 / 切套 / 采样共用的串行入口（准备阶段也在同一把锁里）。</summary>
+    private readonly CpuTuningSequence _cpuTuning;
 
     /// <summary>上一次报给界面的"为什么不可用"（只在变化时写一行日志，避免每秒刷屏）。</summary>
     private string? _msrReasonLogged;
@@ -120,7 +120,7 @@ public sealed partial class AppState
 
         if (enabled)
         {
-            ApplyActiveCpuConfig(force: true);
+            _cpuTuning.Apply(CpuTuningTrigger.Enable);
         }
         else
         {
@@ -344,87 +344,210 @@ public sealed partial class AppState
     }
 
     /// <summary>
-    /// 把**当前选中的那套**写进 MSR。采样线程每拍调（没换套就直接返回），
-    /// HTTP 切套 / 开机重放走 `force: true`。
+    /// 采样拍 / 切套的入口。开机与唤醒走 <see cref="ApplyCpuConfigOnBoot"/> /
+    /// <see cref="ApplyCpuConfigOnWake"/>；四条路共用 <see cref="_cpuTuning"/> 的串行锁。
     /// </summary>
     public void ApplyActiveCpuConfig(bool force = false)
+        => _cpuTuning.Apply(force ? CpuTuningTrigger.Switch : CpuTuningTrigger.Tick);
+
+    /// <summary>
+    /// 进程启动路径：起采样线程之前调 <see cref="PrepareCpuTuning"/>，起完再调本方法。
+    /// 记下此刻的短暂起点，免得启动耗时被 <see cref="WatchWakeGap"/> 当成一次唤醒。
+    /// </summary>
+    public void ApplyCpuConfigOnBoot()
     {
-        if (force) Monitor.Enter(_cpuGate);
-        else if (!Monitor.TryEnter(_cpuGate)) return;
-        try
+        var result = _cpuTuning.Apply(CpuTuningTrigger.Boot);
+        if (result == CpuTuningResult.Disabled)
+            Console.WriteLine(IsAmdPlatform && CpuConfigRequested
+                ? Loc.T("[cpu] 电池供电或供电未确认：AMD CPU 配置暂停写入，接入交流电后按当前选中的配置套用")
+                : Loc.T("[cpu] 总开关关着：跳过开机重放（不写 MSR / EC）"));
+        _lastLoopEnd = Environment.TickCount64;
+    }
+
+    /// <summary>墙钟长空档：按当前所选配置强制重放一次（含「不偏移」语义）。</summary>
+    public void ApplyCpuConfigOnWake() => _cpuTuning.Apply(CpuTuningTrigger.Wake);
+
+    /// <summary>
+    /// 首次自动调校写入之前必须做完的三件事：固件基线采集 → 崩溃恢复判定 → 配置迁移。
+    /// 只在服务路径调用；截图 / 自检实例与常驻实例同进程共存，在那里跑会误伤。
+    /// </summary>
+    public bool PrepareCpuTuning() => _cpuTuning.Prepare();
+
+    /// <summary>迁移顺序与幂等规则沿用原三条入口；集中在这里保证准备阶段不可拆。</summary>
+    private void MigrateCpuConfigurationBeforeFirstWrite()
+    {
+        var lastMode = _model.Get("perf", "last_mode") is JsonValue lv
+                       && lv.TryGetValue<string>(out var lm) ? lm : null;
+        MigrateLegacyCpuProfiles(lastMode);
+        NormalizeCpuConfigOrder();
+        EnsureCpuConfigs();
+    }
+
+    /// <summary>
+    /// Intel 侧真正下发计划。重放的是已保存且已确认过的配置 ⇒ 不记 pending；
+    /// 成功后再同步旧日志，把「不偏移」的域记成 0，避免老路径重放回旧欠压。
+    /// </summary>
+    private bool WriteIntelPlan(CpuTuningPlan plan)
+    {
+        var key = ActiveCpuConfig;
+        var r = PowerPlans.SetCpuLimit(
+            plan.Pl1W, plan.Pl2W,
+            plan.Mv(CpuVoltagePlane.Core), plan.Mv(CpuVoltagePlane.Cache),
+            plan.Mv(CpuVoltagePlane.Gt), plan.Mv(CpuVoltagePlane.GtUnslice),
+            plan.Mv(CpuVoltagePlane.Sa), plan.Mv(CpuVoltagePlane.ECache),
+            recordWrites: false);
+
+        var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+        if (!ok)
         {
-            if (IsAmdPlatform)
-            {
-                ApplyActiveAmdCpuConfigLocked(force);
-                return;
-            }
-            var key = ActiveCpuConfig;
-            if (!CpuConfigEnabled) return;      // 总开关关着：一个字节都不写
-            if (!force && key == _cpuApplied) return;
-            // 主动切套 / 开总开关是用户当下的决定，不该被上次失败的 30 秒冷却挡住
-            // （否则界面说切过去了、MSR 还是旧那套，界面显示的和真值对不上）；
-            // 自动重放照旧退避，失败时不反复写同一批 MSR。
-            if (!force && Environment.TickCount64 < _cpuRetryAt) return;
-
-            if (CpuConfigFor(key) is not { } p)
-            {
-                _cpuApplied = key;
-                Console.WriteLine(Loc.T($"[cpu] 「{CpuConfigLabel(key)}」还没配过 ⇒ 功耗墙与六路欠压保持当前值（不猜）"));
-                return;
-            }
-
-            // 墙必须**成对**写：只存了一头时，另一头会被写入通道拿当前 MSR 值补齐，
-            // 补出来的那对可能不合法（这套存 110 W、当前 PL2 只有 80 W）⇒ 整对都被拒，
-            // 连这套的欠压也白写。缺一头就只写电压，功耗墙保持当前值（没存过就不猜）。
-            //
-            // ⚠️ 六路里的 0 = 「不偏移」= **不写电压**（不是清零、也不回写固件值）：
-            //    BIOS / XTU / TS 设的偏移原样留着（见 CpuVoltageLimit.ResolveWrite）。
-            //
-            // ⚠️ recordWrites: false —— 这里写的是**用户早就存好、已经确认过**的那套配置
-            //    （开机重放 / 唤醒后补回 / 切套 / 打开总开关）。记一笔 pending 会凭空造出一个
-            //    "60 秒可疑窗口"：那个窗口里任何一次进程重启（双击图标起第二个实例、覆盖安装、
-            //    自检实例、被强杀）都会在下次启动被判成"同一次开机内崩溃" ⇒ 回退 + 关掉总开关，
-            //    用户看到的就是"有时候开机 CPU 配置是关着的"（2026-12-06 反馈）。
-            //    新值是否需要记账由上层的 **用户动作** 决定：界面拖滑块「应用」走
-            //    PostHandlers → SetCpuLimit（默认 recordWrites: true），那条才是真冒险。
-            var wallsComplete = p.Pl1W is not null && p.Pl2W is not null;
-            var r = PowerPlans.SetCpuLimit(
-                wallsComplete ? p.Pl1W : null,
-                wallsComplete ? p.Pl2W : null,
-                p.CoreMv, p.CacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv, p.ECacheMv,
-                recordWrites: false);
-
-            var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
-            var voltWritten = r["volt_written"] is JsonValue vw && vw.TryGetValue<bool>(out var w) && w;
-
-            if (ok)
-            {
-                _cpuApplied = key;
-                _cpuLastError = null;
-                // 六路都是「不偏移」+ 墙只存了一头 ⇒ 这一拍其实一个字节都没写。
-                // 说清"没写"而不是说"已套用"，否则日志和硬件对不上。
-                Console.WriteLine(!wallsComplete && !voltWritten
-                    ? Loc.T($"[cpu] 「{CpuConfigLabel(key)}」的六路偏移均为「不偏移」，不执行写入；")
-                      + Loc.T("功耗墙仅存单侧，维持当前值（本次未写入任何 MSR）")
-                    : wallsComplete
-                        ? Loc.T($"[cpu] 已套用「{CpuConfigLabel(key)}」：{p.Summary()}")
-                        : Loc.T($"[cpu] 已套用「{CpuConfigLabel(key)}」的偏移电压：该套功耗墙仅存单侧，功耗墙维持当前值（{p.Summary()}）"));
-                return;
-            }
-
             var why = r["error"] is JsonValue ev && ev.TryGetValue<string>(out var s)
                 ? s
                 : r.ToJsonString();
+            LogCpuApplyError(why);
+            return false;
+        }
 
-            _cpuRetryAt = Environment.TickCount64 + 30_000;
-            if (why != _cpuLastError)
+        // 墙被写入通道钳过之后，日志里记实际写下去的那对，不记配置里的原始值。
+        var recorded = plan with
+        {
+            Pl1W = plan.Pl1W is null ? null
+                : r["pl1_w"] is JsonValue p1 && p1.TryGetValue<int>(out var w1) ? w1 : plan.Pl1W,
+            Pl2W = plan.Pl2W is null ? null
+                : r["pl2_w"] is JsonValue p2 && p2.TryGetValue<int>(out var w2) ? w2 : plan.Pl2W,
+        };
+        QControl.Hal.Msr.CpuPowerBoot.RecordReplay(recorded);
+        Console.WriteLine(plan.Pl1W is null && plan.Voltages.Count == 0
+            ? Loc.T($"[cpu] 「{CpuConfigLabel(key)}」的六路偏移均为「不偏移」，不执行写入；")
+              + Loc.T("功耗墙维持当前值（本次未写入任何 MSR）")
+            : plan.Pl1W is null
+                ? Loc.T($"[cpu] 已套用「{CpuConfigLabel(key)}」的电压偏移：功耗墙维持当前值（{plan.Summary()}）")
+                : Loc.T($"[cpu] 已套用「{CpuConfigLabel(key)}」：{plan.Summary()}"));
+        return true;
+    }
+
+    /// <summary>AMD 侧真正下发计划（EC 覆盖；没有配置时交回固件默认）。</summary>
+    private bool WriteAmdPlan(CpuTuningPlan plan)
+    {
+        var key = ActiveCpuConfig;
+        if (plan.ReleaseAmdOverrides)
+        {
+            lock (_cpuGate)
             {
-                _cpuLastError = why;
-                Console.Error.WriteLine(Loc.T($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{why}")
-                                        + Loc.T("（30 秒后再试；界面上的值仍是从 MSR 读回来的真值）"));
+                if (!ReleaseAmdOverrides(out _)) return false;
+                QControl.Hal.Msr.CpuPowerBoot.SaveAmd(null, null, null);
+                QControl.Hal.Msr.CpuPowerBoot.CommitNow("[cpu] 当前配置跟随固件默认：清除待确认写入标记");
+                InvalidateAmdLive();
+                Console.WriteLine(Loc.T($"[cpu] 「{CpuConfigLabel(key)}」还没配过 ⇒ 跟随固件默认（AMD EC 覆盖已释放）"));
+                return true;
             }
         }
-        finally { Monitor.Exit(_cpuGate); }
+
+        if (plan.Amd is not { } p) return false;
+        var (ok, error) = ApplyAmdProfileToHardware(p, recordJournal: false);
+        if (!ok)
+        {
+            LogCpuApplyError(error ?? "AMD EC 写入未确认");
+            return false;
+        }
+
+        QControl.Hal.Msr.CpuPowerBoot.SaveAmd(p.SplW, p.SpptW, p.FpptW);
+        lock (_cpuGate) InvalidateAmdLive();
+        Console.WriteLine(Loc.T($"[cpu] 已套用「{CpuConfigLabel(key)}」：{p.Summary()}（AMD EC）"));
+        return true;
+    }
+
+    /// <summary>同一原因只打一行；30 秒退避由串行入口负责。</summary>
+    private void LogCpuApplyError(string why)
+    {
+        lock (_cpuGate)
+        {
+            if (why == _cpuLastError) return;
+            _cpuLastError = why;
+        }
+        Console.Error.WriteLine(Loc.T($"[cpu] 套用「{CpuConfigLabel(ActiveCpuConfig)}」失败：{why}")
+                                + Loc.T("（30 秒后再试；界面上的值仍是从硬件读回来的真值）"));
+    }
+
+    /// <summary>AMD 总开关关着时残留覆盖的交回重试（安全动作，不重放配置）。</summary>
+    private void RetryAmdReleaseIfPending()
+    {
+        lock (_cpuGate)
+        {
+            if (!_amdOffChecked)
+            {
+                _amdOffChecked = true;
+                _amdReleasePending = AmdPptSupported;
+                _amdReleaseRetryAt = 0;
+                _amdReleaseLastLog = null;
+            }
+            if (_amdReleasePending && Environment.TickCount64 >= _amdReleaseRetryAt)
+                RetryAmdReleaseLocked();
+        }
+    }
+
+    /// <summary>真硬件适配器：Core 只认接口，测试用假硬件替换。</summary>
+    private sealed class CpuTuningHost : ICpuTuningHost
+    {
+        private readonly AppState _s;
+        public CpuTuningHost(AppState state) => _s = state;
+
+        public bool IsAmd => _s.IsAmdPlatform;
+        public bool Enabled => _s.CpuConfigEnabled;
+        public bool WriteAllowed => IsAmd
+            ? _s.AmdPptSupported && _s.AmdWriteBlockedReason() is null
+            : !QControl.Hal.Msr.ThrottleStopGuard.IsRunning()
+              && !QControl.Hal.Msr.XtuGuard.IsRunning();
+        public string ActiveKey => _s.ActiveCpuConfig;
+
+        public CpuProfile? IntelProfile(string key)
+            => _s.CpuConfigFor(key) ?? CpuTuningPlan.FromLegacy(QControl.Hal.Msr.CpuPowerBoot.CommittedValues);
+
+        public AmdCpuProfile? AmdProfile(string key) => _s.AmdCpuConfigFor(key);
+
+        public bool AlreadyApplied(string key) => _s._cpuApplied == key;
+
+        public void MarkApplied(string key)
+        {
+            lock (_s._cpuGate)
+            {
+                _s._cpuApplied = key.Length > 0 ? key : null;
+                _s._cpuLastError = null;
+            }
+        }
+
+        public void MarkFailed(string error)
+        {
+            lock (_s._cpuGate)
+            {
+                if (error == _s._cpuLastError) return;
+                _s._cpuLastError = error;
+            }
+            Console.Error.WriteLine(Loc.T("[cpu] 套用当前配置失败：") + error);
+        }
+
+        public void CaptureFirmwareBaseline()
+        {
+            _s.CaptureBootAmdBaseline();
+            _s.CaptureBootStockPl();
+            QControl.Hal.Msr.CpuPowerBoot.CaptureFirmwareOffsets();
+        }
+
+        public void SettleUnconfirmedWrite()
+            => _s.RecoverUnconfirmedCpuWrite(_s.LastRunHadBugcheck);
+
+        public void MigrateConfiguration() => _s.MigrateCpuConfigurationBeforeFirstWrite();
+
+        public void ResetAfterWake()
+        {
+            if (IsAmd) return;              // AMD 走 EC，没有 MSR / MCHBAR 缓存
+            QControl.Hal.Msr.MsrAccess.Reset();
+            QControl.Hal.Msr.MchBarPowerLimit.Reset();
+        }
+
+        public void OnDisabledTick() => _s.RetryAmdReleaseIfPending();
+
+        public bool Write(CpuTuningPlan plan)
+            => IsAmd ? _s.WriteAmdPlan(plan) : _s.WriteIntelPlan(plan);
     }
 
     /// <summary>
@@ -438,9 +561,10 @@ public sealed partial class AppState
 
         string? applyError = null;
         string? recovery = null;
+        string prev;
         lock (_cpuGate)
         {
-            var prev = ActiveCpuConfig;
+            prev = ActiveCpuConfig;
             if (!_model.Set(["cpu", "active"], JsonValue.Create(key)).Ok)
                 return new JsonObject { ["ok"] = false, ["error"] = "切换失败：配置写入磁盘失败，未应用硬件。" };
             if (CpuConfigEnabled)
@@ -448,14 +572,18 @@ public sealed partial class AppState
                 _cpuApplied = null;
                 _cpuLastError = null;
             }
-            ApplyActiveCpuConfig(force: true);
+        }
 
+        // 不持 _cpuGate 调串行入口：入口内部会拿这把锁，持锁进去会形成反向等待。
+        _cpuTuning.Apply(CpuTuningTrigger.Switch);
+
+        lock (_cpuGate)
+        {
             if (CpuConfigEnabled && _cpuApplied != key)
             {
                 applyError = _cpuLastError ?? "硬件未确认生效";
                 var restored = prev == key || _model.Set(["cpu", "active"], JsonValue.Create(prev)).Ok;
                 _cpuApplied = null;
-                _cpuRetryAt = 0;
                 recovery = restored
                     ? $"已保留选择「{CpuConfigLabel(prev)}」，等待重新应用并确认硬件"
                     : $"恢复原选择写盘失败，等待重新应用并确认「{CpuConfigLabel(ActiveCpuConfig)}」";

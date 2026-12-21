@@ -78,6 +78,36 @@ public static class CpuPowerBoot
                 Mv(v.GtUnsliceMv), Mv(v.SaMv), Mv(v.ECacheMv));
     }
 
+    /// <summary>
+    /// 旧日志里已确认的那份值（原样，不做钳制）。只给「三套配置都没存过」的兜底迁移用：
+    /// 有配置时一律按所选配置生成计划，旧日志里那笔欠压不许再被重放回来。
+    /// </summary>
+    public static CpuPowerValues CommittedValues => Journal.Committed;
+
+    /// <summary>
+    /// 把当前所选配置同步回旧日志，保证老的重放路径也不会把已经改成「不偏移」的域写回来。
+    /// 「不偏移」记 0（重放时 ResolveWrite 会跳过），配置里没有的项保持原记录；
+    /// 墙只成对记，单侧配置不猜另一侧。pending / prev 原样保留，不影响两阶段提交。
+    /// </summary>
+    public static void RecordReplay(CpuTuningPlan plan)
+    {
+        if (!plan.HasWrites && plan.ZeroPlanes.Count == 0) return;
+
+        var v = Journal.Committed;
+        if (plan.Pl1W is { } pl1 && plan.Pl2W is { } pl2)
+            v = v with { Pl1W = pl1, Pl2W = pl2 };
+
+        Journal.SetValues(v with
+        {
+            CoreMv = plan.RecordMv(CpuVoltagePlane.Core) ?? v.CoreMv,
+            CacheMv = plan.RecordMv(CpuVoltagePlane.Cache) ?? v.CacheMv,
+            GtMv = plan.RecordMv(CpuVoltagePlane.Gt) ?? v.GtMv,
+            GtUnsliceMv = plan.RecordMv(CpuVoltagePlane.GtUnslice) ?? v.GtUnsliceMv,
+            SaMv = plan.RecordMv(CpuVoltagePlane.Sa) ?? v.SaMv,
+            ECacheMv = plan.RecordMv(CpuVoltagePlane.ECache) ?? v.ECacheMv,
+        });
+    }
+
     private static int? Mv(int? milliVolts)
         => milliVolts is { } m ? CpuVoltageLimit.Clamp(m) : null;
 
@@ -263,9 +293,9 @@ public static class CpuPowerBoot
     /// 重放：确保通道 → 写回上次的功耗墙与四路电压。**失败静默**
     /// （没装 PawnIO / 模块被更新 / MSR 被锁都属正常，界面自己会隐藏）。
     ///
-    /// 调用点有两个：① 开机；② 采样线程发现墙钟出现长空档（睡眠/休眠唤醒，见
-    /// <c>AppState.WatchWakeGap</c>）。只补 PL 不补电压的话，用户会看到"睡醒之后温度上去了
-    /// 但界面还显示着上次设的 -150"。
+    /// 开机 / 唤醒现在走 <see cref="CpuTuningSequence.Apply"/>：按当前所选配置生成计划，
+    /// 旧日志只在没有存档配置时兜底（见 <see cref="CpuTuningPlan.FromLegacy"/>）。
+    /// 这个方法保留给老调用方与手工诊断，语义不变：直接重放日志里已确认的值。
     ///
     /// ⚠️ 重放**不**置 pending：重放的是已经确认过的值，不该被当成一次新的冒险写入。
     /// </summary>

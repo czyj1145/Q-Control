@@ -13,6 +13,7 @@ using QControl.App.Mem;
 using QControl.App.Osd;
 using QControl.App.Ui;
 using QControl.Core.Model;
+using QControl.Core.Power;
 using QControl.Hal.Ec;
 using QControl.Hal.Nvml;
 using QControl.Hal.Sensors;
@@ -520,6 +521,9 @@ public sealed partial class AppState : IDisposable
         // 硬件防护策略（presets.guard：阈值 / 禁写名单追加项 / 写入护栏参数；总开关常开）。
         // 只读配置、不碰硬件；判定要到采样循环第一拍才开始（见 TickGuard）。
         ApplyGuardPolicy(verbose: true);
+
+        // CPU 调校的唯一串行入口。真硬件适配器在这里接上，准备阶段由服务启动路径显式调用。
+        _cpuTuning = new CpuTuningSequence(new CpuTuningHost(this));
     }
 
     public ModelStore Model => _model;
@@ -1437,57 +1441,18 @@ public sealed partial class AppState : IDisposable
     /// <summary>上一拍结束的时刻（`Environment.TickCount64`）。</summary>
     private long _lastLoopEnd = Environment.TickCount64;
 
-    /// <summary>重放是否正在进行（睡眠中反复醒来时别叠着跑）。</summary>
-    private int _wakeReplayBusy;
-
     /// <summary>
-    /// 发现墙钟长空档就重放一次（PL + 四路电压）。丢后台线程：重放要开设备、写 MSR，
-    /// 加起来几十毫秒，不该占采样那一拍。
-    /// ⚠️ 总开关关着就**不重放**（2026-11-29：CPU 配置默认关，默认态必须一个字节都不写）。
+    /// 发现墙钟长空档就按**当前所选配置**重放一次。串行入口负责 Intel 的 MSR 通道复位、
+    /// AMD 的 EC 写入条件、总开关与「不偏移」语义；这里不再单独读旧日志。
+    /// 总开关关着时入口不写任何设定（AMD 残留覆盖的交回仍照常重试）。
     /// </summary>
     private void WatchWakeGap()
     {
         var gap = Environment.TickCount64 - _lastLoopEnd;
         if (gap < WakeGapMs) return;
-        if (!CpuConfigEnabled) return;
-
-        if (IsAmdPlatform)
-        {
-            // AMD 的 EC 覆盖写在 EC RAM 里，睡眠唤醒后是否保留取决于固件；下一拍按当前这套
-            // 重新套用一次（同一个 WatchCpuConfig 时钟，不需要另起 MSR 重放线程）。
-            lock (_cpuGate) { _cpuApplied = null; }
-            Console.WriteLine(Loc.T($"[power] 墙钟跳了 {gap / 1000} 秒（睡眠/休眠唤醒？）：AMD CPU 功耗配置将在下一拍重新套用"));
-            return;
-        }
-
-        if (Interlocked.Exchange(ref _wakeReplayBusy, 1) == 1) return;
-
-        Console.WriteLine(Loc.T($"[power] 墙钟跳了 {gap / 1000} 秒（睡眠/休眠唤醒？）：重放功耗墙与电压偏移"));
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                // 睡眠 / 休眠回来，设备句柄与 MCHBAR 映射都可能失效：先丢掉缓存的模块再重读，
-                // 否则唤醒后会一直读不到 PL / 欠压，只能重启程序（2026-12-03）。
-                QControl.Hal.Msr.MsrAccess.Reset();
-                QControl.Hal.Msr.MchBarPowerLimit.Reset();
-
-                var (driver, applied) = QControl.Hal.Msr.CpuPowerBoot.ApplySaved();
-                Console.WriteLine(driver
-                    ? applied
-                        ? Loc.T("[power] 唤醒重放完成：功耗墙与电压已写回")
-                        : Loc.T("[power] 唤醒重放：没有可重放的设定（或写入未生效）")
-                    : Loc.T("[power] 唤醒重放跳过：MSR 通道不可用（PawnIO / IntelMSR 模块没准备好）"));
-            }
-            catch (Exception e)
-            {
-                Console.Error.WriteLine(Loc.T("[power] 唤醒重放异常：") + e.Message);
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _wakeReplayBusy, 0);
-            }
-        });
+        if (!_cpuTuning.Prepared) return;   // 截图 / 自检实例没有准备阶段，不重放
+        Console.WriteLine(Loc.T($"[power] 墙钟跳了 {gap / 1000} 秒（睡眠/休眠唤醒？）：按当前选中的配置重放 CPU 调校"));
+        ApplyCpuConfigOnWake();
     }
 
     /// <summary>

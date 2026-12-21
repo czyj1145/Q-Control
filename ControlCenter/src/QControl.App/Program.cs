@@ -507,19 +507,8 @@ internal static class Program
                 // 上次运行有没有崩溃（2026-12-02）：蓝屏 ⇒ 关「重启后自动应用」与 CPU 调校总开关；
                 // 显卡驱动反复重置（TDR ≥2）⇒ 只关超频；单次 TDR 只提示。两阶段提交只看得到
                 // "写入后 60 秒内崩溃"，跑一阵才崩的情况只能靠系统事件日志补（见 AppState.BugcheckGuard）。
-                // ⚠️ 必须排在下面两件事之前：① 按 presets.cpu / presets.gpu_oc 重放之前，
-                //    否则等于先写一遍再关；② RecoverUnconfirmedCpuWrite 之前 —— 它要用
-                //    LastRunHadBugcheck 区分"真蓝屏"和"正常关机留下的 pending"。
+                // ⚠️ 必须排在 CPU 调校准备之前：崩溃判定要给未确认写入的处置提供证据。
                 if (!ephemeralInstance) state.CheckLastSessionCrash();
-
-                // 上一笔 MSR 写入有没有确认过（两阶段提交，见 CpuPowerBoot）：同一次开机内被强杀 /
-                // 崩溃 ⇒ 回退并关掉 CPU 调校总开关；跨重启的正常关机 ⇒ 提交、照常重放。
-                // **必须在 state.Start() 之前** —— 采样线程第一拍就会按 presets.cpu 套用配置，
-                // 晚一步等于先把那套可疑的值又写了一遍。
-                // 只在服务路径调用：截图/自检实例与常驻实例同进程共存，在那里跑会误伤。
-                // ⚠️ 这个闸必须真的加上（2026-12-06）：漏了它，开发者跑一次 `--selftest` /
-                //    截图，就会把常驻实例刚写下的那笔（还在 60 秒确认期里）判成"崩溃"⇒ 关掉总开关。
-                if (!ephemeralInstance) state.RecoverUnconfirmedCpuWrite(state.LastRunHadBugcheck);
 
                 // 显卡模式：上次写过 GFXT 的话，这次开机读 SAPD 验证到底生效没有
                 // （写完立刻回读读到的必然是旧档，重启后的 SAPD 才是证据）。
@@ -539,64 +528,25 @@ internal static class Program
                 // 让它们也写就是把同一条 0x0300 来回发。
                 state.BootModeRestoreAllowed = !ephemeralInstance;
 
-                // AMD 固件基线只读快照：必须排在 state.Start() 之前 —— 采样线程第一拍
-                // 就会按 presets.cpu.active 经 EC 套用配置，之后再读 PM 表就是我们自己的值。
-                // 只在常驻服务路径采；截图 / 自检实例不写硬件，也不该抢这份账。
-                if (!ephemeralInstance) state.CaptureBootAmdBaseline();
+                // 首次自动调校写入之前必须走完的三步（同一把串行锁内完成）：
+                //   ① 固件基线：MSR 0x610 / 0x150 此刻还是固件写的值，晚一步读到的就是我们自己的；
+                //      AMD 的 PM 表基线同理，采样线程一经启动就会经 EC 套用配置。
+                //   ② 崩溃恢复：上一笔未确认的写入要回退 / 提交，晚一步等于先把可疑值重写一遍。
+                //   ③ 配置迁移：旧 perf.modes.*.cpu → c1/c2/c3、键位归一、缺套补齐。
+                // 三步都只读配置或写状态文件，不写硬件；只在常驻服务路径做。
+                // 截图 / 自检实例与常驻实例同进程共存，在那里跑会冲掉它的崩溃判定基线。
+                if (!ephemeralInstance && !state.PrepareCpuTuning())
+                    Console.Error.WriteLine(Loc.T("[cpu] 准备阶段未完成：本次不套用 CPU 调校配置（硬件维持当前值）"));
+
+                // 开机重放与唤醒、切套共用同一条串行入口，按 presets.cpu.active 套用当前所选配置。
+                // Intel 走 MSR（PawnIO 的 IntelMSR 模块），AMD 走 EC；总开关关着时入口一个字节都不写，
+                // 配置里的 0 按「不偏移」跳过对应电压域。旧 cpu-power.json 只在没有存档配置时兜底。
+                // 排在 Start() 之前：采样线程第一拍不会抢先把同一套值再写一遍。
+                if (!ephemeralInstance) state.ApplyCpuConfigOnBoot();
 
                 // 采样循环必须在开始服务前起来：否则第一帧要等 1 秒，
                 // 而且 /api/history 会从空开始（关掉页面再打开也接不上）。
                 state.Start();
-
-                // 开机快照**必须在重放之前**（2026-11-29）：下一行 ApplySaved 会把上次写的值
-                // 重新塞进 MSR 0x610，之后读到的就是我们自己的数，不再是固件初值。
-                // 只做一件事：把"刚开机那一刻固件写的墙"记下来（机器级一对，与档位无关），
-                // 给没有记 `power.firmware_pl` 的机型当默认值。
-                state.CaptureBootStockPl();
-
-                // 固件**电压**基线（2026-12-13）：同样必须在 ApplySaved 之前 —— 重放会把
-                // 我们自己的偏移写进 0x150，之后再读就不是固件值了。它只读、不写硬件；
-                // 用途是把配置里的「不偏移（0）」落成"回到固件值"，而不是清零
-                // （清零会把 BIOS 里设的 -50 mV 抹掉）。
-                if (!ephemeralInstance) QControl.Hal.Msr.CpuPowerBoot.CaptureFirmwareOffsets();
-
-                // CPU 调校从"按系统模式"改成"三套自选"（2026-11-29）：
-                // 先把旧的 `perf.modes.*.cpu` 搬成 c1/c2/c3（幂等），再把键位统一成
-                // "配置 1 = 高功耗"（老机器整套对调 c1↔c3），最后补齐空着的套。
-                // 三步都**只写配置、不碰硬件**；active 没变就不会写 MSR。
-                var lastMode = state.Model.Get("perf", "last_mode") is System.Text.Json.Nodes.JsonValue lv
-                               && lv.TryGetValue<string>(out var lm) ? lm : null;
-                state.MigrateLegacyCpuProfiles(lastMode);
-                state.NormalizeCpuConfigOrder();
-                state.EnsureCpuConfigs();
-
-                // 开机重放功耗墙：MSR 是易失的，不处理的话每次重启都回到固件默认。
-                // 通道是 PawnIO 的 IntelMSR 模块；模块不在 / MSR 被锁 ⇒ 静默跳过，界面走降级分支。
-                // ⚠️ **总开关关着就不重放**（2026-11-29 用户定「CPU 配置默认关闭」）：
-                //    `cpu-power.json` 里还留着上次的值，不拦的话"默认关"会变成"开机偷偷把旧值写进 MSR"。
-                // ⚠️ 临时实例（截图 / 自检）不重放：它跟常驻实例同进程共存，让它也写就是把
-                //    同一批 MSR 来回抢（2026-12-06 补的闸）。
-                if (!ephemeralInstance && state.CpuConfigEnabled && !state.IsAmdPlatform)
-                {
-                    _ = System.Threading.Tasks.Task.Run(
-                        () => QControl.Hal.Msr.CpuPowerBoot.ApplySaved());
-                }
-                else if (state.IsAmdPlatform)
-                {
-                    if (state.CpuConfigRequested && !state.CpuConfigEnabled)
-                        Console.WriteLine(Loc.T("[cpu] 电池供电或供电未确认：AMD CPU 配置暂停写入，接入交流电后由采样线程按当前选中的配置套用"));
-                    else if (!state.CpuConfigRequested)
-                        Console.WriteLine(Loc.T("[cpu] 总开关关着：跳过开机重放（不写 MSR）"));
-                    else
-                    {
-                        // AMD 不写 MSR：开机重放由采样线程第一拍按 presets.cpu.active 套用（EC 通道）。
-                        Console.WriteLine(Loc.T("[cpu] AMD 平台：开机重放由采样线程按当前选中的配置套用（不写 MSR）"));
-                    }
-                }
-                else if (!state.CpuConfigEnabled)
-                {
-                    Console.WriteLine(Loc.T("[cpu] 总开关关着：跳过开机重放（不写 MSR）"));
-                }
 
                 // 显卡超频：NVML 的时钟偏移同样是易失的（驱动重载即归零），只能自己写回。
                 // ⚠️ 与 CPU 同一条规矩：**用户显式开了「重启后自动应用」才写**（默认关）。

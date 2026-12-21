@@ -30,7 +30,6 @@ public sealed partial class AppState
     private readonly object _amdLiveGate = new();
     private long _amdLiveAt;
     private JsonObject? _amdLiveCache;
-    private bool _amdPowerSuspended;
 
     private CpuConfigPowerPolicy AmdCpuPowerState()
         => new(CpuConfigRequested, SystemSensors.AcPlugged());
@@ -159,12 +158,12 @@ public sealed partial class AppState
             {
                 _cpuApplied = null;
                 _cpuLastError = null;
-                _cpuRetryAt = 0;
                 _amdReleasePending = false;
                 _amdReleaseLastLog = null;
                 _amdOffChecked = false;
             }
-            ApplyActiveCpuConfig(force: true);
+            // 与切套 / 开机 / 唤醒共用同一条串行入口，不持 _cpuGate 进去。
+            _cpuTuning.Apply(CpuTuningTrigger.Enable);
             return;
         }
 
@@ -172,7 +171,6 @@ public sealed partial class AppState
         {
             _cpuApplied = null;
             _cpuLastError = null;
-            _cpuRetryAt = 0;
             _amdOffChecked = true;
             _amdReleaseLastLog = null;
             if (!AmdPptSupported)
@@ -257,96 +255,6 @@ public sealed partial class AppState
         _amdReleaseLastLog = why;
         Console.Error.WriteLine(Loc.T("[cpu] 总开关关闭中，交回固件尚未完成：") + why
                                 + Loc.T("（每 5 秒自动重试，期间不重放配置）"));
-    }
-
-    /// <summary>采样每拍调（在 <c>_cpuGate</c> 内）：套用当前选中的 AMD 配置。</summary>
-    private void ApplyActiveAmdCpuConfigLocked(bool force)
-    {
-        var key = ActiveCpuConfig;
-        var power = AmdCpuPowerState();
-        if (power.BlockReason is { } powerBlocked)
-        {
-            if (!_amdPowerSuspended && power.Requested)
-                Console.WriteLine("[cpu] " + powerBlocked);
-            _amdPowerSuspended = true;
-            _cpuApplied = null;
-            _cpuLastError = null;
-            _cpuRetryAt = 0;
-            return;
-        }
-        if (_amdPowerSuspended)
-        {
-            _amdPowerSuspended = false;
-            _cpuApplied = null;
-            _cpuRetryAt = 0;
-            if (power.Requested)
-                Console.WriteLine(Loc.T($"[cpu] 已接入交流电：恢复 CPU 配置总开关，重新应用「{CpuConfigLabel(key)}」"));
-        }
-        if (!CpuConfigEnabled)
-        {
-            // 总开关关着：不重放配置；但残留覆盖必须继续交回（含上次进程失败 / 上次启动时
-            // 就已关着的情况），否则会一直卡在释放中间态。首次进入只查一次，EC 全 0 时就是一次读。
-            if (!_amdOffChecked)
-            {
-                _amdOffChecked = true;
-                _amdReleasePending = AmdPptSupported;
-                _amdReleaseRetryAt = 0;
-                _amdReleaseLastLog = null;
-            }
-            if (_amdReleasePending && Environment.TickCount64 >= _amdReleaseRetryAt)
-                RetryAmdReleaseLocked();
-            return;
-        }
-        _amdOffChecked = false;
-        _amdReleasePending = false;
-        if (!AmdPptSupported) return;       // 未适配的 AMD 机型：只读不写
-        if (!force && key == _cpuApplied) return;
-        if (!force && Environment.TickCount64 < _cpuRetryAt) return;
-
-        var p = AmdCpuConfigFor(key);
-        try
-        {
-            if (p is null)
-            {
-                // 没配过 / 已复位 ⇒ 跟随固件默认：把之前可能留下的覆盖释放掉。
-                var blocked = AmdWriteBlockedReason();
-                if (blocked is not null) throw new IOException(blocked);
-                if (!ReleaseAmdOverrides(out _))
-                    throw new IOException("释放 EC 覆盖未确认，等待重新应用。");
-                _cpuApplied = key;
-                _cpuLastError = null;
-                InvalidateAmdLive();
-                Console.WriteLine(Loc.T($"[cpu] 「{CpuConfigLabel(key)}」还没配过 ⇒ 跟随固件默认（AMD EC 覆盖已释放）"));
-                return;
-            }
-
-            var (ok, error) = ApplyAmdProfileToHardware(p, recordJournal: false);
-            if (ok)
-            {
-                _cpuApplied = key;
-                _cpuLastError = null;
-                InvalidateAmdLive();
-                Console.WriteLine(Loc.T($"[cpu] 已套用「{CpuConfigLabel(key)}」：{p.Summary()}（AMD EC）"));
-                return;
-            }
-            _cpuRetryAt = Environment.TickCount64 + 30_000;
-            if (error != _cpuLastError)
-            {
-                _cpuLastError = error;
-                Console.Error.WriteLine(Loc.T($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{error}")
-                    + (force ? Loc.T("（本次操作未确认生效）") : Loc.T("（30 秒后再试）")));
-            }
-        }
-        catch (Exception ex)
-        {
-            _cpuRetryAt = Environment.TickCount64 + 30_000;
-            if (ex.Message != _cpuLastError)
-            {
-                _cpuLastError = ex.Message;
-                Console.Error.WriteLine(Loc.T($"[cpu] 套用「{CpuConfigLabel(key)}」失败：{ex.Message}")
-                    + (force ? Loc.T("（本次操作未确认生效）") : Loc.T("（30 秒后再试）")));
-            }
-        }
     }
 
     /// <summary>
@@ -567,7 +475,6 @@ public sealed partial class AppState
                     if (savedOnly && isActive)
                     {
                         _cpuApplied = null;
-                        _cpuRetryAt = 0;
                     }
                     // 只有正在使用的那套才存在"接入交流电后自动应用"；改未选中的那套只保存，
                     // 无论供电如何都要切过去才生效（不报 pending_ac 误导界面）。
@@ -595,7 +502,6 @@ public sealed partial class AppState
                     // 写入没确认：让采样下一拍按已保存的旧配置重放一次，把硬件拉回一致状态。
                     _cpuApplied = null;
                     _cpuLastError = error;
-                    _cpuRetryAt = 0;
                     return new JsonObject { ["ok"] = false, ["error"] = error ?? "写入失败。" };
                 }
 
@@ -606,7 +512,6 @@ public sealed partial class AppState
                 // 不存在的配置当成「未配置」去释放 EC 覆盖，与回执「本次生效」相反。
                 _cpuApplied = key;
                 _cpuLastError = null;
-                _cpuRetryAt = 0;
                 InvalidateAmdLive();
                 return new JsonObject
                 {
@@ -619,7 +524,6 @@ public sealed partial class AppState
             catch (Exception ex)
             {
                 _cpuApplied = null;
-                _cpuRetryAt = 0;
                 _cpuLastError = ex.Message;
                 return new JsonObject { ["ok"] = false, ["error"] = ex.Message };
             }
@@ -646,7 +550,6 @@ public sealed partial class AppState
                     if (cleared && isActive)
                     {
                         _cpuApplied = null;
-                        _cpuRetryAt = 0;
                     }
                     var pendingAc = isActive && power.AcPlugged != true;
                     return new JsonObject
@@ -666,7 +569,6 @@ public sealed partial class AppState
                 {
                     // 释放可能写了一半：让采样下一拍按已保存配置重放一次，把硬件拉回一致状态。
                     _cpuApplied = null;
-                    _cpuRetryAt = 0;
                     return new JsonObject { ["ok"] = false, ["error"] = "释放 EC 覆盖时性能档发生变化，未复位。" };
                 }
 
@@ -676,7 +578,6 @@ public sealed partial class AppState
                 CpuPowerBoot.CommitNow("[cpu] AMD 配置已复位：清除待确认写入标记");
                 _cpuApplied = key;
                 _cpuLastError = null;
-                _cpuRetryAt = 0;
                 InvalidateAmdLive();
                 var live = AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits;
                 string? baselineNote = null;
@@ -701,7 +602,6 @@ public sealed partial class AppState
             {
                 // 同 Release 失败：EC 可能已部分写入，下一拍重放已保存配置恢复一致。
                 _cpuApplied = null;
-                _cpuRetryAt = 0;
                 return new JsonObject { ["ok"] = false, ["error"] = ex.Message };
             }
         }
