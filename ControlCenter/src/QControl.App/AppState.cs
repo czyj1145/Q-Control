@@ -85,8 +85,7 @@ public sealed partial class AppState : IDisposable
 
     /// <summary>
     /// 风扇接管租约文件（`state\fan-lease.json`）。只要 EC 的 `DutyApplied` 非空就落盘并每 10 秒
-    /// 续期；正常交回后删除。上次进程被强杀/崩溃没来得及交回时，下次启动先读它并把风扇交回固件
-    /// （借鉴独立恢复代理的租约思路，但不需要常驻第二进程）。
+    /// 续期；正常交回后删除。上次进程被强杀/崩溃没来得及交回时，下次启动先读它并把风扇交回固件。
     /// </summary>
     private readonly string? _fanLeasePath;
     private bool _fanLeaseOwned;
@@ -480,7 +479,7 @@ public sealed partial class AppState : IDisposable
         io.Gate = () => _ecBlock ?? UntrustedEcNote();
 
         _ec = new EcHal(io, () => Current, _model);
-        // 固件读 0x0200 会把 0x0206 置 1（g16pro- 已实证）：正常运行轮询要在非接管时恢复自动；
+        // 固件读 0x0200 会把 0x0206 置 1（真机实测）：正常运行轮询要在非接管时恢复自动；
         // 一键采集/观察期间保持纯读，避免额外写干扰采样与原厂帧。
         _ec.StatusSideEffectGuard = () => !Adopting && !Observing && AdoptStep == 0;
         _fanHw = new EcFanHardware(_ec);

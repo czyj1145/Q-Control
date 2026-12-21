@@ -178,7 +178,7 @@ public sealed class EcHal : IDisposable
     /// <summary>
     /// 是否对 `0x0200` 读取做副作用保护（读状态会被固件当成"自定义控制=1"，见
     /// `ReadStatusFrameGuarded`）。默认关闭以保持采集/探针等纯读调用方的只读语义；
-    /// AppState 在非采集运行态打开（g16pro- 已实证 `0x0200` 会把 `0x0206` 置 1）。
+    /// AppState 在非采集运行态打开（真机实测 `0x0200` 会把 `0x0206` 置 1）。
     /// </summary>
     public Func<bool>? StatusSideEffectGuard { get; set; }
 
@@ -801,7 +801,7 @@ public sealed class EcHal : IDisposable
     /// </para>
     /// </summary>
     /// <summary>
-    /// `0x0200` 状态读取带固件副作用：本机实测（g16pro- 同款广达固件）读一次会把 `0x0206`
+    /// `0x0200` 状态读取带固件副作用：本机实测读一次会把 `0x0206`
     /// 从 0 变成 1（进入"自定义接管"状态）。非接管期间读状态后必须恢复自动并复查，
     /// 否则即使用户关掉自定义风扇，轮询又把固件切回接管。接管期间（我们正在写 UFA）保留 1。
     /// 采集/观察/探针调用方（`StatusSideEffectGuard` 返回 false）保持纯读，避免写干扰采样。
