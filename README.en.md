@@ -33,6 +33,7 @@ An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the ven
 | Thunderobot ZERO 2023 / 2024 (NLZD) | ✅ Verified | Three-zone backlight + Logo / rear light |
 | Thunderobot ZERO 2023 (NLZE · RTX 4060) | ✅ Verified | No per-zone keyboard color; brightness levels and Logo / rear light only |
 | Hasee ZhanShen T8 Pro / T10 Pro / T11 Pro / T12 Pro | ✅ Same mold | Shared configuration |
+| Hasee QNLXS (ZhanShen S8D6) | ✅ Same mold | No backlight page |
 | Machenike Shuguang 16 (NLYA) | ✅ Verified | Three-zone backlight + Logo / rear light |
 | Other Quanta `RW_GMWMI` | 🔌 Needs capture | Model recognized but EC is not read or written; use One-click capture to build a local profile |
 

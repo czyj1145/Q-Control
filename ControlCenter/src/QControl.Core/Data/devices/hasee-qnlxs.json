@@ -3,6 +3,9 @@
   "name": "神舟 QNLXS",
   "vendor": "Hasee Computer / 神舟",
   "mold": "Quanta NL5（神舟 QNLXS）",
+  "display_names": {
+    "^QNLXS$": "战神 S8D6"
+  },
   "verified": true,
   "writes_allowed": true,
   "calibrated_for": {
@@ -66,6 +69,7 @@
   },
   "notes": [
     "档案来源：2026-12-19 issue #15 采集包 adopt-QNLXS-20261219-193142.json（Q-Control 0.3.3）。机型 = Hasee Computer QNLXS / 板号 SMBIOS 填成 Type2ProjectName（不可用）/ BIOS SQ111（2023-04-17）/ i7-12650H + RTX 4060 Laptop / 16 GB。原厂注册表项目号 NL5，RW_GMWMI 存在 ⇒ 广达 NL5 家族。",
+    "商品名（2026-12-21 用户补充）：SMBIOS 报的 `QNLXS` 对应市售「神舟 战神 S8D6」。`display_names` 只补这个用户认得的商品名，主体仍是 SMBIOS 型号，显示成「神舟 QNLXS（战神 S8D6）」；match / calibrated_for 仍按 QNLXS 型号名，不按商品名。",
     "**这是一台单独的机器，不并进 `quanta-nl5` 家族档案**：家族档案的 calibrated_for 只认 G16 / QNLYS，QNLXS 型号名没命中 ⇒ MachineTrusted 为假、EC 一个字节都不发。给它自己的档案、型号名进 calibrated_for，才按这台的身份放行。",
     "**温度偏移与风扇归属按 G16 Pro**：cpu@4 / gpu@8 / fan1@12 / fan2@16（用户 2026-12-20 明确指定）。采集包那 16 帧里 `status@4=56`、`@8=88` 恒定、与原生 CPU 50℃ / GPU 39℃ 对不上，`adopt.guesses` 也没认出温度偏移；负载段 0 帧，风扇归属同样没判出来 —— 这是「那段采样没证据」，不是「偏移不同」。按 G16 Pro 的口径写 layout_verified=true；散热页两个数字若跟原厂对不上，说明 fan1 / fan2 反了，再改这一条。",
     "**性能三档**：`0x0300` 写 0/1/2 读回全部一致（0→0 / 1→1 / 2→2）、已恢复原档 ⇒ `caps.perf_modes` 三档齐全，writes_allowed=true。",
