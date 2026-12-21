@@ -953,6 +953,9 @@ public sealed partial class AppState
             try { _ec.SetWinKeyLock(locked: false); }
             catch (Exception e) { Console.Error.WriteLine(Loc.T($"[winkey] 退出时解锁失败：{e.Message}")); }
         }
+        // 风扇恢复代理的 Process 对象带一个内核句柄：租约删掉后子进程会自己退出，
+        // 这里只是放手（Dispose 不杀进程），不释放会一直占着句柄到进程结束。
+        try { _fanRecoveryAgent?.Dispose(); } catch { /* 退出路径不抛 */ }
         // 插电探测只是线程池定时器，先收掉；它不持有 EC / 传感器句柄。
         try { _acProbe?.Dispose(); } catch { /* 退出路径不抛 */ }
         // 兜底核对同理：留着它只会在退出过程中再触发一次（`_disposed` 已经挡住实际动作）。

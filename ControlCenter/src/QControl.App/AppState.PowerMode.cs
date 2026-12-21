@@ -581,8 +581,10 @@ public sealed partial class AppState
             _bootModeDone = true;
             if (last is null)
                 Console.WriteLine(Loc.T("[perf] 开机恢复档位：还没有选过档位，不动硬件"));
-            else if (currentMode is null)
-                Console.WriteLine(Loc.T("[perf] 开机恢复档位：这一拍没读到当前档位，不动硬件"));
+            // currentMode 在方法开头已判过空，这里只可能是 last_mode 被写成了认不出的值。
+            // 原来那句「没读到当前档位」永远走不到，用户手改坏配置后开机什么都没发生也没有线索。
+            else
+                Console.WriteLine(Loc.T($"[perf] 开机恢复档位：last_mode「{last}」不是已知档位，不动硬件"));
             return;
         }
 

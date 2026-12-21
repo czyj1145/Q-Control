@@ -93,9 +93,12 @@ public static class FanGuardConfig
             notes.Add($"{key} 不是有限数字，已忽略（保持 {fallback}）");
             return fallback;
         }
-        var want = (int)Math.Round(v, MidpointRounding.ToEven);
-        var c = Math.Clamp(want, lo, hi);
-        if (c != want) notes.Add($"{key}（{want}）超出 [{lo}, {hi}]，已按 {c} 处理");
+        // 先在 double 空间钳到 [lo, hi] 再取整：1e300 这类有限但荒谬的值直接转 int
+        // 会溢出成 int.MinValue，再钳就被当成"用户写了最小值"（hot_rpm 从 8000 变 0，
+        // 高温判据从此永不成立）。与 GuardPolicy.ClampI 同一条规矩。
+        var rounded = Math.Round(v, MidpointRounding.ToEven);
+        var c = (int)Math.Clamp(rounded, lo, hi);
+        if (c != rounded) notes.Add($"{key}（{v:0.#}）超出 [{lo}, {hi}]，已按 {c} 处理");
         return c;
     }
 }

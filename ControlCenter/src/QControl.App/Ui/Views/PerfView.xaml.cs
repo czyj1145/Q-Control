@@ -2144,9 +2144,9 @@ public partial class PerfView : UserControl
         {
             // 2026-11-28 用户要求：不支持的原因**就写在这个标签上**，别让人去重装驱动。
             // 非 Intel 平台上这两块永远是灰的（下面 RenderCpuPower 会置灰而不收起）。
-            var amd = vendor == "amd";
-            text = amd ? Loc.T("不支持 AMD") : Loc.T("不支持该 CPU");
-            tip = (amd ? Loc.T("本机 CPU 是 AMD") : Loc.T("本机 CPU 不是 Intel"))
+            // AMD 在前面的 vendor is "amd" 分支里已经单独处理，走到这里只可能是 neither。
+            text = Loc.T("不支持该 CPU");
+            tip = Loc.T("本机 CPU 不是 Intel")
                   + Loc.T("：功耗墙（PL1/PL2，MSR 0x610）与六路欠压（MSR 0x150）都是 Intel 专有语义，")
                   + Loc.T("这套平台上没有这两条寄存器，PawnIO 的 IntelMSR 模块也不会放行。\n")
                   + Loc.T("所以下面两块只是摆在页面上（灰的）：滑块拖不动、按钮点不了 —— 不是驱动没装好。");

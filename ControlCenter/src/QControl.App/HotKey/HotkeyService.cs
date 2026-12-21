@@ -843,19 +843,21 @@ internal sealed class HotkeyService : IDisposable
         _fanEvents++;
 
         var max = detail[FanFmaxOffset] != 0;
+        // 镜像先记、再判采集窗口：FN+1 改的是固件自己的 FMAX 状态，采集期间我们
+        // 只是"不跟着写 UFA"，并不是"没收到这次按键"。若在这里早退，采样线程会在
+        // 采集结束后拿旧镜像重放 ApplyHwMax —— 用户已经按回自动，风扇却被钉到满转。
+        var prev = FanHwMax;
+        _fanHwMax = max;
+        _fanHwMaxKnown = true;
 
         // 采集期间不接管风扇：ApplyHwMax 会写 UFA=100（曲线没在跑时也一样，见它的说明），
-        // 那一下会把扫速/加负载的转速样本带偏。镜像状态照记，动作不做。
+        // 那一下会把扫速/加负载的转速样本带偏。只记状态，不动硬件。
         if (_probing())
         {
             ShowOsd("fan", "风扇", "采集中，先不动风扇", "warn");
             Console.WriteLine(Loc.T("[hotkey] 采集中，FN+1 已忽略（不写 UFA）"));
             return;
         }
-
-        var prev = FanHwMax;
-        _fanHwMax = max;
-        _fanHwMaxKnown = true;
 
         // 立刻执行飓风：把转速钉到满转（退出时恢复）。幂等，见 FanCurveEngine.ApplyHwMax。
         // ⚠️ 不再只翻 `YieldHw` 标志位 —— 曲线没在跑（手动 / 已自停）时那样等于没反应，

@@ -55,6 +55,24 @@ public sealed class FanGuardConfigTests
     }
 
     [Fact]
+    public void 有限但超出整数范围的天文数字钳到上限而不是溢出后的下限()
+    {
+        var g = new FanStuckGuard();
+        FanGuardConfig.Apply(g, Cfg("""
+            {"hot_rpm":1e300,"swing_max_rpm":-1e300,"max_attempts":1e300,"rpm_tol":1e300}
+            """), out var notes);
+
+        // 直接 (int)1e300 会溢出成 int.MinValue，再钳就成了下限（hot_rpm=0 会让高温判据失效）。
+        // 负值本来就该落下限，不是这条回归的判据；正值必须落上限。
+        Assert.Equal(8000, g.HotRpm);
+        Assert.Equal(0, g.SwingMaxRpm);
+        Assert.Equal(5, g.MaxAttempts);
+        Assert.Equal(600, g.RpmTolerance);
+        Assert.Equal(4, notes.Count);
+        Assert.All(notes, n => Assert.Contains("已按", n));
+    }
+
+    [Fact]
     public void 非数字保持默认并说明原因()
     {
         var g = new FanStuckGuard();
