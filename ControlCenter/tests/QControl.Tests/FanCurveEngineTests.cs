@@ -476,7 +476,7 @@ public sealed class FanCurveEngineTests
 
         now[0] += 1.5;                              // 累计 6.5 秒
         e.Step();
-        Assert.Equal([55, 92], hw.Writes);
+        Assert.Equal([55, 93], hw.Writes);          // 80°C 平滑插值为 93（线性为 92）
     }
 
     /// <summary>
@@ -492,7 +492,7 @@ public sealed class FanCurveEngineTests
         Assert.Equal([55], hw.Writes);
 
         now[0] += 1;                                // 只过 1 秒，远不到 min_interval（6 s）
-        hw.Cpu = 80;                                // 原曲线上 80°C → 92
+        hw.Cpu = 80;                                // 原曲线上 80°C → 93（平滑插值）
 
         // ① 拖动途中：把同样一条曲线存回去，不带 apply_now ⇒ 一个字节都不写
         e.Update(curve: SameCurve());
@@ -502,7 +502,7 @@ public sealed class FanCurveEngineTests
         // ② 松手那次：带 apply_now ⇒ 下一轮立刻写
         e.Update(curve: SameCurve(), applyNow: true);
         e.Step();
-        Assert.Equal([55, 92], hw.Writes);
+        Assert.Equal([55, 93], hw.Writes);          // 80°C 平滑插值为 93（线性为 92）
     }
 
     [Fact]
@@ -1294,7 +1294,7 @@ public sealed class FanCurveEngineTests
 
         // 不带代际（单测 / 手动调）照旧能跑，不能被这条守卫误伤
         Assert.True(e.Step());
-        Assert.Equal([96], hw.Writes);              // 84 °C 的曲线值（82→95 与 90→100 之间）
+        Assert.Equal([97], hw.Writes);              // 84 °C 平滑插值为 97（线性为 96）
     }
 
     [Fact]

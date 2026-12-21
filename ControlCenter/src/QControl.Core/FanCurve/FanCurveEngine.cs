@@ -364,8 +364,12 @@ public sealed class FanCurveEngine : IDisposable
     // ================================================================ 插值
 
     /// <summary>线性插值求目标转速（含配置上下限钳制）。</summary>
+    /// <summary>
+    /// 实时控制路径按温度取目标转速：用单调平滑插值，让可变间距的控制点之间连续过渡。
+    /// 原厂曲线采样（<see cref="OemFanCurve.Sample"/>）仍走线性插值，两者不要混用。
+    /// </summary>
     public int Interp(IReadOnlyList<CurvePoint>? curve, double temp)
-        => CurveInterpolator.Interp(curve, temp, MinDuty, MaxDuty);
+        => CurveInterpolator.InterpSmooth(curve, temp, MinDuty, MaxDuty);
 
     // ================================================================ 模式跟着走
 

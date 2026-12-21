@@ -85,6 +85,87 @@ public static class CurveInterpolator
     }
 
     /// <summary>
+    /// 单调三次 Hermite 插值求目标转速 —— 签名与边界语义和 <see cref="Interp"/> 完全一致，
+    /// 但控制点之间的转速连续过渡，不会在控制点处留下转速变化率的折角。
+    ///
+    /// <para>
+    /// 用在按温度实时算目标转速的路径上：曲线支持任意加点、温度间距不固定，线性插值
+    /// 在控制点处导数是阶跃，风扇会在那一点"顿一下再变"。这里用单调切线让相邻段的斜率
+    /// 接上，同时把值夹在相邻两点之间 —— 温度升转速绝不倒降，也不会冲出控制点区间。
+    /// </para>
+    ///
+    /// <para>
+    /// ⚠️ 段长用两点的**实际温度跨度**，不是固定十度 —— 点是可增减、不等距的。
+    /// </para>
+    /// </summary>
+    public static int InterpSmooth(IReadOnlyList<CurvePoint>? curve, double temp, int minDuty, int maxDuty)
+    {
+        var pts = curve is null
+            ? []
+            : curve.OrderBy(p => p.T).ToList();
+
+        if (pts.Count == 0)
+            return ClampDuty(minDuty, minDuty, maxDuty);
+
+        if (temp <= pts[0].T)
+            return ClampDuty(pts[0].D, minDuty, maxDuty);
+        if (temp >= pts[^1].T)
+            return ClampDuty(pts[^1].D, minDuty, maxDuty);
+
+        for (var i = 0; i + 1 < pts.Count; i++)
+        {
+            var a = pts[i];
+            var b = pts[i + 1];
+            if (a.T <= temp && temp <= b.T)
+            {
+                var span = Math.Max(1e-6, b.T - a.T);
+                var t = (temp - a.T) / span;
+                var tangents = MonotoneTangents(pts);
+
+                var t2 = t * t;
+                var t3 = t2 * t;
+                var value = (2 * t3 - 3 * t2 + 1) * a.D
+                          + (t3 - 2 * t2 + t) * span * tangents[i]
+                          + (-2 * t3 + 3 * t2) * b.D
+                          + (t3 - t2) * span * tangents[i + 1];
+
+                // 不过冲：夹在相邻两点之间。温度升转速不倒降，也不会冲出这段。
+                value = Math.Clamp(value, Math.Min(a.D, b.D), Math.Max(a.D, b.D));
+                return ClampDuty(value, minDuty, maxDuty);
+            }
+        }
+        return ClampDuty(pts[^1].D, minDuty, maxDuty);
+    }
+
+    /// <summary>
+    /// 单调三次插值的切线：同号段用调和平均接上斜率，异号（局部折返）或跨距为零时取零，
+    /// 避免在控制点附近冲出区间。
+    /// </summary>
+    private static double[] MonotoneTangents(IReadOnlyList<CurvePoint> pts)
+    {
+        var count = pts.Count;
+        var secants = new double[count - 1];
+        for (var i = 0; i < secants.Length; i++)
+        {
+            var span = pts[i + 1].T - pts[i].T;
+            secants[i] = span > 0 ? (pts[i + 1].D - pts[i].D) / span : 0;
+        }
+
+        var tangents = new double[count];
+        tangents[0] = secants[0];
+        tangents[count - 1] = secants[^1];
+        for (var i = 1; i < count - 1; i++)
+        {
+            var before = secants[i - 1];
+            var after = secants[i];
+            tangents[i] = before * after > 0
+                ? 2 * before * after / (before + after)
+                : 0;
+        }
+        return tangents;
+    }
+
+    /// <summary>
     /// 按**配置的** min/max 钳制 duty（不是全局 30~100）。
     /// 舍入用银行家舍入（.NET 的 `MidpointRounding.ToEven`）。
     /// </summary>
