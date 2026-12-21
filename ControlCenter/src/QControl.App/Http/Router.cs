@@ -4,7 +4,8 @@
 /// 路由表 = **契约的字面清单**：路径、方法与 API 契约一一对应，不多不少。
 /// 改这里等于改契约，`tests/fixtures` 里的样本要同步。
 ///
-/// 分发顺序：GET 优先真数据、取不到才落回桩样本；POST 交给
+/// 分发顺序：GET 在线模式优先真数据，取不到按端点契约表达缺测（**不落回旧快照**）；
+/// 只有显式桩模式（无真数据源）才回放 fixtures。POST 交给
 /// <see cref="PostHandlers"/>，没接上的才回 501 —— 详见 ApiResponse.Unimplemented。
 /// </summary>
 internal static class Router
@@ -173,7 +174,7 @@ internal static class Router
     public static void UseRealPost(Func<ApiRequest, ApiResponse?>? handler) => _postSource = handler;
 
     /// <summary>分发。只认 /api/；其余路径一律 404（界面只有 WPF，不再有静态资源）。</summary>
-    public static ApiResponse Route(ApiRequest req, StubData stubs)
+    public static ApiResponse Route(ApiRequest req, StubData? stubs)
     {
         if (!req.Path.StartsWith("/api/", StringComparison.Ordinal))
             return ApiResponse.NotFoundHtml();
@@ -204,26 +205,41 @@ internal static class Router
         return ApiResponse.MethodNotAllowed(req.Method, req.Path, allow);
     }
 
-    private static ApiResponse RouteGet(ApiRequest req, StubData stubs)
+    private static ApiResponse RouteGet(ApiRequest req, StubData? stubs)
     {
         if (!GetStubs.TryGetValue(req.Path, out var stubName))
             return ApiResponse.NotFoundHtml();      // GET 未命中 = HTML 404（见 NotFoundJson 的注释）
 
-        // ① 优先真数据：能取到的就用真的，取不到才落回桩。
+        // ① 在线模式（挂了真数据源）：能取到就用真的；取不到按契约表达缺测。
+        //    ⚠️ 绝不再落回 fixtures 旧快照 —— 那是 2026-10-18 抓的实时值，
+        //    冒充实时数据比"不显示"更坏（见 MissingContract）。X-CC-Stub 保持 0。
         if (_realSource is not null)
         {
             var live = _realSource(req.Path);
             if (live is { Length: > 0 })
                 return new ApiResponse(200, ApiResponse.JsonContentType, live);
+
+            var missing = MissingContract.Body(req.Path);
+            if (missing is not null)
+                return new ApiResponse(200, ApiResponse.JsonContentType, missing);
+            // 没有缺测契约的端点（不该发生）：如实报 500，不拿旧快照顶替。
+            return ApiResponse.Json(
+                $$"""{"ok":false,"error":"实时数据暂不可用：{{req.Path}}"}""", 500);
         }
 
-        // ② 桩数据缺失 = 明确的配置错误，绝不能回 {} 让界面以为"字段全空"。
-        if (!stubs.TryGet(stubName, out var body))
-            return ApiResponse.Json(
-                $$"""{"ok":false,"error":"桩数据缺失：tests/fixtures/{{stubName}}.json 不存在或读不出"}""",
-                500);
+        // ② 桩模式（显式 --stub / 契约自检）：从 fixtures 回放，X-CC-Stub: 1。
+        //    这里有 fixtures 就回放；显式 --stub / --selftest 缺样本在启动时已 FATAL，
+        //    走到这里的"没样本"是非桩路径（例如没挂真数据的降级启动）——按契约表达缺测，
+        //    绝不回 500 让界面以为服务坏了，也不拿空快照冒充。
+        if (stubs is not null && stubs.TryGet(stubName, out var body))
+            return new ApiResponse(200, ApiResponse.JsonContentType, body, IsStub: true);
 
-        return new ApiResponse(200, ApiResponse.JsonContentType, body, IsStub: true);
+        var absent = MissingContract.Body(req.Path);
+        if (absent is not null)
+            return new ApiResponse(200, ApiResponse.JsonContentType, absent);
+
+        return ApiResponse.Json(
+            $$"""{"ok":false,"error":"数据暂不可用：{{req.Path}}（既无真数据源，也无桩样本）"}""", 500);
     }
 
     private static ApiResponse RoutePost(ApiRequest req)

@@ -195,10 +195,11 @@ Info '主程序是框架依赖（Microsoft.NETCore.App / WindowsDesktop.App 10.0
 
 # ---------------------------------------------------------------- 2b. 契约样本
 Step '带上契约样本 tests\fixtures'
-# ⚠️ 必须带：主程序启动时**硬性**要求这份目录存在（缺了直接 FATAL 退出），
-#    理由是"宁可不起服务，也不用空对象冒充数据"。分发包不带的后果是
-#    "双击没反应 / 一闪就退"——装了等于没装。
-#    放置位置：exe 目录下 tests\fixtures（Paths.FindUp 从 exe 目录向上找这个名字）
+# fixtures 只服务**显式桩模式（--stub）与契约自检（--selftest）**：前者回放旧快照
+# 供排障，后者做 DTO 往返比对。正常启动不再依赖它 —— 真数据在线时取不到按契约
+# 表达缺测，绝不拿旧快照冒充实时读数（见 MissingContract）。
+# 仍然带上的理由：① 打包链路要跑 --selftest 验契约；② 用户排障时能显式 --stub 回放。
+# 放置位置：exe 目录下 tests\fixtures（Paths.FindUp 从 exe 目录向上找这个名字）
 $fixturesSrc = Join-Path $root 'tests\fixtures'
 if (-not (Test-Path (Join-Path $fixturesSrc 'status.json'))) { throw "缺少契约样本 $fixturesSrc" }
 $fixturesDst = Join-Path $stage 'tests\fixtures'

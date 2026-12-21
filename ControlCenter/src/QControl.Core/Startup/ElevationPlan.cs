@@ -33,7 +33,7 @@ public static class ElevationPlan
 
     /// <summary>
     /// **不参与**自我提权的模式。三类：
-    ///   · 只读诊断：`--help` / `--selftest` / `--ui-shot` / `--ui-actions-selftest`
+    ///   · 只读诊断：`--help` / `--selftest` / `--stub` / `--ui-shot` / `--ui-actions-selftest`
     ///     / `--ui-fit-selftest` / `--ui-reopen-selftest` / `--ui-refresh-selftest`
     ///     / `--autostart-selftest`
     ///     —— 它们本来就不写硬件（自启自检会自己降级成 LeastPrivilege 并说明没验到），
@@ -47,7 +47,7 @@ public static class ElevationPlan
     [
         "--help", "-h",
         "--show",
-        "--selftest", "--ui-shot", "--ui-actions-selftest", "--autostart-selftest",
+        "--selftest", "--stub", "--ui-shot", "--ui-actions-selftest", "--autostart-selftest",
         "--ui-reopen-selftest", "--ui-fit-selftest", "--ui-refresh-selftest",
         "--watchdog",
         "--import-pack",

@@ -100,6 +100,9 @@ internal static class Program
         var port = int.TryParse(ArgValue(argv, "--port"), out var p) ? p : DefaultPort;
         var fixturesDir = Paths.FindFixtures(ArgValue(argv, "--fixtures"));
         var selftest = argv.Contains("--selftest");
+        // 显式桩模式：回放 tests/fixtures 的旧快照（契约自检也走这条路）。
+        // 不指定时正常启动只挂真数据，fixtures 有无都不影响启动。
+        var stubMode = argv.Contains("--stub");
 
         // ------------------------------------------------------------ 看护模式（--watchdog）
         //
@@ -173,6 +176,7 @@ internal static class Program
 
                   --port <n>           监听端口（默认 8765 = 主端口）
                   --fixtures <dir>     契约样本目录（默认自动向上查找 tests/fixtures）
+                  --stub               显式桩模式：回放 fixtures 旧快照，不接真数据（契约演示/排障用）
                   --fancurve           已废弃（曲线由散热页「自定义风扇」开关控制，仅为兼容旧脚本保留）
                   --tray               只进托盘，不自动打开界面（开机自启走这条）
                   --no-open            不自动打开界面（托盘照常有）
@@ -268,7 +272,7 @@ internal static class Program
         // 这里先自己换一个管理员进程再来一遍，用户只需要在 UAC 上点一下「是」。
         //
         // 谁不参与：见 Core/Startup/ElevationPlan.ReadOnlyModes（--help / --show /
-        // --selftest / --ui-shot / --ui-actions-selftest / --autostart-selftest /
+        // --selftest / --stub / --ui-shot / --ui-actions-selftest / --autostart-selftest /
         // --no-elevate / --elevated）。那几个都是只读诊断：为看一份自检结果弹 UAC
         // 是纯骚扰，截图回归更是没人去点。
         if (ElevationPlan.WantsElevation(argv) && !Elevation.IsElevated())
@@ -397,18 +401,24 @@ internal static class Program
             return woke ? 0 : 5;
         }
 
-        if (fixturesDir is null)
+        // fixtures 只在**显式桩模式**与**契约自检**里是硬依赖：
+        //   · --selftest 要做 DTO 往返，没有真机样本就验不出字段丢失；
+        //   · --stub      是"回放旧快照"的演示/排障模式，没有样本就没得回放。
+        // 正常启动（含开机自启、绿色版、安装版）不需要它 —— 真数据源在线时
+        // 取不到数据按契约表达缺测（见 MissingContract），绝不拿旧快照冒充实时值。
+        // 以前这里无条件 FATAL，导致干净检出/分发包缺 fixtures 时主程序直接起不来。
+        if (fixturesDir is null && (stubMode || selftest))
         {
             Console.Error.WriteLine(Loc.T("[FATAL] 找不到 tests/fixtures 目录。"));
-            Console.Error.WriteLine(Loc.T("        这是契约样本，缺了就没法起服务（绝不用空对象冒充）。"));
+            Console.Error.WriteLine(Loc.T("        --stub / --selftest 需要契约样本；正常启动不需要。"));
             Console.Error.WriteLine(Loc.T("        用 --fixtures <dir> 显式指定，或先跑 spike/_grab_contract.py。"));
             return 2;
         }
 
-        var fixtures = new StubData(fixturesDir);
+        var fixtures = fixturesDir is null ? null : new StubData(fixturesDir);
 
         if (selftest)
-            return SelfTest.Run(fixtures);
+            return SelfTest.Run(fixtures!);
 
         // ------------------------------------------------------------ 强制预览某个机型档案（调试用）
         //
@@ -503,9 +513,16 @@ internal static class Program
             }
         }
 
-        if (modelPath is null)
+        if (stubMode)
         {
-            Console.Error.WriteLine(Loc.T("[WARN] 没找到 model.json —— 退回纯桩模式（GET 全是旧快照）。"));
+            // 显式桩模式：不构造 AppState、不挂真数据源 ⇒ Router 走 fixtures 回放。
+            Console.WriteLine(Loc.T("[stub] 显式桩模式：GET 回放 tests/fixtures 旧快照，不接真数据。"));
+        }
+        else if (modelPath is null)
+        {
+            // 没找到配置：不挂真数据源时在线逻辑无法工作，GET 按契约表达缺测
+            // （不再冒充"旧快照"，也不再因缺 fixtures 起不来）。
+            Console.Error.WriteLine(Loc.T("[WARN] 没找到 model.json —— 后端以缺测模式运行（GET 按契约返回空值，不显示旧快照）。"));
         }
         else
         {
@@ -789,7 +806,7 @@ internal static class Program
             return 3;
         }
 
-        Banner(port, fixturesDir, fixtures, modelPath);
+        Banner(port, fixturesDir, fixtures, modelPath, stubMode);
 
         // 启动成功才记运行标记（state\running-<port>.json）：上次若留下残留，说明它没走到
         // 正常退出（崩溃 / 被强杀 / 断电）—— 托管异常兜底看不到栈溢出、原生崩溃与断电。
@@ -1192,12 +1209,12 @@ internal static class Program
         => _ = Task.Delay(200).ContinueWith(
             _ => _quitEvent?.Set(), System.Threading.Tasks.TaskScheduler.Default);
 
-    private static ApiResponse Dispatch(ApiRequest req, StubData fixtures)
+    private static ApiResponse Dispatch(ApiRequest req, StubData? fixtures)
         => Router.Route(req, fixtures);
 
     // ---------------------------------------------------------------- 横幅
 
-    private static void Banner(int port, string fixturesDir, StubData fixtures, string? modelPath)
+    private static void Banner(int port, string? fixturesDir, StubData? fixtures, string? modelPath, bool stubMode)
     {
         var all = Router.AllEndpoints.ToList();
         var gets = all.Count(e => e.Method == "GET");
@@ -1209,25 +1226,30 @@ internal static class Program
         Line();
         Console.WriteLine(Loc.T($" 端口     : {port}   （{(port == DefaultPort ? "主端口" : "非默认端口")}）"));
         Console.WriteLine(Loc.T($" 路由     : {Router.Count} 条（GET {gets} / POST {posts}）"));
-        Console.WriteLine(Loc.T($" 契约样本 : {fixturesDir}"));
+        Console.WriteLine(Loc.T($" 契约样本 : {fixturesDir ?? "（未加载，正常启动不需要）"}"));
 
-        var report = fixtures.Report(["status", "hardware", "history", "power_plans",
-            "fancurve", "gpu_info", "gpu_oc", "app_settings", "vendor_state",
-            "osd", "device", "model", "app_about", "app_log_usage", "app_update"]).ToList();
-        var okCount = report.Count(r => r.Ok);
-        Console.WriteLine(Loc.T($" 桩数据   : {okCount}/{report.Count} 就位")
-            + (okCount < report.Count
-                ? "   ⚠️ " + string.Join(", ", report.Where(r => !r.Ok).Select(r => r.Name))
-                : ""));
+        if (fixtures is not null)
+        {
+            var report = fixtures.Report(["status", "hardware", "history", "power_plans",
+                "fancurve", "gpu_info", "gpu_oc", "app_settings", "vendor_state",
+                "osd", "device", "model", "app_about", "app_log_usage", "app_update"]).ToList();
+            var okCount = report.Count(r => r.Ok);
+            Console.WriteLine(Loc.T($" 桩数据   : {okCount}/{report.Count} 就位")
+                + (okCount < report.Count
+                    ? "   ⚠️ " + string.Join(", ", report.Where(r => !r.Ok).Select(r => r.Name))
+                    : ""));
+        }
 
         // 权限一行要显式：非管理员时所有写操作都会 403，界面上体现为"点了没反应"。
         // 启动横幅里先说清，用户才知道该去点 UAC 而不是查功能。
         Console.WriteLine(Elevation.IsElevated()
             ? Loc.T(" 权限     : 管理员（EC 可写）")
             : Loc.T(" 权限     : 非管理员 — 只读（EC 写会 403；--no-elevate 下就是这样）"));
-        Console.WriteLine(modelPath is null
-            ? Loc.T(" 数据源   : 纯桩（GET 全是旧快照）")
-            : Loc.T(" 数据源   : 真数据 — /api/status 与 /api/model 现算"));
+        Console.WriteLine(stubMode
+            ? Loc.T(" 数据源   : 桩模式 — GET 回放 fixtures 旧快照（X-CC-Stub: 1）")
+            : modelPath is null
+                ? Loc.T(" 数据源   : 缺测模式 — GET 按契约返回空值，不显示旧快照")
+                : Loc.T(" 数据源   : 真数据 — /api/status 与 /api/model 现算"));
         // 条数**现算**，别再写死数字（加一条 POST 就会变成假话）
         Console.WriteLine(Loc.T($" 写操作   : {posts}/{posts} 条 POST 已接真")
                           + Loc.T("（GPU 超频/重启 需要管理员，没权限会如实报原因）"));
@@ -1345,6 +1367,23 @@ internal static class SelfTest
                 failed++;
                 Console.WriteLine($"  [FAIL] {fixture,-14} {ex.GetType().Name}: {ex.Message}");
             }
+        }
+
+        // ---- [3] 在线缺测契约：缺测表达的字段必须能被 DTO 无损往返 ----
+        // 真数据源取不到时按契约回缺测（见 MissingContract），绝不落回旧快照。
+        // DTO 加了字段而缺测树没跟上 ⇒ 界面读到缺字段，这里当场抓住。
+        Console.WriteLine();
+        Console.WriteLine(Loc.T("[3] 在线缺测表达与 DTO 契约一致"));
+        var missingProblems = Http.MissingContract.SelfCheck().ToList();
+        if (missingProblems.Count == 0)
+        {
+            Console.WriteLine(Loc.T($"  [ OK ] {Http.MissingContract.ContractCount} 个端点的缺测表达字段齐全"));
+        }
+        else
+        {
+            failed += missingProblems.Count;
+            foreach (var (path, problem) in missingProblems)
+                Console.WriteLine(Loc.T($"  [FAIL] {path,-24} {problem}"));
         }
 
         // ---- 结论 ----
