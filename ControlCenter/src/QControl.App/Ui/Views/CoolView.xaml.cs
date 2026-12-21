@@ -1299,7 +1299,8 @@ public partial class CoolView : UserControl
         else
         {
             // 插在温度跨度最大的区间中间；转速取该处的插值 ——
-            // 连点两次不会叠在一起，也不会把折线拽出一个新尖峰
+            // 连点两次不会叠在一起，也不会把折线拽出一个新尖峰。
+            // 等宽的区间取**最靠后（高温端）**那一段：加点从高温往低温推进（用户要求）。
             double at = 0;
             double gap = -1;
             var bounds = new List<double> { CurveEditor.TMin };
@@ -1308,7 +1309,7 @@ public partial class CoolView : UserControl
             for (var i = 1; i < bounds.Count; i++)
             {
                 var span = bounds[i] - bounds[i - 1];
-                if (span <= gap) continue;
+                if (span < gap) continue;   // 严格小于才换：等宽时保留后面的区间
                 gap = span;
                 at = Math.Round((bounds[i] + bounds[i - 1]) / 2);
             }
