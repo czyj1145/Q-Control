@@ -35,3 +35,104 @@ jobs:
 
       - name: 运行单元测试（离线，不需要硬件与管理权限）
         run: dotnet test ControlCenter/tests/QControl.Tests/QControl.Tests.csproj -c Release -p:SignBinaries=false --logger "console;verbosity=normal"
+
+  # ═══════════════════════════════════════════════════════════════
+  #  无签名打包（Windows）：干净检出必须能同时产出安装版与绿色版
+  # ═══════════════════════════════════════════════════════════════
+  #  CI 没有证书，走 -SkipSign；三处自检（主程序 --selftest、引导器
+  #  --boot-selftest、安装器 /selftest）都由 pack-release.ps1 逐个跑并检查
+  #  退出码，任何一处失败都会让打包脚本以非零码退出。
+  #  这里额外核对两种包的默认配置字节相同 —— 它们都取自入库的 model.seed.json，
+  #  不再依赖本机 model.json（那个文件干净检出里根本不存在）。
+  pack-unsigned:
+    name: 无签名打包检查（Windows）
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: 无签名打包（主程序自检 + 引导器自检在脚本内）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File ControlCenter/scripts/pack-release.ps1 -SkipSign
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 安装器自检（/selftest，检查退出码）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = (Get-Content ControlCenter/VERSION -Raw).Trim()
+          $setup = Join-Path "ControlCenter/dist/$ver" "QControl-$ver-setup-win-x64.exe"
+          # windows runner 的提升会话能启动 requireAdministrator 的安装器。
+          # 沙箱里跑完整安装/覆盖/卸载：首次种下默认配置、覆盖保留用户配置。
+          $psi = [System.Diagnostics.ProcessStartInfo]::new($setup)
+          $psi.Arguments = '/selftest'
+          $psi.WorkingDirectory = Split-Path -Parent $setup
+          $psi.UseShellExecute = $false
+          $psi.CreateNoWindow = $true
+          $p = [System.Diagnostics.Process]::Start($psi)
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw '安装器自检超时' }
+          if ($p.ExitCode -ne 0) {
+            Get-Content (Join-Path $env:TEMP 'QControl.Setup.selftest.log') -Tail 40 -ErrorAction SilentlyContinue
+            throw "安装器自检失败（退出码 $($p.ExitCode)）"
+          }
+          Write-Host '安装器自检通过'
+
+      - name: 核对两种包的默认配置一致
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = (Get-Content ControlCenter/VERSION -Raw).Trim()
+          $out = Join-Path 'ControlCenter/dist' $ver
+          $zip = Join-Path $out "QControl-$ver-portable-win-x64.zip"
+          $setup = Join-Path $out "QControl-$ver-setup-win-x64.exe"
+          $seed = 'ControlCenter/model.seed.json'
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $tmp = Join-Path $env:RUNNER_TEMP 'qcontrol-pack-check'
+          if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+
+          try {
+            # 绿色版：app\model.json —— 绿色版直接带的那份种子
+            $extracted = Join-Path $tmp 'portable'
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $extracted)
+            $portableModel = Join-Path $extracted 'Q-Control/app/model.json'
+
+            # 安装版：/extract= 把嵌入的种子解出来，复用安装器自己的解包路径，
+            # 而不是反射去读 exe 资源（反射加载 net48 程序集在 pwsh 里不可靠）。
+            $installed = Join-Path $tmp 'setup-extract'
+            $psi = [System.Diagnostics.ProcessStartInfo]::new($setup)
+            $psi.Arguments = "/extract=$installed"
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $p = [System.Diagnostics.Process]::Start($psi)
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw '安装器解包超时' }
+            if ($p.ExitCode -ne 0) { throw "安装器解包失败（退出码 $($p.ExitCode)）" }
+            $setupModel = Join-Path $installed 'model.json'
+
+            foreach ($f in @($portableModel, $setupModel)) {
+              if (-not (Test-Path $f)) { throw "缺默认配置：$f" }
+            }
+
+            $hashOf = { param($path) (Get-FileHash $path -Algorithm SHA256).Hash }
+            $seedHash = & $hashOf $seed
+            $portableHash = & $hashOf $portableModel
+            $setupHash = & $hashOf $setupModel
+            Write-Host "seed        $seedHash"
+            Write-Host "portable    $portableHash"
+            Write-Host "setup       $setupHash"
+            if ($seedHash -ne $portableHash -or $seedHash -ne $setupHash) {
+              throw '两种包里的默认配置与 model.seed.json 不一致'
+            }
+            Write-Host '两种包的默认配置字节一致'
+          }
+          finally {
+            if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+          }

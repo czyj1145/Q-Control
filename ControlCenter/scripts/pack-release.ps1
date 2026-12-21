@@ -372,9 +372,15 @@ New-Item -ItemType Directory -Force -Path $bundleApp | Out-Null
 Copy-Item (Join-Path $stage '*') $bundleApp -Recurse -Force
 
 # 绿色版的 exe 旁边必须有 model.json（否则主程序退回纯桩模式）；
-# 安装版的载荷里**故意不含**它 —— 安装版的配置放在 %ProgramData% 下，见 Installer.SeedConfig
-$modelSource = Join-Path $root 'model.json'
-if (-not (Test-Path $modelSource)) { throw "缺少默认配置 $modelSource" }
+# 安装版的载荷里**故意不含**它 —— 安装版的配置放在 %ProgramData% 下，见 Installer.SeedConfig。
+#
+# ⚠️ 两边都从**入库的 model.seed.json** 取种子（安装器见 csproj 的 ModelSeed），
+#    绝不读根目录的 model.json —— 那是本机运行时配置（gitignore），含本机采集的
+#    机型档案 / PL1·PL2 / 时间戳 / 路径，且干净检出根本没有这个文件。
+#    种子内容由 Core 的默认配置（presets.default.json + factory-fallback）生成，
+#    由 ModelSeedTests 锁定，改默认值必须同步种子。
+$modelSource = Join-Path $root 'model.seed.json'
+if (-not (Test-Path $modelSource)) { throw "缺少分发默认配置 $modelSource" }
 Copy-Item $modelSource (Join-Path $bundleApp 'model.json') -Force
 
 Copy-Item $bootExe (Join-Path $bundle 'Q-Control.exe') -Force
@@ -517,6 +523,46 @@ if (-not $SkipSign -and (Test-Path $pfx)) {
 Move-Item $built $setupExe -Force
 Info "安装包：$(Format-Mb ((Get-Item $setupExe).Length))"
 
+# 真跑一次安装器自检（/selftest）：沙箱里走完整安装/覆盖/卸载，逻辑上不需要管理员。
+# 它同时验证三件事：种子配置被嵌进安装包、首次安装种下的是默认配置、
+# 覆盖安装保留 %ProgramData% 下的用户配置。退出码 0 才算这个包能发。
+# ⚠️ 安装器清单写着 requireAdministrator（向导安装要写 Program Files / HKLM），
+#    所以**非提升的会话**连启动它都会被 Windows 拒绝（ERROR_ELEVATION_REQUIRED）。
+#    CI 的 windows runner 是提升的管理员，这里真跑并查退出码；
+#    本地普通会话给出提示后跳过 —— 不能让"打包"卡在"没有管理员"上。
+# ⚠️ 安装器是 GUI 子系统（WinExe）：`&` / cmd 都不等它，必须自己 WaitForExit。
+$principal = New-Object Security.Principal.WindowsPrincipal(
+    [Security.Principal.WindowsIdentity]::GetCurrent())
+$isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+    Write-Host '  [跳过] 安装器自检 requireAdministrator，当前会话非管理员；CI 的提升会话会执行。' -ForegroundColor Yellow
+} else {
+    $setupPsi = New-Object System.Diagnostics.ProcessStartInfo
+    $setupPsi.FileName = $setupExe
+    $setupPsi.Arguments = '/selftest'
+    $setupPsi.WorkingDirectory = $outDir
+    $setupPsi.UseShellExecute = $false
+    $setupPsi.CreateNoWindow = $true
+    try {
+        $setupProbe = [System.Diagnostics.Process]::Start($setupPsi)
+    } catch [System.ComponentModel.Win32Exception] {
+        # 管理员组但未提升的会话：ShellExecute=false 启动 requireAdministrator 会报
+        # ERROR_ELEVATION_REQUIRED（1223）。打包本身不该因此失败，CI 有独立步骤严格跑。
+        Write-Host "  [跳过] 安装器自检无法启动（$($_.Exception.Message)）；请在提升会话里跑 $setupExe /selftest。" -ForegroundColor Yellow
+        $setupProbe = $null
+    }
+    if ($null -ne $setupProbe) {
+        if (-not $setupProbe.WaitForExit(180000)) {
+            try { $setupProbe.Kill() } catch { }
+            throw '安装器自检超时（180 秒没退出）。详见 %TEMP%\QControl.Setup.selftest.log'
+        }
+        if ($setupProbe.ExitCode -ne 0) {
+            throw "安装器自检失败（退出码 $($setupProbe.ExitCode)）。详见 %TEMP%\QControl.Setup.selftest.log"
+        }
+        Info '安装器自检通过（首次写入默认配置 / 覆盖安装保留用户配置）'
+    }
+}
+
 # ---------------------------------------------------------------- 8. 校验
 Step '生成 SHA256'
 $lines = foreach ($f in @($setupExe, $portableZip)) {
@@ -531,7 +577,7 @@ Write-Host "  完成。产物在：$outDir" -ForegroundColor Green
 Write-Host "    安装包     $(Split-Path -Leaf $setupExe)   $(Format-Mb ((Get-Item $setupExe).Length))" -ForegroundColor Green
 Write-Host "    免安装版   $(Split-Path -Leaf $portableZip)   $(Format-Mb ((Get-Item $portableZip).Length))" -ForegroundColor Green
 Write-Host ""
-Write-Host "  发布前自检：$setupExe /selftest（不用管理员）" -ForegroundColor Yellow
+Write-Host "  发布前自检：以管理员身份跑 $setupExe /selftest（清单要求提权；沙箱自检不碰真机）" -ForegroundColor Yellow
 Write-Host "  真机验证  ：双击安装包装一遍，开始菜单里应有「卸载 Q-Control」" -ForegroundColor Yellow
 Write-Host ""
 

@@ -65,7 +65,13 @@
       想手工指定就 `dotnet build -p:PayloadZip=<路径>`。
     -->
     <PayloadZip Condition="'$(PayloadZip)' == ''">$(MSBuildThisFileDirectory)..\..\dist\_payload\payload.zip</PayloadZip>
-    <ModelSeed Condition="'$(ModelSeed)' == ''">$(MSBuildThisFileDirectory)..\..\model.json</ModelSeed>
+    <!--
+      默认配置种子必须是**入库的 model.seed.json**，不是根目录的 model.json：
+      后者是本机运行时配置（gitignore），含本机采集的档案 / PL1 / 时间戳 / 路径，
+      干净检出没有它，且不该把本机状态打进分发包。种子内容由 Core 默认配置生成，
+      由 ModelSeedTests 锁定；绿色版从同一份文件取（见 scripts\pack-release.ps1）。
+    -->
+    <ModelSeed Condition="'$(ModelSeed)' == ''">$(MSBuildThisFileDirectory)..\..\model.seed.json</ModelSeed>
   </PropertyGroup>
 
   <ItemGroup>

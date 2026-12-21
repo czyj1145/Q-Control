@@ -157,6 +157,20 @@ internal static class SelfTest
                 Directory.CreateDirectory(staleDir);
                 File.WriteAllText(Path.Combine(staleDir, "leftover.dll"), "stale");
 
+                // 首次安装：种子配置必须原样落到 %ProgramData%（默认配置，不是本机采集的档）。
+                // 比对的是**字节内容**而不是"文件存在" —— 存在但内容不对，主程序照样用错配置。
+                var modelPath = Path.Combine(options.DataDir, "model.json");
+                var seedText = Payload.ReadModelBytes();
+                if (seedText is null) return "安装包里读不到种子配置";
+                if (!File.Exists(modelPath)) return "首次安装没有写入 model.json";
+                if (File.ReadAllText(modelPath) != seedText)
+                    return "首次安装写入的配置与安装包种子不一致";
+
+                // 覆盖安装的保留契约：先把用户改过的配置放进去，再装一遍。
+                // 用一段一眼可辨的标记文本，而不是"默认配置"—— 若被种子覆盖，比对必然失败。
+                const string userConfig = "{\"presets\":{\"ui\":{\"theme\":\"user-marker\"}},\"factory_specs\":{},\"saved_at\":0}";
+                File.WriteAllText(modelPath, userConfig);
+
                 // 反面：用户自己放在安装目录里的第三方工具，
                 // 清理残留时**不能**把它当旧文件删掉
                 var userHwinfo = Path.Combine(options.InstallDir, "HWiNFO");
@@ -211,8 +225,10 @@ internal static class SelfTest
                 if (!File.Exists(Path.Combine(options.InstallDir, "tests", "fixtures", "status.json")))
                     return "缺 tests\\fixtures\\status.json —— 主程序会启动即退出";
 
-                if (!File.Exists(Path.Combine(options.DataDir, "model.json")))
+                if (!File.Exists(modelPath))
                     return "配置目录里没有种下 model.json（主程序会退成纯桩模式）";
+                if (File.ReadAllText(modelPath) != userConfig)
+                    return "覆盖安装覆盖了用户配置 —— %ProgramData% 下的 model.json 必须保留";
 
                 foreach (var lnk in new[]
                          {
