@@ -55,6 +55,16 @@ public class GpuOcAutoTests
     }
 
     [Fact]
+    public void 天文数字先钳后转_不会变成下限的大幅降压()
+    {
+        // 1e300 能过有限性检查；旧写法先 (int) 会溢出成 int.MinValue，再钳到 -1000 / -1000。
+        var cfg = GpuOcAuto.Read(Presets("""{"gpu_oc":{"enabled":true,"core":1e300,"mem":1e300}}"""));
+
+        Assert.Equal(1000, cfg.Core);
+        Assert.Equal(3000, cfg.Mem);
+    }
+
+    [Fact]
     public void 类型不对当零不抛()
     {
         var cfg = GpuOcAuto.Read(Presets("""{"gpu_oc":{"enabled":"yes","core":"abc","mem":null}}"""));

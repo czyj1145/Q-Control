@@ -43,7 +43,10 @@ public sealed record EcWriteAttempt(
     public static string Describe(EcArgs args)
     {
         var sb = new StringBuilder();
-        for (var i = 0; i <= (int)EcSlot.D; i++)
+        // D4 不在 /api/ec/raw 的 8 槽契约里，但写日志要如实记下每一个非 0 槽 ——
+        // Win 键锁用的就是 D4(a6)，漏掉它的话报告里只有一句 d0=0，作者完全看不出
+        // 这发命令到底写了 1 还是 0（同一条命令的唯一有意义参数）。
+        for (var i = 0; i <= (int)EcSlot.D4; i++)
         {
             var slot = (EcSlot)i;
             var v = args.Get(slot);

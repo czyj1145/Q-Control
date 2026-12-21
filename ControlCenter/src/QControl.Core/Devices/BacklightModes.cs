@@ -187,8 +187,8 @@ public static class BacklightModes
     {
         if (node is not JsonObject o) return null;
 
-        var level = Bounds.Clamp("backlight_level", (int)Math.Round(NumOf(o["level"]) ?? 2));
-        var effect = Math.Clamp((int)Math.Round(NumOf(o["effect"]) ?? 1), 0, 15);
+        var level = ClampBound("backlight_level", NumOf(o["level"]), 2);
+        var effect = ClampInt(NumOf(o["effect"]), 1, 0, 15);
 
         var zones = ParseZones(o["zones"], maxZones);
         var logo = Rgb(o["logo"]);
@@ -214,8 +214,8 @@ public static class BacklightModes
     {
         if (backlight is null) return null;
 
-        var lvl = Bounds.Clamp("backlight_level", level ?? 2);
-        var effect = Math.Clamp((int)Math.Round(NumOf(backlight["effect"]) ?? 1), 0, 15);
+        var lvl = ClampBound("backlight_level", level, 2);
+        var effect = ClampInt(NumOf(backlight["effect"]), 1, 0, 15);
 
         var zones = ParseZones(backlight["zones"], maxZones);
         if (zones.Count == 0)
@@ -378,8 +378,10 @@ public static class BacklightModes
             // 地址 0 = 整条灯带（2026-12-02 真机实测：一条命令三区同帧），不属于"某个分区"，
             // 档案里的分区表一律不收它 —— 否则界面上会冒出一个"改它等于改全部"的假分区。
             if (rawAddr < 1) continue;
-            var addr = Bounds.Clamp("backlight_alpha", (int)Math.Round(rawAddr));
-            if (!seen.Add(addr)) continue;
+            var addr = ClampBound("backlight_alpha", rawAddr, 6);
+            // 手改成 1e300 这类天文数字时先钳后转才不会溢出成 0（= 整条灯带，
+            // 与上一行显式排除的 addr 0 是同一个危险地址）。
+            if (addr < 1 || !seen.Add(addr)) continue;
 
             var rgb = Rgb(zo["rgb"]) ?? [255, 255, 255];
             list.Add((addr, rgb));
@@ -395,15 +397,33 @@ public static class BacklightModes
         if (node is not JsonArray arr || arr.Count < 3) return null;
         return
         [
-            Bounds.Clamp("backlight_rgb", (int)Math.Round(NumOf(arr[0]) ?? 255)),
-            Bounds.Clamp("backlight_rgb", (int)Math.Round(NumOf(arr[1]) ?? 255)),
-            Bounds.Clamp("backlight_rgb", (int)Math.Round(NumOf(arr[2]) ?? 255)),
+            ClampBound("backlight_rgb", NumOf(arr[0]), 255),
+            ClampBound("backlight_rgb", NumOf(arr[1]), 255),
+            ClampBound("backlight_rgb", NumOf(arr[2]), 255),
         ];
     }
 
     /// <summary>`logo_effect` / `tail_effect` → 钳到 0~15 的灯效码；不是数字 ⇒ null（= 跟键盘那一档）。</summary>
     private static int? EffectNode(JsonNode? node)
-        => NumOf(node) is { } v ? Math.Clamp((int)Math.Round(v), 0, 15) : null;
+        => NumOf(node) is { } v ? ClampInt(v, 1, 0, 15) : null;
+
+    /// <summary>
+    /// 数字节点 → 指定区间的整数。**先在 double 空间钳位再取整**：配置是手改的，
+    /// 1e300 这类有限但荒谬的数直接转 int 会溢出成 int.MinValue，再钳就成了下限
+    /// （rgb 变黑、effect 变 0= 灭灯、addr 变 0= 整条灯带 —— 全是用户没写过的硬件动作）。
+    /// 与 FanGuardConfig / GuardPolicy 的整数项同一条规矩。
+    /// </summary>
+    private static int ClampInt(double? raw, double fallback, double lo, double hi)
+    {
+        var v = raw ?? fallback;
+        if (!double.IsFinite(v)) v = fallback;
+        return (int)Math.Round(Math.Clamp(v, lo, hi), MidpointRounding.ToEven);
+    }
+
+    private static int ClampBound(string key, double? raw, double fallback)
+        => Bounds.TryGet(key, out var lim)
+            ? ClampInt(raw, fallback, lim.Lo, lim.Hi)
+            : ClampInt(raw, fallback, fallback, fallback);
 
     /// <summary>
     /// 读一个数字节点。⚠️ 统一走 <see cref="Bounds.TryToDouble"/>（不用 `TryGetValue&lt;double&gt;`）：

@@ -67,8 +67,10 @@ public readonly record struct GpuOcAuto(bool Enabled, int Core, int Mem,
         if (!double.TryParse(v.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture,
                 out var raw) || double.IsNaN(raw) || double.IsInfinity(raw))
             return 0;
-        // 配置可能被手改成越界值（换驱动后范围也可能变窄）⇒ 写入前一律回到边界内
-        return Bounds.Clamp(boundKey, (int)Math.Round(raw));
+        // 配置可能被手改成越界值（换驱动后范围也可能变窄）⇒ 写入前一律回到边界内。
+        // 必须先钳后转：1e300 这类有限数直接转 int 会溢出成 int.MinValue，再钳就变成
+        // 下限（本该 +200 的超频变成 -1000 降压），开机自动重放时是实打实的硬件动作。
+        return Bounds.Clamp(boundKey, raw);
     }
 
     private static bool Truthy(JsonNode? n)

@@ -129,6 +129,40 @@ public class BacklightModesTests
     }
 
     [Fact]
+    public void 天文数字先钳后转_不会溢出成灭灯或整条灯带()
+    {
+        // 1e300 是有限数，能过 TryToDouble；旧写法先 (int) 再钳，会溢出成 int.MinValue
+        // ⇒ level=0 / effect=0（灭灯）/ addr=0（整条灯带）/ rgb=0（全黑），全是用户没写过的动作。
+        var presets = new JsonObject
+        {
+            ["perf"] = new JsonObject
+            {
+                ["modes"] = new JsonObject
+                {
+                    ["game"] = new JsonObject
+                    {
+                        ["light"] = new JsonObject
+                        {
+                            ["level"] = 1e300,
+                            ["effect"] = 1e300,
+                            ["zones"] = new JsonArray(
+                                new JsonObject { ["addr"] = 1e300, ["rgb"] = new JsonArray(1e300, 1e300, 1e300) }),
+                        },
+                    },
+                },
+            },
+        };
+
+        var p = BacklightModes.ForMode(presets, "game");
+
+        Assert.NotNull(p);
+        Assert.Equal(2, p!.Level);
+        Assert.Equal(15, p.Effect);
+        Assert.Equal(255, p.Zones[0].Addr);
+        Assert.Equal([255, 255, 255], p.Zones[0].Rgb);
+    }
+
+    [Fact]
     public void 地址0的条目被丢掉_它是整条灯不是分区()
     {
         var p = BacklightModes.Parse(Light(2, 1, (0, [255, 0, 0]), (5, [0, 255, 0])));

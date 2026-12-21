@@ -33,6 +33,17 @@ public class EcWriteLogTests
     }
 
     [Fact]
+    public void 写日志如实列出D4槽而不是当成空参数()
+    {
+        // Win 键锁只写 D4(a6)，原来的循环到 D 就停，报告里只剩 d0=0。
+        var locked = Attempt(0x0200, EcWriteOutcome.Ok, args: EcArgs.Empty.With(EcSlot.D4, 1));
+        var unlocked = Attempt(0x0200, EcWriteOutcome.Ok, args: EcArgs.Empty.With(EcSlot.D4, 0));
+
+        Assert.Contains("d4=1", locked.ArgsText);
+        Assert.Equal("d0=0", unlocked.ArgsText);   // 全 0 仍要明说，不能留空
+    }
+
+    [Fact]
     public void 三种结局分开计数()
     {
         var log = new EcWriteLog();
