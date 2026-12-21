@@ -174,6 +174,12 @@ public sealed class ModelStore
 
     public object SyncRoot => _lock;
 
+    /// <summary>
+    /// 写盘前的测试探针：返回 false 表示"这一次提交失败"。
+    /// 只给回归用例模拟磁盘失败；生产路径恒为 null。
+    /// </summary>
+    internal Func<JsonObject, bool>? SaveProbe { get; set; }
+
     /// <summary>当前配置树（**可变**：改它请持 <see cref="SyncRoot"/> 并随后 <see cref="Save"/>）。</summary>
     public JsonObject Presets => _presets;
 
@@ -364,7 +370,13 @@ public sealed class ModelStore
     /// <paramref name="force"/> = true 绕过「坏文件拒绝写盘」保护，**只给恢复出厂用**
     /// （那是用户明确的覆盖动作）。
     /// </summary>
-    public JsonObject? Save(bool force = false)
+    public JsonObject? Save(bool force = false) => SaveWith(_presets, force);
+
+    /// <summary>
+    /// 把指定配置树原子写盘，返回写出去的那份（失败返回 null，不抛）。
+    /// 调用方可以先把改动做在副本上，成功后再发布到内存 —— 见 <see cref="UpdateAtomic"/>。
+    /// </summary>
+    private JsonObject? SaveWith(JsonObject presets, bool force)
     {
         if (_brokenGuard && !force)
             return null;        // 不写盘、不抛：调用方照常继续，界面横幅已告知用户
@@ -374,7 +386,7 @@ public sealed class ModelStore
             var data = new JsonObject
             {
                 ["factory_specs"] = _factorySpecs.DeepClone(),
-                ["presets"] = _presets.DeepClone(),
+                ["presets"] = presets.DeepClone(),
                 ["saved_at"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0,
             };
 
@@ -382,6 +394,8 @@ public sealed class ModelStore
             var tmp = $"{Path}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}.tmp";
             try
             {
+                if (SaveProbe is { } probe && !probe(data)) return null;
+
                 var text = data.ToJsonString(new JsonSerializerOptions
                 {
                     WriteIndented = true,
@@ -398,6 +412,10 @@ public sealed class ModelStore
                 // 读到的要么是旧内容、要么是新内容，绝不会是半截。
                 File.Move(tmp, Path, overwrite: true);
             }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
             finally
             {
                 try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
@@ -405,6 +423,29 @@ public sealed class ModelStore
 
             try { _mtime = LastWrite(); } catch { }
             return data;
+        }
+    }
+
+    /// <summary>
+    /// 在配置副本上完成一组改动，一次落盘；成功后才把副本发布到内存。
+    ///
+    /// 迁移这类"多键一起换"的操作不能按键逐个 <see cref="Set"/>：每一次都是独立写盘，
+    /// 中途失败会留下半截状态（比如 c1 换了、c3 没换、active 还是旧值），下次启动再试
+    /// 就建立在这半截状态上。这里和 Load() 一样：整棵树先在局部变量上改完，
+    /// 原子写成功是唯一发布点；失败时内存与磁盘都保持原样，调用方可以原样重试。
+    /// </summary>
+    public SetResult UpdateAtomic(Func<JsonObject, bool> edit)
+    {
+        using (Gate())
+        {
+            var work = (JsonObject)_presets.DeepClone();
+            if (!edit(work)) return SetResult.Success(_presets);   // 没有改动：不重写配置
+
+            if (SaveWith(work, force: false) is null)
+                return SetResult.Fail("配置写入失败，本次改动未生效；原配置保持不变，可重新尝试");
+
+            _presets = work;
+            return SetResult.Success(_presets);
         }
     }
 

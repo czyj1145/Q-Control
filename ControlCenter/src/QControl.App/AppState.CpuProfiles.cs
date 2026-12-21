@@ -229,44 +229,22 @@ public sealed partial class AppState
     /// </summary>
     public void MigrateLegacyCpuProfiles(string? currentMode)
     {
-        if (_model.Get("cpu") is JsonObject) return;
-
-        // 键位与档位的对应跟 <see cref="InitialCpuConfig"/> 一致：c1 = beast（高功耗）。
-        var pairs = new[] { ("c1", "beast"), ("c2", "game"), ("c3", "office") };
-        var profiles = new JsonObject();
-        var moved = 0;
-        foreach (var (key, mode) in pairs)
+        CpuMigrationResult result = default;
+        var saved = _model.UpdateAtomic(p =>
         {
-            if (_model.Get("perf", "modes", mode, "cpu") is not JsonObject old || old.Count == 0) continue;
-            profiles[key] = old.DeepClone();
-            moved++;
-        }
-
-        var active = IsAmdPlatform ? "c1" : currentMode switch
+            result = CpuConfigMigration.MigrateLegacy(p, IsAmdPlatform, currentMode);
+            return result.Changed;
+        });
+        if (!saved.Ok)
         {
-            "game" => "c2",
-            "beast" => "c1",
-            _ => "c3",
-        };
-
-        // ⚠️ **不能**用 `Set(["cpu"], {...})`：那条路径要过 `PresetDefaults` 的节白名单，
-        //    "cpu" 不在里面 ⇒ 直接失败（2026-11-29 踩过：迁移静默什么都没写、还先把旧键删了）。
-        //    分两步走深度路径；**写成功了才删旧键**，失败就原样留着，下次启动再试。
-        if (!_model.Set(["cpu", "profiles"], profiles).Ok)
-        {
-            Console.Error.WriteLine(Loc.T("[cpu] 迁移失败：三套配置没写进去，旧配置保持原样（下次启动再试）"));
+            Console.Error.WriteLine(Loc.T("[cpu] 迁移失败：")
+                                    + (saved.Error ?? "配置我没能写进去")
+                                    + Loc.T("（旧配置保持原样，下次启动再试）"));
             return;
         }
-        _model.Set(["cpu", "active"], JsonValue.Create(active));
-        // 这一笔搬出来的**已经是新键位**（c1 = 高功耗）⇒ 直接打上"排布已规范化"，
-        // 别让紧接着的 NormalizeCpuConfigOrder 再对调一次（那就又变回低功耗在上了）。
-        _model.Set(["cpu", "layout_rev"], JsonValue.Create(1));
-
-        // 旧键已经搬走：留着只会让人以为"这里还有一套配置"。
-        foreach (var (_, mode) in pairs)
-            _model.Set(["perf", "modes", mode, "cpu"], null);
-
-        Console.WriteLine(Loc.T($"[cpu] 已把按档配置迁到三套 CPU 配置：搬了 {moved} 套，当前选「{CpuConfigLabel(active)}」"));
+        if (result.Changed)
+            Console.WriteLine(Loc.T($"[cpu] 已把按档配置迁到三套 CPU 配置：搬了 {result.Moved} 套，")
+                              + Loc.T($"当前选「{CpuConfigLabel(result.Active ?? ActiveCpuConfig)}」"));
     }
 
     /// <summary>
@@ -283,31 +261,21 @@ public sealed partial class AppState
     /// </summary>
     public void NormalizeCpuConfigOrder()
     {
-        if (_model.Get("cpu", "layout_rev") is JsonValue rev
-            && rev.TryGetValue<int>(out var r) && r >= 1) return;
-
-        var p1 = CpuConfigFor("c1");
-        var p3 = CpuConfigFor("c3");
-        var n1 = Str(_model.Get("cpu", "names", "c1"));
-        var n3 = Str(_model.Get("cpu", "names", "c3"));
-        var active = Str(_model.Get("cpu", "active"));
-
-        // 一套都没配过（全新机器）：只打标记，别无谓地写一遍。
-        if (p1 is null && p3 is null && n1 is null && n3 is null)
+        CpuMigrationResult result = default;
+        var saved = _model.UpdateAtomic(p =>
         {
-            _model.Set(["cpu", "layout_rev"], JsonValue.Create(1));
+            result = CpuConfigMigration.NormalizeOrder(p);
+            return result.Changed;
+        });
+        if (!saved.Ok)
+        {
+            Console.Error.WriteLine(Loc.T("[cpu] 键位归位失败：")
+                                    + (saved.Error ?? "配置我没能写进去")
+                                    + Loc.T("（两套原配置保持原样，下次启动再试）"));
             return;
         }
-
-        _model.Set(["cpu", "profiles", "c1"], p3?.ToJson());
-        _model.Set(["cpu", "profiles", "c3"], p1?.ToJson());
-        _model.Set(["cpu", "names", "c1"], n3 is null ? null : JsonValue.Create(n3));
-        _model.Set(["cpu", "names", "c3"], n1 is null ? null : JsonValue.Create(n1));
-        if (active is "c1") _model.Set(["cpu", "active"], JsonValue.Create("c3"));
-        else if (active is "c3") _model.Set(["cpu", "active"], JsonValue.Create("c1"));
-
-        _model.Set(["cpu", "layout_rev"], JsonValue.Create(1));
-        Console.WriteLine(Loc.T("[cpu] 三套配置键位已按「高功耗 = 配置 1」对调：c1 ↔ c3（值 / 名字 / 当前选中一起搬）"));
+        if (result.Swapped)
+            Console.WriteLine(Loc.T("[cpu] 三套配置键位已按「高功耗 = 配置 1」对调：c1 ↔ c3（值 / 名字 / 当前选中一起搬）"));
     }
 
     /// <summary>
