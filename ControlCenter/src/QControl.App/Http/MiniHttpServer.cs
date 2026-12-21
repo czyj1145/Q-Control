@@ -59,6 +59,9 @@ internal sealed class MiniHttpServer
     /// </summary>
     private volatile bool _stopping;
 
+    /// <summary>监听器是否已绑端口。绑定与开始接客分开，端口占用要早于初始化副作用暴露。</summary>
+    private bool _bound;
+
     public MiniHttpServer(int port, Func<ApiRequest, ApiResponse> handler, ApiAuth? auth = null)
     {
         Port = port;
@@ -67,11 +70,26 @@ internal sealed class MiniHttpServer
         _listener = new TcpListener(IPAddress.Loopback, port);
     }
 
-    public void Start()
+    /// <summary>
+    /// 只绑端口，不开始接客。启动路径用它把“端口被占”提前到 AppState 之前暴露；
+    /// 绑上之后 <see cref="StartAccepting"/> 不能再重复调用 <c>TcpListener.Start</c>。
+    /// </summary>
+    public void Bind()
     {
+        if (_bound) return;
         _listener.Start();
+        _bound = true;
+    }
+
+    /// <summary>开始接客。必须在 <see cref="Bind"/> 成功之后调用。</summary>
+    public void StartAccepting()
+    {
+        Bind();
         _ = Task.Run(AcceptLoopAsync);
     }
+
+    /// <summary>兼容旧调用点：绑定 + 接客一步到位。</summary>
+    public void Start() => StartAccepting();
 
     private async Task AcceptLoopAsync()
     {
@@ -544,6 +562,7 @@ internal sealed class MiniHttpServer
     public void Stop()
     {
         _stopping = true;
-        _listener.Stop();
+        if (_bound) _listener.Stop();
+        _bound = false;
     }
 }

@@ -410,30 +410,6 @@ internal static class Program
         if (selftest)
             return SelfTest.Run(fixtures);
 
-        // ------------------------------------------------------------ 端口交棒（--takeover）
-        //
-        // 只由「界面里点『以管理员身份重启』」带来：那个按钮是在**只读实例自己身上**点的，
-        // 所以旧进程此刻还占着 8765。这里先请它退出、等它真正让出端口，再往下走。
-        //
-        // ⚠️ 必须排在 **AppState 之前**：AppState 的构造就会开始采样并接管风扇，
-        //    两个进程同时碰 EC 会互相覆盖（跨进程单槽命令缓冲区，见 REWRITE-PLAN 风险 #6）。
-        // ⚠️ 只请我们自己的实例退出（`IsOurInstance` 有 env 块才算），绝不 taskkill，
-        //    也绝不抢别的程序的端口 —— 交不了棒就如实失败。
-        if (argv.Contains(ElevationPlan.TakeoverFlag))
-        {
-            var (ok, detail) = HandoverPort(port);
-            if (!ok)
-            {
-                Console.Error.WriteLine(Loc.T("[FATAL] 接管端口 127.0.0.1:") + port + Loc.T(" 失败 —— ") + detail);
-                Console.Error.WriteLine(Loc.T("        旧实例可能是别的程序占着这个端口")
-                                        + Loc.T("\n        先跑一次 stop.cmd 再启动。"));
-                return 3;
-            }
-            Console.WriteLine(Loc.T("[elevate] 已接管端口：") + detail);
-        }
-
-        // ------------------------------------------------------------ 真数据源
-        //
         // ------------------------------------------------------------ 强制预览某个机型档案（调试用）
         //
         // `--device quanta-gmwmi-generic` 或 `CC_DEVICE=...`：让**任何**机器都能看到
@@ -465,28 +441,66 @@ internal static class Program
                                 || argv.Contains("--autostart-selftest");
         var modelPath = Paths.FindModel(ArgValue(argv, "--model"));
 
-        // ------------------------------------------------------------ 单实例守卫（2026-12-06）
-        // 端口上已经有**我们自己的**实例在跑 ⇒ 这一次只是"再开一次"（双击图标 / 计划任务
-        // 重复触发 / 自启项与快捷方式撞在一起），到 server.Start() 才发现端口被占就太晚了：
-        // 上面那些启动副作用已经跑完，而且它们都会动用户的配置 ——
-        //   · CheckLastSessionCrash 会把 state\session.json 的锚点改成"现在"，常驻实例的
-        //     崩溃判定基线被冲掉；
-        //   · RecoverUnconfirmedCpuWrite 会把常驻实例 60 秒确认期里那笔判成"同一次开机内
-        //     被强杀" ⇒ 回退 + 关掉 CPU 调校总开关。
-        // 用户看到的就是"有时候开个界面，CPU 配置自己变关了"（2026-12-06 反馈）。
-        // 所以必须排在构造 AppState **之前**；--takeover 是唯一例外（它就是要换代，
-        // 旧实例已在上面由 HandoverPort 请退）。
-        if (!ephemeralInstance && !argv.Contains(ElevationPlan.TakeoverFlag) && IsOurInstance(port))
+        // ------------------------------------------------------------ 启动门（2026-12-21）
+        //
+        // 两进程同时冷启动时，两边都在 IsOurInstance 上得到 false（谁都还没绑端口），
+        // 于是双双构造 AppState、迁移配置、判崩溃、接管风扇，最后才有一方绑上端口。
+        // 现在常驻实例先抢 `Global\QControl-ServiceOwner-<port>`，再绑端口；两步都过了
+        // 才允许进入下面任何写盘 / 硬件初始化。第二实例只走唤醒窗口，不创建 AppState。
+        //
+        // --takeover 交给启动门处理：先请旧实例退，等它让出端口和所有权，再抢锁。
+        ServiceStartupSession? startupSession = null;
+        MiniHttpServer? server = null;
+        ApiAuth? auth = null;
+        if (!ephemeralInstance)
         {
-            // 「请把界面打开」的纸条要在这里消费掉：这一趟本来就是来开窗的，
-            // 留到下次启动就会变成"启动时莫名弹窗"（见下面 hasOpenRequest 的注释）。
-            var requested = OpenRequest.TryTake(out var reqPage);
-            if (reqPage is not null) uiPage = reqPage;
+            var gate = new ServiceStartupGate(
+                p => ServiceOwner.Start(p, waitMs: 0),
+                IsOurInstance,
+                InstanceIsReadOnly,
+                p => HandoverPort(p),
+                p =>
+                {
+                    // 「请把界面打开」的纸条由这一趟消费，留到下次会莫名弹窗。
+                    if (OpenRequest.TryTake(out var reqPage) && reqPage is not null) uiPage = reqPage;
+                    var quiet = argv.Contains("--tray") || argv.Contains("--no-open");
+                    if (!quiet) OpenUi(state: null, p, page: uiPage);
+                },
+                p =>
+                {
+                    try
+                    {
+                        // 凭据文件也是写盘副作用：只有拿到所有权、进入绑定回调后才创建。
+                        auth = ApiAuth.Create(p);
+                        server = new MiniHttpServer(p, req => Dispatch(req, fixtures), auth);
+                        server.Bind();
+                        return true;
+                    }
+                    catch { server = null; return false; }
+                },
+                PortListening,
+                WaitOurInstance,
+                Elevation.IsElevated(),
+                argv.Contains(ElevationPlan.TakeoverFlag));
 
-            var quiet = (argv.Contains("--tray") || argv.Contains("--no-open")) && !requested;
-            Console.WriteLine(Loc.T($"[instance] 127.0.0.1:{port} 上已有实例在跑：本次只把界面叫出来，不初始化数据源"));
-            if (!quiet) OpenUi(state: null, port, page: uiPage);
-            return 0;
+            var result = gate.Enter(port);
+            switch (result.Decision)
+            {
+                case ServiceStartupDecision.Owner:
+                    startupSession = new ServiceStartupSession(result, () => server?.Stop());
+                    Console.WriteLine(Loc.T("[instance] 已取得服务所有权并绑定端口：") + port);
+                    break;
+
+                case ServiceStartupDecision.ExistingInstance:
+                case ServiceStartupDecision.Starting:
+                    Console.WriteLine(Loc.T("[instance] ") + result.Detail);
+                    return 0;
+
+                default:
+                    Console.Error.WriteLine(Loc.T("[FATAL] 无法取得 127.0.0.1:") + port
+                                            + Loc.T("：") + result.Detail);
+                    return 3;
+            }
         }
 
         if (modelPath is null)
@@ -648,6 +662,13 @@ internal static class Program
             }
             catch (Exception ex)
             {
+                // 失败可能发生在 state.Start() 之后（风扇已接管、线程已起）：先交回再 Dispose，
+                // 否则这次失败会留下一个没有 HTTP 服务却仍在写 EC 的半截实例。
+                if (state is not null)
+                {
+                    try { state.Fan.Stop(release: true); } catch { }
+                    try { state.Dispose(); } catch { }
+                }
                 Console.Error.WriteLine(Loc.T($"[WARN] 真数据源初始化失败，退回纯桩模式：{ex.Message}"));
                 state = null;
             }
@@ -723,86 +744,49 @@ internal static class Program
 
         var sw = Stopwatch.StartNew();
 
-        // 写入口的管理员凭据（2026-12-06 审查 S2）：本机任意进程都能打 loopback，
-        // 只有"读得到令牌"（= 已提权）的调用方才能动写接口。界面走进程内、不受影响。
-        var auth = ApiAuth.Create(port);
-        if (auth.Ready)
+        // 写凭据在所有权和端口都拿到之后才创建（凭据文件也是写盘副作用）。
+        if (auth is not null)
         {
-            Console.WriteLine(Loc.T($"  写凭据   : {Path.GetFileName(auth.FilePath)}（仅管理员可读；")
-                              + Loc.T("外部脚本写接口需带 X-QC-Token）"));
-        }
-        else
-        {
-            // 说清楚"哪一半不能用了"，别让用户以为只是某条命令坏了
-            Console.Error.WriteLine(Loc.T("[WARN] 写凭据不可用，HTTP 写接口将一律拒绝：") + auth.Error);
-            Console.Error.WriteLine(Loc.T("       界面内的所有操作不受影响；/api/status 等只读口照常。")
-                                    + Loc.T("脚本里只调 quit 的（stop.cmd / 安装器）也照常。"));
-            Logging.FileLog.Note(Loc.T("写凭据不可用（HTTP 写接口已拒绝）：") + auth.Error);
-        }
-
-        var server = new MiniHttpServer(port, req => Dispatch(req, fixtures), auth);
-
-        // ⚠️ 退出信号必须在**开始接客之前**装好（2026-11-23 审查）。
-        //    原来这两行写在 server.Start() 之后（横幅 / 托盘 / 自启任务注册之后），
-        //    那几百毫秒里进来的 POST /api/app/quit 会走到 `_quitEvent?.Set()` 空转：
-        //    接口回 ok:true、进程不退出，而风扇已经被 Stop(release:true) 交回固件了。
-        var quit = new ManualResetEventSlim();
-        _quitEvent = quit;
-
-        try
-        {
-            server.Start();
-        }
-        catch (Exception ex)
-        {
-            // 端口被占：先判断是不是**我们自己**的另一个实例。
-            // 是 → 直接把界面打开（或静默退出），不要甩一段 FATAL 给用户；
-            // 不是 → 照旧报清楚，绝不"猜"。
-            if (IsOurInstance(port))
+            if (auth.Ready)
             {
-                // ---- 提权实例遇到只读实例：接管（「⚠ 需管理员」徽章的落点）----
-                //
-                // 只读实例是降级形态：写操作全 403。
-                // 提权实例出现本身就说明"要的是完整功能"，所以不问用户、直接换代。
-                // 走 HandoverPort：请它**自己退出**（交回风扇、摘托盘、收自己拉起的
-                // 辅助进程），绝不 taskkill —— 那条路会跳过 on_quit 把风扇卡住。
-                if (Elevation.IsElevated() && InstanceIsReadOnly(port))
-                {
-                    Console.WriteLine(Loc.T($"[elevate] 127.0.0.1:{port} 上跑的是只读实例，请它退出后接管……"));
-                    var (hOk, hDetail) = HandoverPort(port);
-                    Console.WriteLine("[elevate] " + hDetail);
-
-                    if (!hOk)
-                    {
-                        Console.Error.WriteLine(Loc.T("[FATAL] 接管只读实例失败 —— ") + hDetail);
-                        return 3;
-                    }
-
-                    try
-                    {
-                        server.Start();
-                    }
-                    catch (Exception ex2)
-                    {
-                        Console.Error.WriteLine(Loc.T("[FATAL] 接管后仍无法监听 —— ") + ex2.Message);
-                        return 3;
-                    }
-                }
-                else
-                {
-                    Console.WriteLine(Loc.T($"已有一个控制中心在 127.0.0.1:{port} 上运行。"));
-                    if (!quietStart || hasOpenRequest)
-                        OpenUi(state: null, port, page: uiPage);
-                    return 0;
-                }
+                Console.WriteLine(Loc.T($"  写凭据   : {Path.GetFileName(auth.FilePath)}（仅管理员可读；")
+                                  + Loc.T("外部脚本写接口需带 X-QC-Token）"));
             }
             else
             {
-                Console.Error.WriteLine(Loc.T($"[FATAL] 无法监听 127.0.0.1:{port} —— {ex.Message}"));
-                Console.Error.WriteLine(Loc.T("        端口被占用？先跑一次 src\\verify-port.cmd 或 stop.cmd，")
-                                        + Loc.T("\n        确认 8765 上没有残留实例（先跑 src\\verify-port.cmd 或 stop.cmd）。"));
-                return 3;
+                Console.Error.WriteLine(Loc.T("[WARN] 写凭据不可用，HTTP 写接口将一律拒绝：") + auth.Error);
+                Console.Error.WriteLine(Loc.T("       界面内的所有操作不受影响；/api/status 等只读口照常。")
+                                        + Loc.T("脚本里只调 quit 的（stop.cmd / 安装器）也照常。"));
+                Logging.FileLog.Note(Loc.T("写凭据不可用（HTTP 写接口已拒绝）：") + auth.Error);
             }
+        }
+
+        // ⚠️ 退出信号必须在**开始接客之前**装好（2026-11-23 审查）。
+        var quit = new ManualResetEventSlim();
+        _quitEvent = quit;
+
+        if (server is null)
+        {
+            state?.Dispose();
+            startupSession?.Dispose();
+            Console.Error.WriteLine(Loc.T("[FATAL] 服务没有绑定端口，初始化中止。"));
+            return 3;
+        }
+
+        try
+        {
+            // 端口已在启动门里 Bind 过；这里只启动接客循环，不会重复绑端口。
+            server.StartAccepting();
+        }
+        catch (Exception ex)
+        {
+            // 初始化失败：把已经起来的资源全部收掉，再把所有权还给下一个实例。
+            try { state?.Fan.Stop(release: true); } catch { }
+            state?.Dispose();
+            server.Stop();
+            startupSession?.Dispose();
+            Console.Error.WriteLine(Loc.T($"[FATAL] 无法开始监听 127.0.0.1:{port} —— ") + ex.Message);
+            return 3;
         }
 
         Banner(port, fixturesDir, fixtures, modelPath);
@@ -980,6 +964,7 @@ internal static class Program
             try { tray?.Shutdown(1000); } catch { /* 退出路径不抛 */ }
             try { state?.Fan.Stop(release: true); } catch { /* 退出路径不抛 */ }
             try { state?.ClearFanLeaseIfReleased(); } catch { /* 退出路径不抛 */ }
+            try { startupSession?.Dispose(); } catch { /* 退出路径不抛 */ }
             quit.Set();
         };
         quit.Wait();
@@ -997,6 +982,8 @@ internal static class Program
         try { state?.ClearFanLeaseIfReleased(); } catch { /* 退出路径不抛 */ }
         server.Stop();
         state?.Dispose();
+        // 端口和所有权一起放：接管方等的是这两样都真空，缺一个都会白等或双主人。
+        startupSession?.Dispose();
         Console.WriteLine(Loc.T("[quit] 已退出（曲线若在跑，已交回 EC 固件：0x0206=0 + UFA=0xFF）"));
         return 0;
     }
