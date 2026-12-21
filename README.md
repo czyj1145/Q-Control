@@ -85,15 +85,24 @@ EC 读写在未适配机型上一律不做（一个字节都不发）：借来�
 
 从「仅连接」升为「可写」无需命令行：**关于 › 机型适配 › 一键采集**——约 20 秒采样识别温度与背光偏移（风扇归属按隐星 G16 Pro 标定，不再单独跑负载），十余秒验证写入，随后按置顶窗口五步操作原厂控制中心，采集后点「启用本机」生效。仅对引导确证的项开启，报告逐项列缺；`verified` 仍为 `false`，需作者复核后转为正式档案。仅需读数可点「只读采集」。流程与证据要求见 [`docs/DEVICES.md`](docs/DEVICES.md)。
 
+## 文档导航
+
+| 文档 | 内容 |
+|---|---|
+| [机型支持](#机型支持) | 已验证机型列表 |
+| [功能](#功能) | 功能清单 |
+| [下载](#下载) | 安装包说明 |
+| [机型适配](#机型适配) | 一键采集流程 |
+| [PROTOCOL.md](docs/PROTOCOL.md) | EC 协议速查：接口、命令号、帧布局、安全红线 |
+| [DEVICES.md](docs/DEVICES.md) | 机型档案格式、匹配规则、采集流程 |
+| [SAMPLING.md](docs/SAMPLING.md) | 采样延迟诊断 |
+| [SECURITY.md](SECURITY.md) | 安全漏洞报告渠道 |
+
 ## 参与
 
 接受外部 PR。不涉及硬件写入（界面 / 文档 / 构建 / 测试）复核后即合并；涉及硬件写入（EC 命令 / 风扇曲线 / 背光 / 性能·显卡 / 机型档案）须在真机复核原厂行为。较大改动先开 Issue，一个 PR 只做一件事，`dotnet test` 必须通过。
 
-缺陷、建议与机型采集包走 [Issues](https://github.com/czyj1145/Q-Control/issues)；**安全漏洞请勿公开报告**，渠道见 [`SECURITY.md`](SECURITY.md)。提交日志前将序列号、UUID、主机名与 MAC 替换为 `EXAMPLE-*`。
-
-技术文档：[`docs/PROTOCOL.md`](docs/PROTOCOL.md)（EC 协议速查：接口、命令号、帧布局、安全红线）、[`docs/DEVICES.md`](docs/DEVICES.md)（机型适配：档案格式、匹配规则、采集流程）。
-
-性能排查见[采样延迟诊断](docs/SAMPLING.md)。
+缺陷、建议与机型采集包走 [Issues](https://github.com/czyj1145/Q-Control/issues)；也欢迎加 **QQ 群 1127567085** 交流。**安全漏洞请勿公开报告**，渠道见 [`SECURITY.md`](SECURITY.md)。提交日志前将序列号、UUID、主机名与 MAC 替换为 `EXAMPLE-*`。
 
 ## 许可
 

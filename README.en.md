@@ -83,15 +83,24 @@ Without it, other features still work; only those three rows are hidden (no plac
 
 Moving from "connect only" to "writable" needs no command line: **About › Machine adaptation › One-click capture** — about 20 seconds of sampling to identify temperature and backlight offsets (fan channel mapping follows the YinXing G16 Pro, with no separate load run), then about ten seconds to verify writes, followed by the five-step guide in the pinned window for the vendor Control Center; click "Enable this machine" afterwards. Only items confirmed by the guide are enabled, and the report lists every gap; `verified` stays `false` until reviewed by the author. For readings only, use "Read-only capture". See [`docs/DEVICES.md`](docs/DEVICES.md) for the process and evidence requirements.
 
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [Supported models](#supported-models) | Verified models |
+| [Features](#features) | Feature list |
+| [Download](#download) | Installer packages |
+| [Model adaptation](#model-adaptation) | One-click capture |
+| [PROTOCOL.md](docs/PROTOCOL.md) | EC protocol: interface, command IDs, frame layout, safety rules |
+| [DEVICES.md](docs/DEVICES.md) | Device profile format, matching rules, capture flow |
+| [SAMPLING.md](docs/SAMPLING.md) | Sampling latency diagnostics |
+| [SECURITY.md](SECURITY.md) | Reporting vulnerabilities |
+
 ## Contributing
 
 External PRs are welcome. UI / docs / build / tests are merged after review; hardware-writing changes (EC commands / fan curves / backlight / performance & GPU / device profiles) must be verified against vendor behavior on real hardware. Open an Issue first for larger changes; one PR does one thing; `dotnet test` must pass.
 
-Bugs, suggestions and capture packages go to [Issues](https://github.com/czyj1145/Q-Control/issues); **do not report security vulnerabilities publicly** — see [`SECURITY.md`](SECURITY.md). Before posting logs, replace serial numbers, UUIDs, hostnames and MAC addresses with `EXAMPLE-*`.
-
-Technical docs: [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (EC protocol quick reference: interface, command IDs, frame layout, safety red lines), [`docs/DEVICES.md`](docs/DEVICES.md) (device profile format, matching rules, capture flow).
-
-Performance troubleshooting: [sampling latency diagnostics](docs/SAMPLING.md).
+Bugs, suggestions and capture packages go to [Issues](https://github.com/czyj1145/Q-Control/issues); you're also welcome to join **QQ group 1127567085**. **Do not report security vulnerabilities publicly** — see [`SECURITY.md`](SECURITY.md). Before posting logs, replace serial numbers, UUIDs, hostnames and MAC addresses with `EXAMPLE-*`.
 
 ## License
 
