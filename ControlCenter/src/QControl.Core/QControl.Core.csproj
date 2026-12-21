@@ -20,16 +20,24 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- DEFAULT_PRESETS / LIMITS / 命令分级表 / 机型档案：从原始配置字面量抽成 json
-         后冻结入库（不再有生成脚本，改就手改这三份）。
+    <!-- DEFAULT_PRESETS / LIMITS / 命令分级表：从原始配置字面量抽成 json 后冻结入库
+         （不再有生成脚本，改就手改这几份）。
          嵌入资源而不是运行期读文件：单文件发布时不用带一堆 json。
 
          ⚠️ 必须显式 LogicalName：默认资源名是点分隔的
          （`...Core.Data.device.unsupported.json`），而文件名本身含点，
          靠 split('.') 还原目录结构会把 `device.unsupported.json` 误拆成
          `device/unsupported.json`（第一次跑测试就是这么挂的）。 -->
-    <EmbeddedResource Include="Data\**\*.json">
-      <LogicalName>ccdata/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    <EmbeddedResource Include="Data\*.json">
+      <LogicalName>ccdata/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+
+    <!-- 正式机型档案：ControlCenter/devices/*.json 是唯一来源，构建时直接嵌入，
+         不再在 src/QControl.Core/Data/devices/ 保留副本。资源名沿用 ccdata/devices/，
+         DeviceProfile.LoadAll 按 EmbeddedData.List("devices") 发现。 -->
+    <EmbeddedResource Include="..\..\devices\*.json">
+      <LogicalName>ccdata/devices/%(Filename)%(Extension)</LogicalName>
+      <Link>devices\%(Filename)%(Extension)</Link>
     </EmbeddedResource>
 
     <!-- 界面英文词典（Loc.cs 以中文原文为 key 查表；资源名固定 ccloc/en.json）。 -->

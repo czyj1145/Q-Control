@@ -1,58 +1,87 @@
+using System.Text;
 using QControl.Core.Data;
+using QControl.Core.Devices;
 
 namespace QControl.Tests;
 
 /// <summary>
-/// 两处机型档案必须**逐字节一致**。
+/// 正式机型档案的**唯一来源**是 <c>ControlCenter/devices/*.json</c>。
 ///
 /// <para>
-/// 为什么会有两处（都不是冗余）：
-/// <c>ControlCenter/devices/</c> 是源码目录里跑调试实例时的档案目录（见 docs/DEVICES.md），
-/// <c>src/QControl.Core/Data/devices/</c> 是发版时**嵌进程序**的那份（csproj 的
-/// <c>EmbeddedResource</c>）。两边没有构建期联动 —— 改了一处忘了另一处，
-/// 调试时一切正常、发版包里却悄悄带着旧档案，而这种错只有在用户机器上才暴露。
+/// <c>QControl.Core.csproj</c> 直接把这些文件作为嵌入资源编进程序（逻辑名
+/// <c>ccdata/devices/&lt;文件名&gt;</c>），不再在 <c>src/QControl.Core/Data/devices/</c>
+/// 保留一份编译副本。这里验证源目录的每一份都被正确嵌入，防止漏打包、改名或内容漂移。
 /// </para>
 /// </summary>
 public sealed class DeviceProfileSyncTests
 {
+    private static string SourceDir => RepoPaths.In("ControlCenter", "devices");
+
     private static string[] Names(string dir)
         => Directory.GetFiles(dir, "*.json").Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToArray()!;
 
     [Fact]
-    public void 两处机型档案文件清单一致()
+    public void 源目录的档案清单与嵌入资源一致()
     {
-        var author = Names(RepoPaths.In("ControlCenter", "devices"));
-        var embedded = Names(RepoPaths.In("ControlCenter", "src", "QControl.Core", "Data", "devices"));
-
-        Assert.NotEmpty(author);
-        Assert.Equal(author, embedded);
-    }
-
-    [Fact]
-    public void 两处机型档案内容逐字节一致()
-    {
-        var authorDir = RepoPaths.In("ControlCenter", "devices");
-        var embeddedDir = RepoPaths.In("ControlCenter", "src", "QControl.Core", "Data", "devices");
-
-        foreach (var name in Names(authorDir))
-        {
-            var a = File.ReadAllBytes(Path.Combine(authorDir, name));
-            var b = File.ReadAllBytes(Path.Combine(embeddedDir, name));
-            Assert.True(a.AsSpan().SequenceEqual(b),
-                $"{name} 两处内容不一致：改完 ControlCenter/devices/ 之后要把同一份同步到 "
-                + "src/QControl.Core/Data/devices/（发版嵌的是后者）。");
-        }
-    }
-
-    [Fact]
-    public void 源码目录里的每一份都真的被嵌进了程序()
-    {
-        var author = Names(RepoPaths.In("ControlCenter", "devices"));
+        var source = Names(SourceDir);
         var embedded = EmbeddedData.List("devices")
             .Select(p => p.Split('/').Last())
             .OrderBy(n => n, StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(author, embedded);
+        Assert.NotEmpty(source);
+        Assert.Equal(source, embedded);
+    }
+
+    [Fact]
+    public void 源目录的每份档案内容与嵌入资源一致()
+    {
+        foreach (var name in Names(SourceDir))
+        {
+            var source = File.ReadAllText(Path.Combine(SourceDir, name), Encoding.UTF8);
+            var embedded = EmbeddedData.ReadText("devices/" + name);
+            Assert.True(source == embedded,
+                $"{name} 的嵌入内容与 ControlCenter/devices/{name} 不一致：检查 QControl.Core.csproj 的 "
+                + "EmbeddedResource 是否直接引用源目录。");
+        }
+    }
+
+    [Fact]
+    public void 不再保留编译副本目录()
+    {
+        Assert.False(Directory.Exists(RepoPaths.In("ControlCenter", "src", "QControl.Core", "Data", "devices")),
+            "src/QControl.Core/Data/devices/ 已是冗余副本；正式档案只维护 ControlCenter/devices/。");
+    }
+
+    [Fact]
+    public void 安装版与绿色版布局的本机采集档案都能被加载()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "qcontrol-local-profile-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // 安装版 = %ProgramData%\Q-Control\devices；绿色版 = 程序 / model.json 同级 devices。
+            var installed = Path.Combine(root, "ProgramData", "Q-Control", "devices");
+            var portable = Path.Combine(root, "portable", "devices");
+            Directory.CreateDirectory(installed);
+            Directory.CreateDirectory(portable);
+
+            const string captured = """{"id":"local-captured","name":"本机采集档案","priority":50,"verified":false}""";
+            File.WriteAllText(Path.Combine(installed, "local-captured.json"), captured, Encoding.UTF8);
+            File.WriteAllText(Path.Combine(portable, "local-captured.json"), captured, Encoding.UTF8);
+
+            foreach (var dir in new[] { installed, portable })
+            {
+                var profiles = DeviceProfile.LoadAll(dir);
+                var mine = profiles.Single(p => p.Id == "local-captured");
+                Assert.True(mine.FromUser);
+                Assert.Equal(DeviceProfile.UserPriorityFloor, mine.Priority);
+                // 内嵌正式档案一个不少，本机采集档案只是追加进来。
+                Assert.Equal(Names(SourceDir).Length + 1, profiles.Count);
+            }
+        }
+        finally
+        {
+            try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch { }
+        }
     }
 }

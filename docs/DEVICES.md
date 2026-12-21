@@ -328,7 +328,7 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 
 | 产物 | 位置 | 面向 |
 |---|---|---|
-| 本机档案 | `%ProgramData%\Q-Control\devices\<id>.json` | 用户本机（重启后只读生效） |
+| 本机档案 | 安装版 `%ProgramData%\Q-Control\devices\<id>.json`；绿色版 `model.json` 同级 `devices\<id>.json` | 用户本机（重启后只读生效） |
 | **采集包** | `logs\adopt-<机型>-<时间>.json`（+ `.txt`） | **作者**：结论与证据 |
 
 > **档案清理**（11-07）：「关于 › 日志 › 占用空间」分别报「日志 N 个」与「机型档案 M 个」，清理框可选 **仅清日志 / 日志与档案一并清理**（默认仅日志）。删除后需**重启**才回落到内置档案。源码仓库的 `devices\`（旁有 `QControl.slnx` / `.git`）后端**拒绝**清理（该目录为手工维护的真源，界面不提供选项）。
@@ -437,10 +437,12 @@ set CC_DEVICE=quanta-gmwmi-generic && QControl.exe       :: 常驻实例同样�
 
 ## 五、代码地图
 
+> **正式档案的来源（2026-12-21）**：只维护 `ControlCenter/devices/*.json`。`QControl.Core.csproj` 直接把这个目录的 JSON 嵌进程序，资源名沿用 `ccdata/devices/<文件名>`；`src/QControl.Core/Data/devices/` 的冗余副本已删除，改档案后重编译即可，不再需要同步两份。`DeviceProfileSyncTests` 逐份校验源目录的清单与内容都已正确嵌入；安装版与绿色版本机采集档案仍从 `model.json` 同级 `devices\` 读取，与内置档案按强度合并。
+
 | 文件 | 职责 |
 |---|---|
 | `Core/Devices/*.cs` | `DeviceMatcher`（纯逻辑可离线测）、`Device`（不可变，写许可唯一判定口）、`EcSpec` |
-| `Core/Devices/DeviceProfile.cs` | 档案加载：嵌入 `devices/*.json` + 用户目录（同 id 覆盖、priority 下限 50） |
+| `Core/Devices/DeviceProfile.cs` | 档案加载：嵌入 `ccdata/devices/*.json`（构建时直接来自 `ControlCenter/devices/*.json`）+ 用户目录（同 id 覆盖、priority 下限 50） |
 | `Hal/Wmi/MachineIdent.cs` | 身份采集；`ScanVendorCandidates()` 盲扫 `HKLM\SOFTWARE` 中形似项目号的短键（**仅供报告**，不参与匹配） |
 | `App/MachineReport.cs` | 适配报告：只读采集（身份 / 候选项目号 / EC 只读帧 / 硬件）+ 人读文本 + 落盘 |
 | `App/MachineAdopt.cs` | 一键采集：多帧采样 + 生成本机档案 + 结论与逐帧证据写入采集包 |
@@ -453,4 +455,4 @@ set CC_DEVICE=quanta-gmwmi-generic && QControl.exe       :: 常驻实例同样�
 | `App/AppState.cs` | `Identity()`（缓存身份）、`ExportMachineReport()`（`POST /api/app/machine-report`） |
 | `App/Ui/Views/AboutView.xaml(.cs)` | 「关于 › 机型适配」卡片：`导出报告` / `复制全文` |
 | `EcProbe/Program.cs` | 只读探针：身份 / 档案命中 / 每条读命令原始帧 / 守卫拦截验证 |
-| `devices/*.json` | 机型档案（唯一真源：命令号、偏移、能力、默认值） |
+| `devices/*.json` | 正式机型档案的唯一来源（命令号、偏移、能力、默认值）；由 `QControl.Core.csproj` 直接嵌入为 `ccdata/devices/<文件名>`，不再保留 `src/QControl.Core/Data/devices/` 副本 |
