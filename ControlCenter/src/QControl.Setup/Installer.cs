@@ -51,7 +51,10 @@ internal static class Installer
         // 解包之后这个目录一定"像安装目录"、旧 exe 也已被覆盖，再判就全是升级。
         var overwriting = SetupOptions.LooksLikeInstallDir(installDir);
         var previousVersion = ReadInstalledVersion(o);
-        Log.Info(UiLoc.T($"安装开始：{installDir}（来源：{o.InstallDirSource}，覆盖安装={overwriting}，旧版本={previousVersion ?? "无"}）"));
+        // 上一版的程序文件清单也必须在解包**之前**读：解包之后清单会被新文件覆盖
+        // （即使清单本身不在载荷里，也要先拿到"上一版装了哪些程序文件"）。
+        var previousManifest = InstallManifest.Read(installDir);
+        Log.Info(UiLoc.T($"安装开始：{installDir}（来源：{o.InstallDirSource}，覆盖安装={overwriting}，旧版本={previousVersion ?? "无"}，旧清单={(previousManifest is null ? "无" : previousManifest.Count + " 项")}）"));
 
         // ⚠️ 先确认这个目录能装（2026-11-23 审查发现）：`/dir=` 是用户/脚本给的，
         //    而下面的 CleanStale 会删掉"不在载荷清单里"的文件 —— 指到一个已有内容的目录
@@ -103,7 +106,7 @@ internal static class Installer
             // ⚠️ 旧版本（自包含时代的布局）把 240 多个运行时 dll 平铺在安装目录根、其余收进
             //    bin\。清理也走事务：删不掉的留给退出后的批处理，失败的整笔能退回去。
             progress?.Report(new SetupProgress(86, UiLoc.T("正在清理旧版本文件…")));
-            CleanStale(installDir, txn);
+            CleanStale(installDir, previousManifest, txn);
 
             // ---- 4. 配置目录 + 种子配置 ----------------------------------------
             ct.ThrowIfCancellationRequested();
@@ -136,6 +139,11 @@ internal static class Installer
 
             progress?.Report(new SetupProgress(98, UiLoc.T("正在登记卸载信息…")));
             WriteUninstallEntry(o);
+
+            // 清单也必须进事务：它是下次覆盖/卸载认领文件的依据，不能只剩旧内容。
+            progress?.Report(new SetupProgress(99, UiLoc.T("正在记录程序文件清单…")));
+            txn.BackupOnly(InstallManifest.PathOf(installDir), "manifest");
+            WriteInstallManifest(installDir);
 
             // ---- 6. 覆盖安装的"更新完成"纸条 ------------------------------------
             // 只有**静默**那一路才可能有交接标记（软件内自动更新先 WriteMarker）：
@@ -296,15 +304,19 @@ internal static class Installer
     }
 
     /// <summary>
-    /// 清掉安装目录里**不属于本版载荷**的残留文件。
+    /// 清掉上一版留下、本版不再需要的程序文件。
     ///
-    /// 只按"载荷清单"判断，不做任何启发式删除：清单里的路径留着（刚解包的新文件），
-    /// 清单外的才是上一版留下的（例如老布局平铺在根目录的那 240 个 dll）。
+    /// 两条路，原则都是"只删能证明归属的文件"：
+    ///   · **有上一版清单**：只删清单里列出、且本版载荷已经没有的文件。清单外的
+    ///     用户文件（model.json / devices / 备份 / 自己放的工具）一概不碰。
+    ///   · **无清单的旧版本**：只删能确认是旧版程序的文件（旧启动器 QControl.Silent.*、
+    ///     旧安装器副本 QControl.Setup.exe、0.1.0 的 HWiNFO 说明 txt、旧自包含布局的
+    ///     运行时文件、以及本版载荷里的已知程序文件名）。不做"目录里多出来的都删"。
     ///
     /// ⚠️ 删不掉是**预期内**的情况：从安装目录里的卸载程序重装时，安装目录里的
     ///    `Uninstall.exe` 正被自己占用。这类文件收集起来交给退出后的临时批处理。
     /// </summary>
-    private static void CleanStale(string installDir, InstallTransaction txn)
+    private static void CleanStale(string installDir, HashSet<string>? previousManifest, InstallTransaction txn)
     {
         var keep = Payload.EntryRelativePaths();
         if (keep.Count == 0)
@@ -316,45 +328,97 @@ internal static class Installer
         var locked = new List<string>();
         var removed = 0;
 
-        foreach (var file in Directory.EnumerateFiles(installDir, "*", SearchOption.AllDirectories))
+        if (previousManifest is not null)
         {
-            var rel = Compat.GetRelativePath(installDir, file).Replace('\\', '/');
-            if (keep.Contains(rel)) continue;
-            if (IsUserData(rel)) continue;
-
-            try
+            // 有清单：差集只从上一版清单里取，绝不枚举安装目录里的其他文件
+            foreach (var rel in previousManifest)
             {
-                txn.RemoveFile(file, "stale");
-                removed++;
+                if (keep.Contains(rel)) continue;
+                if (IsUserData(rel) || IsManagedInstallFile(rel)) continue;
+                if (!InstallManifest.TryResolveInside(installDir, rel, out var full))
+                {
+                    Log.Warn(UiLoc.T($"清单条目越出安装目录，已忽略：{rel}"));
+                    continue;
+                }
+                if (!File.Exists(full)) continue;
+                TryDeleteStaleFile(full, rel, locked, ref removed, txn);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        }
+        else
+        {
+            // 无清单旧版本：只清能确认归属的旧版程序文件，用户文件和未知文件保留
+            foreach (var file in Directory.EnumerateFiles(installDir, "*", SearchOption.AllDirectories))
             {
-                locked.Add(file);                       // 正被占用（多半是安装器自己）
-            }
-            catch (Exception ex)
-            {
-                Log.Warn(UiLoc.T($"清理残留失败（{rel}）：{ex.Message}"));
+                var rel = Compat.GetRelativePath(installDir, file).Replace('\\', '/');
+                if (keep.Contains(rel)) continue;
+                if (IsUserData(rel) || IsManagedInstallFile(rel)) continue;
+                if (!IsLegacyProgramFile(rel, keep)) continue;
+                if (!InstallManifest.TryResolveInside(installDir, rel, out var full)) continue;
+                TryDeleteStaleFile(full, rel, locked, ref removed, txn);
             }
         }
 
         // 空了的老目录也一并收掉（例如新版不再生成的 zh-Hant\ 里要是只剩空壳）
-        // ⚠️ 用户目录（logs\ / tools\）例外：空着也留着，别删用户放东西的地方
-        foreach (var dir in Directory.EnumerateDirectories(installDir, "*", SearchOption.AllDirectories)
-                                     .OrderByDescending(d => d.Length))
-        {
-            var relDir = Compat.GetRelativePath(installDir, dir).Replace('\\', '/');
-            if (IsUserDataDir(relDir)) continue;
+        // ⚠️ 用户目录（logs\ / devices\ / backup\ / tools\ 等）例外：空着也留着
+        RemoveEmptyDirectories(installDir, includeRoot: false, skipUserDataDirs: true, txn);
 
-            try
-            {
-                if (!Directory.EnumerateFileSystemEntries(dir).Any()) txn.RemoveEmptyDir(dir);
-            }
-            catch { /* 非空/被占用都正常，留着不影响启动 */ }
-        }
-
-        Log.Info($"清理旧版本残留：删除 {removed} 个文件，占用中 {locked.Count} 个");
+        Log.Info(UiLoc.T($"清理旧版本残留（{(previousManifest is null ? "无清单旧版" : "按上一版清单")}）：删除 {removed} 个文件，占用中 {locked.Count} 个"));
         if (locked.Count > 0) ScheduleDeleteFiles(locked);
     }
+
+    private static void TryDeleteStaleFile(string full, string rel, List<string> locked,
+                                           ref int removed, InstallTransaction txn)
+    {
+        try
+        {
+            // 挪进 backup 而不是直接删：回滚时这些"上一版残留"也要原样回来。
+            txn.RemoveFile(full, "stale");
+            removed++;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            locked.Add(full);                       // 正被占用（多半是安装器自己）
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(UiLoc.T($"清理残留失败（{rel}）：{ex.Message}"));
+        }
+    }
+
+    /// <summary>
+    /// 安装完成后记录本版程序文件清单（载荷里的文件 + 卸载程序副本 + 安装目录里的卸载快捷方式
+    /// + 清单自身）。清单条目全部是安装目录内的相对路径。
+    /// </summary>
+    private static void WriteInstallManifest(string installDir)
+    {
+        var entries = new List<string>();
+        foreach (var rel in Payload.EntryRelativePaths())
+        {
+            if (File.Exists(Path.Combine(installDir, rel.Replace('/', Path.DirectorySeparatorChar))))
+                entries.Add(rel);
+        }
+
+        foreach (var rel in new[]
+                 {
+                     SetupOptions.SetupExeName,
+                     SetupOptions.UninstallLinkName + ".lnk",
+                 })
+        {
+            if (File.Exists(Path.Combine(installDir, rel))) entries.Add(rel);
+        }
+        entries.Add(InstallManifest.FileName);
+
+        if (InstallManifest.Write(installDir, entries))
+            Log.Info(UiLoc.T($"已记录程序文件清单：{entries.Count} 项"));
+        else
+            Log.Warn(UiLoc.T("程序文件清单没写成（不影响本次安装，但下次覆盖安装/卸载会按无清单旧版保守处理）"));
+    }
+
+    /// <summary>安装器自己管理、每次安装都会重写/重建的文件：残留清理时跳过。</summary>
+    private static bool IsManagedInstallFile(string rel)
+        => rel.Equals(InstallManifest.FileName, StringComparison.OrdinalIgnoreCase)
+           || rel.Equals(SetupOptions.SetupExeName, StringComparison.OrdinalIgnoreCase)
+           || rel.Equals(SetupOptions.UninstallLinkName + ".lnk", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>把安装器自己复制到安装目录，卸载项指向这份副本。</summary>
     private static void CopySelf(string installDir, InstallTransaction txn)
@@ -473,6 +537,15 @@ internal static class Installer
         var installDir = o.InstallDir;
         Log.Info(UiLoc.T($"卸载开始：{installDir}（来源：{o.InstallDirSource}，删除配置={purgeData}）"));
 
+        // 先读清单再动任何东西：后面删快捷方式会删掉安装目录里的卸载 .lnk，
+        // 但清单本身和程序文件列表要在此之前拿到。
+        var manifest = InstallManifest.Read(installDir);
+        var ours = manifest is not null || SetupOptions.LooksLikeInstallDir(installDir);
+        if (manifest is not null)
+            Log.Info(UiLoc.T($"已读取程序文件清单：{manifest.Count} 项"));
+        else if (Directory.Exists(installDir))
+            Log.Warn(UiLoc.T("安装目录里没有程序文件清单，按无清单旧版本只清理能确认归属的文件"));
+
         progress?.Report(new SetupProgress(4, UiLoc.T("正在停止控制中心…")));
         // 停不掉也继续：卸载不该被一个卡住的进程永远卡死。沙箱里同样跳过（见 Install 里那条注释）
         if (o.RootOverride is null) StopRunning(TimeSpan.FromSeconds(10));
@@ -512,23 +585,114 @@ internal static class Installer
             ct.ThrowIfCancellationRequested();
             progress?.Report(new SetupProgress(65, UiLoc.T("正在删除配置与日志…")));
             TryDeleteDirectory(o.DataDir);
+            // 安装目录里的用户数据（便携版 model.json / devices / 备份 / 日志等）也在勾选清除时一并清掉；
+            // 未勾选时它们不在程序文件清单里，下面的删除根本不会碰它们。
+            if (ours) DeleteUserDataInInstallDir(installDir);
         }
 
         progress?.Report(new SetupProgress(80, UiLoc.T("正在删除程序文件…")));
-        // 安装程序自己就在 installDir 里跑着，删不掉正在执行的 exe ⇒ 交给一个临时批处理，
-        // 等本进程退出后再删（这是 Windows 上唯一可靠的做法）。
-        //
-        // ⚠️ 递归删除前必须确认这真是我们的目录：卸载路径现在可以是自动探测来的、
-        //    也可以是用户手填的（2026-10-30 起卸载页可改路径）。一旦指错，
-        //    `rmdir /s /q` **不进回收站**，删掉的东西拿不回来 —— 而且这里删的往往是
-        //    "上一个目录"，用户连发现的机会都没有。判据见 SetupOptions.LooksLikeInstallDir。
-        if (SetupOptions.LooksLikeInstallDir(installDir))
+        // ⚠️ 只删**程序文件清单**里登记的文件（无清单旧版只删能确认归属的旧版文件），
+        //    再把清空后为空的目录逐层收掉。**不再 rmdir /s /q 整目录**：
+        //    安装目录里可能放着用户自己的 model.json、devices\ 本机档案、备份和工具，
+        //    递归删除不进回收站，认错目录或顺手带走用户数据都不可逆。
+        var locked = new List<string>();
+        var removed = 0;
+
+        if (ours)
         {
-            ScheduleDeleteDirectory(installDir);
+            var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (manifest is not null)
+            {
+                foreach (var rel in manifest)
+                {
+                    if (IsUserData(rel)) continue;
+                    if (!InstallManifest.TryResolveInside(installDir, rel, out var full))
+                    {
+                        Log.Warn(UiLoc.T($"清单条目越出安装目录，已忽略：{rel}"));
+                        continue;
+                    }
+                    targets.Add(full);
+                }
+            }
+            else
+            {
+                // 无清单旧版本：只清能确认归属的旧版程序文件
+                var payload = Payload.EntryRelativePaths();
+                try
+                {
+                    if (Directory.Exists(installDir))
+                    {
+                        foreach (var file in Directory.EnumerateFiles(installDir, "*", SearchOption.AllDirectories))
+                        {
+                            var rel = Compat.GetRelativePath(installDir, file).Replace('\\', '/');
+                            if (IsUserData(rel)) continue;
+                            if (!IsLegacyProgramFile(rel, payload)) continue;
+                            if (!InstallManifest.TryResolveInside(installDir, rel, out var full)) continue;
+                            targets.Add(full);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn(UiLoc.T("枚举旧版程序文件失败：") + ex.Message);
+                }
+            }
+
+            // 安装器自己管理的文件：即使旧清单里没登记，也要一并收掉（存在才删）
+            foreach (var rel in new[]
+                     {
+                         InstallManifest.FileName,
+                         SetupOptions.SetupExeName,
+                         SetupOptions.UninstallLinkName + ".lnk",
+                     })
+            {
+                if (InstallManifest.TryResolveInside(installDir, rel, out var full) && File.Exists(full))
+                    targets.Add(full);
+            }
+
+            // 运行时生成的 API 令牌文件（.api-token-<端口>）属于程序运行产物，卸载时收掉；
+            // 只认这个明确前缀，不动用户自己的其他文件。
+            try
+            {
+                if (Directory.Exists(installDir))
+                {
+                    foreach (var file in Directory.EnumerateFiles(installDir, ".api-token-*", SearchOption.TopDirectoryOnly))
+                        targets.Add(file);
+                }
+            }
+            catch { /* 枚举失败不影响卸载 */ }
+
+            foreach (var full in targets)
+            {
+                try
+                {
+                    if (!File.Exists(full)) continue;
+                    File.Delete(full);
+                    removed++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    locked.Add(full);           // 被自己占用（多半是 Uninstall.exe）或仍被别的进程占用
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn(UiLoc.T($"删除程序文件失败（{full}）：{ex.Message}"));
+                }
+            }
+
+            // 删除清理后为空的目录；未选择清除用户数据时，用户目录本身也保留
+            RemoveEmptyDirectories(installDir, includeRoot: true, skipUserDataDirs: !purgeData);
+
+            if (locked.Count > 0)
+            {
+                var dirs = CollectDirectoryCandidates(installDir, skipUserDataDirs: !purgeData);
+                ScheduleDeleteFilesAndEmptyDirs(locked, dirs);
+            }
         }
         else if (Directory.Exists(installDir))
         {
-            Log.Warn(UiLoc.T($"安装目录里没有 Q-Control 程序，跳过递归删除（{installDir}）"));
+            Log.Warn(UiLoc.T($"安装目录里没有 Q-Control 程序，不删除其中任何内容（{installDir}）"));
             TryDeleteEmptyDirectory(installDir);
         }
         else
@@ -537,7 +701,30 @@ internal static class Installer
         }
 
         progress?.Report(new SetupProgress(100, UiLoc.T("卸载完成")));
-        Log.Info(UiLoc.T("卸载完成（目录将在几秒后删除）"));
+        if (Directory.Exists(installDir))
+            Log.Info(UiLoc.T($"卸载完成：已删除 {removed} 个程序文件；目录中仍有用户数据或非程序文件，已保留：{installDir}"));
+        else
+            Log.Info(UiLoc.T($"卸载完成：已删除 {removed} 个程序文件，安装目录已清空删除"));
+    }
+
+    /// <summary>清除安装目录里属于 Q-Control 用户数据的文件（仅在用户明确勾选「同时删除配置与日志」时调用）。</summary>
+    private static void DeleteUserDataInInstallDir(string installDir)
+    {
+        try
+        {
+            if (!Directory.Exists(installDir)) return;
+            foreach (var file in Directory.EnumerateFiles(installDir, "*", SearchOption.AllDirectories))
+            {
+                var rel = Compat.GetRelativePath(installDir, file).Replace('\\', '/');
+                if (!IsUserData(rel)) continue;
+                try { File.Delete(file); }
+                catch (Exception ex) { Log.Warn(UiLoc.T($"删除用户数据失败（{rel}）：{ex.Message}")); }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(UiLoc.T("清理安装目录用户数据失败：") + ex.Message);
+        }
     }
 
     /// <summary>
@@ -568,15 +755,15 @@ internal static class Installer
     /// <summary>
     /// 安装目录能不能动：`/dir=` 指到一个"不是本程序"的非空目录时直接拒绝。
     ///
-    /// 后面的 <see cref="CleanStale"/> 会把"不在载荷清单里、又不是用户数据"的文件删掉
-    /// （升级时要清上一版残留的 dll），这个动作建立在一个用户输入目录上就必须先验身份 ——
-    /// 卸载那边早有 <see cref="SetupOptions.LooksLikeInstallDir"/> 兜底，安装这里原先没有。
+    /// 覆盖安装会按上一版清单清理废弃程序文件（无清单旧版只清能确认归属的旧文件），
+    /// 这个动作建立在用户输入目录上就必须先验身份 —— 判据与卸载一致
+    /// （<see cref="SetupOptions.LooksLikeInstallDir"/>）。只有用户数据/载荷文件的目录仍允许。
     /// </summary>
     private static void EnsureInstallableDir(string dir)
     {
         if (!Directory.Exists(dir)) return;              // 新目录：后面 CreateDirectory
 
-        // 既有安装：里面"多出来的文件"就是上一版的残留，CleanStale 本来就该清
+        // 既有安装：按清单/已知旧文件清理，属于正常升级
         if (SetupOptions.LooksLikeInstallDir(dir)) return;
 
         var keep = Payload.EntryRelativePaths();
@@ -621,38 +808,218 @@ internal static class Installer
     }
 
     /// <summary>
-    /// 安装目录里**属于用户、不属于程序**的文件：清理旧版本时必须放过。
+    /// 无清单旧版本里**能确认属于 Q-Control 旧版程序**的文件：
+    ///   · 本版载荷里出现的已知程序文件名（旧版也会有这些文件）；
+    ///   · 旧静默启动器 `QControl.Silent.*`、旧安装器副本 `QControl.Setup.*`；
+    ///   · 0.1.0 留在 HWiNFO 目录里的说明 txt；
+    ///   · 旧自包含布局平铺在根目录或 `bin\` 的 .NET 运行时文件、`zh-Hans\`/`zh-Hant\` 卫星程序集。
+    /// 其他名字（用户自己的文件、未知 dll）一律不认，宁可少删。
+    /// </summary>
+    private static bool IsLegacyProgramFile(string rel, HashSet<string> payloadEntries)
+    {
+        if (payloadEntries.Contains(rel)) return true;
+        if (IsLegacyHwinfoNote(rel)) return true;
+
+        var norm = rel.Replace('\\', '/');
+        var lastSlash = norm.LastIndexOf('/');
+        var fileName = lastSlash < 0 ? norm : norm.Substring(lastSlash + 1);
+
+        if (lastSlash < 0)
+        {
+            if (fileName.Equals("QControl.Setup.exe", StringComparison.OrdinalIgnoreCase)
+                || fileName.Equals("QControl.Setup.exe.config", StringComparison.OrdinalIgnoreCase)
+                || fileName.Equals("QControl.Setup.pdb", StringComparison.OrdinalIgnoreCase)
+                || fileName.Equals("QControl.exe.config", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (fileName.StartsWith("QControl.Silent.", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+
+        // 0.2.x 的旧布局把程序集收进 bin\
+        if (norm.StartsWith("bin/", StringComparison.OrdinalIgnoreCase)
+            && norm.IndexOf('/', 4) < 0
+            && (fileName.StartsWith("QControl.", StringComparison.OrdinalIgnoreCase)
+                || fileName.Equals("BlackSharp.Core.dll", StringComparison.OrdinalIgnoreCase)
+                || fileName.Equals("DiskInfoToolkit.dll", StringComparison.OrdinalIgnoreCase)
+                || fileName.Equals("System.Management.dll", StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        return IsLegacyRuntimeFile(norm);
+    }
+
+    /// <summary>旧自包含布局里的 .NET / WPF 运行时文件（根目录或 bin\，以及 zh-* 卫星程序集）。</summary>
+    private static bool IsLegacyRuntimeFile(string rel)
+    {
+        var lower = rel.Replace('\\', '/').ToLowerInvariant();
+        if (lower.StartsWith("zh-hans/", StringComparison.Ordinal) || lower.StartsWith("zh-hant/", StringComparison.Ordinal))
+            return lower.EndsWith(".resources.dll", StringComparison.Ordinal);
+
+        string name;
+        if (lower.IndexOf('/') < 0) name = lower;
+        else if (lower.StartsWith("bin/", StringComparison.Ordinal) && lower.IndexOf('/', 4) < 0) name = lower.Substring(4);
+        else return false;
+
+        if (!name.EndsWith(".dll", StringComparison.Ordinal) && !name.EndsWith(".exe", StringComparison.Ordinal))
+            return false;
+
+        return name.StartsWith("system.", StringComparison.Ordinal)
+            || name.StartsWith("microsoft.", StringComparison.Ordinal)
+            || name.StartsWith("api-ms-win-", StringComparison.Ordinal)
+            || name.StartsWith("ext-ms-win-", StringComparison.Ordinal)
+            || name.StartsWith("presentation", StringComparison.Ordinal)
+            || name.StartsWith("windowsbase", StringComparison.Ordinal)
+            || name.StartsWith("uiautomation", StringComparison.Ordinal)
+            || name.StartsWith("accessibility", StringComparison.Ordinal)
+            || name.StartsWith("mscor", StringComparison.Ordinal)
+            || name.StartsWith("netstandard", StringComparison.Ordinal)
+            || name.StartsWith("coreclr", StringComparison.Ordinal)
+            || name.StartsWith("clrjit", StringComparison.Ordinal)
+            || name.StartsWith("hostfxr", StringComparison.Ordinal)
+            || name.StartsWith("hostpolicy", StringComparison.Ordinal)
+            || name.StartsWith("clrcompression", StringComparison.Ordinal)
+            || name.StartsWith("wpfgfx", StringComparison.Ordinal)
+            || name.StartsWith("penimc", StringComparison.Ordinal)
+            || name.StartsWith("d3dcompiler", StringComparison.Ordinal)
+            || name.StartsWith("vcruntime", StringComparison.Ordinal)
+            || name.StartsWith("msquic", StringComparison.Ordinal)
+            || name.StartsWith("ucrtbase", StringComparison.Ordinal)
+            || name.StartsWith("windowsformsintegration", StringComparison.Ordinal)
+            || name == "createdump.exe"
+            || name == "apphost.exe"
+            || name == "singlefilehost.exe";
+    }
+
+    /// <summary>
+    /// 安装目录里**属于用户、不属于程序**的文件：清理旧版本 / 卸载时必须放过。
     ///
     /// 为什么要这份白名单：安装版把配置放在 `%ProgramData%`，但便携版（以及从便携版转过来用的人）
-    /// 会在 exe 旁边留一份 `model.json` 和 `logs\`；旧版工具目录里则可能放着用户自己的文件。
-    /// 清理是为了收掉上一版的**程序文件** —— 顺手删掉用户改过的配置或第三方工具，
-    /// 就变成"装个新版把设置弄丢了"。
+    /// 会在 exe 旁边留一份 `model.json`、`devices\` 本机档案、日志/历史、用户备份；
+    /// 旧版工具目录里则可能放着用户自己的文件。清理是为了收掉上一版的**程序文件** ——
+    /// 顺手删掉用户改过的配置、本机档案或备份，就变成"装个新版把数据弄丢了"。
     /// </summary>
     private static bool IsUserData(string rel)
-        => rel.Equals("model.json", StringComparison.OrdinalIgnoreCase)
-           || rel.Equals("model.json.broken", StringComparison.OrdinalIgnoreCase)
-           || rel.StartsWith("logs/", StringComparison.OrdinalIgnoreCase)
-           // 历史采样档（2026-10-31）：便携版落在 app\history\，升级时不能当"旧版本残留"删掉
-           || rel.StartsWith("history/", StringComparison.OrdinalIgnoreCase)
-           // 那个目录里剩下的用户文件留着，但我们自己写的说明 txt 例外（见 IsLegacyHwinfoNote）
-           || (!IsLegacyHwinfoNote(rel)
-               && (rel.StartsWith("HWiNFO/", StringComparison.OrdinalIgnoreCase)
-                   || rel.StartsWith("tools/HWiNFO/", StringComparison.OrdinalIgnoreCase)));
+    {
+        var r = rel.Replace('\\', '/');
+
+        if (r.Equals("model.json", StringComparison.OrdinalIgnoreCase)
+            || r.StartsWith("model.json.", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (IsUnderTop(r, "devices")      // 本机档案（一键采集 devices\*.json）
+            || IsUnderTop(r, "logs")
+            || IsUnderTop(r, "history")   // 历史采样档（2026-10-31）：便携版落在 app\history\
+            || IsUnderTop(r, "state")
+            || IsUnderTop(r, "backup")    // 用户备份目录（多种常见命名）
+            || IsUnderTop(r, "backups")
+            || IsUnderTop(r, "备份")
+            || IsUnderTop(r, "user-backup")
+            || IsUnderTop(r, "userdata"))
+            return true;
+
+        // 任意位置的常见备份后缀（model.json.bak / *.backup 等）
+        var lastSlash = r.LastIndexOf('/');
+        var name = lastSlash < 0 ? r : r.Substring(lastSlash + 1);
+        if (name.EndsWith(".bak", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".backup", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".old", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".orig", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // 那个目录里剩下的用户文件留着，但我们自己写的说明 txt 例外（见 IsLegacyHwinfoNote）
+        return !IsLegacyHwinfoNote(r)
+               && (IsUnderTop(r, "HWiNFO")
+                   || IsUnderTop(r, "tools/HWiNFO"));
+    }
+
+    private static bool IsUnderTop(string rel, string top)
+        => rel.Equals(top, StringComparison.OrdinalIgnoreCase)
+           || rel.StartsWith(top + "/", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// 目录版白名单：这几个顶层目录（及它们下面）不因为"空了"被删掉。
     ///
-    /// ⚠️ 旧版工具目录 **不在**这里：说明 txt 收掉后目录空了就该一起消失，
+    /// ⚠️ 旧版 HWiNFO 目录 **不在**这里：说明 txt 收掉后目录空了就该一起消失，
     ///    否则 0.1.0 升级上来永远留一个空壳（2026-11-30 报的就是这个）。
     ///    目录里还有用户自己的可执行文件时不算空，自然留得住。
     /// </summary>
     private static bool IsUserDataDir(string rel)
-        => rel.Equals("logs", StringComparison.OrdinalIgnoreCase)
-           || rel.Equals("history", StringComparison.OrdinalIgnoreCase)
-           || rel.Equals("tools", StringComparison.OrdinalIgnoreCase)
-           || rel.StartsWith("logs/", StringComparison.OrdinalIgnoreCase)
-           || rel.StartsWith("history/", StringComparison.OrdinalIgnoreCase)
-           || rel.StartsWith("tools/", StringComparison.OrdinalIgnoreCase);
+    {
+        var r = rel.Replace('\\', '/');
+        return IsUnderTop(r, "logs")
+            || IsUnderTop(r, "history")
+            || IsUnderTop(r, "tools")
+            || IsUnderTop(r, "devices")
+            || IsUnderTop(r, "state")
+            || IsUnderTop(r, "backup")
+            || IsUnderTop(r, "backups")
+            || IsUnderTop(r, "备份")
+            || IsUnderTop(r, "user-backup")
+            || IsUnderTop(r, "userdata");
+    }
+
+    /// <summary>
+    /// 逐层删掉**已经为空**的目录（最深优先）。只删空目录，不递归删内容 ——
+    /// 目录里还有用户数据/未知文件时 `rd`/Delete 失败，原样保留。
+    /// </summary>
+    private static void RemoveEmptyDirectories(string rootDir, bool includeRoot, bool skipUserDataDirs,
+                                               InstallTransaction? txn = null)
+    {
+        try
+        {
+            if (!Directory.Exists(rootDir)) return;
+
+            var dirs = Directory.EnumerateDirectories(rootDir, "*", SearchOption.AllDirectories)
+                                .OrderByDescending(d => d.Length)
+                                .ToList();
+            foreach (var dir in dirs)
+            {
+                var rel = Compat.GetRelativePath(rootDir, dir).Replace('\\', '/');
+                if (skipUserDataDirs && IsUserDataDir(rel)) continue;
+                try
+                {
+                    if (!Directory.EnumerateFileSystemEntries(dir).Any())
+                    {
+                        if (txn is not null) txn.RemoveEmptyDir(dir);
+                        else Directory.Delete(dir);
+                    }
+                }
+                catch { /* 非空/被占用都正常，留着不影响 */ }
+            }
+
+            if (includeRoot)
+            {
+                try
+                {
+                    if (!Directory.EnumerateFileSystemEntries(rootDir).Any()) Directory.Delete(rootDir);
+                }
+                catch { /* 非空（有用户数据）或被占用：保留 */ }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn(UiLoc.T("清理空目录失败：") + ex.Message);
+        }
+    }
+
+    /// <summary>延迟脚本里要尝试 `rd` 的目录（最深优先，最后是安装目录本身）。</summary>
+    private static List<string> CollectDirectoryCandidates(string installDir, bool skipUserDataDirs)
+    {
+        var list = new List<string>();
+        try
+        {
+            if (!Directory.Exists(installDir)) return list;
+
+            foreach (var dir in Directory.EnumerateDirectories(installDir, "*", SearchOption.AllDirectories)
+                                          .OrderByDescending(d => d.Length))
+            {
+                var rel = Compat.GetRelativePath(installDir, dir).Replace('\\', '/');
+                if (skipUserDataDirs && IsUserDataDir(rel)) continue;
+                list.Add(dir);
+            }
+            list.Add(installDir);
+        }
+        catch { /* 拿不到就只删文件 */ }
+        return list;
+    }
 
     private static void DeleteTask()
     {
@@ -708,49 +1075,51 @@ internal static class Installer
     }
 
     /// <summary>
-    /// 等本进程退出后再删安装目录。**整目录删，不留任何东西。**
+    /// 等本进程退出后再删掉被占用的程序文件，并逐层收掉因此变空的目录。
     ///
-    /// 分工（2026-10-30 用户定，别搞混）：
-    ///   · **卸载** = 用户不要了 ⇒ 全删，包括旧版工具目录里他自己放的文件；
-    ///   · **覆盖安装 / 升级** = 换程序、数据照旧 ⇒ 靠 <see cref="CleanStale"/> 的
-    ///     `IsUserData` 白名单保住 `logs\`、`model.json`（见 <see cref="IsUserData"/>）。
-    ///   两个方向相反，不要为了"保护用户"把卸载也改成保留 —— 那会让卸载永远卸不干净。
+    /// ⚠️ 这里**不能**再用 `rmdir /s /q` 整目录删：安装目录里可能保留着用户数据
+    ///    （model.json / devices\ / 备份 / 自己放的工具）。脚本只删清单里没删掉的那几个
+    ///    文件，然后对目录逐个执行不带 `/s` 的 `rd` —— 只删空目录，目录里还有任何
+    ///    用户文件时 `rd` 失败、原样保留。
     ///
-    /// 这件事有**三个**坑，任何一个踩中都等于"卸载完了文件夹还在"：
-    ///
-    ///   1. **不能靠 `timeout /t 2` 做延迟**。这个 cmd 是用 `CreateNoWindow` 起的，
-    ///      timeout 拿不到控制台输入会立刻报 "Input redirection is not supported" 返回，
-    ///      延迟等于没做 —— 于是 rmdir 在卸载器自己还占着 `Uninstall.exe` 的那一刻就跑，
-    ///      删不掉。
-    ///   2. **不能只删一次**。用户在「卸载完成」页上停留多久不由我们决定；哪怕延迟做对了，
-    ///      他先看两秒再点「完成」也照样占用。一失败就没人再管 ⇒ 目录永久残留，而卸载项
-    ///      已经从「应用和功能」里删掉了 ⇒ 用户从此**再也卸不掉**（只剩手动删）。
-    ///      所以改成轮询：每 1 秒试一次，直到目录真的消失（上限约 60 秒）。
-    ///   3. **工作目录不能落在待删目录里**（见 <see cref="StartDetachedScript"/>）。
+    /// 三个坑同以前：
+    ///   1. 不能用 `timeout /t 2`（无控制台的 cmd 里立刻返回），用 ping 等 1 秒。
+    ///   2. 不能只删一次：用户可能停在「卸载完成」页占着 Uninstall.exe；轮询重试到
+    ///      这些文件真的消失（上限约 60 秒）。
+    ///   3. 脚本工作目录不能落在待删目录里（见 <see cref="StartDetachedScript"/>）。
     /// </summary>
-    private static void ScheduleDeleteDirectory(string dir)
+    private static void ScheduleDeleteFilesAndEmptyDirs(IReadOnlyCollection<string> files, IReadOnlyCollection<string> dirs)
     {
-        var q = Quote(dir);
-        StartDetachedScript("qcontrol-uninstall-",
-            "@echo off\r\n" +
-            "for /l %%i in (1,1,60) do (\r\n" +
-            $"  if not exist {q} goto qc_done\r\n" +
-            $"  rmdir /s /q {q} 2>nul\r\n" +
-            $"  if not exist {q} goto qc_done\r\n" +
-            "  ping -n 2 127.0.0.1 >nul\r\n" +          // 等 1 秒再试（ping 比 timeout 可靠）
-            ")\r\n" +
-            ":qc_done\r\n" +
-            "del /f /q \"%~f0\"\r\n" +
-            "rd \"%~dp0\" 2>nul\r\n");
-        Log.Info(UiLoc.T("已安排删除安装目录（整目录，每秒重试直到消失）：") + dir);
+        var body = new StringBuilder();
+        body.Append("for /l %%i in (1,1,60) do (\r\n");
+        foreach (var f in files) body.Append($"  del /f /q {Quote(f)} 2>nul\r\n");
+        foreach (var d in dirs) body.Append($"  rd {Quote(d)} 2>nul\r\n");
+        // 所有被占用的文件都消失后就可以收工（用户数据占着目录时 rd 会自然失败并保留）
+        body.Append("  if not exist ");
+        for (var i = 0; i < files.Count; i++)
+        {
+            if (i > 0) body.Append(" if not exist ");
+            body.Append(Quote(files.ElementAt(i)));
+        }
+        body.Append(" goto qc_done\r\n");
+        body.Append("  ping -n 2 127.0.0.1 >nul\r\n");          // 等 1 秒再试（ping 比 timeout 可靠）
+        body.Append(")\r\n");
+        body.Append(":qc_done\r\n");
+        foreach (var d in dirs) body.Append($"rd {Quote(d)} 2>nul\r\n");
+        body.Append("del /f /q \"%~f0\"\r\n");
+        body.Append("rd \"%~dp0\" 2>nul\r\n");
+
+        StartDetachedScript("qcontrol-uninstall-", "@echo off\r\n" + body);
+        Log.Info(UiLoc.T($"已安排退出后删除 {files.Count} 个占用中的程序文件，并清理 {dirs.Count} 个空目录（每秒重试，最多约 60 秒）"));
     }
 
     /// <summary>
     /// 本进程退出后再删这批文件（现在删不掉 = 被自己占用）。升级安装时用来收掉上一版
-    /// 平铺在安装目录根的那些 dll，以及旧位置上的安装器副本。
+    /// 清单里已废弃、但此刻仍被占用的文件。
     ///
-    /// 同样是"重试到删掉为止"：`timeout` 在无窗口 cmd 里不可用（见 ScheduleDeleteDirectory），
-    /// 只删一轮的话，还握着句柄的那几个 dll 会一直留在安装目录里，与新版混在一起。
+    /// 同样是"重试到删掉为止"：`timeout` 在无窗口 cmd 里不可用（见
+    /// <see cref="ScheduleDeleteFilesAndEmptyDirs"/>），只删一轮的话，还握着句柄的那几个
+    /// 文件会一直留在安装目录里，与新版混在一起。
     /// </summary>
     private static void ScheduleDeleteFiles(IReadOnlyCollection<string> files)
     {

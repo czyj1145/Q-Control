@@ -48,6 +48,13 @@ internal static class SelfTest
             }
         }
 
+        void WriteText(string path, string text)
+        {
+            var parent = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+            File.WriteAllText(path, text);
+        }
+
         Log.Info(UiLoc.T("沙箱：") + sandbox);
         Directory.CreateDirectory(sandbox);
 
@@ -149,8 +156,22 @@ internal static class SelfTest
                 //    陌生文件再装，会被当成"/dir= 指错了地方"当场拒绝（自检从那天起一直是红的）。
                 Installer.Install(options, desktopShortcut: true, progress: null, CancellationToken.None);
 
-                // 再往里塞"上一版留下的"文件：老布局把 240 多个 dll 平铺在安装目录根，
-                // 只解包不清理的话，装完照样是"新布局 + 旧 dll 一片"。
+                // 安装完成时必须记录程序文件清单
+                if (!File.Exists(InstallManifest.PathOf(options.InstallDir)))
+                    return "安装完成但没有记录程序文件清单";
+                var firstManifest = InstallManifest.Read(options.InstallDir);
+                if (firstManifest is null || firstManifest.Count == 0)
+                    return "程序文件清单为空或读不回来";
+                if (!firstManifest.Contains(SetupOptions.MainExe)) return "程序文件清单里没有主程序";
+                if (!firstManifest.Contains(SetupOptions.SetupExeName)) return "程序文件清单里没有卸载程序副本";
+                if (!firstManifest.Contains(InstallManifest.FileName)) return "程序文件清单里没有清单自身";
+
+                // 模拟上一版清单里登记过、本版载荷已不再包含的旧文件：
+                // 覆盖安装只能清理这些清单里的废弃文件。
+                firstManifest.Add("System.Private.CoreLib.dll");
+                firstManifest.Add("old-layout/leftover.dll");
+                if (!InstallManifest.Write(options.InstallDir, firstManifest))
+                    return "写模拟旧清单失败";
                 var staleRoot = Path.Combine(options.InstallDir, "System.Private.CoreLib.dll");
                 var staleDir = Path.Combine(options.InstallDir, "old-layout");
                 File.WriteAllText(staleRoot, "stale");
@@ -171,16 +192,15 @@ internal static class SelfTest
                 const string userConfig = "{\"presets\":{\"ui\":{\"theme\":\"user-marker\"}},\"factory_specs\":{},\"saved_at\":0}";
                 File.WriteAllText(modelPath, userConfig);
 
-                // 反面：用户自己放在安装目录里的第三方工具，
-                // 清理残留时**不能**把它当旧文件删掉
+                // 安装目录里的用户数据：model.json、devices\ 本机档案、用户备份、
+                // 以及用户自己放在安装目录里的第三方工具，覆盖安装时都必须原样保留。
+                WriteText(Path.Combine(options.InstallDir, "model.json"), "user model");
+                WriteText(Path.Combine(options.InstallDir, "devices", "my-laptop.json"), "user profile");
+                WriteText(Path.Combine(options.InstallDir, "backup", "user-backup.json"), "user backup");
+                WriteText(Path.Combine(options.InstallDir, "model.json.bak"), "user model backup");
                 var userHwinfo = Path.Combine(options.InstallDir, "HWiNFO");
                 Directory.CreateDirectory(userHwinfo);
                 File.WriteAllText(Path.Combine(userHwinfo, "HWiNFO64.exe"), "user's own copy");
-
-                // 正面：同一目录里 0.1.0 载荷自带的说明 txt 属于"上一版的程序文件"，
-                // 这是旧版程序文件 ⇒ 升级必须带走
-                var legacyNote = Path.Combine(userHwinfo, "把 HWiNFO64.exe 放在这里.txt");
-                File.WriteAllText(legacyNote, "0.1.0 的说明");
 
                 var sw = Stopwatch.StartNew();
                 Installer.Install(options, desktopShortcut: true, progress: null, CancellationToken.None);
@@ -188,13 +208,28 @@ internal static class SelfTest
                 Log.Info(UiLoc.T($"       安装耗时 {sw.Elapsed.TotalSeconds:F1}s"));
 
                 if (File.Exists(staleRoot))
-                    return "早先实现平铺在根目录的 dll 没被清掉 —— 覆盖安装后会新旧文件混在一起";
+                    return "上一版清单里的废弃文件没被清掉 —— 覆盖安装后会新旧文件混在一起";
                 if (Directory.Exists(staleDir))
-                    return "早先实现的废弃子目录没被清掉";
+                    return "上一版清单废弃文件清掉后的空目录没被收掉";
                 if (!File.Exists(Path.Combine(userHwinfo, "HWiNFO64.exe")))
                     return "用户自己放的第三方目录被当成残留删掉了 —— 升级不能动用户数据";
-                if (File.Exists(legacyNote))
-                    return "0.1.0 留在第三方目录里的说明 txt 没被清掉 —— 这是旧版程序文件";
+                if (!File.Exists(Path.Combine(options.InstallDir, "model.json"))
+                    || File.ReadAllText(Path.Combine(options.InstallDir, "model.json")) != "user model")
+                    return "覆盖安装把安装目录里的 model.json 删了或改了";
+                if (!File.Exists(Path.Combine(options.InstallDir, "devices", "my-laptop.json"))
+                    || File.ReadAllText(Path.Combine(options.InstallDir, "devices", "my-laptop.json")) != "user profile")
+                    return "覆盖安装把 devices\\ 本机档案删了或改了";
+                if (!File.Exists(Path.Combine(options.InstallDir, "backup", "user-backup.json"))
+                    || File.ReadAllText(Path.Combine(options.InstallDir, "backup", "user-backup.json")) != "user backup")
+                    return "覆盖安装把用户备份目录删了或改了";
+                if (!File.Exists(Path.Combine(options.InstallDir, "model.json.bak"))
+                    || File.ReadAllText(Path.Combine(options.InstallDir, "model.json.bak")) != "user model backup")
+                    return "覆盖安装把 model.json.bak 删了或改了";
+                var afterOverwrite = InstallManifest.Read(options.InstallDir);
+                if (afterOverwrite is null) return "覆盖安装后清单丢失";
+                if (afterOverwrite.Contains("System.Private.CoreLib.dll")
+                    || afterOverwrite.Contains("old-layout/leftover.dll"))
+                    return "新清单里仍残留已废弃条目";
 
                 foreach (var exe in new[]
                          {
@@ -288,6 +323,179 @@ internal static class SelfTest
                 }
 
                 return "卸载后仍有残留（目录 / 快捷方式 / 卸载项）";
+            });
+
+            Check("清单相对路径必须落在安装目录内", () =>
+            {
+                var probeDir = Path.Combine(sandbox, "manifest-probe");
+                Directory.CreateDirectory(probeDir);
+
+                if (InstallManifest.TryResolveInside(probeDir, "..\\escape.txt", out _))
+                    return "接受了 ..\\ 越界路径";
+                if (InstallManifest.TryResolveInside(probeDir, "sub/../../escape.txt", out _))
+                    return "接受了嵌套越界路径";
+                if (InstallManifest.TryResolveInside(probeDir, Path.Combine(sandbox, "escape.txt"), out _))
+                    return "接受了绝对路径";
+                if (InstallManifest.TryResolveInside(probeDir, "/escape.txt", out _))
+                    return "接受了根相对路径";
+                if (InstallManifest.TryResolveInside(probeDir, "C:\\Windows\\win.ini", out _))
+                    return "接受了盘符路径";
+                if (!InstallManifest.TryResolveInside(probeDir, "sub\\file.txt", out var inside)
+                    || !inside.StartsWith(probeDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    return "拒绝了合法的目录内相对路径";
+                return null;
+            });
+
+            // 无清单的旧版本：只能清理能确认归属的旧版程序文件，用户/未知文件不能碰。
+            Check("无清单旧版本只清理可确认归属的旧版文件", () =>
+            {
+                var dir = Path.Combine(sandbox, "legacy");
+                Directory.CreateDirectory(dir);
+                WriteText(Path.Combine(dir, "QControl.exe"), "old main");   // 让 LooksLikeInstallDir 认得它
+
+                var legacyFiles = new[]
+                {
+                    "QControl.Silent.exe",
+                    "QControl.Silent.dll",
+                    "QControl.Setup.exe",
+                    "System.Private.CoreLib.dll",
+                    "bin/System.Private.CoreLib.dll",
+                    "HWiNFO/把 HWiNFO64.exe 放在这里.txt",
+                };
+                foreach (var rel in legacyFiles) WriteText(Path.Combine(dir, rel.Replace('/', '\\')), "legacy");
+
+                var userFiles = new[]
+                {
+                    "model.json",
+                    "devices/local.json",
+                    "backup/user.zip",
+                    "model.json.bak",
+                    "notes.txt",
+                    "leftover.dll",
+                    "HWiNFO/HWiNFO64.exe",
+                };
+                foreach (var rel in userFiles) WriteText(Path.Combine(dir, rel.Replace('/', '\\')), "user:" + rel);
+
+                var opt = SetupOptions.Parse(["/root=" + sandbox, "/dir=" + dir]);
+                Installer.Install(opt, desktopShortcut: false, progress: null, CancellationToken.None);
+
+                foreach (var rel in legacyFiles)
+                    if (File.Exists(Path.Combine(dir, rel.Replace('/', '\\'))))
+                        return "无清单旧版的可确认旧文件没被清掉：" + rel;
+                foreach (var rel in userFiles)
+                {
+                    var path = Path.Combine(dir, rel.Replace('/', '\\'));
+                    if (!File.Exists(path)) return "无清单旧版清理误删了用户/未知文件：" + rel;
+                    if (File.ReadAllText(path) != "user:" + rel) return "无清单旧版清理改动了用户文件：" + rel;
+                }
+                if (InstallManifest.Read(dir) is null) return "升级后没有记录新清单";
+
+                Installer.Uninstall(opt, purgeData: true, progress: null, CancellationToken.None);
+                return null;
+            });
+
+            // 卸载：没勾选「同时删除配置与日志」时，安装目录和配置目录里的用户数据都必须保留；
+            // 程序文件与清空后的程序目录要删干净。
+            Check("卸载保留未选择清除的用户数据", () =>
+            {
+                var dir = Path.Combine(sandbox, "keep");
+                var opt = SetupOptions.Parse(["/root=" + sandbox, "/dir=" + dir]);
+                Installer.Install(opt, desktopShortcut: false, progress: null, CancellationToken.None);
+
+                var keepFiles = new Dictionary<string, string>
+                {
+                    [Path.Combine(dir, "model.json")] = "keep model",
+                    [Path.Combine(dir, "devices", "local.json")] = "keep profile",
+                    [Path.Combine(dir, "backup", "user-backup.json")] = "keep backup",
+                    [Path.Combine(dir, "model.json.bak")] = "keep model bak",
+                    [Path.Combine(opt.DataDir, "model.json")] = "keep data model",
+                    [Path.Combine(opt.DataDir, "devices", "local.json")] = "keep data profile",
+                    [Path.Combine(opt.DataDir, "backup", "data-backup.bak")] = "keep data backup",
+                };
+                foreach (var kv in keepFiles) WriteText(kv.Key, kv.Value);
+
+                Installer.Uninstall(opt, purgeData: false, progress: null, CancellationToken.None);
+
+                foreach (var gone in new[]
+                         {
+                             Path.Combine(dir, SetupOptions.MainExe),
+                             Path.Combine(dir, "QControl.dll"),
+                             Path.Combine(dir, SetupOptions.SetupExeName),
+                             InstallManifest.PathOf(dir),
+                         })
+                    if (File.Exists(gone)) return "卸载后程序文件仍在：" + Path.GetFileName(gone);
+                if (Directory.Exists(Path.Combine(dir, "tests")) || Directory.Exists(Path.Combine(dir, "PawnIO")))
+                    return "卸载后程序子目录没被清空删除";
+
+                foreach (var kv in keepFiles)
+                {
+                    if (!File.Exists(kv.Key)) return "卸载误删了未选择清除的用户数据：" + kv.Key;
+                    if (File.ReadAllText(kv.Key) != kv.Value) return "卸载改动了用户数据：" + kv.Key;
+                }
+
+                using var key = opt.UninstallRootKey.OpenSubKey(opt.UninstallKeyPath);
+                if (key is not null) return "卸载项没移除";
+                return null;
+            });
+
+            // 无关目录里恰好有个同名 Uninstall.exe：不能被当成安装目录，内容必须原封不动。
+            Check("仅存在同名 Uninstall.exe 的无关目录内容完整", () =>
+            {
+                var dir = Path.Combine(sandbox, "unrelated");
+                WriteText(Path.Combine(dir, "Uninstall.exe"), "not our installer");
+                WriteText(Path.Combine(dir, "important.txt"), "keep");
+                WriteText(Path.Combine(dir, "sub", "data.bin"), "keep2");
+
+                if (SetupOptions.LooksLikeInstallDir(dir))
+                    return "仅含同名 Uninstall.exe 的目录被误判为安装目录";
+
+                var opt = SetupOptions.Parse(["/root=" + sandbox, "/dir=" + dir]);
+                Installer.Uninstall(opt, purgeData: false, progress: null, CancellationToken.None);
+
+                if (!Directory.Exists(dir)) return "无关目录被删除";
+                if (!File.Exists(Path.Combine(dir, "Uninstall.exe"))
+                    || File.ReadAllText(Path.Combine(dir, "Uninstall.exe")) != "not our installer")
+                    return "无关目录里的 Uninstall.exe 被删除或改动";
+                if (!File.Exists(Path.Combine(dir, "important.txt"))
+                    || File.ReadAllText(Path.Combine(dir, "important.txt")) != "keep")
+                    return "无关目录里的文件被删除";
+                if (!File.Exists(Path.Combine(dir, "sub", "data.bin"))
+                    || File.ReadAllText(Path.Combine(dir, "sub", "data.bin")) != "keep2")
+                    return "无关子目录内容被删除";
+                return null;
+            });
+
+            // 清单即使被改成含 ..\ 或绝对路径，也绝不能删到安装目录外的文件。
+            Check("越界清单条目不会删除安装目录外的文件", () =>
+            {
+                var outside = Path.Combine(sandbox, "outside.txt");
+                WriteText(outside, "do not delete");
+                var dir = Path.Combine(sandbox, "tamper");
+                Directory.CreateDirectory(dir);
+                WriteText(Path.Combine(dir, "QControl.exe"), "old main");
+                WriteText(Path.Combine(dir, "junk.txt"), "keep junk");
+
+                File.WriteAllLines(InstallManifest.PathOf(dir), new[]
+                {
+                    "# QControl install manifest v1",
+                    "QControl.exe",
+                    "..\\outside.txt",
+                    "sub/../../outside.txt",
+                    outside,
+                });
+
+                var opt = SetupOptions.Parse(["/root=" + sandbox, "/dir=" + dir]);
+                Installer.Uninstall(opt, purgeData: false, progress: null, CancellationToken.None);
+
+                if (!File.Exists(outside) || File.ReadAllText(outside) != "do not delete")
+                    return "清单里的越界路径删到了安装目录外的文件";
+                if (!File.Exists(Path.Combine(dir, "junk.txt")))
+                    return "卸载删掉了清单外文件";
+                if (File.Exists(Path.Combine(dir, "QControl.exe")))
+                    return "清单里的合法程序文件没被删除";
+                if (File.Exists(InstallManifest.PathOf(dir)))
+                    return "卸载后清单没被删除";
+                return null;
             });
         }
 

@@ -345,13 +345,15 @@ internal sealed class SetupOptions
     ///
     /// 判据要满足两个方向，都很要紧：
     ///   · 够宽 —— 主程序被手工删过、只剩残渣的现场也得认得出来（那正是最需要卸载来收拾的），
-    ///     所以「只剩一个 Uninstall.exe」也算。
-    ///   · 够严 —— 必须挡掉"安装包躺在下载文件夹里"这种误判：卸载的目录删除是
-    ///     `rmdir /s /q`，**不进回收站**，认错目录就是不可逆的损失。
+    ///     所以「还有安装清单」也算。
+    ///   · 够严 —— 必须挡掉"安装包躺在下载文件夹里"这种误判，以及**无关目录里恰好有个
+    ///     同名 Uninstall.exe**：卸载会按清单删程序文件，认错目录就是不可逆的损失。
     ///
     /// ⚠️ 因此**不能**用 `QControl*` 通配：安装包自己的名字就是 `QControl.Setup.exe`，
     ///    通配会把任何一个放着安装包的文件夹（下载目录！）当成安装目录。只认安装目录里
-    ///    才会出现的三个具体文件。
+    ///    才会出现的具体文件。
+    /// ⚠️ 也不能只凭 `Uninstall.exe` 同名就认：任何无关目录放一个同名文件都会被当成
+    ///    安装目录。只有主程序 / 主程序集 / 我们写的安装清单才算数。
     /// </summary>
     public static bool LooksLikeInstallDir(string? dir)
     {
@@ -361,7 +363,7 @@ internal sealed class SetupOptions
         {
             return File.Exists(Path.Combine(dir, MainExe))        // 主程序（唯一入口）
                 || File.Exists(Path.Combine(dir, "QControl.dll")) // 框架依赖布局下的主程序集
-                || File.Exists(Path.Combine(dir, SetupExeName));  // 卸载器副本（程序被删剩它也算）
+                || InstallManifest.Exists(dir!);                  // 安装时写下的程序文件清单
         }
         catch
         {
