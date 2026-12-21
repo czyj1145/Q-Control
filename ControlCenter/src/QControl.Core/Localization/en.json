@@ -468,7 +468,7 @@
     "这一档还没有曲线": "This mode has no curve yet",
     "点这一行：把「{0}」的曲线载入下方编辑器（不影响正在跑的曲线，保存只写这一档）": "Click this row to load the \"{0}\" curve into the editor below (does not affect the running curve; saving writes only this mode)",
     "点这一行：把固定曲线换成「{0}」这一档": "Click this row to switch the fixed curve to \"{0}\"",
-    "这个点的温度（40~100°C）": "Temperature of this point (40–100°C)",
+    "这个点的温度（30~100°C）": "Temperature of this point (30–100°C)",
     "这个点的转速百分比": "Fan speed percentage of this point",
     "删除这个点": "Remove this point",
     "+ 加点": "+ Add point",

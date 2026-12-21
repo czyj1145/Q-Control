@@ -1172,7 +1172,7 @@ public partial class CoolView : UserControl
                 var pt = _curve[i];
 
                 var t = new TextBox { Text = Fmt((int)pt.T), Style = (Style)FindResource("PointInput"),
-                    ToolTip = Loc.T("这个点的温度（40~100°C）") };
+                    ToolTip = Loc.T("这个点的温度（30~100°C）") };
                 var d = new TextBox { Text = pt.D.ToString(CultureInfo.InvariantCulture),
                     Style = (Style)FindResource("PointInput"), ToolTip = Loc.T("这个点的转速百分比") };
 

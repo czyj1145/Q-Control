@@ -24,7 +24,13 @@ internal readonly record struct CurvePt(double T, int D);
 /// </summary>
 internal sealed class CurveEditor : FrameworkElement
 {
-    public const double TMin = 40;
+    /// <summary>
+    /// 画布温度下限必须和后端曲线一致：后端曲线从 30°C 起（30/40/…/100 共 8 点）。
+    /// 这里若写成 40，30°C 那个点会被 ClampT 钳到 40、与已有的 40°C 点合并 ——
+    /// 表现就是画布只画 7 个点、下方输入框却有 8 行，且点一次「加点」后 30°C 点被
+    /// 永久合并掉（8 变 7）。改这个常量时务必回看后端 fan curve 的温度范围。
+    /// </summary>
+    public const double TMin = 30;
     public const double TMax = 100;
 
     private IReadOnlyList<CurvePt> _points = [];
