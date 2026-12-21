@@ -42,6 +42,10 @@ internal static class Installer
         if (!Payload.HasPayload)
             throw new SetupException(UiLoc.T("安装包里没有程序文件（payload.zip 缺失）。这是打包错误，请重新获取安装包。"));
 
+        // 上次若提交到一半崩了/被强杀了，先恢复旧版再判断"装前版本"，否则会把新版本
+        // 误认成旧版、把混装目录当成正常安装继续往上盖。
+        RecoverPending(o);
+
         var installDir = o.InstallDir;
         // 覆盖安装 vs 全新安装、以及"装前的版本"都必须在动文件**之前**取：
         // 解包之后这个目录一定"像安装目录"、旧 exe 也已被覆盖，再判就全是升级。
@@ -73,83 +77,113 @@ internal static class Installer
             Log.Info(UiLoc.T("沙箱自检：跳过运行时检查（不联网、不装系统组件）"));
         }
 
-        // ---- 1. 先让正在跑的实例自己退出 -------------------------------------
-        progress?.Report(new SetupProgress(35, UiLoc.T("正在停止已运行的控制中心…")));
+        // ---- 1. 同卷暂存 + 完整性校验（此刻目标目录一个字节都没动） -------------
+        // 必须先校验、再停旧程序：解压失败时用户正在用的实例不该被白白关掉。
+        ct.ThrowIfCancellationRequested();
+        progress?.Report(new SetupProgress(35, UiLoc.T("正在暂存并校验程序文件…")));
+        using var staged = Payload.Stage(installDir, progress, 38, 74, ct);
+
+        // ---- 2. 校验通过后才让正在跑的实例自己退出 -----------------------------
+        progress?.Report(new SetupProgress(75, UiLoc.T("正在停止已运行的控制中心…")));
         // 沙箱（/selftest）里不碰真实进程：自检是为了验证安装流程，不该顺手关掉用户正在用的实例
         if (o.RootOverride is null && !StopRunning(TimeSpan.FromSeconds(10)))
             throw new SetupException(UiLoc.T("控制中心正在运行，暂时无法覆盖安装。\n\n请先在托盘图标上右键退出，然后重试。"));
 
-        // ---- 2. 解包 ---------------------------------------------------------
-        ct.ThrowIfCancellationRequested();
-        progress?.Report(new SetupProgress(37, UiLoc.T("正在准备安装目录…")));
-        Directory.CreateDirectory(installDir);
-        Payload.ExtractTo(installDir, progress, 38, 84, ct);
-
-        if (!File.Exists(Path.Combine(installDir, SetupOptions.MainExe)))
-            throw new SetupException(UiLoc.T("解包后没找到 ") + SetupOptions.MainExe + UiLoc.T("，安装包可能不完整。"));
-
-        // ---- 2b. 清掉上一版留下的文件 ------------------------------------------
-        // ⚠️ 旧版本（自包含时代的布局）把 240 多个运行时 dll 平铺在安装目录根、其余收进
-        //    bin\。只解包不清理的话，升级安装会变成"新布局 + 一堆上一版的运行时 dll"，
-        //    装完占的盘比装之前还大 —— 等于这次瘦身白费。
-        progress?.Report(new SetupProgress(86, UiLoc.T("正在清理旧版本文件…")));
-        CleanStale(installDir);
-
-        // ---- 3. 配置目录 + 种子配置 ------------------------------------------
-        ct.ThrowIfCancellationRequested();
-        progress?.Report(new SetupProgress(88, UiLoc.T("正在初始化配置目录…")));
-        SeedConfig(o);
-
-        // ---- 3b. PawnIO 驱动（PCH 温度 / CPU 电压 / PL1·PL2 的唯一来源）---------
-        // 这几项全靠这台机器上的 PawnIO。
-        // 让用户自己去官网下载安装等于把核心功能挂在一次额外操作上 —— 安装器本来
-        // 就是管理员、本来就在装东西，顺手装上（见 PawnIoInstall 的类注释）。
-        // 沙箱自检跳过：自检不该往系统里装驱动。
-        if (o.RootOverride is null)
+        // ---- 3. 事务提交：文件、登记、入口一起成或一起退 ------------------------
+        var txn = staged.BeginTransaction();
+        try
         {
+            // 快照必须在动第一刀之前取：注册表版本登记与快捷方式是用户判断"装没装上"的入口。
+            InstallSnapshot.Capture(o, txn);
+
+            progress?.Report(new SetupProgress(78, UiLoc.T("正在写入程序文件…")));
+            staged.CommitFiles(txn, ct);
+
+            // ---- 3b. 清掉上一版留下的文件 --------------------------------------
+            // ⚠️ 旧版本（自包含时代的布局）把 240 多个运行时 dll 平铺在安装目录根、其余收进
+            //    bin\。清理也走事务：删不掉的留给退出后的批处理，失败的整笔能退回去。
+            progress?.Report(new SetupProgress(86, UiLoc.T("正在清理旧版本文件…")));
+            CleanStale(installDir, txn);
+
+            // ---- 4. 配置目录 + 种子配置 ----------------------------------------
             ct.ThrowIfCancellationRequested();
-            progress?.Report(new SetupProgress(89, UiLoc.T("正在准备传感器驱动…")));
-            var (pawnOk, pawnNote) = PawnIoInstall.Ensure(installDir);
-            if (pawnOk) Log.Info("PawnIO：" + pawnNote);
-            else Log.Warn(UiLoc.T("PawnIO 未就绪（PCH 温度 / CPU 电压 / PL1·PL2 会整行隐藏）：") + pawnNote);
+            progress?.Report(new SetupProgress(88, UiLoc.T("正在初始化配置目录…")));
+            SeedConfig(o);
+
+            // ---- 4b. PawnIO 驱动（PCH 温度 / CPU 电压 / PL1·PL2 的唯一来源）------
+            // 让用户自己去官网下载安装等于把核心功能挂在一次额外操作上 —— 安装器本来
+            // 就是管理员、本来就在装东西，顺手装上（见 PawnIoInstall 的类注释）。
+            // 沙箱自检跳过：自检不该往系统里装驱动。
+            if (o.RootOverride is null)
+            {
+                ct.ThrowIfCancellationRequested();
+                progress?.Report(new SetupProgress(89, UiLoc.T("正在准备传感器驱动…")));
+                var (pawnOk, pawnNote) = PawnIoInstall.Ensure(installDir);
+                if (pawnOk) Log.Info("PawnIO：" + pawnNote);
+                else Log.Warn(UiLoc.T("PawnIO 未就绪（PCH 温度 / CPU 电压 / PL1·PL2 会整行隐藏）：") + pawnNote);
+            }
+            else
+            {
+                Log.Info(UiLoc.T("沙箱自检：跳过 PawnIO 驱动安装"));
+            }
+
+            // ---- 5. 卸载程序副本 / 快捷方式 / 卸载项 / 清单 -----------------------
+            progress?.Report(new SetupProgress(92, UiLoc.T("正在写入卸载程序…")));
+            CopySelf(installDir, txn);
+
+            progress?.Report(new SetupProgress(95, UiLoc.T("正在创建快捷方式…")));
+            CreateShortcuts(o, desktopShortcut, txn);
+
+            progress?.Report(new SetupProgress(98, UiLoc.T("正在登记卸载信息…")));
+            WriteUninstallEntry(o);
+
+            // ---- 6. 覆盖安装的"更新完成"纸条 ------------------------------------
+            // 只有**静默**那一路才可能有交接标记（软件内自动更新先 WriteMarker）：
+            // 那条的结果由 Program.RunSilent 写、并负责把程序拉回来，这里不插手，
+            // 免得两边抢同一份文件。向导安装不看标记 —— 上次更新在 UAC 前崩掉留下的
+            // 残留标记不该把这次手动覆盖安装的提示吞掉。
+            if (overwriting && o.RootOverride is null
+                && !(o.Silent && UpdateHandoff.ReadMarker() is not null))
+            {
+                try
+                {
+                    UpdateHandoff.WriteResult(true, SetupOptions.Version, null, previousVersion);
+                    Log.Info(UiLoc.T("已写入更新完成提示（覆盖安装）"));
+                }
+                catch (Exception ex)
+                {
+                    // 纸条写不出来不该把已经装好的程序说成失败。
+                    Log.Warn(UiLoc.T("写入更新完成提示失败（不影响安装）：") + ex.Message);
+                }
+            }
+
+            txn.Commit();
+            staged.Detach();
         }
-        else
+        catch (Exception ex)
         {
-            Log.Info(UiLoc.T("沙箱自检：跳过 PawnIO 驱动安装"));
-        }
-
-        // ---- 4. 卸载程序副本（卸载入口指向它，原下载文件删了也能卸） -------------
-        progress?.Report(new SetupProgress(92, UiLoc.T("正在写入卸载程序…")));
-        CopySelf(installDir);
-        // ---- 5. 快捷方式 -----------------------------------------------------
-        progress?.Report(new SetupProgress(95, UiLoc.T("正在创建快捷方式…")));
-        CreateShortcuts(o, desktopShortcut);
-
-        // ---- 6. 卸载项 -------------------------------------------------------
-        progress?.Report(new SetupProgress(98, UiLoc.T("正在登记卸载信息…")));
-        WriteUninstallEntry(o);
-
-        // ---- 7. 覆盖安装的"更新完成"纸条 ------------------------------------
-        // 只有**静默**那一路才可能有交接标记（软件内自动更新先 WriteMarker）：
-        // 那条的结果由 Program.RunSilent 写、并负责把程序拉回来，这里不插手，
-        // 免得两边抢同一份文件。向导安装不看标记 —— 上次更新在 UAC 前崩掉留下的
-        // 残留标记不该把这次手动覆盖安装的提示吞掉。
-        // 用户自己双击安装包覆盖安装时没人写结果 —— 于是程序下次启动什么都不知道，
-        // "更新成功"只有软件内更新才有。补上这一条，两条路共用同一张结果卡。
-        // 自检（沙箱）不写真实 ProgramData；全新安装也不写（没有"更新"可说）。
-        if (overwriting && o.RootOverride is null
-            && !(o.Silent && UpdateHandoff.ReadMarker() is not null))
-        {
+            // 恢复顺序：先登记/入口，再文件。恢复没完成就抛错，静默路的 RestartAfterInstall
+            // 见到挂起事务会拒绝重启，绝不让新旧混装的那份被拉起来。
+            string? rollbackProblem = null;
             try
             {
-                UpdateHandoff.WriteResult(true, SetupOptions.Version, null, previousVersion);
-                Log.Info(UiLoc.T("已写入更新完成提示（覆盖安装）"));
+                InstallSnapshot.Restore(o, txn.Info);
+                txn.Rollback();
             }
-            catch (Exception ex)
+            catch (Exception rb)
             {
-                // 纸条写不出来不该把已经装好的程序说成失败。
-                Log.Warn(UiLoc.T("写入更新完成提示失败（不影响安装）：") + ex.Message);
+                rollbackProblem = rb.Message;
+                Log.Error(rb);
             }
+            staged.Detach();
+
+            if (rollbackProblem is not null)
+                throw new SetupException(ex.Message + UiLoc.T("\n\n恢复旧版本失败：") + rollbackProblem);
+            throw;
+        }
+        finally
+        {
+            txn.Dispose();
         }
 
         progress?.Report(new SetupProgress(100, UiLoc.T("安装完成")));
@@ -189,6 +223,27 @@ internal static class Installer
             Log.Warn(UiLoc.T("读旧 exe 版本失败：") + ex.Message);
         }
         return null;
+    }
+
+    /// <summary>恢复上一笔未完成的覆盖安装事务（向导 / 静默 / 重启前共用）。</summary>
+    public static bool RecoverPending(SetupOptions o)
+        => Payload.RecoverPending(o.InstallDir, info => InstallSnapshot.Restore(o, info));
+
+    /// <summary>
+    /// 启动入口是否可用：主程序确实在安装目录里且非空。恢复完成之前不认它 ——
+    /// 半截文件即使能起进程，也是用户最恨的"装完反而起不来"。
+    /// </summary>
+    public static bool EntryIsUsable(SetupOptions o)
+    {
+        try
+        {
+            var exe = Path.Combine(o.InstallDir, SetupOptions.MainExe);
+            return File.Exists(exe) && new FileInfo(exe).Length > 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -249,7 +304,7 @@ internal static class Installer
     /// ⚠️ 删不掉是**预期内**的情况：从安装目录里的卸载程序重装时，安装目录里的
     ///    `Uninstall.exe` 正被自己占用。这类文件收集起来交给退出后的临时批处理。
     /// </summary>
-    private static void CleanStale(string installDir)
+    private static void CleanStale(string installDir, InstallTransaction txn)
     {
         var keep = Payload.EntryRelativePaths();
         if (keep.Count == 0)
@@ -269,7 +324,7 @@ internal static class Installer
 
             try
             {
-                File.Delete(file);
+                txn.RemoveFile(file, "stale");
                 removed++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -292,7 +347,7 @@ internal static class Installer
 
             try
             {
-                if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
+                if (!Directory.EnumerateFileSystemEntries(dir).Any()) txn.RemoveEmptyDir(dir);
             }
             catch { /* 非空/被占用都正常，留着不影响启动 */ }
         }
@@ -302,7 +357,7 @@ internal static class Installer
     }
 
     /// <summary>把安装器自己复制到安装目录，卸载项指向这份副本。</summary>
-    private static void CopySelf(string installDir)
+    private static void CopySelf(string installDir, InstallTransaction txn)
     {
         // net48 没有 Environment.ProcessPath，只能问主模块要路径
         var self = Process.GetCurrentProcess().MainModule?.FileName;
@@ -316,42 +371,41 @@ internal static class Installer
         if (string.Equals(Path.GetFullPath(self), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
             return;                                  // 就是从安装目录里重装的：不用自己拷自己
 
-        File.Copy(self, target, overwrite: true);
+        txn.CopyFile(self!, target, "self");
         Log.Info(UiLoc.T("卸载程序已就位：") + target);
     }
 
-    private static void CreateShortcuts(SetupOptions o, bool desktop)
+    private static void CreateShortcuts(SetupOptions o, bool desktop, InstallTransaction txn)
     {
         // 唯一的入口就是主程序：它自己会先试 HighestAvailable 任务（零 UAC），
         // 没有任务才 runas 自己一次 —— 旧版本由静默启动器代劳的那套逻辑。
         var target = Path.Combine(o.InstallDir, SetupOptions.MainExe);
         var icon = target;
 
-        Shortcut.Create(
-            Path.Combine(o.ProgramMenuDir, SetupOptions.ShortcutName + ".lnk"),
-            target, SetupOptions.ShortcutArgs, o.InstallDir,
-            SetupOptions.ProductName, icon);
+        // 快捷方式也是"启动入口"：覆盖它之前先把旧 .lnk 收进事务，失败时一起退回。
+        void Create(string lnk, string path, string args, string workDir, string description)
+        {
+            txn.EnsureParent(lnk);
+            txn.BackupOnly(lnk, "shortcut");
+            Shortcut.Create(lnk, path, args, workDir, description, path);
+        }
+
+        Create(Path.Combine(o.ProgramMenuDir, SetupOptions.ShortcutName + ".lnk"),
+               target, SetupOptions.ShortcutArgs, o.InstallDir, SetupOptions.ProductName);
 
         // 「卸载」跟启动项放同一个开始菜单文件夹。
         // 为什么必须有：注册表卸载项只在「设置 → 应用」里能看到，而绝大多数人找卸载
         // 入口是翻开始菜单 —— 缺了这一项，用户的第一反应就是"这软件没卸载程序"。
         // 指向安装目录里的副本（不是下载的那个安装包），所以下载文件删了也能卸。
-        // 安装目录里**再放一份**（同上理由，翻文件夹的人也该一眼看到 —— 2026-10-29 加）：
-        // 那个副本现在叫 Uninstall.exe（原来叫 QControl.Setup.exe，双击会打开安装向导，
-        // 名字和行为都是反的）。名字对了，双击它本身就是卸载，快捷方式里再带个 /uninstall 只是显式表达。
         if (File.Exists(o.InstalledSetupExe))
         {
             var uninstallLinkName = SetupOptions.UninstallLinkName + ".lnk";
-
-            Shortcut.Create(
-                Path.Combine(o.ProgramMenuDir, uninstallLinkName),
-                o.InstalledSetupExe, "/uninstall", o.InstallDir,
-                UiLoc.T("卸载 ") + SetupOptions.ProductName, o.InstalledSetupExe);
-
-            Shortcut.Create(
-                Path.Combine(o.InstallDir, uninstallLinkName),
-                o.InstalledSetupExe, "/uninstall", o.InstallDir,
-                UiLoc.T("卸载 ") + SetupOptions.ProductName, o.InstalledSetupExe);
+            Create(Path.Combine(o.ProgramMenuDir, uninstallLinkName),
+                   o.InstalledSetupExe, "/uninstall", o.InstallDir,
+                   UiLoc.T("卸载 ") + SetupOptions.ProductName);
+            Create(Path.Combine(o.InstallDir, uninstallLinkName),
+                   o.InstalledSetupExe, "/uninstall", o.InstallDir,
+                   UiLoc.T("卸载 ") + SetupOptions.ProductName);
         }
         else
         {
@@ -360,10 +414,8 @@ internal static class Installer
 
         if (desktop)
         {
-            Shortcut.Create(
-                Path.Combine(o.DesktopDir, SetupOptions.ShortcutName + ".lnk"),
-                target, SetupOptions.ShortcutArgs, o.InstallDir,
-                SetupOptions.ProductName, icon);
+            Create(Path.Combine(o.DesktopDir, SetupOptions.ShortcutName + ".lnk"),
+                   target, SetupOptions.ShortcutArgs, o.InstallDir, SetupOptions.ProductName);
         }
     }
 

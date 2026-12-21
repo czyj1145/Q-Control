@@ -106,7 +106,7 @@ internal static class Program
             {
                 UpdateHandoff.WriteResult(ok, handoff.Version, error, previousVersion);
                 UpdateHandoff.DeleteMarker();
-                RestartAfterInstall(options);
+                RestartAfterInstall(options, ok);
             }
         }
         return ExitOk;
@@ -115,9 +115,31 @@ internal static class Program
     /// <summary>
     /// 静默装完（或失败后）把控制中心拉回来。优先走自启任务 —— 全机唯一入口，
     /// 由它决定提权级别和启动参数；任务不在就退回直接起安装目录里的 exe。
+    ///
+    /// ⚠️ 只有"现场一致"才允许拉起（2026-12-21）：覆盖安装中途失败时旧文件、版本登记、
+    ///    快捷方式必须已经一起恢复；恢复没完成就拉起，等于把新旧混装的那份程序推到用户面前。
+    ///    这里先再做一次挂起事务恢复，再确认有效入口确实存在，然后才启动。
     /// </summary>
-    private static void RestartAfterInstall(SetupOptions options)
+    private static void RestartAfterInstall(SetupOptions options, bool installOk)
     {
+        try
+        {
+            Installer.RecoverPending(options);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(UiLoc.T("恢复未完成，暂不重启控制中心：") + ex.Message);
+            return;
+        }
+
+        if (!Installer.EntryIsUsable(options))
+        {
+            Log.Error(UiLoc.T("恢复后启动入口仍不可用，暂不重启：") + options.InstallDir);
+            return;
+        }
+
+        Log.Info(installOk ? UiLoc.T("安装成功，准备重新拉起控制中心")
+                           : UiLoc.T("安装失败但旧版本已恢复，准备重新拉起控制中心"));
         var rc = Installer.RunHidden("schtasks.exe",
             $"/run /tn \"\\{SetupOptions.TaskName}\"", 10000);
 

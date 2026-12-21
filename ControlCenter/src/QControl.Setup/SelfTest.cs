@@ -275,6 +275,85 @@ internal static class SelfTest
             });
         }
 
+        // ---------------------------------------------------------- 覆盖安装回滚
+        // 用户报障"覆盖安装失败后新旧混装"的守门员：模拟前三个文件替换成功、第四个
+        // 抛 I/O 错误，要求旧文件 / 版本登记 / 启动入口一起退回原样，重试能装完。
+        // 向导与静默都调用 Installer.Install，所以这一条同时覆盖两条路径。
+        Check("部分替换失败可回滚并重试升级", () =>
+        {
+            var app = Path.Combine(sandbox, "rollback-app");
+            var o = SetupOptions.Parse(["/root=" + sandbox, "/dir=" + app, "/silent"]);
+            Directory.CreateDirectory(app);
+            Directory.CreateDirectory(o.ProgramMenuDir);
+
+            var oldExe = Path.Combine(app, SetupOptions.MainExe);
+            var oldDll = Path.Combine(app, "QControl.dll");
+            var stale = Path.Combine(app, "legacy-runtime.dll");
+            File.WriteAllText(oldExe, "OLD-ENTRY");
+            File.WriteAllText(oldDll, "OLD-DLL");
+            File.WriteAllText(stale, "OLD-STALE");
+
+            var lnk = Path.Combine(o.ProgramMenuDir, SetupOptions.ShortcutName + ".lnk");
+            File.WriteAllText(lnk, "OLD-LINK");
+
+            using (var key = o.UninstallRootKey.CreateSubKey(o.UninstallKeyPath, writable: true))
+            {
+                if (key is null) return "建不了自检卸载项";
+                key.SetValue("DisplayVersion", "0.0.1-old", Microsoft.Win32.RegistryValueKind.String);
+                key.SetValue("InstallLocation", app, Microsoft.Win32.RegistryValueKind.String);
+            }
+
+            Payload.CommitFaultForTest = (_, done) => done == 3
+                ? new IOException("selftest: injected I/O error after 3 files")
+                : null;
+            try
+            {
+                Installer.Install(o, desktopShortcut: false, progress: null, CancellationToken.None);
+                return "故障注入没有生效：安装竟然成功了";
+            }
+            catch (IOException) { /* 预期：提交第 4 个文件时 I/O 失败 */ }
+            catch (SetupException ex) when (ex.Message.IndexOf("injected I/O error", StringComparison.Ordinal) >= 0)
+            {
+                /* 事务把 I/O 错误包成 SetupException 也算预期 */
+            }
+            finally
+            {
+                Payload.CommitFaultForTest = null;
+            }
+
+            if (File.ReadAllText(oldExe) != "OLD-ENTRY") return "旧版 QControl.exe 没恢复";
+            if (File.ReadAllText(oldDll) != "OLD-DLL") return "旧版 QControl.dll 没恢复";
+            if (!File.Exists(stale)) return "提交失败前不该清理的旧文件被删了";
+            if (File.Exists(Path.Combine(app, "QControl.deps.json"))) return "这次新加的文件没被回滚删掉";
+            if (File.ReadAllText(lnk) != "OLD-LINK") return "启动入口（快捷方式）没恢复到旧版";
+            if (Directory.Exists(InstallTransaction.DirectoryFor(app))) return "回滚后事务现场没清掉";
+            using (var key = o.UninstallRootKey.OpenSubKey(o.UninstallKeyPath))
+            {
+                var version = key?.GetValue("DisplayVersion") as string;
+                if (version != "0.0.1-old") return $"版本登记没恢复：{version}";
+                var location = key?.GetValue("InstallLocation") as string;
+                if (!string.Equals(location, app, StringComparison.OrdinalIgnoreCase)) return "版本登记里的安装位置没恢复";
+            }
+
+            // 恢复完成后的重试必须能真正完成升级（不是永远卡在"上次失败"里）
+            Installer.Install(o, desktopShortcut: false, progress: null, CancellationToken.None);
+            if (File.ReadAllText(oldExe) == "OLD-ENTRY") return "重试后主程序仍是旧版";
+            if (File.ReadAllText(lnk) == "OLD-LINK") return "重试后启动入口仍是旧版";
+            using (var key = o.UninstallRootKey.OpenSubKey(o.UninstallKeyPath))
+            {
+                var version = key?.GetValue("DisplayVersion") as string;
+                if (version != SetupOptions.Version) return $"重试后版本登记不对：{version}";
+            }
+
+            try
+            {
+                o.UninstallRootKey.DeleteSubKeyTree(o.UninstallKeyPath, throwOnMissingSubKey: false);
+                Directory.Delete(app, recursive: true);
+            }
+            catch (Exception ex) { Log.Warn(UiLoc.T("回滚自检沙箱没删干净：") + ex.Message); }
+            return null;
+        });
+
         // ---------------------------------------------------------- 收尾
         try { Directory.Delete(sandbox, recursive: true); } catch { Log.Warn(UiLoc.T("沙箱没删干净：") + sandbox); }
 
