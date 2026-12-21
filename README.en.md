@@ -81,7 +81,7 @@ Without it, other features still work; only those three rows are hidden (no plac
 
 ## Model adaptation
 
-Moving from "connect only" to "writable" needs no command line: **About › Machine adaptation › One-click capture** — 20–40 seconds to identify temperature/fan-speed offsets, then about ten seconds to verify writes, followed by the five-step guide in the pinned window for the vendor Control Center; click "Enable this machine" afterwards. Only items confirmed by the guide are enabled, and the report lists every gap; `verified` stays `false` until reviewed by the author. For readings only, use "Read-only capture". See [`docs/DEVICES.md`](docs/DEVICES.md) for the process and evidence requirements.
+Moving from "connect only" to "writable" needs no command line: **About › Machine adaptation › One-click capture** — about 20 seconds of sampling to identify temperature and backlight offsets (fan channel mapping follows the YinXing G16 Pro, with no separate load run), then about ten seconds to verify writes, followed by the five-step guide in the pinned window for the vendor Control Center; click "Enable this machine" afterwards. Only items confirmed by the guide are enabled, and the report lists every gap; `verified` stays `false` until reviewed by the author. For readings only, use "Read-only capture". See [`docs/DEVICES.md`](docs/DEVICES.md) for the process and evidence requirements.
 
 ## Contributing
 

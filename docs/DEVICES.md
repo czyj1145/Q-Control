@@ -106,7 +106,7 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 
 ```
 关于 › 机型适配
-  ├─ 一键采集（完整）→ 弹一次确认 → 采样 20~40 秒 + 写验证十余秒 + 引导五步（≤150 秒，做完即收）
+  ├─ 一键采集（完整）→ 弹一次确认 → 采样约 20 秒 + 写验证十余秒 + 引导五步（≤150 秒，做完即收）
   │                                → 本机档案 + logs\adopt-*.json
   └─ 只读采集        → 不写任何字节，但同样弹五步引导（只 peek + 读 status）
                        ⇒ 机型 / 温度 / 转速 / 分区 / 槽位 / 三档 APMD 均可获取，仅缺写验证
@@ -216,7 +216,7 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 | 可获取 | 来源 | 结果 |
 |---|---|---|
 | 机型识别 | `identity` + `vendor_candidates`（注册表项目号） | 生成按项目号匹配的正式档案，同模具共用 |
-| 温度偏移 | 20~40 秒采样 + 相关性（对 CPU 功耗 / 显卡温度） | `layout_verified=true` ⇒ 重启后为 EC 原生读数，不再依赖 DTS 参照 |
+| 温度偏移 | 约 20 秒采样 + 相关性（对 CPU 功耗 / 显卡温度） | `layout_verified=true` ⇒ 重启后为 EC 原生读数，不再依赖 DTS 参照 |
 | 风扇转速偏移 | **只读采集取不到**：来自「风扇」步骤抽样，需拉起风扇而只读采集不执行引导 | 需一次**带引导的采集**（`probe:false, observe:150`），不写任何字节 |
 | 哪一路是 CPU | 按隐星 G16 Pro 标定（`fan1_rpm` ← CPU、`fan2_rpm` ← GPU） | 不做负载采样，归属固定按 G16 Pro |
 | 背光档位偏移 | 采样期间键盘灯有变化即可识别（0~2） | 只说明读数对齐，不代表可写 |
@@ -311,7 +311,7 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 > 11-08 起写入验证并入采集，11-13 起末尾升级为「引导适配」：五步窗口按标记切窗并绑定 APMD / 键盘分区 / 风扇槽位 / 显卡语义，仅将**已证实**项补入 `caps`（见「一·六」）。
 > 入口：「关于 › 机型适配」→ **一键采集**（`POST /api/app/machine-report {adopt:true, probe:true, observe:150}`，`observe` 为观察秒数，0 表示不观察，界面默认 150，范围 10~300，五步完成提前收尾）。用户无需命令行，也无需空载 / 负载各跑一次：
 >
-> - 采样 20~40 秒（16 轮，跟随每秒快照节拍；每帧 = `status` + 同刻 CPU 功耗 / 显卡温度 / EC 温度）；
+> - 采样约 20 秒（16 轮，跟随每秒快照节拍；每帧 = `status` + 同刻 CPU 功耗 / 显卡温度 / EC 温度）；
 > - 自动判定偏移：与 CPU 功耗或显卡温度相关性 ≥0.75 即对应温度（`Core/Devices/EcLayoutAdvisor.cs`，含单测）；
 > - 验证写入：APMD 逐值写→读回→恢复；背光换两档→读回定位→恢复（`App/MachineProbe.cs` + `Core/Devices/EcWriteProbe.cs`）；
 > - 引导五步：置顶窗口按标记切窗、绑定语义并补 `caps`（`Core/Devices/AdoptGuide.cs`，含单测）；确认的 APMD 与分区地址同时写 `model.json`；
