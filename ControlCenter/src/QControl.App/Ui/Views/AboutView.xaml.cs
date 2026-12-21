@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -97,6 +98,20 @@ public partial class AboutView : UserControl
         InitializeComponent();
         UiKit.ApplyCardGap(CardGrid);
         _adoptSegs = [AdoptSeg1, AdoptSeg2, AdoptSeg3, AdoptSeg4];
+
+        // 最近日志那块是个内层 ScrollViewer，滚轮会被它吃掉 —— 鼠标停在日志上就滚不动整页。
+        // 用户要的是滚轮一律滚整页：把 PreviewMouseWheel 转给外层页面 Scroll，并拦下原事件。
+        // 日志框内容仍可用右侧滚动条单独看（TailScroll 的滚动条没动）。
+        TailScroll.PreviewMouseWheel += (_, e) =>
+        {
+            if (Keyboard.Modifiers != ModifierKeys.None) return;   // Ctrl+滚轮等交给原控件
+            var redirected = new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+            {
+                RoutedEvent = UIElement.MouseWheelEvent,
+            };
+            Scroll.RaiseEvent(redirected);
+            e.Handled = true;
+        };
 
         _devValue = MakeInfoRow(Loc.T("机型"));
         _portValue = MakeInfoRow(Loc.T("监听端口"));
