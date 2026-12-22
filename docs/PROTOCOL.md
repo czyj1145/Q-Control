@@ -3,6 +3,8 @@
 > 机型：七彩虹 隐星 G16 Pro（广达 Quanta NL5，i9-13900HX / RTX 5070 Ti）。
 > 逆向自本机 DSDT 与原厂二进制。本文只保留写代码时要用的结论与红线。
 
+> **访问范围**：命令表描述已验证固件的行为，不是通用探测清单。常规运行时，未适配设备不收发 EC 命令，原厂控制中心运行时停止 EC 通信。即使是读操作，也要先核对[机型档案](DEVICES.md)和[通道条件](../ControlCenter/src/QControl.Core/Devices/Device.cs)。不要用发命令的方式猜测硬件是否存在。
+
 ## 一、接口
 
 | 项 | 值 |
@@ -46,7 +48,7 @@
 | `0x0204` | 写 | **HSRE** | `HSRE` | ⚠️ 屏幕高刷开关，非散热策略。DAT2=1→EC 写 0；DAT2=2→写 1 |
 | `0x0205` | 写 | **手动风扇转速** | `UFA1, UFA2, UFA3` | GWD0&0xFF→UFA1，GWD2&0xFF→UFA2，GWD3&0xFF→UFA3（百分比） |
 | `0x0206` | 写/读 | 风扇控制权 OMCC | `OMCC` | a2：`1` = 软件接管、`0` = 交回固件 |
-| `0x0207` | 读 | SYS 路读数（三风扇） | `VGAT, RPM5` | a2 = SYS 温度（1 字节）、a3 = SYS 转速（2 字节），见 §十 |
+| `0x0207` | 读 | SYS 路读数（仅 `SysChannelAllowed` 成立时） | `VGAT, RPM5` | a2 = SYS 温度（1 字节）、a3 = SYS 转速（2 字节），见 §十 |
 | `0x0300` | 写 | **性能模式**（DAT2 → APMD） | `PERM, APMD` | DAT2 恒为 {0,1,2} 且与 APMD **透传**；语义以 model.json 为真源：beast=0、game=1、office=2 |
 | `0x0400` | 读 | — | 无 EC 访问 | DAT3 |
 
@@ -79,7 +81,7 @@
 | `0x0206` | — | 写 `OMCC` |
 | `0x0200` | 读状态 | 内含 `ECWT(0x01 → OMCC)`，属原厂读取流程的伴随操作，必需且无害 |
 
-**轮询与嗅探只可用 `0x0200`、`0x0202`、`0x0203`、`0x0207`、`0x0400`。**
+轮询与嗅探的候选范围仅限 `0x0200`、`0x0202`、`0x0203`、`0x0207`、`0x0400`，实际可用范围还要取机型和任务限制的交集。禁止写 `0x0400` 和 `0x0204`。双风扇或未确认第三路的机器不访问 `0x0207`，不要用它试探风扇数量。
 
 ## 五、安全红线
 
@@ -219,8 +221,8 @@
 
 ## 十、三风扇（SYS 路）
 
-- **判定**：`ec.fans_by_sku` 取并集 `{0x33, 0x34, 0x35}`（`0x0201` 读 SKU），**只有已认到该家族的档案才按 SKU 判路数**；通用档案（`quanta-gmwmi-generic`，未识别机型）不按 SKU 猜。`0x0200` 只含 CPU/GPU，SYS 须另发 `0x0207`。
-- **只在这台机器被证明有三风扇时读**（2026-12-08）：`0x0207` 要求「`Device.MachineTrusted`（档案 `verified` ∧ 型号名命中 `calibrated_for`，**或**档案来自本机一键采集）∧ 档案自己声明 `ec.fans >= 3` ∧ 声明了 `ec.cmd.sys_info` 与 `ec.sys_layout`」（`Core/Ec/SysReadPolicy`，与写侧 `Device.SysChannelAllowed` 同源）。同模具的双风扇机一条都不发；靠 SKU 判上来的三路也不发（SKU 只说产线档位，说不出这台有第三颗风扇）。一键采集的档案能进，是因为采集时**真的发过** `0x0207`（`MachineAdopt` 3.54 连读三拍，a3 连续两次落在 300~8000 RPM 才把 `ec.fans` 写成 3）——不是"没证据也放行"。不再有"读 0x0207 反推第三路"的探测。
+- **路数与通道权限分开判断**：优先核对机型档案中的固定路数和 `fans_by_gpu` 规则。以下 SKU 信息仅说明部分家族如何估算路数，不能授权访问第三路。`ec.fans_by_sku` 取并集 `{0x33, 0x34, 0x35}`（`0x0201` 读 SKU），**只有已认到该家族的档案才按 SKU 判路数**；通用档案（`quanta-gmwmi-generic`，未识别机型）不按 SKU 猜。`0x0200` 只含 CPU/GPU，SYS 须另发 `0x0207`。
+- **第三路准入**：`Device.SysChannelAllowed` 要求本机可信、解析出的风扇数至少为 3，且来源为 `profile` 或 `gpu`。仅凭 SKU 不放行。采集也受此条件限制，见 [Device.cs](../ControlCenter/src/QControl.Core/Devices/Device.cs) 和 [MachineAdopt.cs](../ControlCenter/src/QControl.App/MachineAdopt.cs)。
 - **读数**：`0x0207` 的 a2 = SYS 温度（1 字节）、a3 = SYS 转速（2 字节）；量程校验 0~125 ℃ / 0~12000 RPM，越界整条丢弃。
 - **下发**：`0x0205` 的 a2 = CPU、a3 = GPU、a4 = SYS；不是上面那种机型时 SYS 槽写 `255`（固件语义 = 这一路别动；绝不能留 0，0 = 停转）。
 - **曲线**：`fan.curve_sys` 为第三条独立曲线（原厂亦如此），三路同帧写。**空 `curve_sys` = 明确清除该路**，HTTP 层必须区分「没带该键」与「显式 `[]`」；界面仅在 `caps.fan_count >= 3` 时显示 SYS。

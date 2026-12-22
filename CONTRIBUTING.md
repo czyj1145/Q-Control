@@ -1,5 +1,7 @@
 # 参与 Q-Control 开发
 
+[技术文档索引](docs/README.md) · [架构与代码入口](docs/ARCHITECTURE.md)
+
 [GitHub](https://github.com/czyj1145/Q-Control) 是主仓库，[Gitee](https://gitee.com/czyj1145/Q-Control) 是镜像。较大改动先开 [Issue](https://github.com/czyj1145/Q-Control/issues)，每个 PR 只解决一个问题。安全漏洞请按 [SECURITY.md](SECURITY.md) 私下报告。
 
 ## 构建与测试 / Build and test

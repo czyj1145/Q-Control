@@ -11,7 +11,7 @@
 [![.NET](https://img.shields.io/badge/.NET-10-512bd4)](#download)
 [![Gitee](https://img.shields.io/badge/Gitee-mirror-c71d23?logo=gitee&logoColor=white)](https://gitee.com/czyj1145/Q-Control)
 
-An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the vendor's `NL5\ControlCenter`. Verified models are listed below; other models are read-only by default. The protocol was reverse-engineered from stock firmware.
+An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the vendor's `NL5\ControlCenter`. Verified models are listed below; unadapted models have EC communication disabled during normal operation. The protocol was reverse-engineered from stock firmware.
 
 [简体中文](README.md) · **English**
 
@@ -37,7 +37,7 @@ An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the ven
 | Machenike Shuguang 16 (NLYA) | ✅ Verified | Three-zone backlight + Logo / rear light |
 | Other Quanta `RW_GMWMI` | 🔌 Needs capture | Model recognized but EC is not read or written; use One-click capture to build a local profile |
 
-On unadapted models, EC reads and writes are disabled (not a single byte is sent): command tables and offsets borrowed from other firmware can leave EC stuck in the middle of a command, after which even shutting down requires holding the power button. Temperatures and usage still display from native CPU / GPU readings; fan speed and EC-dependent features wait for a local profile from **One-click capture**.
+During normal operation on unadapted models, EC reads and writes are disabled. Command tables and offsets borrowed from other firmware can leave EC stuck in the middle of a command, after which even shutting down requires holding the power button. Temperatures and usage still display from native CPU / GPU readings; fan speed and EC-dependent features wait for a local profile from **One-click capture**.
 
 ## Features
 
@@ -93,6 +93,7 @@ Moving from "connect only" to "writable" needs no command line: **About › Mach
 | [Features](#features) | Feature list |
 | [Download](#download) | Installer packages |
 | [Model adaptation](#model-adaptation) | One-click capture |
+| [Technical documentation](docs/README.md) | [Architecture and code map](docs/ARCHITECTURE.md), device profiles and diagnostics (Chinese) |
 | [PROTOCOL.md](docs/PROTOCOL.md) | EC protocol: interface, command IDs, frame layout, safety rules |
 | [DEVICES.md](docs/DEVICES.md) | Device profile format, matching rules, capture flow |
 | [SAMPLING.md](docs/SAMPLING.md) | Sampling latency diagnostics |

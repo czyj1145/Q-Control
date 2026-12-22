@@ -11,7 +11,7 @@
 [![.NET](https://img.shields.io/badge/.NET-10-512bd4)](#下载)
 [![Gitee](https://img.shields.io/badge/Gitee-镜像-c71d23?logo=gitee&logoColor=white)](https://gitee.com/czyj1145/Q-Control)
 
-面向广达 `RW_GMWMI` 机型的自研控制中心，替代原厂 `NL5\ControlCenter`。已验证的机型见下方「机型支持」表，其余默认只读。
+面向广达 `RW_GMWMI` 机型的自研控制中心，替代原厂 `NL5\ControlCenter`。已验证的机型见下方「机型支持」表，未适配机型在常规运行中不与 EC 通信。
 
 简体中文 | [English](README.en.md)
 
@@ -37,7 +37,7 @@
 | 机械师 曙光16（NLYA） | ✅&nbsp;已&#8288;验&#8288;证 | 三区背光 + Logo / 尾灯 |
 | 其它广达 `RW_GMWMI` | 🔌&nbsp;需&#8288;采&#8288;集 | 识别机型但不读写 EC，一键采集得到本机档案后启用 |
 
-EC 读写在未适配机型上一律不做（一个字节都不发）：借来的命令表与偏移发给没标定过的固件，可能让 EC 卡在半条命令上，之后连关机都要长按电源。温度与占用照常显示，走 CPU / 显卡原生读数；风扇转速与 EC 相关功能要等「一键采集」出本机档案。
+未适配机型在常规运行中不收发 EC 命令。借来的命令表与偏移发给没标定过的固件，可能让 EC 卡在半条命令上，之后连关机都要长按电源。温度与占用照常显示，走 CPU / 显卡原生读数；风扇转速与 EC 相关功能要等「一键采集」出本机档案。
 
 ## 功能
 
@@ -93,6 +93,7 @@ EC 读写在未适配机型上一律不做（一个字节都不发）：借来�
 | [功能](#功能) | 功能清单 |
 | [下载](#下载) | 安装包说明 |
 | [机型适配](#机型适配) | 一键采集流程 |
+| [技术文档索引](docs/README.md) | [项目架构与代码入口](docs/ARCHITECTURE.md)、机型适配与故障诊断 |
 | [PROTOCOL.md](docs/PROTOCOL.md) | EC 协议速查：接口、命令号、帧布局、安全红线 |
 | [DEVICES.md](docs/DEVICES.md) | 机型档案格式、匹配规则、采集流程 |
 | [SAMPLING.md](docs/SAMPLING.md) | 采样延迟诊断 |

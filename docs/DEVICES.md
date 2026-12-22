@@ -2,31 +2,16 @@
 
 本文说明使控制中心运行于其他广达 / 隐星笔记本所需的步骤与限制。
 
-> 现状（截至 2026-12-13）：
-> - **经真机标定、档案里 `verified: true` 的机型**：`quanta-nl5`（七彩虹 隐星 G16 Pro / 神舟 QNLYS Series（SMBIOS 也可能只报 `QNLYS`））、`colorful-g16`（七彩虹 隐星 G16）、`colorful-g15`（七彩虹 隐星 G15 与 G15 24）、`colorfire-r16-pro`（七彩虹 橘宝 R16 Pro · 仅 5070 Ti / 5080 的广达版）、`machenike-l16`（机械师 曙光16）、`thunderobot-leiren16`（雷神 猎刃16）、`thunderobot-zero-nlze` 与 `thunderobot-zero`（雷神 ZERO，NLZE / NLZD 两款主板）。其余机型可识别，但**不读写 EC**（连读都不发）：命令表与偏移是借同系列机型的，发给没标定过的固件可能让 EC 卡在半条命令上（关机要长按电源、拔电长按 30 秒才恢复）。温度与占用走 CPU 内部 DTS 与显卡驱动。EC 写错会导致风扇停转、屏参改变或功耗墙错乱，故不做推断。
-> - 2026-10-18 起提供**用户总闸**（设置页「EC 控制」）：未适配机型默认关闭。2026-12-08 起再加一道机器级前置 `Device.MachineTrusted`：档案 `verified` ∧ 本机型号名命中档案的 `calibrated_for`，**或**档案来自本机一键采集；不满足就一条命令都不发。一键采集的档案 `verified` 仍为 `false`，但它是"在这台机器上采出来的"，属于机器级证据。
-> - 2026-11-08 起**写验证并入采集**；2026-11-13 起「观察原厂」升级为**五步引导适配**，仅将原厂写命令能证实的项补入 `caps`，未证实项显式 `false`。采集后重启即可用，无需等作者导入（这是未适配机型启用 EC 的唯一入口）。
-> - 引导证明的是「原厂如何写入」，`verified` 仍为 `false`；首版边界：**仅对 NL5 负责，其他机型可试用、不承诺可用**。
-> - 2026-12-10：七彩虹 隐星 G15 有了自己的档案 `colorful-g15`，**除键盘背光外与 G16 Pro 一致**（性能三档 / 手动风扇 / 风扇曲线 / 显卡三档 / 温转速偏移同一套，`verified` 与 `writes_allowed` 均为 true）。差别只有键盘：那台只有一条白光灯带、三档亮度、亮度只跟 Fn 键走，原厂控制中心里也没有背光页；而 `0x0100` 一帧是「LED 地址 + 灯效 + RGB」——写一条就让它的 EC 卡在半条命令上（8 秒不返回，此后含关机在内全部超时，只能拔电 30 秒复位），两次现场都是同一条命令。它的档案因此**不声明 `0x0100`**（命令表里没有这条）：判据 `Device.BacklightWritable`，下发口在 `EcHal.SetBacklight`，背光页与侧栏那一项整块不摆，采集的背光写验证也跳过。
-> - 2026-12-10：机械师 曙光16（MACHENIKE L16 / 板号 NLYA / BIOS NP261）有了自己的档案 `machenike-l16`。采集包 `adopt-L16-20261210-203548` 的读侧布局（温度 4/8、转速 12/16、背光 20）与写验证（`0x0300` 写 0/1/2 读回全一致、`0x0100` 写 0/2 档后 status@20 读回一致）与 G16 Pro 逐项一致，原厂注册表项目号也是 NL5 ⇒ 全功能可用。**单独一份档案而不是并进 `quanta-nl5`**：这台有 Logo 灯（`0x0100` 槽位 8）与尾灯（槽位 7，用户确认），而家族档案里的隐星 G16 / G16 Pro 与神舟 QNLYS Series 都没有独立灯珠 —— 写进家族档案会给它们画出两个不存在的灯（判据 `Device.ExtraLightsByProfile`，`/api/device` 的 lights 段直接读档案）。两路风扇：不读 `0x0207`、命令表里不声明 `gpu_info` / `sys_info`、UFA3 只写 255；显卡三档按用户确认列 [1,2,3]。此前它只靠注册表项目号落进家族档案、型号名不在 `calibrated_for` 里，因此被 `MachineTrusted` 判为未适配、EC 一个字节都不发。
-> - 2026-12-12：七彩虹 橘宝 R16 Pro（COLORFIRE / 板号 R16 Pro / BIOS AMI DP118 / 锐龙 7 8745HX + RTX 5070 Ti）有了自己的档案 `colorfire-r16-pro`。采集包 `adopt-R16-Pro-20261212-114304`：`0x0201` 回 a0=512、a2=0x3E（SKU 62），`0x0200` 布局与 G16 Pro 逐项一致（温度 4/8、转速 12/16、背光 20），`0x0300` 写 0/1/2 读回全一致、`0x0100` 写 0/2 档后 status@20 读回一致，原厂三区背光地址 3/4/5 ⇒ 三区彩色键盘照开；用户核对后确认与 G16 Pro 没有功能差异，显卡三档按确认列 [1,2,3]。**不声明独立灯珠**：观察里原厂写到地址 7/8，但没人肉眼确认过这台真有尾灯 / Logo。**只覆盖广达版**：同一型号名的 5060 / 5070 是蓝天（Clevo）模具，EC 不是 RW_GMWMI 这套，命令表与偏移都不通用，所以 match 的每一条都要求「注册表项目号 NL5」或「本机有 RW_GMWMI」；蓝天机落到 unsupported，不读写 EC。两风扇按 G16 Pro 口径（两路、手动风扇与曲线照开、fan1←CPU / fan2←GPU），不声明 `0x0207` 两条与 `fans_by_sku`（SKU 62 不在表里）。时序用本机实测（读间隔建议 10 ms、背光连发 12 ms，档案取 20 ms / 20 ms）。AMD 平台不搬 Intel DPTF 的按档 PL1。
-> - 2026-12-12：七彩虹 隐星 G16（COLORFUL / 板号 G16 / BIOS AMI DP121 / i7-14650HX + RTX 5060 / SKU 0x38）有了自己的档案 `colorful-g16`。采集包 `adopt-G16-20261212-211733`：布局与 G16 Pro 逐项一致（温度 4/8、转速 12/16、背光 20），`0x0300` 写 0/1/2 读回全一致并恢复，`0x0100` 写 0/2 档后 status@20 读回一致，风扇扫速两档 14 个样本、写完已交回固件；键盘三区（原厂地址 3/4/5）。**风扇路数按显卡世代判**：这台型号的 50 系是三风扇、40 系是两风扇，而两代的 SMBIOS 型号名与 `0x0201` 的 SKU（0x38）完全一样，只有显卡分得开 ⇒ `ec.fans_by_gpu`（`RTX 50` → 3、`RTX 40` → 2），`ec.fans` 默认写 2（40 系与取不到显卡名时的安全值）；三风扇时声明 `sys_layout` 与 `0x0207`，第三路的温度与转速只从这条命令读。⚠️ 采集时按两风扇处理、没有读过 0x0207：50 系那台第一次跑要确认 SYS 有读数、EC 不掉线。**不声明 `fans_by_sku`**：SKU 0x38 与两风扇的 G16 Pro 相同，按 SKU 判路数会把 G16 Pro 认成三风扇。观察里还写到地址 7/8，但按「与 G16 Pro 一致」不摆独立灯珠。
-> - 2026-12-14：七彩虹 隐星 G15 24 与 G15 **共用 `colorful-g15` 一份档案**（G15 24 就是 G15）：`calibrated_for` 同时认 `^G15$` 与 `^G15\s*24$`，两台都**给手动风扇 + 软件曲线**（`0x0205` + `0x0206`，fan1←CPU@12 / fan2←GPU@16），双风扇、不读不写 SYS（无 `0x0207` / `sys_layout` / `fans_by_sku`，UFA3 恒 255）。G15 24 那份采集里的反面读数（`0x0205` 写 100%/40% 两档 14 个样本转速没动、原厂整场没发过这条、`0x0201` 的 a0 只报 269 而 G15 那台是 512）不足以把两台当成两种机器，保留在档案 notes 里作**排查线索**：若那台用户反馈手动转速无效，先照它查（对照 `fw_caps.user_fan`、用 `--device` 强制预览）。
-> - 2026-12-14：采集报告里「加 CPU 负载」那一段不再只用来**补缺**温度，也用来**补强**已有的结论（`EcLayoutAdvisor.WithLoadTemps`）。起因是 G15 24 那份包：空闲窗口里 `status@4` 16 帧一直是 55，报告只给了「数值逐帧对得上」的中等信心，还附一句「没证明它会跟着温度走」—— 而同一份采集的负载段里它从 55 升到 87（同刻 CPU 91 ℃），证据早就在包里。现在：负载段把同一路认得更强就换掉那条结论（`medium` → `high`），只认出泛字段 `temp` 就把「这一路在负载里动起来了（值域 55~87）」写进理由，字段与偏移都不动；只升不降，`extra` 不比原结论强就一个字都不改。**判 EC 温度字段要看负载段**：EC 报的是平滑值，空闲窗口里它几乎不动，拿它跟逐帧瞬时温度比会误判成「这个字段不会变」—— 这次就是这么误判的，档案备注一度写成「不像 CPU 温度」。
-> - 2026-12-12：七彩虹 隐星 G15 24（COLORFUL / 板号 G15 24 / BIOS DQ131 / i7-13620H + RTX 4060 / SKU 0x30）**并进 `colorful-g15`，不另立档案**。它不是 12-10 那台 G15（型号名、板号、BIOS 版本与厂商、显卡、SKU 都不同），但能力表逐项相同：布局同表、`0x0300` 写 0/1/2 读回全一致、显卡三档按用户确认列 [1,2,3]，写 `0x0100` 同样让 EC 8 秒不返回、此后 status 读不到、原厂窗口 25 秒画不出来（与 12-10 现场同一现象）⇒ 命令表里没有 `0x0100`；键盘按用户确认的 G15 同口径 —— 背光只有键盘、只能调节亮度（无分区彩色、无 Logo / 尾灯）⇒ `kb_zones 0`、`keyboard_rgb false`、不声明 `kb_trunk_addr`，亮度走 Fn 键由固件自己管。两台靠 `calibrated_for` 里的型号名区分，界面显示「七彩虹 隐星 G15（G15 24）」。**（2026-12-14 复核：两台始终是这一份档案；G15 24 的采集反面读数只作排查线索，不改能力表。）**
-> - 2026-12-13：神舟 QNLYS Series 的 SMBIOS 型号名有两种写法 —— `QNLYS Series` 与 `QNLYS`（不带 Series）。此前 `match` 与 `calibrated_for` 都只写前者，写成 `QNLYS` 的那批虽然靠注册表项目号落进 `quanta-nl5`，型号名却不算标定过 ⇒ `MachineTrusted` 为假、EC 一个字节都不发、界面显示未适配（issue #6，`adopt-QNLYS-20261213-152523` 的来源机器 Hasee Computer QNLYS：采集认出 3 项偏移、温度/转速偏移已认出、`0x0300` 与 `0x0100` 写后读回一致，与家族档案同一套固件行为）。两条正则都放宽成 `^QNLYS(\\s*Series)?$`，厂商仍限定 Hasee —— 放宽的只是写法，不是厂商，也不去补系列内的具体型号（T8 / T10 / T11 / T12 Pro 仍分不出）。
-> - 雷神 ZERO NLZE 自定义风扇：0.3.2 在实机上可用，档案 `thunderobot-zero-nlze` 声明 `0x0205` / `0x0206`、`fan_manual` / `fan_curve` 为 true；单台采集 `adopt-ZERO-20261219-001212`（RTX 4080 / QP171）里 `0x0205` 写 53/41 与 100/100 报 `ManagementException: 常规故障` 只证明该次写入被拒，不足以按板号禁用。运行期兜底（所有机型通用）：`EcHal` 遇到 WMI 明确拒绝（`ManagementException`）先尽力交回固件，下一拍再试；连续 3 次仍被拒才记录 `FanWriteRejected`、本会话不再重试。`EcFanHardware` 将其翻成确定性失败，曲线引擎立即自停并把 `curve_enabled` 复位为 false，状态快照同时把 `fan_manual` / `fan_curve` 降为 false（散热页收起开关并显示「本机固件不提供风扇转速控制」），`HealFanCurve` 跳过；下次重启可重试（固件更新或 EC 解除卡住后可能恢复）。成功一次即清零连续计数；超时类异常仍按原来的 30 轮阈值处理。独立恢复代理与租约（所有机型通用）：接管期间 `state\fan-lease.json` 每 5 秒续期，`--fan-recovery-agent` 子进程盯父进程退出/租约 12 秒超时，触发后执行固定交回并删租约；主程序启动先清残留租约并交回。`0x0200` 读取经实测会把 `0x0206` 从 0 置 1：非采集运行态由 `ReadStatusFrameGuarded` 记录原状态，未接管则执行固定自动恢复并复查；采集/观察/探针不启用恢复以保持纯读。2026-12-20 采集包 `adopt-ZERO-20261220-185137`（BIOS TQ121，0.3.2）记录 `0x0201` 的 `a0=512`、`fw_caps.user_fan=true`，`0x0206` / `0x0205` 写入全部成功并在 14 个采样后成功交回；同一 NLZE 板号的两套固件分别接受与拒绝 UFA，档案按实机写入结果判定。
-> - 2026-12-20：风扇接管新增三道通用兜底（所有机型）：① 连续 18 秒没有任何有效温度读数时主动交回 EC 固件（`0x0206=0` + UFA=`0xFF`）并停写，温度恢复后重新接管（`FanCurveEngine.NoTempReleaseSeconds`）；② 运行时每 10 秒接管心跳：清掉 `0x0206` 接管标志的进程内缓存并重写当前有效目标，覆盖固件或睡眠唤醒清掉接管标志与 UFA 的情况（`ControlHeartbeatSeconds`）；③ 原厂 `FanControlStatus`（`HKLM\SOFTWARE\WOW6432Node\NL5\ControlCenter`）作为辅助仲裁：运行期间从非 1 变为 1 时暂停 EC 通信，进程名单仍是主判据，首个样本仅作基线避免启动前遗留值误封（`OemFanOwnershipTracker`）。
-> - 2026-12-19：雷神 猎刃16 的显卡模式白名单从 `[1,2]` 补到 `[1,2,3]`（混合 / 独显直连 / 集显输出）：40 系与 50 系都确认原厂控制台三档齐全（50 系本来就有三档；采集包 `adopt-R16-20261219-122832`：R16 / 板号 NLY / BIOS TP125T10 / RTX 4060 / SKU 52 / a0=512，三风扇；风扇扫速 `0x0206=1 → 0x0205 100/40 → 0x0206=0 → 0x0205 FF` 全部 ok，两路转速 3161→4170→2632 实测有效）。`0x0207` 的 a3 恒 0、a2 恒等 GPU 温度是空闲时第三路不转、固件拿 GPU 温度填 a2，不能当两风扇证据；采集时读到 `0x0203=2` 且系统里看不到核显 = 当时处于独显直连，与档位数无关。
+[文档索引](README.md) · [协议与安全边界](PROTOCOL.md) · [历次机型验证记录](DEVICE-HISTORY.md)
 
----
+**先判断访问范围。** 日常使用先看下表。采集前区分「只读采集」和包含写入验证的「一键采集」。处理已有采集包时，先看第三节的导入与复核步骤。命令示例中的 `src/`、`devices/` 均相对仓库内的 `ControlCenter/`。
 
 ## 一、三档行为
 
 | 档位 | 判定 | 行为 |
 |---|---|---|
-| **已验证** | 命中 profile、`verified: true`，且本机型号名命中档案的 `calibrated_for` | 全功能；EC 控制开关**默认开启** |
-| **未适配** | 命中 profile，但 `MachineTrusted` 为假（既没在这台机器上标定过，也没有本机采集档案） | **不读写 EC**（一个字节都不发）：温度与占用走 CPU/GPU 原生读数，风扇转速不显示；跑「关于 › 机型适配 › 一键采集」得到本机档案后自动启用；顶栏显示「未适配」 |
+| **已验证** | 命中 profile、`verified: true`，且本机型号名命中档案的 `calibrated_for` | 仅开放档案声明且通过运行时检查的功能；EC 控制开关**默认开启** |
+| **未适配** | 命中 profile，但 `MachineTrusted` 为假（既没在这台机器上标定过，也没有本机采集档案） | **不读写 EC**（一个字节都不发）：温度与占用走 CPU/GPU 原生读数，风扇转速不显示；跑「关于 › 机型适配 › 一键采集」完成本机档案采集后按界面提示确认启用；顶栏显示「未适配」 |
 | **不支持** | 找不到 `RW_GMWMI` | 不访问 EC，仅原生数据源（NVML / PDH / WMI），**不提供开关** |
 
 **读数单独判定**：`ec.layout_verified`。未标定时 EC 层只返回原始字节，不返回 `cpu_temp` / `fan1_rpm`——偏移错等于把某寄存器当温度显示，宁可缺失。
@@ -83,7 +68,7 @@ SMU 协议表在 `Core/Power/AmdSmuPmProfiles.cs`（当前只有 `dp118-ec-v1`�
 
 **EC 读不到不等于无数据（2026-11-02 起，2026-11-28 改源）**：`AppState.Readings.cs` 在 EC 缺 `cpu_temp` / `gpu_temp` 时用原生通道补齐 —— CPU 温度取 MSR `0x1B1` 的封装 DTS（PawnIO 直读，500 ms 级），显卡温度取 NVML。三条规则：原生优先（档案带 `layout` 即回 EC 原生读）、只补缺（半标定可用）、**不参与控制**（风扇曲线取 `EcHal.CachedStatus()`，兜底值只进 `/api/status` 与历史）。判据 `/api/status` 的 `device.caps.ec_read`，`false` 即兜底值，散热页标注来源。`ec.cpu_temp_src` 说明这一拍用的是 `dts` 还是 `ec`。PawnIO 通道诊断口：`/api/debug/pawnio`（驱动是否就绪、PCH 路线、各项读数命中情况）。注意风扇转速**不再有兜底**：EC 读不到就整行隐藏。
 
-## 一·五、EC 控制开关（2026-10-18）
+### EC 控制开关
 
 ```
 presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
@@ -100,7 +85,7 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 - 配置变更即 `_device.WithEcOverride(...)` 生成新 Device，手改 `model.json` 亦热生效；判定入口唯一 `Device.WritesAllowed`，不存在「界面关闭而后端放行」。
 - 未适配机型开启时，界面先做一次风险确认（后端不介入）。关闭总闸时运行中的曲线由 `POST /api/app/settings` 主动 `stop(release=False)`，否则下一轮 `WriteDenied` 自停并刷日志。
 
-## 一·六、一次采集：读写同时验证（2026-11-08 改）
+### 一键采集与写入验证
 
 未适配机型获得的不是只读死路，而是**一次操作交齐证据**：
 
@@ -236,7 +221,12 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 
 ## 二、识别机制
 
-按 `devices/*.json` 的 `priority` 由高到低匹配，首个命中生效。`match.any` 是一组「候选证据块」，块内字段全须命中，字段内多条正则为「或」。可用字段（均只读、无需管理员）：
+[DeviceProfile](../ControlCenter/src/QControl.Core/Devices/DeviceProfile.cs) 先合并同 ID 档案，再由 [DeviceResolver](../ControlCenter/src/QControl.Core/Devices/DeviceResolver.cs) 匹配机型。
+
+1. 本机档案的 `priority` 下限为 50。同 ID 先比较 `verified`，已验证者优先；验证状态相同再比较优先级，数值高者优先；两者都相同时采用本机档案。
+2. 合并后的档案按 `priority` 降序、同优先级按 ID 升序排列，依次匹配。选中档案后仍需检查本机信任、能力与运行时权限。
+
+`match.any` 是一组「候选证据块」，块内字段全须命中，字段内多条正则为「或」。可用字段（均只读、无需管理员）：
 
 | 字段 | 来源 | 说明 |
 |---|---|---|
@@ -258,7 +248,7 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 
 两条任一命中即可：一条认项目号（最准），一条认机型名（原厂软件被卸载时的退路）。
 
-## 二·五、机型档案以 G16 Pro 为基准（2026-12-10）
+### 以 G16 Pro 为基准核对机型差异
 
 同一模具家族的机型档案**一律以 `quanta-nl5`（七彩虹 隐星 G16 Pro）为基准**：命令号、
 温转速偏移、时序、回显结论默认继承它，档案只写**差异项**（在基准上加或减某个功能）。
@@ -352,11 +342,11 @@ QControl.exe --import-pack <采集包> [--out <目录>] [--dry-run] [--allow-wri
 
 **不自动执行**：开写权限、确认 caps（风扇路数 / MUX / RGB 分区）、确认三档 APMD **语义**。`verified` 恒 false，包内自称的 `verified` / `writes_allowed` 不采信。**风扇写入始终「未验证」**。**拒绝条件**（退出码 2，不写任何字节）：match 自检失败 / id 与内置已验证档案同名 / 缺 `profile_draft`（旧包）/ 非采集包。退出码：0 成功、2 包有问题、3 目标已存在或写盘失败。
 
-> ⚠️ 在**源码目录**运行调试实例（`--port 8799` 且存在 `model.json`）时，档案目录为 `ControlCenter\devices\`，采集本机会覆盖 `quanta-nl5.json`；恢复用 `git checkout -- devices/`。
+> ⚠️ 在**源码目录**运行调试实例（`--port 8799` 且存在 `model.json`）时，档案目录为 `ControlCenter\devices\`，采集本机会覆盖 `quanta-nl5.json`；采集前备份可能受影响的档案（含尚未提交的修改）。采集后在仓库根目录用 `git diff -- ControlCenter/devices/quanta-nl5.json` 核对差异，仅从备份恢复本次不需要的变更，保留原有编辑。
 
 ### 1. 获取机型身份与 EC 原始帧
 
-**A. 用户执行（推荐）**：「关于 › 机型适配 › 一键采集」（会写两次 EC 并恢复，需确认一次），采完界面直接定位到采集包，提交即可。**一次即可**，无需补采、无需开总闸。若对方不接受写 EC，改点「只读采集」，包内只有「读」的一半。
+**A. 用户执行（推荐）**：「关于 › 机型适配 › 一键采集」（会执行写入验证和恢复流程，需先确认），采集完成后检查验证结果，分享采集包前先[脱敏](../SECURITY.md)。若对方不接受写 EC，改点「只读采集」，包内只有「读」的一半。
 
 **B. 本机探针**（默认只读）：`src\p3-probe.cmd` 输出身份指纹 → 命中档案 → 每条读命令的原始 32 字节 → `layout` 解析值。探针不生成档案，需要时用界面「一键采集」或复制 `devices/quanta-gmwmi-generic.json` 改。
 
@@ -442,7 +432,7 @@ set CC_DEVICE=quanta-gmwmi-generic && QControl.exe       :: 常驻实例同样�
 | 文件 | 职责 |
 |---|---|
 | `Core/Devices/*.cs` | `DeviceMatcher`（纯逻辑可离线测）、`Device`（不可变，写许可唯一判定口）、`EcSpec` |
-| `Core/Devices/DeviceProfile.cs` | 档案加载：嵌入 `ccdata/devices/*.json`（构建时直接来自 `ControlCenter/devices/*.json`）+ 用户目录（同 id 覆盖、priority 下限 50） |
+| `Core/Devices/DeviceProfile.cs` | 档案加载：嵌入 `ccdata/devices/*.json`（构建时直接来自 `ControlCenter/devices/*.json`）+ 用户目录（同 ID 按验证状态和优先级择优，见第二节） |
 | `Hal/Wmi/MachineIdent.cs` | 身份采集；`ScanVendorCandidates()` 盲扫 `HKLM\SOFTWARE` 中形似项目号的短键（**仅供报告**，不参与匹配） |
 | `App/MachineReport.cs` | 适配报告：只读采集（身份 / 候选项目号 / EC 只读帧 / 硬件）+ 人读文本 + 落盘 |
 | `App/MachineAdopt.cs` | 一键采集：多帧采样 + 生成本机档案 + 结论与逐帧证据写入采集包 |

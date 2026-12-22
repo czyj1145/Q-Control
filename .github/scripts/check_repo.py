@@ -1,5 +1,7 @@
 """Check the Git index and the corresponding checkout without network access."""
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
+import unicodedata
 import re
 import subprocess
 import sys
@@ -25,17 +27,49 @@ if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or re.findall(
     r"img\.shields\.io/badge/release-v([\d.]+)-", cn
 ) != [version]:
     errors.append("README.md release badge must match ControlCenter/VERSION")
-for name in sorted(files):
-    if not name.endswith(".md") or ("/" in name and not name.startswith("docs/")):
-        continue
-    body = (root / name).read_text(encoding="utf-8-sig")
+
+def headings(body):
+    """Collect GitHub-style ATX heading IDs used by the project docs."""
+    ids = set()
+    for title in re.findall(r"^#{1,6}[ \t]+(.+)$", body, re.M):
+        slug = "".join(
+            c for c in title.strip().lower()
+            if c in " _-" or unicodedata.category(c)[0] in "LMN"
+        ).replace(" ", "-")
+        candidate = slug
+        i = 0
+        while candidate in ids:
+            i += 1
+            candidate = f"{slug}-{i}"
+        ids.add(candidate)
+    return ids
+
+
+# Exclude fenced examples; only check inline local links and images.
+docs = {
+    name: re.sub(r"^ *```.*?^ *```[ \t]*$", "", (root / name).read_text(
+        encoding="utf-8-sig"
+    ), flags=re.M | re.S)
+    for name in sorted(files) if name.endswith(".md")
+}
+anchors = {name: headings(body) for name, body in docs.items()}
+directories = {d.as_posix() for name in files for d in Path(name).parents}
+for name, body in docs.items():
     for link in re.findall(r"\]\(([^)\s]+)\)", body):
-        path = link.split("#")[0]
-        if not path or re.match(r"\w+:", path):
+        url = urlsplit(link)
+        if url.scheme or url.netloc:
             continue
-        target = (root / name).parent.joinpath(path).resolve()
-        if not target.is_relative_to(root) or target.relative_to(root).as_posix() not in files:
+        base = root if url.path.startswith("/") else (root / name).parent
+        path = unquote(url.path).lstrip("/")
+        target = (base / path).resolve() if url.path else root / name
+        if not target.is_relative_to(root):
+            errors.append(f"{name}: link outside repository: {link}")
+            continue
+        key = target.relative_to(root).as_posix()
+        if key not in files and key not in directories:
             errors.append(f"{name}: missing tracked target {link}")
+        elif url.fragment and key in anchors and unquote(url.fragment) not in anchors[key]:
+            errors.append(f"{name}: missing heading {link}")
 if errors:
     sys.exit("\n".join(errors))
 print(f"Repository checks passed for {version}")
