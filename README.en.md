@@ -1,5 +1,3 @@
-<!-- Main repo on GitHub (public); Gitee is a sync mirror. When changing the version, sync the release badge and ControlCenter/VERSION. -->
-<!-- Layout: a blank line after the opening div before Markdown, so images/title/badges/intro are all parsed as Markdown inside the centered div. -->
 <div align="center">
 
 ![Q-Control](docs/assets/qcontrol-mark.png)
@@ -7,7 +5,7 @@
 # Q-Control — Control Center for Quanta Laptops
 
 [![Build](https://img.shields.io/github/actions/workflow/status/czyj1145/Q-Control/ci.yml?label=build)](https://github.com/czyj1145/Q-Control/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v0.3.3-2ea043)](https://github.com/czyj1145/Q-Control/releases)
+[![Release](https://img.shields.io/github/v/release/czyj1145/Q-Control?label=release)](https://github.com/czyj1145/Q-Control/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011%20x64-0078d4)](#download)
 [![.NET](https://img.shields.io/badge/.NET-10-512bd4)](#download)
@@ -16,6 +14,8 @@
 An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the vendor's `NL5\ControlCenter`. Verified models are listed below; other models are read-only by default. The protocol was reverse-engineered from stock firmware.
 
 [简体中文](README.md) · **English**
+
+[Download](#download) · [Supported models](#supported-models) · [Documentation](#documentation) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -65,8 +65,10 @@ On unadapted models, EC reads and writes are disabled (not a single byte is sent
 Both packages are **framework-dependent** (about 2 MB) and require the **.NET 10 Desktop Runtime**; both the installer and portable bootstrapper install it for you.
 
 - Fan / performance mode / lighting changes require administrator: **one UAC prompt on first launch**, which also installs the HighestAvailable autostart task; no more prompts afterwards. Exit from the tray; force-killing skips handing fan control back.
-- The portable build has **no uninstaller**: exit from the tray → turn off "Start with Windows" → delete the folder, in that order.
+- The portable build has **no uninstaller**: turn off "Start with Windows" in the app, exit from the tray, then delete the folder.
 - The self-signed certificate may trigger "Unknown publisher" or SmartScreen; this is expected. Packages may be rebuilt without a version bump — **always verify SHA256 from the release page**.
+
+In PowerShell, run `Get-FileHash -Algorithm SHA256 -LiteralPath <path>` with the downloaded file path. Compare the result with the matching filename in `SHA256.txt` for that release. If it differs, do not run the file.
 
 ## Sensors and PawnIO
 
@@ -98,7 +100,7 @@ Moving from "connect only" to "writable" needs no command line: **About › Mach
 
 ## Contributing
 
-External PRs are welcome. UI / docs / build / tests are merged after review; hardware-writing changes (EC commands / fan curves / backlight / performance & GPU / device profiles) must be verified against vendor behavior on real hardware. Open an Issue first for larger changes; one PR does one thing; `dotnet test` must pass.
+See the [contribution guide](CONTRIBUTING.md) for build and test commands. UI / docs / build / tests are merged after review; hardware-writing changes (EC commands / fan curves / backlight / performance & GPU / device profiles) must be verified against vendor behavior on real hardware. Open an Issue first for larger changes; one PR does one thing; `dotnet test` must pass.
 
 Bugs, suggestions and capture packages go to [Issues](https://github.com/czyj1145/Q-Control/issues); you're also welcome to join **QQ group 1127567085**. **Do not report security vulnerabilities publicly** — see [`SECURITY.md`](SECURITY.md). Before posting logs, replace serial numbers, UUIDs, hostnames and MAC addresses with `EXAMPLE-*`.
 
