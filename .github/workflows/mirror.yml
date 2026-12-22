@@ -1,0 +1,29 @@
+name: Verify release mirror
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare public tags and verify both sets of downloads
+        env:
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: python3 .github/scripts/check_mirror.py "$TAG"

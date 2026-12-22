@@ -18,6 +18,15 @@ permissions:
   contents: read
 
 jobs:
+  repository:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/check_repo.py
+
   build-test:
     name: 编译与单元测试（Windows / .NET 10）
     runs-on: windows-latest
