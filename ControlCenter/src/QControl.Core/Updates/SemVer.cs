@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace QControl.Core.Updates;
 
 /// <summary>
@@ -67,7 +69,15 @@ public readonly record struct SemVer : IComparable<SemVer>
         var nums = new int[3];
         for (var i = 0; i < parts.Length; i++)
         {
-            if (!int.TryParse(parts[i], out var n) || n < 0) return false;
+            // ⚠️ 不能用裸 int.TryParse：它接受前导/尾随空白与 '+' 号（"0.3. 6" 会被当成 0.3.6），
+            //    而 SemVer 2.0 的主版本段只允许 0-9。放行这种 tag 等于把不可信的发布源
+            //    误判成合法版本，进而把"更新完成"写进交接结果。
+            var part = parts[i];
+            if (part.Length == 0) return false;
+            foreach (var c in part)
+                if (!char.IsAsciiDigit(c)) return false;
+            if (!int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 0)
+                return false;
             nums[i] = n;
         }
 

@@ -172,7 +172,14 @@ public sealed class WriteStormGuard
         {
             Trim(now);
 
-            if (now < _blockedUntil) return !Enforce ? true : false;
+            if (now < _blockedUntil)
+            {
+                // 只告警不拦截时这些写是真的发出去了 ⇒ 必须照常记账。
+                // 以前这里直接 return true，冷却期内的写全从窗口里消失，/api/guard 的
+                // "最近 N 次" 与真实写数对不上，排查写命令失控时看不到还在继续写。
+                if (!Enforce) _times.Enqueue(now);
+                return !Enforce;
+            }
 
             if (_times.Count >= MaxWrites)
             {
@@ -181,6 +188,7 @@ public sealed class WriteStormGuard
                 _blockedUntil = now + CooldownSeconds;
                 _blocks++;
                 _lastTripAt = now;
+                if (!Enforce) _times.Enqueue(now);   // 这一笔同样放行了，也要进窗口
                 return !Enforce;
             }
 

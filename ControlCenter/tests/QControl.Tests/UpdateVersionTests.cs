@@ -41,6 +41,9 @@ public sealed class UpdateVersionTests
     [InlineData("0.1.0.0")]          // 四段是 Windows 文件版本，不是语义版本
     [InlineData("1.0.0-beta..1")]    // 空段非法
     [InlineData("-1.0.0")]
+    [InlineData("0.3. 6")]           // int.TryParse 认前导空白，SemVer 不认
+    [InlineData("0.3 .6")]           // 段内尾随空白同理（整体 Trim 只管两端）
+    [InlineData("+0.3.6")]           // int.TryParse 认正号，SemVer 不认
     public void 解析_不合法就老实说不知道(string? text)
     {
         Assert.False(SemVer.TryParse(text, out _));
@@ -213,5 +216,22 @@ public sealed class UpdateVersionTests
         Assert.False(ReleaseFeed.TryParseList(FeedKind.GitHub,
             "<html>请先登录</html>", Repo, out _, out var err));
         Assert.Contains("不是 JSON", err);
+    }
+
+    // ---------------------------------------------------------------- 更新卡片
+
+    private static ReleaseInfo Rel(string tag) => new(tag, null, null, "", null, false, []);
+
+    [Fact]
+    public void 待更新列表按版本号去重_不按版本字符串()
+    {
+        // v0.3 / v0.3.0 / 0.3.0 是同一个版本：只该在「更新内容」里出现一节。
+        var all = new[] { Rel("v0.3"), Rel("v0.3.0"), Rel("0.3.0"), Rel("v0.2.0") };
+
+        var pending = UpdateCard.Pending(all, "0.2.0", "v0.3.0");
+
+        var only = Assert.Single(pending);
+        Assert.Equal("v0.3.0", only.Tag);
+        Assert.Equal("0.3.0", only.Version);
     }
 }

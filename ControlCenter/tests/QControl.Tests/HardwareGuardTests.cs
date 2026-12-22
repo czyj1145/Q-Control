@@ -346,6 +346,22 @@ public sealed class HardwareGuardTests
     }
 
     [Fact]
+    public void 只告警不拦截时_冷却期内的写仍要计入窗口()
+    {
+        var g = new WriteStormGuard { MaxWrites = 2, WindowSeconds = 1, CooldownSeconds = 5, Enforce = false };
+
+        Assert.True(g.Allow(0));
+        Assert.True(g.Allow(0.1));
+        Assert.True(g.Allow(0.2));        // 第 3 笔：超限，只告警不拦
+        Assert.Equal(3, g.CountInWindow(0.2));
+
+        // 冷却期内照样放行，但"统计"不能把这几笔丢了 —— 否则 /api/guard 的窗口计数
+        // 与真实写数对不上，排查时看不出写命令还在失控。
+        Assert.True(g.Allow(1.0));
+        Assert.Equal(4, g.CountInWindow(1.0));
+    }
+
+    [Fact]
     public void 窗口外的写不再计入()
     {
         var g = new WriteStormGuard { MaxWrites = 3, WindowSeconds = 2, CooldownSeconds = 1 };

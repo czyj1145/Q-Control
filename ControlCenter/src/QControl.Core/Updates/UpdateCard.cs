@@ -95,8 +95,14 @@ public static class UpdateCard
             .Where(x => settled is not { } top || x.Version <= top)
             .Where(x => !x.Release.Prerelease
                         || string.Equals(x.Release.Tag, settledTag, StringComparison.OrdinalIgnoreCase))
-            .GroupBy(x => x.Release.Version, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
+            // 按**解析后的版本号**去重，不是按 tag 字符串：v0.3 / 0.3.0 / 0.3 都归到同一个
+            // SemVer，否则同一版会在「更新内容」里出现两三节，看起来像发了好几次。
+            .GroupBy(x => x.Version)
+            // 同一版的镜像条目优先留"这次真要装的那个 tag"：界面上的发布链接、
+            // 安装按钮都按它走，留成另一个镜像的 tag 会让用户点开不是将要安装的那条。
+            .Select(g => g.OrderByDescending(
+                             x => string.Equals(x.Release.Tag, settledTag, StringComparison.OrdinalIgnoreCase))
+                          .First())
             .OrderByDescending(x => x.Version)
             .Take(Math.Max(1, max))
             .Select(x => x.Release)

@@ -148,9 +148,14 @@ public sealed class SharedLogAppender : IDisposable
 
     private void Reopen()
     {
-        try { _fs.Dispose(); } catch { }
+        // ⚠️ 先建新句柄、再放旧句柄：反过来写的话，一旦新句柄因为目录被删/权限变化
+        // 建不出来，_fs 就停在已释放状态，之后每一行都走 ObjectDisposedException
+        // ⇒ 日志静默停写，而用户正是指望这份日志排障。旧句柄持有 Delete 共享，
+        // 与新句柄同时存在一瞬间没有冲突。
+        var old = _fs;
         _fs = new FileStream(FilePath, FileMode.Append, FileAccess.Write,
                              FileShare.ReadWrite | FileShare.Delete);
+        try { old.Dispose(); } catch { }
     }
 
     private static Mutex? TryCreateGate(string path)
