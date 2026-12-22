@@ -106,6 +106,18 @@ public sealed class FanCurveSmoothTests
         Assert.True(duty is >= 30 and <= 100);
     }
 
+    [Fact]
+    public void 温度不是有限数时回下限而不是末点满速()
+    {
+        // NaN / 无穷与所有比较都为 false，旧实现会落到循环外的"末点转速"，
+        // 把无效温度当成 100 ℃ 直接拉满风扇。
+        foreach (var bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+        {
+            Assert.Equal(30, CurveInterpolator.Interp(Curve, bad, 30, 100));
+            Assert.Equal(30, CurveInterpolator.InterpSmooth(Curve, bad, 30, 100));
+        }
+    }
+
     private static (int Lo, int Hi) Bracket(IReadOnlyList<CurvePoint> pts, double temp)
     {
         var sorted = pts.OrderBy(p => p.T).ToList();

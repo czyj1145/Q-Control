@@ -176,7 +176,8 @@ internal static class RuntimeDownload
                 var reason = Explain(ex);
                 attempts.Add(new DownloadAttempt(host, reason));
                 log($"该地址不可用（{host}）：{reason}");
-                TryDelete(target);
+                // 只有大文件那一发才会写 target；元数据地址失败不该删掉安装包
+                if (bigFile) TryDelete(target);
                 return false;
             }
         }

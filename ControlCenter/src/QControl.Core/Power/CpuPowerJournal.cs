@@ -446,18 +446,20 @@ public sealed class CpuPowerJournal
     /// <summary>原子写：先写唯一 tmp 再 Move(overwrite) —— 断电时不会留下半截 JSON。</summary>
     private bool Write(JsonObject n)
     {
+        var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             var dir = System.IO.Path.GetDirectoryName(_path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             // 名字带 GUID：自检 / 截图实例与主实例可能同时写这份日志，固定 .tmp 会被互相写花。
-            var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(tmp, n.ToJsonString());
             File.Move(tmp, _path, overwrite: true);
             return true;
         }
         catch
         {
+            // 落盘失败时收掉半成品，避免盘满 / 权限异常反复堆积 .tmp（与 SelfHealBook.Save 同一条规矩）
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
             return false;
         }
     }

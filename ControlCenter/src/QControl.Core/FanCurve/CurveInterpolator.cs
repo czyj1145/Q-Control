@@ -60,7 +60,7 @@ public static class CurveInterpolator
             ? []
             : curve.OrderBy(p => p.T).ToList();
 
-        if (pts.Count == 0)
+        if (pts.Count == 0 || !double.IsFinite(temp))
             return ClampDuty(minDuty, minDuty, maxDuty);
 
         if (temp <= pts[0].T)
@@ -104,7 +104,7 @@ public static class CurveInterpolator
             ? []
             : curve.OrderBy(p => p.T).ToList();
 
-        if (pts.Count == 0)
+        if (pts.Count == 0 || !double.IsFinite(temp))
             return ClampDuty(minDuty, minDuty, maxDuty);
 
         if (temp <= pts[0].T)

@@ -499,7 +499,14 @@ public sealed class GmWmi : IDisposable
         if (Channel.Fail(NowSec, lastReason))
             Console.Error.WriteLine(
                 Loc.T($"[ec] 探通失败：通道仍不可用，{Channel.Cooldown:0} 秒后再试（{lastReason}）"));
-        throw new EcTransportException($"EC 往返失败（试了 {tries} 次）：{lastReason}");
+        // 重试耗尽只发生在「回了帧但帧不可信」（长度不符 / 回显被抢）这条分支；
+        // 只要其中任何一发已经 Put 上通道，就仍然属于"命令已发出、结果无法确认"，
+        // 必须带 NoResponse，让 0x0207 之类的熔断判据与超时路径一致（否则会继续往
+        // 可能仍在处理的通道上补发）。
+        throw new EcTransportException($"EC 往返失败（试了 {tries} 次）：{lastReason}")
+        {
+            NoResponse = attempt.Sent,
+        };
     }
 
     /// <summary>
