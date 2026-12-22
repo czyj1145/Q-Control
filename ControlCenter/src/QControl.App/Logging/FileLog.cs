@@ -96,14 +96,16 @@ internal static partial class FileLog
     /// 日志目录占用（界面「清理」按钮用，也让用户一眼看出日志吃了多少盘）。
     ///
     /// 只统计**我们自己这几类**：当天/历史 `cc-*.log`、轮转出来的 `cc-*.old.log`、
-    /// 区间导出的 `capture-*.log`、未处理异常落下的崩溃现场 `crash-*.log`。
+    /// 区间导出的 `capture-*.log`、未处理异常落下的崩溃现场 `crash-*.log`、
+    /// 界面卡死时写出的内存转储 `ui-stall-*.dmp`（见 <see cref="QControl.Core.Logs.UiDumpStore"/>）。
     /// 别的一律不碰 —— 用户往这个目录放过东西时不关我们事。
     /// </summary>
     public readonly record struct LogStats(int CcFiles, long CcBytes, int OldFiles, long OldBytes,
-                                           int CapFiles, long CapBytes, int CrashFiles, long CrashBytes)
+                                           int CapFiles, long CapBytes, int CrashFiles, long CrashBytes,
+                                           int DumpFiles, long DumpBytes)
     {
-        public int Files => CcFiles + OldFiles + CapFiles + CrashFiles;
-        public long Bytes => CcBytes + OldBytes + CapBytes + CrashBytes;
+        public int Files => CcFiles + OldFiles + CapFiles + CrashFiles + DumpFiles;
+        public long Bytes => CcBytes + OldBytes + CapBytes + CrashBytes + DumpBytes;
     }
 
     /// <summary>
@@ -150,6 +152,7 @@ internal static partial class FileLog
             var oldF = 0; var oldB = 0L;
             var capF = 0; var capB = 0L;
             var crF = 0; var crB = 0L;
+            var dmpF = 0; var dmpB = 0L;
 
             foreach (var f in Directory.EnumerateFiles(dir))
             {
@@ -157,7 +160,9 @@ internal static partial class FileLog
                 long len;
                 try { len = new FileInfo(f).Length; } catch { continue; }
 
-                if (n.StartsWith("capture-", StringComparison.Ordinal) && n.EndsWith(".log", StringComparison.Ordinal))
+                if (UiDumpStore.IsDump(n))
+                { dmpF++; dmpB += len; }
+                else if (n.StartsWith("capture-", StringComparison.Ordinal) && n.EndsWith(".log", StringComparison.Ordinal))
                 { capF++; capB += len; }
                 else if (IsCrashFile(n))
                 { crF++; crB += len; }
@@ -166,7 +171,7 @@ internal static partial class FileLog
                 else if (CcDayRegex().IsMatch(n))
                 { ccF++; ccB += len; }
             }
-            return new LogStats(ccF, ccB, oldF, oldB, capF, capB, crF, crB);
+            return new LogStats(ccF, ccB, oldF, oldB, capF, capB, crF, crB, dmpF, dmpB);
         }
         catch
         {
@@ -175,7 +180,7 @@ internal static partial class FileLog
     }
 
     /// <summary>
-    /// 删掉日志目录里我们自己那几类文件（当天日志、轮转旧档、区间导出、崩溃现场）。
+    /// 删掉日志目录里我们自己那几类文件（当天日志、轮转旧档、区间导出、崩溃现场、界面转储）。
     ///
     /// ⚠️ **只删匹配这几类的文件**，绝不递归、绝不删目录、绝不碰别的文件名 ——
     ///    用户往 logs/ 放过东西时不关我们事（删除是不可逆的，宁可少删）。
@@ -199,6 +204,7 @@ internal static partial class FileLog
                             && n.EndsWith(".log", StringComparison.Ordinal))
                            || n.EndsWith(".old.log", StringComparison.Ordinal)
                            || IsCrashFile(n)
+                           || UiDumpStore.IsDump(n)
                            || CcDayRegex().IsMatch(n);
                 if (!mine) continue;
 
@@ -308,6 +314,9 @@ internal static partial class FileLog
             // 界面「当前日志文件」也会显示成 "cc-….log · _tmp/shotlogs" 这种半截路径。
             var target = Path.GetFullPath(dir ?? DefaultDir());
             Directory.CreateDirectory(target);
+
+            // 界面卡死转储每份几百 MB：启动时只保留最新几份，别让历史转储无限堆着。
+            UiDumpStore.Prune(target, UiDumpStore.KeepNewest);
 
             var sink = new Sink(target);
             fresh = sink;

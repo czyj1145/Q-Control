@@ -64,6 +64,9 @@ internal static class StallDumper
             if (ok)
             {
                 fs.Flush();
+                // 只留最新几份：转储几百 MB 一份，不设上限会一直堆到几个 GB。
+                try { QControl.Core.Logs.UiDumpStore.Prune(dir, QControl.Core.Logs.UiDumpStore.KeepNewest); }
+                catch { /* 清理旧转储失败不该让这次落盘算失败 */ }
                 return path;
             }
             error = Loc.T("MiniDumpWriteDump 返回失败，Win32 错误 ") + Marshal.GetLastWin32Error();

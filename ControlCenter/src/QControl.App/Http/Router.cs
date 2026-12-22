@@ -93,7 +93,7 @@ internal static class Router
         ["/api/app/log/capture/start"] = "开始区间记录（在日志里打开始标记）",
         ["/api/app/log/capture/stop"] = "结束区间记录并把这段导出成独立文件",
         ["/api/app/log/open"] = "在资源管理器里打开日志目录（body {select:\"文件名\"} 可选中其中一份）",
-        ["/api/app/log/clear"] = "清理日志文件（当天/轮转旧档/区间导出；body {packs:true} 连采集包、{profiles:true} 连机型档案一起清）",
+        ["/api/app/log/clear"] = "清理日志文件（当天/轮转旧档/区间导出/崩溃现场/界面转储；body {packs:true} 连采集包、{profiles:true} 连机型档案一起清）",
         // 机型适配：把本机身份/EC 原始帧导出成一份报告，交给作者补 devices/*.json。
         // 只读采集（不写 EC、不改配置），save=false 时只在响应里带回全文（复制用）。
         // adopt=true = 一键机型档案采集：额外采 20 秒帧、自动判偏移、把档案写进本机 devices\。

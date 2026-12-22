@@ -11,6 +11,8 @@
   "old_bytes": 0,
   "cap_files": 0,
   "cap_bytes": 0,
+  "dump_files": 0,
+  "dump_bytes": 0,
   "pack_files": 2,
   "pack_bytes": 12034,
   "pack_names": [

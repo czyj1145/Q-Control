@@ -2251,14 +2251,17 @@ public partial class AboutView : UserControl
         if (u.OldFiles is { } of && of > 0) parts.Add(Loc.T($"轮转旧档 {of} 个（{Humanize.TryBytes(u.OldBytes)}）"));
         if (u.CapFiles is { } cf && cf > 0) parts.Add(Loc.T($"区间导出 {cf} 个（{Humanize.TryBytes(u.CapBytes)}）"));
         if (u.CrashFiles is { } crf && crf > 0) parts.Add(Loc.T($"崩溃现场 {crf} 个（{Humanize.TryBytes(u.CrashBytes)}）"));
+        if (u.DumpFiles is { } df && df > 0) parts.Add(Loc.T($"界面转储 {df} 个（{Humanize.TryBytes(u.DumpBytes)}）"));
         if (packFiles > 0) parts.Add(Loc.T($"采集包 {packFiles} 个（{Humanize.TryBytes(packBytes)}）"));
         // 机型档案**不在**"共 N 个文件"里（那在 devices\，不在这条目录下）：单独说
         if (u.ProfileFiles is { } pf && pf > 0)
             parts.Add(Loc.T($"机型档案 {pf} 个（{Humanize.TryBytes(u.ProfileBytes)}，另存）"));
         LogUsage.Text = string.Join(" · ", parts);
-        LogUsage.ToolTip = u.ProfileFiles is { } n && n > 0
-            ? u.Dir + Loc.T("\n机型档案：") + u.ProfileDir
-            : u.Dir;
+        var tip = u.Dir ?? "";
+        if (u.ProfileFiles is { } n && n > 0) tip += Loc.T("\n机型档案：") + u.ProfileDir;
+        if (u.DumpFiles is { } dfn && dfn > 0)
+            tip += Loc.T("\n界面转储（ui-stall-*.dmp）只保留最近 2 份，更早的自动清理");
+        LogUsage.ToolTip = tip;
 
         // 日志清空了但还留着采集包 / 本机档案时按钮仍要可点 —— 否则"清理它们"没有入口
         ClearButton.IsEnabled = logFiles > 0 || packFiles > 0 || (u.ProfileFiles ?? 0) > 0;
@@ -2433,7 +2436,7 @@ public partial class AboutView : UserControl
         var logFiles = usage.Files ?? 0;
         var logText = Loc.T($"日志：{logFiles} 个文件，合计 {Humanize.TryBytes(usage.Bytes) ?? "0 B"}{cap}。\n")
                       + Loc.T("会删掉 logs 目录里的日志文件：当天与历史日志（cc-*.log）、轮转旧档（cc-*.old.log）、")
-                      + Loc.T("区间记录导出（capture-*.log）、崩溃现场（crash-*.log）。正在写的那份当天日志也会被清掉，随后立刻新建一份空的继续写。");
+                      + Loc.T("区间记录导出（capture-*.log）、崩溃现场（crash-*.log）、界面转储（ui-stall-*.dmp）。正在写的那份当天日志也会被清掉，随后立刻新建一份空的继续写。");
 
         var profFiles = usage.ProfileFiles ?? 0;
         var profCleanable = usage.ProfileCleanable != false;
@@ -2518,7 +2521,7 @@ public partial class AboutView : UserControl
                 var profFreed = Long(result.Raw?["profiles_freed"]);
 
                 // 回执要把"删了几类"说全 —— 只报日志会让用户以为采集包还躺在那里
-                var what = new List<string> { Loc.T($"{deleted} 个日志") };
+                var what = new List<string> { Loc.T($"{deleted} 个日志/转储") };
                 if (packDeleted > 0) what.Add(Loc.T($"{packDeleted} 个采集包"));
                 if (profDeleted > 0) what.Add(Loc.T($"{profDeleted} 个机型档案"));
 
