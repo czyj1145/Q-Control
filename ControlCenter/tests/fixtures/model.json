@@ -181,6 +181,7 @@
   },
   "perf": {
    "auto_office_on_battery": true,
+   "follow_power_plan": true,
    "modes": {
     "office": {
      "dat2": 2,

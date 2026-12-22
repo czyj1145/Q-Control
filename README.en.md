@@ -42,7 +42,7 @@ On unadapted models, EC reads and writes are disabled (not a single byte is sent
 ## Features
 
 - **Fan curves**: automatic takeover or fixed manual speed; separate curves for the three modes, with CPU / GPU channels controlled by their own temperatures. Control returns to EC by default; enable "Custom fan" to take over. Auto-recovers every 30 seconds on failure; tri-fan models get an extra SYS channel.
-- **Performance modes**: Office / Game / Beast, linked to APMD. Switches only vendor-created Windows power plans with the mode; built-in or custom plans (including renamed copies) stay untouched. Automatically switches to Office on battery and restores when plugged back in.
+- **Performance modes**: Office / Game / Beast, linked to APMD. Switching the mode also switches the matching Windows power plan; turn off the "Switch power plan with system mode" switch on the Performance page to isolate this link. Automatically switches to Office on battery and restores when plugged back in.
 - **CPU power profiles**: three profiles (1 / 2 / 3) stored independently of system modes, master switch off by default. Intel models adjust PL1 / PL2 and six voltage offsets; AMD is experimental, currently verified only on Colorful R16 Pro (Ryzen 7 8745HX / DP118) with SPL / sPPT / fPPT; other AMD models are read-only.
 - **Display brightness**: internal display only, via system WMI, no administrator required; brightness is saved per power plan.
 - **GPU mode**: Hybrid / Discrete GPU only / Integrated GPU only (GFXT, takes effect after restart). **GPU overclocking**: core and VRAM offsets via NVML (P0 state only).

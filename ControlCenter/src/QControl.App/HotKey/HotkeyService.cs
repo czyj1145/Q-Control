@@ -196,8 +196,7 @@ internal sealed class HotkeyService : IDisposable
     private string? _cbwmiError;
 
     public HotkeyService(EcHal ec, FanCurveEngine fan, ModelStore model, OsdWindow osd,
-                         Func<bool> vendorUiRunning, Func<bool>? probing = null,
-                         Func<IReadOnlyList<Guid>>? oemPlanGuids = null)
+                         Func<bool> vendorUiRunning, Func<bool>? probing = null)
     {
         _ec = ec;
         _fan = fan;
@@ -205,14 +204,7 @@ internal sealed class HotkeyService : IDisposable
         Osd = osd;
         _vendorUiRunning = vendorUiRunning;
         _probing = probing ?? (static () => false);
-        _oemPlanGuids = oemPlanGuids ?? (static () => []);
     }
-
-    /// <summary>
-    /// 原厂方案的 GUID 白名单（机型档案 `power.oem_plans`）：FN 换档时判「当前计划是不是原厂那条」
-    /// 用，与界面按钮 / 后端自动切档同一个判据（<see cref="QControl.Core.Power.PowerPlanFollow"/>）。
-    /// </summary>
-    private readonly Func<IReadOnlyList<Guid>> _oemPlanGuids;
 
     /// <summary>
     /// 采集/观察是否正在进行（`AdoptStep &gt; 0 || Observing`）。
@@ -1041,9 +1033,8 @@ internal sealed class HotkeyService : IDisposable
     /// <summary>
     /// 切档后把 Windows 电源计划切到该档位配置的那一个（找不到/已是它则什么都不做）。
     ///
-    /// 2026-12-13 起**有条件**：当前用的计划不在原厂那套（办公 / 游戏 / 高性能）里就保留不动 ——
-    /// 用户按 FN 换了档，不该把手里的「平衡」「节能」或自建方案一起换掉。
-    /// 判据与界面按钮 / 后端自动切档是同一个函数（<see cref="QControl.Core.Power.PowerPlanFollow"/>）。
+    /// 受隔离开关 `presets.perf.follow_power_plan`（默认开）控制：关掉 = FN 换档也不动电源计划，
+    /// 与界面按钮 / 后端自动切档同一个开关。
     /// </summary>
     private void FollowPowerPlan(string key)
     {
@@ -1052,6 +1043,11 @@ internal sealed class HotkeyService : IDisposable
 
         try
         {
+            // 隔离开关（presets.perf.follow_power_plan，缺省开）：关掉 = FN 换档也不动电源计划
+            if (!QControl.Core.Devices.Device.Truthy(
+                    _model.Get(JsonValue.Create(true), "perf", "follow_power_plan")))
+                return;
+
             var want = S(_model.Get("perf", "modes", key, "plan"))?.Trim();
             if (string.IsNullOrEmpty(want)) return;
 
@@ -1064,16 +1060,10 @@ internal sealed class HotkeyService : IDisposable
             //    同一个档位会因为触发路径不同（按 FN / 点界面 / 拔电自动切）落到不同计划，
             //    排障时对不上时间线（2026-11-26 审查）。
             var candidates = plans.OfType<JsonObject>()
-                .Select(p => new QControl.Core.Power.PlanRow(S(p["guid"]), S(p["name"]), S(p["source"])))
+                .Select(p => (Guid: S(p["guid"]), Name: S(p["name"])))
                 .ToList();
 
-            var modeNames = QControl.Core.Power.PowerPlanFollow.ModePlanNames(
-                _model.Get("perf", "modes")?.DeepClone());
-            if (!QControl.Core.Power.PowerPlanFollow.ShouldFollow(
-                    candidates, active, modeNames, _oemPlanGuids()))
-                return;
-
-            var guid = PowerPlans.PickByName(candidates.Select(c => (c.Guid, c.Name)), want, active, out _);
+            var guid = PowerPlans.PickByName(candidates, want, active, out _);
             if (string.IsNullOrEmpty(guid)) return;
             if (string.Equals(guid, active, StringComparison.OrdinalIgnoreCase)) return;
 

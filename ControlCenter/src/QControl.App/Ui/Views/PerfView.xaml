@@ -322,9 +322,21 @@
               </Grid>
             </StackPanel>
 
-            <!-- ④ 电源计划（原来「电源与电池」卡并进来的。2026-12-13 起与切模式**解耦**：
-                 只有当前方案是原厂创建的那几条**本身**才跟着档位换，判据在 schemes 的 GUID 上） -->
+            <!-- ④ 电源计划（原来「电源与电池」卡并进来的）
+                 ⚠️ 2026-12-22 用户要求：在 CPU 配置与「电源计划」标题之间加一颗隔离开关 ——
+                    关掉后切系统模式（点档 / FN 键 / 自动切档 / 开机恢复）一律不再动电源计划。
+                    真源 presets.perf.follow_power_plan（默认开）；点击不改 IsOn，由 SyncFollowRow 回填真值。 -->
             <StackPanel Grid.Row="6">
+              <DockPanel x:Name="FollowPlanRow" LastChildFill="True" Margin="0,0,0,10">
+                <ctrl:SwitchButton x:Name="FollowPlanSwitch" DockPanel.Dock="Right"
+                                   Style="{StaticResource SwitchButton}"
+                                   VerticalAlignment="Center"
+                                   Click="FollowPlanSwitch_Click"
+                                   ToolTip="{loc:T X0246}"/>
+                <TextBlock Text="{loc:T X0245}" Style="{StaticResource RowLabel}"
+                           VerticalAlignment="Center"
+                           ToolTip="{loc:T X0246}"/>
+              </DockPanel>
               <TextBlock Text="{loc:T X0184}" Style="{StaticResource RowLabel}" Margin="0,0,0,6"
                          ToolTip="{loc:T X0183}"/>
               <StackPanel x:Name="PlansHost"/>

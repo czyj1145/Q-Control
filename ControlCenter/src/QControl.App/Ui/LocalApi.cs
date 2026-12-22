@@ -272,7 +272,7 @@ internal sealed class LocalApi
 
     /// <summary>
     /// `GET /api/history` 的进程内等价物。按 <see cref="AppState.HistoryVersion"/> 缓存：
-    /// 缓冲没变就直接复用上次的 DTO，省掉"重拼 150 点 + 反序列化"这一整套。
+    /// 缓冲没变就直接复用上次的 DTO，省掉"重新复制整个历史窗口"这一整套。
     /// 历史一秒才涨一个点，而界面也是一秒刷一次 —— 不缓存等于每秒白做一份无用功。
     /// </summary>
     public HistoryDto? History()
@@ -283,7 +283,7 @@ internal sealed class LocalApi
         if (version == _lastHistVersion && _lastHistory is not null) return _lastHistory;
         try
         {
-            var dto = JsonSerializer.Deserialize<HistoryDto>(_state.History(), ApiResponse.JsonOptions);
+            var dto = _state.HistoryForUi();
             _lastHistory = dto;
             _lastHistVersion = version;
             return dto;
@@ -654,19 +654,6 @@ internal sealed class LocalApi
             ? s : null;
 
     /// <summary>
-    /// 三档映射的计划名 —— 判「当前计划是不是原厂那套」用（<see cref="QControl.Core.Power.PowerPlanFollow"/>）。
-    /// 键序固定，所以日志里的顺序稳定；空值由判据那边丢掉。
-    /// </summary>
-    public List<string?> PerfPlanNames()
-        => QControl.Core.Model.ModeBundle.Keys.Select(k => PerfPlan(k)).ToList();
-
-    /// <summary>
-    /// 原厂方案的 GUID 白名单（机型档案 `power.oem_plans`）。空表 = 档案没记 ⇒ 判据走兜底。
-    /// </summary>
-    public IReadOnlyList<Guid> OemPlanGuids()
-        => _state?.Current.OemPlanGuids ?? [];
-
-    /// <summary>
     /// 显卡模式的名字（model.json 的 presets.gfx.modes[码]）。
     /// 三档语义已实测标定，配置缺失时有兜底 —— 不会露出空字符串。
     /// </summary>
@@ -705,6 +692,16 @@ internal sealed class LocalApi
     /// </summary>
     public bool AutoOfficeOnBattery
         => _state?.Model.Get("perf", "auto_office_on_battery") is JsonNode n
+            ? QControl.Core.Devices.Device.Truthy(n)
+            : true;
+
+    /// <summary>
+    /// 切系统模式时同步切换电源计划（`presets.perf.follow_power_plan`）。
+    /// **缺省为开** —— 与 `presets.default.json` 一致；关掉 = 隔离：切模式只改性能档，
+    /// 不再动 Windows 电源计划（手动点下面的计划照常）。
+    /// </summary>
+    public bool FollowPowerPlan
+        => _state?.Model.Get("perf", "follow_power_plan") is JsonNode n
             ? QControl.Core.Devices.Device.Truthy(n)
             : true;
 

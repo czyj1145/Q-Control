@@ -115,6 +115,14 @@ public sealed partial class AppState
         => Truthy(_model.Get(JsonValue.Create(true), "perf", "auto_office_on_battery"));
 
     /// <summary>
+    /// `presets.perf.follow_power_plan`：切系统模式时要不要同步切换 Windows 电源计划。
+    /// **默认开**（与 `presets.default.json` 一致）；关掉 = 隔离 —— 拔电自动切档、进程联动、
+    /// 开机恢复这些后端路径一律不再动电源计划（界面手动切档与 FN 键在各自入口同样看这个键）。
+    /// </summary>
+    public bool FollowPowerPlan
+        => Truthy(_model.Get(JsonValue.Create(true), "perf", "follow_power_plan"));
+
+    /// <summary>
     /// "拔电前那一档"：内存优先，其次**落盘的那笔账**（`reason="ac"`）。
     ///
     /// <para>
@@ -412,13 +420,18 @@ public sealed partial class AppState
     /// 跟着档位切 Windows 电源计划（`presets.perf.modes[档].plan`）。
     /// 失败只记日志：计划没切到位不该把"模式已切好"这件事报成失败。
     ///
-    /// 2026-12-13 起**有条件**：当前用的计划不在原厂那套（档位映射自己那三条）里就保留不动 ——
-    /// 判据在 <see cref="PowerPlanFollow"/>，与界面 / FN 键两条路同一个函数。
+    /// 受性能页的「切模式时同步切换电源计划」开关控制（`presets.perf.follow_power_plan`，默认开）：
+    /// 关掉即隔离 —— 切档只写 EC，电源计划原样保留。与界面 / FN 键两条路同一个开关。
     /// </summary>
     private void SyncPlanFor(string modeKey)
     {
         var want = Str(_model.Get("perf", "modes", modeKey, "plan"))?.Trim();
         if (string.IsNullOrEmpty(want)) return;
+        if (!FollowPowerPlan)
+        {
+            Console.WriteLine(Loc.T($"[perf] 电源计划联动已隔离，保留当前计划（只切了「{ModeLabelOf(modeKey)}」）"));
+            return;
+        }
 
         try
         {
@@ -429,23 +442,11 @@ public sealed partial class AppState
             // 以前的写法是"遇到第一个同名就 break" ⇒ 切到哪条取决于 powercfg 的输出顺序。
             var candidates = plans["plans"] is JsonArray list
                 ? list.OfType<JsonObject>()
-                      .Select(po => new PlanRow(Str(po["guid"]), Str(po["name"]), Str(po["source"])))
+                      .Select(po => (Guid: Str(po["guid"]), Name: Str(po["name"])))
                       .ToList()
                 : [];
 
-            // 系统模式与电源计划解耦：只有当前方案是**原厂那几条本身**才跟着切，别的（系统自带
-            // 平衡 / 节能、用户自建 —— 名字起得一样也不算）一个字节都不动。
-            if (!PowerPlanFollow.ShouldFollow(candidates, active, ModePlanNames(), Current.OemPlanGuids))
-            {
-                var cur = PowerPlanFollow.ActiveName(candidates, active);
-                Console.WriteLine(cur is null
-                    ? Loc.T($"[perf] 读不到当前电源计划，保留不动（只切了「{ModeLabelOf(modeKey)}」）")
-                    : Loc.T($"[perf] 当前电源计划是「{cur}」，不是原厂那条，保留不动")
-                      + Loc.T($"（只切了「{ModeLabelOf(modeKey)}」，原有计划名「{want}」）"));
-                return;
-            }
-
-            var guid = PowerPlans.PickByName(candidates.Select(c => (c.Guid, c.Name)), want, active, out var matches);
+            var guid = PowerPlans.PickByName(candidates, want, active, out var matches);
 
             if (guid is null)
             {
@@ -469,15 +470,6 @@ public sealed partial class AppState
             Console.Error.WriteLine(Loc.T("[perf] 切电源计划异常：") + e.Message);
         }
     }
-
-    /// <summary>
-    /// 档位映射里的计划名（`perf.modes[档].plan`）—— 判"当前计划是不是原厂那套"用。
-    ///
-    /// 取**副本**：`Get` 给的是活引用，而切档 / 采集会在别的线程原地改这棵树
-    /// （遍历一棵正在被改的 `JsonObject` 会读到半棵）。
-    /// </summary>
-    private List<string> ModePlanNames()
-        => PowerPlanFollow.ModePlanNames(_model.Get("perf", "modes")?.DeepClone());
 
     /// <summary>目标档位在配置里的 APMD 值（读回校验用；没有配置就给 null = 不做数值比对）。</summary>
     private int? ApmdOf(string modeKey)

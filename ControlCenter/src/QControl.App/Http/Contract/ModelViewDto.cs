@@ -274,6 +274,7 @@ public sealed class ModelViewPresetsGfxModesN3Dto
 public sealed class ModelViewPresetsPerfDto
 {
     [JsonPropertyName("auto_office_on_battery")] public bool? AutoOfficeOnBattery { get; init; }
+    [JsonPropertyName("follow_power_plan")] public bool? FollowPowerPlan { get; init; }
     [JsonPropertyName("last_mode")] public string? LastMode { get; init; }
     [JsonPropertyName("modes")] public ModelViewPresetsPerfModesDto? Modes { get; init; }
 }

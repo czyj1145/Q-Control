@@ -126,6 +126,10 @@ public partial class PerfView : UserControl
     private SwitchButton? _autoSwitch;
     private bool _autoBusy;
 
+    // ---- 切模式时同步切换电源计划（presets.perf.follow_power_plan）----
+    /// <summary>隔离开关正在保存（防连点）。</summary>
+    private bool _followPlanBusy;
+
 
     /// <summary>本机有没有电池（null = 还没有快照）：没有就不摆这一行。</summary>
     private bool? _battPresent;
@@ -346,6 +350,7 @@ public partial class PerfView : UserControl
             RefreshPlans();
             RefreshOc();
             SyncAutoRow();
+            SyncFollowRow();
             RefreshBrightness();
         };
     }
@@ -362,6 +367,7 @@ public partial class PerfView : UserControl
         RefreshPlans();
         RefreshOc();
         SyncAutoRow();
+        SyncFollowRow();
         RefreshBrightness();
     }
 
@@ -532,6 +538,7 @@ public partial class PerfView : UserControl
         GfxBlock.Visibility = hasGfx ? Visibility.Visible : Visibility.Collapsed;
         if (hasGfx) BuildGfx(gfxCodes, verified, declared, accepted ?? []);
         SyncAutoRow();
+        SyncFollowRow();
     }
 
     // ================================================================ 系统模式（写）
@@ -647,27 +654,21 @@ public partial class PerfView : UserControl
         var plan = PlanOutcome.Missing;
         try
         {
+            // 隔离联动（presets.perf.follow_power_plan，默认开）：关掉后切档只写 EC，电源计划原样保留。
+            // 手动点下面的计划行不走这里，照常能切。
+            if (!_api.FollowPowerPlan) return (true, null, PlanOutcome.Isolated);
+
             var plans = _api.Plans();
             if (plans is null) return (true, null, plan);
 
             var candidates = (plans.Plans ?? [])
-                .Select(x => new PlanRow(x.Guid, x.Name, x.Source))
+                .Select(x => (Guid: x.Guid, Name: x.Name))
                 .ToList();
-
-            // 2026-12-13：系统模式与电源计划解耦。只有当前方案是原厂那几条**本身**（GUID 对得上，
-            // 见机型档案的 power.oem_plans）才跟着切；系统自带、用户自建哪怕同名也不动。
-            // 判据与后端 SyncPlanFor 是同一个函数。
-            if (!PowerPlanFollow.ShouldFollow(candidates, plans.Active, _api.PerfPlanNames(), _api.OemPlanGuids()))
-            {
-                plan = PlanOutcome.Kept;
-                return (true, null, plan);
-            }
 
             // 同名多条（本机「高性能」有两条）由 PickByName 定：正在用的 > 系统自带 > 第一条。
             // 后端 SyncPlanFor 用的是同一个函数 —— 手动点按钮和自动跟档必须挑同一条，
             // 否则同一台机器上「点了按钮」和「切了档位」会落到两个不同计划上。
-            var guid = QControl.Hal.Sensors.PowerPlans.PickByName(
-                candidates.Select(c => (c.Guid, c.Name)), want, plans.Active, out _);
+            var guid = QControl.Hal.Sensors.PowerPlans.PickByName(candidates, want, plans.Active, out _);
             if (guid is null) return (true, null, plan);   // 没有同名计划：Missing
 
             // 已经是这个计划就别再 setactive：语义上是空操作，但 Windows 会整套重放
@@ -686,11 +687,11 @@ public partial class PerfView : UserControl
         return (true, null, plan);
     }
 
-    /// <summary>Toast 里那句话（三种"没切"必须能区分开，否则用户只能猜）。</summary>
+    /// <summary>Toast 里那句话（各种"没切"必须能区分开，否则用户只能猜）。</summary>
     private static string PlanNote(PlanOutcome plan) => plan switch
     {
         PlanOutcome.Switched => Loc.T("电源计划已切换"),
-        PlanOutcome.Kept => Loc.T("电源计划保持不变（当前不是原厂方案）"),
+        PlanOutcome.Isolated => Loc.T("电源计划保持不变（已隔离联动）"),
         PlanOutcome.Failed => Loc.T("电源计划切换失败（详见日志）"),
         _ => Loc.T("没找到同名电源计划"),
     };
@@ -701,10 +702,10 @@ public partial class PerfView : UserControl
         /// <summary>切到了该档映射的那条（或本来就在那条上）。</summary>
         Switched,
 
-        /// <summary>当前计划不是原厂那套 ⇒ 保留用户手里的那条。</summary>
-        Kept,
+        /// <summary>隔离开关关着（presets.perf.follow_power_plan=false）⇒ 不动电源计划。</summary>
+        Isolated,
 
-        /// <summary>当前是原厂那套，但列表里没有该档映射的同名计划。</summary>
+        /// <summary>列表里没有该档映射的同名计划。</summary>
         Missing,
 
         /// <summary>找到了，setactive 却没成功（只记日志，不把"模式已切好"报成失败）。</summary>
@@ -2714,8 +2715,8 @@ public partial class PerfView : UserControl
                 Content = content,
                 Style = (Style)FindResource("ModeCard"),
                 Margin = new Thickness(0),
-                // 2026-12-13：电源计划不再是"必跟"（只有当前那条是原厂方案本身才跟），文案别写成无条件
-                ToolTip = Loc.T("往 EC 的 APMD 下发该档位；当前用的是原厂那条方案时，一并切到该档对应的那条"),
+                // 开关开着时切档会一并切到该档对应的电源计划（开关关掉即隔离），文案别写成无条件
+                ToolTip = Loc.T("往 EC 的 APMD 下发该档位；开关开着时一并切到该档对应的电源计划"),
             };
             var number = spec.Number;
             button.Click += (_, _) => OnModeClick(spec.Key, number);
@@ -2831,6 +2832,49 @@ public partial class PerfView : UserControl
             _autoBusy = false;
             _autoSwitch.IsEnabled = true;
             SyncAutoRow();      // 成败都回到真值
+        }
+    }
+
+    // ================================================================ 电源计划联动隔离开关
+
+    /// <summary>
+    /// 按真值渲染「切模式时同步切换电源计划」那一行：状态来自配置，没有系统模式能力的机型整行收起
+    /// （切档本身就不存在，摆个开关没有意义）。点击不改 IsOn，成败都走这里回填。
+    /// </summary>
+    private void SyncFollowRow()
+    {
+        if (FollowPlanRow is null) return;
+        FollowPlanSwitch.IsOn = _api.FollowPowerPlan;
+        FollowPlanRow.Visibility = _hasPerf ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void FollowPlanSwitch_Click(object sender, RoutedEventArgs e)
+    {
+        if (_followPlanBusy) return;
+        var want = !FollowPlanSwitch.IsOn;     // 点击本身不改 IsOn，这里以当前真值取反
+
+        _followPlanBusy = true;
+        FollowPlanSwitch.IsEnabled = false;
+        try
+        {
+            var result = await Task.Run(() => _api.Post("/api/model/preset", new JsonObject
+            {
+                ["path"] = new JsonArray("perf", "follow_power_plan"),
+                ["value"] = want,
+            }));
+
+            Toast(result.Ok
+                    ? want
+                        ? Loc.T("已开启：切系统模式时同步切换电源计划")
+                        : Loc.T("已关闭：切系统模式不再改动电源计划")
+                    : result.Why(Loc.T("保存失败")),
+                result.Ok);
+        }
+        finally
+        {
+            _followPlanBusy = false;
+            FollowPlanSwitch.IsEnabled = true;
+            SyncFollowRow();      // 成败都回到真值
         }
     }
 

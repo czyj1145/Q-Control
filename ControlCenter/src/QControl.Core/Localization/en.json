@@ -547,7 +547,9 @@
     "{0}：EC 已下发 · {1}": "{0}: sent to EC · {1}",
     "授权失败": "Authorization failed",
     "电源计划已切换": "Power plan switched",
-    "电源计划保持不变（当前不是原厂方案）": "Power plan unchanged (current plan is not a vendor plan)",
+    "电源计划保持不变（已隔离联动）": "Power plan unchanged (link isolated)",
+    "已开启：切系统模式时同步切换电源计划": "Enabled: switching system modes also switches the power plan",
+    "已关闭：切系统模式不再改动电源计划": "Disabled: switching system modes no longer changes the power plan",
     "电源计划切换失败（详见日志）": "Failed to switch power plan (see logs)",
     "没找到同名电源计划": "No power plan with that name",
     "\n注意：\n": "\nNote:\n",
@@ -671,7 +673,7 @@
     "已开启：但当前偏移是 0，把滑块拖到想要的值点「应用」后才会被记住": "Enabled, but the current offset is 0; drag the sliders to the desired values and click \"Apply\" to remember them",
     "已开启：开机与睡眠唤醒时自动写回这组超频值": "Enabled: automatically writes this overclock back at boot and after sleep resume",
     "已关闭：开机不再自动应用超频": "Disabled: overclock will not be applied automatically at boot",
-    "往 EC 的 APMD 下发该档位；当前用的是原厂那条方案时，一并切到该档对应的那条": "Sends the mode to the EC APMD; if the current plan is a vendor plan, switches to the matching plan too",
+    "往 EC 的 APMD 下发该档位；开关开着时一并切到该档对应的电源计划": "Sends the mode to the EC APMD; with the switch on, switches to the matching power plan too",
     "拔电时自动切办公模式": "Switch to Office automatically on battery",
     "原厂控制中心就是这样：用电池时自动切到办公模式（省电、更安静），": "The vendor Control Center does this: on battery it switches to Office mode (more efficient, quieter),",
     "插回适配器再恢复成拔电前那一档。\n": "and restores the previous mode when the adapter is plugged back in.\n",
@@ -1259,7 +1261,7 @@
     "六路欠压写回 0 mV（不偏移），并清掉本档的自定义配置。功耗墙不复位 —— 三档的原厂墙没有可信出处；想拿回固件那一版就重启（MSR 是易失的）": "Writes all six offsets back to 0 mV (no offset) and clears this mode's custom profile. Power limits are not reset — vendor limits for the three modes have no trusted source; restart to get firmware values back (MSRs are volatile)",
     "调校有风险：功耗墙过高可能长期高温、缩短寿命，欠压过深可能蓝屏、掉盘 —— 小步试探，异常立刻复位，风险自担。": "Tuning is risky: high power limits can cause sustained heat and shorten lifespan; deep undervolt can cause blue screens or drive drops — test in small steps, reset immediately on instability, at your own risk.",
     "电源计划": "Power plans",
-    "切系统模式时，只有当前用的是原厂创建的那几条方案才会跟着换（按方案本身认，复制一份改成同名不算）；系统自带或自己新建的方案保持不变。": "When switching system modes, only vendor-created plans switch along (identified by the plan itself; a copy with the same name does not count); built-in or custom plans stay unchanged.",
+    "切系统模式时，按该档位同步切换 Windows 电源计划（按名称匹配同名计划）；关掉上方的联动开关后不再跟随。": "When switching system modes, switches the Windows power plan to the one mapped to that mode (matched by name); turn off the link switch above to stop following.",
     "取消重启": "Cancel restart",
     "取消已计划的重启（shutdown /a）。取消后显卡模式的值仍留在 EC 里，等你自己重启时才会生效": "Cancel the scheduled restart (shutdown /a). After cancelling, the GPU mode value stays in EC and takes effect when you restart manually",
     "超频有风险：偏移过大可能花屏、驱动重置或死机，长期高温缩短硬件寿命。滑块上限是驱动允许值，不等于本机能长期稳定 —— 小步试探，异常立刻复位，风险自担。": "Overclocking is risky: large offsets can cause artifacts, driver resets or freezes, and sustained heat shortens hardware life. Slider limits are driver-allowed values, not guaranteed stable on this machine — test in small steps, reset immediately on instability, at your own risk.",
@@ -2014,9 +2016,7 @@
     "距上次自动切换不到 5 秒（插头在反复通断？）": "less than 5 s since last auto switch (plug flickering?)",
     "[perf] {0}：恢复成 {1}（APMD={2}）": "[perf] {0}: restored to {1} (APMD={2})",
     "[perf] {0}，本来要切到「{1}」，跳过：{2}": "[perf] {0}, was about to switch to \"{1}\"; skipped: {2}",
-    "[perf] 读不到当前电源计划，保留不动（只切了「{0}」）": "[perf] cannot read current power plan; leaving unchanged (only switched \"{0}\")",
-    "[perf] 当前电源计划是「{0}」，不是原厂那条，保留不动": "[perf] current power plan is \"{0}\", not a vendor plan; leaving unchanged",
-    "（只切了「{0}」，原有计划名「{1}」）": " (only switched \"{0}\"; original plan name \"{1}\")",
+    "[perf] 电源计划联动已隔离，保留当前计划（只切了「{0}」）": "[perf] power plan link is isolated; keeping the current plan (only switched \"{0}\")",
     "[perf] 有 {0} 个同名「{1}」电源计划，用 {2}": "[perf] found {0} power plans named \"{1}\"; using {2}",
     "[perf] 开机恢复档位：{0} 秒内重试 ": "[perf] boot mode restore: retrying for ",
     "{0} 次仍未成功，这次开机不再重试": "{0} attempts without success; will not retry again this boot",
@@ -4052,8 +4052,8 @@
       "Cancel restart"
     ],
     "X0183": [
-      "切系统模式时，只有当前用的是原厂创建的那几条方案才会跟着换（按方案本身认，复制一份改成同名不算）；系统自带或自己新建的方案保持不变。",
-      "When switching system modes, only vendor-created plans switch along (identified by the plan itself; a copy with the same name does not count); built-in or custom plans stay unchanged."
+      "切系统模式时，按该档位同步切换 Windows 电源计划（按名称匹配同名计划）；关掉上方的联动开关后不再跟随。",
+      "When switching system modes, switches the Windows power plan to the one mapped to that mode (matched by name); turn off the link switch above to stop following."
     ],
     "X0184": [
       "电源计划",
@@ -4298,6 +4298,14 @@
     "X0244": [
       "神光同步：全同步总开关，开启后键盘分区、Logo 灯与尾灯全部同色（改任意一路颜色其余一起变；灯效各随其灯）",
       "Aura Sync: all-sync switch; when on, keyboard zones, Logo light and rear light share one color (changing any target updates all; effects stay per light)"
+    ],
+    "X0245": [
+      "切模式时同步切换电源计划",
+      "Switch power plan with system mode"
+    ],
+    "X0246": [
+      "开启：切系统模式时，按该档位同步切换 Windows 电源计划。\n关闭（隔离）：切系统模式只改性能档，不再动电源计划；手动点下面的计划仍然照常切换。",
+      "On: switching the system mode also switches the Windows power plan for that mode.\nOff (isolated): switching the system mode only changes the performance mode and leaves the power plan alone; clicking a plan below still works as usual."
     ]
   },
   "phrases": {
