@@ -139,13 +139,13 @@ public sealed class GfxSwitchJournal
 
     private void Write(JsonObject n)
     {
+        var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             var dir = System.IO.Path.GetDirectoryName(_path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
             // 名字带 GUID：多个实例同时切换时不能共用同一个临时文件。
-            var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(tmp, n.ToJsonString(new System.Text.Json.JsonSerializerOptions
             {
                 WriteIndented = true,
@@ -155,7 +155,8 @@ public sealed class GfxSwitchJournal
         }
         catch
         {
-            // 写不上 = 下次判不了，不影响本次切换本身
+            // 写不上 = 下次判不了，不影响本次切换本身；半成品收掉，别越积越多
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
         }
     }
 

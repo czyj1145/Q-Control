@@ -223,6 +223,7 @@ public sealed class GfxModeMemo
 
     private void Save()
     {
+        var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             var dir = System.IO.Path.GetDirectoryName(_path);
@@ -239,7 +240,6 @@ public sealed class GfxModeMemo
             // 跨进程锁由调用方（WithLock）持有，覆盖"重读 → 改 → 写"整段，不只保护替换这一步。
             // 先写临时文件再替换：写一半掉电别把旧记录毁掉。
             // 临时名带 GUID —— 固定 `.tmp` 会被另一个实例同时写花。
-            var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
             {
                 WriteIndented = true,
@@ -249,7 +249,8 @@ public sealed class GfxModeMemo
         }
         catch
         {
-            // 目录不可写 / 被杀软锁住：静默放弃，下次写入成功时还会再试
+            // 目录不可写 / 被杀软锁住：静默放弃，下次写入成功时还会再试；半成品收掉，别越积越多
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
         }
     }
 

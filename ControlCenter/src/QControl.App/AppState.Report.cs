@@ -942,6 +942,8 @@ public sealed partial class AppState
         // 媒体键钩子必须**显式摘**：它是全局钩子，留着会让进程退出后的一小段时间里
         // 媒体键仍走我们的回调（那时代码已经没了）。
         try { _mediaKeys.Dispose(); } catch { /* 退出路径不抛 */ }
+        // OSD 窗口拿的是自己的消息线程与事件句柄；不收会留到进程退出（还会错过 join 的退出收尾）
+        try { _osd.Dispose(); } catch { /* 退出路径不抛 */ }
         // 卸键盘钩子（纯 Win32，不碰 EC）：留着它退出后进程一小段时间里 Win 键还是死的
         try { _winLock.Dispose(); } catch { /* 退出路径不抛 */ }
         // ⚠️ EC 方案的锁**不会**随进程消失（那正是它与钩子的区别）⇒ 退出时主动解锁。
@@ -969,6 +971,8 @@ public sealed partial class AppState
         _ec.Dispose();
         // 历史档收句柄：最后一行已经 flush 过，这里只是把文件关干净（下次启动追加）
         try { HistoryStore.Close(); } catch { /* 退出路径不抛 */ }
+        // 唤醒事件带内核句柄：采样线程已退出，此时才释放
+        try { _wake.Dispose(); } catch { /* 退出路径不抛 */ }
     }
 }
 

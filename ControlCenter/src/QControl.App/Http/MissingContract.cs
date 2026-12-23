@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using QControl.App.Http.Contract;
@@ -59,7 +60,9 @@ internal static class MissingContract
         ["/api/guard"] = """{"ok":true,"enabled":true,"level":"unknown","alarms":[],"events":[],"error":"实时数据暂不可用"}""",
     };
 
-    private static readonly Dictionary<string, byte[]> Cache = new(StringComparer.Ordinal);
+    // HTTP 线程并发取缺测响应：普通 Dictionary 的懒写入会互相破坏（丢条目 / 抛异常），
+    // 用并发字典让首次构造只发生一次、后续命中无锁读。
+    private static readonly ConcurrentDictionary<string, byte[]> Cache = new(StringComparer.Ordinal);
 
     /// <summary>
     /// 取该端点的缺测表达。返回 null = 这个端点没有注册契约（不该发生，

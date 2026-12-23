@@ -207,6 +207,7 @@ public sealed class FanRpmScaleMemo
 
     private void Save()
     {
+        var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             var dir = System.IO.Path.GetDirectoryName(_path);
@@ -221,7 +222,6 @@ public sealed class FanRpmScaleMemo
 
             // 跨进程锁由调用方（WithLock）持有，覆盖"重读 → 改 → 写"整段，不只保护替换这一步。
             // 临时名带 GUID —— 固定 `.tmp` 会被两个实例同时写花（与 GfxModeMemo 同一条规矩）。
-            var tmp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(tmp, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
             {
                 WriteIndented = true,
@@ -231,7 +231,8 @@ public sealed class FanRpmScaleMemo
         }
         catch
         {
-            // 目录不可写 / 被杀软锁住：静默放弃
+            // 目录不可写 / 被杀软锁住：静默放弃；半成品收掉，别越积越多
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
         }
     }
 
