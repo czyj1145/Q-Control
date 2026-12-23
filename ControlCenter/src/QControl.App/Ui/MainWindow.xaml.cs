@@ -294,7 +294,8 @@ public partial class MainWindow : Window
 
         // 主题必须在 InitializeComponent 之前定下来：XAML 里的 DynamicResource 会在加载时
         // 先解析一遍，字典里还没有键就会一路空着（不报错，但首帧是白的）。
-        UiTheme.Load(themeOverride ?? api.SavedTheme);
+        var preferences = api.WindowPreferences(themeOverride);
+        UiTheme.Load(preferences.Theme);
 
         InitializeComponent();
         // ⚠️ 调色板不是"灌进窗口"就完事：页面（SysView / HardwareView …）里 cs 现建的
@@ -314,7 +315,7 @@ public partial class MainWindow : Window
         //    把默认页传下去会让用户每次点托盘都被拽回启动页。
         ShowPage(startPage is not null && Meta.ContainsKey(startPage)
             ? startPage
-            : _api.SavedStartPage is { } saved && Meta.ContainsKey(saved) ? saved : "dash");
+            : preferences.Page is { } saved && Meta.ContainsKey(saved) ? saved : "dash");
 
         // ⚠️ 优先级必须是 Normal，**不能是 Background**（2026-12-13 改）：
         //    `Background` 的语义是"等所有更高优先级的工作都清空了再跑"，而 WPF 的
@@ -390,7 +391,8 @@ public partial class MainWindow : Window
         };
         // 被点一下 / 从别的窗口切回来 = 一定有人在看：立刻补一帧。
         // 这同时是"窗口状态被判成最小化、其实人正看着"那条误判的自愈入口（见 Watched）。
-        Activated += (_, _) => OnTick(null, EventArgs.Empty);
+        // 首次激活时由 Loaded 填充首帧，避免重复请求和绘制。
+        Activated += (_, _) => { if (_timer.IsEnabled) OnTick(null, EventArgs.Empty); };
     }
 
     /// <summary>
@@ -937,9 +939,7 @@ public partial class MainWindow : Window
         }
         _skippedTicks = 0;
 
-        // 窗口开着还在看 = 采样线程要继续出全量快照（关窗后走精简档）
-        _api.KeepUiAlive();
-
+        // Status 已在后台续订全量快照，每次刷新只需一次请求。
         // 下面每一段都打一个步骤标记：界面线程卡死之后，只有这些标记能说明"停在哪一段之后"
         //（见 UiHeartbeat；一个 Phase 分不清"卡在这一段里"与"下一段根本没开始"）。
         UiHeartbeat.Step(Loc.T("刷新:读快照"));

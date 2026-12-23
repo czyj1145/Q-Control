@@ -309,7 +309,12 @@ internal sealed partial class LocalApi
     /// </summary>
     public HistoryDto? History()
     {
-        if (UiBridge.Connected) return RemoteHistory();
+        if (UiBridge.Connected)
+        {
+            _historyWarmup?.GetAwaiter().GetResult();
+            _historyWarmup = null;
+            return RemoteHistory();
+        }
         if (_state is null) return null;
 
         var version = _state.HistoryVersion;

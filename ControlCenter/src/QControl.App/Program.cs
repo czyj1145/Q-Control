@@ -52,6 +52,13 @@ internal static class Program
         if (argv is ["--ui-child", var pipe, var parent])
             return int.TryParse(parent, out var pid) ? UiBridge.RunChild(pipe, pid) : 2;
 
+        return RunBackend(argv);
+    }
+
+    // 界面子进程不需要编译或解析后台启动路径上的类型。
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int RunBackend(string[] argv)
+    {
         // ------------------------------------------------------------ 文件日志
         // 开机自启走 `QControl.exe --tray`（WinExe，**没有控制台**），
         // `Console.WriteLine` 全进黑洞 —— 开机那几十秒「接管成功没有 / 传感器起来没有」

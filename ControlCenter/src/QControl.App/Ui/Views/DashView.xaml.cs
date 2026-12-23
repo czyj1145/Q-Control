@@ -192,12 +192,26 @@ public partial class DashView : UserControl
     /// </summary>
     private void RenderAvg(List<HistoryPointsItemDto>? points)
     {
-        Avg(AvgCpuT, AvgCpuTv, Mean(points, p => p.CpuT), "F0", " °C");
-        Avg(AvgGpuT, AvgGpuTv, Mean(points, p => p.GpuT), "F0", " °C");
-        Avg(AvgFan, AvgFanv, Mean(points, p => p.Fan), "F0", " RPM");
-        Avg(AvgFan2, AvgFan2v, Mean(points, p => p.Fan2), "F0", " RPM");
-        Avg(AvgCpuP, AvgCpuPv, Mean(points, p => p.CpuP), "F1", " W");
-        Avg(AvgGpuP, AvgGpuPv, Mean(points, p => p.GpuP), "F1", " W");
+        // 长时间窗每次有数千个点。一次遍历，六个通道分别忽略缺失值。
+        Mean cpuT = default, gpuT = default, fan = default, fan2 = default, cpuP = default, gpuP = default;
+        if (points != null)
+        {
+            foreach (var p in points)
+            {
+                cpuT.Add(p.CpuT);
+                gpuT.Add(p.GpuT);
+                fan.Add(p.Fan);
+                fan2.Add(p.Fan2);
+                cpuP.Add(p.CpuP);
+                gpuP.Add(p.GpuP);
+            }
+        }
+        Avg(AvgCpuT, AvgCpuTv, cpuT.Value, "F0", " °C");
+        Avg(AvgGpuT, AvgGpuTv, gpuT.Value, "F0", " °C");
+        Avg(AvgFan, AvgFanv, fan.Value, "F0", " RPM");
+        Avg(AvgFan2, AvgFan2v, fan2.Value, "F0", " RPM");
+        Avg(AvgCpuP, AvgCpuPv, cpuP.Value, "F1", " W");
+        Avg(AvgGpuP, AvgGpuPv, gpuP.Value, "F1", " W");
     }
 
     /// <summary>写一格平均值：没有数就整块（含色条）收起，而不是显示一个空的色条。</summary>
@@ -212,24 +226,17 @@ public partial class DashView : UserControl
         cell.Visibility = Visibility.Visible;
     }
 
-    /// <summary>窗口内平均值；一个有效点都没有 ⇒ null（调用方据此整项不显示）。</summary>
-    private static double? Mean(List<HistoryPointsItemDto>? points, Func<HistoryPointsItemDto, long?> pick)
-        => points is null ? null : Average(points.Select(p => (double?)pick(p)));
-
-    private static double? Mean(List<HistoryPointsItemDto>? points, Func<HistoryPointsItemDto, double?> pick)
-        => points is null ? null : Average(points.Select(pick));
-
-    private static double? Average(IEnumerable<double?> values)
+    private struct Mean
     {
-        var sum = 0.0;
-        var n = 0;
-        foreach (var v in values)
+        private double _sum;
+        private int _count;
+        public void Add(double? value)
         {
-            if (v is not double d) continue;
-            sum += d;
-            n++;
+            if (value is not double v) return;
+            _sum += v;
+            _count++;
         }
-        return n == 0 ? null : sum / n;
+        public readonly double? Value => _count == 0 ? null : _sum / _count;
     }
 
     /// <summary>

@@ -15,6 +15,8 @@ internal static class UiHost
 
     internal static int RunSession(string? page)
     {
+        // 界面和托盘各有自己的静态状态。建页后的堆回收检查依赖此标记。
+        Mem.MemTrim.NoteUiOpen();
         try { RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly; } catch { }
         while (true)
         {
@@ -97,8 +99,10 @@ internal static class UiHost
 
     private static void Run(string? page)
     {
+        var api = new LocalApi(null);
+        api.PrepareWindow(page);
         UiTheme.ResetPalette();
-        var window = new MainWindow((AppState?)null, page);
+        var window = new MainWindow(api, page);
         window.Closed += (_, _) =>
         {
             lock (Gate) _window = null;

@@ -7,6 +7,9 @@ internal static class UiBridgeCheck
     {
         using var deadline = new Timer(_ => Environment.Exit(7), null, 15000, Timeout.Infinite);
         var api = new LocalApi(null);
+        api.PrepareWindow(null);
+        var (theme, page) = api.WindowPreferences();
+        if (theme != api.SavedTheme || page != api.SavedStartPage) return 8;
         if (api.HasState || api.Status(true) != null || api.History() != null) return 3;
         if (api.Post("/api/app/quit").Ok) return 4;
         try { UiBridge.Call<bool>("UnknownOperation"); return 5; }

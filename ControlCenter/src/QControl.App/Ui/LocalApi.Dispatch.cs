@@ -77,6 +77,33 @@ internal sealed partial class LocalApi
         }
     }
 
+    // 与 WPF 构造并行读取启动偏好。只在首次读取时消费，设置页仍读取实时值。
+    private Task<(string Theme, string? Page)>? _startup;
+    private Task? _historyWarmup;
+    internal void PrepareWindow(string? requestedPage)
+    {
+        if (!UiBridge.Connected) return;
+        _startup = Task.Run(() => UiBridge.Call<(string, string?)>("$preferences"));
+        if (!HasState) return;
+        // 在首帧前并行建立反序列化元数据，不消费快照，也不改变首帧新鲜度判定。
+        var preferences = _startup;
+        _historyWarmup = Task.Run(async () =>
+        {
+            UiBridge.Options.GetTypeInfo(typeof(StatusPacket));
+            var start = requestedPage ?? (await preferences.ConfigureAwait(false)).Page ?? "dash";
+            // 只预取总览所需的长历史。首帧仍向后台检查版本并补齐增量。
+            if (start == "dash") RemoteHistory();
+        });
+    }
+
+    internal (string Theme, string? Page) WindowPreferences(string? themeOverride = null)
+    {
+        var task = Interlocked.Exchange(ref _startup, null);
+        if (task == null) return (themeOverride ?? SavedTheme, SavedStartPage);
+        var prefs = task.GetAwaiter().GetResult();
+        return (themeOverride ?? prefs.Theme, prefs.Page);
+    }
+
     // 版本从 1 起。0 表示本次没有可用帧，不能把上次成功的快照冒充新数据。
     private long _statusVersion;
     private sealed record StatusPacket(long Version, bool Partial, StatusDto? Frame);

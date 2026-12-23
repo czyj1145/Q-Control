@@ -267,7 +267,7 @@ function Invoke-Worker {
         Clear-Dir $stage
         $sw = [Diagnostics.Stopwatch]::StartNew()
         & $dotnet publish $srcApp -c Release -r win-x64 --self-contained false `
-            -p:PublishReadyToRun=false -p:SignBinaries=false `
+            -p:PublishReadyToRun=true -p:SignBinaries=false `
             "-p:BaseOutputPath=$buildDir" -o $stage -v q --nologo
         if ($LASTEXITCODE -ne 0) { throw "publish 失败（退出码 $LASTEXITCODE）" }
         $sw.Stop()

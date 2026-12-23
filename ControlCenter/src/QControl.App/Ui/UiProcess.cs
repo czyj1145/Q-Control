@@ -97,6 +97,10 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
         using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1,
             PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+        // 启动时大量 WPF 方法只在构造阶段集中调用。延后约 5 秒再统计热点，
+        // 避免首屏与第二轮编译争用 CPU。只作用于子进程，保留用户的运行时覆盖。
+        if (!start.Environment.ContainsKey("COMPlus_TC_CallCountingDelayMs"))
+            start.Environment.TryAdd("DOTNET_TC_CallCountingDelayMs", "1388"); // CLR 环境变量按十六进制读取
         if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             start.ArgumentList.Add(typeof(UiProcess).Assembly.Location);
         start.ArgumentList.Add("--ui-child");
@@ -149,6 +153,7 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
                 object? result = true;
                 switch (method)
                 {
+                    case "$preferences": result = (api.SavedTheme, api.SavedStartPage); break;
                     case "$ready": state?.MaybeCheckUpdate(); break;
                     case "$stall": state?.SelfHealRestart(args[0].GetString()!); break;
                     case "$language": result = Loc.Current; break;
