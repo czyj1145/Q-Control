@@ -101,7 +101,7 @@ public static class ThrottleStopGuard
 
     /// <summary>进程可执行文件名（含 `.exe`）。快照打不开就退回老路 —— 慢一点，但别把功能丢掉。
     /// 供同目录的 <see cref="XtuGuard"/> 复用：两个守卫查的是同一份快照，别各写一遍。</summary>
-    internal static List<string> ProcessNames()
+    public static List<string> ProcessNames()
     {
         var names = new List<string>(320);
         var snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

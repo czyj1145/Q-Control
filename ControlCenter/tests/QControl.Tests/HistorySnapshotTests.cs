@@ -1,0 +1,43 @@
+using System.Text.Json;
+
+namespace QControl.App;
+
+// 测试程序集仅链接历史缓冲，不加载 WPF 或硬件。
+public sealed partial class AppState
+{
+    private void Push(double t, double temp, int limit = 3)
+    {
+        _history.Add(new HistPoint(t, temp, null, 1.25, null, 1600, null));
+        if (_history.Count > limit) _history.RemoveRange(0, _history.Count - limit);
+        _histVersion++;
+    }
+
+    [Fact]
+    public void ChartReusesOnlySurvivingPoints()
+    {
+        long version = -1;
+        Push(2, 43);
+        Push(2, 44.5);
+        var first = ChartSnapshot(ref version, null);
+        Assert.Same(first, ChartSnapshot(ref version, first));
+        Push(1, 46);
+        Push(0, 47);
+        var next = ChartSnapshot(ref version, first);
+        Assert.Same(first.Points![1], next.Points![0]);
+        Assert.Equal(45, next.Points[0].CpuT);
+        Assert.Null(next.Points[0].Fan2);
+        Assert.Equal(47, next.Points[2].CpuT);
+        Push(0, 51, 1);
+        Assert.Equal(51, Assert.Single(ChartSnapshot(ref version, next).Points!).CpuT);
+    }
+
+    [Fact]
+    public void HistoryPreservesFractionalValuesAndNullKeys()
+    {
+        var options = new JsonSerializerOptions();
+        Assert.Equal("{\"points\":[]}", System.Text.Encoding.UTF8.GetString(HistoryBytes(options)));
+        Push(1.23456, 41.5);
+        Assert.Equal("""{"points":[{"t":1.235,"cpu_t":41.5,"gpu_t":null,"cpu_p":1.25,"gpu_p":null,"fan":1600,"fan2":null}]}""",
+            System.Text.Encoding.UTF8.GetString(HistoryBytes(options)));
+    }
+}

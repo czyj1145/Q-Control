@@ -13,6 +13,14 @@ namespace QControl.Tests;
 /// </summary>
 public class ProcessLinkPolicyTests
 {
+    [Fact]
+    public void Matches_ToolhelpNames()
+    {
+        string[] running = ["explorer.exe", "Game.Client.EXE"];
+        Assert.True(ProcessLinkPolicy.Matches(running, ["missing", @"C:\Games\game.client"]));
+        Assert.False(ProcessLinkPolicy.Matches(running, ["Game", "Client.exe"]));
+    }
+
     [Theory]
     [InlineData("Game", "Game")]
     [InlineData("Game.exe", "Game")]

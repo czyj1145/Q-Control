@@ -240,22 +240,6 @@ public sealed partial class AppState : IDisposable
 
     // ---- 采样循环 ----
     private readonly object _sampleLock = new();     // Status 是独占地读 EC 的，不能被两个线程同时进
-    private readonly object _histLock = new();
-    private readonly List<HistPoint> _history = new();
-
-    /// <summary>
-    /// 历史缓冲的**版本号**：每追加一个点 +1。
-    ///
-    /// 为什么需要它：<see cref="History"/> 每次调用都会按当前缓冲**重新拼一个**
-    /// JsonObject（150 点 × 6 键 ≈ 一千个节点），而界面每秒要它一次 —— 缓冲里
-    /// 90% 的拍子是没变化的，却照样重拼 + 反序列化一遍。
-    /// 有了版本号，调用方就能"版本没变就复用上次的 DTO"，把这条每秒路径上唯一
-    /// 一份无谓开销去掉（见 <see cref="LocalApi.History"/>）。
-    /// </summary>
-    private long _histVersion;
-
-    public long HistoryVersion => Interlocked.Read(ref _histVersion);
-
     /// <summary>
     /// 最近一帧快照。**请求只读它，不自己现算** —— 与早先实现同构：
     /// 后台线程每秒刷一次缓存，`status()` 直接把那一帧给出去。
@@ -336,17 +320,6 @@ public sealed partial class AppState : IDisposable
     /// 就不再 Set，之后仍按原节奏走。
     /// </summary>
     private readonly AutoResetEvent _wake = new(false);
-
-    /// <summary>
-    /// 一条历史采样点。字段名对齐 `/api/history` 的 JSON 键。
-    ///
-    /// ⚠️ 2026-10-23 起风扇是**两路**（`fan` / `fan2`）：早先实现只记了 `fan1_rpm`，
-    ///    于是曲线上只有一条「风扇」线，用户看不出是哪一个 —— 现在跟散热页两个图案、
-    ///    顶栏「风扇」chip 一样两路都记（`fan` = CPU 风扇 / `fan2` = GPU 风扇）。
-    /// </summary>
-    private readonly record struct HistPoint(
-        double T, double? CpuT, double? GpuT, double? CpuP, double? GpuP,
-        double? Fan, double? Fan2);
 
     public AppState(string modelPath, int port = 8765)   // 8765 = 主端口（P8 起）
     {

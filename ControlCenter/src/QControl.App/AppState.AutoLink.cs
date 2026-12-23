@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using QControl.Hal.Msr;
 using System.Text.Json.Nodes;
 using QControl.Core.Power;
 
@@ -319,21 +319,9 @@ public sealed partial class AppState
     /// <summary>只认文件名：拿进程名就够，避免为了取路径去做昂贵的 MainModule 访问。</summary>
     private static List<string> RunningProcessNames()
     {
-        var list = new List<string>(256);
-        try
-        {
-            foreach (var p in Process.GetProcesses())
-            {
-                try { list.Add(p.ProcessName); }
-                catch { /* 个别进程读不到名字，跳过 */ }
-                finally { p.Dispose(); }
-            }
-        }
-        catch
-        {
-            // 枚举失败 = 这一拍没命中，不该让采样挂掉
-        }
-        return list;
+        // 复用 Toolhelp 快照，避免为每个进程创建 Process 和线程信息对象。
+        try { return ThrottleStopGuard.ProcessNames(); }
+        catch { return []; } // 枚举失败仍按这一拍没命中处理
     }
 
     /// <summary>

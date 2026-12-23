@@ -1,0 +1,75 @@
+using System.Buffers;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using QControl.App.Http.Contract;
+
+namespace QControl.App;
+
+public sealed partial class AppState
+{
+    private readonly object _histLock = new();
+    private readonly List<HistPoint> _history = new();
+    private long _histVersion;
+    public long HistoryVersion => Interlocked.Read(ref _histVersion);
+
+    private readonly record struct HistPoint(
+        [property: JsonIgnore] double T,
+        [property: JsonPropertyName("cpu_t")] double? CpuT,
+        [property: JsonPropertyName("gpu_t")] double? GpuT,
+        [property: JsonPropertyName("cpu_p")] double? CpuP,
+        [property: JsonPropertyName("gpu_p")] double? GpuP,
+        [property: JsonPropertyName("fan")] double? Fan,
+        [property: JsonPropertyName("fan2")] double? Fan2)
+    {
+        [JsonPropertyName("t"), JsonPropertyOrder(-1)]
+        public double Timestamp => Math.Round(T, 3);
+
+        private static long? Integer(double? n) =>
+            n is double v ? (long)Math.Round(v, MidpointRounding.AwayFromZero) : null;
+
+        public HistoryPointsItemDto ToChart() => new()
+        {
+            T = Timestamp, CpuT = Integer(CpuT), GpuT = Integer(GpuT),
+            CpuP = CpuP, GpuP = GpuP, Fan = Integer(Fan), Fan2 = Integer(Fan2),
+        };
+    }
+
+    // 每次追加只从头裁剪。用版本差定位重叠区，墙钟回拨或时间戳重复也不影响复用。
+    internal HistoryDto ChartSnapshot(ref long version, HistoryDto? previous)
+    {
+        lock (_histLock)
+        {
+            var delta = _histVersion - version;
+            if (delta == 0 && previous is not null) return previous;
+            var points = new List<HistoryPointsItemDto>(_history.Count);
+            if (previous?.Points is { } old && delta > 0 && delta < _history.Count)
+            {
+                var keep = _history.Count - (int)delta;
+                if (keep <= old.Count)
+                    points.AddRange(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(old)[^keep..]);
+            }
+            for (var i = points.Count; i < _history.Count; i++)
+                points.Add(_history[i].ToChart());
+            version = _histVersion;
+            return new HistoryDto { Points = points };
+        }
+    }
+
+    // 锁内只复制值类型，避免 HTTP 编码阻塞采样。仅序列化有效区间，保留七键和 null。
+    internal byte[] HistoryBytes(JsonSerializerOptions options)
+    {
+        HistPoint[] buffer;
+        int count;
+        lock (_histLock)
+        {
+            count = _history.Count;
+            buffer = ArrayPool<HistPoint>.Shared.Rent(count);
+            _history.CopyTo(buffer);
+        }
+        try
+        {
+            return JsonSerializer.SerializeToUtf8Bytes(new { points = new ArraySegment<HistPoint>(buffer, 0, count) }, options);
+        }
+        finally { ArrayPool<HistPoint>.Shared.Return(buffer); }
+    }
+}

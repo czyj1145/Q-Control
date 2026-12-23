@@ -18,23 +18,24 @@ public static class ProcessLinkPolicy
     {
         foreach (var raw in wanted)
         {
-            var name = Normalize(raw);
+            var name = NormalizedSpan(raw);
             if (name.Length == 0) continue;
 
             foreach (var r in running)
             {
-                if (string.Equals(Normalize(r), name, StringComparison.OrdinalIgnoreCase)) return true;
+                if (NormalizedSpan(r).Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
             }
         }
         return false;
     }
 
     /// <summary>去掉路径、`.exe` 与首尾空白。</summary>
-    public static string Normalize(string? name)
+    public static string Normalize(string? name) => NormalizedSpan(name).ToString();
+
+    private static ReadOnlySpan<char> NormalizedSpan(string? name)
     {
-        if (string.IsNullOrWhiteSpace(name)) return "";
-        var n = name.Trim().Trim('"', '\'');       // 从任务管理器复制的路径常带引号
-        var slash = n.LastIndexOfAny(['\\', '/']);
+        var n = name.AsSpan().Trim().Trim("\"'"); // 从任务管理器复制的路径常带引号
+        var slash = n.LastIndexOfAny('\\', '/');
         if (slash >= 0) n = n[(slash + 1)..];
         if (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) n = n[..^4];
         return n.Trim();

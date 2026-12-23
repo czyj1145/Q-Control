@@ -363,36 +363,6 @@ public sealed partial class AppState
     /// </summary>
     public bool HasCachedStatus => _cache is not null;
 
-    /// <summary>`GET /api/history` 的响应体：`{"points": [...]}`。</summary>
-    public JsonObject History()
-    {
-        var arr = new JsonArray();
-        lock (_histLock)
-        {
-            foreach (var p in _history)
-            {
-                // ⚠️ **七个键永远都在**，取不到的写 null（不是省略键）。
-                //    取不到就写 null，不省略键；
-                //    drawHistory() 遇到 null 会断线。省略键在 JS 里读出来是
-                //    undefined，虽然也能断线，但契约形状就不一致了 —— P7 对账时
-                //    会平白多出一堆"字段数量不同"的假差异。
-                arr.Add(new JsonObject
-                {
-                    ["t"] = Math.Round(p.T, 3),
-                    ["cpu_t"] = p.CpuT,
-                    ["gpu_t"] = p.GpuT,
-                    ["cpu_p"] = p.CpuP,
-                    ["gpu_p"] = p.GpuP,
-                    ["fan"] = p.Fan,
-                    // 第二路风扇：`fan` 是 CPU 风扇（UFA1）、`fan2` 是 GPU 风扇（UFA2），
-                    // 与 ec.fan1_rpm / ec.fan2_rpm 同源同义。
-                    ["fan2"] = p.Fan2,
-                });
-            }
-        }
-        return new JsonObject { ["points"] = arr };
-    }
-
     private double? AppendHistory(JsonObject snap)
     {
         var ec = snap["ec"] as JsonObject;
@@ -432,8 +402,8 @@ public sealed partial class AppState
             var maxPoints = HistoryWindow.MaxPoints(windowSec);
             if (_history.Count > maxPoints)
                 _history.RemoveRange(0, _history.Count - maxPoints);
+            Interlocked.Increment(ref _histVersion);
         }
-        Interlocked.Increment(ref _histVersion);
 
         // 落盘（内部按 5 秒节流，见 HistoryStore）。内存里只留当前时间窗的点给曲线，
         // 长期数据在 history\hist-*.csv 里 —— 两者互不影响。

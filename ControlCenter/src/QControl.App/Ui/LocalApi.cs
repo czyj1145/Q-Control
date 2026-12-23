@@ -271,9 +271,7 @@ internal sealed class LocalApi
     }
 
     /// <summary>
-    /// `GET /api/history` 的进程内等价物。按 <see cref="AppState.HistoryVersion"/> 缓存：
-    /// 缓冲没变就直接复用上次的 DTO，省掉"重拼 150 点 + 反序列化"这一整套。
-    /// 历史一秒才涨一个点，而界面也是一秒刷一次 —— 不缓存等于每秒白做一份无用功。
+    /// 同一版本复用整帧，跨帧只转换新增采样点。
     /// </summary>
     public HistoryDto? History()
     {
@@ -283,9 +281,8 @@ internal sealed class LocalApi
         if (version == _lastHistVersion && _lastHistory is not null) return _lastHistory;
         try
         {
-            var dto = JsonSerializer.Deserialize<HistoryDto>(_state.History(), ApiResponse.JsonOptions);
+            var dto = _state.ChartSnapshot(ref _lastHistVersion, _lastHistory);
             _lastHistory = dto;
-            _lastHistVersion = version;
             return dto;
         }
         catch

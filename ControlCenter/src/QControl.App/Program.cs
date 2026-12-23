@@ -598,8 +598,7 @@ internal static class Program
                     //    就等于让采样线程排队、EC 往返被放大。类注释也是这么约定的。
                     "/api/status" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.CachedFullStatus(), ApiResponse.JsonOptions),
-                    "/api/history" => System.Text.Json.JsonSerializer
-                        .SerializeToUtf8Bytes(s.History(), ApiResponse.JsonOptions),
+                    "/api/history" => s.HistoryBytes(ApiResponse.JsonOptions),
                     "/api/model" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.ModelView(), ApiResponse.JsonOptions),
                     "/api/device" => System.Text.Json.JsonSerializer

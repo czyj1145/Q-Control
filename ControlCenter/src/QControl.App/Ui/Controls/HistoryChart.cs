@@ -78,6 +78,8 @@ internal sealed class HistoryChart : FrameworkElement
         new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal,
             FontWeights.Medium, FontStretches.Normal);
 
+    private List<HistoryPointsItemDto>? _drawPoints;
+    private double _drawWidth;
     private IReadOnlyList<HistoryPointsItemDto>? _points;
     // 悬停锚点 = 采样点的绝对时间戳（秒）。不能用「距最新点第 N 个」：缓冲按时间裁剪、
     // 点数随采样间隔抖动，偏移不变时每帧指向的是不同的采样点 —— 表现为白线往右爬、
@@ -105,6 +107,7 @@ internal sealed class HistoryChart : FrameworkElement
 
     public void SetData(IReadOnlyList<HistoryPointsItemDto>? points)
     {
+        if (!ReferenceEquals(_points, points)) _drawPoints = null;
         _points = points;
         // 锚点被 150 秒窗口挤出去 ⇒ 不再画。留着它会让提示框永远指着图上最左边那个点，
         // 却拿着窗口外的旧读数。
@@ -179,7 +182,14 @@ internal sealed class HistoryChart : FrameworkElement
         // 1200 秒窗口在插电 0.5 秒采样下约 2400 点：六条线全画会糊成一片、还拖慢每半秒一帧。
         // 绘制按横坐标密度抽样到约 1.5px 一个点，并在 Core 里做分桶均值 + 轻 EMA；
         // 悬停提示与窗口平均值仍用全量原始缓冲（平滑值只用于画布）。
-        var draw = DrawPoints(points, w - pad * 2);
+        // 同一帧同宽度的悬停重绘无需重新分桶和平滑。
+        var plotWidth = w - pad * 2;
+        if (_drawPoints is null || _drawWidth != plotWidth)
+        {
+            _drawPoints = DrawPoints(points, plotWidth);
+            _drawWidth = plotWidth;
+        }
+        var draw = _drawPoints;
         foreach (var s in SeriesList)
         {
             if (_hidden.Contains(s.Key)) continue;
