@@ -13,6 +13,14 @@ public sealed class VendorManualLaunchTests
     public void Needs_daemon_only_when_ui_open_without_daemon_and_suppressed(
         bool ui, bool daemon, bool suppressed, bool shuttingDown, bool expected)
     {
-        Assert.Equal(expected, VendorManualLaunch.NeedsDaemon(ui, daemon, suppressed, shuttingDown));
+        var queries = 0;
+        bool QuerySuppression()
+        {
+            queries++;
+            return suppressed;
+        }
+
+        Assert.Equal(expected, VendorManualLaunch.NeedsDaemon(ui, daemon, QuerySuppression, shuttingDown));
+        Assert.Equal(ui && !daemon && !shuttingDown ? 1 : 0, queries);
     }
 }

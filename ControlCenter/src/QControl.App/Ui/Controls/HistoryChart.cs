@@ -80,8 +80,8 @@ internal sealed class HistoryChart : FrameworkElement
 
     private readonly List<HistorySample> _samples = [];
     private readonly List<HistorySample> _smoothed = [];
-    private IReadOnlyList<HistorySample>? _drawPoints;
-    private double _drawWidth;
+    private readonly StreamGeometry?[] _curves;
+    private Size _plotSize;
     private IReadOnlyList<HistoryPointsItemDto>? _points;
     // 悬停锚点 = 采样点的绝对时间戳（秒）。不能用「距最新点第 N 个」：缓冲按时间裁剪、
     // 点数随采样间隔抖动，偏移不变时每帧指向的是不同的采样点 —— 表现为白线往右爬、
@@ -99,17 +99,32 @@ internal sealed class HistoryChart : FrameworkElement
     /// </summary>
     private readonly HashSet<string> _hidden = new(StringComparer.Ordinal);
 
+    public HistoryChart()
+    {
+        _curves = new StreamGeometry?[SeriesList.Length];
+        Unloaded += (_, _) =>
+        {
+            // 切页后视图可能仍被缓存，释放长时间窗的两块大数组。
+            Array.Clear(_curves);
+            _samples.Clear();
+            _smoothed.Clear();
+            _samples.Capacity = _smoothed.Capacity = 0;
+        };
+    }
+
     /// <summary>切换一条线的显隐，返回切换后是否可见（调用方拿它渲染图例的透明度）。</summary>
     public bool ToggleSeries(string key)
     {
         if (!_hidden.Remove(key)) _hidden.Add(key);
+        Array.Clear(_curves);
         InvalidateVisual();
         return !_hidden.Contains(key);
     }
 
     public void SetData(IReadOnlyList<HistoryPointsItemDto>? points)
     {
-        if (!ReferenceEquals(_points, points)) _drawPoints = null;
+        if (ReferenceEquals(_points, points)) return;
+        Array.Clear(_curves);
         _points = points;
         // 锚点被 150 秒窗口挤出去 ⇒ 不再画。留着它会让提示框永远指着图上最左边那个点，
         // 却拿着窗口外的旧读数。
@@ -133,6 +148,7 @@ internal sealed class HistoryChart : FrameworkElement
         var v = Math.Clamp(scale, 3000, 9000);
         if (v == _rpmMax) return;
         _rpmMax = v;
+        Array.Clear(_curves);
         InvalidateVisual();
     }
 
@@ -180,21 +196,30 @@ internal sealed class HistoryChart : FrameworkElement
             return;
         }
 
-        var ax = BuildAxis(points);
-        // 1200 秒窗口在插电 0.5 秒采样下约 2400 点：六条线全画会糊成一片、还拖慢每半秒一帧。
-        // 绘制按横坐标密度抽样到约 1.5px 一个点，并在 Core 里做分桶均值 + 轻 EMA；
-        // 悬停提示与窗口平均值仍用全量原始缓冲（平滑值只用于画布）。
-        // 同一帧同宽度的悬停重绘无需重新分桶和平滑。
-        var plotWidth = w - pad * 2;
-        if (_drawPoints is null || _drawWidth != plotWidth)
+        // 曲线只取决于数据、尺寸和量程。悬停重绘复用 WPF 已持有的冻结几何。
+        if (_plotSize != RenderSize)
         {
-            _drawPoints = DrawPoints(points, plotWidth);
-            _drawWidth = plotWidth;
+            Array.Clear(_curves);
+            _plotSize = RenderSize;
         }
-        var draw = _drawPoints;
-        foreach (var s in SeriesList)
+        var ax = BuildAxis(points);
+        IReadOnlyList<HistorySample>? draw = null;
+        for (var j = 0; j < SeriesList.Length; j++)
         {
+            var s = SeriesList[j];
             if (_hidden.Contains(s.Key)) continue;
+            var geo = _curves[j] ??= BuildCurve(s);
+            dc.DrawGeometry(null, MakePen(SeriesColor(s), 1.8, s.Dash), geo);
+        }
+        DrawScaleNote(dc, pal, dpi, w);
+        DrawHover(dc, pal, dpi, w, h, pad, points);
+
+        StreamGeometry BuildCurve(Series s)
+        {
+            // 1200 秒窗口在插电 0.5 秒采样下约 2400 点：六条线全画会糊成一片、还拖慢每半秒一帧。
+            // 绘制按横坐标密度抽样到约 1.5px 一个点，并在 Core 里做分桶均值 + 轻 EMA；
+            // 悬停提示与窗口平均值仍用全量原始缓冲（平滑值只用于画布）。
+            draw ??= DrawPoints(points, w - pad * 2);
             var geo = new StreamGeometry();
             using (var ctx = geo.Open())
             {
@@ -220,12 +245,8 @@ internal sealed class HistoryChart : FrameworkElement
                 }
             }
             geo.Freeze();
-            dc.DrawGeometry(null, MakePen(SeriesColor(s), 1.8, s.Dash), geo);
+            return geo;
         }
-
-        DrawScaleNote(dc, pal, dpi, w);
-
-        DrawHover(dc, pal, dpi, w, h, pad, points);
     }
 
     /// <summary>
@@ -418,6 +439,13 @@ internal sealed class HistoryChart : FrameworkElement
         var maxDraw = Math.Max(120, (int)(plotW / 1.5));
         var span = (p[^1].T ?? 0) - (p[0].T ?? 0);
         _samples.Clear();
+        // 从长窗口切回短窗口时回收大数组，预留一倍余量吸收采样间隔抖动。
+        if (_samples.Capacity >= 1024 && p.Count < _samples.Capacity / 4)
+        {
+            _samples.Capacity = p.Count * 2;
+            _smoothed.Clear();
+            if (_smoothed.Capacity > _samples.Capacity) _smoothed.Capacity = _samples.Capacity;
+        }
         if (!double.IsFinite(span) || span <= 0)
         {
             var step = Math.Max(1, (int)Math.Ceiling(p.Count / (double)maxDraw));

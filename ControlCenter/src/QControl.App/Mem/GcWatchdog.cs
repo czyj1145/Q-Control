@@ -16,12 +16,8 @@ namespace QControl.App.Mem;
 /// </para>
 ///
 /// <para>
-/// 为什么不是配个开关就完事：.NET 的 `System.GC.Gen0Size` **只有环境变量
-/// `DOTNET_GCgen0size` 生效**，写进 `runtimeconfig.json` 的 `configProperties`
-/// 会被静默忽略 —— 这条是实测的（同一份 runtimeconfig 里 `System.GC.HeapHardLimit`
-/// 生效、`Gen0Size` 不生效；换成环境变量则生效）。而本程序由计划任务 / 快捷方式 /
-/// 双击三条路启动，没有一条能带环境变量（给用户机器设全局环境变量会污染所有 .NET 程序），
-/// 所以只能从托管代码这边做。
+/// runtimeconfig 的 Gen0MaxBudget 控制短命对象的分配预算。
+/// 看门狗仍负责在堆积累过多空闲段时回收已提交内存。
 /// </para>
 ///
 /// <para>

@@ -64,6 +64,8 @@ public sealed partial class AppState
         catch { /* 取不到就如实回 -1 */ }
 
         var gi = GC.GetGCMemoryInfo();
+        var config = GC.GetConfigurationVariables();
+        long? Setting(string key) => config.TryGetValue(key, out var value) ? Convert.ToInt64(value) : null;
         // 私有工作集单独取（Process 没有这个属性，见 PrivateWorkingSetMb 的注释）。
         var privWs = PrivateWorkingSetMb();
         // GenerationInfo 的顺序是固定的：Gen0 / Gen1 / Gen2 / LOH / POH。
@@ -112,6 +114,8 @@ public sealed partial class AppState
                 },
                 // 这三个是"档位是否真的生效"的证据（真源 runtimeconfig.template.json）
                 ["server"] = System.Runtime.GCSettings.IsServerGC,
+                ["gen0_max_budget_bytes"] = Setting("GCGen0MaxBudget"),
+                ["conserve_memory"] = Setting("GCConserveMem"),
                 ["latency"] = System.Runtime.GCSettings.LatencyMode.ToString(),
                 ["total_available_mb"] = Math.Round(gi.TotalAvailableMemoryBytes / 1048576.0, 1),
                 // 累计分配量（进程启动至今）。两次调用相减 ÷ 间隔秒 = 分配速率 ——

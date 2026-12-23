@@ -11,6 +11,6 @@ namespace QControl.Core.Devices;
 public static class VendorManualLaunch
 {
     public static bool NeedsDaemon(bool uiRunning, bool daemonRunning,
-                                   bool autostartSuppressed, bool shuttingDown)
-        => !shuttingDown && autostartSuppressed && uiRunning && !daemonRunning;
+                                   Func<bool> autostartSuppressed, bool shuttingDown)
+        => !shuttingDown && uiRunning && !daemonRunning && autostartSuppressed();
 }

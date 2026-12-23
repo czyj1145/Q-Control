@@ -42,29 +42,30 @@ internal static class NvmlSensors
 
         // 每项各自成败：显卡休眠 / 老驱动不支持某一项时**只少这一项**，
         // 不让整个读数失败（与 nvidia-smi 的 `[N/A]` 语义一致 —— 给 null 不给 0）。
-        var temp = Try(() => { Check(nvmlDeviceGetTemperature(dev, TempGpu, out var v), "读温度"); return (double)v; });
-        var usage = Try(() =>
+        var temp = Try<double>(dev, static dev =>
+            nvmlDeviceGetTemperature(dev, TempGpu, out var v) == 0 ? v : null);
+        var usage = Try<double>(dev, static dev =>
         {
             var u = new Utilization();
-            Check(nvmlDeviceGetUtilizationRates(dev, ref u), "读占用率");
+            if (nvmlDeviceGetUtilizationRates(dev, ref u) != 0) return null;
             return (double)u.Gpu;
         });
-        var power = Try(() =>
+        var power = Try<double>(dev, static dev =>
         {
-            Check(nvmlDeviceGetPowerUsage(dev, out var mw), "读功耗");
+            if (nvmlDeviceGetPowerUsage(dev, out var mw) != 0) return null;
             return Math.Round(mw / 1000.0, 2);          // mW → W，与 smi 的小数位对齐
         });
-        var clock = Try(() =>
+        var clock = Try<double>(dev, static dev =>
         {
-            Check(nvmlDeviceGetClockInfo(dev, ClockGraphics, out var mhz), "读核心频率");
+            if (nvmlDeviceGetClockInfo(dev, ClockGraphics, out var mhz) != 0) return null;
             return (double)mhz;
         });
 
         double? memUsed = null, memTotal = null;
-        var mem = Try(() =>
+        var mem = Try<(double Used, double Total)>(dev, static dev =>
         {
             var m = new Memory();
-            Check(nvmlDeviceGetMemoryInfo(dev, ref m), "读显存");
+            if (nvmlDeviceGetMemoryInfo(dev, ref m) != 0) return null;
             return (Used: Math.Round(m.Used / 1048576.0), Total: Math.Round(m.Total / 1048576.0));
         });
         if (mem is { } mm)
@@ -78,14 +79,14 @@ internal static class NvmlSensors
         // （省电时掉 Gen1 ×16，一跑起来爬回 Gen5 ×16）。必须每拍读，缓存没有意义。
         // ⚠️ 这两个**不参与**下面「四项全失败」的判定：链路读数在省电/休眠时会单独失败，
         //    不能因为 PCIe 读不到就把整块显卡判成不可用。
-        var pcieGen = Try(() =>
+        var pcieGen = Try<double>(dev, static dev =>
         {
-            Check(nvmlDeviceGetCurrPcieLinkGeneration(dev, out var v), "读 PCIe 当前代数");
+            if (nvmlDeviceGetCurrPcieLinkGeneration(dev, out var v) != 0) return null;
             return (double)v;
         });
-        var pcieWidth = Try(() =>
+        var pcieWidth = Try<double>(dev, static dev =>
         {
-            Check(nvmlDeviceGetCurrPcieLinkWidth(dev, out var v), "读 PCIe 当前宽度");
+            if (nvmlDeviceGetCurrPcieLinkWidth(dev, out var v) != 0) return null;
             return (double)v;
         });
 
@@ -136,15 +137,15 @@ internal static class NvmlSensors
     {
         if (!NvmlOc.Instance.TryDevice(out var dev, out _)) return (null, null);
 
-        var now = SensorSanity.GpuPowerW(Try(() =>
+        var now = SensorSanity.GpuPowerW(Try<double>(dev, static dev =>
         {
-            Check(nvmlDeviceGetEnforcedPowerLimit(dev, out var mw), "读当前生效功耗墙");
+            if (nvmlDeviceGetEnforcedPowerLimit(dev, out var mw) != 0) return null;
             return Math.Round(mw / 1000.0, 2);
         }));
 
-        var rated = SensorSanity.GpuPowerW(Try(() =>
+        var rated = SensorSanity.GpuPowerW(Try<double>(dev, static dev =>
         {
-            Check(nvmlDeviceGetPowerManagementDefaultLimit(dev, out var mw), "读默认功耗墙");
+            if (nvmlDeviceGetPowerManagementDefaultLimit(dev, out var mw) != 0) return null;
             return Math.Round(mw / 1000.0, 2);
         }));
 
@@ -170,23 +171,23 @@ internal static class NvmlSensors
     {
         if (!NvmlOc.Instance.TryDevice(out var dev, out _)) return null;
 
-        var memTotal = Try(() =>
+        var memTotal = Try<double>(dev, static dev =>
         {
             var m = new Memory();
-            Check(nvmlDeviceGetMemoryInfo(dev, ref m), "读显存总量");
+            if (nvmlDeviceGetMemoryInfo(dev, ref m) != 0) return null;
             // 字节 → MiB（`nvidia-smi --query-gpu=memory.total --nounits` 就是这个单位）
             return Math.Round(m.Total / 1048576.0);
         });
 
-        var gen = Try(() =>
+        var gen = Try<double>(dev, static dev =>
         {
-            Check(nvmlDeviceGetMaxPcieLinkGeneration(dev, out var v), "读 PCIe 代数上限");
+            if (nvmlDeviceGetMaxPcieLinkGeneration(dev, out var v) != 0) return null;
             return (double)v;
         });
 
-        var width = Try(() =>
+        var width = Try<double>(dev, static dev =>
         {
-            Check(nvmlDeviceGetMaxPcieLinkWidth(dev, out var v), "读 PCIe 宽度上限");
+            if (nvmlDeviceGetMaxPcieLinkWidth(dev, out var v) != 0) return null;
             return (double)v;
         });
 
@@ -226,19 +227,15 @@ internal static class NvmlSensors
         }
     }
 
-    private static void Check(int code, string what)
-    {
-        if (code != 0) throw new NvmlException(code, what);
-    }
-
+    // 显式传入句柄，静态委托可复用。驱动返回失败码时直接返回 null，避免每拍构造异常。
     /// <summary>单项读取：任何 NVML 失败 / 老驱动缺函数都只让这一项变 null。</summary>
-    private static T? Try<T>(Func<T> call) where T : struct
+    private static T? Try<T>(IntPtr dev, Func<IntPtr, T?> call) where T : struct
     {
         try
         {
-            return call();
+            return call(dev);
         }
-        catch (Exception e) when (e is NvmlException or EntryPointNotFoundException or DllNotFoundException)
+        catch (Exception e) when (e is EntryPointNotFoundException or DllNotFoundException)
         {
             return null;
         }

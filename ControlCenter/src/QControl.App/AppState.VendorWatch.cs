@@ -31,11 +31,13 @@ public sealed partial class AppState
 
     private void VendorDaemonWatchLoop()
     {
+        // 巡查线程复用同一个委托，避免每轮创建。
+        Func<bool> suppressed = IsVendorAutostartSuppressed;
         while (!_disposed)
         {
             try
             {
-                WatchManualVendorLaunch();
+                WatchManualVendorLaunch(suppressed);
             }
             catch (Exception e)
             {
@@ -47,22 +49,18 @@ public sealed partial class AppState
         }
     }
 
-    private void WatchManualVendorLaunch()
+    private void WatchManualVendorLaunch(Func<bool> suppressed)
     {
         if (_shuttingDown) return;
 
         // 先做便宜的进程名检查：原厂界面没开就什么都不做（正常态也不查 COM）
         var ui = ProcessNamedRunning("ControlCenter");
+        if (!ui) _vendorDaemonRetryAt = 0;     // 界面关掉后下次打开可立即补
+        if (Environment.TickCount64 < _vendorDaemonRetryAt) return;
         var daemon = ui && ProcessNamedRunning("ControlCenterDaemon");
-        if (!VendorManualLaunch.NeedsDaemon(ui, daemon, IsVendorAutostartSuppressed(), _shuttingDown))
-        {
-            if (!ui) _vendorDaemonRetryAt = 0;     // 界面关掉后下次打开可立即补
-            return;
-        }
-
-        var now = Environment.TickCount64;
-        if (now < _vendorDaemonRetryAt) return;
-        _vendorDaemonRetryAt = now + 10_000;
+        if (!VendorManualLaunch.NeedsDaemon(ui, daemon, suppressed, _shuttingDown)) return;
+        if (_shuttingDown || _disposed) return;   // COM 查询期间可能已开始退出
+        _vendorDaemonRetryAt = Environment.TickCount64 + 10_000;
 
         var (ok, detail) = VendorStartup.StartDaemon();
         Console.WriteLine(ok

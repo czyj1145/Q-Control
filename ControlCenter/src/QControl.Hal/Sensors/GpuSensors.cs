@@ -148,7 +148,10 @@ public sealed class GpuSensors : IDisposable
     private static void Check(JsonObject frame, string key, Func<double?, double?> rule)
     {
         if (frame[key] is JsonValue value && value.TryGetValue<double>(out var read))
-            frame[key] = rule(read);
+        {
+            var sanitized = rule(read);
+            if (sanitized != read) frame[key] = sanitized;
+        }
     }
 
     /// <summary>
