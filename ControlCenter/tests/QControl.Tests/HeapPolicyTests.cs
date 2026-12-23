@@ -1,0 +1,27 @@
+using QControl.App.Mem;
+
+namespace QControl.Tests;
+
+public sealed class HeapPolicyTests
+{
+    private const long MiB = 1024 * 1024;
+
+    [Fact]
+    public void YoungCollectionRequiresBackgroundGrowthAndCooldown()
+    {
+        Assert.False(HeapPolicy.CollectYoung(true, 10 * MiB, 60_000));
+        Assert.False(HeapPolicy.CollectYoung(false, 2 * MiB - 1, 60_000));
+        Assert.False(HeapPolicy.CollectYoung(false, 3 * MiB, 19_999));
+        Assert.True(HeapPolicy.CollectYoung(false, 2 * MiB, 20_000));
+    }
+
+    [Theory]
+    [InlineData(false, 6, 60_000, false)]
+    [InlineData(false, 8, 29_999, false)]
+    [InlineData(false, 8, 30_000, true)]
+    [InlineData(true, 16, 120_000, false)]
+    [InlineData(true, 24, 119_999, false)]
+    [InlineData(true, 24, 120_000, true)]
+    public void CompactOnlyWithEnoughSlack(bool open, int free, int ms, bool expected)
+        => Assert.Equal(expected, HeapPolicy.Compact(open, free * MiB, ms));
+}

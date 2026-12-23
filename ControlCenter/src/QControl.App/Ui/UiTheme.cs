@@ -43,7 +43,13 @@ internal static class UiTheme
     /// </summary>
     public static ResourceDictionary PaletteRes => _paletteRes ??= new ResourceDictionary();
 
-    private static ResourceDictionary? _paletteRes;
+    [ThreadStatic] private static ResourceDictionary? _paletteRes;
+    [ThreadStatic] private static ResourceDictionary? _styles;
+
+    internal static ResourceDictionary Styles => _styles ??= new ResourceDictionary
+    {
+        Source = new Uri("/QControl;component/Ui/Theme.xaml", UriKind.Relative),
+    };
 
     /// <summary>
     /// 丢掉旧的调色板字典 —— **UI 会话开始时（造窗口之前）和结束时各调一次**。
@@ -60,7 +66,11 @@ internal static class UiTheme
     ///
     /// ⚠️ 只能在 UI 线程上调（会话开始/结束都在那条 cc-ui 线程上）。
     /// </summary>
-    public static void ResetPalette() => _paletteRes = null;
+    public static void ResetPalette()
+    {
+        _styles = null;
+        _paletteRes = null;
+    }
 
     /// <summary>
     /// 从共享调色板字典里取画笔，**不依赖可视树、绝不抛异常**。

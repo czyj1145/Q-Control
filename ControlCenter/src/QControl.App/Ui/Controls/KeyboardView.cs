@@ -225,10 +225,10 @@ internal sealed class KeyboardView : Grid
     private sealed record SoftMask(byte[] Halo, byte[] Glow, int W, int H, Rect Area);
 
     /// <summary>
-    /// 遮罩缓存（进程级，**按分区数分开存**）。键位表、画布尺寸、遮罩像素尺寸都是常量
-    /// ⇒ 与 DPI 无关，换窗口会话、切主题、拖色盘都不该重算。
+    /// 每个窗口使用独立的 STA。只在本次会话内复用柔光遮罩，退出后释放像素数组。
     /// </summary>
-    private static readonly Dictionary<int, SoftMask[]> MaskCache = [];
+    [ThreadStatic] private static Dictionary<int, SoftMask[]>? _masks;
+    private static Dictionary<int, SoftMask[]> MaskCache => _masks ??= [];
 
     /// <summary>
     /// 预热：三区柔光遮罩（见 <see cref="EnsureMasks"/>）+ 键位表。窗口空闲时由 MainWindow 调一次，
@@ -698,7 +698,8 @@ internal sealed class KeyboardView : Grid
     /// 但每建一次背光页就要重新造 130 个几何 —— 那是"首次进页 60ms+"里实打实的一部分。
     /// 冻结对象可以安全跨实例共享（与 <see cref="EnsureMasks"/> 的遮罩缓存同一个理由）。
     /// </summary>
-    private static readonly Dictionary<int, List<KeyBox>> LayoutCache = [];
+    [ThreadStatic] private static Dictionary<int, List<KeyBox>>? _layouts;
+    private static Dictionary<int, List<KeyBox>> LayoutCache => _layouts ??= [];
 
     private static List<KeyBox> CachedLayout(int zones)
     {

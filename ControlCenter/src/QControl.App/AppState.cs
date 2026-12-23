@@ -1224,14 +1224,12 @@ public sealed partial class AppState : IDisposable
                 _frame = new SnapshotFrame(snap, full, started);
                 if (full) _fullTicks++; else _leanTicks++;
 
-                // 硬件档案预热（2026-11-08，2026-12-05 改成"开过窗才采"）：静默采一次，
-                // 用户点开硬件页就是 0 毫秒。等快照就绪再采是硬要求 —— Collect 要读 status
-                // 里的 power_plan / gpu_info / perf，拿 null 采下来的档案不会自愈。
-                // ⚠️ 判 `_uiSeen` 而不是无条件采：预热要的是一帧**全量**快照，会把 SMART 库
-                //    （DiskInfoToolkit / BlackSharp）和存储 WMI 拉进进程 —— 一次窗口都不开的
-                //    托盘常驻用户白背这些。开过窗再采，最坏只是硬件页首开多一次 250 ms 轮询。
-                // 幂等：已有结果或正在采都直接返回，每拍只是一个字段读。
-                try { if (_uiSeen) WarmupHardware(); } catch { /* 预热不许影响采样 */ }
+                // 首次请求硬件档案时才采集。直接使用已完成的全量帧，不在界面线程现读。
+                if (full && _hardwareRequested)
+                {
+                    try { StartHardwareCollection(snap, force: false); }
+                    catch { /* 档案采集失败不阻断采样 */ }
+                }
 
                 // 插拔电源自动切档（presets.perf.auto_office_on_battery）：
                 // 挂在采样这一拍上 —— 它就是"每秒走一次的时钟"，且关着界面也照样走。
@@ -1326,13 +1324,10 @@ public sealed partial class AppState : IDisposable
                 try { if (MemTrim.IdleDue) MemTrim.TrimAsync("空闲"); } catch { /* 不许影响采样 */ }
             }
 
-            // GC 提交看门狗：每 30 拍（插电 15 s / 电池 60 s）问一次「空闲段是否超过 4 MB」，
-            // 超了就在线程池上收一发 Aggressive，把 GC 自己撑大的提交还回去（见 GcWatchdog）。
-            // 与上面那条分工不同：那条把**页**换出（工作集），这条把**空闲段**还给 OS（提交）。
-            // 首轮采样稳定后即可归还启动时的空闲段。工作集修剪仍单独等待 3 分钟。
-            if (_tick % 30 == 0 && (DateTime.Now - _startedAt).TotalSeconds >= 15)
+            // 托盘态提前回收短命对象。全堆检查仍每 30 拍一次，工作集修剪独立计时。
+            if (_tick % 15 == 0 && (DateTime.Now - _startedAt).TotalSeconds >= 15)
             {
-                try { if (GcWatchdog.Due) GcWatchdog.CollectAsync("空闲"); } catch { /* 不许影响采样 */ }
+                try { GcWatchdog.Check(_tick % 30 == 0, !full); } catch { /* 不许影响采样 */ }
             }
 
             // 供电形态决定下一拍睡多久（插电 1 秒 / 电池 2 秒，见 SampleIntervalAcMs）。

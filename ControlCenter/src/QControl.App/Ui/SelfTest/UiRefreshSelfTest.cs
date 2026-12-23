@@ -108,6 +108,13 @@ internal static class UiRefreshSelfTest
                     window.ShowPage(key);                      // 第二次：重复点当前项 ⇒ 刷新
                     var again = window.PageHost.Content;
 
+                    if (first is FrameworkElement page &&
+                        !ReferenceEquals(page.FindResource("PageScroll"), UiTheme.Styles["PageScroll"]))
+                    {
+                        fail = $"{key} 页未复用本次窗口的样式";
+                        break;
+                    }
+
                     if (first is null)
                     {
                         fail = $"{key} 页切过去之后 PageHost 是空的";

@@ -22,3 +22,9 @@ internal sealed class PaletteDictionary : ResourceDictionary
         MergedDictionaries.Add(UiTheme.PaletteRes);
     }
 }
+
+/// <summary>同一窗口线程的各页共用一份样式和模板，换线程时重新加载。</summary>
+internal sealed class SessionThemeDictionary : ResourceDictionary
+{
+    public SessionThemeDictionary() => MergedDictionaries.Add(UiTheme.Styles);
+}

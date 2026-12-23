@@ -55,8 +55,7 @@ internal static class GcWatchdog
     /// </summary>
     public const long SlackBytes = 4L * 1024 * 1024;
 
-    /// <summary>两发之间的最小间隔：防止"刚收完又涨过线"导致连续 Aggressive。</summary>
-    public static readonly TimeSpan MinGap = TimeSpan.FromSeconds(30);
+    private static long _lastYoung;
 
     private static readonly object Gate = new();
 
@@ -70,28 +69,37 @@ internal static class GcWatchdog
     /// <summary>最近一次的结果（`/api/debug/mem` 里给出）。</summary>
     public static JsonObject Last { get { lock (Gate) return (JsonObject)_last.DeepClone(); } }
 
-    /// <summary>
-    /// 现在该不该收一发（采样循环每 30 拍问一次）。
-    ///
-    /// 界面开着时至少间隔两分钟且空闲段超过 16 MiB，后台仍用原有阈值。
-    /// </summary>
-    public static bool Due
+    public static void Check(bool checkFull, bool lean)
     {
-        get
+        if (MemTrim.Busy || Busy) return;
+        var open = MemTrim.UiOpen;
+        long last;
+        lock (Gate) last = _lastTick;
+        var elapsed = last == 0 ? long.MaxValue : Environment.TickCount64 - last;
+        if (checkFull && HeapPolicy.Compact(open, Slack(), elapsed))
         {
-            // ⚠️ 先读别人的状态、再进自己的锁：与 MemTrim 互相查，锁套锁会留死锁的口子。
-            if (MemTrim.Busy) return false;
-            var scale = MemTrim.UiOpen ? 4 : 1;
-
-            lock (Gate)
-            {
-                if (_running) return false;
-                if (_lastTick != 0 && Environment.TickCount64 - _lastTick < MinGap.TotalMilliseconds * scale)
-                    return false;
-                return Slack() > SlackBytes * scale;
-            }
+            CollectAsync("空闲");
+            return;
         }
+        if (!lean || open || elapsed < 20_000 || !YoungDue()) return;
+        ThreadPool.QueueUserWorkItem(static _ =>
+        {
+            if (!MaintenanceGate.Shared.TryEnter()) return;
+            try
+            {
+                if (!YoungDue()) return;
+                GC.Collect(0, GCCollectionMode.Forced, blocking: true);
+                Interlocked.Exchange(ref _lastYoung, Environment.TickCount64);
+            }
+            catch { /* 内存维护不影响后台服务 */ }
+            finally { MaintenanceGate.Shared.Exit(); }
+        });
     }
+
+    // HeapSizeBytes 只在 GC 时更新。用当前估计值与上次回收后的差额，避免按时间空收。
+    private static bool YoungDue() => HeapPolicy.CollectYoung(MemTrim.UiOpen,
+        GC.GetTotalMemory(false) - GC.GetGCMemoryInfo().HeapSizeBytes,
+        Environment.TickCount64 - Interlocked.Read(ref _lastYoung));
 
     /// <summary>有没有一发正在跑（给 <see cref="MemTrim"/> 互斥用）。</summary>
     public static bool Busy { get { lock (Gate) return _running; } }

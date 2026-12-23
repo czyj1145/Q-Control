@@ -25,6 +25,7 @@
   <!-- 与主程序/安装器共用同一份交接逻辑，单测用 DirectoryOverride 挪到临时目录。 -->
   <ItemGroup>
     <Compile Include="..\..\src\QControl.App\AppState.History.cs" Link="History\AppState.History.cs" />
+    <Compile Include="..\..\src\QControl.App\Mem\HeapPolicy.cs" Link="Mem\HeapPolicy.cs" />
     <Compile Include="..\..\src\QControl.App\Http\Contract\HistoryDto.cs" Link="History\HistoryDto.cs" />
     <Compile Include="..\..\src\QControl.Hal\Wmi\WmiSessionCache.cs" Link="Wmi\WmiSessionCache.cs" />
     <Compile Include="..\..\src\QControl.Hal\Wmi\WmiWorker.cs" Link="Wmi\WmiWorker.cs" />

@@ -35,10 +35,7 @@ public sealed partial class AppState
     /// 所以：**没采过就起后台线程采，这一帧先回 busy**，界面显示「读取中…」并轮询；
     /// 点「刷新」走 `POST /api/hardware/refresh`。
     ///
-    /// ⚠️ 正常情况下这条路径**不会被用户看到 busy**：界面**开过一次之后**采样循环会先预采
-    ///    一次（见 <see cref="WarmupHardware"/>），用户点开窗口时缓存已经在手上。
-    ///    （2026-12-05 起预热改成"开过窗才采"，所以"从没开过窗就调这个接口"会真的走一次
-    ///    busy 分支 —— 那是它本来的兜底路径，功能不受影响。）
+    /// 首次请求等全量帧就绪后再采，避免打开其他页面就加载硬件档案依赖。
     /// </summary>
     public JsonObject HardwareInfo()
     {
@@ -53,7 +50,17 @@ public sealed partial class AppState
             copy["busy"] = false;
             return copy;
         }
-        if (!_hwBusy) RefreshHardware(force: true);
+        if (!_hwBusy)
+        {
+            if (_frame is { Full: true, Failed: false } frame)
+                StartHardwareCollection(frame.Node, force: false);
+            else if (!_hardwareRequested || !FullSnapshotDue())
+            {
+                // 合并轮询需求。首帧失败时，后续请求仍可重新拉起全量采样。
+                _hardwareRequested = true;
+                DemandFullSnapshot();
+            }
+        }
 
         return new JsonObject
         {
@@ -139,44 +146,23 @@ public sealed partial class AppState
         return null;
     }
 
-    /// <summary>
-    /// 预热硬件档案：**界面开过之后**（<see cref="NoteUiOpened"/>）后台静默采一次，
-    /// 用户第一次点开硬件页时缓存已在手上。
-    ///
-    /// 程序是托盘常驻 / 开机自启，从启动到用户点开窗口通常有几十秒 —— 把这一百多毫秒
-    /// 花在开窗那会儿，页面就能 0 毫秒出内容。
-    ///
-    /// ⚠️ 2026-12-05 把触发条件从"首个快照就绪"改成"开过窗"：预热要的是一帧**全量**
-    ///    快照，会把 SMART 库（DiskInfoToolkit / BlackSharp）与存储 WMI 拉进进程。
-    ///    一次窗口都不开的托盘常驻用户不该为"硬件页 0 毫秒"付这笔常驻成本。
-    ///    代价：硬件页首开可能撞上一次 250 ms 轮询（`HardwareInfo` 的 busy 分支，本来就存在）。
-    ///
-    /// ⚠️ 必须等快照就绪再采：<see cref="HardwareProfile.Collect"/> 要读 status 里的
-    ///    `power_plan` / `gpu`（PCIe **当前**，2026-11-29 起）/ `gpu_info`（PCIe 上限）/
-    ///    `perf` 才能补出「电源计划 / PCIe 当前 / EC 当前状态」三行。拿 null 采下来的档案会被缓存到进程结束 —— 采集是一次性的，不会自愈，
-    ///    这三行就永远缺着。
-    /// ⚠️ 幂等：已有结果 / 正在采 / 还没有快照，三种情况都直接返回。
-    /// </summary>
-    public void WarmupHardware()
+    private volatile bool _hardwareRequested;
+
+    public bool RefreshHardware(bool force = false)
     {
-        if (_hwProfile is not null || _hwBusy || !HasCachedStatus) return;
-        RefreshHardware();
+        if (_hwBusy) return false;
+        return StartHardwareCollection(HasCachedStatus ? CachedFullStatus() : null, force);
     }
 
-    /// <summary>后台重采一次硬件档案。已在采 / 已有结果且没 force 就返回 false。</summary>
-    public bool RefreshHardware(bool force = false)
+    private bool StartHardwareCollection(JsonObject? status, bool force)
     {
         lock (_hwLock)
         {
-            if (_hwBusy) return false;
-            if (_hwProfile is not null && !force) return false;
+            _hardwareRequested = false;
+            if (_hwBusy || (_hwProfile is not null && !force)) return false;
             _hwBusy = true;
         }
 
-        // ⚠️ 要**全量**那一帧：硬件档案会拿快照里的字段做兜底，精简档缺段会被当成"读不到"
-        //    记进档案（而档案是开机采一次就缓存的东西，错了会一直错）。
-        //    还没有任何帧时照旧传 null，别在这里为了采档案去读 EC。
-        var status = HasCachedStatus ? CachedFullStatus() : null;
         var t = new Thread(() =>
         {
             try
@@ -188,7 +174,12 @@ public sealed partial class AppState
             finally { lock (_hwLock) _hwBusy = false; }
         })
         { IsBackground = true, Name = "hwprofile" };
-        t.Start();
+        try { t.Start(); }
+        catch
+        {
+            lock (_hwLock) _hwBusy = false;
+            throw;
+        }
         return true;
     }
 

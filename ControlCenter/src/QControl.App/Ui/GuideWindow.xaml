@@ -36,7 +36,7 @@
   <Window.Resources>
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries>
-        <ResourceDictionary Source="/QControl;component/Ui/Theme.xaml"/>
+        <loc:SessionThemeDictionary/>
       </ResourceDictionary.MergedDictionaries>
     </ResourceDictionary>
   </Window.Resources>
