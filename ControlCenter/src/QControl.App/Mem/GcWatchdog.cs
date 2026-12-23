@@ -39,7 +39,7 @@ namespace QControl.App.Mem;
 /// 换成真机的活堆（3.9 MB）后，稳态提交预计落在 8 MB 上下，而不是 18.7。
 /// </para>
 ///
-/// 周期性检查只在后台执行。前台仅在大批量建页结束后单独检查一次。
+/// 前台提高空闲段阈值并延长冷却，避免长时间开窗后堆提交一直停在峰值。
 ///    关窗那一次由 `UiHost` 自己的 trim 负责，不在这里抢。
 /// ⚠️ 与 <see cref="MemTrim"/> 的分工：那边管**工作集**（把页换出去，代价是缺页），
 ///    这边管**提交**（把空闲段还给 OS，一次性、不可逆）。两边都不是"改数字"。
@@ -73,23 +73,22 @@ internal static class GcWatchdog
     /// <summary>
     /// 现在该不该收一发（采样循环每 30 拍问一次）。
     ///
-    /// 四个条件缺一不可：界面关着、没有别的在跑、距上次够久、空闲段确实超过
-    /// <see cref="SlackBytes"/>。最后一条是关键 —— 没有它就成了"每 30 秒无条件全堆回收"，
-    /// 那在界面开着、堆本来就用得满的时候纯属白付 STW。
+    /// 界面开着时至少间隔两分钟且空闲段超过 16 MiB，后台仍用原有阈值。
     /// </summary>
     public static bool Due
     {
         get
         {
             // ⚠️ 先读别人的状态、再进自己的锁：与 MemTrim 互相查，锁套锁会留死锁的口子。
-            if (MemTrim.UiOpen || MemTrim.Busy) return false;
+            if (MemTrim.Busy) return false;
+            var scale = MemTrim.UiOpen ? 4 : 1;
 
             lock (Gate)
             {
                 if (_running) return false;
-                if (_lastTick != 0 && Environment.TickCount64 - _lastTick < MinGap.TotalMilliseconds)
+                if (_lastTick != 0 && Environment.TickCount64 - _lastTick < MinGap.TotalMilliseconds * scale)
                     return false;
-                return Slack() > SlackBytes;
+                return Slack() > SlackBytes * scale;
             }
         }
     }

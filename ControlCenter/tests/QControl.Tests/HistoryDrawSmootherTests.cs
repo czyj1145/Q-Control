@@ -10,6 +10,21 @@ namespace QControl.Tests;
 /// </summary>
 public sealed class HistoryDrawSmootherTests
 {
+    [Fact]
+    public void ReuseKeepsGapsAndResetsPreviousFrame()
+    {
+        var buffer = new List<HistorySample>();
+        var points = Enumerable.Range(0, 2400).Select(i => S(i / 2.0, fan2: null)).ToArray();
+        Assert.Same(buffer, HistoryDrawSmoother.Smooth(points, 600, buffer));
+        Assert.Equal(points.Length, buffer.Count);
+        Assert.All(buffer, p => Assert.Null(p.Fan2));
+        var capacity = buffer.Capacity;
+        HistorySample[] next = [S(1, 80), S(2, 80), S(3, 80)];
+        Assert.Equal(HistoryDrawSmoother.Smooth(next, 2), HistoryDrawSmoother.Smooth(next, 2, buffer));
+        Assert.Equal(capacity, buffer.Capacity);
+        Assert.Throws<ArgumentException>(() => HistoryDrawSmoother.Smooth(buffer, 2, buffer));
+    }
+
     private static HistorySample S(double t, double cpuT = 50, double gpuT = 40,
                                    double cpuP = 10, double gpuP = 20,
                                    double? fan = 2000, double? fan2 = 1500)

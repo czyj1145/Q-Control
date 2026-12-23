@@ -34,8 +34,16 @@ public static class HistoryDrawSmoother
     /// 用来决定桶宽；返回值可能与输入等长（缺数据段），也可能更短（完整段一桶一点）。
     /// </summary>
     public static IReadOnlyList<HistorySample> Smooth(IReadOnlyList<HistorySample> source, int maxDraw)
+        => Smooth(source, maxDraw, new List<HistorySample>());
+
+    /// <summary>复用图表自己的输出缓冲。退化时间轴直接返回输入，调用方应使用返回值。</summary>
+    public static IReadOnlyList<HistorySample> Smooth(IReadOnlyList<HistorySample> source, int maxDraw,
+                                                       List<HistorySample> result)
     {
         ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(result);
+        if (ReferenceEquals(source, result)) throw new ArgumentException("输入与绘图缓冲不能相同", nameof(result));
+        result.Clear();
         var n = source.Count;
         if (n <= 2) return source;
 
@@ -53,8 +61,9 @@ public static class HistoryDrawSmoother
             break;
         }
 
-        var result = new List<HistorySample>(cap + 16);
-        var prev = new double?[6];
+        result.EnsureCapacity(Math.Min(n, cap));
+        Span<double?> prev = stackalloc double?[6];
+        prev.Clear();
         var start = 0;
         for (var i = 1; i <= n; i++)
         {
@@ -73,12 +82,13 @@ public static class HistoryDrawSmoother
     /// 不会把缺数据那一段错当成连续；只是那一小段上看不出完整线的细节，代价可以接受。
     /// </summary>
     private static void AddBucket(List<HistorySample> dst, IReadOnlyList<HistorySample> src,
-                                  int start, int end, double?[] prev)
+                                  int start, int end, Span<double?> prev)
     {
         if (end <= start) return;
         var count = end - start;
-        var means = new double?[6];
-        var complete = new bool[6];
+        // 每条线独立演进，更新后的 prev 同时就是本桶均值，null 表示该线有断点。
+        var means = prev;
+        var complete = true;
 
         for (var s = 0; s < 6; s++)
         {
@@ -94,16 +104,15 @@ public static class HistoryDrawSmoother
             {
                 // 断过之后再接上，从新桶的均值重新起算，别拿断线前的值继续拖尾。
                 prev[s] = null;
+                complete = false;
                 continue;
             }
 
-            complete[s] = true;
             var mean = sum / count;
             means[s] = prev[s] is { } p ? p + Alpha * (mean - p) : mean;
-            prev[s] = means[s];
         }
 
-        if (complete[0] && complete[1] && complete[2] && complete[3] && complete[4] && complete[5])
+        if (complete)
         {
             dst.Add(new HistorySample(src[end - 1].T,
                 means[0], means[1], means[2], means[3], means[4], means[5]));
@@ -114,12 +123,9 @@ public static class HistoryDrawSmoother
         {
             var row = src[i];
             dst.Add(new HistorySample(row.T,
-                complete[0] ? means[0] : row.CpuT,
-                complete[1] ? means[1] : row.GpuT,
-                complete[2] ? means[2] : row.CpuP,
-                complete[3] ? means[3] : row.GpuP,
-                complete[4] ? means[4] : row.Fan,
-                complete[5] ? means[5] : row.Fan2));
+                means[0] ?? row.CpuT, means[1] ?? row.GpuT,
+                means[2] ?? row.CpuP, means[3] ?? row.GpuP,
+                means[4] ?? row.Fan, means[5] ?? row.Fan2));
         }
     }
 

@@ -51,23 +51,23 @@ internal sealed class HistoryChart : FrameworkElement
         Color Light,
         string Label,
         Func<double, string> Format,
-        Func<HistoryPointsItemDto, double?> Pick,
+        Func<HistorySample, double?> Pick,
         double[]? Dash = null);
 
     // 顺序 = 图例顺序 = 提示框行顺序
-    private static Series[] SeriesList =>
+    private readonly Series[] SeriesList =
     [
         new("cpu_t", 100, Hex("#4dd6ff"), Hex("#0f86cc"), Loc.T("CPU 温度"),
-            v => Math.Round(v) + " °C", p => p.CpuT),
+            v => Math.Round(v) + " °C", p => RoundLong(p.CpuT)),
         new("gpu_t", 100, Hex("#7c5cff"), Hex("#6a45f0"), Loc.T("GPU 温度"),
-            v => Math.Round(v) + " °C", p => p.GpuT),
+            v => Math.Round(v) + " °C", p => RoundLong(p.GpuT)),
         // ⚠️ 「风扇」改叫「CPU 风扇」：散热页两个图案、曲线编辑器两条曲线都按
         //    CPU/GPU 分路（UFA1/UFA2），这里写「风扇」是唯一没跟上的一处。
         //    色号与 UiPalette.Ok / 图例 OkBrush 同源（暗 #39d98a / 亮 #12a05c）。
         new("fan", 5000, Hex("#39d98a"), Hex("#12a05c"), Loc.T("CPU 风扇"),
-            v => Math.Round(v) + " RPM", p => p.Fan),
+            v => Math.Round(v) + " RPM", p => RoundLong(p.Fan)),
         new("fan2", 5000, Hex("#2dd4bf"), Hex("#0f8f86"), Loc.T("GPU 风扇"),
-            v => Math.Round(v) + " RPM", p => p.Fan2, Dash: [4, 3]),
+            v => Math.Round(v) + " RPM", p => RoundLong(p.Fan2), Dash: [4, 3]),
         new("cpu_p", 180, Hex("#ff5c6c"), Hex("#d63a4c"), Loc.T("CPU 功耗"),
             v => v.ToString("F1", CultureInfo.InvariantCulture) + " W", p => p.CpuP),
         new("gpu_p", 180, Hex("#ffb547"), Hex("#b0700a"), Loc.T("GPU 功耗"),
@@ -78,7 +78,9 @@ internal sealed class HistoryChart : FrameworkElement
         new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal,
             FontWeights.Medium, FontStretches.Normal);
 
-    private List<HistoryPointsItemDto>? _drawPoints;
+    private readonly List<HistorySample> _samples = [];
+    private readonly List<HistorySample> _smoothed = [];
+    private IReadOnlyList<HistorySample>? _drawPoints;
     private double _drawWidth;
     private IReadOnlyList<HistoryPointsItemDto>? _points;
     // 悬停锚点 = 采样点的绝对时间戳（秒）。不能用「距最新点第 N 个」：缓冲按时间裁剪、
@@ -203,7 +205,7 @@ internal sealed class HistoryChart : FrameworkElement
                     if (v is null) { started = false; continue; }        // 缺数据 ⇒ 断线
                     // 时间轴坏掉时平滑器原样返回，draw 的序号仍对应原始点；按序号画才不会挤成一竖线。
                     var x = ax.UseTime
-                        ? XAtT(draw[i].T ?? ax.T0, ax, w, pad)
+                        ? XAtT(draw[i].T, ax, w, pad)
                         : pad + (double)i / (draw.Count - 1) * (w - pad * 2);
                     var pt = new Point(x, YAt(h, v.Value, MaxFor(s)));
                     if (!started)
@@ -279,7 +281,7 @@ internal sealed class HistoryChart : FrameworkElement
             if (d < bestD) { bestD = d; index = i; }
         }
         if (index < 0) return;
-        var point = points[index];
+        var point = ToSample(points[index]);
         var x = XAt(index, points, BuildAxis(points), w, pad);
 
         // 竖线：细、暗，贯穿全高（跟曲线区分开）
@@ -295,7 +297,7 @@ internal sealed class HistoryChart : FrameworkElement
             dc.DrawEllipse(MakeSolid(SeriesColor(s)), edge, new Point(x, YAt(h, v.Value, MaxFor(s))), 3, 3);
         }
 
-        var age = (int)Math.Max(0, Math.Round((points[n - 1].T ?? 0) - (point.T ?? 0)));
+        var age = (int)Math.Max(0, Math.Round((points[n - 1].T ?? 0) - point.T));
         var rows = new List<(string Text, Brush Brush)> { (age + Loc.T(" 秒前"), MakeSolid(pal.Dim)) };
         foreach (var s in SeriesList)
         {
@@ -411,39 +413,26 @@ internal sealed class HistoryChart : FrameworkElement
     ///    这种帧本来就没有稳定时间桶，硬平滑只会把点挤成一竖线。
     /// ⚠️ 悬停与窗口平均值仍走全量 <see cref="_points"/>，这里只影响"画哪些点、画什么值"。
     /// </summary>
-    private static List<HistoryPointsItemDto> DrawPoints(IReadOnlyList<HistoryPointsItemDto> p, double plotW)
+    private IReadOnlyList<HistorySample> DrawPoints(IReadOnlyList<HistoryPointsItemDto> p, double plotW)
     {
         var maxDraw = Math.Max(120, (int)(plotW / 1.5));
-        var t0 = p[0].T ?? 0;
-        var span = (p[^1].T ?? 0) - t0;
+        var span = (p[^1].T ?? 0) - (p[0].T ?? 0);
+        _samples.Clear();
         if (!double.IsFinite(span) || span <= 0)
         {
             var step = Math.Max(1, (int)Math.Ceiling(p.Count / (double)maxDraw));
-            var flat = new List<HistoryPointsItemDto>(p.Count / step + 2);
-            for (var i = 0; i < p.Count; i += step) flat.Add(p[i]);
-            if (!ReferenceEquals(flat[^1], p[^1])) flat.Add(p[^1]);
-            return flat;
+            for (var i = 0; i < p.Count; i += step) _samples.Add(ToSample(p[i]));
+            if ((p.Count - 1) % step != 0) _samples.Add(ToSample(p[^1]));
+            return _samples;
         }
 
-        var samples = new List<HistorySample>(p.Count);
-        foreach (var x in p) samples.Add(ToSample(x));
-        return HistoryDrawSmoother.Smooth(samples, maxDraw).Select(FromSample).ToList();
+        // 长时间窗每帧有两千多个点，两块值类型缓冲跟随图表复用，避免反复分配大数组。
+        for (var i = 0; i < p.Count; i++) _samples.Add(ToSample(p[i]));
+        return HistoryDrawSmoother.Smooth(_samples, maxDraw, _smoothed);
     }
 
     private static HistorySample ToSample(HistoryPointsItemDto p) => new(
         p.T ?? 0, p.CpuT, p.GpuT, p.CpuP, p.GpuP, p.Fan, p.Fan2);
-
-    private static HistoryPointsItemDto FromSample(HistorySample s) => new()
-    {
-        T = s.T,
-        CpuT = RoundLong(s.CpuT),
-        GpuT = RoundLong(s.GpuT),
-        Fan = RoundLong(s.Fan),
-        Fan2 = RoundLong(s.Fan2),
-        CpuP = s.CpuP,
-        GpuP = s.GpuP,
-    };
-
     // DTO 的温度/转速是 long?，桶均值算出来是 double?；按四舍五入落回整数，别截断偏 1℃。
     private static long? RoundLong(double? v)
         => v is null ? null : (long)Math.Round(v.Value, MidpointRounding.AwayFromZero);
