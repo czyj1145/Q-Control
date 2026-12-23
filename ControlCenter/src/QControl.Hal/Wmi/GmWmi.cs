@@ -48,6 +48,7 @@ public sealed class GmWmi : IDisposable
     public const int BufferSize = 32;
 
     private readonly WmiSessionCache<WmiSession> _sessions;
+    private WmiWorker<byte[]>? _worker;
     private readonly object _lock = new();
 
     /// <summary>
@@ -817,12 +818,12 @@ public sealed class GmWmi : IDisposable
     /// </summary>
     private byte[] ExchangeOnceTimed(byte[] request, Attempt attempt)
     {
-        // ⚠️ 必须用 LongRunning 独占线程，不能用 Task.Run（2026-12-09 复核新引入的 bug）：
+        // 必须用独占线程，不能用 Task.Run：
         //    Exchange 是在 lock(_lock) 里同步等这一段的，本进程又到处用 Task.Run 跑 HTTP /
         //    UI 后台活。线程池一旦被占满，新任务可能 8 秒都没轮到执行 —— 那会把"线程池忙"
         //    误判成"EC 卡死"，而且这个任务稍后照样会发 Put（与闩锁的承诺相反）。
-        var task = Task.Factory.StartNew(() => ExchangeOnce(request, attempt), CancellationToken.None,
-                                         TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        var worker = _worker ??= new WmiWorker<byte[]>();
+        var task = worker.Start(() => ExchangeOnce(request, attempt));
         // Preserve the actual COM exception instead of Task.Wait's wrapper.
         try
         {
@@ -830,6 +831,8 @@ public sealed class GmWmi : IDisposable
         }
         catch (AggregateException)
         {
+            worker.Dispose();
+            _worker = null;
             return task.GetAwaiter().GetResult();
         }
 
@@ -840,6 +843,9 @@ public sealed class GmWmi : IDisposable
                      + "同步调用实际等待时间可能更长）。固件可能卡在一条命令上。"
                      + "控制中心会在冷却后自动用一条读重试，反复出现时请拔电 30 秒后再启动本程序。";
         attempt.Abandoned = true;                 // 那条线程从此不许再动缓冲区
+        // 宽限期后的读探针必须能独立执行，不能排在挂起的调用后面。
+        worker.Dispose();
+        _worker = null;
         _sessions.Reset(); // 下一条探针独立建连；在途调用持有的对象由它自己收尾释放。
         Channel.Arm(reason, task, NowSec);
         Console.Error.WriteLine(
@@ -1066,7 +1072,12 @@ public sealed class GmWmi : IDisposable
     public void Dispose()
     {
         _disposed = true;
-        lock (_lock) _sessions.Dispose();
+        lock (_lock)
+        {
+            _worker?.Dispose();
+            _worker = null;
+            _sessions.Dispose();
+        }
         _owner.Dispose();
     }
 
