@@ -39,16 +39,13 @@ internal static class UiEntry
     public static void SetShotTarget(string target) => Views.LightView.ShotTarget = target;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void Show(AppState? state, string? page) => UiHost.Show(state, page);
+    public static void Show(AppState? state, string? page) => UiProcess.Show(state, page);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void Close() => UiHost.Close();
+    public static void Close() => UiProcess.Close();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Reload(string? page) => UiHost.Reload(page);
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public static bool IsOpen() => UiHost.IsOpen;
 
     // ------------------------------------------------ 诊断/自检（同样是界面，同样按需加载）
 

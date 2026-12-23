@@ -30,6 +30,7 @@ internal static class UiElevate
         // ⚠️ 必须声明"该拉起的是本程序这份"：任务若被另一份副本（安装版 × 绿色版）
         //    占着，代启起来的是那份，这里就会变成"提权了但换了个目录"，
         //    用户看着窗口回来了，实际 EC/配置全在一个不相干的副本上。
+        if (UiBridge.Connected) return UiBridge.Call<ElevateResult>("$elevate", page);
         if (Autostart.HandoverByTask(page, out var detail, Autostart.SelfCommand()))
         {
             Console.WriteLine("[elevate] " + detail);

@@ -1,0 +1,167 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Text.Json;
+using QControl.App.Mem;
+
+namespace QControl.App.Ui;
+
+// 只有后台拥有 AppState。会话结束后不保留 LocalApi、快照和进程句柄。
+internal sealed class UiProcess(AppState? state, string? initialPage)
+{
+    private static readonly object Gate = new();
+    private static UiProcess? _session;
+    private static bool _shutdown;
+    private UiBridge.Channel? _channel;
+    private string? _page = initialPage;
+    private bool _pending;
+    private readonly ManualResetEventSlim _done = new();
+
+    internal static void Show(AppState? state, string? page)
+    {
+        lock (Gate)
+        {
+            if (_shutdown) return;
+            if (_session is { } current)
+            {
+                current._pending = true;
+                current._page = page ?? current._page;
+                if (current._channel != null) ThreadPool.QueueUserWorkItem(_ => current.Activate());
+                return;
+            }
+            MemTrim.NoteUiOpen();
+            _session = new UiProcess(state, page);
+            new Thread(_session.Run) { IsBackground = true, Name = "UI session" }.Start();
+        }
+    }
+
+    private void Activate()
+    {
+        lock (Gate)
+        {
+            if (!_pending || _channel == null || _shutdown) return;
+            try
+            {
+                _channel.Send(0, "show", _page);
+                _pending = false;
+                _page = null;
+            }
+            catch (IOException) { } // 对端已关窗，清理后重开。
+            catch (ObjectDisposedException) { }
+        }
+    }
+
+    internal static void Close()
+    {
+        UiProcess? current;
+        lock (Gate)
+        {
+            _shutdown = true;
+            current = _session;
+        }
+        if (current == null) return;
+        try { current._channel?.Send(0, "close", null); } catch { }
+        current._done.Wait(2000);
+    }
+
+    // 不启动 AppState 或 WPF，验证真实子进程、双向管道和调用白名单。
+    internal static int SelfTest()
+    {
+        try { return new UiProcess(null, null).Launch(test: true); }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    private void Run()
+    {
+        try
+        {
+            if (Launch(test: false) != 0) Console.Error.WriteLine("[UI] 界面进程异常退出");
+        }
+        catch (Exception e) { Console.Error.WriteLine($"[UI] {e}"); }
+        finally
+        {
+            lock (Gate)
+            {
+                _session = null;
+                _done.Set();
+                MemTrim.NoteUiClosed();
+                if (_pending && !_shutdown) Show(state, _page);
+                else if (!_shutdown) MemTrim.TrimAsync(Loc.T("关窗"));
+            }
+        }
+    }
+
+    private int Launch(bool test)
+    {
+        state?.DemandFullSnapshot();
+        string name = $"QControl.Ui.{Guid.NewGuid():N}";
+        using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+        if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            start.ArgumentList.Add(typeof(UiProcess).Assembly.Location);
+        start.ArgumentList.Add("--ui-child");
+        start.ArgumentList.Add(name);
+        start.ArgumentList.Add(Environment.ProcessId.ToString());
+        using var child = Process.Start(start) ?? throw new IOException("界面进程启动失败");
+        child.ErrorDataReceived += (_, e) => { if (e.Data != null) Console.Error.WriteLine(e.Data); };
+        child.BeginErrorReadLine();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        child.EnableRaisingEvents = true;
+        child.Exited += (_, _) => { try { timeout.Cancel(); } catch (ObjectDisposedException) { } };
+        if (child.HasExited) return 1;
+        pipe.WaitForConnectionAsync(timeout.Token).GetAwaiter().GetResult();
+        // 即使同用户进程知道管道名，也不得调用含 InProcess 权限的写入口。
+        if (!UiBridge.GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var pid) ||
+            pid != child.Id || child.HasExited) throw new UnauthorizedAccessException();
+        var channel = new UiBridge.Channel(pipe);
+        lock (Gate)
+        {
+            if (_shutdown) return 0;
+            channel.Send(0, test ? "test" : "start", (_page, Loc.Current, state != null));
+            _channel = channel;
+            _page = null;
+            _pending = false;
+        }
+        try { Serve(channel); }
+        catch (IOException) { }
+        lock (Gate) _channel = null;
+        child.WaitForExit(2000);
+        return child.HasExited ? child.ExitCode : 1;
+    }
+
+    private void Serve(UiBridge.Channel channel)
+    {
+        var api = new LocalApi(state);
+        while (true)
+        {
+            var (id, method, data) = channel.Receive();
+            // 缓存只由会话线程访问。其他调用可并行，以免采集阻塞进度查询和停止命令。
+            if (method is nameof(LocalApi.Status) or nameof(LocalApi.History) or nameof(LocalApi.KeepUiAlive)) Respond(id, method, data);
+            else ThreadPool.QueueUserWorkItem(_ => Respond(id, method, data));
+        }
+
+        void Respond(int id, string method, byte[] data)
+        {
+            try
+            {
+                using var request = JsonDocument.Parse(data);
+                var args = request.RootElement;
+                object? result = true;
+                switch (method)
+                {
+                    case "$ready": state?.MaybeCheckUpdate(); break;
+                    case "$stall": state?.SelfHealRestart(args[0].GetString()!); break;
+                    case "$language": result = Loc.Current; break;
+                    case "$elevate": result = UiElevate.RestartElevated(args[0].GetString()); break;
+                    case "$log": Console.Error.WriteLine(args[0].GetString()); break;
+                    default: result = api.Dispatch(method, args); break;
+                }
+                channel.Send(id, "", result);
+            }
+            catch (Exception ex)
+            {
+                try { channel.Send(id, "error", ex.Message); } catch { }
+            }
+        }
+    }
+}

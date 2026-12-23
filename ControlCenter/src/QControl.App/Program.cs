@@ -48,6 +48,10 @@ internal static class Program
         //    定下来，界面算出的窗口尺寸就会在 150% 屏上翻 1.5 倍。
         TrayIcon.InitDpiMode();
 
+        if (argv is ["--ui-bridge-selftest"]) return UiProcess.SelfTest();
+        if (argv is ["--ui-child", var pipe, var parent])
+            return int.TryParse(parent, out var pid) ? UiBridge.RunChild(pipe, pid) : 2;
+
         // ------------------------------------------------------------ 文件日志
         // 开机自启走 `QControl.exe --tray`（WinExe，**没有控制台**），
         // `Console.WriteLine` 全进黑洞 —— 开机那几十秒「接管成功没有 / 传感器起来没有」
@@ -989,7 +993,7 @@ internal static class Program
         // 正常退出误判成上次崩溃。
         ProcessRunMarker.Clear(configDir, port);
 
-        // 界面先收（窗口是同一进程里的，进程一死它就是"凭空消失"，用户会以为崩了）
+        // 通知独立界面进程退出，再释放后台资源。
         UiEntry.Close();
 
         // ⚠️ 先摘图标再退：进程先死会让托盘留下幽灵图标（早先实现 2026-10-14 修过）
@@ -1007,7 +1011,7 @@ internal static class Program
     // ---------------------------------------------------------------- 启动辅助
 
     /// <summary>
-    /// 打开界面。**只有 WPF 一种**（进程内，直读 AppState）。
+    /// 打开界面。通过子进程承载 WPF。
     /// 本进程没有 AppState（= 另一个实例正在管硬件）时，请它把窗口叫出来；
     /// 结果都打到控制台 —— 用户靠这一行判断界面到底开在哪，别静默。
     /// </summary>

@@ -2,7 +2,7 @@
 
 [文档索引](README.md) · [解决方案](../ControlCenter/QControl.slnx) · [构建与测试](../CONTRIBUTING.md)
 
-桌面程序在同一进程中运行 WPF 界面和采样服务。排查读数问题时先区分三个环节：设备是否允许访问、最近一次采样是否成功、界面是否拿到了新快照。
+后台独占硬件和 8765 端口。[UiProcess](../ControlCenter/src/QControl.App/Ui/UiProcess.cs) 按需启动 WPF 子进程，关窗后子进程退出。[UiBridge](../ControlCenter/src/QControl.App/Ui/UiBridge.cs) 使用当前用户专属管道并核验双方进程 ID，调用范围由[分发表](../ControlCenter/src/QControl.App/Ui/LocalApi.Dispatch.cs)限定。可运行 `--ui-bridge-selftest` 在不启动硬件服务的情况下验证通信。排查读数问题时先区分三个环节：设备是否允许访问、最近一次采样是否成功、界面是否拿到了新快照。
 
 ## 从硬件到界面
 

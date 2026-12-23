@@ -25,21 +25,15 @@ internal readonly record struct BacklightPreset(int[][] Zones, long? Effect, boo
                                                bool Power = true);
 
 /// <summary>
-/// WPF 界面的数据入口 —— **进程内直读**，不走 HTTP。
-///
-/// 为什么不让 WPF 去调 127.0.0.1:8765（那是最省事的做法）：
-///   ① 界面和后端本来就在一个进程里，多绕一圈 loopback + JSON 只为"看起来解耦"，
-///      每秒一次快照的代价虽小，但窗口打开瞬间首帧会被 socket 调度推迟；
-///   ② 关闭窗口要能真正把 WPF 那部分内存还回去 —— 独立客户端进程反而是更重的方案。
-/// 刻意**不碰** AppState 的业务方法（那些在 POST 里），这里只读快照 + 一个主题偏好写口：
-/// 写操作将来一律给 WPF 开独立的窄接口，不在这里顺手加（避免绕过 PostHandlers 的守卫）。
+/// WPF 界面的数据入口。独立界面通过 UiBridge 转发到后端的同一套实现，
+/// 同进程及自检直接调用。写操作仍由 UiActions 和 PostHandlers 执行原有守卫。
 ///
 /// ⚠️ 只读 <see cref="AppState.CachedStatus"/>，**绝不**在 UI 线程上调 Status() 现算 ——
 ///    那会当场读 EC/PDH（非管理员还会抛），界面就会一秒一卡。
 /// ⚠️ DTO 是契约生成物（spike/_gen_dtos.py）。这里反序列化用的是同一份 DTO 和同一份
 ///    JsonOptions，所以界面拿到的字段与契约**逐字一致**。
 /// </summary>
-internal sealed class LocalApi
+internal sealed partial class LocalApi
 {
     private readonly AppState? _state;
 
@@ -77,29 +71,37 @@ internal sealed class LocalApi
     /// </summary>
     public void KeepUiAlive()
     {
+        if (UiBridge.Connected) { UiBridge.Call<bool>(nameof(KeepUiAlive)); return; }
         _state?.DemandFullSnapshot();
     }
 
     /// <summary>
     /// 「一键采集」进行到哪一步（`null` = 没在采）。界面在采集期间每 300 ms 读一次。
     ///
-    /// 为什么不走 HTTP：采集是个 30 秒的 POST，同一条连接上没法同时收进度；
-    /// 而界面和后端本来就在一个进程里（见类注释），读一个 volatile 字段就够了。
+    /// 采集是个 30 秒的 POST，进度由后端单独读取 volatile 字段。
     /// **只报阶段，不报百分比** —— 那些数字编不出来。
     /// </summary>
-    public string? AdoptStage => _state?.AdoptStage;
+    public string? AdoptStage
+        => UiBridge.Connected ? UiBridge.Call<string?>(nameof(AdoptStage)) :
+           _state?.AdoptStage;
 
     /// <summary>采集进行到第几段（1..5；0 = 没在采）。界面画分段进度用。</summary>
-    public int AdoptStep => _state?.AdoptStep ?? 0;
+    public int AdoptStep
+        => UiBridge.Connected ? UiBridge.Call<int>(nameof(AdoptStep)) :
+           _state?.AdoptStep ?? 0;
 
     /// <summary>
     /// 原厂里**会碰 EC 的那几只**是否在跑（不含提示条 OSD）。
     /// 采集页据此显示「退出原厂」：标定阶段它们本该是关的，被拉回来就得当场退掉。
     /// </summary>
-    public bool VendorEcRunning => _state?.VendorEcAlive == true;
+    public bool VendorEcRunning
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(VendorEcRunning)) :
+           _state?.VendorEcAlive == true;
 
     /// <summary>「观察原厂」是否正在进行（界面据此显示「完成观察」按钮）。</summary>
-    public bool Observing => _state?.Observing ?? false;
+    public bool Observing
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(Observing)) :
+           _state?.Observing ?? false;
 
     /// <summary>
     /// 原厂此刻有没有**可点的界面**（采集门槛用，见 <see cref="VendorPrompt"/>）。
@@ -108,7 +110,9 @@ internal sealed class LocalApi
     /// 刚打开原厂，缓存里还是"没在跑"，那就会把他赶去一个已经开着的窗口前。
     /// 代价是枚举 5 个进程名 + 一次 `GetProcessesByName`（几毫秒），点一次按钮摊得起。
     /// </summary>
-    public VendorUiState VendorUi => _state?.VendorUi() ?? VendorUiState.Unknown;
+    public VendorUiState VendorUi
+        => UiBridge.Connected ? UiBridge.Call<VendorUiState>(nameof(VendorUi)) :
+           _state?.VendorUi() ?? VendorUiState.Unknown;
 
     /// <summary>
     /// 这台机器上原厂控制中心的**存在形态**（采集门槛用，见 <see cref="VendorPrompt"/>）。
@@ -129,7 +133,8 @@ internal sealed class LocalApi
     internal static VendorPresence? FakeVendorPresence;
 
     public VendorPresence VendorInstallState
-        => FakeVendorPresence ?? _state?.VendorInstallState ?? VendorPresence.Installed;
+        => UiBridge.Connected ? UiBridge.Call<VendorPresence>(nameof(VendorInstallState)) :
+           FakeVendorPresence ?? _state?.VendorInstallState ?? VendorPresence.Installed;
 
     /// <summary>
     /// 本机是否可信（`Device.MachineTrusted`：档案验过 ∧ 型号名命中，或档案来自本机采集）。
@@ -143,54 +148,82 @@ internal sealed class LocalApi
     /// 本来就是已验证机型，返回 false 会让关于页冒出"档案已验证 · 本机未命中"这句假话
     /// （2026-12-09 新改动引入）。
     /// </summary>
-    public bool MachineTrusted => _state?.Current.MachineTrusted ?? true;
+    public bool MachineTrusted
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(MachineTrusted)) :
+           _state?.Current.MachineTrusted ?? true;
 
     /// <summary>
     /// 当前**实际生效**的 EC 写许可（已适配机型默认就是开）。
     /// 关于页用它决定要不要摆「启用本机」—— 写都开了还摆一颗"启用"，点下去只是白重启一次。
     /// </summary>
-    public bool EcWritesAllowed => _state?.Current.WritesAllowed ?? false;
+    public bool EcWritesAllowed
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(EcWritesAllowed)) :
+           _state?.Current.WritesAllowed ?? false;
 
     /// <summary>
     /// 「引导适配」当前走到哪一步（步骤清单 + 每步抓到几条 + 有没有走完）。
-    /// 与 <see cref="AdoptStage"/> 同源：本来就在一个进程里，直接读内存，不走 HTTP。
+    /// 与 <see cref="AdoptStage"/> 同源，后端直接读内存。
     /// 采集结束后返回的 <c>active</c> 是 false —— 界面据此关掉引导弹窗。
     /// </summary>
-    public JsonObject? GuideView => _state?.Guide.Snapshot();
+    public JsonObject? GuideView
+        => UiBridge.Connected ? UiBridge.Call<JsonObject?>(nameof(GuideView)) :
+           _state?.Guide.Snapshot();
 
     /// <summary>
     /// 用户在引导面板上点「这一步做完了」/「这台没有这项」。
     /// 返回 true = 步骤走完（界面应当请求结束观察，不用等满 150 秒）。
     /// </summary>
-    public bool GuideMark(bool skip) => _state?.Guide.Mark(skip) ?? false;
+    public bool GuideMark(bool skip)
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(GuideMark), skip) :
+           _state?.Guide.Mark(skip) ?? false;
 
     /// <summary>退回上一步（点错了 / 原厂那一下没写 EC）。返回 false = 已经在第一步。</summary>
-    public bool GuideBack() => _state?.Guide.Back() ?? false;
+    public bool GuideBack()
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(GuideBack)) :
+           _state?.Guide.Back() ?? false;
 
     /// <summary>
     /// 记一条硬件实物答案（EC 自报不出来、只能照机身答的那几问）。
-    /// 与标记同一条内存通道，不走 HTTP —— 问卷就在引导小窗里，跟步骤同屏。
+    /// 与标记走同一条通道，问卷就在引导小窗里，跟步骤同屏。
     /// </summary>
-    public void GuideAnswer(string id, string? answer) => _state?.Guide.AnswerHardware(id, answer);
+    public void GuideAnswer(string id, string? answer)
+    {
+        if (UiBridge.Connected) { UiBridge.Call<bool>(nameof(GuideAnswer), id, answer); return; }
+        _state?.Guide.AnswerHardware(id, answer);
+    }
 
     /// <summary>请求提前结束当前观察窗口（「完成观察」按钮）。</summary>
-    public void RequestObserveStop() => _state?.RequestObserveStop();
+    public void RequestObserveStop()
+    {
+        if (UiBridge.Connected) { UiBridge.Call<bool>(nameof(RequestObserveStop)); return; }
+        _state?.RequestObserveStop();
+    }
 
     /// <summary>
     /// 请求把观察窗口往后推（引导小窗上的「再等 60 秒」）。
     /// 到点就按"没做到"收尾，所以这颗按钮是用户唯一能挽回那一步的入口。
     /// </summary>
-    public void RequestObserveExtend(int seconds) => _state?.RequestObserveExtend(seconds);
+    public void RequestObserveExtend(int seconds)
+    {
+        if (UiBridge.Connected) { UiBridge.Call<bool>(nameof(RequestObserveExtend), seconds); return; }
+        _state?.RequestObserveExtend(seconds);
+    }
 
     /// <summary>没有真数据源（没找到 model.json / 初始化失败）时界面要显示"读不到"，别装作有。</summary>
-    public bool HasState => _state is not null;
+    public bool HasState
+        => UiBridge.Connected ? UiBridge.HasState :
+           _state is not null;
 
     /// <summary>
     /// 当前历史曲线时间窗（秒，已按配置归一）。
     /// 总览页的「最近 N 秒」文案与系统页滑块都读这一份；没有后端（截图 / 自检）时给默认值。
     /// </summary>
-    public int HistoryWindowSec => _state?.HistoryWindowSec ?? HistoryWindow.DefaultSec;
-    public (long AgeMs, bool Failed)? SnapshotFreshness => _state?.SnapshotFreshness;
+    public int HistoryWindowSec
+        => UiBridge.Connected ? UiBridge.Call<int>(nameof(HistoryWindowSec)) :
+           _state?.HistoryWindowSec ?? HistoryWindow.DefaultSec;
+    public (long AgeMs, bool Failed)? SnapshotFreshness
+        => UiBridge.Connected ? UiBridge.Call<(long AgeMs, bool Failed)?>(nameof(SnapshotFreshness)) :
+           _state?.SnapshotFreshness;
 
     /// <summary>
     /// 读当前一秒的快照。任何异常都返回 null —— 界面按"没有数据"处理，不抛进渲染循环。
@@ -221,6 +254,7 @@ internal sealed class LocalApi
     /// <param name="allowPartial">这一拍允许用精简帧当首帧吗（见上）。</param>
     public StatusDto? Status(bool allowPartial = false)
     {
+        if (UiBridge.Connected) return RemoteStatus(allowPartial);
         if (_state is null) return null;
         _state.DemandFullSnapshot();
 
@@ -275,6 +309,7 @@ internal sealed class LocalApi
     /// </summary>
     public HistoryDto? History()
     {
+        if (UiBridge.Connected) return RemoteHistory();
         if (_state is null) return null;
 
         var version = _state.HistoryVersion;
@@ -298,6 +333,7 @@ internal sealed class LocalApi
     /// </summary>
     public FanCurveStateDto? FanState()
     {
+        if (UiBridge.Connected) return UiBridge.Call<FanCurveStateDto?>(nameof(FanState));
         if (_state is null) return null;
         try
         {
@@ -315,7 +351,9 @@ internal sealed class LocalApi
     //    调用方必须放在 Task.Run 里，别在 UI 线程上每秒调（那正是"界面一秒一卡"的成因）。
 
     /// <summary>`GET /api/power/plans`：电源计划列表 + 当前项。</summary>
-    public PowerPlansDto? Plans() => Read<PowerPlansDto>(() => QControl.Hal.Sensors.PowerPlans.List());
+    public PowerPlansDto? Plans()
+        => UiBridge.Connected ? UiBridge.Call<PowerPlansDto?>(nameof(Plans)) :
+           Read<PowerPlansDto>(() => QControl.Hal.Sensors.PowerPlans.List());
 
     /// <summary>
     /// 内建屏亮度（0~100）—— **没有对应的 HTTP GET**，读只走这里；
@@ -324,6 +362,7 @@ internal sealed class LocalApi
     /// </summary>
     public JsonObject? Brightness()
     {
+        if (UiBridge.Connected) return UiBridge.Call<JsonObject?>(nameof(Brightness));
         try
         {
             return QControl.Hal.Sys.ScreenBrightness.Read();
@@ -344,6 +383,12 @@ internal sealed class LocalApi
     public Dictionary<string, QControl.Hal.Sensors.PowerPlans.PlanValues> PlanValues(
         IEnumerable<string?>? guids)
     {
+        if (UiBridge.Connected)
+        {
+            var values = UiBridge.Call<Dictionary<string, QControl.Hal.Sensors.PowerPlans.PlanValues>>(
+                nameof(PlanValues), guids);
+            return new(values, StringComparer.OrdinalIgnoreCase);
+        }
         var map = new Dictionary<string, QControl.Hal.Sensors.PowerPlans.PlanValues>(
             StringComparer.OrdinalIgnoreCase);
         foreach (var g in guids ?? [])
@@ -422,7 +467,9 @@ internal sealed class LocalApi
     /// ⚠️ 界面拿到 null 时不许自己填一组数（35/55/110 是各档实测功耗，不是墙）。
     ///    正确做法是"不动墙 + 把话说清"。
     /// </summary>
-    public (int Pl1, int Pl2)? FirmwarePl() => _state?.FirmwarePl();
+    public (int Pl1, int Pl2)? FirmwarePl()
+        => UiBridge.Connected ? UiBridge.Call<(int Pl1, int Pl2)?>(nameof(FirmwarePl)) :
+           _state?.FirmwarePl();
 
     /// <summary>
     /// CPU 功耗整块状态：真 PL1/PL2 + 六路电压（都走 PawnIO 的 IntelMSR 模块）。
@@ -432,6 +479,7 @@ internal sealed class LocalApi
     /// </summary>
     public CpuPowerInfo CpuPower()
     {
+        if (UiBridge.Connected) return UiBridge.Call<CpuPowerInfo>(nameof(CpuPower));
         try
         {
             var n = _state?.CpuLimitState() ?? QControl.Hal.Sensors.PowerPlans.CpuLimitState();
@@ -544,6 +592,7 @@ internal sealed class LocalApi
     /// </summary>
     public CpuPowerInfo RecoverCpuChannel()
     {
+        if (UiBridge.Connected) return UiBridge.Call<CpuPowerInfo>(nameof(RecoverCpuChannel));
         QControl.Hal.Msr.MsrAccess.Reset();
         QControl.Hal.Msr.MchBarPowerLimit.Reset();
         _state?.ResetAmdLiveCache();
@@ -551,45 +600,60 @@ internal sealed class LocalApi
     }
 
     /// <summary>`GET /api/gpu/oc`：超频能力（当前偏移 + 驱动允许范围）+ 实时状态 + 边界表。</summary>
-    public GpuOcStateDto? GpuOc() => Read<GpuOcStateDto>(() => _state!.GpuOcState());
+    public GpuOcStateDto? GpuOc()
+        => UiBridge.Connected ? UiBridge.Call<GpuOcStateDto?>(nameof(GpuOc)) :
+           Read<GpuOcStateDto>(() => _state!.GpuOcState());
 
     /// <summary>
     /// `GET /api/app/settings`：设置页那几个开关的真源。
     /// ⚠️ 会去查计划任务（`Autostart.IsOn()`），属于慢读 —— 调用方放 Task.Run 里。
     /// </summary>
-    public AppSettingsDto? Settings() => Read<AppSettingsDto>(() => _state!.AppSettings());
+    public AppSettingsDto? Settings()
+        => UiBridge.Connected ? UiBridge.Call<AppSettingsDto?>(nameof(Settings)) :
+           Read<AppSettingsDto>(() => _state!.AppSettings());
 
     /// <summary>`GET /api/vendor/state`：原厂进程 / 登录自启 / OSD 服务现状（要枚举进程，同样慢读）。</summary>
-    public VendorStateDto? Vendor() => Read<VendorStateDto>(() => _state!.VendorState());
+    public VendorStateDto? Vendor()
+        => UiBridge.Connected ? UiBridge.Call<VendorStateDto?>(nameof(Vendor)) :
+           Read<VendorStateDto>(() => _state!.VendorState());
 
     /// <summary>
     /// `GET /api/hardware`：硬件档案（8 组静态信息，开机采一次缓存）。
     /// ⚠️ **第一次调用会真起后台采集**（八组 WMI 并行，实测 ~120 ms，期间回 busy:true）。
     ///    尚未采集完时由硬件页隔 250 ms 再拉一次。
     /// </summary>
-    public HardwareDto? Hardware() => Read<HardwareDto>(() => _state!.HardwareInfo());
+    public HardwareDto? Hardware()
+        => UiBridge.Connected ? UiBridge.Call<HardwareDto?>(nameof(Hardware)) :
+           Read<HardwareDto>(() => _state!.HardwareInfo());
 
     /// <summary>
     /// 本机综合模具厂判定（整机厂 + 显卡 ODM）。**不触发八组硬件档案预热**，关于页用。
     /// 读不到给 Unknown，不抛给界面。
     /// </summary>
     public QControl.Core.Devices.MachineOdmInfo Odm()
-        => _state?.CachedOdm() ?? new QControl.Core.Devices.MachineOdmInfo(null, QControl.Core.Devices.OdmVerdict.Unknown);
+        => UiBridge.Connected ? UiBridge.Call<QControl.Core.Devices.MachineOdmInfo>(nameof(Odm)) :
+           _state?.CachedOdm() ?? new QControl.Core.Devices.MachineOdmInfo(null, QControl.Core.Devices.OdmVerdict.Unknown);
 
     /// <summary>
     /// `GET /api/app/about`：「关于」页要的一次性信息 —— 版本 / 运行环境 / 机型 / 端口 /
     /// 启动时间 / 已运行秒数 + 日志现状与最后 24 行 + 区间记录现状。
     /// </summary>
-    public AboutDto? About() => Read<AboutDto>(() => _state!.About());
+    public AboutDto? About()
+        => UiBridge.Connected ? UiBridge.Call<AboutDto?>(nameof(About)) :
+           Read<AboutDto>(() => _state!.About());
 
     /// <summary>`GET /api/app/log/usage`：日志目录占用明细（清理按钮旁边那份）。</summary>
-    public LogUsageDto? LogUsage() => Read<LogUsageDto>(() => _state!.LogUsage());
+    public LogUsageDto? LogUsage()
+        => UiBridge.Connected ? UiBridge.Call<LogUsageDto?>(nameof(LogUsage)) :
+           Read<LogUsageDto>(() => _state!.LogUsage());
 
     /// <summary>
     /// `GET /api/guard`：硬件防护的能力检测 / 活动告警 / 策略 / 统计。
     /// 每次调用都是新造的一份 JsonObject（后端只读快照），直接给界面画。
     /// </summary>
-    public JsonObject? Guard() => _state?.GuardState();
+    public JsonObject? Guard()
+        => UiBridge.Connected ? UiBridge.Call<JsonObject?>(nameof(Guard)) :
+           _state?.GuardState();
 
     /// <summary>
     /// 本次开机因崩溃自动关闭超频 / 降压的说明；null = 没有降级。
@@ -598,7 +662,9 @@ internal sealed class LocalApi
     /// 为什么要弹：开关被自动关掉后，用户只看到它变灰，会以为"设置丢了"；
     /// 告警虽然记在关于页，但没人会主动去翻。
     /// </summary>
-    public string? CrashDemoteNote => _state?.CrashDemoteNote;
+    public string? CrashDemoteNote
+        => UiBridge.Connected ? UiBridge.Call<string?>(nameof(CrashDemoteNote)) :
+           _state?.CrashDemoteNote;
 
     /// <summary>
     /// 上一次运行是否卡到"停止自救"了（空 = 正常）。进场弹一次，见
@@ -608,17 +674,21 @@ internal sealed class LocalApi
     /// 说得出来 —— 只写日志等于没告诉用户，他既不知道出过事，也不知道该反馈什么。
     /// ⚠️ 纯内存（AppState 侧算一次并缓存），可以在每秒 tick 里调。
     /// </summary>
-    public string SelfHealNote => _state?.SelfHealNote ?? "";
+    public string SelfHealNote
+        => UiBridge.Connected ? UiBridge.Call<string>(nameof(SelfHealNote)) :
+           _state?.SelfHealNote ?? "";
 
     /// <summary>
     /// 区间记录的现状（手动 / 自动那两格）—— 关于页在**可见时每 2 秒**对齐一次。
     ///
     /// 为什么需要：自动档什么时候开一段、什么时候收，都不是用户点的；页面只在切进来时
     /// 拉一次 `about`，不轮询的话两格会一直停在那一帧（自动段早就收了，界面还写着"记录中"）。
-    /// ⚠️ 没有对应的 HTTP GET（见 `AppState.CaptureState`）：同进程读一个锁内快照，
+    /// ⚠️ 没有对应的 HTTP GET（见 `AppState.CaptureState`）：后端读一个锁内快照，
     ///    几微秒、不碰文件、不碰 EC —— 别为了它去开一条路由。
     /// </summary>
-    public AboutCaptureDto? Capture() => Read<AboutCaptureDto>(() => _state!.CaptureState());
+    public AboutCaptureDto? Capture()
+        => UiBridge.Connected ? UiBridge.Call<AboutCaptureDto?>(nameof(Capture)) :
+           Read<AboutCaptureDto>(() => _state!.CaptureState());
 
     /// <summary>
     /// `GET /api/app/update`：检查更新的内存状态（当前版本 / 有没有新版 / 上次检查 / 失败原因）。
@@ -626,7 +696,9 @@ internal sealed class LocalApi
     /// ⚠️ 只读内存，**不发网络请求** —— 检查期间的轮询会每 500 ms 调它一次，
     ///    这条路必须是"拼一个 JsonObject"这么便宜。真正的查询在 POST 里跑。
     /// </summary>
-    public UpdateDto? Update() => Read<UpdateDto>(() => _state!.UpdateState());
+    public UpdateDto? Update()
+        => UiBridge.Connected ? UiBridge.Call<UpdateDto?>(nameof(Update)) :
+           Read<UpdateDto>(() => _state!.UpdateState());
 
     private T? Read<T>(Func<JsonObject> source) where T : class
     {
@@ -646,7 +718,8 @@ internal sealed class LocalApi
 
     /// <summary>某档要同步切的 Windows 电源计划名（model.json 的 presets.perf.modes[档].plan）。</summary>
     public string? PerfPlan(string modeKey)
-        => _state?.Model.Get("perf", "modes", modeKey, "plan") is JsonValue v && v.TryGetValue<string>(out var s)
+        => UiBridge.Connected ? UiBridge.Call<string?>(nameof(PerfPlan), modeKey) :
+           _state?.Model.Get("perf", "modes", modeKey, "plan") is JsonValue v && v.TryGetValue<string>(out var s)
             ? s : null;
 
     /// <summary>
@@ -654,14 +727,16 @@ internal sealed class LocalApi
     /// 三档语义已实测标定，配置缺失时有兜底 —— 不会露出空字符串。
     /// </summary>
     public string GfxName(long code)
-        => _state?.Model.Get("gfx", "modes", code.ToString(System.Globalization.CultureInfo.InvariantCulture), "name")
+        => UiBridge.Connected ? UiBridge.Call<string>(nameof(GfxName), code) :
+           _state?.Model.Get("gfx", "modes", code.ToString(System.Globalization.CultureInfo.InvariantCulture), "name")
                is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0
             ? s
             : code switch { 1 => Loc.T("混合输出"), 2 => Loc.T("独显直连"), 3 => Loc.T("集显输出"), _ => Loc.T("未知(") + code + ")" };
 
     /// <summary>显卡模式的说明（只进悬停提示）。</summary>
     public string? GfxDesc(long code)
-        => _state?.Model.Get("gfx", "modes", code.ToString(System.Globalization.CultureInfo.InvariantCulture), "desc")
+        => UiBridge.Connected ? UiBridge.Call<string?>(nameof(GfxDesc), code) :
+           _state?.Model.Get("gfx", "modes", code.ToString(System.Globalization.CultureInfo.InvariantCulture), "desc")
                is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0
             ? s : null;
 
@@ -670,13 +745,15 @@ internal sealed class LocalApi
     /// 页面里**不要**自己去拿 AppState 直调 EC —— 那样会绕过 arm / 总闸 / verified。
     /// </summary>
     public ActResult Post(string path, JsonObject? body = null, bool quiet = false)
-        => UiActions.Post(_state, path, body, quiet);
+        => UiBridge.Connected ? UiBridge.Call<ActResult>(nameof(Post), path, body, quiet) :
+           UiActions.Post(_state, path, body, quiet);
 
     /// <summary>
     /// 启动默认页（`presets.ui.start_page`）。没写过就走默认页。
     /// </summary>
     public string? SavedStartPage
-        => _state?.Model.Get("ui", "start_page") is JsonValue v
+        => UiBridge.Connected ? UiBridge.Call<string?>(nameof(SavedStartPage)) :
+           _state?.Model.Get("ui", "start_page") is JsonValue v
            && v.TryGetValue<string>(out var s) && s.Length > 0
             ? s
             : null;
@@ -687,7 +764,8 @@ internal sealed class LocalApi
     /// （用户关掉后落盘 false，之后都以配置为准）。
     /// </summary>
     public bool AutoOfficeOnBattery
-        => _state?.Model.Get("perf", "auto_office_on_battery") is JsonNode n
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(AutoOfficeOnBattery)) :
+           _state?.Model.Get("perf", "auto_office_on_battery") is JsonNode n
             ? QControl.Core.Devices.Device.Truthy(n)
             : true;
 
@@ -697,7 +775,8 @@ internal sealed class LocalApi
     /// 不再动 Windows 电源计划（手动点下面的计划照常）。
     /// </summary>
     public bool FollowPowerPlan
-        => _state?.Model.Get("perf", "follow_power_plan") is JsonNode n
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(FollowPowerPlan)) :
+           _state?.Model.Get("perf", "follow_power_plan") is JsonNode n
             ? QControl.Core.Devices.Device.Truthy(n)
             : true;
 
@@ -718,7 +797,8 @@ internal sealed class LocalApi
     /// 没写过就是 false（= 默认折叠）。
     /// </summary>
     public bool HwAdvOpen
-        => _state?.Model.Get("ui", "hw_adv_open") is JsonValue v
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(HwAdvOpen)) :
+           _state?.Model.Get("ui", "hw_adv_open") is JsonValue v
            && v.TryGetValue<bool>(out var b) && b;
 
     /// <summary>
@@ -738,6 +818,7 @@ internal sealed class LocalApi
     /// </summary>
     public BacklightPreset SavedBacklight()
     {
+        if (UiBridge.Connected) return UiBridge.Call<BacklightPreset>(nameof(SavedBacklight));
         var addrs = KbZoneAddrs;
         var zones = addrs.Select(_ => new[] { 255, 255, 255 }).ToArray();
         long? effect = null;
@@ -818,35 +899,45 @@ internal sealed class LocalApi
     /// 当前系统模式键（`office` / `game` / `beast`，读不到为 null）。
     /// 背光页据此标出"现在系统在哪一档"，与 <see cref="SavedModeProfile"/> 配合。
     /// </summary>
-    public string? PerfModeKey => _state?.CurrentPerfKey();
+    public string? PerfModeKey
+        => UiBridge.Connected ? UiBridge.Call<string?>(nameof(PerfModeKey)) :
+           _state?.CurrentPerfKey();
 
     /// <summary>第四套灯效的「自定义接管」总闸（`presets.backlight.custom_override`）。</summary>
     public bool BacklightCustomOverride
-        => _state?.Model.Get("backlight", "custom_override") is JsonNode o
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(BacklightCustomOverride)) :
+           _state?.Model.Get("backlight", "custom_override") is JsonNode o
            && QControl.Core.Devices.Device.Truthy(o);
 
     /// <summary>键盘之外的独立灯珠（name → EC 地址）；空表 = 这台机器没有，界面不摆控件。</summary>
     public IReadOnlyDictionary<string, int> ExtraLightAddrs
-        => _state?.Current.ExtraLightAddrs ?? new Dictionary<string, int>();
+        => UiBridge.Connected ? UiBridge.Call<IReadOnlyDictionary<string, int>>(nameof(ExtraLightAddrs)) :
+           _state?.Current.ExtraLightAddrs ?? new Dictionary<string, int>();
 
     /// <summary>
     /// 键盘是不是**只有亮度、没有分区彩色**（机型档案 `ec.backlight_mode: "brightness"`）。
     /// 为 true 时背光页不画分区 tab / 键盘图，色盘只对 Logo / 尾灯生效。
     /// </summary>
-    public bool BacklightBrightnessOnly => _state?.Current.BacklightBrightnessOnly == true;
+    public bool BacklightBrightnessOnly
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(BacklightBrightnessOnly)) :
+           _state?.Current.BacklightBrightnessOnly == true;
 
     /// <summary>
     /// 这台机器的键盘背光**不归我们写**（档案 `ec.backlight_mode: "none"`，现场机型：隐星 G15）。
     /// 为 false 时背光页整块置灰并挂一句说明 —— 摆了控件却点不动比不摆更糟。
     /// </summary>
-    public bool BacklightWritable => _state?.Current.BacklightWritable != false;
+    public bool BacklightWritable
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(BacklightWritable)) :
+           _state?.Current.BacklightWritable != false;
 
 
     /// <summary>
     /// 界面该摆哪几种灯效（机型档案 `ec.kb_effects`，缺省 = 原厂四码）。
     /// 本机没有的灯效一个都不摆 —— 摆出来点了没反应比不摆更糟。
     /// </summary>
-    public IReadOnlyList<int> EffectCodes => _state?.Current.KbEffects ?? [1, 3, 6, 7];
+    public IReadOnlyList<int> EffectCodes
+        => UiBridge.Connected ? UiBridge.Call<IReadOnlyList<int>>(nameof(EffectCodes)) :
+           _state?.Current.KbEffects ?? [1, 3, 6, 7];
 
     /// <summary>
     /// 本机有没有系统性能档（`caps.perf_modes` 非空）。
@@ -854,7 +945,8 @@ internal sealed class LocalApi
     /// 编辑目标，机器连系统档都没有的时候摆出来只会让人以为有。
     /// </summary>
     public bool HasPerfModes
-        => _state?.Current.Caps()["perf_modes"] is JsonArray arr && arr.Count > 0;
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(HasPerfModes)) :
+           _state?.Current.Caps()["perf_modes"] is JsonArray arr && arr.Count > 0;
 
     /// <summary>
     /// 某一档的灯效档案（`presets.perf.modes[档].light`，含第四套 custom）。**没有就返回 null** ——
@@ -862,6 +954,7 @@ internal sealed class LocalApi
     /// </summary>
     public BacklightPreset? SavedModeProfile(string? mode)
     {
+        if (UiBridge.Connected) return UiBridge.Call<BacklightPreset?>(nameof(SavedModeProfile), mode);
         var model = _state?.Model;
         if (model is null || _state is null) return null;
 
@@ -904,6 +997,7 @@ internal sealed class LocalApi
     /// </summary>
     public (bool Own, int Minutes, bool OnLock) ModeAutoOff(string? mode)
     {
+        if (UiBridge.Connected) return UiBridge.Call<(bool Own, int Minutes, bool OnLock)>(nameof(ModeAutoOff), mode);
         var model = _state?.Model;
         if (model is not null)
         {
@@ -954,6 +1048,7 @@ internal sealed class LocalApi
     {
         get
         {
+            if (UiBridge.Connected) return UiBridge.Call<int[]>(nameof(KbZoneAddrs));
             // 已知没有键盘分区的机型（ZERO NLZE：只有亮度）⇒ 一个分区都不摆。
             // 背光不接管的机型（`backlight_mode: none`，例：隐星 G15）同样一个都不摆 ——
             // 它们的配置里可能还留着上一份档案（NL5 家族）的 A/B/C 三区。
@@ -1017,21 +1112,26 @@ internal sealed class LocalApi
     /// 为什么不自己记一个布尔：钩子可能安装失败（被安全软件挡住等），那时用户点过、
     /// 按钮亮了，实际一个键都没拦住 —— 开关必须画成假的那一边，否则用户按了 Win 键
     /// 弹出开始菜单，界面却说"已锁定"。另外这个状态**不跨重启**（开机一律是关的）。
-    /// 没有对应的 HTTP GET（同 `CaptureState` / `SavedStartPage`）：同进程读一个布尔值。
+    /// 没有对应的 HTTP GET（同 `CaptureState` / `SavedStartPage`），后端读一个布尔值。
     /// </summary>
-    public bool WinKeyLocked => _state?.WinKeyLocked ?? false;
+    public bool WinKeyLocked
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(WinKeyLocked)) :
+           _state?.WinKeyLocked ?? false;
 
     /// <summary>
     /// model.json 解析失败的原因（null = 正常）。失败时后端保住上一份配置、拒绝写盘，
     /// 界面必须**明说**（卡头写「model.json 解析失败」），不能让用户以为保存没生效。
     /// </summary>
-    public string? ModelLoadError => _state?.Model.LoadError;
+    public string? ModelLoadError
+        => UiBridge.Connected ? UiBridge.Call<string?>(nameof(ModelLoadError)) :
+           _state?.Model.LoadError;
 
     /// <summary>已保存的主题模式（dark / light / auto）。读不到按 dark。</summary>
     public string SavedTheme
     {
         get
         {
+            if (UiBridge.Connected) return UiBridge.Call<string>(nameof(SavedTheme));
             try
             {
                 return _state?.Model.Get("ui", "theme") is JsonValue v && v.TryGetValue<string>(out var s)
@@ -1048,6 +1148,7 @@ internal sealed class LocalApi
     /// <summary>主题写回 presets.ui.theme（唯一入口，别处别直接写这个键）。</summary>
     public void SaveTheme(string token)
     {
+        if (UiBridge.Connected) { UiBridge.Call<bool>(nameof(SaveTheme), token); return; }
         try
         {
             _state?.SetAppSettings(new JsonObject { ["theme"] = token });
