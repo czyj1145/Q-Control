@@ -1,0 +1,33 @@
+using QControl.Core.Window;
+
+namespace QControl.Tests;
+
+public class PageMemoryPolicyTests
+{
+    private const long MiB = 1024 * 1024;
+
+    [Fact]
+    public void BurstIsMeasuredFromFirstBuildAndWaitsForLastPage()
+    {
+        var policy = new PageMemoryPolicy();
+        policy.Building(100, 10 * MiB);
+        policy.Building(1600, 15 * MiB);
+        Assert.False(policy.Take(3500, 20 * MiB));
+        Assert.True(policy.Take(3600, 20 * MiB));
+        Assert.False(policy.Take(60000, 100 * MiB));
+    }
+
+    [Fact]
+    public void SmallBuildExpiresAndHeavyBuildsRespectCooldown()
+    {
+        var policy = new PageMemoryPolicy();
+        policy.Building(0, 0);
+        Assert.False(policy.Take(2000, MiB));
+        Assert.False(policy.Take(3000, 20 * MiB));
+        policy.Building(4000, 20 * MiB);
+        Assert.True(policy.Take(6000, 28 * MiB));
+        policy.Building(7000, 28 * MiB);
+        Assert.False(policy.Take(9000, 40 * MiB));
+        Assert.True(policy.Take(36000, 40 * MiB));
+    }
+}

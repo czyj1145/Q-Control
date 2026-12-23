@@ -131,9 +131,27 @@ internal static class MemTrim
     /// <summary>最近一次 trim 的结果（`GET /api/debug/mem` 里给出）。</summary>
     public static JsonObject Last { get { lock (Gate) return (JsonObject)_last.DeepClone(); } }
 
-    /// <summary>丢到线程池去做，调用方立刻返回（关窗路径 / 采样循环都用它）。</summary>
+    /// <summary>丢到线程池去做，调用方立刻返回。</summary>
     public static void TrimAsync(string why)
         => ThreadPool.QueueUserWorkItem(_ => Run(why));
+
+    // UI 线程退出前栈上仍可能保留窗口。先等线程退出，再给 WPF 终结器留出清理时间。
+    // 不在 STA 或采样线程上等，也不无限等待进程里其他组件的终结器。
+    public static Task AfterWindowAsync(Thread owner, string why) => Task.Run(async () =>
+    {
+        try
+        {
+            if (!owner.Join(2000) || UiOpen || !MaintenanceGate.Shared.TryEnter()) return;
+            try
+            {
+                GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+                await Task.Delay(500).ConfigureAwait(false);
+                if (!UiOpen) RunCore(why, afterWindow: true);
+            }
+            finally { MaintenanceGate.Shared.Exit(); }
+        }
+        catch { /* 内存维护失败不影响后台服务 */ }
+    });
 
     /// <summary>
     /// 真正干活：GC + LOH 压缩 + 归还工作集。返回 (before_mb, after_mb)；
@@ -167,7 +185,7 @@ internal static class MemTrim
     }
 
     // 原先的 Run 实现：只由抢到共享门的那一路进入。
-    private static (double Before, double After) RunCore(string why)
+    private static (double Before, double After) RunCore(string why, bool afterWindow = false)
     {
         lock (Gate)
         {
@@ -189,12 +207,14 @@ internal static class MemTrim
             commitBefore = CommitMb();
             gcBefore = GcCommittedMb();
 
-            // 和 UiHost 关窗时那套一致：先常规回收两遍（第一遍清 finalizable 残留），
-            // 再压缩 LOH。LOH 是反复开关窗口时最容易碎住的地方。
+            // 关窗路径已在等待终结器前做过第一轮回收，这里直接压缩 LOH。
             try
             {
-                GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
-                GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+                if (!afterWindow)
+                {
+                    GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+                    GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+                }
                 GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
                 GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive,
                            blocking: true, compacting: true);
@@ -207,7 +227,8 @@ internal static class MemTrim
             try
             {
                 // (-1,-1) = "把工作集交给系统自己去修剪"，这是 Win32 约定的写法。
-                ok = SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+                if (!afterWindow || !UiOpen)
+                    ok = SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
             }
             catch
             {

@@ -10,6 +10,17 @@ namespace QControl.Tests;
 /// </summary>
 public class LocalizationTests
 {
+    [Fact]
+    public void StableKeysRemainAvailableAlongsideEnglishTemplates()
+    {
+        var label = Loc.TKey("X0151");
+        Assert.NotEmpty(label);
+        Assert.NotEqual("X0151", label);
+        Assert.Equal("Dashboard", Loc.TranslateIn(UiLanguage.En, "总览"));
+        Assert.Equal(label, Loc.TKey("X0151"));
+        Assert.Equal("X_UNKNOWN", Loc.TKey("X_UNKNOWN"));
+    }
+
     [Theory]
     [InlineData("zh-CN", UiLanguage.Zh)]
     [InlineData("zh-TW", UiLanguage.Zh)]

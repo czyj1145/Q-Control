@@ -34,10 +34,11 @@ public static class Loc
 
     private static readonly object Gate = new();
     private static Dictionary<string, string> _strings = new(StringComparer.Ordinal);
-    private static Dictionary<string, (string Zh, string En)> _keys = new(StringComparer.Ordinal);
-    private static List<(Regex Rx, string En)> _rules = new();
+    // 中文 XAML 只需要稳定键，独立加载以免连带常驻整个英文词典和模板。
+    private static readonly Lazy<Dictionary<string, (string Zh, string En)>> Keys = new(LoadKeys);
+    private static List<(Regex Rx, string En, string Prefix)> _rules = new();
     private static List<(string Zh, string En)> _phrases = new();
-    private static bool _loaded;
+    private static volatile bool _loaded;
 
     /// <summary>当前生效的界面语言。默认中文，AppState 构造时按配置/系统语言重设。</summary>
     public static UiLanguage Current { get; private set; } = UiLanguage.Zh;
@@ -117,8 +118,7 @@ public static class Loc
     /// <summary>按稳定 key 取词（XAML 里难转义的文案用；中文模式返回原文）。</summary>
     public static string TKey(string key)
     {
-        EnsureLoaded();
-        if (!_keys.TryGetValue(key, out var pair)) return key;
+        if (!Keys.Value.TryGetValue(key, out var pair)) return key;
         return Current == UiLanguage.En ? pair.En : pair.Zh;
     }
 
@@ -130,8 +130,9 @@ public static class Loc
         if (_strings.TryGetValue(text, out var exact)) return exact;
 
         // 2) 模板匹配：把 {0} / {1} 当捕获组
-        foreach (var (rx, en) in _rules)
+        foreach (var (rx, en, prefix) in _rules)
         {
+            if (!text.StartsWith(prefix, StringComparison.Ordinal)) continue;
             var m = rx.Match(text);
             if (!m.Success) continue;
             var args = new object[m.Groups.Count - 1];
@@ -178,7 +179,6 @@ public static class Loc
             {
                 // 词典坏了也不能让界面起不来：退回原文
                 _strings = new(StringComparer.Ordinal);
-                _keys = new(StringComparer.Ordinal);
                 _rules = new();
                 _phrases = new();
             }
@@ -186,11 +186,31 @@ public static class Loc
         }
     }
 
+    private static Dictionary<string, (string Zh, string En)> LoadKeys()
+    {
+        var keys = new Dictionary<string, (string Zh, string En)>(StringComparer.Ordinal);
+        try
+        {
+            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ccloc/en.json");
+            if (stream is null) return keys;
+            using var doc = JsonDocument.Parse(stream);
+            if (!doc.RootElement.TryGetProperty("keys", out var items) || items.ValueKind != JsonValueKind.Object)
+                return keys;
+            foreach (var p in items.EnumerateObject())
+            {
+                var arr = p.Value;
+                if (arr.ValueKind != JsonValueKind.Array || arr.GetArrayLength() < 2) continue;
+                keys[p.Name] = (arr[0].GetString() ?? "", arr[1].GetString() ?? "");
+            }
+        }
+        catch { keys.Clear(); } // 资源损坏时仍显示原键
+        return keys;
+    }
+
     private static void LoadDocument(JsonElement root)
     {
         var strings = new Dictionary<string, string>(StringComparer.Ordinal);
-        var keys = new Dictionary<string, (string Zh, string En)>(StringComparer.Ordinal);
-        var rules = new List<(Regex Rx, string En)>();
+        var rules = new List<(Regex Rx, string En, string Prefix)>();
         var phrases = new List<(string Zh, string En)>();
 
         if (root.TryGetProperty("strings", out var sEl) && sEl.ValueKind == JsonValueKind.Object)
@@ -201,17 +221,6 @@ public static class Loc
                 var en = p.Value.GetString() ?? "";
                 if (p.Name.Length == 0) continue;
                 strings[p.Name] = en;
-            }
-        }
-
-        if (root.TryGetProperty("keys", out var kEl) && kEl.ValueKind == JsonValueKind.Object)
-        {
-            foreach (var p in kEl.EnumerateObject())
-            {
-                if (p.Value.ValueKind != JsonValueKind.Array) continue;
-                var arr = p.Value;
-                if (arr.GetArrayLength() < 2) continue;
-                keys[p.Name] = (arr[0].GetString() ?? "", arr[1].GetString() ?? "");
             }
         }
 
@@ -233,13 +242,12 @@ public static class Loc
         {
             if (!Regex.IsMatch(zh, @"\{\d+\}")) continue;
             var rx = BuildTemplateRegex(zh);
-            if (rx is not null) rules.Add((rx, en));
+            if (rx is not null) rules.Add((rx, en, zh[..zh.IndexOf('{')]));
         }
         // 字面量长的先试，避免 "共 {0} 项" 抢了更具体模板的匹配
         rules.Sort((a, b) => b.Rx.ToString().Length.CompareTo(a.Rx.ToString().Length));
 
         _strings = strings;
-        _keys = keys;
         _rules = rules;
         _phrases = phrases;
     }
@@ -264,7 +272,8 @@ public static class Loc
             i++;
         }
         sb.Append('$');
-        try { return new Regex(sb.ToString(), RegexOptions.Singleline | RegexOptions.Compiled); }
+        // 大多数模板在一次会话中从未命中，避免为数百条模板生成常驻动态代码。
+        try { return new Regex(sb.ToString(), RegexOptions.Singleline); }
         catch { return null; }
     }
 

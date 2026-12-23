@@ -241,6 +241,7 @@ public partial class MainWindow : Window
         _navGlow = glow;
     }
     private readonly Dictionary<string, FrameworkElement> _pages = new();
+    private readonly PageMemoryPolicy _pageMemory = new();
 
     private DashView? _dash;
     private PerfView? _perf;
@@ -337,11 +338,22 @@ public partial class MainWindow : Window
         // 同一条心跳节拍上再挂一个"刷新有没有跑"的巡查（见 SelfHealTick）：
         // 它在 Send 优先级、与刷新那条定时器互不相干，是刷新停摆时唯一还能自救的东西。
         _beat.Tick += (_, _) => SelfHealTick();
+        _beat.Tick += (_, _) =>
+        {
+            if (_pageMemory.Take(Environment.TickCount64, GC.GetTotalAllocatedBytes(false)))
+                Mem.GcWatchdog.AfterPageBuild();
+        };
         _beat.Start();
 
         UiTheme.Changed += OnThemeChanged;
         // 主窗口关掉时把引导小窗一并收掉（不设 Owner，最小化 Q-Control 时它要继续浮着）
-        Closed += (_, _) => { CloseGuideWindow(); UiHeartbeat.Reset(); };
+        Closed += (_, _) =>
+        {
+            _beat.Stop();
+            _toastTimer?.Stop();
+            CloseGuideWindow();
+            UiHeartbeat.Reset();
+        };
         _ctorMs = _openClock.ElapsedMilliseconds;
         Loaded += (_, _) =>
         {
@@ -789,6 +801,7 @@ public partial class MainWindow : Window
             // 正常情况这条日志是安静的，只有**真的慢**才会冒出来 —— 以后有人说
             // "翻页卡一下"，先看日志里有没有这行，再决定要不要动那一页的构造。
             var started = Environment.TickCount64;
+            _pageMemory.Building(started, GC.GetTotalAllocatedBytes(false));
             view = CreatePage(key);
             _pages[key] = view;
             var cost = Environment.TickCount64 - started;

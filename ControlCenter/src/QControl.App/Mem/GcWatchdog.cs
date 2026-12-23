@@ -39,8 +39,7 @@ namespace QControl.App.Mem;
 /// 换成真机的活堆（3.9 MB）后，稳态提交预计落在 8 MB 上下，而不是 18.7。
 /// </para>
 ///
-/// ⚠️ 界面开着时**不收**（<see cref="MemTrim.UiOpen"/>）：那会儿 WPF 的可视树是真的在用
-///    那些内存，收一发要几毫秒到几十毫秒，用户正盯着界面 —— 那是拿"卡一下"换数字。
+/// 周期性检查只在后台执行。前台仅在大批量建页结束后单独检查一次。
 ///    关窗那一次由 `UiHost` 自己的 trim 负责，不在这里抢。
 /// ⚠️ 与 <see cref="MemTrim"/> 的分工：那边管**工作集**（把页换出去，代价是缺页），
 ///    这边管**提交**（把空闲段还给 OS，一次性、不可逆）。两边都不是"改数字"。
@@ -100,6 +99,14 @@ internal static class GcWatchdog
 
     /// <summary>丢到线程池：一发 Aggressive 是阻塞全堆回收，不能在采样线程上直接跑。</summary>
     public static void CollectAsync(string why) => ThreadPool.QueueUserWorkItem(_ => Run(why));
+
+    // 仅归还托管堆空闲段，不换出正在显示的窗口。关窗后由 MemTrim 接手。
+    public static void AfterPageBuild() => ThreadPool.QueueUserWorkItem(_ =>
+    {
+        if (!MemTrim.UiOpen || MemTrim.Busy) return;
+        if (Slack() > SlackBytes || GC.GetTotalMemory(false) >= 12L * 1024 * 1024)
+            Run("建页后");
+    });
 
     /// <summary>已提交但没人用的字节数（取不到给 0 = 不动作）。</summary>
     private static long Slack()

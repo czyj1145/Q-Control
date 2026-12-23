@@ -51,8 +51,6 @@ internal static class UiHost
     public static void Show(AppState? state, string? page = null)
     {
         EnsureSoftwareRendering();
-        // 界面一开就停掉"空闲归还工作集"：窗口开着时 trim 会让下一次重建 UI 缺页。
-        MemTrim.NoteUiOpen();
 
         // 先把"要全量快照"这件事抛出去，**再**起界面线程（2026-12-11）。
         //
@@ -67,6 +65,8 @@ internal static class UiHost
         MainWindow? existing;
         lock (Gate)
         {
+            // 与关窗回收共用 Gate，避免旧窗口退出时覆盖新会话的状态。
+            MemTrim.NoteUiOpen();
             if (state is not null) _state = state;
             existing = _window;
             if (existing is null && _starting)
@@ -154,7 +154,7 @@ internal static class UiHost
     /// 关窗后主动回收：GC(2) + LOH 压缩 + **归还工作集**。
     ///
     /// ⚠️ 必须**不阻塞**关窗路径：GC 压缩会有几十毫秒的 STW，直接同步做会让"关窗"
-    ///     那一瞬间卡一下。整套动作（含 GC）在 <see cref="MemTrim.TrimAsync"/> 里
+    ///     那一瞬间卡一下。整套动作（含 GC）在 <see cref="MemTrim.AfterWindowAsync"/> 里
     ///     丢到线程池上，反正回收对象已经没引用了，晚几十毫秒无妨。
     /// ⚠️ 避开采样线程：采样线程每秒会碰 EC 单槽缓冲区，GC 压缩的 STW 只是让它那一拍
     ///     晚几十毫秒，不碰它的数据，无需额外协调。
@@ -164,8 +164,12 @@ internal static class UiHost
     /// </summary>
     private static void ReclaimAfterClose()
     {
-        MemTrim.NoteUiClosed();
-        MemTrim.TrimAsync(Loc.T("关窗"));
+        lock (Gate)
+        {
+            if (_window is not null || _starting) return;
+            MemTrim.NoteUiClosed();
+        }
+        _ = MemTrim.AfterWindowAsync(Thread.CurrentThread, Loc.T("关窗"));
     }
 
     private static void Activate(MainWindow window, string? page)

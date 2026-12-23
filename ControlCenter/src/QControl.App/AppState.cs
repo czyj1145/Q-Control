@@ -1329,8 +1329,8 @@ public sealed partial class AppState : IDisposable
             // GC 提交看门狗：每 30 拍（插电 15 s / 电池 60 s）问一次「空闲段是否超过 4 MB」，
             // 超了就在线程池上收一发 Aggressive，把 GC 自己撑大的提交还回去（见 GcWatchdog）。
             // 与上面那条分工不同：那条把**页**换出（工作集），这条把**空闲段**还给 OS（提交）。
-            // ⚠️ 启动前 3 分钟同样不动手：那会儿堆正在长（载配置 / 预热），收了也是白收。
-            if (_tick % 30 == 0 && (DateTime.Now - _startedAt).TotalMinutes >= 3)
+            // 首轮采样稳定后即可归还启动时的空闲段。工作集修剪仍单独等待 3 分钟。
+            if (_tick % 30 == 0 && (DateTime.Now - _startedAt).TotalSeconds >= 15)
             {
                 try { if (GcWatchdog.Due) GcWatchdog.CollectAsync("空闲"); } catch { /* 不许影响采样 */ }
             }
