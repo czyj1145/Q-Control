@@ -208,7 +208,7 @@ public sealed partial class AppState
 
         var why = $"上次（{st.At}）自动切到「{ModeLabelOf(st.Target)}」后程序没来得及还回去";
         Console.WriteLine(Loc.T($"[auto] {why}：{currentMode} → {ModeLabelOf(want)}"));
-        if (SwitchModeForAuto(want, $"开机恢复：{why}", "restore") != AutoWrite.Done)
+        if (SwitchModeForAuto(want, $"开机恢复：{why}", "restore", bootReplay: true) != AutoWrite.Done)
         {
             // 失败也清掉：反复重试只会在日志里刷屏，用户自己切一下更直接
             ClearAutoState();
@@ -343,7 +343,9 @@ public sealed partial class AppState
     /// `prev` 只有"进程联动第一次切过去"时才传（拔电那条自己记在 <see cref="_autoPerfBefore"/>）。
     /// </summary>
     /// <summary>结果说明见 <see cref="AutoWrite"/>；写档阶段的失败返回 Retry（可能只是通道瞬时占用）。</summary>
-    private AutoWrite SwitchModeForAuto(string target, string why, string reason, string? prev = null)
+    /// <param name="bootReplay">开机重放：静默恢复，不弹 OSD（用户没做任何操作，弹出来像 bug）。</param>
+    private AutoWrite SwitchModeForAuto(string target, string why, string reason, string? prev = null,
+                                        bool bootReplay = false)
     {
         var dev = Current;
         if (!dev.WritesAllowed) return AutoFail(why, "EC 写入未开启（机型未适配，或「EC 控制」被关掉）", retry: false);
@@ -373,8 +375,9 @@ public sealed partial class AppState
             // "还档"本身不该再记一笔（记了会留下一条 reason=restore 的残账，开机时白清一次）
             if (reason != "restore") SaveAutoState(reason, target, prev);
             SyncPlanFor(target);
-            _hotkey.ShowOsd("perf", "性能模式", ModeLabelOf(target), null,
-                            HotKey.HotkeyService.PerfLevel(target), 3);
+            if (PowerModePolicy.AutoSwitchShowsOsd(bootReplay))
+                _hotkey.ShowOsd("perf", "性能模式", ModeLabelOf(target), null,
+                                HotKey.HotkeyService.PerfLevel(target), 3);
             Console.WriteLine(Loc.T($"[auto] {why}：已切到 {ModeLabelOf(target)}（APMD={got}）"));
             return AutoWrite.Done;
         }

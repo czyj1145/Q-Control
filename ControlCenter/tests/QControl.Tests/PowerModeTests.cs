@@ -107,6 +107,14 @@ public class PowerModePolicyTests
     }
 
     [Fact]
+    public void 开机重放不弹OSD_运行中自动切档仍提示()
+    {
+        // 开机恢复是程序内部重放，用户没做任何操作；弹「性能模式」OSD 会让人以为是 bug。
+        Assert.False(PowerModePolicy.AutoSwitchShowsOsd(bootReplay: true));
+        Assert.True(PowerModePolicy.AutoSwitchShowsOsd(bootReplay: false));
+    }
+
+    [Fact]
     public void 供电形态未确认时等待下一拍而不是按电池跳过()
     {
         // 刚开机电池驱动还没就绪（plugged 缺席），或插电读数偶发抖动 1~2 秒：

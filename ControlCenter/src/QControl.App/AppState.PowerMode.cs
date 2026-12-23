@@ -608,7 +608,7 @@ public sealed partial class AppState
             Console.WriteLine(Loc.T($"[perf] 开机恢复档位：重试第 {_bootRestoreAttempts + 1} 次：")
                               + $"{currentMode} → {ModeLabelOf(want)}");
         _bootRestoreAttempts++;
-        var outcome = SwitchModeForAuto(want, "开机恢复上次选定的性能档位", "restore");
+        var outcome = SwitchModeForAuto(want, "开机恢复上次选定的性能档位", "restore", bootReplay: true);
         if (outcome == AutoWrite.Done) { _bootModeDone = true; return; }
         if (outcome == AutoWrite.GaveUp) { _bootModeDone = true; return; }   // 静态闸门，重试无意义
 

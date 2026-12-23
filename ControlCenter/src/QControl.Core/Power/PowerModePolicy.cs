@@ -71,6 +71,12 @@ public static class PowerModePolicy
         return lastMode;
     }
 
+    /// <summary>
+    /// 自动切档要不要弹 OSD：开机重放是程序内部恢复（用户没做任何操作），不弹；
+    /// 运行中的自动切档（拔电/插回、进程联动、还档）仍弹出来让用户知道档位变了。
+    /// </summary>
+    public static bool AutoSwitchShowsOsd(bool bootReplay) => !bootReplay;
+
     /// <summary>开机恢复时供电形态这一道门的结论。</summary>
     public enum BootPowerVerdict
     {
