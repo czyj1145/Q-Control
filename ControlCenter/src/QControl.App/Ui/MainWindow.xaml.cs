@@ -783,7 +783,8 @@ public partial class MainWindow : Window
         // 那看起来像"闪了一下"，而不是"切过去了"。
         var changed = _current != key;
         _current = key;
-        SyncUpdateBadge();       // 人已经站在关于页：这颗点没有意义了，立刻熄
+        if (IsLoaded || !UiBridge.Connected) SyncUpdateBadge();
+        else Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(SyncUpdateBadge));
 
         foreach (var (name, button) in _nav)
         {
@@ -826,7 +827,8 @@ public partial class MainWindow : Window
 
         PageHost.Content = view;
         // 切进来立刻刷一帧，不等下一次 tick（否则有一秒空白/旧值）
-        RefreshCurrent();
+        // 先填充总览，避免首次布局时空数据导致的二次排版。Loaded 仍检查最新版本。
+        if (IsLoaded || !UiBridge.Connected || key == "dash") RefreshCurrent();
         // 翻页**没有转场**（2026-10-28 用户要求删掉全部装饰动效）：点了就到位。
         // 这里以前有一条只动顶栏的淡入+位移，取舍反复过（整页淡入太贵 → 只动顶栏 →
         // 嫌不明显 → 全删），结论是不要。别再加回来。
@@ -946,16 +948,17 @@ public partial class MainWindow : Window
         // ⚠️ 只有总览页允许拿"精简帧"当首帧（见 LocalApi.Status）：它要的字段精简帧里全有。
         //    别的页不许 —— 系统页会先闪一下"只读 / 未读到"（缺 device / disk_info），
         //    宁可多等半秒，也不能让界面说一句假话。
-        var status = _api.HasState ? _api.Status(allowPartial: _current == "dash") : null;
+        var frame = _api.RefreshWindow(_current == "dash");
+        var status = frame.Status;
         // 拿不到数据（采样这一拍失败 / 全量帧还没到）时也要把 150 ms 的探针收住：
         // 空转 6.7 次/秒只会白烧 CPU，而且这一拍本来就没有新东西可画。
         // 收住不影响恢复 —— 数据一到就是下一拍的事（500 ms）。
         if (status is null && Environment.TickCount64 > _warmupDeadline && _timer.Interval != IdleTick)
             _timer.Interval = IdleTick;
         UiHeartbeat.Step(Loc.T("刷新:顶栏"));
-        UpdateChips(status);
+        UpdateChips(status, frame.Freshness);
         UiHeartbeat.Step(Loc.T("刷新:页面"));
-        Push(status);
+        Push(status, frame.History, frame.Seconds);
 
         // 拿到第一帧真数据 ⇒ 回到 1 秒一拍（之前是 150ms 的"等首帧"节奏，见 WarmUp）
         // ⚠️ 没有数据源（截图 / 自检 / 初始化失败）时也要收住节奏，否则它一直 150ms 空转。
@@ -969,7 +972,7 @@ public partial class MainWindow : Window
         UiHeartbeat.Step(Loc.T("刷新:主题"));
         UiTheme.PollSystem();
         UiHeartbeat.Step(Loc.T("刷新:引导窗"));
-        SyncGuideWindow();
+        SyncGuideWindow(frame.ShowGuide);
 
         // 「有新版本」的点：每 4 拍（约 2 秒）对一次。
         // 后端那份快照是内存拼的、不发请求，但也没必要半秒解析一次 JSON ——
@@ -980,7 +983,7 @@ public partial class MainWindow : Window
         // 上次崩溃（蓝屏 / 显卡驱动反复重置）导致超频 / 降压被自动关闭：进场弹一次。
         // ⚠️ 不弹的话用户只会看到开关自己变灰 —— 会以为"设置丢了"，而告警躺在关于页没人翻。
         // 只弹一次：这是"解释一件事"，不是持续告警（持续的那条在关于页「硬件防护」里）。
-        if (!_crashNoteShown && _api.CrashDemoteNote is { Length: > 0 } crashNote)
+        if (!_crashNoteShown && frame.CrashNote is { Length: > 0 } crashNote)
         {
             _crashNoteShown = true;
             UiHeartbeat.Step(Loc.T("刷新:崩溃提示"));
@@ -989,7 +992,7 @@ public partial class MainWindow : Window
 
         // 上一次运行卡到"停止自救"了（见 AppState.SelfHealNote）：同样进场弹一次。
         // 这条比"崩没崩"更重要 —— 停手意味着自动重启已经不再兜底，用户必须知道要反馈。
-        if (!_selfHealNoteShown && _api.SelfHealNote is { Length: > 0 } healNote)
+        if (!_selfHealNoteShown && frame.HealNote is { Length: > 0 } healNote)
         {
             _selfHealNoteShown = true;
             UiHeartbeat.Step(Loc.T("刷新:自救提示"));
@@ -1073,13 +1076,9 @@ public partial class MainWindow : Window
     /// 一个置顶空窗只会压在原厂窗口上面；那段进度由关于页的四段进度条交代。
     /// 不设 Owner（最小化主窗口时小窗要留在原厂窗口上面），所以关窗时显式收一次。
     /// </summary>
-    private void SyncGuideWindow()
+    private void SyncGuideWindow(bool? visible = null)
     {
-        var g = _api.GuideView;
-        var active = g?["active"] is JsonValue av && av.TryGetValue<bool>(out var a) && a;
-        var observing = g?["phase"] is JsonValue pv && pv.TryGetValue<string>(out var phase)
-                        && phase == "observe";
-        if (!active || !observing)
+        if (!(visible ?? _api.GuideVisible()))
         {
             CloseGuideWindow();
             return;
@@ -1108,7 +1107,10 @@ public partial class MainWindow : Window
 
     /// <summary>刚切进来的页立刻刷一帧（各页自己决定要不要这份快照）。</summary>
     private void RefreshCurrent()
-        => Push(_api.HasState ? _api.Status(allowPartial: _current == "dash") : null);
+    {
+        var frame = _api.RefreshWindow(_current == "dash");
+        Push(frame.Status, frame.History, frame.Seconds);
+    }
 
     /// <summary>
     /// 把这一秒的快照交给**当前页**，其它页一律不碰。
@@ -1123,11 +1125,11 @@ public partial class MainWindow : Window
     /// ⚠️ 「系统」「硬件」「关于」三页不在 switch 里：它们不吃每秒快照
     ///    （硬件/关于是切进来时自己拉一次的，见 <see cref="SysView"/> 那两页的 Refresh）。
     /// </summary>
-    private void Push(StatusDto? status)
+    private void Push(StatusDto? status, HistoryDto? history, int seconds)
     {
         switch (_current)
         {
-            case "dash": _dash?.Update(status, _api.HasState ? _api.History() : null); break;
+            case "dash": _dash?.Update(status, history, seconds); break;
             case "perf": _perf?.Update(status); break;
             case "cool": _cool?.Update(status); break;
             case "light": _light?.Update(status); break;
@@ -1138,10 +1140,10 @@ public partial class MainWindow : Window
     }
 
     /// <summary>顶栏胶囊与警告。</summary>
-    private void UpdateChips(StatusDto? status)
+    private void UpdateChips(StatusDto? status, (long AgeMs, bool Failed)? freshness)
     {
         if (_chipCpu is null || _chipGpu is null || _chipFan is null || _chipEc is null) return;
-        UpdateStaleChip();
+        UpdateStaleChip(freshness);
 
         if (status is null)
         {
@@ -1265,11 +1267,11 @@ public partial class MainWindow : Window
     }
 
     /// <summary>采样新鲜度用单调时钟，系统对时不影响告警。</summary>
-    private void UpdateStaleChip()
+    private void UpdateStaleChip((long AgeMs, bool Failed)? snapshot)
     {
         if (_warnStale is null) return;
 
-        if (_api.SnapshotFreshness is not { } freshness
+        if (snapshot is not { } freshness
             || (!freshness.Failed && freshness.AgeMs < 6000))
         {
             _warnStale.Visibility = Visibility.Collapsed;

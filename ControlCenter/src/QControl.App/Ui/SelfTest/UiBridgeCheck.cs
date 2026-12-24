@@ -29,6 +29,12 @@ internal static class UiBridgeCheck
         var (theme, page) = api.WindowPreferences();
         if (theme != api.SavedTheme || page != api.SavedStartPage) return 8;
         if (api.WindowPreferences("light").Theme != "light") return 11;
+        foreach (bool dash in new[] { true, false })
+        {
+            var frame = api.RefreshWindow(dash);
+            if (frame.Status != null || frame.History != null || frame.ShowGuide ||
+                frame.Freshness != api.SnapshotFreshness || frame.Seconds != api.HistoryWindowSec || frame.HealNote != api.SelfHealNote) return 15;
+        }
         if (api.HasState || api.Status(true) != null || api.History() != null) return 3;
         if (api.Post("/api/app/quit").Ok) return 4;
         try { UiBridge.Call<bool>("UnknownOperation"); return 5; }

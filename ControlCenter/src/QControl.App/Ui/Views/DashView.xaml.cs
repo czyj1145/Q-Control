@@ -98,9 +98,9 @@ public partial class DashView : UserControl
     }
 
     /// <summary>每秒一次。两个参数都可能是 null（没真数据源 / 这一拍读挂了）⇒ 全卡回 "--"，不装。</summary>
-    public void Update(StatusDto? status, HistoryDto? history)
+    public void Update(StatusDto? status, HistoryDto? history, int? seconds = null)
     {
-        SetHistoryTag(_api.HistoryWindowSec);
+        SetHistoryTag(seconds ?? _api.HistoryWindowSec);
         Chart.SetData(history?.Points);
         RenderAvg(history?.Points);
         // 风扇曲线与散热页圆环共用同一把尺；status 这一拍没来时保留上次的刻度，别把图跳回 5000。

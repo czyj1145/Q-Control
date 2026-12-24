@@ -148,7 +148,7 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
         {
             var (id, method, data) = channel.Receive();
             // 缓存只由会话线程访问。其他调用可并行，以免采集阻塞进度查询和停止命令。
-            if (method is nameof(LocalApi.Status) or nameof(LocalApi.History) or nameof(LocalApi.KeepUiAlive)) Respond(id, method, data);
+            if (method is nameof(LocalApi.RefreshWindow) or nameof(LocalApi.Status) or nameof(LocalApi.History) or nameof(LocalApi.KeepUiAlive)) Respond(id, method, data);
             else ThreadPool.QueueUserWorkItem(_ => Respond(id, method, data));
         }
 

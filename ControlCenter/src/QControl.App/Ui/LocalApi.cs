@@ -256,8 +256,7 @@ internal sealed partial class LocalApi
     {
         if (UiBridge.Connected)
         {
-            _statusWarmup?.GetAwaiter().GetResult();
-            _statusWarmup = null;
+            FinishWarmup();
             return RemoteStatus(allowPartial);
         }
         if (_state is null) return null;
@@ -316,8 +315,7 @@ internal sealed partial class LocalApi
     {
         if (UiBridge.Connected)
         {
-            _historyWarmup?.GetAwaiter().GetResult();
-            _historyWarmup = null;
+            FinishWarmup();
             return RemoteHistory();
         }
         if (_state is null) return null;

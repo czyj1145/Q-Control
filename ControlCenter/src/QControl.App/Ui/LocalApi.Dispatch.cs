@@ -12,6 +12,12 @@ internal sealed partial class LocalApi
         T Arg<T>(int index) => args[index].Deserialize<T>(UiBridge.Options)!;
         switch (method)
         {
+            case nameof(RefreshWindow):
+                bool dash = Arg<bool>(0);
+                var freshness = SnapshotFreshness;
+                return new WindowPacket(StatusReply(dash, Arg<long>(1)),
+                    dash ? HistoryReply(Arg<long>(2)) : null, HistoryWindowSec,
+                    GuideVisible(), CrashDemoteNote, SelfHealNote, freshness?.AgeMs, freshness?.Failed ?? false);
             case nameof(KeepUiAlive): KeepUiAlive(); return true;
             case nameof(AdoptStage): return AdoptStage;
             case nameof(AdoptStep): return AdoptStep;
@@ -78,8 +84,13 @@ internal sealed partial class LocalApi
     }
 
     private (string Theme, string? Page)? _startup;
-    private Task? _statusWarmup;
-    private Task? _historyWarmup;
+    private Task? _warmup;
+
+    private void FinishWarmup()
+    {
+        _warmup?.GetAwaiter().GetResult();
+        _warmup = null;
+    }
 
     internal void PrepareWindow(string? requestedPage)
     {
@@ -89,8 +100,7 @@ internal sealed partial class LocalApi
         if (!HasState) return;
         bool dash = (requestedPage ?? _startup?.Page ?? "dash") == "dash";
         // 与首屏构造并行填充各自的缓存。首次使用时仍检查版本、失败标记和精简帧资格。
-        _statusWarmup = Task.Run(() => { RemoteStatus(dash); });
-        if (dash) _historyWarmup = Task.Run(() => { RemoteHistory(); });
+        _warmup = Task.Run(() => { ReadWindow(dash); });
     }
 
     internal (string Theme, string? Page) WindowPreferences(string? themeOverride = null)
@@ -113,9 +123,44 @@ internal sealed partial class LocalApi
         return new(_statusVersion, LastWasPartial, knownVersion == _statusVersion ? null : frame);
     }
 
+    internal sealed record WindowPacket(StatusPacket Status, HistoryPacket? History, int Seconds,
+        bool ShowGuide, string? CrashNote, string HealNote, long? AgeMs, bool Failed);
+
+    internal bool GuideVisible()
+    {
+        var guide = GuideView;
+        return guide?["active"] is JsonValue av && av.TryGetValue<bool>(out var active) && active &&
+               guide["phase"] is JsonValue pv && pv.TryGetValue<string>(out var phase) && phase == "observe";
+    }
+
+    // 常规刷新只往返一次，图表沿用增量协议。最小化时不调用，避免续订全量采样。
+    internal readonly record struct WindowFrame(StatusDto? Status, HistoryDto? History, int Seconds,
+        bool ShowGuide, string? CrashNote, string HealNote, (long AgeMs, bool Failed)? Freshness);
+
+    internal WindowFrame RefreshWindow(bool dash)
+    {
+        if (!UiBridge.Connected)
+            return new(Status(dash), dash ? History() : null, HistoryWindowSec, GuideVisible(), CrashDemoteNote, SelfHealNote, SnapshotFreshness);
+
+        FinishWarmup();
+        return ReadWindow(dash);
+    }
+
+    private WindowFrame ReadWindow(bool dash)
+    {
+        var packet = UiBridge.Call<WindowPacket>(nameof(RefreshWindow), dash, _statusVersion,
+            dash ? _lastHistVersion : -1L);
+        return new(ApplyStatus(packet.Status), dash ? ApplyHistory(packet.History) : null,
+            packet.Seconds, packet.ShowGuide, packet.CrashNote, packet.HealNote, packet.AgeMs is long age ? (age, packet.Failed) : null);
+    }
+
     private StatusDto? RemoteStatus(bool allowPartial)
     {
-        var packet = UiBridge.Call<StatusPacket>(nameof(Status), allowPartial, _statusVersion);
+        return ApplyStatus(UiBridge.Call<StatusPacket>(nameof(Status), allowPartial, _statusVersion));
+    }
+
+    private StatusDto? ApplyStatus(StatusPacket packet)
+    {
         LastWasPartial = packet.Partial;
         if (packet.Version == 0) return null;
         if (packet.Frame is not null)
@@ -148,7 +193,11 @@ internal sealed partial class LocalApi
 
     private HistoryDto? RemoteHistory()
     {
-        var packet = UiBridge.Call<HistoryPacket?>(nameof(History), _lastHistVersion);
+        return ApplyHistory(UiBridge.Call<HistoryPacket?>(nameof(History), _lastHistVersion));
+    }
+
+    private HistoryDto? ApplyHistory(HistoryPacket? packet)
+    {
         if (packet is null) return null;
         if (packet.Added is null) return _lastHistory;
         var points = packet.Added;
