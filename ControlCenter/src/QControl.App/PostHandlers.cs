@@ -489,6 +489,12 @@ internal static class PostHandlers
     /// </summary>
     private static ApiResponse EcFanMax(AppState st)
     {
+        // FN+1 强冷期间不许从接口接管：此刻 EC 强冷曲线在生效，一旦这里切手动写 UFA=100，
+        // 采样线程重放 ApplyHwMax(true) 会把它交回，退出 FN+1 时又按 _dutyBeforeMax=100
+        // 写回，把用户原先的手动转速永久覆盖成满转。
+        if (st.Fan.EcHurricane)
+            return Conflict("FN+1 一键强冷中，强冷结束后再操作最大转速");
+
         // **先认状态**：临时满转还在 ⇒ 这一下就是「恢复自动」，不管曲线开关后来变成了什么。
         // 为什么要排在曲线开关前面（2026-11-25 审查）：曲线"开着但没接上"（非管理员 / 写入被拒 /
         // 刚开启还没写第一笔）时，EC 里仍是这一半钉的 100，若先按曲线分支走，用户点

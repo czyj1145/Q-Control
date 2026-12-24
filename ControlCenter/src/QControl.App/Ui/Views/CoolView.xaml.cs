@@ -540,7 +540,8 @@ public partial class CoolView : UserControl
             // 取不到写入值就退回「手动」，不摆 "--"（宁慢不显示错的）。
             var mCpu = _fan?.AppliedDutyCpu;
             var mGpu = _fan?.AppliedDutyGpu;
-            var mSys = _hasFan3 ? _fan?.AppliedDutySys : null;
+            // UFA3 的 255 是「这一路别动」，不是 255% 转速
+            long? mSys = _hasFan3 && _fan?.AppliedDutySys is { } ms && ms <= 100 ? ms : null;
             FanModeTag.Text = mCpu is not null && mGpu is not null
                 ? Loc.T("手动 · CPU ") + mCpu.Value.ToString(CultureInfo.InvariantCulture) + "% / GPU "
                   + mGpu.Value.ToString(CultureInfo.InvariantCulture) + "%"
@@ -1732,10 +1733,11 @@ public partial class CoolView : UserControl
             if (cpu is { } c) Fan1Slider.Value = ClampToSlider(c);
             if (gpu is { } g) Fan2Slider.Value = ClampToSlider(g);
 
-            // 第三路没有自己的曲线：自动模式下 HAL 让它跟随最高的那一路（见 EcHal.SetFans），
-            // 所以这里也按同一个口径回填 —— 界面上的数就是 EC 里真正写的数。
-            if (_hasFan3 && (cpu ?? gpu) is { } any)
-                Fan3Slider.Value = ClampToSlider(Math.Max(cpu ?? any, gpu ?? any));
+            // 第三路没有自己的曲线：自动模式下 HAL 让它跟随最高的那一路（见 EcHal.SetFans）。
+            // 不允许碰第三路的机器 UFA3 写 255（忽略槽位）、AppliedDutySys 为 null ——
+            // 此时不回填，别拿 max(cpu,gpu) 冒充"EC 里真正写的数"。
+            if (_hasFan3 && _fan?.AppliedDutySys is { } sysDuty)
+                Fan3Slider.Value = ClampToSlider(sysDuty);
         }
         finally
         {
@@ -1811,13 +1813,17 @@ public partial class CoolView : UserControl
                 return;
             }
 
+            // UFA3 的 255 是「这一路别动」的忽略槽位，不是 255% 转速：
+            // 不允许碰第三路的机器回填/提示里都要略过它，不能把 255 当成写入值。
+            long? f3 = _hasFan3 && LongOfE(result.Raw?["fan3"]) is { } v3 && v3 <= 100 ? v3 : null;
+
             // 用后端回读值回填滑块（后端可能按 boundary / EC 实际值再钳一次）
             _sliderSyncing = true;
             try
             {
                 if (LongOfE(result.Raw?["fan1"]) is { } f1) Fan1Slider.Value = ClampToSlider(f1);
                 if (LongOfE(result.Raw?["fan2"]) is { } f2) Fan2Slider.Value = ClampToSlider(f2);
-                if (_hasFan3 && LongOfE(result.Raw?["fan3"]) is { } f3) Fan3Slider.Value = ClampToSlider(f3);
+                if (f3 is { } f3v) Fan3Slider.Value = ClampToSlider(f3v);
             }
             finally
             {
@@ -1827,7 +1833,7 @@ public partial class CoolView : UserControl
             SyncSliderLabels();
 
             var written = Loc.T("已写入 ") + Dump(LongOfE(result.Raw?["fan1"])) + "/" + Dump(LongOfE(result.Raw?["fan2"]))
-                          + (_hasFan3 ? "/" + Dump(LongOfE(result.Raw?["fan3"])) : "") + "%";
+                          + (f3 is { } s3 ? "/" + Dump(s3) : "") + "%";
             Toast(switched ? Loc.T("已切到手动并") + written : written, true);
             Update(_status);             // 卡头徽标/开关当场跟着翻，别等下一拍
         }

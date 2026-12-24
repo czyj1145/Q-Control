@@ -104,6 +104,8 @@ public sealed class FanCurveEngine : IDisposable
     /// （<c>Start(force:true)</c>）时它也会被采样线程重放回真，但那时必须继续写 UFA。
     /// </summary>
     private volatile bool _ecHurricane;
+    /// <summary>EC 一键强冷曲线是否正在生效（外部只读；切换一律走 <see cref="ApplyHwMax"/>）。</summary>
+    public bool EcHurricane => _ecHurricane;
 
     /// <summary>
     /// 进入飓风之前我们自己写过的转速（退出飓风时恢复用；曲线在跑时不用它）。
@@ -1425,7 +1427,7 @@ public sealed class FanCurveEngine : IDisposable
                     if (FanMode == "manual")
                     {
                         var known = _dutyBeforeMax ?? _dutyBeforeMaxGpu ?? _dutyBeforeMaxSys;
-                        if (known is null) return;
+                        if (known is null) { ClearBeforeMax(); return; }
                         lock (_hwGate)
                         {
                             if (_gen != gen0) { ClearBeforeMax(); return; }
@@ -1438,7 +1440,7 @@ public sealed class FanCurveEngine : IDisposable
                     else
                     {
                         var prev = _dutyBeforeMax ?? CurveDutyAtCurrentTemp();
-                        if (prev is null) return;
+                        if (prev is null) { ClearBeforeMax(); return; }
                         var cpuBack = _dutyBeforeMax ?? prev;
                         var gpuBack = _dutyBeforeMaxGpu ?? prev;
                         lock (_hwGate)
@@ -1590,14 +1592,20 @@ public sealed class FanCurveEngine : IDisposable
                 if (_ecHurricane) return true;
                 if (LastDuty != MaxDuty || LastDutyGpu != MaxDuty)
                 {
-                    // 写之前再验一次身份：Stop / 重新 Start 可能就发生在这一轮的计算过程里
-                    if (!StillOwner(gen)) return false;
-                    _hw.SetFans(MaxDuty, MaxDuty);
-                    LastDuty = MaxDuty;
-                    LastDutyGpu = MaxDuty;
-                    _lastWrite = _now();
-                    LastError = null;
-                    _failStreak = 0;
+                    // ⚠️ 与 ApplyHwMax 的交回走同一把闸（2026-12-24 修）：
+                    //    强冷已交回 EC 时才过开头那句 _ecHurricane，若交回正排在 _hwGate 前，
+                    //    闸外这一笔 SetFans(MaxDuty) 会落在交回之后，把 UFA 重新钉在 100%；
+                    //    而引擎因 _ecHurricane 停写、再没人纠正。闸内重验强冷态与代际。
+                    lock (_hwGate)
+                    {
+                        if (_ecHurricane || !StillOwner(gen)) return false;
+                        _hw.SetFans(MaxDuty, MaxDuty);
+                        LastDuty = MaxDuty;
+                        LastDutyGpu = MaxDuty;
+                        _lastWrite = _now();
+                        LastError = null;
+                        _failStreak = 0;
+                    }
                 }
                 return true;
             }

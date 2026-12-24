@@ -649,7 +649,14 @@ public sealed partial class AppState
         //    转换会把它当成 false ⇒ 采样线程反复清掉 YieldHw，FN+1 进 max 后
         //    Step 下一轮不再钉 100、按温度写回 59% ⇒「max 升到一半就不升了」。
         //    null 在 ApplyHwMax 里是"没消息，什么都别做"。
-        try { _fan.ApplyHwMax(_hotkey.FanHwMax); } catch { /* 采样线程不许抛 */ }
+        // ⚠️ 采集/观察期间**不调**：热键回调只记镜像、不动硬件（见 HotkeyService），
+        //    这一帧若照调等于绕过了那道保护，下一拍照样交回 EC / 写 UFA，把扫速与
+        //    负载转速样本带偏。采集结束后下一帧会拿最新镜像重放，按回自动也不会
+        //    被旧镜像钉在满转。
+        if (AdoptStep <= 0 && !Observing)
+        {
+            try { _fan.ApplyHwMax(_hotkey.FanHwMax); } catch { /* 采样线程不许抛 */ }
+        }
 
         // ---- 显卡模式：多一次 EC 往返，降频到每 10 轮读一次 ----
         if (_gfxMode is null || _tick % 10 == 1)

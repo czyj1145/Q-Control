@@ -1213,6 +1213,47 @@ public sealed class FanCurveEngineTests
     }
 
     [Fact]
+    public async Task 守护强接管写满转与停止交回撞闸时_交回仍是最后一笔()
+    {
+        // 守护强接管（Start(force:true)）下 YieldHw=true 但没交回 EC，Step 会自己写
+        // MaxDuty。旧实现这一笔在 _hwGate 外：Stop 已在闸内交回（或跳过交回）时，
+        // 这条卡在 WMI 往返里的写入随后落地，把 UFA 重新钉在 100%，而引擎已停、
+        // 再没人纠正（2026-12-24 修，与上面的曲线写入竞态同形态）。
+        var dir = Path.Combine(Path.GetTempPath(), "cc-fan-guard-race-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var model = new ModelStore(Path.Combine(dir, "model.json"));
+        model.Presets["fan"] = new JsonObject
+        {
+            ["curve"] = new JsonArray(
+                new JsonObject { ["t"] = 50, ["d"] = 40 },
+                new JsonObject { ["t"] = 70, ["d"] = 75 }),
+            ["min_duty"] = 30,
+            ["max_duty"] = 100,
+            ["hysteresis"] = 2.0,
+            ["min_interval"] = 6.0,
+            ["temp_wall"] = 95,
+            ["curve_enabled"] = false,
+        };
+
+        var hw = new BlockingHw();
+        using var engine = new FanCurveEngine(hw, model, () => 1000, _ => { });
+        engine.YieldHw = true;
+
+        var step = Task.Run(() => engine.Step());
+        Assert.True(hw.WriteStarted.Wait(TimeSpan.FromSeconds(5)));
+
+        var stopper = Task.Run(() => engine.Stop(release: true));
+        await Task.Delay(2200);                       // 过掉 Stop 的 Join(1500)
+        Assert.DoesNotContain("release", hw.Order);   // 交回必须排在闸外等写入落地
+
+        hw.AllowWrite.Set();
+        await Task.WhenAll(step, stopper).WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(["write", "release"], hw.Order);
+        Assert.Null(hw.DutyApplied);                  // EC 里不再有我们钉的值
+    }
+
+    [Fact]
     public void 手动模式下退出飓风不拿曲线值顶掉用户转速()
     {
         // 用户报「手动风扇控制会乱跳」的成因之一：FN+1 进出一次后，退出飓风按

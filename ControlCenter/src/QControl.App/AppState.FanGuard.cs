@@ -171,7 +171,11 @@ public sealed partial class AppState
         //    自己 `Stop(release:false)` 把转速钉住，正好命中「高温不动」；
         //    以前只判 `Observing`（观察原厂那一段），于是自救会在采集途中写 0x0206/0xFF，
         //    把转速 / 温度采样序列打断。
-        if (Observing || Adopting)
+        //    ⚠️ FN+1 一键强冷期间同样连判定都不做：此时 EC 自己的强冷曲线在调速，
+        //    若命中「高温卡死」而 ReleaseToFirmware / SoftwareTakeover 走 `Stop` + `Start`，
+        //    会清掉让位态并重钉 UFA，打断 EC 强冷；而 FN+1 仍按着时采样线程又会重放交回，
+        //    两边来回打架。
+        if (Observing || Adopting || _fan.EcHurricane)
         {
             if (_fanGuard.Attempts > 0 || _fanGuard.Stuck) _fanGuard.Reset();
             _fanGuardVerdict = FanGuardVerdict.None;
@@ -305,6 +309,7 @@ public sealed partial class AppState
     private bool CanRescueNow()
     {
         if (Observing) return false;                 // 采集期间不碰 EC
+        if (_fan.EcHurricane) return false;          // FN+1  EC 强冷曲线生效中不碰风扇
         if (!_ec.WritesEnabled) return false;
         if (!Current.WritesAllowed) return false;
         // 档案里没有风扇写命令 = 这台固件不认 UFA（2026-12-14 隐星 G15 24：`0x0205` 写 100%

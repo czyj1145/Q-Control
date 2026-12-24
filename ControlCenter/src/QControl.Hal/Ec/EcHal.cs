@@ -1546,7 +1546,8 @@ public sealed class EcHal : IDisposable
         //    `POST /api/ec/fan` 直接调本方法，绕过了 `EcFanHardware` 那句
         //    `if (ec.Fans < 3) sys = null`。只在 `sys is null` 时才套这条规则，
         //    等于给未验证的机器留了一个"显式传个转速就能往 UFA3 写真值"的后门。
-        if (!_device().SysChannelAllowed) d2 = 255;
+        var sysAllowed = SysChannelAllowed;
+        if (!sysAllowed) d2 = 255;
         else if (sys is null) d2 = Math.Max(d0, d1);
 
         // ⚠️ 三个 UFA 落在哪个参数槽由机型档案 `ec.fan_slots` 决定
@@ -1585,7 +1586,9 @@ public sealed class EcHal : IDisposable
         _fanWriteRejectStreak = 0;
         // ⚠️ 只有**写成功之后**才更新 _duty：先记后写会让 WMI 瞬时故障时的
         //    DutyApplied 对外撒谎（界面显示"风扇停在 55%"，EC 里其实是上一次的值）。
-        _duty = [d0, d1, d2];
+        // ⚠️ UFA3 的 255 是「这一路别动」，不是 255% 转速：不允许碰第三路时记 null，
+        //    免得 applied_duty_sys / 状态胶囊把它当成手动写入的转速显示出来。
+        _duty = [d0, d1, sysAllowed ? d2 : null];
         OemFanMax = false;          // 正常手动/曲线接管了，临时满转态结束
         return new JsonObject { ["ok"] = true, ["fan1"] = d0, ["fan2"] = d1, ["fan3"] = d2 };
     }
@@ -1664,7 +1667,8 @@ public sealed class EcHal : IDisposable
         if (fanSub < 0)
             throw new InvalidOperationException("机型档案没有声明 ec.cmd.fan，无法下发最大转速");
 
-        int[] duties = _device().SysChannelAllowed ? [100, 100, 100] : [100, 100, 255];
+        var sysAllowed = SysChannelAllowed;
+        int[] duties = sysAllowed ? [100, 100, 100] : [100, 100, 255];
         var args = FanUfa((uint)duties[0], (uint)duties[1], (uint)duties[2]);
 
         // ⚠️ 顺序与参考实现一致：先标接管，再写 UFA（见 EnsureFanControl）。
@@ -1684,9 +1688,9 @@ public sealed class EcHal : IDisposable
             throw;
         }
 
-        // 只有写成功之后才记状态（同 SetFans 的理由）。
+        // 只有写成功之后才记状态（同 SetFans 的理由）。UFA3 的 255 是忽略槽位，不是转速。
         _fanWriteRejectStreak = 0;
-        _duty = [duties[0], duties[1], duties[2]];
+        _duty = [duties[0], duties[1], sysAllowed ? duties[2] : null];
         OemFanMax = true;
 
         return new JsonObject
