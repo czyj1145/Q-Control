@@ -70,6 +70,7 @@
                                    ToolTip="{loc:T X0135}"/>
               </StackPanel>
             </StackPanel>
+
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
               <!-- 「飓风 Max」按**强冷真的生效**显示（不是 FMAX 镜像）：镜像=1 时实测转速可能只有
                    3200，那时挂"飓风"是假话（2026-11-25 因此撤掉）。判据在 FanTagRule，
@@ -199,6 +200,8 @@
                             Margin="0,0,10,0" Click="FanApply_Click"/>
                     <Button x:Name="FanMaxButton" Content="{loc:T X0129}" Style="{StaticResource MiniButton}"
                             Click="FanMax_Click"/>
+                    <Button x:Name="FanMinButton" Content="最小转速" Style="{StaticResource MiniButton}"
+                            Margin="10,0,0,0" Click="FanMin_Click"/>
                   </StackPanel>
 
                 </StackPanel>

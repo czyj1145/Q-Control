@@ -111,6 +111,7 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
         start.ArgumentList.Add(name);
         start.ArgumentList.Add(Environment.ProcessId.ToString());
         using var child = Process.Start(start) ?? throw new IOException("界面进程启动失败");
+        using var startup = UiStartupHint.Begin(child);
         child.ErrorDataReceived += (_, e) => { if (e.Data != null) Console.Error.WriteLine(e.Data); };
         child.BeginErrorReadLine();
         // 子进程加载 CLR 时读取启动偏好，避免在首帧 UI 线程上等待第二轮握手。
@@ -135,14 +136,14 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
             _page = null;
             _pending = false;
         }
-        try { Serve(channel, api); }
+        try { Serve(channel, api, startup); }
         catch (IOException) { }
         lock (Gate) _channel = null;
         child.WaitForExit(2000);
         return child.HasExited ? child.ExitCode : 1;
     }
 
-    private void Serve(UiBridge.Channel channel, LocalApi api)
+    private void Serve(UiBridge.Channel channel, LocalApi api, UiStartupHint? startup)
     {
         while (true)
         {
@@ -162,6 +163,7 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
                 switch (method)
                 {
                     case "$paint":
+                        startup?.Dispose();
                         var built = args[0].GetInt64();
                         var painted = args[1].GetInt64();
                         Volatile.Write(ref _timing, $"connect={_connected - _started} build={built - _connected} render={painted - built} total={painted - _started}");

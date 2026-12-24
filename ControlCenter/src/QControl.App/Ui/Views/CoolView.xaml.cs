@@ -452,12 +452,7 @@ public partial class CoolView : UserControl
         //    按钮必须留着"恢复自动"才有一键交回的入口（后端同判据，见 EcFanMax）。
         var oemMax = status?.FanOemMax == true;
         FanMaxButton.Content = oemMax ? Loc.T("恢复自动") : Loc.T("最大转速");
-        FanMaxButton.ToolTip = oemMax
-            ? Loc.T("交回 EC 固件（0x0206=0 + 三路 UFA=0xFF），风扇恢复按温度自动调速")
-            : _fan?.Enabled != true
-                ? Loc.T("临时接管风扇并拉到满转（原厂最大）：不改自定义风扇开关、不改手动模式、不动滑块；")
-                    + Loc.T("再点一次这颗按钮交回固件")
-                : Loc.T("三路转速拉到 100%，并切到手动模式（滑块跟着跳到 100%）");
+        FanMaxButton.ToolTip = null;
 
         // 没被用户改过就把滑块贴到当前实际转速：否则它永远停在下限 30%，
         // 而风扇其实在按曲线跑 60%+ —— 数字和转速对不上，看着就像"滑块没生效"。
@@ -731,10 +726,10 @@ public partial class CoolView : UserControl
         Fan2Slider.IsEnabled = canManual;
         Fan3Slider.IsEnabled = canManual;
         FanApplyButton.IsEnabled = canManual;
-        // 「最大转速」跟曲线开关走：自定义风扇关着时风扇由 EC 固件（含 FN+1 强冷）调速，
-        // 这颗按钮不能再临时接管把固件曲线顶掉。只有已经处于临时满转态时才留着可点，
-        // 让用户能点「恢复自动」交回固件。
-        FanMaxButton.IsEnabled = on || _status?.FanOemMax == true;
+        FanMinButton.IsEnabled = canManual;
+        // 「最大转速」跟曲线开关走：自定义风扇关着时禁用，只有已经处于临时满转态时才留着
+        // 「恢复自动」交回固件；FN+1 强冷期间也禁用，免得钉住 UFA 顶掉 EC 曲线。
+        FanMaxButton.IsEnabled = (on || _status?.FanOemMax == true) && _fan?.EcHurricane != true;
         // 只压暗滑块区，不压整块：整块 0.55 会让人以为"最大转速"也是灰的。
         FanSliders.Opacity = canManual ? 1.0 : 0.45;
         LockPanel.Opacity = 1.0;
@@ -1768,15 +1763,27 @@ public partial class CoolView : UserControl
     private async void FanApply_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
+        // 钳到下限再发：发出去的就是界面上看到的（下限真源 = 滑块 min = 后端硬边界 30）
+        var lo = (int)Fan1Slider.Minimum;
+        var cpu = Math.Max(lo, Math.Min(100, (int)Fan1Slider.Value));
+        var gpu = Math.Max(lo, Math.Min(100, (int)Fan2Slider.Value));
+        var sys = _hasFan3 ? Math.Max(lo, Math.Min(100, (int)Fan3Slider.Value)) : (int?)null;
+        await WriteFanDuty(cpu, gpu, sys);
+    }
+
+    private async void FanMin_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        var lo = (int)Fan1Slider.Minimum;
+        await WriteFanDuty(lo, lo, _hasFan3 ? lo : (int?)null);
+    }
+
+    /// <summary>把三路转速写进 EC（自动模式下先切手动），滑块与提示按后端回读值落地。</summary>
+    private async Task WriteFanDuty(int cpu, int gpu, int? sys)
+    {
         _busy = true;
         try
         {
-            // 钳到下限再发：发出去的就是界面上看到的（下限真源 = 滑块 min = 后端硬边界 30）
-            var lo = (int)Fan1Slider.Minimum;
-            var cpu = Math.Max(lo, Math.Min(100, (int)Fan1Slider.Value));
-            var gpu = Math.Max(lo, Math.Min(100, (int)Fan2Slider.Value));
-            var sys = _hasFan3 ? Math.Max(lo, Math.Min(100, (int)Fan3Slider.Value)) : (int?)null;
-
             // 自动模式下先切手动：不切就会被曲线几秒内盖回去
             var switched = _fan?.Mode != "manual";
             if (await EnsureManualAsync() is { } why)

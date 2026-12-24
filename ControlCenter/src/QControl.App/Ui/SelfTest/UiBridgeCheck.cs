@@ -15,6 +15,8 @@ internal static class UiBridgeCheck
         stale.GetAwaiter().GetResult();
         if (Mem.MemTrim.Last["why"] != null) return 14;
 
+        // 与真实首帧同一路径；重复通知也必须能安全释放临时调度提示。
+        if (!UiBridge.Call<bool>("$paint", 0L, 0L) || !UiBridge.Call<bool>("$paint", 0L, 0L)) return 16;
         var api = new LocalApi(null);
         var sample = new LocalApi.HistoryPacket(3, 1, [new() { T = 3.5, CpuT = 60 }]);
         var data = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(sample, UiBridge.Options);
