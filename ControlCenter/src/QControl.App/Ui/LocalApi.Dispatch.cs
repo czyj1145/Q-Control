@@ -14,10 +14,10 @@ internal sealed partial class LocalApi
         switch (method)
         {
             case nameof(RefreshWindow):
-                bool dash = Arg<bool>(0);
+                bool dash = args[0].GetBoolean();
                 var freshness = SnapshotFreshness;
-                return new OutgoingWindow(StatusReply(dash, Arg<long>(1), dashboard: dash),
-                    dash ? HistoryReply(Arg<long>(2)) : null, HistoryWindowSec,
+                return new OutgoingWindow(StatusReply(dash, args[1].GetInt64(), dashboard: dash),
+                    dash ? HistoryReply(args[2].GetInt64()) : null, HistoryWindowSec,
                     GuideVisible(), CrashDemoteNote, SelfHealNote, freshness?.AgeMs, freshness?.Failed ?? false);
             case nameof(KeepUiAlive): KeepUiAlive(); return true;
             case nameof(AdoptStage): return AdoptStage;

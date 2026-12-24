@@ -31,7 +31,7 @@ internal sealed class RingGauge : FrameworkElement
     /// <summary>实际画出来的值（带缓动）。外部只写 <see cref="Value"/>。</summary>
     private static readonly DependencyProperty AnimatedValueProperty = DependencyProperty.Register(
         nameof(AnimatedValue), typeof(double), typeof(RingGauge),
-        new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender));
+        new FrameworkPropertyMetadata(0d, AnimatedValueChanged));
 
     public static readonly DependencyProperty RingBrushProperty = DependencyProperty.Register(
         nameof(RingBrush), typeof(Brush), typeof(RingGauge),
@@ -123,8 +123,34 @@ internal sealed class RingGauge : FrameworkElement
 
     private Pen? _trackPen, _edgePen;
 
+    // 同一段动画复用 WPF 已保留的路径；跨过空环、整环或渐变边界才重建绘制命令。
+    private ArcSegment? _segment;
+    private Point _center;
+    private double _radius;
+    private bool _gradient;
+
+    private static void AnimatedValueChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
+    {
+        var gauge = (RingGauge)sender;
+        var value = (double)args.NewValue;
+        var sweep = 360 * value / 100;
+        if (gauge._segment is not { } segment || !(value is > 0.4 and < 99.6)
+            || gauge._gradient != (sweep is > 6 and < 330) || segment.IsFrozen)
+        {
+            gauge.InvalidateVisual();
+            return;
+        }
+        var end = PointAt(gauge._center, gauge._radius, -90 + sweep);
+        segment.IsLargeArc = sweep > 180;
+        segment.Point = end;
+        if (!gauge._gradient) return;
+        if (gauge._ringPen?.Brush is LinearGradientBrush ring) ring.EndPoint = end;
+        if (gauge._haloPen?.Brush is LinearGradientBrush halo) halo.EndPoint = end;
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
+        _segment = null;
         var size = Math.Min(ActualWidth, ActualHeight);
         if (size <= 6) return;
 
@@ -179,8 +205,16 @@ internal sealed class RingGauge : FrameworkElement
         var sweep = 360 * value / 100;
         var start = PointAt(center, radius, -90);
         var end = PointAt(center, radius, -90 + sweep);
-        var arc = whole ? null : Arc(start, end, radius, sweep);
+        PathGeometry? arc = null;
+        if (!whole)
+        {
+            _center = center;
+            _radius = radius;
+            _segment = new ArcSegment(end, new Size(radius, radius), 0, sweep > 180, SweepDirection.Clockwise, true);
+            arc = new PathGeometry([new PathFigure(start, [_segment], false) { IsFilled = false }]);
+        }
         bool gradient = sweep is > 6 and < 330;
+        _gradient = gradient;
         if (RingBrush is SolidColorBrush solid)
         {
             // 每个仪表只持有当前一对笔。动画只移动渐变端点，换色、缩放或跨越阈值时重建。
@@ -199,7 +233,11 @@ internal sealed class RingGauge : FrameworkElement
             Draw(_haloPen);
             Draw(_ringPen);
         }
-        else Draw(MakePen(RingBrush, stroke));
+        else
+        {
+            _segment = null;
+            Draw(MakePen(RingBrush, stroke));
+        }
 
         void Draw(Pen pen)
         {
@@ -243,21 +281,6 @@ internal sealed class RingGauge : FrameworkElement
             EndLineCap = PenLineCap.Round,
             LineJoin = PenLineJoin.Round,
         };
-
-    private static Geometry Arc(Point start, Point end, double radius, double sweepDeg)
-    {
-        var geo = new StreamGeometry();
-        using (var ctx = geo.Open())
-        {
-            ctx.BeginFigure(start, isFilled: false, isClosed: false);
-            ctx.ArcTo(end, new Size(radius, radius), 0,
-                      isLargeArc: sweepDeg > 180,
-                      SweepDirection.Clockwise,
-                      isStroked: true, isSmoothJoin: false);
-        }
-        geo.Freeze();
-        return geo;
-    }
 
     private static Point PointAt(Point center, double radius, double deg)
     {

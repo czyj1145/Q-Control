@@ -57,15 +57,25 @@ internal static class UiBridge
 
         // 每个方向只保留一个小缓冲。并发请求独占各自的数据，大帧不常驻。
         private const int CacheLimit = 64 * 1024;
-        private System.Buffers.ArrayBufferWriter<byte>? _send;
+        private sealed class SendBuffer
+        {
+            internal readonly System.Buffers.ArrayBufferWriter<byte> Data = new(4096);
+            internal readonly Utf8JsonWriter Writer;
+
+            internal SendBuffer() => Writer = new(Data, new JsonWriterOptions { Encoder = Options.Encoder });
+        }
+
+        private SendBuffer? _send;
         private byte[]? _receive;
 
         internal void Send(int id, string method, object? value)
         {
-            var data = Interlocked.Exchange(ref _send, null) ?? new System.Buffers.ArrayBufferWriter<byte>(4096);
+            var buffer = Interlocked.Exchange(ref _send, null) ?? new SendBuffer();
+            var data = buffer.Data;
             data.ResetWrittenCount();
-            using (var writer = new Utf8JsonWriter(data, new JsonWriterOptions { Encoder = Options.Encoder }))
-                JsonSerializer.Serialize(writer, value, Options);
+            buffer.Writer.Reset(data);
+            JsonSerializer.Serialize(buffer.Writer, value, Options);
+            buffer.Writer.Flush();
             lock (_output)
             {
                 _output.Write(id);
@@ -74,7 +84,7 @@ internal static class UiBridge
                 _output.Write(data.WrittenSpan);
                 _output.Flush();
             }
-            if (data.Capacity <= CacheLimit) Interlocked.Exchange(ref _send, data);
+            if (data.Capacity <= CacheLimit) Interlocked.Exchange(ref _send, buffer);
         }
 
         internal readonly struct Frame(Channel owner, byte[] buffer, int length) : IDisposable

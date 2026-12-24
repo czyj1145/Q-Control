@@ -1,4 +1,7 @@
 using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using QControl.App.Ui.Controls;
 using System.Windows.Threading;
 
 namespace QControl.App.Ui.SelfTest;
@@ -41,6 +44,35 @@ internal static class UiReopenSelfTest
         return 0;
     }
 
+    // 增量改动弧线后，比较当前画面与强制整环重绘的结果。
+    private static void CheckGauge()
+    {
+        var gauge = new RingGauge { Width = 128, Height = 128, RingBrush = Brushes.Coral };
+        var property = (DependencyProperty)typeof(RingGauge).GetField("AnimatedValueProperty",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+        var rect = new Rect(0, 0, 128, 128);
+        gauge.Measure(rect.Size);
+        byte[] Capture()
+        {
+            gauge.Arrange(rect);
+            gauge.UpdateLayout();
+            var bitmap = new RenderTargetBitmap(128, 128, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(gauge);
+            var bytes = new byte[128 * 128 * 4];
+            bitmap.CopyPixels(bytes, 512, 0);
+            return bytes;
+        }
+
+        foreach (double value in new double[] { 1, 2, 32, 51, 89, 95, 97, 100, 64, 22, 0 })
+        {
+            gauge.SetValue(property, value);
+            var actual = Capture();
+            gauge.InvalidateVisual();
+            if (!actual.AsSpan().SequenceEqual(Capture()))
+                throw new InvalidOperationException($"Gauge mismatch at {value}");
+        }
+    }
+
     private static bool OneSession(out string? error)
     {
         string? err = null;
@@ -54,6 +86,7 @@ internal static class UiReopenSelfTest
                 // ⚠️ 这行不是"顺手清一下"——去掉它，第二次会话会在这里的路上抛
                 //    InvalidOperationException（调用线程无法访问此对象），本自检立刻 FAIL。
                 UiTheme.ResetPalette();
+                CheckGauge();
 
                 var window = new MainWindow(state: null)
                 {
