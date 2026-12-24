@@ -536,7 +536,16 @@ public partial class CoolView : UserControl
         //    `Running != true` 是兜底：曲线万一还在跑，就该按「自动」说，不能说手动。
         else if (tagKind == FanTagKind.Manual)
         {
-            FanModeTag.Text = Loc.T("手动");
+            // 胶囊里直接显示写进 EC 的三路转速（不是滑块值）——与「自动 · CPU x% / GPU x%」对称。
+            // 取不到写入值就退回「手动」，不摆 "--"（宁慢不显示错的）。
+            var mCpu = _fan?.AppliedDutyCpu;
+            var mGpu = _fan?.AppliedDutyGpu;
+            var mSys = _hasFan3 ? _fan?.AppliedDutySys : null;
+            FanModeTag.Text = mCpu is not null && mGpu is not null
+                ? Loc.T("手动 · CPU ") + mCpu.Value.ToString(CultureInfo.InvariantCulture) + "% / GPU "
+                  + mGpu.Value.ToString(CultureInfo.InvariantCulture) + "%"
+                  + (mSys is { } s ? " / SYS " + s.ToString(CultureInfo.InvariantCulture) + "%" : "")
+                : Loc.T("手动");
             FanModeTag.ToolTip = Loc.T("转速按滑块写的值钉在 EC 里，不随温度变化；")
                 + Loc.T("关掉「手动风扇控制」即回到自动曲线。")
                 + Loc.T("要让风扇完全回到 EC 自己的温度曲线：关掉卡头的「自定义风扇」（几秒内生效）");

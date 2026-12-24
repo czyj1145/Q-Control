@@ -36,6 +36,10 @@ public sealed class FanCurveStateCurveSysItemDto
 
 public sealed class FanCurveStateDto
 {
+    // 手写在生成器产物里：EC 里我们真写下去的三路目标值（手动模式显示写入转速用）。
+    [JsonPropertyName("applied_duty_cpu")] public long? AppliedDutyCpu { get; init; }
+    [JsonPropertyName("applied_duty_gpu")] public long? AppliedDutyGpu { get; init; }
+    [JsonPropertyName("applied_duty_sys")] public long? AppliedDutySys { get; init; }
     [JsonPropertyName("active_mode")] public string? ActiveMode { get; init; }
     [JsonPropertyName("bind_mode")] public bool? BindMode { get; init; }
     [JsonPropertyName("curve")] public List<FanCurveStateCurveItemDto>? Curve { get; init; }

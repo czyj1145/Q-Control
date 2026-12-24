@@ -1951,6 +1951,11 @@ public sealed class FanCurveEngine : IDisposable
             ["duty_cpu"] = LastDuty,
             ["duty_gpu"] = LastDutyGpu,
             ["duty_sys"] = LastDutySys,
+            // EC 里我们真写下去的三路目标值（EcHal.AppliedDutyAt）。手动模式下曲线不跑，
+            // 引擎的 LastDuty* 不会更新，界面要靠这三个字段显示手动写入的转速。
+            ["applied_duty_cpu"] = _hw.AppliedDutyAt(0),
+            ["applied_duty_gpu"] = _hw.AppliedDutyAt(1),
+            ["applied_duty_sys"] = _hw.AppliedDutyAt(2),
             ["temp"] = LastTemp,
             ["temp_cpu"] = LastTempCpu,
             ["temp_gpu"] = LastTempGpu,
