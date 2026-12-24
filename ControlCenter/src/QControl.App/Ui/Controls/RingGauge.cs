@@ -121,6 +121,8 @@ internal sealed class RingGauge : FrameworkElement
         gauge.BeginAnimation(AnimatedValueProperty, animation);
     }
 
+    private Pen? _trackPen, _edgePen;
+
     protected override void OnRender(DrawingContext dc)
     {
         var size = Math.Min(ActualWidth, ActualHeight);
@@ -135,8 +137,15 @@ internal sealed class RingGauge : FrameworkElement
 
         var center = new Point(ActualWidth / 2, ActualHeight / 2);
 
-        if (TrackBrush is not null)
-            dc.DrawEllipse(null, MakePen(TrackBrush, stroke), center, radius, radius);
+        if (TrackBrush is { } track)
+        {
+            if (_trackPen?.Brush != track || _trackPen.Thickness != stroke)
+            {
+                _trackPen = MakePen(track, stroke);
+                _edgePen = null;
+            }
+            dc.DrawEllipse(null, _trackPen, center, radius, radius);
+        }
 
         // 内盘：半径正好顶到轨道环的内缘，把卡片渐变隔在外面。
         // ⚠️ 填纯色，**别叠径向渐变**：试过"中心提亮 6% / 边缘压暗 18%"，内盘中心被抬到
@@ -151,11 +160,13 @@ internal sealed class RingGauge : FrameworkElement
             // 颜色借轨道色、半透明 —— 深色下是提亮边、浅色下是压深边，两边都对。
             if (TrackBrush is SolidColorBrush trackSolid)
             {
-                var edge = new SolidColorBrush(Color.FromArgb(0x40, trackSolid.Color.R, trackSolid.Color.G, trackSolid.Color.B));
-                edge.Freeze();
-                var edgePen = new Pen(edge, 1);
-                edgePen.Freeze();
-                dc.DrawEllipse(null, edgePen, center, coreR - 0.5, coreR - 0.5);
+                if (_edgePen is null)
+                {
+                    var color = trackSolid.Color;
+                    _edgePen = new Pen(new SolidColorBrush(Color.FromArgb(0x40, color.R, color.G, color.B)), 1);
+                    _edgePen.Freeze();
+                }
+                dc.DrawEllipse(null, _edgePen, center, coreR - 0.5, coreR - 0.5);
             }
         }
 
@@ -166,6 +177,7 @@ internal sealed class RingGauge : FrameworkElement
 
         var whole = value >= 99.6;
         var sweep = 360 * value / 100;
+        var arc = whole ? null : Arc(center, radius, -90, sweep);
         var start = PointAt(center, radius, -90);
         var end = PointAt(center, radius, -90 + sweep);
 
@@ -176,7 +188,7 @@ internal sealed class RingGauge : FrameworkElement
             var haloBrush = MakeHaloBrush(solid.Color, start, end, sweep);
             var haloPen = MakePen(haloBrush, haloWidth);
             if (whole) dc.DrawEllipse(null, haloPen, center, radius, radius);
-            else dc.DrawGeometry(null, haloPen, Arc(center, radius, -90, sweep));
+            else dc.DrawGeometry(null, haloPen, arc);
         }
 
         if (whole)
@@ -184,7 +196,7 @@ internal sealed class RingGauge : FrameworkElement
             dc.DrawEllipse(null, MakePen(RingBrush, stroke), center, radius, radius);
             return;
         }
-        dc.DrawGeometry(null, MakeArcPen(RingBrush, stroke, start, end, sweep), Arc(center, radius, -90, sweep));
+        dc.DrawGeometry(null, MakeArcPen(RingBrush, stroke, start, end, sweep), arc);
     }
 
     /// <summary>弧头混白的比例。起点是本体色、头部往白里推这么多 ⇐ 弧才有"扫过去"的方向感。</summary>

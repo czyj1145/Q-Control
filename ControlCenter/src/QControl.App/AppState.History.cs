@@ -35,6 +35,19 @@ public sealed partial class AppState
     }
 
     // 每次追加只从头裁剪。用版本差定位重叠区，墙钟回拨或时间戳重复也不影响复用。
+    internal (long Version, int Keep, List<HistoryPointsItemDto>? Added) ChartChanges(long known)
+    {
+        lock (_histLock)
+        {
+            if (known == _histVersion) return (_histVersion, 0, null);
+            var delta = _histVersion - known;
+            var keep = known >= 0 && delta > 0 && delta < _history.Count ? _history.Count - (int)delta : 0;
+            var added = new List<HistoryPointsItemDto>(_history.Count - keep);
+            for (int i = keep; i < _history.Count; i++) added.Add(_history[i].ToChart());
+            return (_histVersion, keep, added);
+        }
+    }
+
     internal HistoryDto ChartSnapshot(ref long version, HistoryDto? previous)
     {
         lock (_histLock)

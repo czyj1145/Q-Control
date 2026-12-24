@@ -101,6 +101,7 @@ internal sealed class HistoryChart : FrameworkElement
 
     public HistoryChart()
     {
+        _seriesPens = new Pen?[SeriesList.Length];
         _curves = new StreamGeometry?[SeriesList.Length];
         Unloaded += (_, _) =>
         {
@@ -154,17 +155,12 @@ internal sealed class HistoryChart : FrameworkElement
 
     // ---------------------------------------------------------------- 绘制
 
-    protected override void OnRender(DrawingContext dc)
+    private readonly Pen?[] _seriesPens;
+    private DrawingGroup? _grid, _scale;
+    private (Size, double, Color, Color, bool, int) _drawingKey;
+
+    private static void DrawGrid(DrawingContext dc, UiPalette pal, double dpi, double w, double h)
     {
-        var w = ActualWidth;
-        var h = ActualHeight;
-        if (w < 40 || h < 30) return;
-
-        // 透明底：让这个元素能吃到鼠标（悬停取数是这张图的一半功能）
-        dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
-
-        var pal = UiTheme.Palette;
-        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         var gridPen = MakePen(pal.Line, 1);
         // 左边留出温度刻度的位置（「100°C」这一格最宽）。原来是 30，只够画网格。
         var pad = PlotPad(w);
@@ -188,6 +184,31 @@ internal sealed class HistoryChart : FrameworkElement
             var lt = MakeText(label, 9.5, MakeSolid(pal.Dim), dpi);
             dc.DrawText(lt, new Point(pad - 6 - lt.Width, y - lt.Height / 2));
         }
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        var w = ActualWidth;
+        var h = ActualHeight;
+        if (w < 40 || h < 30) return;
+
+        // 透明底：让这个元素能吃到鼠标（悬停取数是这张图的一半功能）
+        dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, h));
+
+        var pal = UiTheme.Palette;
+        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var pad = PlotPad(w);
+        var key = (RenderSize, dpi, pal.Line, pal.Dim, _light, _rpmMax);
+        if (_grid is null || _drawingKey != key)
+        {
+            _drawingKey = key;
+            _grid = new DrawingGroup();
+            using (var layer = _grid.Open()) DrawGrid(layer, pal, dpi, w, h);
+            _grid.Freeze();
+            _scale = null;
+            Array.Clear(_seriesPens);
+        }
+        dc.DrawDrawing(_grid);
 
         var points = _points;
         if (points is null || points.Count < 2)
@@ -209,9 +230,15 @@ internal sealed class HistoryChart : FrameworkElement
             var s = SeriesList[j];
             if (_hidden.Contains(s.Key)) continue;
             var geo = _curves[j] ??= BuildCurve(s);
-            dc.DrawGeometry(null, MakePen(SeriesColor(s), 1.8, s.Dash), geo);
+            dc.DrawGeometry(null, _seriesPens[j] ??= MakePen(SeriesColor(s), 1.8, s.Dash), geo);
         }
-        DrawScaleNote(dc, pal, dpi, w);
+        if (_scale is null)
+        {
+            _scale = new DrawingGroup();
+            using (var layer = _scale.Open()) DrawScaleNote(layer, pal, dpi, w);
+            _scale.Freeze();
+        }
+        dc.DrawDrawing(_scale);
         DrawHover(dc, pal, dpi, w, h, pad, points);
 
         StreamGeometry BuildCurve(Series s)

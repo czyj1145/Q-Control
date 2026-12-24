@@ -13,6 +13,27 @@ public sealed partial class AppState
     }
 
     [Fact]
+    public void ChartChangesOnlySendsNewPointsAfterTrimming()
+    {
+        Assert.Empty(ChartChanges(-1).Added!);
+        Push(1, 40);
+        Push(1, 41);
+        var first = ChartChanges(-1);
+        Assert.Equal(2, first.Added!.Count);
+        Assert.Null(ChartChanges(first.Version).Added);
+        Push(0, 42);
+        Push(0, 43);
+        var next = ChartChanges(first.Version);
+        Assert.Equal(1, next.Keep);
+        Assert.Equal(new long?[] { 42, 43 }, next.Added!.Select(p => p.CpuT));
+        Push(2, 50, 1);
+        var reset = ChartChanges(next.Version);
+        Assert.Equal(0, reset.Keep);
+        Assert.Equal(50, Assert.Single(reset.Added!).CpuT);
+        Assert.Single(ChartChanges(99).Added!);
+    }
+
+    [Fact]
     public void ChartReusesOnlySurvivingPoints()
     {
         long version = -1;

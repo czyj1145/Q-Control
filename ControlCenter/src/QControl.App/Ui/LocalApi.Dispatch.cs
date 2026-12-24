@@ -196,18 +196,10 @@ internal sealed partial class LocalApi
 
     private HistoryPacket? HistoryReply(long knownVersion)
     {
-        var previous = _lastHistVersion;
-        var old = _lastHistory?.Points;
-        if (History()?.Points is not { } points) return null;
-        if (knownVersion == _lastHistVersion) return new(_lastHistVersion, 0, null);
-        var delta = _lastHistVersion - previous;
-        if (knownVersion == previous && old is not null && delta > 0 && delta < points.Count)
-        {
-            var keep = points.Count - (int)delta;
-            if (keep <= old.Count && ReferenceEquals(points[0], old[^keep]))
-                return new(_lastHistVersion, keep, points.GetRange(keep, (int)delta));
-        }
-        return new(_lastHistVersion, 0, points);
+        if (_state is null) return null;
+        var changes = _state.ChartChanges(knownVersion == _lastHistVersion ? knownVersion : -1);
+        _lastHistVersion = changes.Version;
+        return new(changes.Version, changes.Keep, changes.Added);
     }
 
     private HistoryDto? RemoteHistory()
