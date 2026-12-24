@@ -12,7 +12,10 @@ public enum FanTagKind
     /// <summary>临时拉满（`fan_oem_max`），EC 里钉的是我们自己写的 100%。</summary>
     OemMax,
 
-    /// <summary>FN+1 由 EC 自己的一键强冷曲线调速（纯固件，或自定义风扇已交回让位）。</summary>
+    /// <summary>
+    /// FN+1 强冷期间风扇由 EC 固件调速（纯固件，或自定义风扇已交回让位）。
+    /// 卡头主标签只报「固件控制」，强冷由橙色「飓风 Max」单独表达，不重复说一遍。
+    /// </summary>
     EcHurricane,
 
     /// <summary>自定义风扇关着、EC 里也没有我们写的值 ⇒ 真·固件控制。</summary>

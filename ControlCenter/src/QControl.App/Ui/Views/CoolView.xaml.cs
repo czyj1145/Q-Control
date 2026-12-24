@@ -500,11 +500,13 @@ public partial class CoolView : UserControl
         //      · 还有 ⇒ 交回**失败**了（被拒/固件不认），EC 仍钉在上一个值上。
         else if (tagKind == FanTagKind.EcHurricane)
         {
-            FanModeTag.Text = Loc.T("一键强冷 · EC 曲线");
+            // 这颗标签只回答「风扇现在听谁」——强冷本身由旁边的橙色「飓风 Max」表达，
+            // 不在这儿再说一遍「一键强冷」，免得同一个状态挂两颗意思重复的标签。
+            FanModeTag.Text = Loc.T("固件控制");
             FanModeTag.ToolTip = _fan?.Enabled == true
-                ? Loc.T("FN+1 一键强冷：已把三路风扇交回 EC 固件（0x0206=0 + UFA=0xFF），")
-                  + Loc.T("由 EC 自己的强冷曲线调速；再按 FN+1 退出后恢复自定义风扇。")
-                : Loc.T("FN+1 一键强冷：自定义风扇未开启，由 EC 固件自己的强冷曲线调速；")
+                ? Loc.T("FN+1 强冷期间已把三路风扇交回 EC（0x0206=0 + UFA=0xFF），")
+                  + Loc.T("自定义风扇让位中；再按 FN+1 退出后恢复自定义风扇。")
+                : Loc.T("FN+1 强冷期间由 EC 固件自己的强冷曲线调速；")
                   + Loc.T("再按 FN+1 退出后恢复自动。");
         }
         else if (tagKind == FanTagKind.OemMax)
