@@ -12,7 +12,7 @@ public enum FanTagKind
     /// <summary>临时拉满（`fan_oem_max`），EC 里钉的是我们自己写的 100%。</summary>
     OemMax,
 
-    /// <summary>FN+1 已交回 EC，由固件自己的一键强冷曲线调速（软件曲线让位中）。</summary>
+    /// <summary>FN+1 由 EC 自己的一键强冷曲线调速（纯固件，或自定义风扇已交回让位）。</summary>
     EcHurricane,
 
     /// <summary>自定义风扇关着、EC 里也没有我们写的值 ⇒ 真·固件控制。</summary>
@@ -63,7 +63,8 @@ public static class FanTagRule
     /// 生效事实有三个来源：
     /// <list type="bullet">
     /// <item>临时满转（未开曲线点了「最大转速」）：`EcHal.OemFanMax`，EC 里钉着 100；</item>
-    /// <item>FN+1 且自定义风扇开着：`yielded` 为真且 `duty` 已清空 —— 已交回 EC 由固件强冷；</item>
+    /// <item>FN+1 且由 EC 强冷曲线接管：`ecHurricane` 为真 —— 自定义风扇关着时的纯固件强冷，
+    ///       或开着时已交回 EC 让位；</item>
     /// <item>守护强接管下按 FN+1：`YieldHw` 为真，且引擎最后一笔确实写到了 MaxDuty。</item>
     /// </list>
     /// </summary>

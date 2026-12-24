@@ -720,6 +720,43 @@ public sealed class FanCurveEngineTests
     }
 
     [Fact]
+    public void 自定义风扇关着时FN1也标记EC强冷_界面据此显示飓风标签()
+    {
+        // 关掉自定义风扇、EC 里没有我们写过的值 ⇒ FN+1 是纯固件强冷，
+        // 同样要置 ec_hurricane，界面才能挂「飓风 Max」标签。
+        var (e, hw, _) = Make(cpu: 60, tweak: fan => fan["curve_enabled"] = false);
+        e.Running = false;
+
+        e.ApplyHwMax(true);
+        Assert.True(e.YieldHw);
+        Assert.True(e.State()["ec_hurricane"]!.GetValue<bool>());
+        Assert.Equal(0, hw.Releases);
+        Assert.Empty(hw.Writes);
+
+        e.ApplyHwMax(false);
+        Assert.False(e.YieldHw);
+        Assert.False(e.State()["ec_hurricane"]!.GetValue<bool>());
+        Assert.Empty(hw.Writes);
+    }
+
+    [Fact]
+    public void 临时满转与守护强接管下FN1不标记EC强冷()
+    {
+        var (e, hw, _) = Make(cpu: 60, tweak: fan => fan["curve_enabled"] = false);
+        hw.OemFanMax = true;
+        e.ApplyHwMax(true);
+        Assert.False(e.State()["ec_hurricane"]!.GetValue<bool>());   // 由 oemMax 表达
+        e.ApplyHwMax(false);
+
+        var (e2, hw2, _) = Make(cpu: 60, tweak: fan => fan["curve_enabled"] = false);
+        e2.Running = true;                       // 守护强接管：软件自己钉 MaxDuty
+        e2.ApplyHwMax(true);
+        Assert.False(e2.State()["ec_hurricane"]!.GetValue<bool>());
+        Assert.True(e2.Step());
+        Assert.Equal([e2.MaxDuty], hw2.Writes);
+    }
+
+    [Fact]
     public void 退出FN1后曲线按温度重新接管()
     {
         var (e, hw, now) = Make(cpu: 60);

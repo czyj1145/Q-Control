@@ -501,8 +501,11 @@ public partial class CoolView : UserControl
         else if (tagKind == FanTagKind.EcHurricane)
         {
             FanModeTag.Text = Loc.T("一键强冷 · EC 曲线");
-            FanModeTag.ToolTip = Loc.T("FN+1 一键强冷：已把三路风扇交回 EC 固件（0x0206=0 + UFA=0xFF），")
-                + Loc.T("由 EC 自己的强冷曲线调速；再按 FN+1 退出后恢复自定义风扇。");
+            FanModeTag.ToolTip = _fan?.Enabled == true
+                ? Loc.T("FN+1 一键强冷：已把三路风扇交回 EC 固件（0x0206=0 + UFA=0xFF），")
+                  + Loc.T("由 EC 自己的强冷曲线调速；再按 FN+1 退出后恢复自定义风扇。")
+                : Loc.T("FN+1 一键强冷：自定义风扇未开启，由 EC 固件自己的强冷曲线调速；")
+                  + Loc.T("再按 FN+1 退出后恢复自动。");
         }
         else if (tagKind == FanTagKind.OemMax)
         {
@@ -577,7 +580,9 @@ public partial class CoolView : UserControl
             ecHurricane: ecHurricane);
         HurricaneBox.Visibility = hurricane ? Visibility.Visible : Visibility.Collapsed;
         HurricaneTag.ToolTip = ecHurricane
-            ? Loc.T("FN+1 一键强冷：已交回 EC，由固件自己的强冷曲线调速（自定义风扇让位中）。")
+            ? _fan?.Enabled == true
+                ? Loc.T("FN+1 一键强冷：已交回 EC，由固件自己的强冷曲线调速（自定义风扇让位中）。")
+                : Loc.T("FN+1 一键强冷：EC 固件自己的强冷曲线正在调速。")
             : Loc.T("控制中心已把三路转速写到上限（UFA=100），实测满转约 5000 RPM。")
               + Loc.T("此标签按实际写入判定：只按过 FN+1、引擎没写满转时不会出现。");
     }
@@ -724,10 +729,10 @@ public partial class CoolView : UserControl
         Fan2Slider.IsEnabled = canManual;
         Fan3Slider.IsEnabled = canManual;
         FanApplyButton.IsEnabled = canManual;
-        // ⚠️ 「最大转速」**不跟曲线开关走**（2026-11-25 用户定）：曲线关着时它是另一半语义 ——
-        //    临时接管拉满，再点一次 `0x0206=0 + UFA=0xFF` 交回固件。按钮文案在 RenderFans 里按
-        //    `fan_oem_max` 切换（最大转速 ↔ 恢复自动），这里只管它能不能点。
-        FanMaxButton.IsEnabled = true;
+        // 「最大转速」跟曲线开关走：自定义风扇关着时风扇由 EC 固件（含 FN+1 强冷）调速，
+        // 这颗按钮不能再临时接管把固件曲线顶掉。只有已经处于临时满转态时才留着可点，
+        // 让用户能点「恢复自动」交回固件。
+        FanMaxButton.IsEnabled = on || _status?.FanOemMax == true;
         // 只压暗滑块区，不压整块：整块 0.55 会让人以为"最大转速"也是灰的。
         FanSliders.Opacity = canManual ? 1.0 : 0.45;
         LockPanel.Opacity = 1.0;

@@ -1352,9 +1352,13 @@ public sealed class FanCurveEngine : IDisposable
         //    `OemFanMax` 清掉 ⇒ 用户那颗按钮从「恢复自动」退回「最大转速」，而风扇还在 100%，
         //    等于把这个状态弄丢了，之后没有一键交回的入口。满转本来就是这个状态的效果，
         //    FN+1 进出都不需要动它。
-        if (!CurveEnabled && (_hw.DutyApplied is null || _hw.OemFanMax))
+        if (!CurveEnabled && (Running || _hw.DutyApplied is null || _hw.OemFanMax))
         {
             YieldHw = on;
+            // 自定义风扇关着、EC 里也没我们写过的值 ⇒ FN+1 由 EC 固件自己的强冷曲线
+            // 生效，界面据此挂「飓风 Max」。临时满转由 `OemFanMax` 表达；守护强接管
+            // （Running）由软件自己钉 max_duty，两者都不算 EC 强冷，别挂假标签。
+            _ecHurricane = on && !Running && _hw.DutyApplied is null && !_hw.OemFanMax;
             return;
         }
 
