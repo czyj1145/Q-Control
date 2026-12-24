@@ -77,6 +77,7 @@ internal static class MemTrim
     public const double HighMb = 55;
 
     private static bool _uiOpen;
+    private static long _session;
     private static bool _running;
     private static long _lastTick;                 // Environment.TickCount64；0 = 从未跑过
     private static JsonObject _last = LastSkeleton();
@@ -87,7 +88,7 @@ internal static class MemTrim
     /// <summary>有没有一轮 trim 正在跑（给 <see cref="GcWatchdog"/> 互斥用）。</summary>
     public static bool Busy { get { lock (Gate) return _running; } }
 
-    public static void NoteUiOpen() { lock (Gate) _uiOpen = true; }
+    public static void NoteUiOpen() { lock (Gate) { _uiOpen = true; _session++; } }
 
     public static void NoteUiClosed() { lock (Gate) _uiOpen = false; }
 
@@ -135,23 +136,18 @@ internal static class MemTrim
     public static void TrimAsync(string why)
         => ThreadPool.QueueUserWorkItem(_ => Run(why));
 
-    // UI 线程退出前栈上仍可能保留窗口。先等线程退出，再给 WPF 终结器留出清理时间。
-    // 不在 STA 或采样线程上等，也不无限等待进程里其他组件的终结器。
-    public static Task AfterWindowAsync(Thread owner, string why) => Task.Run(async () =>
+    // 子进程已退出。等待后台最后一次全量快照需求过期并再采一拍，
+    // 避免刚回收又重新载入展示数据。期间即便再次开窗又关窗，旧请求也要作废。
+    public static async Task AfterWindowAsync(string why, Task? delay = null)
     {
-        try
-        {
-            if (!owner.Join(2000) || UiOpen || !MaintenanceGate.Shared.TryEnter()) return;
-            try
-            {
-                GC.Collect(2, GCCollectionMode.Forced, blocking: true);
-                await Task.Delay(500).ConfigureAwait(false);
-                if (!UiOpen) RunCore(why, afterWindow: true);
-            }
-            finally { MaintenanceGate.Shared.Exit(); }
-        }
-        catch { /* 内存维护失败不影响后台服务 */ }
-    });
+        long session;
+        lock (Gate) session = _session;
+        await (delay ?? Task.Delay(TimeSpan.FromSeconds(7))).ConfigureAwait(false);
+        if (!MaintenanceGate.Shared.TryEnter()) return;
+        try { RunCore(why, session); }
+        catch { /* 维护失败不影响采样 */ }
+        finally { MaintenanceGate.Shared.Exit(); }
+    }
 
     /// <summary>
     /// 真正干活：GC + LOH 压缩 + 归还工作集。返回 (before_mb, after_mb)；
@@ -185,11 +181,11 @@ internal static class MemTrim
     }
 
     // 原先的 Run 实现：只由抢到共享门的那一路进入。
-    private static (double Before, double After) RunCore(string why, bool afterWindow = false)
+    private static (double Before, double After) RunCore(string why, long? closedSession = null)
     {
         lock (Gate)
         {
-            if (_running) return (-1, -1);
+            if (_running || (closedSession.HasValue && (_uiOpen || _session != closedSession.Value))) return (-1, -1);
             _running = true;
         }
 
@@ -207,10 +203,10 @@ internal static class MemTrim
             commitBefore = CommitMb();
             gcBefore = GcCommittedMb();
 
-            // 关窗路径已在等待终结器前做过第一轮回收，这里直接压缩 LOH。
+            // 后台没有 WPF 终结器，关窗只执行一次压缩回收。
             try
             {
-                if (!afterWindow)
+                if (!closedSession.HasValue)
                 {
                     GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
                     GC.Collect(2, GCCollectionMode.Forced, blocking: true);
@@ -227,7 +223,7 @@ internal static class MemTrim
             try
             {
                 // (-1,-1) = "把工作集交给系统自己去修剪"，这是 Win32 约定的写法。
-                if (!afterWindow || !UiOpen)
+                if (!closedSession.HasValue || !UiOpen)
                     ok = SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
             }
             catch

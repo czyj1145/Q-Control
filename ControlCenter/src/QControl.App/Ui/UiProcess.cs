@@ -89,7 +89,7 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
                 _done.Set();
                 MemTrim.NoteUiClosed();
                 if (_pending && !_shutdown) Show(state, _page);
-                else if (!_shutdown) MemTrim.TrimAsync(Loc.T("关窗"));
+                else if (!_shutdown) _ = MemTrim.AfterWindowAsync(Loc.T("关窗"));
             }
         }
     }

@@ -6,6 +6,15 @@ internal static class UiBridgeCheck
     internal static int Run()
     {
         using var deadline = new Timer(_ => Environment.Exit(7), null, 15000, Timeout.Infinite);
+        // 模拟延迟回收期间快速重开又关闭，旧会话不得触发工作集回收。
+        var delay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stale = Mem.MemTrim.AfterWindowAsync("stale", delay.Task);
+        Mem.MemTrim.NoteUiOpen();
+        Mem.MemTrim.NoteUiClosed();
+        delay.SetResult();
+        stale.GetAwaiter().GetResult();
+        if (Mem.MemTrim.Last["why"] != null) return 14;
+
         var api = new LocalApi(null);
         var sample = new LocalApi.HistoryPacket(3, 1, [new() { T = 3.5, CpuT = 60 }]);
         var data = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(sample, UiBridge.Options);
