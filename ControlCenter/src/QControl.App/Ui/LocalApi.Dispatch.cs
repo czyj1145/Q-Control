@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using QControl.App.Http.Contract;
 
 namespace QControl.App.Ui;
@@ -15,7 +16,7 @@ internal sealed partial class LocalApi
             case nameof(RefreshWindow):
                 bool dash = Arg<bool>(0);
                 var freshness = SnapshotFreshness;
-                return new OutgoingWindow(StatusReply(dash, Arg<long>(1)),
+                return new OutgoingWindow(StatusReply(dash, Arg<long>(1), dashboard: dash),
                     dash ? HistoryReply(Arg<long>(2)) : null, HistoryWindowSec,
                     GuideVisible(), CrashDemoteNote, SelfHealNote, freshness?.AgeMs, freshness?.Failed ?? false);
             case nameof(KeepUiAlive): KeepUiAlive(); return true;
@@ -115,21 +116,63 @@ internal sealed partial class LocalApi
     internal sealed record StatusPacket(long Version, bool Partial, StatusDto? Frame);
 
     // 直接写入已发布的只读快照，只有接收端构造 StatusDto。
-    internal sealed record OutgoingStatus(long Version, bool Partial, JsonObject? Frame);
+    [JsonConverter(typeof(StatusWriter))]
+    internal sealed record OutgoingStatus(long Version, bool Partial, JsonObject? Frame, bool Dashboard = false);
+
+    // 总览只消费卡片、曲线量程和顶栏告警。直接写原节点，避免为筛选字段复制树。
+    internal sealed class StatusWriter : JsonConverter<OutgoingStatus>
+    {
+        private static readonly string[] Fields = ["cpu", "gpu", "ec", "ec_available", "fan_rpm_scale", "env", "device"];
+
+        public override OutgoingStatus Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+            => throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, OutgoingStatus value, JsonSerializerOptions options)
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("Version", value.Version);
+            writer.WriteBoolean("Partial", value.Partial);
+            writer.WritePropertyName("Frame");
+            if (value.Frame is not { } frame) writer.WriteNullValue();
+            else if (!value.Dashboard) frame.WriteTo(writer, options);
+            else
+            {
+                writer.WriteStartObject();
+                foreach (var field in Fields)
+                {
+                    if (frame[field] is not { } node) continue;
+                    writer.WritePropertyName(field);
+                    node.WriteTo(writer, options);
+                }
+                writer.WriteEndObject();
+            }
+            writer.WriteEndObject();
+        }
+    }
+
     internal sealed record OutgoingWindow(OutgoingStatus Status, HistoryPacket? History, int Seconds,
         bool ShowGuide, string? CrashNote, string HealNote, long? AgeMs, bool Failed);
 
-    private OutgoingStatus StatusReply(bool allowPartial, long knownVersion)
+    private bool _dashboardFrame;
+
+    private OutgoingStatus StatusReply(bool allowPartial, long knownVersion, bool dashboard = false)
     {
         var frame = PublishedStatus(allowPartial);
         if (frame is null) return new(0, LastWasPartial, null);
-        if (!ReferenceEquals(frame, _lastStatusNode))
+        return EncodeStatus(frame, knownVersion, dashboard);
+    }
+
+    internal OutgoingStatus EncodeStatus(JsonObject frame, long knownVersion, bool dashboard)
+    {
+        // 切页可能发生在同一采样周期。完整页绝不能复用总览的精简内容。
+        if (!ReferenceEquals(frame, _lastStatusNode) || _dashboardFrame != dashboard)
         {
+            _dashboardFrame = dashboard;
             _lastStatusNode = frame;
             _lastStatusDto = null;
             _statusVersion++;
         }
-        return new(_statusVersion, LastWasPartial, knownVersion == _statusVersion ? null : frame);
+        return new(_statusVersion, LastWasPartial, knownVersion == _statusVersion ? null : frame, dashboard);
     }
 
     internal sealed record WindowPacket(StatusPacket Status, HistoryPacket? History, int Seconds,

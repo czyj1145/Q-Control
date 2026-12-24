@@ -26,7 +26,7 @@ internal sealed class RingGauge : FrameworkElement
 {
     public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
         nameof(Value), typeof(double), typeof(RingGauge),
-        new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender, OnValueChanged));
+        new FrameworkPropertyMetadata(0d, OnValueChanged));
 
     /// <summary>实际画出来的值（带缓动）。外部只写 <see cref="Value"/>。</summary>
     private static readonly DependencyProperty AnimatedValueProperty = DependencyProperty.Register(
@@ -177,62 +177,48 @@ internal sealed class RingGauge : FrameworkElement
 
         var whole = value >= 99.6;
         var sweep = 360 * value / 100;
-        var arc = whole ? null : Arc(center, radius, -90, sweep);
         var start = PointAt(center, radius, -90);
         var end = PointAt(center, radius, -90 + sweep);
-
-        // 光晕：只贴**已经画出来的那段弧**，不再绕整圈。
-        // 整圈发光会把留白处的轨道环也罩上一层灰，环看起来就"化"了。
+        var arc = whole ? null : Arc(start, end, radius, sweep);
+        bool gradient = sweep is > 6 and < 330;
         if (RingBrush is SolidColorBrush solid)
         {
-            var haloBrush = MakeHaloBrush(solid.Color, start, end, sweep);
-            var haloPen = MakePen(haloBrush, haloWidth);
-            if (whole) dc.DrawEllipse(null, haloPen, center, radius, radius);
-            else dc.DrawGeometry(null, haloPen, arc);
+            // 每个仪表只持有当前一对笔。动画只移动渐变端点，换色、缩放或跨越阈值时重建。
+            var key = (solid, solid.Color, stroke, gradient);
+            if (_pensKey != key || _haloPen is null || _ringPen is null)
+            {
+                var color = solid.Color;
+                var lit = Lift(color, ArcHeadLift);
+                var tail = Color.FromArgb(0x22, color.R, color.G, color.B);
+                _haloPen = gradient
+                    ? GradientPen(tail, Color.FromArgb(0x28, lit.R, lit.G, lit.B), haloWidth)
+                    : MakePen(new SolidColorBrush(tail), haloWidth);
+                _ringPen = gradient ? GradientPen(color, lit, stroke) : MakePen(solid, stroke);
+                _pensKey = key;
+            }
+            Draw(_haloPen);
+            Draw(_ringPen);
         }
+        else Draw(MakePen(RingBrush, stroke));
 
-        if (whole)
+        void Draw(Pen pen)
         {
-            dc.DrawEllipse(null, MakePen(RingBrush, stroke), center, radius, radius);
-            return;
+            if (gradient && pen.Brush is LinearGradientBrush { IsFrozen: false } brush)
+            {
+                if (brush.StartPoint != start) brush.StartPoint = start;
+                brush.EndPoint = end;
+            }
+            if (whole) dc.DrawEllipse(null, pen, center, radius, radius);
+            else dc.DrawGeometry(null, pen, arc);
         }
-        dc.DrawGeometry(null, MakeArcPen(RingBrush, stroke, start, end, sweep), arc);
     }
 
-    /// <summary>弧头混白的比例。起点是本体色、头部往白里推这么多 ⇐ 弧才有"扫过去"的方向感。</summary>
     private const double ArcHeadLift = 0.18;
+    private (SolidColorBrush?, Color, double, bool) _pensKey;
+    private Pen? _haloPen, _ringPen;
 
-    /// <summary>进度弧的笔：沿「起点 → 弧头」的方向由本体色过渡到提亮色。</summary>
-    private static Pen MakeArcPen(Brush ringBrush, double stroke, Point start, Point end, double sweep)
-    {
-        // 太长（起止点几乎重合）或太短（弦长不足几像素）时线性渐变没有意义，直接纯色。
-        if (ringBrush is not SolidColorBrush solid || sweep is <= 6 or >= 330) return MakePen(ringBrush, stroke);
-
-        var head = Lift(solid.Color, ArcHeadLift);
-        var grad = new LinearGradientBrush(solid.Color, head, start, end) { MappingMode = BrushMappingMode.Absolute };
-        grad.Freeze();
-        return MakePen(grad, stroke);
-    }
-
-    /// <summary>光晕跟着弧一起提亮，否则弧头发亮、外圈光却还是暗的，看着两层。</summary>
-    private static Brush MakeHaloBrush(Color color, Point start, Point end, double sweep)
-    {
-        var tail = Color.FromArgb(0x22, color.R, color.G, color.B);
-        if (sweep is <= 6 or >= 330)
-        {
-            var flat = new SolidColorBrush(tail);
-            flat.Freeze();
-            return flat;
-        }
-
-        var lit = Lift(color, ArcHeadLift);
-        var grad = new LinearGradientBrush(tail, Color.FromArgb(0x28, lit.R, lit.G, lit.B), start, end)
-        {
-            MappingMode = BrushMappingMode.Absolute,
-        };
-        grad.Freeze();
-        return grad;
-    }
+    private static Pen GradientPen(Color from, Color to, double thickness) =>
+        CreatePen(new LinearGradientBrush(from, to, 0) { MappingMode = BrushMappingMode.Absolute }, thickness);
 
     /// <summary>往白色靠 <paramref name="t"/>（0~1）：用来做弧头提亮。</summary>
     private static Color Lift(Color c, double t) => Color.FromRgb(
@@ -246,21 +232,20 @@ internal sealed class RingGauge : FrameworkElement
     /// </summary>
     private static Pen MakePen(Brush brush, double thickness)
     {
-        var pen = new Pen(brush, thickness)
+        var pen = CreatePen(brush, thickness);
+        pen.Freeze();
+        return pen;
+    }
+
+    private static Pen CreatePen(Brush brush, double thickness) => new(brush, thickness)
         {
             StartLineCap = PenLineCap.Round,
             EndLineCap = PenLineCap.Round,
             LineJoin = PenLineJoin.Round,
         };
-        pen.Freeze();
-        return pen;
-    }
 
-    /// <summary>从 <paramref name="startDeg"/> 顺时针扫 <paramref name="sweepDeg"/> 的弧（-90 = 12 点）。</summary>
-    private static Geometry Arc(Point center, double radius, double startDeg, double sweepDeg)
+    private static Geometry Arc(Point start, Point end, double radius, double sweepDeg)
     {
-        var start = PointAt(center, radius, startDeg);
-        var end = PointAt(center, radius, startDeg + sweepDeg);
         var geo = new StreamGeometry();
         using (var ctx = geo.Open())
         {

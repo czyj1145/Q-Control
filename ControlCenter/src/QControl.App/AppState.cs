@@ -1222,6 +1222,15 @@ public sealed partial class AppState : IDisposable
                 // 历史点借 coreReady 在 EC 到位后立刻记，不等后面慢速展示段。
                 var snap = Status(full, s => historyMs = AppendHistory(s));
                 _frame = new SnapshotFrame(snap, full, started);
+                // HTTP 并发复用期结束后释放额外的全量树。采样线程不等待正在生成快照的请求。
+                if (!full && Volatile.Read(ref _demandFrame) != null && Monitor.TryEnter(_demandLock))
+                {
+                    try
+                    {
+                        if (Environment.TickCount64 - _demandAt >= 1000) _demandFrame = null;
+                    }
+                    finally { Monitor.Exit(_demandLock); }
+                }
                 if (full) _fullTicks++; else _leanTicks++;
 
                 // 首次请求硬件档案时才采集。直接使用已完成的全量帧，不在界面线程现读。

@@ -46,6 +46,19 @@ internal static class UiBridgeCheck
         var window = System.Text.Json.JsonSerializer.Deserialize<LocalApi.WindowPacket>(received.Data.Span, UiBridge.Options);
         if (window is not { Status: { Version: 5, Partial: true, Frame.Cpu.Usage: 32.5 },
             History.Version: 3, Seconds: 90, ShowGuide: true, HealNote: "ok", AgeMs: 42, Failed: false }) return 18;
+        node["fan_rpm_scale"] = 5500;
+        node["ec_available"] = true;
+        node["memory"] = new System.Text.Json.Nodes.JsonObject { ["percent"] = 42 };
+        var cache = new LocalApi(null);
+        var compact = cache.EncodeStatus(node, 0, true);
+        if (cache.EncodeStatus(node, compact.Version, true).Frame != null) return 19;
+        var full = cache.EncodeStatus(node, compact.Version, false);
+        if (full.Version == compact.Version || full.Frame is null) return 20;
+        static LocalApi.StatusPacket? Decode(LocalApi.OutgoingStatus packet) =>
+            System.Text.Json.JsonSerializer.Deserialize<LocalApi.StatusPacket>(
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(packet, UiBridge.Options), UiBridge.Options);
+        if (Decode(compact)?.Frame is not { Cpu.Usage: 32.5, FanRpmScale: 5500, EcAvailable: true, Memory: null }
+            || Decode(full)?.Frame?.Memory?.Percent != 42) return 21;
         if (UiBridge.InitialPreferences == null) return 9;
         api.PrepareWindow(null);
         if (UiBridge.InitialPreferences != null) return 10;
