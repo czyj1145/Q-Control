@@ -30,7 +30,8 @@ An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the ven
 | Colorful R16 Pro | ✅ Same mold | Quanta version (5070 Ti / 5080); 5060 / 5070 use a Clevo mold and are not supported |
 | Colorful YinXing G15 | ✅ Verified | No backlight page |
 | Thunderobot Leiren 16 | ✅ Same mold | Extra SYS fan channel and separate Logo light |
-| Thunderobot ZERO 2023 / 2024 (NLZD) | ✅ Verified | Three-zone backlight + Logo / rear light |
+| Thunderobot ZERO (NLZD) | ✅ Verified | Three-zone backlight + Logo / rear light |
+| Thunderobot ZERO 2024 (NLZF) | ✅ Verified | Three-zone backlight + Logo / rear light |
 | Thunderobot ZERO 2023 (NLZE · RTX 4060) | ✅ Verified | No per-zone keyboard color; brightness levels and Logo / rear light only |
 | Hasee ZhanShen T8 Pro / T10 Pro / T11 Pro / T12 Pro | ✅ Same mold | Shared configuration |
 | Hasee QNLXS (ZhanShen S8D6) | ✅ Same mold | No backlight page |

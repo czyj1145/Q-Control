@@ -288,6 +288,7 @@ presets.ec.enabled        Device.EcOverride             Device.WritesAllowed
 | `colorfire-r16-pro` | 无差异项（用户核对后确认与基准一致）；时序用本机实测（0.02 / 0.02）；不声明独立灯珠。**不并进基准档案**：AMD 平台不适用基准里的 Intel DPTF 按档 PL1，时序也是本机实测。**只认广达版**（5070 Ti / 5080）：match 要求 NL5 注册表键或 RW_GMWMI，5060 / 5070 的蓝天模具不进来 |
 | `machenike-l16` | + Logo / 尾灯两颗灯珠（8 / 7）；时序用本机实测（0.02 / 0.02） |
 | `thunderobot-zero`（NLZD） | + Logo / 尾灯两颗灯珠（8 / 7）；时序用本机实测（0.01 / 0.012） |
+| `thunderobot-zero-nlzf`（NLZF） | + Logo / 尾灯两颗灯珠（8 / 7）；三区键盘；双风扇；显卡三档 [1,2,3]；时序用本机实测（0.01 / 0.012） |
 | `thunderobot-zero-nlze`（NLZE） | − 键盘分区彩色（`kb_zones 0` + `backlight_mode: brightness`，只留亮度与灯珠）；顶栏保留「灯珠联动」并增加「神光同步」全同步总开关（联动 Logo 与尾灯两路）；手动风扇与软件曲线按 NL5 口径开放；运行期连续 3 次 WMI 拒绝 `0x0205` 才停写、复位曲线开关并收起入口（成功一次即清零，重启可重试）；时序用本机实测 |
 | `thunderobot-leiren16` | + Logo 灯（`kb_extra_lights.logo: 8`）；显卡三档齐全（2026-12-19 确认集显输出，与基准一致） |
 | `quanta-gmwmi-generic` | 兜底：只有"这张表借自 NL5"，`verified` 恒 false |

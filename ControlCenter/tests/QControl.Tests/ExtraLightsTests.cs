@@ -41,13 +41,14 @@ public class ExtraLightsTests
         // 2026-12-02 追加：NLZE 那台是同一产品的另一块板（键盘没有分区，只有这两颗灯可调），
         // 单独一份档案。2026-12-10 追加：机械师 曙光16 同样两颗都有（用户确认），
         // 也是单独一份档案 —— 家族档案被没有独立灯珠的那几台共用。
+        // 2026-12-24 追加：ZERO 2024 的 NLZF 板同样三区键盘 + Logo / 尾灯，单独一份档案。
         var withTail = DeviceResolver.AllProfiles
             .Where(p => new Device(p.Raw).ExtraLightAddrs.ContainsKey("tail"))
             .Select(p => p.Id)
             .OrderBy(id => id, StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(["machenike-l16", "thunderobot-zero", "thunderobot-zero-nlze"], withTail);
+        Assert.Equal(["machenike-l16", "thunderobot-zero", "thunderobot-zero-nlze", "thunderobot-zero-nlzf"], withTail);
     }
 
     [Fact]

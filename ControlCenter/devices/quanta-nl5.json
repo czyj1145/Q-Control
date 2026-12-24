@@ -12,19 +12,20 @@
     "^G16$": "隐星G16"
   },
   "priority": 100,
-  "match_codes": ["NL5", "NLXB", "NLZD", "NLZE", "NLY"],
+  "match_codes": ["NL5", "NLXB", "NLZD", "NLZE", "NLZF", "NLY"],
   "match": {
     "any": [
       { "vendor_registry": ["^NL5$"] },
       { "vendor_registry": ["^NLXB$"] },
       { "vendor_registry": ["^NLZD$"] },
       { "vendor_registry": ["^NLZE$"] },
+      { "vendor_registry": ["^NLZF$"] },
       { "vendor_registry": ["^NLY$"] },
       { "system_product": ["^G16\\s*Pro$"], "system_vendor": ["COLORFUL|七彩虹"] },
       { "system_product": ["猎刃\\s*16|LeiShen\\s*16|雷神\\s*猎刃"], "system_vendor": ["雷神|THUNDEROBOT"] },
       { "system_product": ["^QNLYS(\\s*Series)?$"], "system_vendor": ["^Hasee"] },
-      { "board_product": ["^(NLXB|NLZD|NLZE|NLY)$"] },
-      { "bios_version": ["(?<![A-Za-z0-9])(NLXB|NLZD|NLZE|NLY)(?![A-Za-z0-9])"] }
+      { "board_product": ["^(NLXB|NLZD|NLZE|NLZF|NLY)$"] },
+      { "bios_version": ["(?<![A-Za-z0-9])(NLXB|NLZD|NLZE|NLZF|NLY)(?![A-Za-z0-9])"] }
     ]
   },
   "ec": {
@@ -91,9 +92,9 @@
   },
   "notes": [
     "这份档案按**模具家族**写，不按品牌写：七彩虹 隐星 G16 / G16 Pro 与神舟 QNLYS Series 共用同一份。有功能差异的机型另立档案，不写进这里 —— 隐星 G15（键盘只有白光三档、`0x0100` 卡死）、雷神 猎刃16（独立灯珠与显卡档位不同）、机械师 曙光16（有 Logo 灯与尾灯）各有专属档案，priority 都高于本档案。",
-    "为什么能共用：EC 命令表、温度/转速偏移、风扇槽位在整条 NL5 产线（NLXB/NLZD/NLZE/NLY）上是同一套固件行为，",
+    "为什么能共用：EC 命令表、温度/转速偏移、风扇槽位在整条 NL5 产线（NLXB/NLZD/NLZE/NLZF/NLY）上是同一套固件行为，",
     "差别只有「几路风扇」—— 那个由 0x0201 读回的 SKU 判（fans_by_sku），不需要重新采集档案。",
-    "识别指纹（match.any，任一命中即可）：原厂注册表项目号 NL5/NLXB/NLZD/NLZE/NLY、板号、BIOS 版本里的模具码、",
+    "识别指纹（match.any，任一命中即可）：原厂注册表项目号 NL5/NLXB/NLZD/NLZE/NLZF/NLY、板号、BIOS 版本里的模具码、",
     "或「雷神 + 猎刃16」的机型名组合。SMBIOS 被 OEM 填成营销名也不影响。",
     "三风扇（NLY）适配：SKU 命中 fans_by_sku 且值为 3 ⇒ 风扇路数变 3、界面多一个 SYS 圈；但 SYS 读数只给「档案自己写了三风扇」的机型 —— 三路是 SKU 判出来的那几档不读（2026-12-08 定）。",
     "SKU 判据两个来源：原厂 daemon `(sku-52)<=1` ⇒ 0x34/0x35、第三方 FanControlPortable 判 0x33/0x34。",

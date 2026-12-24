@@ -108,12 +108,13 @@ public class Nl5FamilyMatchTests
     [InlineData("NLXB")]
     [InlineData("NLZD")]
     [InlineData("NLZE")]
+    [InlineData("NLZF")]
     [InlineData("NLY")]
     public void 雷神板号只说明是这条模具_不等于三风扇(string board)
     {
         // 2026-12-02 报障：雷神 ZERO 2023（板号 NLZD、EC 实测两风扇、SKU 0x32）被
         // 「厂商=雷神 + 板号 ∈ 四种板号」这条规则认成猎刃16，界面多画一路恒 0 的 SYS。
-        // 同一条模具的四种板号里既有三风扇（猎刃16）也有两风扇（隐星 G16 Pro、ZERO），
+        // 同一条模具的几种板号里既有三风扇（猎刃16）也有两风扇（隐星 G16 Pro、ZERO），
         // 所以板号只能落到家族档案（fans: 2），三路要么靠型号名、要么靠 SKU 认领。
         var ident = new JsonObject { ["system_vendor"] = "THUNDEROBOT", ["board_product"] = board };
 
@@ -147,6 +148,42 @@ public class Nl5FamilyMatchTests
         Assert.Equal(3, dev.Caps()["kb_zones"]!.GetValue<int>());
         Assert.Equal(8, dev.ExtraLightAddrs["logo"]);
         Assert.Equal(7, dev.ExtraLightAddrs["tail"]);
+    }
+
+    [Fact]
+    public void 雷神ZERO2024_NLZF落到自己的档案_三区键盘加两颗独立灯()
+    {
+        // 采集包 adopt-ZERO-20261224-162358 的 identity 原样：板号 NLZF、型号名 ZERO、BIOS TP181。
+        // 14900HX 这代是第三个板号：NLZF 不在 NLZD / NLZE 的 match 里，此前落进 generic 显示未适配。
+        var ident = new JsonObject
+        {
+            ["system_vendor"] = "THUNDEROBOT",
+            ["system_product"] = "ZERO",
+            ["board_product"] = "NLZF",
+            ["bios_version"] = "TP181",
+        };
+
+        var dev = DeviceResolver.Resolve(ident, null, null);
+
+        Assert.Equal("thunderobot-zero-nlzf", dev.Id);
+        Assert.Equal("雷神 ZERO", dev.Name);
+        Assert.True(dev.MachineTrusted);
+        Assert.True(dev.CalibratedForMachine);
+        Assert.True(dev.WritesAllowed);
+        Assert.Equal(2, dev.Ec.Fans);
+        Assert.False(dev.SysChannelAllowed);
+        // 三区彩色键盘 + Logo(8) / 尾灯(7) 两颗独立灯珠
+        Assert.Equal(3, dev.Caps()["kb_zones"]!.GetValue<int>());
+        Assert.True(dev.Caps()["keyboard_rgb"]!.GetValue<bool>());
+        Assert.Equal(8, dev.ExtraLightAddrs["logo"]);
+        Assert.Equal(7, dev.ExtraLightAddrs["tail"]);
+        // 三档性能 / 三档显卡 / 手动风扇与曲线
+        Assert.Equal(["office", "game", "beast"], dev.Caps()["perf_modes"]!.AsArray()
+                                                        .Select(x => x!.GetValue<string>()).ToArray());
+        Assert.Equal([1, 2, 3], dev.Caps()["gfx_modes"]!.AsArray()
+                                      .Select(x => x!.GetValue<int>()).ToArray());
+        Assert.True(dev.Caps()["fan_manual"]!.GetValue<bool>());
+        Assert.True(dev.Caps()["fan_curve"]!.GetValue<bool>());
     }
 
     [Fact]
@@ -243,8 +280,8 @@ public class Nl5FamilyMatchTests
     [Fact]
     public void 雷神ZERO但板号不是NLZD不套这份档案()
     {
-        // 2023 与 2024 款是同一块板（2026-12-02 用户说明）。型号名 ZERO 本身不足以认机型：
-        // 同名 / 同系列还有别的平台，只认名字就会拿错偏移读温度。
+        // 型号名 ZERO 本身不足以认机型：同名 / 同系列还有别的平台，只认名字就会拿错偏移读温度。
+        // 板号也不按代际推：NLZD / NLZE / NLZF 各有一份档案，未知板号（这里 NLZZ）落回通用档案。
         var ident = new JsonObject
         {
             ["system_vendor"] = "THUNDEROBOT",
@@ -623,8 +660,9 @@ public class Nl5FamilyMatchTests
     }
 
     [Theory]
-    [InlineData("ZERO", "NLZD")]      // ZERO 2024
-    [InlineData("ZERO", "NLZE")]      // ZERO 2023
+    [InlineData("ZERO", "NLZD")]
+    [InlineData("ZERO", "NLZE")]
+    [InlineData("ZERO", "NLZF")]
     public void 两风扇的ZERO不碰第三路(string product, string board)
     {
         // 同模具、也标定过，但物理上就两路：SYS 圈不摆，0x0205 的第三槽只写 255。
