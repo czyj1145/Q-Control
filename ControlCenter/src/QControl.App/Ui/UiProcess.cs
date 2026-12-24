@@ -153,11 +153,12 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
             else ThreadPool.QueueUserWorkItem(_ => Respond(id, method, data));
         }
 
-        void Respond(int id, string method, byte[] data)
+        void Respond(int id, string method, UiBridge.Channel.Frame data)
         {
+            using var frame = data;
             try
             {
-                using var request = JsonDocument.Parse(data);
+                using var request = JsonDocument.Parse(frame.Data);
                 var args = request.RootElement;
                 object? result = true;
                 switch (method)

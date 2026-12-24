@@ -17,6 +17,17 @@ internal static class UiBridgeCheck
 
         // 与真实首帧同一路径；重复通知也必须能安全释放临时调度提示。
         if (!UiBridge.Call<bool>("$paint", 0L, 0L) || !UiBridge.Call<bool>("$paint", 0L, 0L)) return 16;
+        using var stream = new MemoryStream();
+        var channel = new UiBridge.Channel(stream);
+        Parallel.For(0, 32, i => channel.Send(i, "probe", new string('x', i == 0 ? 70000 : i)));
+        stream.Position = 0;
+        var frames = Enumerable.Range(0, 32).Select(_ => channel.Receive()).ToArray();
+        foreach (var (id, method, payload) in frames)
+        {
+            using var frame = payload;
+            if (method != "probe" || System.Text.Json.JsonSerializer.Deserialize<string>(frame.Data.Span)
+                != new string('x', id == 0 ? 70000 : id)) return 17;
+        }
         var api = new LocalApi(null);
         var sample = new LocalApi.HistoryPacket(3, 1, [new() { T = 3.5, CpuT = 60 }]);
         var data = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(sample, UiBridge.Options);

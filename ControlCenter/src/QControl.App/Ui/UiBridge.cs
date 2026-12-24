@@ -55,34 +55,54 @@ internal static class UiBridge
             return page.Length == 0 ? null : page;
         }
 
+        // 每个方向只保留一个小缓冲。并发请求独占各自的数据，大帧不常驻。
+        private const int CacheLimit = 64 * 1024;
+        private System.Buffers.ArrayBufferWriter<byte>? _send;
+        private byte[]? _receive;
+
         internal void Send(int id, string method, object? value)
         {
-            var data = JsonSerializer.SerializeToUtf8Bytes(value, Options);
+            var data = Interlocked.Exchange(ref _send, null) ?? new System.Buffers.ArrayBufferWriter<byte>(4096);
+            data.ResetWrittenCount();
+            using (var writer = new Utf8JsonWriter(data, new JsonWriterOptions { Encoder = Options.Encoder }))
+                JsonSerializer.Serialize(writer, value, Options);
             lock (_output)
             {
                 _output.Write(id);
                 _output.Write(method);
-                _output.Write(data.Length);
-                _output.Write(data);
+                _output.Write(data.WrittenCount);
+                _output.Write(data.WrittenSpan);
                 _output.Flush();
+            }
+            if (data.Capacity <= CacheLimit) Interlocked.Exchange(ref _send, data);
+        }
+
+        internal readonly struct Frame(Channel owner, byte[] buffer, int length) : IDisposable
+        {
+            internal ReadOnlyMemory<byte> Data => buffer.AsMemory(0, length);
+            public void Dispose()
+            {
+                if (buffer.Length <= CacheLimit) Interlocked.Exchange(ref owner._receive, buffer);
             }
         }
 
-        internal (int Id, string Method, byte[] Data) Receive()
+        internal (int Id, string Method, Frame Data) Receive()
         {
             var id = _input.ReadInt32();
             var method = _input.ReadString();
             int length = _input.ReadInt32();
             if (length is < 0 or > 64 * 1024 * 1024) throw new InvalidDataException();
-            var data = new byte[length];
-            _input.BaseStream.ReadExactly(data);
-            return (id, method, data);
+            var data = Interlocked.Exchange(ref _receive, null);
+            if (data == null || data.Length < length)
+                data = new byte[length > CacheLimit ? length : Math.Min(CacheLimit, length + 1024)];
+            _input.BaseStream.ReadExactly(data.AsSpan(0, length));
+            return (id, method, new Frame(this, data, length));
         }
     }
 
     private static Channel? _client;
     private static int _next;
-    private static readonly ConcurrentDictionary<int, TaskCompletionSource<byte[]>> Pending = new();
+    private static readonly ConcurrentDictionary<int, TaskCompletionSource<Channel.Frame>> Pending = new();
     private static volatile bool _finished;
     private static bool _testing;
     internal static (string Theme, string? Page)? InitialPreferences;
@@ -92,12 +112,13 @@ internal static class UiBridge
     internal static T Call<T>(string method, params object?[] args)
     {
         int id = Interlocked.Increment(ref _next);
-        var reply = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = new TaskCompletionSource<Channel.Frame>(TaskCreationOptions.RunContinuationsAsynchronously);
         Pending[id] = reply;
         try
         {
             _client!.Send(id, method, args);
-            return JsonSerializer.Deserialize<T>(reply.Task.GetAwaiter().GetResult(), Options)!;
+            using var frame = reply.Task.GetAwaiter().GetResult();
+            return JsonSerializer.Deserialize<T>(frame.Data.Span, Options)!;
         }
         finally { Pending.TryRemove(id, out _); }
     }
@@ -129,16 +150,19 @@ internal static class UiBridge
             while (true)
             {
                 var (id, method, data) = _client!.Receive();
+                if (id != 0 && method != "error" && Pending.TryGetValue(id, out var target)
+                    && target.TrySetResult(data)) continue;
+                using var frame = data;
                 if (id == 0)
                 {
                     if (method == "close") UiHost.Close();
-                    if (method == "show") UiHost.Activate(JsonSerializer.Deserialize<string>(data, Options));
+                    if (method == "show") UiHost.Activate(JsonSerializer.Deserialize<string>(frame.Data.Span, Options));
                     continue;
                 }
                 if (!Pending.TryGetValue(id, out var reply)) continue;
                 if (method == "error")
-                    reply.TrySetException(new InvalidOperationException(JsonSerializer.Deserialize<string>(data, Options)));
-                else reply.TrySetResult(data);
+                    reply.TrySetException(new InvalidOperationException(JsonSerializer.Deserialize<string>(frame.Data.Span, Options)));
+
             }
         }
         catch (Exception)
