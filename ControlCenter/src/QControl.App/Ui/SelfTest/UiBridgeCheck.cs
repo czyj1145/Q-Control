@@ -36,6 +36,16 @@ internal static class UiBridgeCheck
         var status = System.Text.Json.JsonSerializer.Deserialize(
             """{"Version":4,"Partial":false,"Frame":{"cpu":{"usage":32.5}}}""", UiSnapshotJson.Default.StatusPacket);
         if (status is not { Version: 4, Frame.Cpu.Usage: 32.5 }) return 13;
+        var node = System.Text.Json.Nodes.JsonNode.Parse("""{"cpu":{"usage":32.5},"extra":42}""")!.AsObject();
+        var outgoing = new LocalApi.OutgoingWindow(new(5, true, node), sample, 90, true, null, "ok", 42, false);
+        using var buffer = new MemoryStream();
+        var probe = new UiBridge.Channel(buffer);
+        probe.Send(1, "window", outgoing);
+        buffer.Position = 0;
+        using var received = probe.Receive().Data;
+        var window = System.Text.Json.JsonSerializer.Deserialize<LocalApi.WindowPacket>(received.Data.Span, UiBridge.Options);
+        if (window is not { Status: { Version: 5, Partial: true, Frame.Cpu.Usage: 32.5 },
+            History.Version: 3, Seconds: 90, ShowGuide: true, HealNote: "ok", AgeMs: 42, Failed: false }) return 18;
         if (UiBridge.InitialPreferences == null) return 9;
         api.PrepareWindow(null);
         if (UiBridge.InitialPreferences != null) return 10;

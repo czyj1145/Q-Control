@@ -259,6 +259,22 @@ internal sealed partial class LocalApi
             FinishWarmup();
             return RemoteStatus(allowPartial);
         }
+        if (PublishedStatus(allowPartial) is not { } node) return null;
+        if (ReferenceEquals(node, _lastStatusNode) && _lastStatusDto is not null) return _lastStatusDto;
+        try
+        {
+            _lastStatusDto = JsonSerializer.Deserialize(node, UiSnapshotJson.Default.StatusDto);
+            _lastStatusNode = node;
+            return _lastStatusDto;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private JsonObject? PublishedStatus(bool allowPartial)
+    {
         if (_state is null) return null;
         _state.DemandFullSnapshot();
 
@@ -294,18 +310,7 @@ internal sealed partial class LocalApi
             _sawFull = true;
         }
 
-        var node = frame.Node;
-        if (ReferenceEquals(node, _lastStatusNode) && _lastStatusDto is not null) return _lastStatusDto;
-        try
-        {
-            _lastStatusDto = JsonSerializer.Deserialize(node, UiSnapshotJson.Default.StatusDto);
-            _lastStatusNode = node;
-            return _lastStatusDto;
-        }
-        catch
-        {
-            return null;
-        }
+        return frame.Node;
     }
 
     /// <summary>

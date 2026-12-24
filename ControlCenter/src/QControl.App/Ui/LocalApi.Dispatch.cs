@@ -15,7 +15,7 @@ internal sealed partial class LocalApi
             case nameof(RefreshWindow):
                 bool dash = Arg<bool>(0);
                 var freshness = SnapshotFreshness;
-                return new WindowPacket(StatusReply(dash, Arg<long>(1)),
+                return new OutgoingWindow(StatusReply(dash, Arg<long>(1)),
                     dash ? HistoryReply(Arg<long>(2)) : null, HistoryWindowSec,
                     GuideVisible(), CrashDemoteNote, SelfHealNote, freshness?.AgeMs, freshness?.Failed ?? false);
             case nameof(KeepUiAlive): KeepUiAlive(); return true;
@@ -114,12 +114,21 @@ internal sealed partial class LocalApi
     private long _statusVersion;
     internal sealed record StatusPacket(long Version, bool Partial, StatusDto? Frame);
 
-    private StatusPacket StatusReply(bool allowPartial, long knownVersion)
+    // 直接写入已发布的只读快照，只有接收端构造 StatusDto。
+    internal sealed record OutgoingStatus(long Version, bool Partial, JsonObject? Frame);
+    internal sealed record OutgoingWindow(OutgoingStatus Status, HistoryPacket? History, int Seconds,
+        bool ShowGuide, string? CrashNote, string HealNote, long? AgeMs, bool Failed);
+
+    private OutgoingStatus StatusReply(bool allowPartial, long knownVersion)
     {
-        var previous = _lastStatusDto;
-        var frame = Status(allowPartial);
+        var frame = PublishedStatus(allowPartial);
         if (frame is null) return new(0, LastWasPartial, null);
-        if (!ReferenceEquals(frame, previous) || _statusVersion == 0) _statusVersion++;
+        if (!ReferenceEquals(frame, _lastStatusNode))
+        {
+            _lastStatusNode = frame;
+            _lastStatusDto = null;
+            _statusVersion++;
+        }
         return new(_statusVersion, LastWasPartial, knownVersion == _statusVersion ? null : frame);
     }
 
@@ -148,15 +157,25 @@ internal sealed partial class LocalApi
 
     private WindowFrame ReadWindow(bool dash)
     {
-        var packet = UiBridge.Call<WindowPacket>(nameof(RefreshWindow), dash, _statusVersion,
-            dash ? _lastHistVersion : -1L);
+        WindowPacket packet;
+        try
+        {
+            packet = UiBridge.Call<WindowPacket>(nameof(RefreshWindow), dash, _statusVersion,
+                dash ? _lastHistVersion : -1L);
+        }
+        catch (JsonException)
+        {
+            LastWasPartial = false;
+            return new(null, null, HistoryWindowSec, GuideVisible(), CrashDemoteNote, SelfHealNote, SnapshotFreshness);
+        }
         return new(ApplyStatus(packet.Status), dash ? ApplyHistory(packet.History) : null,
             packet.Seconds, packet.ShowGuide, packet.CrashNote, packet.HealNote, packet.AgeMs is long age ? (age, packet.Failed) : null);
     }
 
     private StatusDto? RemoteStatus(bool allowPartial)
     {
-        return ApplyStatus(UiBridge.Call<StatusPacket>(nameof(Status), allowPartial, _statusVersion));
+        try { return ApplyStatus(UiBridge.Call<StatusPacket>(nameof(Status), allowPartial, _statusVersion)); }
+        catch (JsonException) { LastWasPartial = false; return null; }
     }
 
     private StatusDto? ApplyStatus(StatusPacket packet)
