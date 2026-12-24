@@ -107,7 +107,7 @@ internal static class GcWatchdog
     public static void AfterPageBuild() => ThreadPool.QueueUserWorkItem(_ =>
     {
         if (!MemTrim.UiOpen || MemTrim.Busy) return;
-        if (Slack() > SlackBytes || GC.GetTotalMemory(false) >= 12L * 1024 * 1024)
+        if (Slack() > 2L * 1024 * 1024 || GC.GetTotalMemory(false) >= 12L * 1024 * 1024)
             Run("建页后");
     });
 

@@ -127,10 +127,13 @@ internal static class UiHost
         {
             window.ContentRendered -= FirstRender;
             long rendered = Environment.TickCount64;
-            _ = Task.Run(() => UiBridge.Call<bool>("$paint", built, rendered));
+            _ = Task.Run(() =>
+            {
+                UiBridge.Call<bool>("$paint", built, rendered);
+                UiBridge.Call<bool>("$ready");
+            });
         }
         window.Show();
-        _ = Task.Run(() => UiBridge.Call<bool>("$ready"));
         Focus(window);
         Dispatcher.Run();
         window.DetachTheme();

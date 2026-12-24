@@ -242,6 +242,7 @@ public partial class MainWindow : Window
     }
     private readonly Dictionary<string, FrameworkElement> _pages = new();
     private readonly PageMemoryPolicy _pageMemory = new();
+    private LocalApi.WindowFrame? _initialDashboard;
 
     private DashView? _dash;
     private PerfView? _perf;
@@ -291,6 +292,8 @@ public partial class MainWindow : Window
     internal MainWindow(LocalApi api, string? startPage = null, string? themeOverride = null)
     {
         _api = api;
+        // 首轮检查计入窗口、主题和导航的启动分配，仍按原策略合并连续建页。
+        _pageMemory.Building(Environment.TickCount64, GC.GetTotalAllocatedBytes(false));
 
         // 主题必须在 InitializeComponent 之前定下来：XAML 里的 DynamicResource 会在加载时
         // 先解析一遍，字典里还没有键就会一路空着（不报错，但首帧是白的）。
@@ -958,7 +961,12 @@ public partial class MainWindow : Window
         UiHeartbeat.Step(Loc.T("刷新:顶栏"));
         UpdateChips(status, frame.Freshness);
         UiHeartbeat.Step(Loc.T("刷新:页面"));
-        Push(status, frame.History, frame.Seconds);
+        var initial = _initialDashboard;
+        _initialDashboard = null;
+        if (_current != "dash" || initial is not { } first ||
+            !ReferenceEquals(first.Status, status) || !ReferenceEquals(first.History, frame.History) ||
+            first.Seconds != frame.Seconds)
+            Push(status, frame.History, frame.Seconds);
 
         // 拿到第一帧真数据 ⇒ 回到 1 秒一拍（之前是 150ms 的"等首帧"节奏，见 WarmUp）
         // ⚠️ 没有数据源（截图 / 自检 / 初始化失败）时也要收住节奏，否则它一直 150ms 空转。
@@ -1109,6 +1117,12 @@ public partial class MainWindow : Window
     private void RefreshCurrent()
     {
         var frame = _api.RefreshWindow(_current == "dash");
+        if (!IsLoaded && _current == "dash" && UiBridge.Connected)
+        {
+            // 让顶栏与总览一起参与首次布局。Loaded 仍读取最新快照，未变化时复用已填充的页面。
+            UpdateChips(frame.Status, frame.Freshness);
+            _initialDashboard = frame;
+        }
         Push(frame.Status, frame.History, frame.Seconds);
     }
 
