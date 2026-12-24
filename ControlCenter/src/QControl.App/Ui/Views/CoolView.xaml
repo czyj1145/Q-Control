@@ -71,9 +71,10 @@
               </StackPanel>
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-              <!-- 「飓风 Max」按**写了满转**显示（不是 FMAX 镜像）：镜像=1 时实测转速可能只有
+              <!-- 「飓风 Max」按**强冷真的生效**显示（不是 FMAX 镜像）：镜像=1 时实测转速可能只有
                    3200，那时挂"飓风"是假话（2026-11-25 因此撤掉）。判据在 FanTagRule，
-                   用 oemMax 或「YieldHw 且最后一笔写到 max_duty」。没写就不显示这颗标签。 -->
+                   用 oemMax / ecHurricane（已交回 EC 由固件强冷）或「YieldHw 且最后一笔写到
+                   max_duty」。没生效就不显示这颗标签。 -->
               <Border x:Name="HurricaneBox" Style="{StaticResource CardTagHot}" Visibility="Collapsed"
                       Margin="0,0,8,0">
                 <TextBlock x:Name="HurricaneTag" Text="{loc:T X0134}" Style="{StaticResource CardTagTextHot}"/>

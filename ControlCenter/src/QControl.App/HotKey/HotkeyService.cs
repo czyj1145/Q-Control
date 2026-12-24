@@ -842,7 +842,7 @@ internal sealed class HotkeyService : IDisposable
         _fanHwMax = max;
         _fanHwMaxKnown = true;
 
-        // 采集期间不接管风扇：ApplyHwMax 会写 UFA=100（曲线没在跑时也一样，见它的说明），
+        // 采集期间不接管风扇：ApplyHwMax 会交回 EC 或写 UFA=100（见它的说明），
         // 那一下会把扫速/加负载的转速样本带偏。只记状态，不动硬件。
         if (_probing())
         {
@@ -851,9 +851,8 @@ internal sealed class HotkeyService : IDisposable
             return;
         }
 
-        // 立刻执行飓风：把转速钉到满转（退出时恢复）。幂等，见 FanCurveEngine.ApplyHwMax。
-        // ⚠️ 不再只翻 `YieldHw` 标志位 —— 曲线没在跑（手动 / 已自停）时那样等于没反应，
-        //    而且 2026-10-20 实测固件 max 经常被 UFA 压掉，不能赌它。
+        // 立刻执行一键强冷：自定义风扇开着就把 UFA 交回 EC，由固件自己的强冷曲线接管
+        // （退出时恢复自定义风扇）；没开时固件本来就在调速。幂等，见 FanCurveEngine.ApplyHwMax。
         try { _fan.ApplyHwMax(max); } catch { }
 
         AddRecent("cbwmi", new Dictionary<string, (object?, object?)>

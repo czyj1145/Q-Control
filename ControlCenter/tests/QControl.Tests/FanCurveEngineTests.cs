@@ -691,42 +691,58 @@ public sealed class FanCurveEngineTests
     }
 
     [Fact]
-    public void 飓风接管时自己写满转且只写一次()
+    public void FN1交回EC让固件一键强冷_曲线线程停写()
     {
-        // 2026-10-20 真机改的语义：以前是"让位、一个字节都不写"，实测固件的 max
-        // 经常被我们写过的 UFA 压掉（按了键风扇不动）。现在改成自己写 max_duty，
-        // 转速与固件飓风峰值一致（5002 RPM），行为确定。
-        var (e, hw, _) = Make(cpu: 60);
-        e.YieldHw = true;
-
+        // 自定义风扇写过的 UFA 优先级高于 EC 曲线，软件写 100% 等于用自定义转速顶掉
+        // EC 的一键强冷；只有 0x0206=0 + 三路 UFA=0xFF 真交回，固件强冷曲线才接管。
+        var (e, hw, now) = Make(cpu: 60);
+        e.Running = true;
+        now[0] += 10;
         Assert.True(e.Step());
-        Assert.Single(hw.Writes);
-        Assert.Equal(e.MaxDuty, hw.Writes[0]);      // 钉到配置里的最高档（默认 100）
-        Assert.Null(e.LastTemp);                    // 飓风不走曲线，也不取温度
+        Assert.Equal(55, hw.DutyApplied);
 
-        // 幂等：再来一轮不该重复写 EC
+        e.ApplyHwMax(true);
+
+        Assert.True(e.YieldHw);
+        Assert.Equal(1, hw.Releases);
+        Assert.Single(hw.Writes);                // 没自己写满转
+        Assert.Null(hw.DutyApplied);             // 三路 UFA 已交回
+        Assert.True(e.State()["ec_hurricane"]!.GetValue<bool>());
+        Assert.Null(e.State()["duty"]);
+
+        // 强冷期间曲线线程一个字节都不写
+        hw.Writes.Clear();
         Assert.True(e.Step());
-        Assert.Single(hw.Writes);
+        Assert.Empty(hw.Writes);
+        Assert.Equal(1, hw.Releases);
+        e.ApplyHwMax(true);                      // 幂等重放
+        Assert.Equal(1, hw.Releases);
     }
 
     [Fact]
-    public void 退出飓风后曲线按温度接着写()
+    public void 退出FN1后曲线按温度重新接管()
     {
         var (e, hw, now) = Make(cpu: 60);
         e.Running = true;
+        now[0] += 10;
+        Assert.True(e.Step());
+        Assert.Equal(55, hw.DutyApplied);
 
         e.ApplyHwMax(true);
-        Assert.Equal(e.MaxDuty, hw.Writes[^1]);
-
         e.ApplyHwMax(false);
-        now[0] += 10;                       // 过掉 min_interval（6 s），否则本轮本来就不写
+
+        Assert.False(e.YieldHw);
+        Assert.False(e.State()["ec_hurricane"]!.GetValue<bool>());
+        Assert.Equal(1, hw.Releases);            // 退出时不再交回
+        Assert.Single(hw.Writes);                // 曲线在跑 ⇒ 交给下一轮 Step
+
+        // _lastWrite 归零且 LastDuty 清空 ⇒ 下一轮立刻按温度写回，不等 min_interval
         Assert.True(e.Step());
-        // 60°C 落在曲线 50→40 / 60→55 的第二点
         Assert.Equal(55, hw.Writes[^1]);
     }
 
     [Fact]
-    public void 退出飓风恢复EC里真正在转的转速_不是曲线自己的缓存()
+    public void 退出FN1恢复EC里真正在转的转速_不是曲线自己的缓存()
     {
         var (e, hw, now) = Make(cpu: 70);     // 70°C 落在曲线第三点 → 75
         e.Running = true;
@@ -736,7 +752,7 @@ public sealed class FanCurveEngineTests
 
         // 模拟「曲线以为写进去了、EC 其实还停在 55」：写传输失败被吞掉时
         // LastDuty 会先被更新成 75，而 DutyApplied 才是 EC 真正在转的值。
-        // 此时退出飓风若恢复成 75，风扇就被钉在一个从未生效过的占空比上，
+        // 此时退出强冷若恢复成 75，风扇就被钉在一个从未生效过的占空比上，
         // 而且曲线没跑时再也没人把它纠正回来。
         hw.DutyApplied = 55;
         e.Running = false;
@@ -748,22 +764,20 @@ public sealed class FanCurveEngineTests
     }
 
     [Fact]
-    public void 曲线没跑时FN1满速照写_切回auto按曲线降速()
+    public void 曲线没跑时FN1交回EC_切回auto按曲线兜底降速()
     {
-        // 曲线没在跑（关掉自定义风扇后 Stop 把 LastDuty 清成 null、EC 里也没写过值）
-        // ⇒ DutyApplied 也是 null，FN+1 切回 auto 必须按温度兜底写回，不能留在满速。
+        // 曲线没在跑、EC 里也没写过值：交回后退出强冷必须按温度写回一个非满速值，
+        // 不能让 UFA 留在交回态/满速上（60°C 落在曲线 50→40 / 60→55 的第二点）。
         var (e, hw, _) = Make(cpu: 60);
         e.Running = false;
         e.YieldHw = false;
         hw.DutyApplied = null;
 
-        // FN+1 → 满速：固件 FMAX 单独压不过已写的 UFA，必须我们写 100
         e.ApplyHwMax(true);
         Assert.True(e.YieldHw);
-        Assert.Equal([100], hw.Writes);
+        Assert.Equal(1, hw.Releases);
+        Assert.Empty(hw.Writes);
 
-        // FN+1 → 自动：DutyApplied/LastDuty 都是 null，必须按当前温度从曲线兜底写回
-        // （60°C 落在曲线 50→40 / 60→55 的第二点），绝不能什么都不写留在满速。
         hw.Writes.Clear();
         e.ApplyHwMax(false);
         Assert.False(e.YieldHw);
@@ -779,20 +793,55 @@ public sealed class FanCurveEngineTests
         hw.DutyApplied = 90;
 
         e.ApplyHwMax(true);
-        Assert.Equal(100, hw.Writes[^1]);
+        Assert.Equal(1, hw.Releases);
+        Assert.Empty(hw.Writes);
 
-        hw.Writes.Clear();
         e.ApplyHwMax(false);
         Assert.Equal([90], hw.Writes);   // 不是曲线的 55 —— EC 真值优先
+    }
+
+    [Fact]
+    public void 交回EC失败时回滚让位状态_曲线继续按原逻辑跑()
+    {
+        var (e, hw, now) = Make(cpu: 60);
+        e.Running = true;
+        hw.ThrowOnWrite = new InvalidOperationException("WMI 写入失败");
+
+        e.ApplyHwMax(true);
+
+        Assert.False(e.YieldHw);
+        Assert.False(e.State()["ec_hurricane"]!.GetValue<bool>());
+        Assert.Equal(0, hw.Releases);
+
+        hw.ThrowOnWrite = null;
+        now[0] += 10;
+        Assert.True(e.Step());
+        Assert.Equal(55, hw.Writes[^1]);
+    }
+
+    [Fact]
+    public void 守护强接管下FN1仍写满转()
+    {
+        // Start(force:true) 时固件调速已被证明失效：YieldHw 可能被采样线程重放回真，
+        // 但没交回 EC（_ecHurricane=false），这时仍由软件自己钉 MaxDuty。
+        var (e, hw, _) = Make(cpu: 60);
+        e.YieldHw = true;
+
+        Assert.True(e.Step());
+        Assert.Equal([e.MaxDuty], hw.Writes);
+        Assert.Equal(0, hw.Releases);
+        Assert.Null(e.LastTemp);
+
+        Assert.True(e.Step());
+        Assert.Single(hw.Writes);
     }
 
     [Fact]
     public void 临时满转时FN1进出都不碰EC_否则按钮会丢掉恢复自动()
     {
         // 未开自定义风扇时点了「最大转速」：EC 里钉着 100，但那笔**不归引擎**（EcHal.OemFanMax）。
-        // 引擎若在这里 SetFans(MaxDuty)，EcHal.SetFans 会把临时满转标志清掉 ⇒
-        // 按钮从「恢复自动」退回「最大转速」，风扇还在 100%，一键交回的入口就没了
-        // （2026-11-25 审查发现的真实状态机漏洞）。
+        // 引擎若在这里交回，EcHal.ReleaseToEc 会把临时满转标志清掉 ⇒
+        // 按钮从「恢复自动」退回「最大转速」，风扇还在 100%，一键交回的入口就没了。
         var (e, hw, _) = Make(cpu: 60, tweak: fan => fan["curve_enabled"] = false);
         e.Running = false;
         e.YieldHw = false;
@@ -811,41 +860,41 @@ public sealed class FanCurveEngineTests
     public void 采样线程的null镜像不翻YieldHw也不写EC()
     {
         // 采样线程每帧调 ApplyHwMax(FanHwMax)。没收到过 FN+1 事件时是 null：
-        // 绝不能当成 false 把 YieldHw 清掉，否则 max 期间被清 ⇒ 转速掉一半。
+        // 绝不能当成 false 把 YieldHw 清掉，否则强冷期间被清 ⇒ 曲线提前写回低转速。
         var (e, hw, _) = Make(cpu: 60);
         e.Running = true;
 
-        e.ApplyHwMax(true);               // 事件：进 max，写 100
+        e.ApplyHwMax(true);               // 事件：进强冷，交回 EC
         Assert.True(e.YieldHw);
-        Assert.Equal(100, hw.Writes[^1]);
+        Assert.Equal(1, hw.Releases);
 
         hw.Writes.Clear();
         e.ApplyHwMax(null);               // 采样线程读到「未知」
         Assert.True(e.YieldHw);           // 标志不能被清
-        Assert.Empty(hw.Writes);          // 一个字节都不写
+        Assert.Equal(1, hw.Releases);     // 一个字节都不写
         e.ApplyHwMax(null);
         Assert.True(e.YieldHw);
-        Assert.Empty(hw.Writes);
+        Assert.Equal(1, hw.Releases);
     }
 
     [Fact]
-    public void 重复同一个状态幂等_不重复写EC()
+    public void 重复同一个状态幂等_不重复交回EC()
     {
-        // 采样线程每帧重放同一个 true/false，只在第一次翻转时写
+        // 采样线程每帧重放同一个 true/false，只在第一次翻转时交回
         var (e, hw, _) = Make(cpu: 60);
         e.Running = false;
         hw.DutyApplied = 70;
 
-        e.ApplyHwMax(true);               // false → true：写 100
-        Assert.Single(hw.Writes);
+        e.ApplyHwMax(true);               // false → true：交回一次
+        Assert.Equal(1, hw.Releases);
         e.ApplyHwMax(true);               // 重放：不写
         e.ApplyHwMax(true);
-        Assert.Single(hw.Writes);
+        Assert.Equal(1, hw.Releases);
 
         e.ApplyHwMax(false);              // true → false：写回 70
-        Assert.Equal(2, hw.Writes.Count);
+        Assert.Equal([70], hw.Writes);
         e.ApplyHwMax(false);              // 重放：不写
-        Assert.Equal(2, hw.Writes.Count);
+        Assert.Equal([70], hw.Writes);
     }
 
     // ================================================================ 启动前置条件
@@ -1081,13 +1130,13 @@ public sealed class FanCurveEngineTests
     }
 
     [Fact]
-    public async Task 飓风写入与交回撞在同一把闸上_交回仍是最后一笔()
+    public async Task FN1交回与关闭交回撞在同一把闸上_交回仍是最后一笔()
     {
-        // FN+1 那一笔由热键/采样线程发，`Stop(release:true)` 的交回由 HTTP / 退出线程发。
+        // FN+1 那一笔交回由热键/采样线程发，`Stop(release:true)` 的交回由 HTTP / 退出线程发。
         // 两条都排在 `_hwGate` 外时谁先进去不确定，但 `Stop` 在交回前先 `_gen++`：
-        // 后进的那一条看到代际变了就作废自己的写入 ⇒ 无论顺序，EC 上落的最后一笔都是交回。
-        // 不过闸也不判代际时，界面报「风扇已交给固件」而风扇被这笔迟到的写入重新钉在 100%，
-        // 引擎已停、再没人纠正（2026-12-10 修）。
+        // 后进的那一条看到代际变了就作废自己的交回 ⇒ 无论顺序，EC 上落的是一次干净的释放。
+        // 不过闸也不判代际时，界面报「风扇已交给固件」而风扇还可能被那笔迟到的曲线写入
+        // 重新钉住，引擎已停、再没人纠正（2026-12-10 修）。
         var dir = Path.Combine(Path.GetTempPath(), "cc-fan-hwm-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         var model = new ModelStore(Path.Combine(dir, "model.json"));
@@ -1121,7 +1170,7 @@ public sealed class FanCurveEngineTests
         hw.AllowWrite.Set();                                          // 放行卡住的那一笔
         await Task.WhenAll(hwm, stop).WaitAsync(TimeSpan.FromSeconds(10));
 
-        // 迟到的飓风写入被代际作废 ⇒ 闸外只多了一次交回，没有第二次"write"。
+        // 迟到的 FN+1 交回被代际作废 ⇒ 闸外只多了一次交回，没有第二次"write"。
         Assert.Equal(["write", "release"], hw.Order);
         Assert.Null(hw.DutyApplied);                                  // EC 里不再有我们钉的值
     }
@@ -1136,25 +1185,27 @@ public sealed class FanCurveEngineTests
         hw.DutyApplied = 60;                          // 用户钉的转速
 
         e.ApplyHwMax(true);
-        Assert.Equal([100], hw.Writes);
+        Assert.Equal(1, hw.Releases);
+        Assert.Empty(hw.Writes);
 
         e.ApplyHwMax(false);
-        Assert.Equal([100, 60], hw.Writes);           // 回到 60，不是 55
+        Assert.Equal([60], hw.Writes);                // 回到 60，不是 55
     }
 
     [Fact]
     public void 手动模式下不知道用户钉了多少就一个字节都不写()
     {
-        // 进程刚起来时 EcHal 的 _duty 是空的：此时退出飓风宁可保持 EC 原值，
+        // 进程刚起来时 EcHal 的 _duty 是空的：此时退出强冷宁可保持 EC 原值，
         // 也不能按曲线猜一个数写下去（那就是"手动自己变了"）。
         var (e, hw, _) = Make(cpu: 60, tweak: fan => fan["mode"] = "manual");
         hw.DutyApplied = null;
 
         e.ApplyHwMax(true);
-        Assert.Equal([100], hw.Writes);
+        Assert.Equal(1, hw.Releases);
+        Assert.Empty(hw.Writes);
 
         e.ApplyHwMax(false);
-        Assert.Equal([100], hw.Writes);               // 不写
+        Assert.Empty(hw.Writes);                      // 不写
     }
 
     [Fact]
@@ -1167,8 +1218,9 @@ public sealed class FanCurveEngineTests
         var (e, hw, _) = Make(cpu: 60, tweak: fan => fan["mode"] = "manual");
         hw.SetManual(60, 40, 35);
 
-        e.ApplyHwMax(true);                            // FN+1 进飓风
-        Assert.Equal(100, hw.DutyApplied);
+        e.ApplyHwMax(true);                            // FN+1 进强冷：交回 EC
+        Assert.Equal(1, hw.Releases);
+        Assert.Null(hw.DutyApplied);
 
         e.ApplyHwMax(false);                           // 退出飓风
         var call = hw.Calls[^1];

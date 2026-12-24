@@ -43,6 +43,8 @@ public sealed class FanCurveStateDto
     [JsonPropertyName("curve_gpu")] public List<FanCurveStateCurveGpuItemDto>? CurveGpu { get; init; }
     [JsonPropertyName("curve_sys")] public List<FanCurveStateCurveSysItemDto>? CurveSys { get; init; }
     [JsonPropertyName("debug_sys_curve")] public bool? DebugSysCurve { get; init; }
+    // 手写在生成器产物里（同 DeviceReportDto.ec）：FN+1 已把 UFA 交回 EC、由固件强冷曲线接管。
+    [JsonPropertyName("ec_hurricane")] public bool? EcHurricane { get; init; }
     // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住
     [JsonPropertyName("duty")] public JsonElement? Duty { get; init; }
     // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住

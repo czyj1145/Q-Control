@@ -17,8 +17,9 @@ public class FanTagRuleTests
         bool enabled = true,
         bool manual = false,
         bool running = false,
-        long? stuckDuty = null)
-        => FanTagRule.Decide(statusLoaded, ecPresent, oemMax, enabled, manual, running, stuckDuty);
+        long? stuckDuty = null,
+        bool ecHurricane = false)
+        => FanTagRule.Decide(statusLoaded, ecPresent, oemMax, enabled, manual, running, stuckDuty, ecHurricane);
 
     [Fact]
     public void 快照还没到_读取中()
@@ -112,11 +113,27 @@ public class FanTagRuleTests
         Assert.Equal(FanTagKind.EcFailed, Decide(ecPresent: false, enabled: false, running: true));
     }
 
-    // ---- 「飓风」标签：判据是写了满转，不是 FMAX 镜像 ----
+    [Fact]
+    public void FN1已交回EC强冷_压过自动运行()
+        => Assert.Equal(FanTagKind.EcHurricane, Decide(enabled: true, running: true, ecHurricane: true));
+
+    [Fact]
+    public void FN1已交回EC强冷_也要让位于读取中与EC失败()
+    {
+        Assert.Equal(FanTagKind.Loading, Decide(statusLoaded: false, ecHurricane: true));
+        Assert.Equal(FanTagKind.EcFailed, Decide(ecPresent: false, ecHurricane: true));
+    }
+
+    // ---- 「飓风」标签：判据是强冷真的生效，不是 FMAX 镜像 ----
 
     [Fact]
     public void 点了最大转速_写了满转_显示飓风()
         => Assert.True(FanTagRule.HurricaneApplied(oemMax: true, yielded: false, lastDuty: 100, maxDuty: 100));
+
+    [Fact]
+    public void FN1已交回EC由固件强冷_即使duty已清空也显示飓风()
+        => Assert.True(FanTagRule.HurricaneApplied(oemMax: false, yielded: true, lastDuty: null,
+                                                   maxDuty: 100, ecHurricane: true));
 
     [Fact]
     public void FN1飓风且最后一笔写到上限_显示飓风()

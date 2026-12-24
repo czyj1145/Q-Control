@@ -431,9 +431,10 @@ public partial class CoolView : UserControl
         }
         else PchBlock.Visibility = Visibility.Collapsed;
 
-        // ⚠️ 「飓风 Max」标签按**写了满转**显示（2026-12-12 加回），不看 FMAX 镜像：
+        // ⚠️ 「飓风 Max」标签按**强冷真的生效**显示，不看 FMAX 镜像：
         //    镜像只说"FN+1 按过"，实测镜像=1 时转速仍可能只有 3252/3511，挂"飓风"是假话。
-        //    判据在 FanTagRule.HurricaneApplied：oemMax，或 YieldHw 且引擎最后一笔写到 max_duty。
+        //    判据在 FanTagRule.HurricaneApplied：oemMax / ecHurricane（已交回 EC 由固件强冷），
+        //    或 YieldHw 且引擎最后一笔写到 max_duty（守护强接管场景）。
         //    `fan_hw_max` 本身还要留着 —— 曲线的 `ApplyHwMax` / OSD 都靠它。
 
         // 「手动 / 自动」开关：真值只看 fancurve 的 mode
@@ -464,6 +465,7 @@ public partial class CoolView : UserControl
 
         // 卡头那句"风扇整体状态"
         // 判定顺序（三条优先级坑）在 Core，见 FanTagRule 的注释；这里只负责说话。
+        var ecHurricane = _fan?.EcHurricane == true;
         var tagKind = FanTagRule.Decide(
             statusLoaded: status is not null,
             ecPresent: ec is not null,
@@ -471,7 +473,8 @@ public partial class CoolView : UserControl
             enabled: _fan?.Enabled == true,
             manual: manual,
             running: _fan?.Running == true,
-            stuckDuty: _fan?.StuckDuty);
+            stuckDuty: _fan?.StuckDuty,
+            ecHurricane: ecHurricane);
 
         if (tagKind == FanTagKind.Loading) FanModeTag.Text = Loc.T("读取中…");
         else if (tagKind == FanTagKind.EcFailed) FanModeTag.Text = Loc.T("EC 读取失败");
@@ -495,6 +498,12 @@ public partial class CoolView : UserControl
         //    所以文案分两种，别混成一句：
         //      · EC 里没有我们写的值（交回成功，或本次进程从没写过）⇒ 真·固件控制；
         //      · 还有 ⇒ 交回**失败**了（被拒/固件不认），EC 仍钉在上一个值上。
+        else if (tagKind == FanTagKind.EcHurricane)
+        {
+            FanModeTag.Text = Loc.T("一键强冷 · EC 曲线");
+            FanModeTag.ToolTip = Loc.T("FN+1 一键强冷：已把三路风扇交回 EC 固件（0x0206=0 + UFA=0xFF），")
+                + Loc.T("由 EC 自己的强冷曲线调速；再按 FN+1 退出后恢复自定义风扇。");
+        }
         else if (tagKind == FanTagKind.OemMax)
         {
             // 临时满转：EC 里确实钉着 100（StuckDuty 也非 null），但那不是"交回失败"，
@@ -558,16 +567,19 @@ public partial class CoolView : UserControl
             }
         }
 
-        // 「飓风 Max」只在确实把转速写到上限时出现（判据见 Core.FanTagRule）。
-        // ⚠️ 用引擎的 yielded + 最后一笔 duty，不用 fan_hw_max 镜像：镜像只说按键按过。
+        // 「飓风 Max」只在强冷真的生效时出现（判据见 Core.FanTagRule）。
+        // ⚠️ 用引擎的 ec_hurricane / yielded + 最后一笔 duty，不用 fan_hw_max 镜像：镜像只说按键按过。
         var hurricane = FanTagRule.HurricaneApplied(
             oemMax: status?.FanOemMax == true,
             yielded: _fan?.Yielded == true,
             lastDuty: LongOf(_fan?.DutyCpu) ?? LongOf(_fan?.Duty),
-            maxDuty: _fan?.MaxDuty);
+            maxDuty: _fan?.MaxDuty,
+            ecHurricane: ecHurricane);
         HurricaneBox.Visibility = hurricane ? Visibility.Visible : Visibility.Collapsed;
-        HurricaneTag.ToolTip = Loc.T("控制中心已把三路转速写到上限（UFA=100），实测满转约 5000 RPM。")
-                             + Loc.T("此标签按实际写入判定：只按过 FN+1、引擎没写满转时不会出现。");
+        HurricaneTag.ToolTip = ecHurricane
+            ? Loc.T("FN+1 一键强冷：已交回 EC，由固件自己的强冷曲线调速（自定义风扇让位中）。")
+            : Loc.T("控制中心已把三路转速写到上限（UFA=100），实测满转约 5000 RPM。")
+              + Loc.T("此标签按实际写入判定：只按过 FN+1、引擎没写满转时不会出现。");
     }
 
     /// <summary>曲线自己的两个徽标 + 保存状态（renderFcState / renderFcBind）。</summary>

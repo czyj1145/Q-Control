@@ -99,6 +99,13 @@ public sealed class FanCurveEngine : IDisposable
     public bool YieldHw { get => _yieldHw; set => _yieldHw = value; }
 
     /// <summary>
+    /// FN+1 期间已把 UFA 交回 EC，由固件自己的一键强冷（FMAX + EC 曲线）接管。
+    /// 与 <see cref="YieldHw"/> 分开记：后者只表示"FN+1 按下"，守护自救强接管
+    /// （<c>Start(force:true)</c>）时它也会被采样线程重放回真，但那时必须继续写 UFA。
+    /// </summary>
+    private volatile bool _ecHurricane;
+
+    /// <summary>
     /// 进入飓风之前我们自己写过的转速（退出飓风时恢复用；曲线在跑时不用它）。
     ///
     /// ⚠️ **必须逐路记**（2026-12-10 修）：以前只有一个值（`DutyApplied` = 三路里第一个非空），
@@ -1188,6 +1195,7 @@ public sealed class FanCurveEngine : IDisposable
             Protecting = false;
             ProtectTemp = null;
             YieldHw = false;
+            _ecHurricane = false;
 
             var hadManual = LastDuty is not null || LastDutyGpu is not null;
             bool? released = null;
@@ -1268,6 +1276,7 @@ public sealed class FanCurveEngine : IDisposable
         Protecting = false;
         ProtectTemp = null;
         YieldHw = false;
+        _ecHurricane = false;
     }
 
     /// <summary>
@@ -1310,27 +1319,22 @@ public sealed class FanCurveEngine : IDisposable
     }
 
     /// <summary>
-    /// FN+1 切换飓风：**立刻**把转速打到 <see cref="MaxDuty"/>，退出时恢复。
+    /// FN+1 切换飓风：**交回 EC，让固件自己的一键强冷（FMAX + EC 曲线）生效**；
+    /// 退出时恢复自定义风扇（曲线或手动钉值）。
     ///
-    /// 为什么不是只翻 `YieldHw`：曲线可能没在跑（用户钉了手动 / 曲线因故障自停），
-    /// 那时没有任何循环会去写 EC —— 只翻标志位等于"按键没反应"。
+    /// <para>
+    /// 为什么交回而不是自己写 <see cref="MaxDuty"/>：自定义风扇写过的 UFA 优先级高于
+    /// EC 曲线，FMAX 单独压不过被钉住的 UFA（2026-11-18 三次真机结论）。因此开着
+    /// 自定义风扇时，软件写 100% 等于用自定义转速顶掉 EC 的一键强冷；只有
+    /// <c>0x0206=0</c> + 三路 UFA=<c>0xFF</c> 真交回，EC 的强冷曲线才接管。
+    /// </para>
     ///
-    /// 为什么不是"让固件自己接管"：2026-10-20 真机两次实测结果相反（详见 Step 里的注释），
-    /// UFA 一旦写过就经常压过固件的 max。自己写 100% 实测与飓风峰值一致（5002 RPM），
-    /// 行为确定。
-    ///
-    /// ⚠️ 幂等：连着抛多个事件（一次按键一个）也只会写一次。
-    /// ⚠️ 退出时**只在曲线没跑**的情况下恢复旧转速；曲线在跑就交给它，
-    ///    下一轮自然会按温度写回（否则会和曲线的下一次写打架）。
-    /// ⚠️ 出 max 也必须写回一个非满速值 —— 否则 UFA 永久钉在 100。
-    ///    上一版只写 100 不兜底恢复 ⇒「切回 auto 依然满速」。
+    /// ⚠️ 幂等：采样线程每帧重放镜像，状态没翻转（`YieldHw == on`）时不重复交回。
     /// ⚠️ **on=null（采样线程的"未知"）= 不写 EC、也不翻 YieldHw**：
-    ///    2026-11-18「max 升到一半就不升了」的根因 —— 采样线程每帧调
-    ///    `ApplyHwMax(FanHwMax == true)`，事件回调设 true 与采样读到 true 之间
-    ///    有毫秒级窗口，某一帧读到 false ⇒ YieldHw 被清 ⇒ Step 下一轮不再钉
-    ///    max、按温度写回 59% ⇒ 转速掉到一半。null 一律当"没消息"。
-    /// ⚠️ 状态没翻转（`YieldHw == on`）时幂等返回：采样线程每帧重放不重复写，
-    ///    也不重复设标志。
+    ///    2026-11-18「max 升到一半就不升了」的根因 —— 事件回调设 true 与采样读到 true
+    ///    之间有毫秒级窗口，某一帧读到 false 会提前退出强冷。null 一律当"没消息"。
+    /// ⚠️ 交回失败时回滚让位状态并留日志，绝不置 <see cref="_ecHurricane"/> 让曲线停写
+    ///    （否则风扇会停在旧钉值上）。
     /// </summary>
     public void ApplyHwMax(bool? on)
     {
@@ -1341,16 +1345,13 @@ public sealed class FanCurveEngine : IDisposable
     private void ApplyHwMaxCore(bool on)
     {
         // 软件曲线关着、EC 里也没有我们写过的值 ⇒ 风扇本来就在纯固件手里，
-        // 固件自己的飓风（FMAX）直接生效，我们插一手反而是"重新接管"，
-        // 退出飓风时还会按曲线写一个转速把风扇钉住。
-        // 只有在 EC 里还钉着我们的 UFA 时才必须替固件推上去/收回来 ——
-        // FMAX 单独压不过被钉住的 UFA（2026-11-18 三次真机结论，见下面注释）。
+        // 固件自己的飓风（FMAX）直接生效，我们插一手反而是"重新接管"。
         //
         // ⚠️ 「临时满转」（未开曲线时点了最大转速）也走这条 early return（2026-11-25 审查）：
-        //    EC 里确实是 100，但它**不归引擎**。这里一旦往下写 `SetFans(MaxDuty)`，
-        //    `EcHal.SetFans` 会把 `OemFanMax` 清掉 ⇒ 用户那颗按钮从「恢复自动」退回
-        //    「最大转速」，而风扇还在 100%，等于把这个状态弄丢了，之后没有一键交回的入口。
-        //    满转本来就是这个状态的效果，FN+1 进出都不需要动它。
+        //    EC 里确实是 100，但它**不归引擎**。这里一旦交回，`EcHal.ReleaseToEc` 会把
+        //    `OemFanMax` 清掉 ⇒ 用户那颗按钮从「恢复自动」退回「最大转速」，而风扇还在 100%，
+        //    等于把这个状态弄丢了，之后没有一键交回的入口。满转本来就是这个状态的效果，
+        //    FN+1 进出都不需要动它。
         if (!CurveEnabled && (_hw.DutyApplied is null || _hw.OemFanMax))
         {
             YieldHw = on;
@@ -1362,105 +1363,100 @@ public sealed class FanCurveEngine : IDisposable
         var was = YieldHw;
         YieldHw = on;
         // 进入本方法时的代际号：`Stop` 在交回前先 `_gen++`，所以它一变就说明
-        // 风扇已经还给固件了，这三处写入一律作废（见 _hwGate 的注释）。
+        // 风扇已经还给固件了，这一笔交回一律作废（见 _hwGate 的注释）。
         var gen0 = _gen;
 
         try
         {
             if (on)
             {
-                // ⚠️ 恢复值必须**无条件**记一次，而且**逐路**记。旧写法把这个赋值放在
-                //    `if (LastDuty != MaxDuty || LastDutyGpu != MaxDuty)` 里面：进飓风时
-                //    两路恰好已经是 MaxDuty（曲线本来就在 100%）⇒ 不进 if ⇒
-                //    `_dutyBeforeMax` 仍是 null ⇒ 手动模式退出飓风走 "prev is null ⇒ return"，
-                //    风扇真的被留在 100%（注释写的是"保持 EC 原值"，可原值正是满转）。
-                //
+                // ⚠️ 恢复值必须**无条件**记一次，而且**逐路**记：进强冷前两路恰好已经是
+                //    MaxDuty 时也不能跳过，否则手动模式退出后拿不到原值。
                 //    逐路取 EC 里真正在转的那份（`AppliedDutyAt`），而不是一个 `DutyApplied`：
                 //    后者只给"三路里第一个非空"，拿它同时写两路会把手动设的另一路抹平
-                //    （手动 60% / 40% ⇒ 退出飓风后 60% / 60%）。取不到才退回 LastDuty*。
+                //    （手动 60% / 40% ⇒ 退出强冷后 60% / 60%）。取不到才退回 LastDuty*。
                 _dutyBeforeMax = _hw.AppliedDutyAt(0) ?? _hw.DutyApplied ?? LastDuty;
                 _dutyBeforeMaxGpu = _hw.AppliedDutyAt(1) ?? LastDutyGpu;
                 _dutyBeforeMaxSys = _hw.AppliedDutyAt(2) ?? LastDutySys;
-                if (LastDuty != MaxDuty || LastDutyGpu != MaxDuty)
+
+                // 先立标志，再交回：Step 可能已经过了开头的 YieldHw 判断、正等着 _hwGate，
+                // 进闸时会再验一次 _ecHurricane，避免它的 SetFans 盖掉这次交回。
+                _ecHurricane = true;
+                lock (_hwGate)
                 {
-                    // 恢复值取**EC 里真正在转的那份**（DutyApplied），不是曲线自己的
-                    // LastDuty：上一轮写失败时后者已被更新成没写进去的值，退出飓风
-                    // 就会把风扇钉在一个从未生效过的占空比上，而且曲线没跑时再也
-                    // 没人把它纠正回来（2026-11-08 审查发现）。
-                    //
-                    // ⚠️ 必须和交回走同一把闸（2026-12-10 审查）：本方法由采样线程与热键线程调，
-                    //    `Stop(release:true)` 由 HTTP / 退出线程调。不过闸时，过完上面那句幂等判断、
-                    //    还没写 EC 的窗口里 Stop 可以整个跑完（UFA 已交回固件），这一笔再把两路
-                    //    钉回 100% —— 界面报「已交回」，风扇却还在满转，而引擎已停、再没人纠正。
-                    lock (_hwGate)
-                    {
-                        if (_gen != gen0) { YieldHw = was; return; }
-                        _hw.SetFans(MaxDuty, MaxDuty);
-                        LastDuty = MaxDuty;
-                        LastDutyGpu = MaxDuty;
-                        _lastWrite = _now();
-                    }
+                    if (_gen != gen0) { YieldHw = was; _ecHurricane = false; return; }
+                    _hw.ReleaseToEc();
                 }
+
+                // 交回后引擎不再钉住任何 UFA：清掉缓存的转速与保护态，
+                // 界面据此知道当前不是软件曲线在调，退出 Fn+1 后也能立刻重写第一拍。
+                LastDuty = null;
+                LastDutyGpu = null;
+                LastDutySys = null;
+                Protecting = false;
+                ProtectTemp = null;
+                _lastWrite = 0.0;
+                _lastHeartbeat = _now();
+                Console.WriteLine(Loc.T("[fancurve] FN+1：已交回 EC，由固件曲线执行一键强冷"));
             }
-            else if (was && !Running)
+            else
             {
-                // 退出飓风：EC 拿到 UFA 后不会自己接管，**必须写回一个非满速值**。
-                // 优先用进 max 前记下的真实转速；它可能是 null（曲线没跑过、EC 里没有我们的值），
-                // 这时按当前温度从曲线算一个兜底 —— 总比把风扇留在 100% 强。
-                //
-                // ⚠️ **手动模式下绝不能退到曲线值**（2026-11-18 用户报"手动风扇会乱跳"的
-                //    成因之一）：用户钉的是 60%，FN+1 进出一次后按曲线写回 85%，
-                //    手动就变味了；而且滑块还显示 60%（手动模式 DutyCpu 是 null，
-                //    界面不会回填）⇒ 看着就是"手动数字自己跳"。
-                //    手动模式只认 `_dutyBeforeMax*`（进 max 前 EC 里那几路值）；
-                //    实在一路都没有就不写 —— 保持 EC 原值，总比替用户改成曲线值强。
-                //
-                // ⚠️ 恢复也要**逐路**写回（2026-12-10 修）：`SetFans(prev, prev)` 只照顾
-                //    CPU/GPU 两路，SYS 传 null 时 `EcHal` 会按 `max(CPU,GPU)` 覆盖它 ——
-                //    用户手动把系统风扇钉在 40%、CPU 在 60%，退出飓风后 SYS 就变 60% 了。
-                if (FanMode == "manual")
+                var wasEc = _ecHurricane;
+                _ecHurricane = false;
+                if (!was || !wasEc)
                 {
-                    // 一路都没记到 ⇒ 不写（保持 EC 原值，总比按曲线猜一个数强）。
-                    var known = _dutyBeforeMax ?? _dutyBeforeMaxGpu ?? _dutyBeforeMaxSys;
-                    if (known is null) return;
-                    // 某一路没记到就拿另一路的已知值兜底：宁可少一个精确值，也不能把那一路
-                    // 留在满转上（EC 拿到 UFA 后不会自己接管）。SYS 没记录时传 null，
-                    // 让 EcHal 走它自己的规则（三风扇跟最热 / 两风扇写 255）。
-                    lock (_hwGate)
-                    {
-                        if (_gen != gen0) { ClearBeforeMax(); return; }
-                        _hw.SetFans(_dutyBeforeMax ?? known, _dutyBeforeMaxGpu ?? known, _dutyBeforeMaxSys);
-                        LastDuty = _dutyBeforeMax ?? known;
-                        LastDutyGpu = _dutyBeforeMaxGpu ?? known;
-                        if (_dutyBeforeMaxSys is { } s0) LastDutySys = s0;
-                    }
+                    ClearBeforeMax();
+                    return;
                 }
-                else
+
+                // 退出强冷：自定义风扇开着的曲线线程在跑 ⇒ 下一轮 Step 按温度重新写 UFA
+                // （交回时 _lastWrite 已归零，不等 min_interval）；否则写回进强冷前的各路转速，
+                // 避免 EC 停在交回值上。用户已关掉自定义风扇时一概不写。
+                if (!Running && CurveEnabled)
                 {
-                    // 曲线模式：一路都没记到时按温度算一个兜底（总比把风扇留在 100% 强），
-                    // 记到了就逐路还回去；SYS 没有记录就传 null，让 EcHal 走它自己的规则。
-                    var prev = _dutyBeforeMax ?? CurveDutyAtCurrentTemp();
-                    if (prev is null) return;
-                    var cpuBack = _dutyBeforeMax ?? prev;
-                    var gpuBack = _dutyBeforeMaxGpu ?? prev;
-                    // 同闸同判据（见上面 100% 那处的注释）：`Stop` 已经把 UFA 交回固件时，
-                    // 这一笔"恢复"会把风扇重新钉住，而且再没有循环会去纠正它。
-                    lock (_hwGate)
+                    // ⚠️ 手动模式下绝不能退到曲线值（2026-11-18 用户报"手动风扇会乱跳"）：
+                    //    只认 `_dutyBeforeMax*`（进强冷前 EC 里那几路值），一路都没记到就不写。
+                    // ⚠️ 逐路写回（2026-12-10 修）：SYS 传 null 时 EcHal 会按 max(CPU,GPU)
+                    //    覆盖它，用户手动钉的 SYS 转速就丢了。
+                    if (FanMode == "manual")
                     {
-                        if (_gen != gen0) { ClearBeforeMax(); return; }
-                        _hw.SetFans(cpuBack, gpuBack, _dutyBeforeMaxSys);
-                        LastDuty = cpuBack;
-                        LastDutyGpu = gpuBack;
-                        if (_dutyBeforeMaxSys is { } s1) LastDutySys = s1;
+                        var known = _dutyBeforeMax ?? _dutyBeforeMaxGpu ?? _dutyBeforeMaxSys;
+                        if (known is null) return;
+                        lock (_hwGate)
+                        {
+                            if (_gen != gen0) { ClearBeforeMax(); return; }
+                            _hw.SetFans(_dutyBeforeMax ?? known, _dutyBeforeMaxGpu ?? known, _dutyBeforeMaxSys);
+                            LastDuty = _dutyBeforeMax ?? known;
+                            LastDutyGpu = _dutyBeforeMaxGpu ?? known;
+                            if (_dutyBeforeMaxSys is { } s0) LastDutySys = s0;
+                        }
                     }
+                    else
+                    {
+                        var prev = _dutyBeforeMax ?? CurveDutyAtCurrentTemp();
+                        if (prev is null) return;
+                        var cpuBack = _dutyBeforeMax ?? prev;
+                        var gpuBack = _dutyBeforeMaxGpu ?? prev;
+                        lock (_hwGate)
+                        {
+                            if (_gen != gen0) { ClearBeforeMax(); return; }
+                            _hw.SetFans(cpuBack, gpuBack, _dutyBeforeMaxSys);
+                            LastDuty = cpuBack;
+                            LastDutyGpu = gpuBack;
+                            if (_dutyBeforeMaxSys is { } s1) LastDutySys = s1;
+                        }
+                    }
+                    _lastWrite = _now();
                 }
-                _lastWrite = _now();
                 ClearBeforeMax();
             }
         }
-        catch
+        catch (Exception e)
         {
-            // 按键路径不许抛：写失败时界面靠 `yielded` + 转速就能看出没生效
+            // 按键路径不许抛：交回失败时回滚让位，曲线继续按原逻辑跑，不留死值
+            YieldHw = was;
+            _ecHurricane = false;
+            Console.Error.WriteLine(Loc.T("[fancurve] FN+1 交回 EC 失败，未能切换到 EC 一键强冷：") + e.Message);
         }
     }
 
@@ -1579,21 +1575,15 @@ public sealed class FanCurveEngine : IDisposable
                 return false;
             }
 
-            // 固件飓风 max（FN+1）：**自己去写 max_duty**，不再"让位什么都不写"。
+            // 固件飓风 max（FN+1）：自定义风扇开着时已在 ApplyHwMax 里交回 EC，
+            // 强冷期间曲线线程一个字节都不写，让 EC 自己的一键强冷曲线生效；
+            // 退出 Fn+1 后 _ecHurricane 清掉，下一轮自然按温度重新接管。
             //
-            // ⚠️ 2026-10-20 真机推翻了「固件飓风优先于 UFA」那条老结论 —— 两次实测相反：
-            //    · 22:32 按 FN+1（FMAX=1）不写 EC → 2600 爬到 5002，固件赢了；
-            //    · 22:35 同样的按键与状态 → 一直停在 2600，固件**没**生效；
-            //      此时手工写 70% → 3500、写 100% → 5002 ⇒ **UFA 赢**。
-            //    也就是说"让位"等于把飓风悄悄关掉：用户按了键、灯亮了、风扇不动。
-            //    ⇒ 不再赌固件行为，用我们自己的 100% 复现飓风（实测转速完全一致）。
-            //
-            // ⚠️ 用 `MaxDuty` 而不是硬编码 100：那是用户在配置里定的噪声上限
-            //    （`max_duty`，温度保护墙也用同一个值）。想真·满转就把 max_duty 设 100。
-            // ⚠️ 不套 `MinInterval`：按键要**立刻**有反应，而这里只在
-            //    `LastDuty != MaxDuty` 时写一次，幂等，不会反复刷 EC。
+            // 只有「没交回、但仍标着 YieldHw」的守护强接管场景（Start(force:true)）
+            // 才走下面自己写 MaxDuty 的旧路径 —— 那台机器的固件调速已被证明失效。
             if (YieldHw)
             {
+                if (_ecHurricane) return true;
                 if (LastDuty != MaxDuty || LastDutyGpu != MaxDuty)
                 {
                     // 写之前再验一次身份：Stop / 重新 Start 可能就发生在这一轮的计算过程里
@@ -1793,6 +1783,8 @@ public sealed class FanCurveEngine : IDisposable
                 {
                     // 同上：真正落 EC 之前再确认自己仍是当前那一代
                     if (!StillOwner(gen)) return false;
+                    // 本轮在闸外算完之后，FN+1 可能已经交回 EC —— 别把它的交回盖掉
+                    if (_ecHurricane) return true;
 
                     // 没变的那路传 null ⇒ EcHal 保持 EC 里的当前值，不会把另一路刷下来。
                     // 心跳时把当前有效目标全部重写，让 EC 丢掉的 UFA 恢复。
@@ -1934,8 +1926,11 @@ public sealed class FanCurveEngine : IDisposable
             // 软件曲线总开关（= `presets.fan.curve_enabled`）。false = 风扇由 EC 固件调速，
             // 界面按它把手动控制与曲线编辑区置灰（2026-11-18 用户定：默认固件控制）。
             ["enabled"] = CurveEnabled,
-            // true = 固件飓风接管中（FN+1），两路都钉在 max_duty
+            // true = FN+1 飓风让位中：duty* 为 null 表示已交回 EC 由固件强冷，
+            //       否则是守护强接管场景下我们自己钉到 max_duty
             ["yielded"] = YieldHw,
+            // true = 已真正把 UFA 交回 EC，FN+1 期间固件一键强冷曲线在生效（曲线线程停写）
+            ["ec_hurricane"] = _ecHurricane,
             // 调试开关：两风扇机型也能编辑 SYS 曲线（只保存，不下发 EC 的第三路）
             ["debug_sys_curve"] = Truthy(cfg["debug_sys_curve"]),
             ["mode"] = Str(cfg, "mode") ?? "auto",
