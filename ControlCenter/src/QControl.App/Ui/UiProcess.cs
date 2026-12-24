@@ -11,6 +11,10 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
     private static readonly object Gate = new();
     private static UiProcess? _session;
     private static bool _shutdown;
+    private readonly long _started = Environment.TickCount64;
+    private long _connected;
+    private static string? _timing;
+    internal static string? LastTiming => Volatile.Read(ref _timing);
     private UiBridge.Channel? _channel;
     private string? _page = initialPage;
     private bool _pending;
@@ -109,6 +113,10 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
         using var child = Process.Start(start) ?? throw new IOException("界面进程启动失败");
         child.ErrorDataReceived += (_, e) => { if (e.Data != null) Console.Error.WriteLine(e.Data); };
         child.BeginErrorReadLine();
+        // 子进程加载 CLR 时读取启动偏好，避免在首帧 UI 线程上等待第二轮握手。
+        var api = new LocalApi(state);
+        var theme = api.SavedTheme;
+        var saved = api.SavedStartPage;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         child.EnableRaisingEvents = true;
         child.Exited += (_, _) => { try { timeout.Cancel(); } catch (ObjectDisposedException) { } };
@@ -121,21 +129,21 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
         lock (Gate)
         {
             if (_shutdown) return 0;
-            channel.Send(0, test ? "test" : "start", (_page, Loc.Current, state != null));
+            _connected = Environment.TickCount64;
+            channel.Start(test, _page, state != null, theme, saved);
             _channel = channel;
             _page = null;
             _pending = false;
         }
-        try { Serve(channel); }
+        try { Serve(channel, api); }
         catch (IOException) { }
         lock (Gate) _channel = null;
         child.WaitForExit(2000);
         return child.HasExited ? child.ExitCode : 1;
     }
 
-    private void Serve(UiBridge.Channel channel)
+    private void Serve(UiBridge.Channel channel, LocalApi api)
     {
-        var api = new LocalApi(state);
         while (true)
         {
             var (id, method, data) = channel.Receive();
@@ -153,7 +161,11 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
                 object? result = true;
                 switch (method)
                 {
-                    case "$preferences": result = (api.SavedTheme, api.SavedStartPage); break;
+                    case "$paint":
+                        var built = args[0].GetInt64();
+                        var painted = args[1].GetInt64();
+                        Volatile.Write(ref _timing, $"connect={_connected - _started} build={built - _connected} render={painted - built} total={painted - _started}");
+                        break;
                     case "$ready": state?.MaybeCheckUpdate(); break;
                     case "$stall": state?.SelfHealRestart(args[0].GetString()!); break;
                     case "$language": result = Loc.Current; break;

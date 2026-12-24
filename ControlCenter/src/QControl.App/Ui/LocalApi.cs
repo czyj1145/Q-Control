@@ -254,7 +254,12 @@ internal sealed partial class LocalApi
     /// <param name="allowPartial">这一拍允许用精简帧当首帧吗（见上）。</param>
     public StatusDto? Status(bool allowPartial = false)
     {
-        if (UiBridge.Connected) return RemoteStatus(allowPartial);
+        if (UiBridge.Connected)
+        {
+            _statusWarmup?.GetAwaiter().GetResult();
+            _statusWarmup = null;
+            return RemoteStatus(allowPartial);
+        }
         if (_state is null) return null;
         _state.DemandFullSnapshot();
 
@@ -294,7 +299,7 @@ internal sealed partial class LocalApi
         if (ReferenceEquals(node, _lastStatusNode) && _lastStatusDto is not null) return _lastStatusDto;
         try
         {
-            _lastStatusDto = JsonSerializer.Deserialize<StatusDto>(node, ApiResponse.JsonOptions);
+            _lastStatusDto = JsonSerializer.Deserialize(node, UiSnapshotJson.Default.StatusDto);
             _lastStatusNode = node;
             return _lastStatusDto;
         }

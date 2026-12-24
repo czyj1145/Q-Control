@@ -7,9 +7,19 @@ internal static class UiBridgeCheck
     {
         using var deadline = new Timer(_ => Environment.Exit(7), null, 15000, Timeout.Infinite);
         var api = new LocalApi(null);
+        var sample = new LocalApi.HistoryPacket(3, 1, [new() { T = 3.5, CpuT = 60 }]);
+        var data = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(sample, UiBridge.Options);
+        var history = System.Text.Json.JsonSerializer.Deserialize<LocalApi.HistoryPacket>(data, UiBridge.Options);
+        if (history is not { Version: 3, Keep: 1, Added: [{ T: 3.5, CpuT: 60, Fan: null }] }) return 12;
+        var status = System.Text.Json.JsonSerializer.Deserialize(
+            """{"Version":4,"Partial":false,"Frame":{"cpu":{"usage":32.5}}}""", UiSnapshotJson.Default.StatusPacket);
+        if (status is not { Version: 4, Frame.Cpu.Usage: 32.5 }) return 13;
+        if (UiBridge.InitialPreferences == null) return 9;
         api.PrepareWindow(null);
+        if (UiBridge.InitialPreferences != null) return 10;
         var (theme, page) = api.WindowPreferences();
         if (theme != api.SavedTheme || page != api.SavedStartPage) return 8;
+        if (api.WindowPreferences("light").Theme != "light") return 11;
         if (api.HasState || api.Status(true) != null || api.History() != null) return 3;
         if (api.Post("/api/app/quit").Ok) return 4;
         try { UiBridge.Call<bool>("UnknownOperation"); return 5; }

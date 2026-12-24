@@ -17,7 +17,7 @@ internal static class UiHost
     {
         // 界面和托盘各有自己的静态状态。建页后的堆回收检查依赖此标记。
         Mem.MemTrim.NoteUiOpen();
-        try { RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly; } catch { }
+
         while (true)
         {
             lock (Gate)
@@ -27,10 +27,12 @@ internal static class UiHost
                 _page = null;
                 _reload = false;
             }
+            var api = new LocalApi(null);
+            api.PrepareWindow(page);
             int code = 0;
             var thread = new Thread(() =>
             {
-                try { Run(page); }
+                try { Run(api, page); }
                 catch (Exception ex)
                 {
                     code = 1;
@@ -97,10 +99,9 @@ internal static class UiHost
         }
     }
 
-    private static void Run(string? page)
+    private static void Run(LocalApi api, string? page)
     {
-        var api = new LocalApi(null);
-        api.PrepareWindow(page);
+        try { RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly; } catch { }
         UiTheme.ResetPalette();
         var window = new MainWindow(api, page);
         window.Closed += (_, _) =>
@@ -120,6 +121,14 @@ internal static class UiHost
             e.Handled = true;
         };
         if (page != null && page != window.CurrentPageKey) window.ShowPage(page);
+        long built = Environment.TickCount64;
+        window.ContentRendered += FirstRender;
+        void FirstRender(object? sender, EventArgs e)
+        {
+            window.ContentRendered -= FirstRender;
+            long rendered = Environment.TickCount64;
+            _ = Task.Run(() => UiBridge.Call<bool>("$paint", built, rendered));
+        }
         window.Show();
         _ = Task.Run(() => UiBridge.Call<bool>("$ready"));
         Focus(window);

@@ -77,36 +77,32 @@ internal sealed partial class LocalApi
         }
     }
 
-    // 与 WPF 构造并行读取启动偏好。只在首次读取时消费，设置页仍读取实时值。
-    private Task<(string Theme, string? Page)>? _startup;
+    private (string Theme, string? Page)? _startup;
+    private Task? _statusWarmup;
     private Task? _historyWarmup;
+
     internal void PrepareWindow(string? requestedPage)
     {
         if (!UiBridge.Connected) return;
-        _startup = Task.Run(() => UiBridge.Call<(string, string?)>("$preferences"));
+        _startup = UiBridge.InitialPreferences;
+        UiBridge.InitialPreferences = null; // 切换语言重建窗口时必须重新读取设置
         if (!HasState) return;
-        // 在首帧前并行建立反序列化元数据，不消费快照，也不改变首帧新鲜度判定。
-        var preferences = _startup;
-        _historyWarmup = Task.Run(async () =>
-        {
-            UiBridge.Options.GetTypeInfo(typeof(StatusPacket));
-            var start = requestedPage ?? (await preferences.ConfigureAwait(false)).Page ?? "dash";
-            // 只预取总览所需的长历史。首帧仍向后台检查版本并补齐增量。
-            if (start == "dash") RemoteHistory();
-        });
+        bool dash = (requestedPage ?? _startup?.Page ?? "dash") == "dash";
+        // 与首屏构造并行填充各自的缓存。首次使用时仍检查版本、失败标记和精简帧资格。
+        _statusWarmup = Task.Run(() => { RemoteStatus(dash); });
+        if (dash) _historyWarmup = Task.Run(() => { RemoteHistory(); });
     }
 
     internal (string Theme, string? Page) WindowPreferences(string? themeOverride = null)
     {
-        var task = Interlocked.Exchange(ref _startup, null);
-        if (task == null) return (themeOverride ?? SavedTheme, SavedStartPage);
-        var prefs = task.GetAwaiter().GetResult();
-        return (themeOverride ?? prefs.Theme, prefs.Page);
+        var (theme, page) = _startup ?? (SavedTheme, SavedStartPage);
+        _startup = null;
+        return (themeOverride ?? theme, page);
     }
 
     // 版本从 1 起。0 表示本次没有可用帧，不能把上次成功的快照冒充新数据。
     private long _statusVersion;
-    private sealed record StatusPacket(long Version, bool Partial, StatusDto? Frame);
+    internal sealed record StatusPacket(long Version, bool Partial, StatusDto? Frame);
 
     private StatusPacket StatusReply(bool allowPartial, long knownVersion)
     {
@@ -132,7 +128,7 @@ internal sealed partial class LocalApi
 
     // ChartSnapshot 每次只从头裁剪、向尾部追加。客户端版本匹配时只发送新增点。
     // Added 为空列表代表清空曲线，为 null 代表复用原快照。
-    private sealed record HistoryPacket(long Version, int Keep, List<HistoryPointsItemDto>? Added);
+    internal sealed record HistoryPacket(long Version, int Keep, List<HistoryPointsItemDto>? Added);
 
     private HistoryPacket? HistoryReply(long knownVersion)
     {

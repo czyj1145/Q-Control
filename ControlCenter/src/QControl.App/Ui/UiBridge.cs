@@ -13,6 +13,8 @@ internal static class UiBridge
 {
     internal static readonly JsonSerializerOptions Options = new(ApiResponse.JsonOptions)
     {
+        TypeInfoResolver = System.Text.Json.Serialization.Metadata.JsonTypeInfoResolver.Combine(
+            UiSnapshotJson.Default, new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver()),
         IncludeFields = true,
         NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals
     };
@@ -26,6 +28,32 @@ internal static class UiBridge
     {
         private readonly BinaryReader _input = new(new BufferedStream(pipe, 4096));
         private readonly BinaryWriter _output = new(new BufferedStream(pipe, 4096));
+
+        // 连接双方已核实 PID，首次写入早于任何并发请求。避免启动时为握手加载 JSON 契约。
+        internal void Start(bool test, string? page, bool hasState, string theme, string? saved)
+        {
+            _output.Write("QCU1");
+            _output.Write(test);
+            _output.Write(page ?? "");
+            _output.Write((int)Loc.Current);
+            _output.Write(hasState);
+            _output.Write(theme);
+            _output.Write(saved ?? "");
+            _output.Flush();
+        }
+
+        internal string? ReadStart()
+        {
+            if (_input.ReadString() != "QCU1") throw new InvalidDataException();
+            _testing = _input.ReadBoolean();
+            string page = _input.ReadString();
+            Loc.Use((UiLanguage)_input.ReadInt32());
+            HasState = _input.ReadBoolean();
+            var theme = _input.ReadString();
+            var saved = _input.ReadString();
+            InitialPreferences = (theme, saved.Length == 0 ? null : saved);
+            return page.Length == 0 ? null : page;
+        }
 
         internal void Send(int id, string method, object? value)
         {
@@ -57,6 +85,7 @@ internal static class UiBridge
     private static readonly ConcurrentDictionary<int, TaskCompletionSource<byte[]>> Pending = new();
     private static volatile bool _finished;
     private static bool _testing;
+    internal static (string Theme, string? Page)? InitialPreferences;
     internal static bool HasState { get; private set; }
     internal static bool Connected => _client != null;
 
@@ -83,13 +112,8 @@ internal static class UiBridge
             pipe.Connect(5000);
             if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var pid) || pid != parent) return 2;
             _client = new Channel(pipe);
-            var hello = _client.Receive();
-            if (hello.Method is not ("start" or "test")) return 2;
-            var (page, language, hasState) = JsonSerializer.Deserialize<(string?, UiLanguage, bool)>(hello.Data, Options);
-            HasState = hasState;
-            Loc.Use(language);
+            var page = _client.ReadStart();
             UiHeartbeat.OnFatalStall = reason => Call<bool>("$stall", reason);
-            _testing = hello.Method == "test";
             var listener = new Thread(Listen) { IsBackground = true, Name = "UI replies" };
             listener.Start();
             try { return _testing ? SelfTest.UiBridgeCheck.Run() : UiHost.RunSession(page); }

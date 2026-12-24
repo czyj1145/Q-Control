@@ -129,6 +129,7 @@ public sealed partial class AppState
                 ["alloc_bytes_avg"] = SnapshotAllocBytes.Avg,
             },
             ["ui_open"] = MemTrim.UiOpen,
+            ["ui_first_render_ms"] = Ui.UiProcess.LastTiming,
             ["history_points"] = points,
             // 当前采样间隔（插电 1 s / 电池 2 s）。验证降采样有没有真生效就看这一行：
             // 拔掉电源后下一拍应当变成 2000，`history` 的点数增速随之减半。
