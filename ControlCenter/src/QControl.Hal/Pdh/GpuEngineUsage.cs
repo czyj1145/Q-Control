@@ -27,40 +27,17 @@ public sealed class GpuEngineUsage : IDisposable
 
     private static readonly Regex EngType = new(@"_engtype_([A-Za-z0-9]+)$", RegexOptions.Compiled);
 
-    private readonly object _lock = new();
-    private IntPtr _query;
-    private IntPtr _counter;
-    private int _collects;
-    private double _retryAt;
+    private readonly PdhCounter _counter = new(static () => (Wildcard, null), MinCollects);
 
     /// <summary>最近一次失败原因（诊断口用）。读得到值时是 null。</summary>
-    public string? Why { get; private set; }
+    public string? Why => _counter.Why;
 
     /// <summary>最高引擎的占用率（0~100）；没有实例 / 计数器打不开 / 还没攒够采样 ⇒ null。</summary>
     public double? Value()
     {
-        lock (_lock)
+        lock (_counter)
         {
-            var now = Now();
-            if (_query == IntPtr.Zero)
-            {
-                if (now < _retryAt) return null;
-                if (!Open())
-                {
-                    _retryAt = now + PdhNative.RetrySeconds;
-                    return null;
-                }
-            }
-
-            if (PdhNative.PdhCollectQueryData(_query) != PdhNative.ErrorSuccess)
-            {
-                Reset("PdhCollectQueryData 失败");
-                return null;
-            }
-
-            if (++_collects < MinCollects) return null;
-
-            return ReadArray();
+            return _counter.Collect() ? ReadArray() : null;
         }
     }
 
@@ -70,21 +47,21 @@ public sealed class GpuEngineUsage : IDisposable
         const uint fmt = PdhNative.FmtDouble | PdhNative.FmtNoCap100;   // 百分比本就会被 100 截顶，这里统一不截
         uint size = 0, count = 0;
 
-        var st = PdhNative.PdhGetFormattedCounterArrayW(_counter, fmt, ref size, ref count, IntPtr.Zero);
+        var st = PdhNative.PdhGetFormattedCounterArrayW(_counter.Handle, fmt, ref size, ref count, IntPtr.Zero);
         if (st != PdhNative.ErrorMoreData || size == 0)
         {
             // 实例一个都没有（驱动刚切换 / 计数器未注册）不是错误，只是这一拍没数
-            if (st != PdhNative.ErrorSuccess) Why = $"取数组失败 0x{st:X}";
+            if (st != PdhNative.ErrorSuccess) _counter.Why = $"取数组失败 0x{st:X}";
             return null;
         }
 
         var buf = Marshal.AllocHGlobal((int)size);
         try
         {
-            st = PdhNative.PdhGetFormattedCounterArrayW(_counter, fmt, ref size, ref count, buf);
+            st = PdhNative.PdhGetFormattedCounterArrayW(_counter.Handle, fmt, ref size, ref count, buf);
             if (st != PdhNative.ErrorSuccess)
             {
-                Reset($"取数组失败 0x{st:X}");
+                _counter.Reset($"取数组失败 0x{st:X}");
                 return null;
             }
 
@@ -119,48 +96,8 @@ public sealed class GpuEngineUsage : IDisposable
         }
     }
 
-    private static double Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
-
-    private bool Open()
-    {
-        var st = PdhNative.PdhOpenQueryW(null, 0, out var hq);
-        if (st != PdhNative.ErrorSuccess)
-        {
-            Why = $"PdhOpenQuery 失败 0x{st:X}";
-            return false;
-        }
-
-        // 通配符路径直接加：PDH 允许，取值时用 PdhGetFormattedCounterArrayW 拿全组
-        st = PdhNative.PdhAddEnglishCounterW(hq, Wildcard, 0, out var hc);
-        if (st != PdhNative.ErrorSuccess)
-        {
-            Why = $"PdhAddEnglishCounter 失败 0x{st:X}";
-            PdhNative.PdhCloseQuery(hq);
-            return false;
-        }
-
-        _query = hq;
-        _counter = hc;
-        _collects = 0;
-        Why = null;
-        return true;
-    }
-
-    private void Reset(string why)
-    {
-        if (_query != IntPtr.Zero)
-        {
-            try { PdhNative.PdhCloseQuery(_query); } catch { }
-        }
-        _query = IntPtr.Zero;
-        _counter = IntPtr.Zero;
-        _collects = 0;
-        Why = why;
-        _retryAt = Now() + PdhNative.RetrySeconds;
-    }
-
     public void Dispose()
     {
-        lock (_lock) Reset("disposed");
+        lock (_counter) _counter.Reset("disposed");
     }
 }

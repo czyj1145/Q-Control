@@ -21,50 +21,29 @@ public sealed class RaplPower : IDisposable
 {
     private const string Wildcard = @"\Energy Meter(*)\Power";
 
-    private readonly object _lock = new();
-    private IntPtr _query;
-    private IntPtr _counter;
-    private int _collects;
-    private double _retryAt;
+    private readonly PdhCounter _counter = new(ResolvePath, PdhNative.MinCollects);
 
     /// <summary>最近一次失败原因（诊断口用）。</summary>
-    public string? Why { get; private set; }
+    public string? Why => _counter.Why;
 
     /// <summary>当前用的计数器路径（`null` = 还没打开成功）。</summary>
-    public string? CounterPath { get; private set; }
+    public string? CounterPath => _counter.Path;
 
     /// <summary>当前封装功耗（W）；读不到 / 还没攒够采样返回 null。</summary>
     public double? Value()
     {
-        lock (_lock)
+        lock (_counter)
         {
-            var now = Now();
-            if (_query == IntPtr.Zero)
-            {
-                if (now < _retryAt) return null;
-                if (!Open())
-                {
-                    _retryAt = now + PdhNative.RetrySeconds;
-                    return null;
-                }
-            }
-
-            if (PdhNative.PdhCollectQueryData(_query) != PdhNative.ErrorSuccess)
-            {
-                Reset("PdhCollectQueryData 失败");
-                return null;
-            }
-
-            if (++_collects < PdhNative.MinCollects) return null;
+            if (!_counter.Collect()) return null;
 
             var st = PdhNative.PdhGetFormattedCounterValue(
-                _counter, PdhNative.FmtDouble | PdhNative.FmtNoCap100, out _, out var val);
+                _counter.Handle, PdhNative.FmtDouble | PdhNative.FmtNoCap100, out _, out var val);
 
             if (st != PdhNative.ErrorSuccess || val.CStatus != 0)
             {
                 // 计数器暂时失效（睡眠唤醒 / 平台模式切换）⇒ 重建查询。
                 // 宁可这一轮没数，也不拿无效值当真值。
-                Reset($"取值无效 st=0x{st:X} cs=0x{val.CStatus:X}");
+                _counter.Reset($"取值无效 st=0x{st:X} cs=0x{val.CStatus:X}");
                 return null;
             }
 
@@ -73,8 +52,6 @@ public sealed class RaplPower : IDisposable
             return w;
         }
     }
-
-    private static double Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
 
     private static string InstanceOf(string path)
     {
@@ -98,7 +75,7 @@ public sealed class RaplPower : IDisposable
         return all.Split('\0', StringSplitOptions.RemoveEmptyEntries).ToList();
     }
 
-    private bool Open()
+    private static (string? Path, string? Error) ResolvePath()
     {
         var paths = Expand();
         var pkg = paths.Where(p =>
@@ -110,51 +87,13 @@ public sealed class RaplPower : IDisposable
         // 只枚举到一个实例 ⇒ 认它（别的平台命名不同）
         if (pkg.Count == 0 && paths.Count == 1) pkg = paths;
 
-        if (pkg.Count == 0)
-        {
-            Why = $"没枚举到 PKG 实例（共 {paths.Count} 个）";
-            return false;
-        }
-
-        var st = PdhNative.PdhOpenQueryW(null, 0, out var hq);
-        if (st != PdhNative.ErrorSuccess)
-        {
-            Why = $"PdhOpenQuery 失败 0x{st:X}";
-            return false;
-        }
-
-        st = PdhNative.PdhAddEnglishCounterW(hq, pkg[0], 0, out var hc);
-        if (st != PdhNative.ErrorSuccess)
-        {
-            Why = $"PdhAddEnglishCounter 失败 0x{st:X}";
-            PdhNative.PdhCloseQuery(hq);
-            return false;
-        }
-
-        _query = hq;
-        _counter = hc;
-        CounterPath = pkg[0];
-        _collects = 0;
-        Why = null;
-        return true;
-    }
-
-    private void Reset(string why)
-    {
-        if (_query != IntPtr.Zero)
-        {
-            try { PdhNative.PdhCloseQuery(_query); } catch { }
-        }
-        _query = IntPtr.Zero;
-        _counter = IntPtr.Zero;
-        CounterPath = null;
-        _collects = 0;
-        Why = why;
-        _retryAt = Now() + PdhNative.RetrySeconds;
+        return pkg.Count == 0
+            ? (null, $"没枚举到 PKG 实例（共 {paths.Count} 个）")
+            : (pkg[0], null);
     }
 
     public void Dispose()
     {
-        lock (_lock) Reset("disposed");
+        lock (_counter) _counter.Reset("disposed");
     }
 }
