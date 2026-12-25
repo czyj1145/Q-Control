@@ -27,27 +27,8 @@ public static class UiDumpStore
     /// <summary>统计目录顶层的界面转储。目录不存在 / 读不动一律当"没有"。</summary>
     public static Stats Scan(string? dir)
     {
-        if (string.IsNullOrWhiteSpace(dir)) return Stats.Empty;
-        try
-        {
-            if (!Directory.Exists(dir)) return Stats.Empty;
-
-            var files = 0;
-            var bytes = 0L;
-            foreach (var f in Directory.EnumerateFiles(dir))
-            {
-                if (!IsDump(f)) continue;
-                long len;
-                try { len = new FileInfo(f).Length; } catch { len = 0; }
-                files++;
-                bytes += len;
-            }
-            return new Stats(files, bytes);
-        }
-        catch
-        {
-            return Stats.Empty;
-        }
+        var stats = StoredFiles.Scan(dir, IsDump, includeNames: false);
+        return new Stats(stats.Files, stats.Bytes);
     }
 
     /// <summary>
@@ -55,37 +36,7 @@ public static class UiDumpStore
     /// 没删掉通常是被别的程序独占或权限不足，照实回 <c>Failed</c>，不假装删了。
     /// </summary>
     public static (int Deleted, long Freed, int Failed) Delete(string? dir)
-    {
-        if (string.IsNullOrWhiteSpace(dir)) return (0, 0, 0);
-
-        var deleted = 0;
-        var freed = 0L;
-        var failed = 0;
-        try
-        {
-            if (!Directory.Exists(dir)) return (0, 0, 0);
-
-            foreach (var f in Directory.EnumerateFiles(dir))
-            {
-                if (!IsDump(f)) continue;
-
-                long len = 0;
-                try { len = new FileInfo(f).Length; } catch { }
-                try
-                {
-                    File.Delete(f);
-                    deleted++;
-                    freed += len;
-                }
-                catch
-                {
-                    failed++;
-                }
-            }
-        }
-        catch { /* 能删多少删多少 */ }
-        return (deleted, freed, failed);
-    }
+        => StoredFiles.Delete(dir, IsDump);
 
     /// <summary>
     /// 只保留文件名排序最新的 <paramref name="keep"/> 份，其余删掉。

@@ -28,28 +28,8 @@ public static class AdoptPackStore
     /// <summary>统计目录顶层的采集包。目录不存在 / 读不动一律当"没有"。</summary>
     public static Stats Scan(string? dir)
     {
-        if (string.IsNullOrWhiteSpace(dir)) return Stats.Empty;
-        try
-        {
-            if (!Directory.Exists(dir)) return Stats.Empty;
-
-            var names = new List<string>();
-            var bytes = 0L;
-            foreach (var f in Directory.EnumerateFiles(dir))
-            {
-                if (!IsPack(f)) continue;
-                long len;
-                try { len = new FileInfo(f).Length; } catch { len = 0; }
-                names.Add(Path.GetFileName(f));
-                bytes += len;
-            }
-            names.Sort(StringComparer.OrdinalIgnoreCase);
-            return new Stats(names.Count, bytes, names);
-        }
-        catch
-        {
-            return Stats.Empty;
-        }
+        var stats = StoredFiles.Scan(dir, IsPack, includeNames: true);
+        return new Stats(stats.Files, stats.Bytes, stats.Names);
     }
 
     /// <summary>
@@ -57,37 +37,7 @@ public static class AdoptPackStore
     /// 没删掉通常是被别的程序独占（编辑器 / 杀毒），照实回 <c>Failed</c>，不假装删了。
     /// </summary>
     public static (int Deleted, long Freed, int Failed) Delete(string? dir)
-    {
-        if (string.IsNullOrWhiteSpace(dir)) return (0, 0, 0);
-
-        var deleted = 0;
-        var freed = 0L;
-        var failed = 0;
-        try
-        {
-            if (!Directory.Exists(dir)) return (0, 0, 0);
-
-            foreach (var f in Directory.EnumerateFiles(dir))
-            {
-                if (!IsPack(f)) continue;
-
-                long len = 0;
-                try { len = new FileInfo(f).Length; } catch { }
-                try
-                {
-                    File.Delete(f);
-                    deleted++;
-                    freed += len;
-                }
-                catch
-                {
-                    failed++;
-                }
-            }
-        }
-        catch { /* 能删多少删多少 */ }
-        return (deleted, freed, failed);
-    }
+        => StoredFiles.Delete(dir, IsPack);
 
     /// <summary>我们自己写的那类文件：顶层 `adopt-*.json` / `adopt-*.txt`。</summary>
     public static bool IsPack(string path)
