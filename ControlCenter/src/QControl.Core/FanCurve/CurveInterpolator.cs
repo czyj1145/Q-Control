@@ -55,6 +55,27 @@ public static class CurveInterpolator
     /// 否则找到跨住 temp 的那一段做线性插值。
     /// </summary>
     public static int Interp(IReadOnlyList<CurvePoint>? curve, double temp, int minDuty, int maxDuty)
+        => Interpolate(curve, temp, minDuty, maxDuty, smooth: false);
+
+    /// <summary>
+    /// 单调三次 Hermite 插值求目标转速 —— 签名与边界语义和 <see cref="Interp"/> 完全一致，
+    /// 但控制点之间的转速连续过渡，不会在控制点处留下转速变化率的折角。
+    ///
+    /// <para>
+    /// 用在按温度实时算目标转速的路径上：曲线支持任意加点、温度间距不固定，线性插值
+    /// 在控制点处导数是阶跃，风扇会在那一点"顿一下再变"。这里用单调切线让相邻段的斜率
+    /// 接上，同时把值夹在相邻两点之间 —— 温度升转速绝不倒降，也不会冲出控制点区间。
+    /// </para>
+    ///
+    /// <para>
+    /// ⚠️ 段长用两点的**实际温度跨度**，不是固定十度 —— 点是可增减、不等距的。
+    /// </para>
+    /// </summary>
+    public static int InterpSmooth(IReadOnlyList<CurvePoint>? curve, double temp, int minDuty, int maxDuty)
+        => Interpolate(curve, temp, minDuty, maxDuty, smooth: true);
+
+    private static int Interpolate(IReadOnlyList<CurvePoint>? curve, double temp,
+                                   int minDuty, int maxDuty, bool smooth)
     {
         var pts = curve is null
             ? []
@@ -77,49 +98,10 @@ public static class CurveInterpolator
                 // 跨距为 0（两点同温）时按 1e-6 兜底，避免除零。
                 // 与早先实现 `max(1e-6, b["t"] - a["t"])` 一致。
                 var span = Math.Max(1e-6, b.T - a.T);
-                var r = (temp - a.T) / span;
-                return ClampDuty(a.D + (b.D - a.D) * r, minDuty, maxDuty);
-            }
-        }
-        return ClampDuty(pts[^1].D, minDuty, maxDuty);
-    }
-
-    /// <summary>
-    /// 单调三次 Hermite 插值求目标转速 —— 签名与边界语义和 <see cref="Interp"/> 完全一致，
-    /// 但控制点之间的转速连续过渡，不会在控制点处留下转速变化率的折角。
-    ///
-    /// <para>
-    /// 用在按温度实时算目标转速的路径上：曲线支持任意加点、温度间距不固定，线性插值
-    /// 在控制点处导数是阶跃，风扇会在那一点"顿一下再变"。这里用单调切线让相邻段的斜率
-    /// 接上，同时把值夹在相邻两点之间 —— 温度升转速绝不倒降，也不会冲出控制点区间。
-    /// </para>
-    ///
-    /// <para>
-    /// ⚠️ 段长用两点的**实际温度跨度**，不是固定十度 —— 点是可增减、不等距的。
-    /// </para>
-    /// </summary>
-    public static int InterpSmooth(IReadOnlyList<CurvePoint>? curve, double temp, int minDuty, int maxDuty)
-    {
-        var pts = curve is null
-            ? []
-            : curve.OrderBy(p => p.T).ToList();
-
-        if (pts.Count == 0 || !double.IsFinite(temp))
-            return ClampDuty(minDuty, minDuty, maxDuty);
-
-        if (temp <= pts[0].T)
-            return ClampDuty(pts[0].D, minDuty, maxDuty);
-        if (temp >= pts[^1].T)
-            return ClampDuty(pts[^1].D, minDuty, maxDuty);
-
-        for (var i = 0; i + 1 < pts.Count; i++)
-        {
-            var a = pts[i];
-            var b = pts[i + 1];
-            if (a.T <= temp && temp <= b.T)
-            {
-                var span = Math.Max(1e-6, b.T - a.T);
                 var t = (temp - a.T) / span;
+                if (!smooth)
+                    return ClampDuty(a.D + (b.D - a.D) * t, minDuty, maxDuty);
+
                 var tangents = MonotoneTangents(pts);
 
                 var t2 = t * t;
