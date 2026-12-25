@@ -28,5 +28,3 @@ dotnet test ControlCenter/tests/QControl.Tests/QControl.Tests.csproj -c Release 
 普通提交用一行 `type(scope): 中文标题`，例如 `fix(ui): 修复温度缺失时的显示`。按 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md) 说明影响范围。
 
 运行 `python .github/scripts/check_repo.py` 可在本地检查版本徽章、文档链接与已跟踪文件。使用 Python 3.10 或更高版本，无额外依赖。
-
-发布正式版后，GitHub Actions 核对两端标签与附件。若 Gitee 尚未同步，可在同步后手动运行 **Verify release mirror**，填写如 `v0.3.6` 的标签。此检查只读取公开数据，不上传或覆盖文件。
