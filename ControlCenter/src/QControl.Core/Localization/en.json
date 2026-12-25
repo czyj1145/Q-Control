@@ -669,8 +669,8 @@
     "核心频率": "Core clock",
     "显存频率": "VRAM clock",
     "电源状态": "Power state",
-    "超频偏移只在 P0（最高性能档）生效；数字越大越省电": "Overclock offsets only apply in P0 (highest performance state); a larger number means more power saving",
-    "PCIe 当前协商链路与理论单向带宽；上限见「硬件信息」。省电时会掉档": "Current negotiated PCIe link and theoretical one-way bandwidth; limits are under \"Hardware info\". It drops in power-saving states",
+    "NVML · P0 最高性能档": "NVML · P0 = highest performance state",
+    "NVML · 当前协商链路": "NVML · current negotiated link",
     "超频已生效": "Overclock applied",
     "已复位出厂频率": "Factory clocks restored",
     "已开启：但当前偏移是 0，把滑块拖到想要的值点「应用」后才会被记住": "Enabled, but the current offset is 0; drag the sliders to the desired values and click \"Apply\" to remember them",
@@ -4322,6 +4322,15 @@
     "教育版": "Education",
     "企业版": "Enterprise",
     "中文版": "Chinese",
-    "以太网": "Ethernet"
+    "以太网": "Ethernet",
+    "热点": "Hotspot",
+    "封装 DTS · PawnIO": "Package DTS · PawnIO",
+    "EC 固件 RTMP": "EC firmware RTMP",
+    "PDH · 性能比 × 基频": "PDH · perf ratio × base clock",
+    "NVML 核心 · PawnIO 热点": "NVML core · PawnIO hotspot",
+    "NVML · PawnIO 显存温度": "NVML · PawnIO VRAM temp",
+    "WMI 电池": "WMI battery",
+    "psapi 提交量": "psapi commit charge",
+    "WMI 网络计数器": "WMI network counters"
   }
 }

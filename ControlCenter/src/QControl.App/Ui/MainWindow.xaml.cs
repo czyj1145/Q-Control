@@ -79,8 +79,6 @@ public partial class MainWindow : Window
 
     private readonly LocalApi _api;
     private readonly DispatcherTimer _timer;
-    /// <summary>背光页预热的一次性定时器；窗口在 1.2 秒内关掉时必须跟着停。</summary>
-    private DispatcherTimer? _prewarmTimer;
     /// <summary>界面心跳（见 <see cref="UiHeartbeat"/>）：1 秒一跳，给看门狗一条时间戳。</summary>
     private readonly DispatcherTimer _beat;
     /// <summary>「上次崩溃已自动关闭超频 / 降压」的提示只弹一次（每个界面会话）。</summary>
@@ -364,7 +362,6 @@ public partial class MainWindow : Window
             _loadedMs = _openClock.ElapsedMilliseconds;
             _timer.Start();
             OnTick(null, EventArgs.Empty);          // 立刻出一帧，别让用户先看一秒"读取中…"
-            PrewarmBacklight();
             if (themeOverride is null) ShowSilentUpdateResult();
         };
         // 上屏后按真实工作区夹一次：窗口要是比屏幕还大、顶边跑到屏幕上方，
@@ -379,8 +376,6 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _timer.Stop();
-            _prewarmTimer?.Stop();      // 预热还没触发就关窗：别把一个定时器留在已关窗口上
-            _prewarmTimer = null;
             DetachTheme();
         };
         StateChanged += (_, _) =>
@@ -452,33 +447,6 @@ public partial class MainWindow : Window
     }
 
     // ---------------------------------------------------------------- 窗口外观
-
-    /// <summary>
-    /// 空闲预热背光页的柔光遮罩。
-    ///
-    /// 为什么：本程序是**软件渲染**（见 <see cref="UiHost"/>），背光页键盘图的三区柔光
-    /// 要靠一次高斯模糊（6 张遮罩，实测约 50ms）—— 那是一次性成本，但付在"点击侧栏
-    /// 背光"的那一帧上就是肉眼可见的卡。挪到窗口显示后 1.2 秒（此时用户正在看总览页的
-    /// 数字，不会注意），点进去就只剩构建页面本身。
-    /// ⚠️ 只在**还没建过背光页**时预热：建过了说明遮罩早缓存好了，再算一遍纯浪费。
-    /// </summary>
-    private void PrewarmBacklight()
-    {
-        var timer = new DispatcherTimer(DispatcherPriority.Background)
-        {
-            Interval = TimeSpan.FromMilliseconds(1200),
-        };
-        timer.Tick += (_, _) =>
-        {
-            timer.Stop();
-            if (ReferenceEquals(_prewarmTimer, timer)) _prewarmTimer = null;
-            if (_pages.ContainsKey("light")) return;
-            try { Controls.KeyboardView.Prewarm(); }
-            catch { /* 预热失败不影响功能：真进页面时会再算一次 */ }
-        };
-        _prewarmTimer = timer;
-        timer.Start();
-    }
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);

@@ -40,13 +40,46 @@ public sealed partial class AppState
 
     private readonly object _pawnGate = new();
     private PawnIoSensors? _pawn;
+    private PawnIoGpuThermal? _gpuThermal;
     private long _pawnRetryAt;          // 这个时刻之前不再尝试创建
+    private long _gpuThermalRetryAt;
     private int _pawnFailStreak;        // 已建好的实例连续读失败次数
     private volatile bool _pawnProbed;  // 诊断口用：试过没有
     private string? _pawnDetail;        // 上一次为什么不可用（人话）
 
     /// <summary>创建失败后的冷却时间（毫秒）。</summary>
     private const int PawnRetryCooldownMs = 60_000;
+
+    /// <summary>
+    /// 取 NVIDIA GPU 热区读数器（官方 <c>Nvidia.bin</c>）；没有独显 / 驱动不可用 ⇒ null。
+    ///
+    /// 与 <see cref="Pawn()"/> 分开持有的理由：GPU 热区与 CPU 平台无关（AMD + NVIDIA
+    /// 也该能读），且模块加载失败的冷却互不影响。失败同样 60 秒后再试，绝不每拍撞 CreateFile。
+    /// </summary>
+    private PawnIoGpuThermal? GpuThermal()
+    {
+        var cur = _gpuThermal;
+        if (cur is not null) return cur;
+        if (_disposed) return null;
+        if (Environment.TickCount64 < Interlocked.Read(ref _gpuThermalRetryAt)) return null;
+
+        lock (_pawnGate)
+        {
+            if (_gpuThermal is not null) return _gpuThermal;
+            if (_disposed) return null;
+            if (Environment.TickCount64 < _gpuThermalRetryAt) return null;
+
+            var made = PawnIoGpuThermal.TryCreate();
+            if (made is null)
+            {
+                Interlocked.Exchange(ref _gpuThermalRetryAt, Environment.TickCount64 + PawnRetryCooldownMs);
+                return null;
+            }
+            _gpuThermal = made;
+            Console.WriteLine(Loc.T($"[pawnio] GPU 热区就绪：{made.Bdf}（Nvidia.bin）"));
+            return made;
+        }
+    }
 
     /// <summary>
     /// 取一个可用的 PawnIO 读数器；没有就 null。首次调用会真去开设备（要提权），
@@ -109,6 +142,13 @@ public sealed partial class AppState
         {
             // 这条诊断不许发邮箱命令（SMU 只在用户操作 CPU 功耗配置时查询），只报驱动是否可用。
             var opened = PawnIo.Available;
+            var amdReads = new JsonObject();
+            // GPU 热区与 CPU 平台无关：AMD + NVIDIA 的机器同样能读。
+            if (GpuThermal() is { } gpuT)
+            {
+                if (gpuT.HotspotC() is { } ghs) amdReads["gpu_hotspot"] = ghs;
+                if (gpuT.MemTempC() is { } gmt) amdReads["gpu_mem_temp"] = gmt;
+            }
             return new JsonObject
             {
                 ["ok"] = opened,
@@ -116,8 +156,9 @@ public sealed partial class AppState
                 ["detail"] = opened ? "PawnIO 可用。AMD 温度取自 EC，功耗取自 Windows 能量计。SMU 仅在 CPU 功耗配置中按需查询。"
                                     : PawnIo.LastError,
                 ["lib"] = PawnIo.LibPath,
+                ["gpu_thermal_bdf"] = _gpuThermal?.Bdf,
                 ["amd_cpu_supported"] = AmdPptSupported,
-                ["reads"] = new JsonObject(),
+                ["reads"] = amdReads,
             };
         }
         var (probed, ready, detail) = PawnState();
@@ -136,6 +177,11 @@ public sealed partial class AppState
                 reads["pl2"] = pl.Pl2;
             }
         }
+        if (GpuThermal() is { } gpuThermal)
+        {
+            if (gpuThermal.HotspotC() is { } ghs) reads["gpu_hotspot"] = ghs;
+            if (gpuThermal.MemTempC() is { } gmt) reads["gpu_mem_temp"] = gmt;
+        }
 
         return new JsonObject
         {
@@ -145,6 +191,7 @@ public sealed partial class AppState
             ["lib"] = PawnIo.LibPath,
             ["tjmax"] = pawn?.TjMax is { } tj && tj > 0 ? tj : null,
             ["pch_route"] = pawn?.PchRoute is { } r && r > 0 ? r : null,
+            ["gpu_thermal_bdf"] = _gpuThermal?.Bdf,
             ["reads"] = reads,
         };
     }
