@@ -52,68 +52,75 @@ public static class ReleaseFeed
                                 out ReleaseInfo? info, out string? error)
     {
         info = null;
+        using var doc = ParseDocument(json, out error);
+        return doc is not null && TryReadRelease(doc.RootElement, repoUrl, out info, out error);
+    }
+
+    private static JsonDocument? ParseDocument(string json, out string? error)
+    {
         error = null;
 
         if (string.IsNullOrWhiteSpace(json))
         {
             error = "更新源返回了空内容";
-            return false;
+            return null;
         }
 
-        JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(json);
+            return JsonDocument.Parse(json);
         }
         catch (JsonException)
         {
             // 公司代理 / 运营商劫持最典型的表现：200 + 一段 HTML 登录页。
             // 文案要短：这句会出现在半幅卡的一行说明里，太长会在末尾甩出孤字。
             error = "返回的不是 JSON（可能被代理或防火墙拦截）";
+            return null;
+        }
+    }
+
+    private static bool TryReadRelease(JsonElement root, string repoUrl,
+                                       out ReleaseInfo? info, out string? error)
+    {
+        info = null;
+        error = null;
+        if (root.ValueKind != JsonValueKind.Object)
+        {
+            error = "更新源返回的 JSON 不是对象";
             return false;
         }
 
-        using (doc)
+        // 上游的拒绝理由（GitHub: {"message":"Not Found"}；Gitee: {"error":"..."}）
+        var upstream = Str(root, "message") ?? Str(root, "error") ?? Str(root, "error_description");
+
+        var tag = Str(root, "tag_name");
+        if (string.IsNullOrWhiteSpace(tag))
         {
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                error = "更新源返回的 JSON 不是对象";
-                return false;
-            }
-
-            // 上游的拒绝理由（GitHub: {"message":"Not Found"}；Gitee: {"error":"..."}）
-            var upstream = Str(root, "message") ?? Str(root, "error") ?? Str(root, "error_description");
-
-            var tag = Str(root, "tag_name");
-            if (string.IsNullOrWhiteSpace(tag))
-            {
-                error = string.IsNullOrWhiteSpace(upstream)
-                    ? "更新源里没有版本号（tag_name 缺失）"
-                    : $"更新源拒绝：{upstream}";
-                return false;
-            }
-            tag = tag.Trim();
-
-            // 发布页地址：GitHub 给 html_url；Gitee 不给，得自己拼
-            var url = Str(root, "html_url");
-            if (string.IsNullOrWhiteSpace(url))
-                url = $"{repoUrl.TrimEnd('/')}/releases/tag/{tag}";
-
-            var published = Str(root, "published_at") ?? Str(root, "created_at");
-
-            var prerelease = Bool(root, "prerelease") ?? Bool(root, "is_prerelease") ?? false;
-
-            info = new ReleaseInfo(
-                Tag: tag,
-                Name: Str(root, "name"),
-                Notes: Str(root, "body") ?? Str(root, "description"),
-                Url: url!,
-                PublishedAt: published,
-                Prerelease: prerelease,
-                Assets: ReadAssets(root));
-            return true;
+            error = string.IsNullOrWhiteSpace(upstream)
+                ? "更新源里没有版本号（tag_name 缺失）"
+                : $"更新源拒绝：{upstream}";
+            return false;
         }
+        tag = tag.Trim();
+
+        // 发布页地址：GitHub 给 html_url；Gitee 不给，得自己拼
+        var url = Str(root, "html_url");
+        if (string.IsNullOrWhiteSpace(url))
+            url = $"{repoUrl.TrimEnd('/')}/releases/tag/{tag}";
+
+        var published = Str(root, "published_at") ?? Str(root, "created_at");
+
+        var prerelease = Bool(root, "prerelease") ?? Bool(root, "is_prerelease") ?? false;
+
+        info = new ReleaseInfo(
+            Tag: tag,
+            Name: Str(root, "name"),
+            Notes: Str(root, "body") ?? Str(root, "description"),
+            Url: url!,
+            PublishedAt: published,
+            Prerelease: prerelease,
+            Assets: ReadAssets(root));
+        return true;
     }
 
     /// <summary>
@@ -123,65 +130,44 @@ public static class ReleaseFeed
     /// 改了什么 —— 中间那两版的改动永远不会出现在更新说明里。列表接口一次就能把这几版
     /// 全拿回来（正文都在里面），于是弹窗可以按版本分节列出来。
     ///
-    /// 宽容但不猜：数组里某一项缺 tag 就跳过它（其余照收）；整段不是数组 = 失败。
+    /// 宽容但不猜：数组里某一项缺 tag 就跳过它（其余照收）；也接受单个发布对象。
     /// </summary>
     public static bool TryParseList(FeedKind kind, string json, string repoUrl,
                                     out IReadOnlyList<ReleaseInfo> list, out string? error)
     {
         list = [];
-        error = null;
+        using var doc = ParseDocument(json, out error);
+        if (doc is null) return false;
 
-        if (string.IsNullOrWhiteSpace(json))
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Array)
         {
-            error = "更新源返回了空内容";
+            // 某些源在没发布过的时候回一个对象（错误说明）：照单条发布再试一次，
+            // 能认就认，认不出就按失败报 —— 列表功能挂了不该让"有没有新版"跟着挂。
+            if (TryReadRelease(root, repoUrl, out var single, out error) && single is not null)
+            {
+                list = [single];
+                return true;
+            }
+            error ??= "更新源返回的不是发布列表";
             return false;
         }
 
-        JsonDocument doc;
-        try
+        var found = new List<ReleaseInfo>();
+        foreach (var item in root.EnumerateArray())
         {
-            doc = JsonDocument.Parse(json);
+            if (TryReadRelease(item, repoUrl, out var info, out _) && info is not null)
+                found.Add(info);
         }
-        catch (JsonException)
+
+        if (found.Count == 0)
         {
-            error = "返回的不是 JSON（可能被代理或防火墙拦截）";
+            error = "发布列表里没有带版本号的条目";
             return false;
         }
 
-        using (doc)
-        {
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Array)
-            {
-                // 某些源在没发布过的时候回一个对象（错误说明）：照单条发布再试一次，
-                // 能认就认，认不出就按失败报 —— 列表功能挂了不该让"有没有新版"跟着挂。
-                if (TryParse(kind, json, repoUrl, out var single, out error) && single is not null)
-                {
-                    list = [single];
-                    return true;
-                }
-                error ??= "更新源返回的不是发布列表";
-                return false;
-            }
-
-            var found = new List<ReleaseInfo>();
-            foreach (var item in root.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object) continue;
-                // 复用单条解析：把元素原文再解析一遍（每个元素都要过同一套字段回退规则）
-                if (TryParse(kind, item.GetRawText(), repoUrl, out var info, out _) && info is not null)
-                    found.Add(info);
-            }
-
-            if (found.Count == 0)
-            {
-                error = "发布列表里没有带版本号的条目";
-                return false;
-            }
-
-            list = found;
-            return true;
-        }
+        list = found;
+        return true;
     }
 
     private static IReadOnlyList<ReleaseAsset> ReadAssets(JsonElement root)

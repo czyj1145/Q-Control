@@ -192,6 +192,19 @@ public sealed class UpdateVersionTests
     }
 
     [Fact]
+    public void 发布列表_忽略非对象并保留旧版附件字段()
+    {
+        const string json = """
+            [null, 42, [], {"tag_name":" v1 ", "attach_files":[{"filename":"app.zip","download_url":"link"}]}]
+            """;
+        Assert.True(ReleaseFeed.TryParseList(FeedKind.Gitee, json, Repo, out var list, out var error));
+        Assert.Null(error);
+        var release = Assert.Single(list);
+        Assert.Equal("v1", release.Tag);
+        Assert.Equal(new ReleaseAsset("app.zip", 0, "link"), Assert.Single(release.Assets));
+    }
+
+    [Fact]
     public void 发布列表_空数组算失败()
     {
         Assert.False(ReleaseFeed.TryParseList(FeedKind.GitHub, "[]", Repo, out var list, out var err));
