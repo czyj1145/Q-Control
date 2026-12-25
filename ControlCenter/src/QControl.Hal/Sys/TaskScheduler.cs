@@ -82,60 +82,34 @@ public static class TaskScheduler
     /// </summary>
     public static (bool Exists, bool? Enabled, string? Exe, string? WorkDir) QueryTarget(
         string folder, string name)
-    {
-        try
+        => ReadTask<(bool, bool?, string?, string?)>(folder, name, task =>
         {
-            var type = Type.GetTypeFromProgID("Schedule.Service");
-            if (type is null) return (false, null, null, null);
+            var enabled = (bool)task.Enabled;
 
-            dynamic svc = Activator.CreateInstance(type)!;
+            string? exe = null, workDir = null;
             try
             {
-                svc.Connect();
-                dynamic dir = svc.GetFolder(folder);
-                dynamic task = dir.GetTask(name);
-                var enabled = (bool)task.Enabled;
-
-                string? exe = null, workDir = null;
-                try
+                dynamic actions = task.Definition.Actions;
+                if ((int)actions.Count >= 1)
                 {
-                    dynamic actions = task.Definition.Actions;
-                    if ((int)actions.Count >= 1)
+                    dynamic first = actions.Item(1);
+                    // 只认 Exec（TASK_ACTION_EXEC = 0）：其余类型本项目不产生，按读不到处理
+                    if ((short)first.Type == 0)
                     {
-                        dynamic first = actions.Item(1);
-                        // 只认 Exec（TASK_ACTION_EXEC = 0）：其余类型本项目不产生，按读不到处理
-                        if ((short)first.Type == 0)
-                        {
-                            var path = (string)first.Path;
-                            exe = string.IsNullOrWhiteSpace(path) ? null : path;
-                            var wd = (string)first.WorkingDirectory;
-                            workDir = string.IsNullOrWhiteSpace(wd) ? null : wd;
-                        }
+                        var path = (string)first.Path;
+                        exe = string.IsNullOrWhiteSpace(path) ? null : path;
+                        var wd = (string)first.WorkingDirectory;
+                        workDir = string.IsNullOrWhiteSpace(wd) ? null : wd;
                     }
                 }
-                catch
-                {
-                    // 安全描述符读不到：exe / workDir 保持 null（= 不知道），不影响存在性结论
-                }
-
-                return (true, enabled, exe, workDir);
             }
-            finally
+            catch
             {
-                // COM 对象没有 IDisposable；显式放掉引用让 RCW 尽快释放。
-                // ⚠️ 释放失败必须吞掉：finally 里一抛，外层 catch 会把已经查到的
-                //    "任务存在 + 目标 exe 在不在"整个改写成"任务不存在"，
-                //    于是装着原厂的机器被判成 Absent、白丢一次引导（2026-12-08）。
-                try { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(svc); }
-                catch { /* 结论已经拿到，释放失败不改变它 */ }
+                // 安全描述符读不到：exe / workDir 保持 null（= 不知道），不影响存在性结论
             }
-        }
-        catch
-        {
-            // 目录不存在 / 任务不存在 / COM 不可用（非交互会话）—— 一律按"不存在"处理
-            return (false, null, null, null);
-        }
-    }
+
+            return (true, enabled, exe, workDir);
+        });
 
     // ------------------------------------------------------------ 读动作（迁移用）
 
@@ -149,17 +123,8 @@ public static class TaskScheduler
     ///    那种情况按"读不到"处理，调用方会跳过修复而不是乱改。
     /// </summary>
     public static (string? Exe, string? Args) ActionCommand(string folder, string name)
-    {
-        object? com = null;
-        try
+        => ReadTask<(string?, string?)>(folder, name, task =>
         {
-            var type = Type.GetTypeFromProgID("Schedule.Service");
-            if (type is null) return (null, null);
-
-            dynamic svc = Activator.CreateInstance(type)!;
-            com = (object)svc;
-            svc.Connect();
-            dynamic task = svc.GetFolder(folder).GetTask(name);
             dynamic actions = task.Definition.Actions;
             if ((int)actions.Count < 1) return (null, null);
 
@@ -171,20 +136,7 @@ public static class TaskScheduler
             var args = (string)first.Arguments;
             return (string.IsNullOrWhiteSpace(exe) ? null : exe,
                     string.IsNullOrWhiteSpace(args) ? null : args);
-        }
-        catch
-        {
-            return (null, null);
-        }
-        finally
-        {
-            if (com is not null)
-            {
-                try { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(com); }
-                catch { /* 释放失败不影响结果 */ }
-            }
-        }
-    }
+        });
 
     // ------------------------------------------------------------ 读设置（补策略用）
 
@@ -199,32 +151,11 @@ public static class TaskScheduler
     ///    否则调用方会把它当成"没设置"而去做需要管理员的整段重写。
     /// </summary>
     public static (int? Count, string? Interval) RestartPolicy(string folder, string name)
-    {
-        object? com = null;
-        try
+        => ReadTask<(int?, string?)>(folder, name, task =>
         {
-            var type = Type.GetTypeFromProgID("Schedule.Service");
-            if (type is null) return (null, null);
-
-            dynamic svc = Activator.CreateInstance(type)!;
-            com = (object)svc;
-            svc.Connect();
-            dynamic settings = svc.GetFolder(folder).GetTask(name).Definition.Settings;
+            dynamic settings = task.Definition.Settings;
             return ((int)settings.RestartCount, (string?)settings.RestartInterval);
-        }
-        catch
-        {
-            return (null, null);
-        }
-        finally
-        {
-            if (com is not null)
-            {
-                try { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(com); }
-                catch { /* 释放失败不影响结果 */ }
-            }
-        }
-    }
+        });
 
     /// <summary>
     /// 读任务的「系统不再空闲时停止」（`StopOnIdleEnd`）。读不到返回 `null`（= 不知道）。
@@ -241,31 +172,39 @@ public static class TaskScheduler
     /// 普通权限可能被拒 —— 那种情况必须回 `null`，不能回 false。
     /// </summary>
     public static bool? StopOnIdleEnd(string folder, string name)
+        => ReadTask<bool?>(folder, name, task =>
+        {
+            dynamic settings = task.Definition.Settings;
+            // ⚠️ `StopOnIdleEnd` 在 **`IdleSettings` 子对象**上，不是 Settings 的直接属性
+            //    （直接取会抛 RuntimeBinderException，被 catch 吞成 null —— 2026-12-04 踩过）
+            return (bool)settings.IdleSettings.StopOnIdleEnd;
+        });
+
+    // COM 不可用、任务不存在或读取失败时，各查询都返回对应类型的默认值。
+    private static T ReadTask<T>(string folder, string name, Func<dynamic, T> read)
     {
         object? com = null;
         try
         {
             var type = Type.GetTypeFromProgID("Schedule.Service");
-            if (type is null) return null;
-
+            if (type is null) return default!;
             dynamic svc = Activator.CreateInstance(type)!;
             com = (object)svc;
             svc.Connect();
-            dynamic settings = svc.GetFolder(folder).GetTask(name).Definition.Settings;
-            // ⚠️ `StopOnIdleEnd` 在 **`IdleSettings` 子对象**上，不是 Settings 的直接属性
-            //    （直接取会抛 RuntimeBinderException，被 catch 吞成 null —— 2026-12-04 踩过）
-            return (bool)settings.IdleSettings.StopOnIdleEnd;
+            object task = svc.GetFolder(folder).GetTask(name);
+            return read(task);
         }
         catch
         {
-            return null;
+            return default!;
         }
         finally
         {
+            // 释放失败不能把已经查到的任务误判为不存在。
             if (com is not null)
             {
                 try { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(com); }
-                catch { /* 释放失败不影响结果 */ }
+                catch { }
             }
         }
     }
