@@ -19,7 +19,7 @@
 | 风扇和 EC 控制 | [命令表](../ControlCenter/src/QControl.Core/Model/CmdTable.cs)、[硬件访问层](../ControlCenter/src/QControl.Hal/Ec/EcHal.cs) | 保留写入门禁、温控和交还固件流程。见[协议](PROTOCOL.md) |
 | 配置持久化 | [ModelStore](../ControlCenter/src/QControl.Core/Model/ModelStore.cs)、[默认种子](../ControlCenter/model.seed.json) | 区分发布默认值和用户运行时配置，勿提交本机 model.json |
 | 更新与打包 | [更新检查](../ControlCenter/src/QControl.App/Updates/UpdateChecker.cs)、[打包脚本](../ControlCenter/scripts/pack-release.ps1) | [VERSION](../ControlCenter/VERSION) 是版本来源，两种包的默认配置须一致 |
-| 验证与发布 | [持续集成](../.github/workflows/ci.yml)、[镜像核验](../.github/workflows/mirror.yml) | 编译和测试不代替真机复核。发布后核对标签对应的提交以及两端安装包、绿色版的 SHA-256 |
+| 验证与发布 | [持续集成](../.github/workflows/ci.yml) | 编译和测试不代替真机复核 |
 
 ## 配置与日志位置
 
