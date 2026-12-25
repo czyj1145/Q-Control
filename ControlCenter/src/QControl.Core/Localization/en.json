@@ -4327,7 +4327,7 @@
     "封装 DTS · PawnIO": "Package DTS · PawnIO",
     "EC 固件 RTMP": "EC firmware RTMP",
     "PDH · 性能比 × 基频": "PDH · perf ratio × base clock",
-    "NVML 核心 · PawnIO 热点": "NVML core · PawnIO hotspot",
+    "NVML 核心 · 显卡热点": "NVML core · GPU hotspot",
     "NVML · PawnIO 显存温度": "NVML · PawnIO VRAM temp",
     "WMI 电池": "WMI battery",
     "psapi 提交量": "psapi commit charge",

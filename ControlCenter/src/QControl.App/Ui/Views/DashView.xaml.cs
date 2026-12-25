@@ -65,7 +65,7 @@ public partial class DashView : UserControl
         CpuPct.ToolTip = "Windows GetSystemTimes";
         CpuRing.ToolTip = CpuPct.ToolTip;
 
-        _gpuTemp.Root.ToolTip = Loc.T("NVML 核心 · PawnIO 热点");
+        _gpuTemp.Root.ToolTip = Loc.T("NVML 核心 · 显卡热点");
         _gpuPower.Root.ToolTip = "NVML";
         _gpuClock.Root.ToolTip = "NVML";
         _gpuVram.Root.ToolTip = Loc.T("NVML · PawnIO 显存温度");

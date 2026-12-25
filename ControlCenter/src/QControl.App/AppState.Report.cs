@@ -962,7 +962,7 @@ public sealed partial class AppState
         // PawnIO 读数器持有两个已加载模块的设备句柄（IntelMSR / IntelPCHThermal）：
         // 不在这里释放的话，每次自检 / 退出都会把原生句柄留给终结器，长时间运行还会与
         // 重装驱动抢设备。锁内清空字段，防止残留的 HTTP / 采样调用拿到已释放的实例。
-        try { lock (_pawnGate) { _pawn?.Dispose(); _pawn = null; _gpuThermal?.Dispose(); _gpuThermal = null; } } catch { /* 退出路径不抛 */ }
+        try { lock (_pawnGate) { _pawn?.Dispose(); _pawn = null; _gpuThermal?.Dispose(); _gpuThermal = null; _nvApiHotspot?.Dispose(); _nvApiHotspot = null; } } catch { /* 退出路径不抛 */ }
         _fan.Dispose();
         _sensors.Dispose();
         _ec.Dispose();

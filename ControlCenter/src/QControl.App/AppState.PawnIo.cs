@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using QControl.Hal.Nvml;
 using QControl.Hal.PawnIo;
 
 namespace QControl.App;
@@ -41,8 +42,10 @@ public sealed partial class AppState
     private readonly object _pawnGate = new();
     private PawnIoSensors? _pawn;
     private PawnIoGpuThermal? _gpuThermal;
+    private NvApiHotspot? _nvApiHotspot;
     private long _pawnRetryAt;          // 这个时刻之前不再尝试创建
     private long _gpuThermalRetryAt;
+    private long _nvApiRetryAt;
     private int _pawnFailStreak;        // 已建好的实例连续读失败次数
     private volatile bool _pawnProbed;  // 诊断口用：试过没有
     private string? _pawnDetail;        // 上一次为什么不可用（人话）
@@ -79,6 +82,47 @@ public sealed partial class AppState
             Console.WriteLine(Loc.T($"[pawnio] GPU 热区就绪：{made.Bdf}（Nvidia.bin）"));
             return made;
         }
+    }
+
+    /// <summary>
+    /// 取 50 系之前 NVIDIA 独显的热点读数器（驱动自带 <c>nvapi64.dll</c>）。
+    /// 只有 PawnIO GB20x 热区没命中（即不是 50 系）时才尝试；失败同样 60 秒冷却。
+    /// ⚠️ GB20x 一旦命中就绝不调用本类：50 系的 NVAPI 私有热通道已被锁定，
+    ///    槽位 9 返回的是核心温度，拿它当热点会报出偏低的假值。
+    /// </summary>
+    private NvApiHotspot? LegacyGpuHotspot()
+    {
+        if (_gpuThermal is not null) return null;
+        var cur = _nvApiHotspot;
+        if (cur is not null) return cur;
+        if (_disposed) return null;
+        if (Environment.TickCount64 < Interlocked.Read(ref _nvApiRetryAt)) return null;
+
+        lock (_pawnGate)
+        {
+            if (_gpuThermal is not null) return null;
+            if (_nvApiHotspot is not null) return _nvApiHotspot;
+            if (_disposed) return null;
+            if (Environment.TickCount64 < _nvApiRetryAt) return null;
+
+            var made = NvApiHotspot.TryCreate();
+            if (made is null)
+            {
+                Interlocked.Exchange(ref _nvApiRetryAt, Environment.TickCount64 + PawnRetryCooldownMs);
+                return null;
+            }
+            _nvApiHotspot = made;
+            Console.WriteLine(Loc.T($"[nvapi] GPU 热点就绪：bus {made.Bus}（nvapi64.dll）"));
+            return made;
+        }
+    }
+
+    /// <summary>GPU 热点温度（℃）与来源：50 系走 PawnIO 热区，之前的 NVIDIA 卡走 NVAPI 私有热通道。</summary>
+    private (double? Value, string? Source) GpuHotspot()
+    {
+        if (GpuThermal()?.HotspotC() is { } pawn) return (pawn, "pawnio");
+        if (LegacyGpuHotspot()?.HotspotC() is { } nvapi) return (nvapi, "nvapi");
+        return (null, null);
     }
 
     /// <summary>
@@ -144,11 +188,9 @@ public sealed partial class AppState
             var opened = PawnIo.Available;
             var amdReads = new JsonObject();
             // GPU 热区与 CPU 平台无关：AMD + NVIDIA 的机器同样能读。
-            if (GpuThermal() is { } gpuT)
-            {
-                if (gpuT.HotspotC() is { } ghs) amdReads["gpu_hotspot"] = ghs;
-                if (gpuT.MemTempC() is { } gmt) amdReads["gpu_mem_temp"] = gmt;
-            }
+            var (amdHotspot, amdHotspotSrc) = GpuHotspot();
+            if (amdHotspot is { } amdhs) amdReads["gpu_hotspot"] = amdhs;
+            if (GpuThermal()?.MemTempC() is { } amdmt) amdReads["gpu_mem_temp"] = amdmt;
             return new JsonObject
             {
                 ["ok"] = opened,
@@ -157,6 +199,7 @@ public sealed partial class AppState
                                     : PawnIo.LastError,
                 ["lib"] = PawnIo.LibPath,
                 ["gpu_thermal_bdf"] = _gpuThermal?.Bdf,
+                ["gpu_hotspot_source"] = amdHotspotSrc,
                 ["amd_cpu_supported"] = AmdPptSupported,
                 ["reads"] = amdReads,
             };
@@ -177,11 +220,9 @@ public sealed partial class AppState
                 reads["pl2"] = pl.Pl2;
             }
         }
-        if (GpuThermal() is { } gpuThermal)
-        {
-            if (gpuThermal.HotspotC() is { } ghs) reads["gpu_hotspot"] = ghs;
-            if (gpuThermal.MemTempC() is { } gmt) reads["gpu_mem_temp"] = gmt;
-        }
+        var (hotspot, hotspotSrc) = GpuHotspot();
+        if (hotspot is { } ghs) reads["gpu_hotspot"] = ghs;
+        if (GpuThermal()?.MemTempC() is { } gmt) reads["gpu_mem_temp"] = gmt;
 
         return new JsonObject
         {
@@ -192,6 +233,7 @@ public sealed partial class AppState
             ["tjmax"] = pawn?.TjMax is { } tj && tj > 0 ? tj : null,
             ["pch_route"] = pawn?.PchRoute is { } r && r > 0 ? r : null,
             ["gpu_thermal_bdf"] = _gpuThermal?.Bdf,
+            ["gpu_hotspot_source"] = hotspotSrc,
             ["reads"] = reads,
         };
     }

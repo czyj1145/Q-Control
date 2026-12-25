@@ -190,7 +190,7 @@ public sealed class StatusGpuDto
 {
     [JsonPropertyName("available")] public bool? Available { get; init; }
     [JsonPropertyName("clock")] public double? Clock { get; init; }
-    /// <summary>GPU 热点温度（℃）：官方 PawnIO Nvidia.bin 的 channel 0，GB20x 有效。</summary>
+    /// <summary>GPU 热点温度（℃）：50 系取 PawnIO Nvidia.bin 的 channel 0，之前的卡取 NVAPI 热通道槽位 9。</summary>
     [JsonPropertyName("hotspot")] public double? Hotspot { get; init; }
     /// <summary>显存温度（℃）：48 路显存传感器里的最高有效值。</summary>
     [JsonPropertyName("mem_temp")] public double? MemTemp { get; init; }

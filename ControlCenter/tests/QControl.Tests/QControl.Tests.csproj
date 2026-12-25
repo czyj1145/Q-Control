@@ -31,6 +31,7 @@
     <Compile Include="..\..\src\QControl.Hal\Sys\ProcessMatch.cs" Link="Sys\ProcessMatch.cs" />
     <Compile Include="..\..\src\QControl.Hal\Wmi\WmiWorker.cs" Link="Wmi\WmiWorker.cs" />
     <Compile Include="..\..\src\QControl.Hal\PawnIo\GpuThermalDecode.cs" Link="PawnIo\GpuThermalDecode.cs" />
+    <Compile Include="..\..\src\QControl.Hal\Nvml\NvApiHotspotDecode.cs" Link="Nvml\NvApiHotspotDecode.cs" />
     <Compile Include="..\..\src\Shared\UpdateHandoff.cs" Link="Shared\UpdateHandoff.cs" />
     <!-- 卸载前读/清原厂抑制配置的解析逻辑（安装器是 net48，不能直接引主程序）。 -->
     <Compile Include="..\..\src\Shared\VendorRelease.cs" Link="Shared\VendorRelease.cs" />

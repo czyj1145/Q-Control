@@ -2559,7 +2559,7 @@ public partial class PerfView : UserControl
         _ocRows["pcie"] = UiKit.MakeKv(OcLive, "PCIe");
 
         // 数据来源描述：悬停整行即见，统一「来源 · 简短补充」格式。
-        _ocRows["temp"].Root.ToolTip = Loc.T("NVML 核心 · PawnIO 热点");
+        _ocRows["temp"].Root.ToolTip = Loc.T("NVML 核心 · 显卡热点");
         _ocRows["power"].Root.ToolTip = "NVML";
         _ocRows["clock"].Root.ToolTip = "NVML";
         _ocRows["mem"].Root.ToolTip = "NVML";

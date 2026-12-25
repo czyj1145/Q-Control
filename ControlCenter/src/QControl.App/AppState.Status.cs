@@ -498,18 +498,21 @@ public sealed partial class AppState
             if (pawn?.CpuVoltageV() is { } cv) cpu["voltage"] = cv;
         }
 
-        // ---- GPU 热点 / 显存温度（官方 PawnIO Nvidia.bin，只读）----
-        // NVML / nvidia-smi 在本机 50 系上只有核心温度，没有热点与显存结温；
-        // 官方 Nvidia.bin 按 GB20x 芯片白名单读 BAR0 热区寄存器与显存传感器。
+        // ---- GPU 热点 / 显存温度（只读）----
+        // NVML / nvidia-smi 对 GeForce 只有核心温度，没有热点与显存结温。
+        //   · 50 系（GB20x）：官方 PawnIO Nvidia.bin 按芯片白名单读 BAR0 + 0xAD0A90
+        //     的 6 路热区寄存器（channel 0 = 热点）与 BAR0 + 0x900000 的显存传感器；
+        //   · 50 系之前（Pascal/Turing/Ampere/Ada）：PawnIO 的热区白名单不放行，
+        //     改走驱动自带 nvapi64.dll 的私有热通道 0x65FE3AAD（槽位 9 = 热点）；
+        //     50 系的同一通道已被锁定为 0xFF00，所以两条路互不重叠。
         // 读不到就整键不出现（界面隐藏），绝不给 0 或上次的值顶替。
         if (snap["gpu"] is JsonObject gpu
             && gpu["available"] is JsonValue av && av.TryGetValue<bool>(out var gpuOk) && gpuOk)
         {
             try
             {
-                var thermal = GpuThermal();
-                if (thermal?.HotspotC() is { } hs) gpu["hotspot"] = hs;
-                if (thermal?.MemTempC() is { } mt) gpu["mem_temp"] = mt;
+                if (GpuHotspot().Value is { } hs) gpu["hotspot"] = hs;
+                if (GpuThermal()?.MemTempC() is { } mt) gpu["mem_temp"] = mt;
             }
             catch { /* 单路读失败只让这两个键缺席，不影响这一帧其它段 */ }
         }
@@ -783,10 +786,10 @@ public sealed partial class AppState
     /// `hwmon` 段：电池充放电功率 / 虚拟内存 —— **两项都是原生读数**。
     ///
     /// 这里不再有 GPU 那两项：
-    ///   · 显存温度与热点温度现在走 `gpu.mem_temp` / `gpu.hotspot`（官方 PawnIO
-    ///     `Nvidia.bin`，见 BuildSnapshot），不再放在 hwmon；GPU 核心电压仍无原生来源
-    ///     （`nvidia-smi` 的 `temperature.memory` 在笔记本 50 系上返回 N/A，NVML 只有
-    ///     核心温度，NVAPI 私有口不在我们手里）⇒ 按项目规矩整键不出现、界面隐藏；
+    ///   · 显存温度与热点温度现在走 `gpu.mem_temp` / `gpu.hotspot`（热点：50 系走官方
+    ///     PawnIO `Nvidia.bin`，之前的卡走 NVAPI 私有热通道；显存仅 GB20x 有，见 BuildSnapshot），
+    ///     不再放在 hwmon；GPU 核心电压仍无原生来源（`nvidia-smi` 的 `temperature.memory`
+    ///     在笔记本 50 系上返回 N/A，NVML 只有核心温度）⇒ 按项目规矩整键不出现、界面隐藏；
     ///   · 电池功率 —— `battery` 段本来就有（`root\wmi BatteryStatus` 的 `Rate`）；
     ///   · 虚拟内存 —— `psapi!GetPerformanceInfo` 的 commit charge。
     /// </summary>
