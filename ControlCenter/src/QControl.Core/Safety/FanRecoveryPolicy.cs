@@ -56,6 +56,11 @@ public sealed record FanRecoveryDecision(FanRecoveryAction Action, FanRecoveryRe
 /// </summary>
 public static class FanRecoveryPolicy
 {
+    /// <summary>只有本轮代理已应答、仍存活且租约存在时，才能开始写入。</summary>
+    public static bool CanTakeOver(WaitHandle ready, int timeoutMs, Func<bool> alive, Func<bool> leased)
+        => ready.WaitOne(timeoutMs) && alive() && leased();
+
+
     /// <summary>租约心跳超过这个时长没续，就认为主进程卡死。</summary>
     public const int HeartbeatStaleMs = 12_000;
 

@@ -85,14 +85,16 @@ public sealed partial class AppState : IDisposable
     public int FanRpmScale => _rpmScale?.ScaleFor(_fanMemoKey) ?? FanRpmScaleMemo.DefaultScale;
 
     /// <summary>
-    /// 风扇接管租约文件（`state\fan-lease.json`）。只要 EC 的 `DutyApplied` 非空就落盘并每 10 秒
+    /// 风扇接管租约文件（`state\fan-lease.json`）。在首次接管写入前落盘并每 5 秒
     /// 续期；正常交回后删除。上次进程被强杀/崩溃没来得及交回时，下次启动先读它并把风扇交回固件。
     /// </summary>
     private readonly string? _fanLeasePath;
     private bool _fanLeaseOwned;
     private long _fanLeaseWrittenAt;
     private Process? _fanRecoveryAgent;
-    private long _fanRecoveryAgentAt;
+    private readonly object _leaseLock = new();
+    private bool _agentReady;
+    private EventWaitHandle? _pendingReady;
 
     /// <summary>
     /// 「这台机器哪些显卡模式被固件接受过」的跨重启备忘（`&lt;配置目录&gt;\state\gfx-modes.json`）。
@@ -452,7 +454,11 @@ public sealed partial class AppState : IDisposable
         io.GateHard = () => _shuttingDown ? ShutdownReason : _ecBlock;
         io.Gate = () => _ecBlock ?? UntrustedEcNote();
 
-        _ec = new EcHal(io, () => Current, _model);
+        _ec = new EcHal(io, () => Current, _model)
+        {
+            BeforeFanTakeover = PrepareFanLease,
+            AfterFanRelease = CompleteFanRelease,
+        };
         // 固件读 0x0200 会把 0x0206 置 1（真机实测）：正常运行轮询要在非接管时恢复自动；
         // 一键采集/观察期间保持纯读，避免额外写干扰采样与原厂帧。
         _ec.StatusSideEffectGuard = () => !Adopting && !Observing && AdoptStep == 0;
@@ -933,85 +939,103 @@ public sealed partial class AppState : IDisposable
         try { _fan.Start(); } catch { /* 自愈失败静默等下一轮 */ }
     }
 
-    /// <summary>
-    /// 把"当前 EC 里还有我们写的 UFA"写成租约文件（10 秒续期一次）。正常交回后删掉。
-    /// 覆盖 UFA / 手动 / 最大转速三条写入口，不依赖曲线是否在跑。
-    /// </summary>
-    private void SyncFanLease()
+    private void PrepareFanLease(bool maximum)
     {
-        if (_fanLeasePath is null) return;
-        var owned = _ec.DutyApplied is not null || _ec.OemFanMax;
-        if (!owned)
+        lock (_leaseLock)
         {
-            if (_fanLeaseOwned || File.Exists(_fanLeasePath))
+            if (_fanLeasePath is null) throw new WriteDeniedException("风扇恢复租约路径不可用");
+            if (_fanLeaseOwned && _agentReady && _fanRecoveryAgent is { HasExited: false }
+                && Environment.TickCount64 - _fanLeaseWrittenAt < 10000 && File.Exists(_fanLeasePath)) return;
+            bool existing = _fanLeaseOwned || File.Exists(_fanLeasePath);
+            if (!existing) _agentReady = false;
+            try
             {
-                try { if (File.Exists(_fanLeasePath)) File.Delete(_fanLeasePath); } catch { }
-                _fanLeaseOwned = false;
+                EnsureRecovery(maximum);
             }
-            return;
-        }
-
-        var now = Environment.TickCount64;
-        if (_fanLeaseOwned && now - _fanLeaseWrittenAt < 5_000) return;
-        try
-        {
-            var dir = Path.GetDirectoryName(_fanLeasePath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            var lease = new JsonObject
+            catch (Exception e)
             {
-                ["pid"] = Environment.ProcessId,
-                ["device"] = Current.Id,
-                ["mode"] = _ec.OemFanMax ? "oem-max" : (_fan.Running ? "curve" : "manual"),
-                ["at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-                ["duty_cpu"] = _ec.AppliedDutyAt(0),
-                ["duty_gpu"] = _ec.AppliedDutyAt(1),
-            };
-            File.WriteAllText(_fanLeasePath, lease.ToJsonString());
-            _fanLeaseOwned = true;
-            _fanLeaseWrittenAt = now;
-            EnsureFanRecoveryAgent();
-        }
-        catch
-        {
-            // 租约文件写失败不影响控制；最坏下次启动不做残留交回。
+                if (!existing) CompleteFanRelease();
+                throw new WriteDeniedException("风扇恢复代理未就绪，已暂停接管：" + e.Message);
+            }
         }
     }
 
-    /// <summary>租约存在期间保证有一个独立恢复代理子进程；同步心跳每 5 秒续期一次租约。</summary>
-    private void EnsureFanRecoveryAgent()
+    private void SyncFanLease()
     {
-        try
+        lock (_leaseLock)
         {
-            if (_fanLeasePath is null) return;
-            if (_fanRecoveryAgent is { HasExited: false }) return;
-            var now = Environment.TickCount64;
-            if (now - _fanRecoveryAgentAt < 3_000) return;
-            _fanRecoveryAgentAt = now;
+            if (!_fanLeaseOwned) return;
+            if (_agentReady && _fanRecoveryAgent is { HasExited: false }
+                && Environment.TickCount64 - _fanLeaseWrittenAt < 5000 && File.Exists(_fanLeasePath)) return;
+            EnsureRecovery(_ec.OemFanMax);
+        }
+    }
 
-            var exe = Environment.ProcessPath;
-            if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+    private void EnsureRecovery(bool maximum)
+    {
+        var path = _fanLeasePath!;
+        // 旧代理可能已经观察到租约消失。等它退出后才允许建立下一份租约。
+        if (!_agentReady && _pendingReady is null && _fanRecoveryAgent is { HasExited: false } old && !old.WaitForExit(2500))
+            throw new TimeoutException("上一轮风扇恢复代理仍在退出");
+        var lease = new JsonObject
+        {
+            ["pid"] = Environment.ProcessId,
+            ["device"] = Current.Id,
+            ["mode"] = maximum ? "oem-max" : (_fan.Running ? "curve" : "manual"),
+            ["at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+            ["duty_cpu"] = _ec.AppliedDutyAt(0),
+            ["duty_gpu"] = _ec.AppliedDutyAt(1),
+        };
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path + ".tmp", lease.ToJsonString());
+        File.Move(path + ".tmp", path, true);
+        _fanLeaseWrittenAt = Environment.TickCount64;
+        _fanLeaseOwned = true;
+        if (_agentReady && _fanRecoveryAgent is { HasExited: false }) return;
+        _agentReady = false;
+        if (_pendingReady is null || _fanRecoveryAgent is not { HasExited: false })
+        {
+            _pendingReady?.Dispose();
+            var exe = Environment.ProcessPath ?? throw new IOException("无法定位程序");
+            var info = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true };
+            if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+                info.ArgumentList.Add(typeof(AppState).Assembly.Location);
+            var name = $@"Local\QControl.FanReady.{Guid.NewGuid():N}";
+            _pendingReady = new EventWaitHandle(false, EventResetMode.ManualReset, name);
+            info.ArgumentList.Add("--fan-recovery-agent");
+            info.ArgumentList.Add("--fan-agent-pid");
+            info.ArgumentList.Add(Environment.ProcessId.ToString());
+            info.ArgumentList.Add("--fan-lease");
+            info.ArgumentList.Add(path);
+            info.ArgumentList.Add("--fan-ready");
+            info.ArgumentList.Add(name);
+            _fanRecoveryAgent?.Dispose();
+            _fanRecoveryAgent = null;
+            _fanRecoveryAgent = Process.Start(info) ?? throw new IOException("启动失败");
+        }
+        if (!QControl.Core.Safety.FanRecoveryPolicy.CanTakeOver(_pendingReady, 3000,
+                () => !_fanRecoveryAgent.HasExited, () => File.Exists(path)))
+            throw new TimeoutException("风扇恢复代理未响应");
+        _pendingReady.Dispose();
+        _pendingReady = null;
+        _agentReady = true;
+    }
+
+    private void CompleteFanRelease()
+    {
+        lock (_leaseLock)
+        {
+            if (_fanLeasePath is null || !_fanLeaseOwned) return;
+            try { File.Delete(_fanLeasePath); }
+            catch (Exception e)
             {
-                Console.Error.WriteLine(Loc.T("[fan-agent] 找不到本程序可执行文件，跳过独立恢复代理"));
+                Console.Error.WriteLine("[fan-agent] " + e.Message);
                 return;
             }
-
-            var psi = new ProcessStartInfo(exe)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory,
-            };
-            psi.ArgumentList.Add("--fan-recovery-agent");
-            psi.ArgumentList.Add("--fan-agent-pid");
-            psi.ArgumentList.Add(Environment.ProcessId.ToString());
-            psi.ArgumentList.Add("--fan-lease");
-            psi.ArgumentList.Add(_fanLeasePath);
-            _fanRecoveryAgent?.Dispose();
-            _fanRecoveryAgent = Process.Start(psi);
-        }
-        catch (Exception e)
-        {
-            Console.Error.WriteLine(Loc.T("[fan-agent] 启动独立恢复代理失败：") + e.Message);
+            _fanLeaseOwned = false;
+            _pendingReady?.Dispose();
+            _pendingReady = null;
+            _agentReady = false;
         }
     }
 
@@ -1019,14 +1043,13 @@ public sealed partial class AppState : IDisposable
     private void RecoverStaleFanLease()
     {
         if (_fanLeasePath is null || !File.Exists(_fanLeasePath)) return;
+        lock (_leaseLock) _fanLeaseOwned = true;
         var body = "";
         try { body = File.ReadAllText(_fanLeasePath); } catch { }
         Console.WriteLine(Loc.T("[fancurve] 发现上次未交回的风扇占用租约，先交回 EC 固件：") + body);
         try
         {
             _ec.ReleaseToEc();
-            try { File.Delete(_fanLeasePath); } catch { }
-            _fanLeaseOwned = false;
             Console.WriteLine(Loc.T("[fancurve] 残留占用已交回 EC 固件"));
         }
         catch (Exception e)
@@ -1034,16 +1057,6 @@ public sealed partial class AppState : IDisposable
             Console.Error.WriteLine(Loc.T("[fancurve] 残留占用交回失败，保留租约下次再试：") + e.Message);
         }
     }
-
-    /// <summary>退出/交回后调用：只有 EC 里确认没有我们的 UFA 才删租约；交回失败则保留给下次启动。</summary>
-    public void ClearFanLeaseIfReleased()
-    {
-        if (_fanLeasePath is null) return;
-        if (_ec.DutyApplied is not null || _ec.OemFanMax) return;
-        try { if (File.Exists(_fanLeasePath)) File.Delete(_fanLeasePath); } catch { }
-        _fanLeaseOwned = false;
-    }
-
 
     /// <summary>上一次为"采样线程不在、已重新拉起"记日志的时刻（`TickCount64`）。</summary>
     private long _samplerReviveLoggedAt;
@@ -1301,7 +1314,7 @@ public sealed partial class AppState : IDisposable
 
             // 曲线自愈：每 30 拍（≈30 秒）试一次，和采样同频，不另起线程
             try { HealFanCurve(); } catch { /* 自愈本身不许影响采样 */ }
-            // 风扇接管租约：有 EC 占用就落盘并 10 秒续期，交回后删除（见 RecoverStaleFanLease）
+            // 由采样线程续期，交回完成后撤销。
             try { SyncFanLease(); } catch { /* 租约不许影响采样 */ }
 
             // 风扇卡死自救（未开手动转速时）：判据见 Core/FanCurve/FanStuckGuard。

@@ -143,4 +143,17 @@ public sealed class FanRecoveryPolicyTests
         Assert.Equal(FanRecoveryAction.Restore, d.Action);
         Assert.Equal(FanRecoveryReason.MonitorFault, d.Reason);
     }
+
+    [Theory]
+    [InlineData(false, true, true, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, true, true, true)]
+    public void TakeoverRequiresLiveAcknowledgedLease(bool signal, bool alive, bool lease, bool expected)
+    {
+        using var ready = new ManualResetEvent(signal);
+        Assert.Equal(expected, FanRecoveryPolicy.CanTakeOver(ready, 0, () => alive, () => lease));
+        ready.Set();
+        Assert.True(FanRecoveryPolicy.CanTakeOver(ready, 0, () => true, () => true));
+    }
 }

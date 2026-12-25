@@ -28,7 +28,7 @@ internal static class FanRecoveryAgent
     /// <summary>正常退出时主进程会自己交回并删租约，给它的宽限。</summary>
     private const int ExitGraceMs = 1_000;
 
-    public static int Run(int parentPid, string? leasePath)
+    public static int Run(int parentPid, string? leasePath, string? readyName = null)
     {
         if (string.IsNullOrWhiteSpace(leasePath)) return 2;
 
@@ -39,6 +39,15 @@ internal static class FanRecoveryAgent
         }
 
         var decision = Decide(parent, leasePath);
+        if (readyName != null && decision.Action == FanRecoveryAction.Monitor)
+        {
+            try
+            {
+                using var ready = EventWaitHandle.OpenExisting(readyName);
+                ready.Set();
+            }
+            catch (WaitHandleCannotBeOpenedException) { /* 主进程已退出，继续按租约监视 */ }
+        }
         try
         {
             while (decision.Action == FanRecoveryAction.Monitor)

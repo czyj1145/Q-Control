@@ -131,7 +131,7 @@ internal static class Program
         if (argv.Contains("--fan-recovery-agent"))
         {
             var agentPid = int.TryParse(ArgValue(argv, "--fan-agent-pid"), out var ap) ? ap : 0;
-            return FanRecoveryAgent.Run(agentPid, ArgValue(argv, "--fan-lease"));
+            return FanRecoveryAgent.Run(agentPid, ArgValue(argv, "--fan-lease"), ArgValue(argv, "--fan-ready"));
         }
 
         // 界面相关开关（界面只有 WPF 一种）
@@ -990,7 +990,6 @@ internal static class Program
         {
             try { tray?.Shutdown(1000); } catch { /* 退出路径不抛 */ }
             try { state?.Fan.Stop(release: true); } catch { /* 退出路径不抛 */ }
-            try { state?.ClearFanLeaseIfReleased(); } catch { /* 退出路径不抛 */ }
             try { startupSession?.Dispose(); } catch { /* 退出路径不抛 */ }
             quit.Set();
         };
@@ -1006,7 +1005,6 @@ internal static class Program
         // ⚠️ 先摘图标再退：进程先死会让托盘留下幽灵图标（早先实现 2026-10-14 修过）
         tray?.Shutdown();
         try { state?.Fan.Stop(release: true); } catch { /* Ctrl+C 路径也交回 */ }
-        try { state?.ClearFanLeaseIfReleased(); } catch { /* 退出路径不抛 */ }
         server.Stop();
         state?.Dispose();
         // 端口和所有权一起放：接管方等的是这两样都真空，缺一个都会白等或双主人。

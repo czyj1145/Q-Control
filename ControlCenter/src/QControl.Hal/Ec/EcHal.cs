@@ -139,6 +139,9 @@ public sealed class EcHal : IDisposable
     /// 而 _duty 又记着自己算出的值，界面与硬件对不上。这里按**整个动作**占位。
     /// </summary>
     private readonly object _fanOpLock = new();
+    // 两个回调都在风扇操作锁内，交回中途抛错时保留保护。
+    public Action<bool>? BeforeFanTakeover { get; init; }
+    public Action? AfterFanRelease { get; init; }
 
     /// <summary>
     /// 当前是否处于「未开自定义风扇、但用户点了最大转速」的**临时满转**态
@@ -570,13 +573,14 @@ public sealed class EcHal : IDisposable
     ///    缓存更新成没写进去的值（界面显示 55%，EC 里其实还是上一次的转速）。
     /// </para>
     /// </summary>
-    private EcFrame Exchange(EcCommand cmd, double? gap = null, bool escape = false)
+    private EcFrame Exchange(EcCommand cmd, double? gap = null, bool escape = false, bool? takeover = null)
     {
         // 「这条算不算写」与我们实际发出去的组号必须一致（见 RequireWrite 的注释）。
         var isWrite = cmd.WritesTo(_ec);
         try
         {
             RequireWrite(cmd, escape);
+            if (takeover is bool maximum) BeforeFanTakeover?.Invoke(maximum);
         }
         catch (WriteDeniedException e)
         {
@@ -1288,11 +1292,14 @@ public sealed class EcHal : IDisposable
     /// </para>
     /// </summary>
     public JsonObject SetFanControl(bool takeOver, bool escape = false)
+        => SetFanControlCore(takeOver, escape, false);
+
+    private JsonObject SetFanControlCore(bool takeOver, bool escape, bool maximum)
     {
         var sub = Sub("omcc");
         Arm(sub, ttl: 5);
         var f = Exchange(EcCommand.Write(sub, EcArgs.FromD0(takeOver ? 1u : 0u)), _ec.MinGap,
-                         escape: escape);
+                         escape: escape, takeover: takeOver ? maximum : null);
         lock (_fanCtlLock) _fanControlTaken = takeOver;
 
         return new JsonObject
@@ -1316,18 +1323,19 @@ public sealed class EcHal : IDisposable
     /// 但"写入被拒（总闸/权限）"要原样抛出去 —— 那是确定性失败，上层必须自停。
     /// </para>
     /// </summary>
-    private void EnsureFanControl()
+    private void EnsureFanControl(bool maximum)
     {
-        lock (_fanCtlLock)
+        bool taken;
+        lock (_fanCtlLock) taken = _fanControlTaken;
+        if (taken || _ec.Sub("omcc") < 0)
         {
-            if (_fanControlTaken) return;
+            BeforeFanTakeover?.Invoke(maximum);
+            return;
         }
-
-        if (_ec.Sub("omcc") < 0) return;        // 档案没这条命令 ⇒ 照旧直接写 UFA
 
         try
         {
-            SetFanControl(true);
+            SetFanControlCore(true, false, maximum);
         }
         catch (WriteDeniedException)
         {
@@ -1442,6 +1450,7 @@ public sealed class EcHal : IDisposable
         // 交回之后 EC 里不再有"我们钉的值"，对外别再报 DutyApplied
         _duty = [null, null, null];
         OemFanMax = false;
+        AfterFanRelease?.Invoke();
 
         return new JsonObject
         {
@@ -1561,7 +1570,7 @@ public sealed class EcHal : IDisposable
 
         // 先标控制权再写 UFA（参考实现 TakeoverFan 的顺序：0x0206=1 → 0x0205）。
         // 这一步只在本次进程**第一次**下发时真发一次，之后是纯内存判断。
-        EnsureFanControl();
+        EnsureFanControl(maximum: false);
 
         try
         {
@@ -1672,7 +1681,7 @@ public sealed class EcHal : IDisposable
         var args = FanUfa((uint)duties[0], (uint)duties[1], (uint)duties[2]);
 
         // ⚠️ 顺序与参考实现一致：先标接管，再写 UFA（见 EnsureFanControl）。
-        EnsureFanControl();
+        EnsureFanControl(maximum: true);
         EcFrame f;
         try
         {
