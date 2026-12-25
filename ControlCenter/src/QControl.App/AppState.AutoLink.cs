@@ -48,28 +48,21 @@ public sealed partial class AppState
 
     // ================================================================ 配置
 
-    /// <summary>`presets.perf.link` 整块（缺省 = null ⇒ 功能不存在）。</summary>
-    /// ⚠️ 取**副本**：<c>ModelStore.Get</c> 给的是活引用，而 <c>Set(["perf","link",…])</c> 是原地改
-    ///    那棵对象 —— 采样拍在锁外读它，撞上一次写入就可能读到半棵（新增键时字典还会扩容）。
-    ///    这三个读取方都只读不写，克隆一份最省事。
-    private JsonObject? LinkCfg => _model.Get("perf", "link")?.DeepClone() as JsonObject;
-
-    /// <summary>目标档位键（office / game / beast），默认游戏模式。</summary>
-    private string LinkTarget
+    // 同一轮仅在锁内读一次；关闭时不复制名单，锁外只持有不可变字符串和独立列表。
+    private (bool Enabled, string Target, List<string>? Processes)? ReadProcessLink()
     {
-        get
+        lock (_model.SyncRoot)
         {
-            var t = Str(LinkCfg?["target"]);
-            return t is "office" or "game" or "beast" ? t : "game";
+            if ((_model.Presets["perf"] as JsonObject)?["link"] is not JsonObject cfg) return null;
+            if (!Truthy(cfg["enabled"])) return (false, "game", null);
+            var target = Str(cfg["target"]);
+            var names = new List<string>();
+            if (cfg["processes"] is JsonArray processes)
+                foreach (var node in processes)
+                    if (Str(node) is { Length: > 0 } name) names.Add(name);
+            return (true, target is "office" or "game" or "beast" ? target : "game", names);
         }
     }
-
-    /// <summary>触发进程名单（认文件名，忽略大小写与 `.exe`）。</summary>
-    private List<string> LinkProcesses
-        => (LinkCfg?["processes"] as JsonArray)?.Select(n => Str(n) ?? "")
-                                                 .Where(s => s.Length > 0)
-                                                 .ToList()
-           ?? [];
 
     // ================================================================ 状态文件
 
@@ -223,11 +216,10 @@ public sealed partial class AppState
     /// <summary>采样拍里调（每 <see cref="LinkTickEvery"/> 拍一次真扫进程表）。</summary>
     private void WatchProcessLink(string? currentMode)
     {
-        var cfg = LinkCfg;
-        if (cfg is null) return;
+        if (ReadProcessLink() is not { } link) return;
 
         // 功能关掉时：如果我们正按它切过档，就还回去（不然档位会永远停在目标档）
-        if (!Truthy(cfg["enabled"]))
+        if (!link.Enabled)
         {
             _linkOnStreak = _linkOffStreak = 0;
             if (LoadAutoState() is { Reason: "link" } off2)
@@ -256,7 +248,7 @@ public sealed partial class AppState
             return;
         }
 
-        var wanted = LinkProcesses;
+        var wanted = link.Processes!;
         if (wanted.Count == 0) return;          // 名单是空的：什么都不会触发（界面上有提示）
 
         var matched = ProcessLinkPolicy.Matches(RunningProcessNames(), wanted);
@@ -274,16 +266,16 @@ public sealed partial class AppState
         if (matched && ProcessLinkPolicy.ShouldActivate(_linkOnStreak, LinkHoldOnTicks))
         {
             _linkOnStreak = 0;
-            if (LoadAutoState() is { Reason: "link" } active && active.Target == LinkTarget) return;  // 已经在目标档
+            if (LoadAutoState() is { Reason: "link" } active && active.Target == link.Target) return;  // 已经在目标档
 
-            if (currentMode == LinkTarget)
+            if (currentMode == link.Target)
             {
                 // 已经是目标档：记一笔（prev 留空 ⇒ 退出时不会去"还"一个我们没改过的档）
-                SaveAutoState("link", LinkTarget, null);
+                SaveAutoState("link", link.Target, null);
                 return;
             }
 
-            if (SwitchModeForAuto(LinkTarget, $"检测到联动进程（{string.Join(" / ", wanted.Take(3))}）",
+            if (SwitchModeForAuto(link.Target, $"检测到联动进程（{string.Join(" / ", wanted.Take(3))}）",
                     "link", prev: currentMode) == AutoWrite.Done)
                 _linkRestoreRetryAt = 0;         // 新的一轮联动开始，上一轮还档的冷却不再有意义
             return;

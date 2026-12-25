@@ -87,22 +87,22 @@ public sealed partial class AppState
 
     private static double NowSec => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
 
-    // ⚠️ 持锁取**深拷贝**（2026-12-09）：`Set` 是原地改这棵树的，裸读会撞上并发写；
-    //    调用方只读不写（见 ApplyGuardConfig），给快照最省事也最安全。
-    private JsonObject? GuardCfg
-    {
-        get
-        {
-            lock (_model.SyncRoot)
-                return (_model.Presets["fan"] as JsonObject)?["guard"]?.DeepClone() as JsonObject;
-        }
-    }
+    // 仅在模型锁内读取，不让可变节点逃逸到采样线程。
+    private JsonObject? GuardConfigLocked =>
+        (_model.Presets["fan"] as JsonObject)?["guard"] as JsonObject;
 
     /// <summary>
     /// 自救总开关（`presets.fan.guard.enabled`，**默认开** —— 它就是给"用户什么都没配"
     /// 的默认态兜底的；关掉等于放任风扇卡死到重启）。
     /// </summary>
-    private bool GuardEnabled => GuardCfg?["enabled"] is { } n ? Truthy(n) : true;
+    private bool GuardEnabled
+    {
+        get
+        {
+            lock (_model.SyncRoot)
+                return GuardConfigLocked?["enabled"] is not { } n || Truthy(n);
+        }
+    }
 
     /// <summary>
     /// 把用户写在配置里的阈值套进判定器（每拍现读，记事本改完即生效）。
@@ -111,9 +111,12 @@ public sealed partial class AppState
     /// </summary>
     private void ApplyGuardConfig()
     {
-        var g = GuardCfg;
-        if (g is null) return;
-        FanGuardConfig.Apply(_fanGuard, g, out var notes);
+        List<string> notes;
+        lock (_model.SyncRoot)
+        {
+            if (GuardConfigLocked is not { } g) return;
+            FanGuardConfig.Apply(_fanGuard, g, out notes);
+        }
 
         // 每拍都会套一次：只在纠正结论变化时写一行，别把日志刷满。
         var note = string.Join("；", notes);

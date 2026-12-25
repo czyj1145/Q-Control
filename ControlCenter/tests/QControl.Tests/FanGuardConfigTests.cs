@@ -13,6 +13,20 @@ public sealed class FanGuardConfigTests
     private static JsonObject Cfg(string json) => JsonNode.Parse(json)!.AsObject();
 
     [Fact]
+    public void RepeatedReadsDoNotMutateStoredValuesOrCacheOldThresholds()
+    {
+        var guard = new FanStuckGuard();
+        var cfg = Cfg("""{"hot_temp":80,"hot_rpm":99999}""");
+        var before = cfg.ToJsonString();
+        FanGuardConfig.Apply(guard, cfg, out _);
+        Assert.Equal(before, cfg.ToJsonString());
+        Assert.Equal(8000, guard.HotRpm);
+        cfg["hot_rpm"] = 2600;
+        FanGuardConfig.Apply(guard, cfg, out _);
+        Assert.Equal(2600, guard.HotRpm);
+    }
+
+    [Fact]
     public void 正常配置逐项生效且没有纠正说明()
     {
         var g = new FanStuckGuard();

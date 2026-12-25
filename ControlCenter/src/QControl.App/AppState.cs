@@ -1009,6 +1009,8 @@ public sealed partial class AppState : IDisposable
             info.ArgumentList.Add(path);
             info.ArgumentList.Add("--fan-ready");
             info.ArgumentList.Add(name);
+            info.ArgumentList.Add(Loc.IsEnglish ? "en" : "zh");
+            info.ArgumentList.Add(Logging.FileLog.Enabled ? "log" : "quiet");
             _fanRecoveryAgent?.Dispose();
             _fanRecoveryAgent = null;
             _fanRecoveryAgent = Process.Start(info) ?? throw new IOException("启动失败");

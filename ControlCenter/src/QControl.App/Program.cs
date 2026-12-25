@@ -39,6 +39,13 @@ internal static class Program
 
     private static int Main(string[] argv)
     {
+        // 内部代理没有窗口，沿用父进程的日志和语言设置，不重复加载主配置和界面。
+        // 旧版命令行仍由 RunBackend 解析。
+        if (argv is ["--fan-recovery-agent", "--fan-agent-pid", var owner,
+                     "--fan-lease", var lease, "--fan-ready", var signal,
+                     "zh" or "en", "log" or "quiet"] && int.TryParse(owner, out var ownerPid))
+            return RunFanMonitor(argv, ownerPid, lease, signal);
+
         // 主程序是 GUI 子系统（双击不弹黑框）。有控制台可借、或者是 `--selftest` 这类
         // 要文字的诊断，就在这里把它接回来；双击起界面时这里什么都不做。
         // ⚠️ 必须排在 FileLog.Attach 之前 —— 那个 tee 是包在当时的 Console.Out 外面的。
@@ -53,6 +60,15 @@ internal static class Program
             return int.TryParse(parent, out var pid) ? UiBridge.RunChild(pipe, pid) : 2;
 
         return RunBackend(argv);
+    }
+
+    private static int RunFanMonitor(string[] argv, int owner, string lease, string signal)
+    {
+        Loc.Use(argv[7] == "en" ? UiLanguage.En : UiLanguage.Zh);
+        if (argv[8] == "log" && FileLog.Attach() != null)
+            FileLog.Note($"[fan-agent] pid={Environment.ProcessId} parent={owner}");
+        GlobalExceptionLog.Install();
+        return FanRecoveryAgent.Run(owner, lease, signal);
     }
 
     // 界面子进程不需要编译或解析后台启动路径上的类型。

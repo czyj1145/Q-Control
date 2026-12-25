@@ -70,6 +70,13 @@ internal static class FanRecoveryAgent
         decision = FanRecoveryPolicy.AfterGrace(File.Exists(leasePath), decision.Reason);
         if (decision.Action == FanRecoveryAction.Exit) return 0;
 
+        return Restore(leasePath, decision);
+    }
+
+    // 常驻监视不需要加载硬件恢复路径的类型。
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int Restore(string leasePath, FanRecoveryDecision decision)
+    {
         // 用用户档案目录解析真实机型（与主程序一致），但恢复动作走 escape 交回路径。
         var cfgDir = Path.GetDirectoryName(Path.GetDirectoryName(leasePath));
         if (!string.IsNullOrEmpty(cfgDir))
