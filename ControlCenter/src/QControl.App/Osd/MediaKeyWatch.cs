@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using static QControl.App.WindowNative;
 
 namespace QControl.App.Osd;
 
@@ -29,8 +30,6 @@ internal sealed class MediaKeyWatch : IDisposable
     private const int VkMediaPrev = 0xB1;
     private const int VkMediaStop = 0xB2;
     private const int VkMediaPlayPause = 0xB3;
-
-    private delegate IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam);
 
     private readonly OsdWindow _osd;
     private readonly object _gate = new();
@@ -221,41 +220,6 @@ internal sealed class MediaKeyWatch : IDisposable
         return CallNextHookEx(_hook, nCode, wParam, lParam);
     }
 
-    // ---------------------------------------------------------------- P/Invoke
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SetWindowsHookEx(int idHook, HookCallback proc, IntPtr hMod, uint threadId);
-
     [DllImport("user32.dll")]
     private static extern bool UnhookWindowsHookEx(IntPtr hook);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(IntPtr hook, int nCode, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern int GetMessage(out MSG msg, IntPtr hWnd, uint min, uint max);
-
-    [DllImport("user32.dll")]
-    private static extern bool PeekMessage(out MSG msg, IntPtr hWnd, uint min, uint max, uint remove);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool PostThreadMessage(uint threadId, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr GetModuleHandle(string? name);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MSG
-    {
-        public IntPtr hwnd;
-        public uint message;
-        public IntPtr wParam;
-        public IntPtr lParam;
-        public uint time;
-        public int ptX;
-        public int ptY;
-    }
 }

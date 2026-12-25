@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using QControl.App.Render;
+using static QControl.App.WindowNative;
 
 namespace QControl.App.Tray;
 
@@ -682,31 +683,9 @@ internal sealed class TrayIcon : IDisposable
 
     // ---------------------------------------------------------------- P/Invoke
 
-    private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
     private const int WsPopup = unchecked((int)0x80000000);
 
     private static readonly IntPtr PerMonitorAwareV2 = new(-4);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PointI { public int x; public int y; }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct WndClassEx
-    {
-        public uint cbSize;
-        public uint style;
-        public IntPtr lpfnWndProc;
-        public int cbClsExtra;
-        public int cbWndExtra;
-        public IntPtr hInstance;
-        public IntPtr hIcon;
-        public IntPtr hCursor;
-        public IntPtr hbrBackground;
-        [MarshalAs(UnmanagedType.LPWStr)] public string? lpszMenuName;
-        [MarshalAs(UnmanagedType.LPWStr)] public string lpszClassName;
-        public IntPtr hIconSm;
-    }
 
     /// <summary>
     /// NOTIFYICONDATAW **v3** 布局（szTip/szInfo/szInfoTitle 齐，无 guidItem/hBalloonIcon）。
@@ -744,17 +723,6 @@ internal sealed class TrayIcon : IDisposable
         public IntPtr hbmColor;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Msg
-    {
-        public IntPtr hwnd;
-        public uint message;
-        public IntPtr wParam;
-        public IntPtr lParam;
-        public uint time;
-        public PointI pt;
-    }
-
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool Shell_NotifyIcon(int dwMessage, ref NotifyIconData lpdata);
 
@@ -763,59 +731,15 @@ internal sealed class TrayIcon : IDisposable
     private static extern uint RegisterWindowMessage(string lpString);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern ushort RegisterClassEx(ref WndClassEx wc);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateWindowEx(int exStyle, string className, string windowName,
-        int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool DestroyWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-    // 64 位下 GetWindowLongPtr / SetWindowLongPtr 才是真入口（32 位由 user32 别名转发）
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
-    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
-    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern int GetMessage(out Msg msg, IntPtr hWnd, uint min, uint max);
-
-    [DllImport("user32.dll")]
-    private static extern bool TranslateMessage(ref Msg msg);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr DispatchMessage(ref Msg msg);
-
-    [DllImport("user32.dll")]
-    private static extern void PostQuitMessage(int code);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 
-    [DllImport("gdi32.dll", SetLastError = true)]
-    private static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes,
-                                              uint nBitCount, byte[]? lpBits);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr CreateIconIndirect(ref IconInfo piconInfo);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);
-
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteObject(IntPtr hObject);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr GetModuleHandle(string? name);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr LoadCursor(IntPtr hInstance, int cursorName);
 }

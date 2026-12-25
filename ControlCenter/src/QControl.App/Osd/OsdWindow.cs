@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using static QControl.App.WindowNative;
 
 namespace QControl.App.Osd;
 
@@ -160,9 +161,9 @@ internal sealed class OsdWindow : IDisposable
             _scale = DpiScale();
 
             var hInstance = GetModuleHandle(null);
-            var wc = new WNDCLASSEX
+            var wc = new WndClassEx
             {
-                cbSize = (uint)Marshal.SizeOf<WNDCLASSEX>(),
+                cbSize = (uint)Marshal.SizeOf<WndClassEx>(),
                 style = 0,
                 lpfnWndProc = Marshal.GetFunctionPointerForDelegate(Router),
                 hInstance = hInstance,
@@ -416,14 +417,14 @@ internal sealed class OsdWindow : IDisposable
 
         // 工作区左上角 + 边距（多屏时取主屏）
         var (left, top) = WorkAreaOrigin();
-        var ptDst = new POINTINT
+        var ptDst = new PointI
         {
             x = left + (int)Math.Round(OsdCard.Margin * _scale) + offset,
             y = top + (int)Math.Round(OsdCard.Margin * _scale),
         };
-        var size = new SIZEINT { cx = _cardW, cy = _cardH };
-        var ptSrc = new POINTINT { x = 0, y = 0 };
-        var blend = new BLENDFUNCTION
+        var size = new SizeI { cx = _cardW, cy = _cardH };
+        var ptSrc = new PointI { x = 0, y = 0 };
+        var blend = new BlendFunction
         {
             BlendOp = 0,                 // AC_SRC_OVER
             BlendFlags = 0,
@@ -510,53 +511,8 @@ internal sealed class OsdWindow : IDisposable
 
     // ---------------------------------------------------------------- P/Invoke
 
-    private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct WNDCLASSEX
-    {
-        public uint cbSize;
-        public uint style;
-        public IntPtr lpfnWndProc;
-        public int cbClsExtra;
-        public int cbWndExtra;
-        public IntPtr hInstance;
-        public IntPtr hIcon;
-        public IntPtr hCursor;
-        public IntPtr hbrBackground;
-        [MarshalAs(UnmanagedType.LPWStr)] public string? lpszMenuName;
-        [MarshalAs(UnmanagedType.LPWStr)] public string lpszClassName;
-        public IntPtr hIconSm;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct POINTINT { public int x; public int y; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SIZEINT { public int cx; public int cy; }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct RECTINT { public int left; public int top; public int right; public int bottom; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct BLENDFUNCTION
-    {
-        public byte BlendOp;
-        public byte BlendFlags;
-        public byte SourceConstantAlpha;
-        public byte AlphaFormat;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MSG
-    {
-        public IntPtr hwnd;
-        public uint message;
-        public IntPtr wParam;
-        public IntPtr lParam;
-        public uint time;
-        public POINTINT pt;
-    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BITMAPINFOHEADER
@@ -582,27 +538,8 @@ internal sealed class OsdWindow : IDisposable
         public uint bmiColors;
     }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern ushort RegisterClassEx(ref WNDCLASSEX wc);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern IntPtr CreateWindowEx(int exStyle, string className, string windowName,
-        int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
-
     [DllImport("user32.dll")]
     private static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
-    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
-    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value);
-
-    [DllImport("user32.dll")]
-    private static extern bool DestroyWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hWnd, int cmd);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter,
@@ -614,53 +551,10 @@ internal sealed class OsdWindow : IDisposable
     [DllImport("user32.dll")]
     private static extern bool KillTimer(IntPtr hWnd, int id);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern int GetMessage(out MSG msg, IntPtr hWnd, uint min, uint max);
-
-    [DllImport("user32.dll")]
-    private static extern bool TranslateMessage(ref MSG msg);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr DispatchMessage(ref MSG msg);
-
-    [DllImport("user32.dll")]
-    private static extern void PostQuitMessage(int code);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool UpdateLayeredWindow(IntPtr hWnd, IntPtr dstDc, ref POINTINT dst,
-        ref SIZEINT size, IntPtr srcDc, ref POINTINT src, int colorKey, ref BLENDFUNCTION blend, int flags);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetDC(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern int ReleaseDC(IntPtr hWnd, IntPtr dc);
-
     [DllImport("user32.dll")]
     private static extern bool SystemParametersInfo(uint action, uint param, ref RECTINT rect, uint winIni);
-
-    [DllImport("user32.dll")]
-    private static extern uint GetDpiForSystem();
 
     [DllImport("gdi32.dll", SetLastError = true)]
     private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO pbmi, uint usage,
                                                   out IntPtr ppvBits, IntPtr hSection, uint offset);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr CreateCompatibleDC(IntPtr dc);
-
-    [DllImport("gdi32.dll")]
-    private static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
-
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteObject(IntPtr obj);
-
-    [DllImport("gdi32.dll")]
-    private static extern bool DeleteDC(IntPtr dc);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern IntPtr GetModuleHandle(string? name);
 }

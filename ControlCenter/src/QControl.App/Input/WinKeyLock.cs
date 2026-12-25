@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using static QControl.App.WindowNative;
 
 namespace QControl.App.Input;
 
@@ -43,8 +44,6 @@ internal sealed class WinKeyLock : IDisposable
     /// 非扩展的同号扫描码在部分日文 / 宏 / OEM 键盘上是别的键（2026-12-06 审查 B12）。
     /// </summary>
     private const int LlkhfExtended = 0x01;
-
-    private delegate IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam);
 
     /// <summary>Install / Uninstall 串行化：反复快速点开关不该同时起两条钩子线程。</summary>
     private readonly object _gate = new();
@@ -297,42 +296,8 @@ internal sealed class WinKeyLock : IDisposable
         return code == 0 ? "未知错误" : new Win32Exception(code).Message + $"（{code}）";
     }
 
-    // ---------------------------------------------------------------- Win32
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MSG
-    {
-        public IntPtr hwnd;
-        public uint message;
-        public IntPtr wParam;
-        public IntPtr lParam;
-        public uint time;
-        public int x;
-        public int y;
-    }
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SetWindowsHookEx(int idHook, HookCallback lpfn, IntPtr hMod, uint dwThreadId);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UnhookWindowsHookEx(IntPtr hhk);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("user32.dll")]
-    private static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin,
-                                          uint wMsgFilterMax, uint wRemoveMsg);
-
-    [DllImport("user32.dll")]
-    private static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin,
-                                         uint wMsgFilterMax);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool PostThreadMessage(uint idThread, uint msg, IntPtr wParam, IntPtr lParam);
-
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr GetModuleHandle(string? lpModuleName);
