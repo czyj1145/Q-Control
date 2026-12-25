@@ -10,7 +10,7 @@ namespace QControl.App;
 /// 这一层只做三件事，别的都不做：
 ///   ① 把 Hal 的 `WriteDeniedException` 翻成 Core 的 `FanWriteDeniedException`
 ///      —— Core 不认识 Hal 的类型，而"确定性失败必须自停"这条语义得跨过边界；
-///   ② 把 `JsonObject` 快照里的温度取成 `double?`（Hal 不暴露强类型读数的原因见 EcHal）；
+///   ② 从带时效检查的 EC 快照读取温度；
 ///   ③ 缓存 `EnvInfo()`（里面要查令牌，不必每次 Start 都跑一遍）。
 /// </summary>
 internal sealed class EcFanHardware(EcHal ec) : IFanHardware
@@ -106,9 +106,9 @@ internal sealed class EcFanHardware(EcHal ec) : IFanHardware
 
     public (double? Cpu, double? Gpu) Temps(TimeSpan maxAge)
     {
-        var st = ec.CachedStatus(maxAge);
+        var st = ec.CachedSample(maxAge);
         if (st is null) return (null, null);
-        return (Pick(st, "cpu_temp"), Pick(st, "gpu_temp"));
+        return (st.Reading("cpu_temp"), st.Reading("gpu_temp"));
     }
 
     /// <summary>
@@ -128,8 +128,8 @@ internal sealed class EcFanHardware(EcHal ec) : IFanHardware
     /// </summary>
     public double? SysTemp(TimeSpan maxAge)
     {
-        var st = ec.CachedStatus(maxAge);
-        return st is null ? null : Pick(st, "sys_temp");
+        var st = ec.CachedSample(maxAge);
+        return st is null ? null : st.Reading("sys_temp");
     }
 
     /// <summary>
@@ -138,13 +138,4 @@ internal sealed class EcFanHardware(EcHal ec) : IFanHardware
     /// 引擎靠它在 SYS 温度读不到时决定要不要退化成 CPU/GPU 里更热那一路。
     /// </summary>
     public bool HasSysChannel => ec.SysChannelAllowed;
-
-    private static double? Pick(JsonObject st, string key)
-    {
-        if (st[key] is not System.Text.Json.Nodes.JsonValue v) return null;
-        if (v.GetValueKind() != System.Text.Json.JsonValueKind.Number) return null;
-        // 走 JsonNumbers：按装箱类型逐个试，不分配字符串（旧写法是 ToJsonString + parse，
-        // 风扇曲线每秒读一次温度，属于常驻热路径）。
-        return QControl.Core.Model.JsonNumbers.Of(v);
-    }
 }

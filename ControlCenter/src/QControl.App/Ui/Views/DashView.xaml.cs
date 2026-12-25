@@ -12,7 +12,8 @@ namespace QControl.App.Ui.Views;
 /// 几条"看起来多余"的分支，每一条都挡过一个真实故障，别因为"看起来更简洁"删掉：
 ///   · 独显不可用时**必须复位**：没写 else 的写法会让显卡卡停在重启前的读数、被当实时值展示；
 ///   · 缺数据源的行**整行隐藏**（不是 "--"），项目约定：拿不到就不留占位；
-///   · 显存那行把容量/占用/百分比拼成一句（显存结温自 2026-11-28 起不显示：没有原生源）；
+///   · 温度行附热点、显存行附显存温度（官方 PawnIO Nvidia.bin，2026-12-24 接入）：
+///     两路读不到就只显示核心温度 / 显存容量，绝不显示占位；
 ///
 /// ⚠️ 数值一律 Segoe UI + Tabular（样式里设的）：等宽数字，每秒刷新时行宽不跳。
 /// ⚠️ 本类**只读**快照，不写任何东西 —— 写操作走各自的卡（散热/性能/设置页）。
@@ -56,6 +57,20 @@ public partial class DashView : UserControl
         _gpuPower = UiKit.MakeKv(GpuKv, Loc.T("功耗"));
         _gpuClock = UiKit.MakeKv(GpuKv, Loc.T("频率"));
         _gpuVram = UiKit.MakeKv(GpuKv, Loc.T("显存"));
+
+        // 数据来源描述：悬停整行即见，只标出处不写长句。CPU 温度随 cpu_temp_src 变动，在 Update 里设。
+        _cpuPower.Root.ToolTip = Loc.T("RAPL · PawnIO / PDH");
+        _cpuFreq.Root.ToolTip = Loc.T("PDH · 性能比 × 基频");
+        _cpuVolt.Root.ToolTip = Loc.T("MSR VID · PawnIO");
+        CpuPct.ToolTip = "Windows GetSystemTimes";
+        CpuRing.ToolTip = CpuPct.ToolTip;
+
+        _gpuTemp.Root.ToolTip = Loc.T("NVML 核心 · PawnIO 热点");
+        _gpuPower.Root.ToolTip = "NVML";
+        _gpuClock.Root.ToolTip = "NVML";
+        _gpuVram.Root.ToolTip = Loc.T("NVML · PawnIO 显存温度");
+        GpuPct.ToolTip = Loc.T("NVML / PDH");
+        GpuRing.ToolTip = GpuPct.ToolTip;
 
         Chart.SetLight(UiTheme.Palette == UiPalette.Light);
 
@@ -127,15 +142,9 @@ public partial class DashView : UserControl
         // ⚠️ 2026-11-02 起未标定机型这一格由原生通道兜底（后端 AppState.Readings），
         //    数值是真的、来源不是 EC —— 悬停说清楚，别让人以为已经认识这台机器的 EC。
         _cpuTemp.Set(ec?.CpuTemp is long t ? t.ToString(CultureInfo.InvariantCulture) + " °C" : null);
-        // ⚠️ 只在 `device` 段真的在的时候才改这句提示（2026-12-11）：首帧可能是精简帧
-        //    （见 LocalApi.Status），那时 `device` 为 null —— 照旧写会先闪一句
-        //    "本机 EC 偏移未标定"，对已标定的机器是假话。留空 = 沿用上一帧的提示。
-        if (status.Device is not null)
-        {
-            _cpuTemp.Value.ToolTip = status.Device.Caps?.EcRead == true
-                ? null
-                : Loc.T("本机 EC 读数偏移未标定：这个温度来自本机原生通道（不是 EC 原生读数）");
-        }
+        _cpuTemp.Root.ToolTip = ec?.CpuTempSrc == "ec"
+            ? Loc.T("EC 固件 RTMP")
+            : Loc.T("封装 DTS · PawnIO");
         _cpuFreq.Set(cpu?.FreqMhz is double f && f > 0
             ? (f / 1000).ToString("F2", CultureInfo.InvariantCulture) + " GHz"
             : null);
@@ -153,9 +162,7 @@ public partial class DashView : UserControl
             GpuPct.Text = Fmt(gpu.Usage);
             GpuRing.Value = gpu.Usage ?? 0;
 
-            _gpuTemp.Set(gpu.Temp is double gt
-                ? gt.ToString("F0", CultureInfo.InvariantCulture) + " °C"
-                : null);
+            _gpuTemp.Set(GpuTempText(gpu));
             _gpuPower.Set(gpu.Power is double gp
                 ? gp.ToString("F1", CultureInfo.InvariantCulture) + " W"
                 : null);
@@ -239,10 +246,21 @@ public partial class DashView : UserControl
         public readonly double? Value => _count == 0 ? null : _sum / _count;
     }
 
+    /// <summary>温度行：`核心 °C · 热点 X °C`，任一有值就显示，都没有就整行隐藏。</summary>
+    private static string? GpuTempText(StatusGpuDto? gpu)
+    {
+        var core = gpu?.Temp is double gt
+            ? gt.ToString("F0", CultureInfo.InvariantCulture) + " °C"
+            : null;
+        var hot = gpu?.Hotspot is double hs
+            ? Loc.T("热点") + " " + hs.ToString("F0", CultureInfo.InvariantCulture) + " °C"
+            : null;
+        return core is null ? hot : hot is null ? core : core + " · " + hot;
+    }
+
     /// <summary>
-    /// 显存：`已用 / 容量 (百分比)`。
+    /// 显存：`已用 / 容量 (百分比)`，有显存温度时附 ` · X °C`。
     /// 取不到总容量 ⇒ **null**（整行隐藏），不是 "--"（与本类头的约定一致）。
-    /// ⚠️ 显存结温不显示：没有可用的原生来源。
     /// </summary>
     private static string? VramText(StatusDto status)
     {
@@ -251,9 +269,12 @@ public partial class DashView : UserControl
 
         var used = gpu.MemUsed ?? 0;
         var percent = used / total * 100;
-        return (used / 1024).ToString("F1", CultureInfo.InvariantCulture)
-               + " / " + (total / 1024).ToString("F0", CultureInfo.InvariantCulture)
-               + " GB (" + percent.ToString("F0", CultureInfo.InvariantCulture) + "%)";
+        var text = (used / 1024).ToString("F1", CultureInfo.InvariantCulture)
+                   + " / " + (total / 1024).ToString("F0", CultureInfo.InvariantCulture)
+                   + " GB (" + percent.ToString("F0", CultureInfo.InvariantCulture) + "%)";
+        if (gpu.MemTemp is double mt)
+            text += " · " + mt.ToString("F0", CultureInfo.InvariantCulture) + " °C";
+        return text;
     }
 
     private void NoData()

@@ -459,7 +459,7 @@ public sealed partial class AppState
         // ⚠️ 控制路径（风扇曲线 / 拔电切档 / 熄灯）走的是各自读到的实时 EC，不经这里。
         var prev = _frame;
         var fastFirst = full && prev is { Full: false }
-                         && _ec.CachedStatus(EcFastReuseAge) is not null;
+                         && _ec.CachedSample(EcFastReuseAge) is not null;
         // 精简档档位复用：只省 EC 往返，控制路径（热键/自动切档/写后读回）不碰这里。
         // ⚠️ 年龄从 `_perfReadAt`（上次真读 APMD）算，**不是**上一帧的 `StartedAt`：
         //    后者每拍刷新，两拍间隔小于 1.2 秒时复用会无限接力、档位再不刷新
@@ -498,6 +498,22 @@ public sealed partial class AppState
             if (pawn?.CpuVoltageV() is { } cv) cpu["voltage"] = cv;
         }
 
+        // ---- GPU 热点 / 显存温度（官方 PawnIO Nvidia.bin，只读）----
+        // NVML / nvidia-smi 在本机 50 系上只有核心温度，没有热点与显存结温；
+        // 官方 Nvidia.bin 按 GB20x 芯片白名单读 BAR0 热区寄存器与显存传感器。
+        // 读不到就整键不出现（界面隐藏），绝不给 0 或上次的值顶替。
+        if (snap["gpu"] is JsonObject gpu
+            && gpu["available"] is JsonValue av && av.TryGetValue<bool>(out var gpuOk) && gpuOk)
+        {
+            try
+            {
+                var thermal = GpuThermal();
+                if (thermal?.HotspotC() is { } hs) gpu["hotspot"] = hs;
+                if (thermal?.MemTempC() is { } mt) gpu["mem_temp"] = mt;
+            }
+            catch { /* 单路读失败只让这两个键缺席，不影响这一帧其它段 */ }
+        }
+
         // ---- EC ----
         // ⚠️ 「在线吗」不再每帧问一次 `Available()`（2026-11-02）：那一问本身是一次
         //    完整的 WMI 枚举，而 EC 在不在**开机后就不会变**。判据改成：
@@ -512,7 +528,7 @@ public sealed partial class AppState
         // 首帧快路径（见方法开头）：上一拍刚读到的 EC 原始字节，直接拿来用。
         if (fastFirst && _ec.CachedStatus(EcFastReuseAge) is { } cachedEc)
         {
-            snap["ec"] = (JsonObject)cachedEc.DeepClone();
+            snap["ec"] = cachedEc;
             _ecAvailable = true;
         }
         else
@@ -767,9 +783,10 @@ public sealed partial class AppState
     /// `hwmon` 段：电池充放电功率 / 虚拟内存 —— **两项都是原生读数**。
     ///
     /// 这里不再有 GPU 那两项：
-    ///   · 显存结温 / GPU 核心电压**没有任何原生来源**（`nvidia-smi` 的
-    ///     `temperature.memory` 在笔记本 50 系上返回 N/A，NVML 只有核心温度，
-    ///     NVAPI 私有口不在我们手里）⇒ 按项目规矩整键不出现、界面隐藏；
+    ///   · 显存温度与热点温度现在走 `gpu.mem_temp` / `gpu.hotspot`（官方 PawnIO
+    ///     `Nvidia.bin`，见 BuildSnapshot），不再放在 hwmon；GPU 核心电压仍无原生来源
+    ///     （`nvidia-smi` 的 `temperature.memory` 在笔记本 50 系上返回 N/A，NVML 只有
+    ///     核心温度，NVAPI 私有口不在我们手里）⇒ 按项目规矩整键不出现、界面隐藏；
     ///   · 电池功率 —— `battery` 段本来就有（`root\wmi BatteryStatus` 的 `Rate`）；
     ///   · 虚拟内存 —— `psapi!GetPerformanceInfo` 的 commit charge。
     /// </summary>

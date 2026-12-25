@@ -12,6 +12,8 @@
     "available": true,
     "name": "NVIDIA GeForce RTX 5070 Ti Laptop GPU",
     "temp": 47.0,
+    "hotspot": 63.2,
+    "mem_temp": 66.0,
     "usage": 6.0,
     "power": 25.84,
     "clock": 1005.0,

@@ -230,13 +230,6 @@ internal sealed class KeyboardView : Grid
     [ThreadStatic] private static Dictionary<int, SoftMask[]>? _masks;
     private static Dictionary<int, SoftMask[]> MaskCache => _masks ??= [];
 
-    /// <summary>
-    /// 预热：三区柔光遮罩（见 <see cref="EnsureMasks"/>）+ 键位表。窗口空闲时由 MainWindow 调一次，
-    /// 把那 6 次高斯模糊和 130 个键帽几何从"点击背光页那一帧"挪到用户不会注意的时刻。
-    /// 只预热三区（本机就是三区）；别的分区数在第一次进页时按需算，一次几毫秒。
-    /// </summary>
-    internal static void Prewarm() => EnsureMasks(3, CachedLayout(3));
-
     private static SoftMask[] EnsureMasks(int zones, IReadOnlyList<KeyBox> layout)
     {
         if (MaskCache.TryGetValue(zones, out var cached)) return cached;

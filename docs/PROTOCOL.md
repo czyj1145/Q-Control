@@ -144,8 +144,9 @@
 | 提交量 / 电池功率 | `psapi.GetPerformanceInfo`；`BatteryStatus.ChargeRate / DischargeRate`（mW） |
 | 电源计划 | `powercfg /list` `/setactive` |
 | CPU 温度 / 电压 / PL1-PL2、PCH 温度 | PawnIO（官方 IntelMSR / IntelPCHThermal 模块）：MSR `0x1B1` 封装 DTS、`0x198` VID、`0x610` PL 墙、PCH 的 PWRM 窗口 |
+| GPU 热点 / 显存温度 | PawnIO（官方 Nvidia 模块，仅 GB20x / RTX 50 系）：`ioctl_read_thermal_registers` channel 0 与 `ioctl_read_memory_temperatures` 最高有效值；NVML / `nvidia-smi` 只有核心温度 |
 | 硬盘 SMART | `DiskInfoToolkit`（NVMe / ATA / SCSI 协议层）；非管理员时为空 |
-| ❌ 无原生接口 | 显存结温、GPU 核心电压（`nvidia-smi` 的 `temperature.memory` 在本机返回 N/A，NVML 无电压接口）⇒ 不显示；GPU 功耗上限本机硬件不支持写入 |
+| ❌ 无原生接口 | GPU 核心电压（`nvidia-smi` 的 `temperature.memory` 在本机返回 N/A，NVML 无电压接口）⇒ 不显示；GPU 功耗上限本机硬件不支持写入 |
 
 ## 七、显卡模式 `0x0203`
 

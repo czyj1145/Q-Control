@@ -120,6 +120,12 @@ public partial class CoolView : UserControl
         // 第三路先建好但藏起来：两风扇机型上多一个空圆环就是假数据。
         // 显不显示由 RenderCaps 按 caps.fan_count 决定（见 _hasFan3）。
         _fan3 = new FanDial("SYS") { Visibility = Visibility.Collapsed };
+        // 转速与环下温度的来源（精简口径，与总览页一致）：
+        // CPU/GPU 转速来自 EC 0x0200；CPU 环下温度 DTS 优先、EC 兜底；
+        // GPU 环下温度 EC 优先、NVML 兜底；SYS 那路只在 0x0207 可信时出现。
+        _fan1.ToolTip = Loc.T("EC 0x0200 · DTS / EC");
+        _fan2.ToolTip = Loc.T("EC 0x0200 · EC / NVML");
+        _fan3.ToolTip = Loc.T("EC 0x0207 · SYS");
         _spacer3 = new Border { Width = 15, Visibility = Visibility.Collapsed };
         FansHost.Children.Add(_fan1);
         FansHost.Children.Add(new Border { Width = 15 });
@@ -426,7 +432,7 @@ public partial class CoolView : UserControl
         if (status?.Pch is { } pch)
         {
             PchText.Text = Fmt(pch) + " °C";
-            PchText.ToolTip = Loc.T("PCH（南桥）温度 · 来自 PawnIO 的 PWRM 窗口");
+            PchText.ToolTip = Loc.T("PCH · PawnIO PWRM");
             PchBlock.Visibility = Visibility.Visible;
         }
         else PchBlock.Visibility = Visibility.Collapsed;

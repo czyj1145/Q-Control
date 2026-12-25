@@ -69,8 +69,7 @@ public sealed class EcHal : IDisposable
     private volatile bool _writesEnabled = true;
     private bool? _adminCache;
     private int?[] _duty = [null, null, null];
-    private JsonObject? _lastStatus;
-    private double _lastStatusTs;
+    private volatile EcStatusSample? _lastStatus;
     /// <summary>
     /// 最后一次**真从 0x0207 读到** SYS 读数的时刻（不是"这一帧 ReadStatus 成功了"）。
     /// 串帧 / 全 0 / 异常时 CarryOverSys 会沿用上次值，但绝不能刷新这个时间戳 ——
@@ -1013,8 +1012,7 @@ public sealed class EcHal : IDisposable
             CarryOverSys(st);
         }
 
-        _lastStatus = (JsonObject)st.DeepClone();
-        _lastStatusTs = Now();
+        _lastStatus = new EcStatusSample(st, Now());
         return st;
     }
 
@@ -1061,15 +1059,15 @@ public sealed class EcHal : IDisposable
     {
         // st 里没有 fan3_rpm ⇒ UI 的 SetRpm(null) 把第三个圈归零、数字变 "--"，
         // 下一拍读到真值又扫回来 —— 用户看到的就是"圈突然变 0 又恢复"。
-        // 年龄从**最后一次真读到**算起，不能用 _lastStatusTs：那个每拍都会刷新，
+        // 年龄从**最后一次真读到**算起，不能用 普通帧时间戳：那个每拍都会刷新，
         // EC 真挂了会被无限续命，旧转速永远显示下去（宁可 "--"，不显示错的）。
-        if (_lastStatus is null || _lastRealSysTs <= 0) return;
+        if (_lastStatus is not { } previous || _lastRealSysTs <= 0) return;
         if (Now() - _lastRealSysTs > 5.0) return;
 
         foreach (var key in new[] { "sys_temp", "fan3_rpm" })
         {
             if (st[key] is not null) continue;
-            if (_lastStatus[key] is { } old) st[key] = old.DeepClone();
+            if (previous.Reading(key) is { } old) st[key] = old;
         }
     }
 
@@ -1082,13 +1080,15 @@ public sealed class EcHal : IDisposable
     /// 超时返回 null，由调用方降级。
     /// </para>
     /// </summary>
-    public JsonObject? CachedStatus(TimeSpan? maxAge = null)
+    public EcStatusSample? CachedSample(TimeSpan maxAge)
     {
-        if (_lastStatus is null) return _lastStatus;
-        if (maxAge is { } limit && _lastStatusTs > 0 && Now() - _lastStatusTs > limit.TotalSeconds)
-            return null;
-        return _lastStatus;
+        var sample = _lastStatus;
+        return sample is not null && sample.IsFresh(Now(), maxAge) ? sample : null;
     }
+
+    public JsonObject? CachedStatus(TimeSpan? maxAge = null)
+        => (maxAge is { } limit ? CachedSample(limit) : _lastStatus)?.ToJson();
+
 
     /// <summary>
     /// 按机型档案的 layout 读状态里的单个字段。**长度按档案声明走 <see cref="ValueOf"/>**，

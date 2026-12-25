@@ -2558,8 +2558,13 @@ public partial class PerfView : UserControl
         _ocRows["ps"] = UiKit.MakeKv(OcLive, Loc.T("电源状态"));
         _ocRows["pcie"] = UiKit.MakeKv(OcLive, "PCIe");
 
-        _ocRows["ps"].Root.ToolTip = Loc.T("超频偏移只在 P0（最高性能档）生效；数字越大越省电");
-        _ocRows["pcie"].Root.ToolTip = Loc.T("PCIe 当前协商链路与理论单向带宽；上限见「硬件信息」。省电时会掉档");
+        // 数据来源描述：悬停整行即见，统一「来源 · 简短补充」格式。
+        _ocRows["temp"].Root.ToolTip = Loc.T("NVML 核心 · PawnIO 热点");
+        _ocRows["power"].Root.ToolTip = "NVML";
+        _ocRows["clock"].Root.ToolTip = "NVML";
+        _ocRows["mem"].Root.ToolTip = "NVML";
+        _ocRows["ps"].Root.ToolTip = Loc.T("NVML · P0 最高性能档");
+        _ocRows["pcie"].Root.ToolTip = Loc.T("NVML · 当前协商链路");
 
         // 六行在卡里均匀铺开（要 align-content:space-evenly 的效果；
         // StackPanel 只会挤在一起，卡片一高就差得很明显）。

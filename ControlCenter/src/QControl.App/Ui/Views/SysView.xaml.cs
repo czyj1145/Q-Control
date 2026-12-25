@@ -139,6 +139,24 @@ public partial class SysView : UserControl
         _netRecv = UiKit.MakeKv(LiveKv, Loc.T("累计接收"));
         _netSent = UiKit.MakeKv(LiveKv, Loc.T("累计发送"));
 
+        // 数据来源描述：悬停整行即见，只标出处。
+        var wmiBat = Loc.T("WMI 电池");
+        _batPct.Root.ToolTip = wmiBat;
+        _batRate.Root.ToolTip = wmiBat;
+        _batVolt.Root.ToolTip = wmiBat;
+        _batFull.Root.ToolTip = wmiBat;
+        _batDesign.Root.ToolTip = wmiBat;
+        _batHealth.Root.ToolTip = wmiBat;
+        _batRemain.Root.ToolTip = wmiBat;
+
+        _memPct.Root.ToolTip = "GlobalMemoryStatusEx";
+        _vmem.Root.ToolTip = Loc.T("psapi 提交量");
+        _uptime.Root.ToolTip = "BootClock";
+        var wmiNet = Loc.T("WMI 网络计数器");
+        _netRate.Root.ToolTip = wmiNet;
+        _netRecv.Root.ToolTip = wmiNet;
+        _netSent.Root.ToolTip = wmiNet;
+
         // ⚠️ 不再用 EnableSpaceEvenly 把行铺开（系统页向总览页看齐）：
         //    运行状态卡 / 电池卡的行距改为和总览页处理器卡一致的紧凑固定 8px（KvRow 样式自带
         //    底部 Margin），整组在卡片内居中。半屏高的卡片会让数据组落在正中、上下留白变多，
