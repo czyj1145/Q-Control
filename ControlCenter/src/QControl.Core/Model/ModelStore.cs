@@ -76,7 +76,7 @@ public sealed class ModelStore
     /// 取代裸 `lock (_lock)`：同样的互斥语义（Monitor 可重入），额外记归属与等锁耗时。
     /// 等超过 2 秒记一行（限频 5 秒）并打等待方自己的栈 —— 卡死时这一行会直接点名。
     /// </summary>
-    private IDisposable Gate([System.Runtime.CompilerServices.CallerMemberName] string op = "")
+    private GateScope Gate([System.Runtime.CompilerServices.CallerMemberName] string op = "")
     {
         var from = NowSec;
         var contended = !Monitor.TryEnter(_lock);
@@ -100,7 +100,7 @@ public sealed class ModelStore
         }
     }
 
-    private sealed class GateScope(ModelStore m) : IDisposable
+    private ref struct GateScope(ModelStore m)
     {
         private bool _done;
         public void Dispose()
@@ -452,7 +452,9 @@ public sealed class ModelStore
     // ================================================================ 配置树
 
     /// <summary>`Get("fan", "min_duty")` —— 路径断了返回 <paramref name="fallback"/>。</summary>
-    public JsonNode? Get(JsonNode? fallback, params string[] path)
+    public JsonNode? Get(JsonNode? fallback, params string[] path) => Get(fallback, path.AsSpan());
+
+    public JsonNode? Get(JsonNode? fallback, params ReadOnlySpan<string> path)
     {
         // ⚠️ 必须持锁（2026-12-09）：`Set` / `SetBacklightLink` 是**原地**改这棵树，
         //    裸读会撞上 `JsonObject` 内部字典的并发写（读到半棵、偶发抛异常）。
@@ -470,7 +472,8 @@ public sealed class ModelStore
         }
     }
 
-    public JsonNode? Get(params string[] path) => Get(null, path);
+    public JsonNode? Get(params string[] path) => Get(null, path.AsSpan());
+    public JsonNode? Get(params ReadOnlySpan<string> path) => Get(null, path);
 
     /// <summary>
     /// 保存联动标志（`sync` 分区联动 / `sync_lights` 灯珠联动 / `sync_all` 神光同步总开关）。

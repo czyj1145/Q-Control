@@ -1868,4 +1868,22 @@ public sealed class FanCurveConfigTests
 
         Assert.Empty(e.CurveSys);                        // 回到"不控制第三路"
     }
+
+    [Fact]
+    public void ConfigReadsTrackLiveChangesWithoutExposingCurveStorage()
+    {
+        var (engine, fan) = MakeCfg();
+        var copy = engine.CurveCpu;
+        Assert.NotEmpty(copy);
+        copy.Clear();
+        Assert.NotEmpty(engine.CurveCpu);
+        fan["min_duty"] = 45;
+        fan["max_duty"] = 40;
+        fan["curve_enabled"] = true;
+        Assert.Equal(45, engine.MinDuty);
+        Assert.Equal(45, engine.MaxDuty);
+        Assert.True(engine.CurveEnabled);
+        fan["curve_enabled"] = false;
+        Assert.False(engine.CurveEnabled);
+    }
 }

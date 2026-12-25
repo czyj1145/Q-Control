@@ -202,29 +202,26 @@ public sealed class FanCurveEngine : IDisposable
     /// <see cref="Step"/> 而不走 <see cref="Start"/>，那些路径同样要能读到拆分后的配置。
     /// </para>
     /// <para>
-    /// ⚠️ 返回的是**副本**，不是配置树里那个活对象（2026-12-06 审查 B4）：曲线线程每秒
-    /// 在锁外读它十几次，而 HTTP / 界面线程同时在锁内改它 —— `JsonObject` 并发读写会抛
-    /// `InvalidOperationException`（表现是曲线连续异常自停、风扇停在最后一个值）。
-    /// 深拷贝只动 `presets.fan` 这一小棵子树，代价远小于"界面保存一次就把曲线线程按下线"。
+    /// 在原锁内读取标量或生成独立结果，禁止返回配置树里的活节点。
+    /// 对外输出整份状态时仍深拷贝，避免并发编辑或 JSON 父节点冲突。
     /// </para>
     /// </summary>
-    private JsonObject Cfg
+    private T ReadCfg<T>(Func<JsonObject, T> read)
     {
-        get
+        lock (_model.SyncRoot)
         {
-            lock (_model.SyncRoot)
+            var fan = _model.Presets["fan"] as JsonObject;
+            if (fan is null)
             {
-                var fan = _model.Presets["fan"] as JsonObject;
-                if (fan is null)
-                {
-                    fan = new JsonObject();
-                    _model.Presets["fan"] = fan;
-                }
-                if (fan["curve_cpu"] is null || fan["curve_gpu"] is null) MigrateSplitCurves(fan);
-                return (JsonObject)fan.DeepClone();
+                fan = new JsonObject();
+                _model.Presets["fan"] = fan;
             }
+            if (fan["curve_cpu"] is null || fan["curve_gpu"] is null) MigrateSplitCurves(fan);
+            return read(fan);
         }
     }
+
+    private JsonObject Cfg => ReadCfg(static fan => (JsonObject)fan.DeepClone());
 
     /// <summary>
     /// 单曲线 → CPU/GPU 双曲线的一次性迁移（幂等）。
@@ -258,21 +255,21 @@ public sealed class FanCurveEngine : IDisposable
         }
     }
 
-    public int MinDuty => Bounds.Clamp("fan_duty", Num(Cfg, "min_duty", 30));
+    public int MinDuty => Bounds.Clamp("fan_duty", ReadCfg(static fan => Num(fan, "min_duty", 30)));
 
-    public int MaxDuty => Math.Max(Bounds.Clamp("fan_duty", Num(Cfg, "max_duty", 100)), MinDuty);
+    public int MaxDuty => Math.Max(Bounds.Clamp("fan_duty", ReadCfg(static fan => Num(fan, "max_duty", 100))), MinDuty);
 
     // ⚠️ 这两个值同样要过边界表（`limits.json` 里有 `hysteresis` 0.5~10 / `min_interval` 2~60）。
     //    以前是裸读配置：手改 model.json 写 `hysteresis: 20` ⇒ 首轮之后再不改速、温度墙
     //    也永远退不出来；写 `min_interval: 0` ⇒ 每轮都刷一次 EC，和采样线程抢队列。
     //    用 ClampDouble 而不是 Clamp：迟滞 0.5 °C、间隔 2.5 s 这类小数值不能被抹成整数。
-    public double Hysteresis => Bounds.ClampDouble("hysteresis", Num(Cfg, "hysteresis", 2.0));
-    public double MinInterval => Bounds.ClampDouble("min_interval", Num(Cfg, "min_interval", 6.0));
+    public double Hysteresis => Bounds.ClampDouble("hysteresis", ReadCfg(static fan => Num(fan, "hysteresis", 2.0)));
+    public double MinInterval => Bounds.ClampDouble("min_interval", ReadCfg(static fan => Num(fan, "min_interval", 6.0)));
 
     /// <summary>温度保护墙，热读，夹在 `LIMITS.temp_wall`（60~100）内。</summary>
-    public int Wall => Bounds.Clamp("temp_wall", Num(Cfg, "temp_wall", 95));
+    public int Wall => Bounds.Clamp("temp_wall", ReadCfg(static fan => Num(fan, "temp_wall", 95)));
 
-    public string Source => Str(Cfg, "source") ?? "cpu";
+    public string Source => ReadCfg(static fan => Str(fan, "source")) ?? "cpu";
 
     /// <summary>
     /// `presets.fan.mode`：`auto` = 软件曲线在管，`manual` = 用户钉死转速。
@@ -280,7 +277,7 @@ public sealed class FanCurveEngine : IDisposable
     /// 开机接管与自愈都要读它：**manual 是用户的明确选择，不能抢**
     /// （抢了就是「用户钉了 60%，重启后自己变成曲线」）。
     /// </summary>
-    public string FanMode => Str(Cfg, "mode") ?? "auto";
+    public string FanMode => ReadCfg(static fan => Str(fan, "mode")) ?? "auto";
 
     /// <summary>
     /// `presets.fan.curve_enabled`：**软件曲线总开关**。默认 `false` ——
@@ -305,27 +302,27 @@ public sealed class FanCurveEngine : IDisposable
     /// 它现在只作镜像字段（写配置时跟 <c>curve_enabled</c> 同步），给旧脚本看。
     /// </para>
     /// </summary>
-    public bool CurveEnabled => Truthy(Cfg["curve_enabled"]);
+    public bool CurveEnabled => ReadCfg(static fan => Truthy(fan["curve_enabled"]));
 
     /// <summary>当前**正在生效**的档位：跟随 = EC 模式；固定 = 锁定的那档。</summary>
     public string? ActiveMode
     {
         get
         {
-            if (Truthy(Cfg["bind_mode"])) return _perfKey;
-            var fm = Str(Cfg, "fixed_mode");
+            if (ReadCfg(static fan => Truthy(fan["bind_mode"]))) return _perfKey;
+            var fm = ReadCfg(static fan => Str(fan, "fixed_mode"));
             return fm is not null && ModeKeys.Contains(fm) ? fm : null;
         }
     }
 
     /// <summary>全局生效曲线（= CPU 那一路，兼容旧字段名 `curve`）。</summary>
-    public List<CurvePoint> Curve => ParseCurve(Cfg["curve_cpu"] ?? Cfg["curve"]);
+    public List<CurvePoint> Curve => ReadCfg(static fan => ParseCurve(fan["curve_cpu"] ?? fan["curve"]));
 
     /// <summary>CPU 风扇曲线（UFA1）。</summary>
-    public List<CurvePoint> CurveCpu => ParseCurve(Cfg["curve_cpu"] ?? Cfg["curve"]);
+    public List<CurvePoint> CurveCpu => ReadCfg(static fan => ParseCurve(fan["curve_cpu"] ?? fan["curve"]));
 
     /// <summary>GPU 风扇曲线（UFA2）。</summary>
-    public List<CurvePoint> CurveGpu => ParseCurve(Cfg["curve_gpu"] ?? Cfg["curve"]);
+    public List<CurvePoint> CurveGpu => ReadCfg(static fan => ParseCurve(fan["curve_gpu"] ?? fan["curve"]));
 
     /// <summary>
     /// 第三路（SYS / UFA3）曲线。**空 = 这一路不由曲线控制** ——
@@ -335,7 +332,7 @@ public sealed class FanCurveEngine : IDisposable
     /// ⚠️ 故意**不**退回 `curve_cpu`：SYS 是机箱/供电那一路，跟着 CPU 曲线跑等于
     ///    悄悄给它一条从没人看过的曲线。要控制就拿一条自己的（界面里选「SYS 风扇」）。
     /// </summary>
-    public List<CurvePoint> CurveSys => ParseCurve(Cfg["curve_sys"]);
+    public List<CurvePoint> CurveSys => ReadCfg(static fan => ParseCurve(fan["curve_sys"]));
 
     public Dictionary<string, List<CurvePoint>> ModeCurves() => ModeCurvesOf(ModeBundle.FanCpu);
 
@@ -399,12 +396,12 @@ public sealed class FanCurveEngine : IDisposable
             // 直接拿档位曲线盖回去会把那次编辑吞掉。
             // 但绑定本来就开着时首次要对齐，否则"开了绑定、重启后还停在别的模式曲线上"。
             _perfKey = key;
-            if (Truthy(Cfg["bind_mode"])) ApplyModeCurve(key, announce: false);
+            if (ReadCfg(static fan => Truthy(fan["bind_mode"]))) ApplyModeCurve(key, announce: false);
             return;
         }
         if (key == _perfKey) return;
         _perfKey = key;
-        if (!Truthy(Cfg["bind_mode"])) return;
+        if (!ReadCfg(static fan => Truthy(fan["bind_mode"]))) return;
         ApplyModeCurve(key, announce: true);
     }
 
@@ -446,7 +443,7 @@ public sealed class FanCurveEngine : IDisposable
     /// <summary>配置被外部重置（恢复出厂）后，把全局曲线重新对齐当前模式。</summary>
     public bool Realign()
     {
-        if (!Truthy(Cfg["bind_mode"])) return false;
+        if (!ReadCfg(static fan => Truthy(fan["bind_mode"]))) return false;
         if (_perfKey is null || !ModeKeys.Contains(_perfKey)) return false;
         return ApplyModeCurve(_perfKey, announce: false);
     }

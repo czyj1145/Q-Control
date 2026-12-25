@@ -26,6 +26,17 @@ public sealed class ModelStoreTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch { }
     }
 
+    [Fact]
+    public void SpanLookupMatchesArrayAndReleasesLockOnMissingPath()
+    {
+        var store = NewStore().Load();
+        string[] path = ["fan", "mode"];
+        Assert.Same(store.Get(path), store.Get("fan", "mode"));
+        var fallback = JsonValue.Create(42);
+        Assert.Same(fallback, store.Get(fallback, "missing", "key"));
+        Assert.False(Monitor.IsEntered(store.SyncRoot));
+    }
+
     private string ModelPath => Path.Combine(_dir, "model.json");
 
     private ModelStore NewStore(string? legacyCurve = null)

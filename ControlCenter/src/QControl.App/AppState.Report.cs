@@ -887,6 +887,12 @@ public sealed partial class AppState
     private static JsonArray VendorRunning()
     {
         var arr = new JsonArray();
+        if (ProcessMatch.Scan(VendorProcs) is { } matches)
+        {
+            foreach (var name in matches)
+                if (name != null) arr.Add(name);
+            return arr;
+        }
         foreach (var exe in VendorProcs)
         {
             try
