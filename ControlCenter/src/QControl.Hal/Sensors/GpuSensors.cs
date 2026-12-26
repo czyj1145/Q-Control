@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using QControl.Core.Model;
 using QControl.Core.Sensors;
 using QControl.Hal.Nvml;
 using QControl.Hal.Pdh;
@@ -116,6 +117,10 @@ public sealed class GpuSensors : IDisposable
     /// </summary>
     public static JsonObject? StaticInfo() => NvmlSensors.StaticInfo();
 
+    /// <summary>最近 5 拍通过判据的功耗，用来识别「空闲中突然蹦出几百瓦」的假尖峰。</summary>
+    private readonly List<double> _recentPower = new(5);
+    private static DateTime _lastPowerRejectLog = DateTime.MinValue;
+
     public JsonObject Read()
     {
         // 快路：一次 NVML 读 = 几条驱动侧查询，微秒级，无进程
@@ -135,14 +140,48 @@ public sealed class GpuSensors : IDisposable
     /// 四个数值读数统一过合理性判据。驱动把毫瓦当瓦报、或某台机器的 NVML 字段错位时
     /// 会出现几千瓦的功耗、几百度的温度、超过 100% 的占用；这类值画出来就是贴顶的
     /// 假曲线，按项目规矩整行隐藏。
+    ///
+    /// 功耗不拿「当前功耗墙」当硬上限：移动端显卡可解锁功耗（5080 Laptop 250 W、
+    /// 5070 Ti Laptop 180 W），墙只是策略值；改用绝对上界 + 同拍核心频率 + 近几拍基线。
     /// </summary>
-    private static JsonObject Sanitize(JsonObject frame)
+    private JsonObject Sanitize(JsonObject frame)
     {
-        Check(frame, "power", SensorSanity.GpuPowerW);
         Check(frame, "temp", SensorSanity.TemperatureC);
         Check(frame, "usage", SensorSanity.Percent);
         Check(frame, "clock", SensorSanity.ClockMhz);
+
+        var clock = JsonNumbers.Of(frame["clock"]);
+        var median = RecentMedianPower();
+        var raw = JsonNumbers.Of(frame["power"]);
+        var power = SensorSanity.GpuPowerW(raw, clock, median);
+        if (power != raw)
+        {
+            // 一秒一拍，坏遥测可能连着出现；60 秒只留一行证据，别刷爆日志。
+            if (raw is not null && (DateTime.UtcNow - _lastPowerRejectLog).TotalSeconds >= 60)
+            {
+                _lastPowerRejectLog = DateTime.UtcNow;
+                Console.Error.WriteLine(Loc.T(
+                    $"[gpu] 功耗读数 {raw.Value.ToString("F2", CultureInfo.InvariantCulture)} W "
+                    + $"与核心频率 {clock?.ToString("F0", CultureInfo.InvariantCulture) ?? "未知"} MHz 不符，已丢弃"));
+            }
+            frame["power"] = power;
+        }
+        if (power is { } ok)
+        {
+            _recentPower.Add(ok);
+            if (_recentPower.Count > 5) _recentPower.RemoveAt(0);
+        }
         return frame;
+    }
+
+    private double? RecentMedianPower()
+    {
+        if (_recentPower.Count == 0) return null;
+        Span<double> copy = stackalloc double[5];
+        for (var i = 0; i < _recentPower.Count; i++) copy[i] = _recentPower[i];
+        copy = copy[.._recentPower.Count];
+        copy.Sort();
+        return copy[_recentPower.Count / 2];
     }
 
     private static void Check(JsonObject frame, string key, Func<double?, double?> rule)
