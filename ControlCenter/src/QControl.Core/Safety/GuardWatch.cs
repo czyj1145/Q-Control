@@ -101,8 +101,10 @@ public sealed class GuardWatch
             now, Policy.CritSeconds,
             () => TempDetail(cpu, gpu, true), raised, cleared);
 
-        // 危险档成立时不再单独报"高温"（同一次过热说两遍没有意义）
-        if (!_active.ContainsKey(GuardCodes.ThermalCritical))
+        // 危险档**已经报出来**之后才不再单独报"高温"（同一次过热说两遍没有意义）。
+        // 危险档刚进入、还在攒 CritSeconds 时不能提前退高温档：否则持续 100 ℃ 以上
+        // 会出现几秒"一条温度告警都没有"的空窗（2026-12-26 审查）。
+        if (!_active.TryGetValue(GuardCodes.ThermalCritical, out var critState) || !critState.Raised)
             Evaluate(GuardCodes.ThermalHigh, HighTemp(cpu, gpu), GuardSeverity.Warn,
                 now, Policy.WarnSeconds,
                 () => TempDetail(cpu, gpu, false), raised, cleared);
