@@ -77,7 +77,7 @@ internal static class FamilyFallback
                 // 换档案必须连带换 EcSpec，只能重建。
                 // ⚠️ 只 `using` EcHal —— 它的 Dispose 会关掉 GmWmi（见 EcHal.Dispose），
                 //    两边都 using 就是同一个对象关两次。
-                var io = new GmWmi(current.Ec);
+                GmWmi? io = new(current.Ec);
                 if (!io.OwnsEcChannel)
                 {
                     // 另一个我们自己的进程占着 EC 通道（EcOwner）：这一份只是看板，
@@ -86,9 +86,20 @@ internal static class FamilyFallback
                     io.Dispose();
                     return null;
                 }
-                using var ec = new EcHal(io, () => current, model);
-                var got = ec.ProbeSkuOnce();
-                if (got is > 0) sku = got;                 // 0 = 读空，当下一次尝试
+                EcHal? ec = null;
+                try
+                {
+                    ec = new EcHal(io, () => current, model);
+                    io = null;                            // 所有权交给 EcHal（它 Dispose 会关 GmWmi）
+                    var got = ec.ProbeSkuOnce();
+                    if (got is > 0) sku = got;             // 0 = 读空，当下一次尝试
+                }
+                finally
+                {
+                    // EcHal 没接手时异常也把 EcOwner 互斥放掉，否则主实例永远拿不到通道
+                    ec?.Dispose();
+                    io?.Dispose();
+                }
             }
             catch
             {
