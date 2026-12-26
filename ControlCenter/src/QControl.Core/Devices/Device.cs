@@ -71,7 +71,22 @@ public sealed class Device
     /// </list>
     /// </para>
     /// </summary>
-    public bool MachineTrusted => (Verified && CalibratedForMachine) || FromUserProfile;
+    /// <summary>
+    /// 本机可信（EC 通信准入）：通常来自「档案验过 ∧ 型号名命中 `calibrated_for`」或
+    /// 用户档案，但按 SKU 升级档案时继承升级前那台的结论 —— 升级只换了更专用的命令表与
+    /// 风扇路数，不代表这台机器忽然变成未适配。注意它**不**授予 `0x0207` 的信用，
+    /// 后者仍看 <see cref="SysReadable"/>。
+    /// </summary>
+    public bool MachineTrusted => _machineTrusted;
+
+    /// <summary>
+    /// 本机身份本身足以放行 `0x0207`（SYS 第三路）：档案验过且型号名命中标定，或来自
+    /// 本机采集。按 SKU 升级的档案不算 —— 它只是同一台已可信机器的命令表替换，不会
+    /// 凭空多出「这台固件实现 0x0207」的证据。
+    /// </summary>
+    public bool SysReadable => (Verified && CalibratedForMachine) || FromUserProfile;
+
+    private readonly bool _machineTrusted;
 
     /// <summary>
     /// 这次解析**到底有没有判过「这台机器」**（<see cref="MachineTrusted"/> 的依据是否成立）。
@@ -89,7 +104,6 @@ public sealed class Device
     /// 本机可以发 `0x0207`（SYS 第三路）= 档案验过 **且** 型号名就是标定过的那台。
     /// 这是**必要条件**，不是充分条件 —— 最终还要 `SysChannelAllowed`（本来就得是三风扇）。
     /// </summary>
-    public bool SysReadable => MachineTrusted;
 
     /// <summary>
     /// **这台机器到底允不允许碰第三路**（读 `0x0207`、给 UFA3 下发目标转速）。
@@ -201,7 +215,8 @@ public sealed class Device
 
     public Device(JsonObject raw, MatchResult? reason = null, bool? ecOverride = null,
                   bool extraLightsByProfile = true, bool calibratedForMachine = false,
-                  bool fromUserProfile = false, bool trustKnown = false)
+                  bool fromUserProfile = false, bool trustKnown = false,
+                  bool? machineTrusted = null)
     {
         Raw = raw ?? new JsonObject();
         Reason = reason;
@@ -215,6 +230,7 @@ public sealed class Device
         Vendor = Str(Raw["vendor"]) ?? "";
         Mold = Str(Raw["mold"]) ?? "";
         Verified = Truthy(Raw["verified"]);
+        _machineTrusted = machineTrusted ?? ((Verified && CalibratedForMachine) || FromUserProfile);
         // 档案没写 writes_allowed 就跟随 verified —— 未验证的档案一律只读
         ProfileWrites = Raw.ContainsKey("writes_allowed")
             ? Truthy(Raw["writes_allowed"])
@@ -232,7 +248,20 @@ public sealed class Device
     /// <summary>换一个用户总闸值，返回新实例（当前实例不变）。</summary>
     public Device WithEcOverride(bool? value)
         => new(Raw, Reason, value, ExtraLightsByProfile, CalibratedForMachine,
-                  FromUserProfile, TrustKnown);
+                  FromUserProfile, TrustKnown, _machineTrusted);
+
+    /// <summary>
+    /// 按 EC SKU 升级到更专用的同模具档案（`FamilyFallback.TryResolveBySku` 用）。
+    /// 保留本机的 EC 准入（升级前后是同一台机器），但不继承独立灯珠、不继承 `0x0207` 的
+    /// 标定信用（SKU 只说产线档位，说不出灯珠与固件实现）。
+    /// </summary>
+    public Device WithSkuUpgrade(DeviceProfile profile, MatchResult reason)
+        => new(profile.Raw, reason, EcOverride,
+               extraLightsByProfile: false,
+               calibratedForMachine: false,
+               fromUserProfile: false,
+               trustKnown: TrustKnown,
+               machineTrusted: MachineTrusted);
 
     /// <summary>这颗开关有没有意义：档案里得有命令表，没有就写不出去。</summary>
     public bool EcCapable => Ec.Has;
