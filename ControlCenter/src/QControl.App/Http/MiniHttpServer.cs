@@ -46,8 +46,11 @@ internal sealed class MiniHttpServer
     private readonly SemaphoreSlim _slots = new(MaxConcurrentRequests);
     private readonly Func<ApiRequest, ApiResponse> _handler;
 
-    /// <summary>写入口的管理员凭据（null = 纯桩模式 / 自检，不做校验）。见 <see cref="ApiAuth"/>。</summary>
-    private readonly ApiAuth? _auth;
+    /// <summary>
+    /// 写入口的管理员凭据取值器（null = 纯桩模式 / 自检，不做校验）。见 <see cref="ApiAuth"/>。
+    /// 惰性取值是为了让调用方先绑端口、再创建凭据文件：绑定失败时不能把正在运行的实例的令牌换掉。
+    /// </summary>
+    private readonly Func<ApiAuth?>? _auth;
 
     public int Port { get; }
 
@@ -62,7 +65,7 @@ internal sealed class MiniHttpServer
     /// <summary>监听器是否已绑端口。绑定与开始接客分开，端口占用要早于初始化副作用暴露。</summary>
     private bool _bound;
 
-    public MiniHttpServer(int port, Func<ApiRequest, ApiResponse> handler, ApiAuth? auth = null)
+    public MiniHttpServer(int port, Func<ApiRequest, ApiResponse> handler, Func<ApiAuth?>? auth = null)
     {
         Port = port;
         _handler = handler;
@@ -434,13 +437,14 @@ internal sealed class MiniHttpServer
     /// </summary>
     private void GuardAuth(IReadOnlyDictionary<string, string> headers, string method, string path)
     {
-        if (_auth is null) return;                                   // 纯桩 / 自检实例：不起服务也给不了硬件
+        var auth = _auth?.Invoke();
+        if (auth is null) return;                                    // 纯桩 / 自检实例：不起服务也给不了硬件
         if (!ApiAuth.RequiresToken(method, path)) return;
 
         var given = ApiAuth.TokenOf(headers);
-        if (_auth.Matches(given)) return;
+        if (auth.Matches(given)) return;
 
-        throw new ForbiddenException(_auth.RejectHint(path, given));
+        throw new ForbiddenException(auth.RejectHint(path, given));
     }
 
     /// <summary>

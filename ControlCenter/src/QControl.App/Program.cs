@@ -507,9 +507,7 @@ internal static class Program
                 {
                     try
                     {
-                        // 凭据文件也是写盘副作用：只有拿到所有权、进入绑定回调后才创建。
-                        auth = ApiAuth.Create(p);
-                        server = new MiniHttpServer(p, req => Dispatch(req, fixtures), auth);
+                        server = new MiniHttpServer(p, req => Dispatch(req, fixtures), () => auth);
                         server.Bind();
                         return true;
                     }
@@ -518,7 +516,10 @@ internal static class Program
                 PortListening,
                 WaitOurInstance,
                 Elevation.IsElevated(),
-                argv.Contains(ElevationPlan.TakeoverFlag));
+                argv.Contains(ElevationPlan.TakeoverFlag),
+                // 凭据文件也是写盘副作用：只有端口真的绑上后才创建，避免绑定失败时
+                // 换掉仍在运行的实例的令牌（它内存里还是旧值，写接口会全部拒绝）。
+                p => { auth = ApiAuth.Create(p); });
 
             var result = gate.Enter(port);
             switch (result.Decision)
