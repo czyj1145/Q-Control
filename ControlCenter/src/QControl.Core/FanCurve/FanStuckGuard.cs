@@ -395,8 +395,10 @@ public sealed class FanStuckGuard
             }
 
             list.Add((now, cur));
-            // 只留窗口内的样本；至少留两个，否则窗口里永远只有一个点
-            while (list.Count > 2 && now - list[0].T > RiseWindowSeconds) list.RemoveAt(0);
+            // 只留窗口内的样本。以前为了"至少留两个"保留过窗口外的旧样本 —— 这一路温度
+            // 缺读一大段再回来时，旧样本会被当成窗口起点，把整段空档摊进速率，刚发生的
+            // 快速升温被低估、风险等待时间不再打折。窗口内只有当前一点时速率就是 null。
+            while (list.Count > 1 && now - list[0].T > RiseWindowSeconds) list.RemoveAt(0);
 
             var span = now - list[0].T;
             _rise[i] = span >= RiseMinSpanSeconds ? (cur - list[0].Temp) / span * 60.0 : null;
