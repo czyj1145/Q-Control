@@ -167,6 +167,27 @@ public sealed class HardwareGuardTests
     }
 
     [Fact]
+    public void 危险温度尚未成立时高温告警不能提前退场()
+    {
+        var w = Make(out var p);
+        p.WarnSeconds = 2;
+        p.CritSeconds = 4;
+
+        var warm = Feed(w, 0, 3, S(cpu: 97));
+        Assert.Contains(warm.Active, a => a.Code == GuardCodes.ThermalHigh);
+
+        // 冲到危险线后要攒满 CritSeconds 才报危险档；这段窗口里高温告警必须继续在，
+        // 否则 100 ℃ 以上会出现几秒"一条温度告警都没有"的空窗。
+        var rising = Feed(w, 3.5, 2, S(cpu: 101));
+        Assert.Contains(rising.Active, a => a.Code == GuardCodes.ThermalHigh);
+        Assert.DoesNotContain(rising.Raised, a => a.Code == GuardCodes.ThermalCritical);
+
+        var crit = Feed(w, 6, 2, S(cpu: 101));
+        Assert.Contains(crit.Active, a => a.Code == GuardCodes.ThermalCritical);
+        Assert.DoesNotContain(crit.Active, a => a.Code == GuardCodes.ThermalHigh);
+    }
+
+    [Fact]
     public void 温度回落要连续成立才恢复_迟滞内不算恢复()
     {
         var w = Make(out var p);
