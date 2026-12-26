@@ -22,7 +22,16 @@ public sealed class EcStatusSample
         }
     }
 
-    public bool IsFresh(double now, TimeSpan limit) => now - _at <= limit.TotalSeconds;
+    /// <summary>
+    /// 样本是否还在有效期内。调用方传的是墙钟秒（`EcHal.Now()`），NTP 校正 / 手动改时间
+    /// 都可能让 <paramref name="now"/> 小于采样时刻；负年龄不能当成"新鲜"，否则风扇曲线
+    /// 会一直拿回拨前的旧温度算占空比。
+    /// </summary>
+    public bool IsFresh(double now, TimeSpan limit)
+    {
+        var age = now - _at;
+        return age >= 0 && age <= limit.TotalSeconds;
+    }
 
     public uint? Reading(string key)
     {

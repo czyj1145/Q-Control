@@ -342,13 +342,20 @@ public static class BacklightModes
         if (a.LogoEffect != b.LogoEffect || a.TailEffect != b.TailEffect) return false;
         if (a.Zones.Length != b.Zones.Length) return false;
 
+        // 逐条一一配对（顺序无关，重复地址也要各自匹配一条）：只单向查找且不放掉已匹配的
+        // b 项时，a 里重复的同一条会把 b 里另一条不同的分区表盖过去，误判成等价而跳过下发。
+        var matched = new bool[b.Zones.Length];
         foreach (var (addr, rgb) in a.Zones)
         {
             var match = false;
-            foreach (var (addr2, rgb2) in b.Zones)
+            for (var j = 0; j < b.Zones.Length; j++)
             {
-                if (addr2 != addr) continue;
-                match = rgb[0] == rgb2[0] && rgb[1] == rgb2[1] && rgb[2] == rgb2[2];
+                if (matched[j]) continue;
+                var (addr2, rgb2) = b.Zones[j];
+                if (addr2 != addr || rgb[0] != rgb2[0] || rgb[1] != rgb2[1] || rgb[2] != rgb2[2])
+                    continue;
+                matched[j] = true;
+                match = true;
                 break;
             }
             if (!match) return false;

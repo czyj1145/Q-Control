@@ -24,4 +24,18 @@ public class EcStatusSampleTests
         Assert.True(sample.IsFresh(47, TimeSpan.FromSeconds(5)));
         Assert.False(sample.IsFresh(47.001, TimeSpan.FromSeconds(5)));
     }
+
+    /// <summary>
+    /// 时钟回拨（NTP 校正 / 用户改时间）时 `now` 可能小于采样时刻。
+    /// 旧判据只卡上界，负年龄被当成"新鲜"，风扇曲线会一直拿回拨前的旧温度算占空比。
+    /// </summary>
+    [Fact]
+    public void ClockRollbackMakesSampleStale()
+    {
+        var sample = new EcStatusSample(new JsonObject { ["cpu_temp"] = 65u }, 42);
+        Assert.False(sample.IsFresh(41, TimeSpan.FromSeconds(5)));
+        Assert.False(sample.IsFresh(41.999, TimeSpan.FromSeconds(5)));
+        Assert.True(sample.IsFresh(42, TimeSpan.FromSeconds(5)));
+        Assert.True(sample.IsFresh(43, TimeSpan.FromSeconds(5)));
+    }
 }
