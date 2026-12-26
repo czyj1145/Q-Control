@@ -955,6 +955,9 @@ public sealed partial class AppState
         // 风扇恢复代理的 Process 对象带一个内核句柄：租约删掉后子进程会自己退出，
         // 这里只是放手（Dispose 不杀进程），不释放会一直占着句柄到进程结束。
         try { _fanRecoveryAgent?.Dispose(); } catch { /* 退出路径不抛 */ }
+        // 就绪事件也是命名内核句柄：EnsureRecovery 在建好它之后、等代理就绪之前
+        // 抛异常（启动失败 / 超时）时会残留，退出路径一并收掉。
+        try { lock (_leaseLock) { _pendingReady?.Dispose(); _pendingReady = null; } } catch { /* 退出路径不抛 */ }
         // 插电探测只是线程池定时器，先收掉；它不持有 EC / 传感器句柄。
         try { _acProbe?.Dispose(); } catch { /* 退出路径不抛 */ }
         // 兜底核对同理：留着它只会在退出过程中再触发一次（`_disposed` 已经挡住实际动作）。
