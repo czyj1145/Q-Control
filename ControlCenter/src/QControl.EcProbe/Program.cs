@@ -72,18 +72,20 @@ internal static class Program
         // ---------------------------------------------------------- 连接
         Section("[2] 连接 RW_GMWMI");
         EcHal ec;
+        GmWmi? io = null;
         string? modelPath = null;
         try
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var io = new GmWmi(dev.Ec);
+            io = new GmWmi(dev.Ec);
             // 配置要真读：性能模式索引 → APMD 的映射就在 presets.perf.modes 里，
             // 没有它 SetPerfMode 只能回落到出厂默认（也能用，但热改的值看不到）。
             modelPath = FindModel();
             var model = modelPath is null ? null : new ModelStore(modelPath);
             ec = new EcHal(io, () => dev, model);
+            io = null;                 // 句柄已交给 EcHal（它 Dispose 会关 GmWmi）
             sw.Stop();
-            var (ok, detail) = io.Available();
+            var (ok, detail) = ec.Transport.Available();
             if (!ok)
             {
                 Fail($"实例取不到：{detail}");
@@ -98,6 +100,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
+            io?.Dispose();             // 没接手前就失败：放掉 EcOwner 互斥再退出
             Fail($"连接失败：{ex.GetType().Name}: {ex.Message}");
             return Summary(false);
         }
