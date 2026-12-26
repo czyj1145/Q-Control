@@ -109,12 +109,21 @@ public sealed class NvApiHotspot : IDisposable
         catch { return null; }
 
         var t = new NvApiHotspot { _lib = lib };
-        if (!t.Init())
+        try
         {
-            t.Dispose();
-            return null;
+            if (!t.Init())
+            {
+                t.Dispose();
+                return null;
+            }
+            return t;
         }
-        return t;
+        catch
+        {
+            // Init 会直接调 nvapi64.dll 的导出函数；异常路径也必须 NativeLibrary.Free
+            t.Dispose();
+            throw;
+        }
     }
 
     private bool Init()
@@ -204,7 +213,11 @@ public sealed class NvApiHotspot : IDisposable
     /// <summary>GPU 热点温度（℃）；通道无效 / 被锁定（0xFF00）时返回 null。</summary>
     public double? HotspotC()
     {
-        if (_closed || _gpu == IntPtr.Zero || _getTemps is null || _mask == 0 || _channel < 0)
+        // 先取局部快照：诊断口可能同时 Dispose 并把 _getTemps 置 null，
+        // 两次读字段之间撞上就会在下面那句调用上抛空引用。
+        var getTemps = _getTemps;
+        var gpu = _gpu;
+        if (_closed || gpu == IntPtr.Zero || getTemps is null || _mask == 0 || _channel < 0)
             return null;
         var t = new Thermals
         {
@@ -215,7 +228,7 @@ public sealed class NvApiHotspot : IDisposable
         };
         try
         {
-            if (_getTemps(_gpu, ref t) != 0) return null;
+            if (getTemps(gpu, ref t) != 0) return null;
             return NvApiHotspotDecode.Hotspot(t.Temps, _channel);
         }
         catch { return null; }

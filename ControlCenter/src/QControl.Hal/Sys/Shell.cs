@@ -95,7 +95,8 @@ public static class Shell
         var n = MultiByteToWideChar(AnsiCp, 0, bytes, bytes.Length, null, 0);
         if (n <= 0) return Encoding.UTF8.GetString(bytes);   // 兜底：至少给点东西
         var sb = new StringBuilder(n);
-        MultiByteToWideChar(AnsiCp, 0, bytes, bytes.Length, sb, n);
+        if (MultiByteToWideChar(AnsiCp, 0, bytes, bytes.Length, sb, n) <= 0)
+            return Encoding.UTF8.GetString(bytes);   // 第二次转换失败也别把整段输出吞成空串
         return sb.ToString();
     }
 
