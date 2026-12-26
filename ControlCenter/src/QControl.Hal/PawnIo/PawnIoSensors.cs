@@ -60,31 +60,40 @@ public sealed class PawnIoSensors : IDisposable
     public static PawnIoSensors? TryCreate()
     {
         var s = new PawnIoSensors();
-        s._msr = PawnIo.LoadModule("IntelMSR");
-        if (s._msr is null) return null;
-
-        // PCH 模块在自己的 main() 里做设备探测：不是它认识的 PCH 就直接加载失败。
-        // 失败不算错（有些平台确实没有），PCH 只是少一路读数。
-        s._pch = PawnIo.LoadModule("IntelPCHThermal");
-        if (s._pch is not null
-            && s._pch.TryExecute("ioctl_identity", null, 5, out var id, out _))
-            s.PchRoute = (int)id[0];
-
-        if (s._msr.TryReadMsr(MsrTemperatureTarget, out var t))
-            s._tjMax = (int)((t >> 16) & 0xFF);
-
-        if (s._msr.TryReadMsr(MsrRaplPowerUnit, out var u))
+        try
         {
-            var esu = (int)((u >> 8) & 0x1F);
-            if (esu is >= 0 and <= 20) s._energyUnit = 1.0 / (1 << esu);
+            s._msr = PawnIo.LoadModule("IntelMSR");
+            if (s._msr is null) return null;
 
-            // 同一条 0x606 的 bits 3:0 是**功耗单位**（2^n 分之一瓦），0x610 里的瓦数字段靠它换算。
-            // 顺手记下来：这是"这颗 CPU 的固定属性"，不必每次读墙再发一条 rdmsr。
-            var psu = (int)(u & 0xF);
-            if (psu is >= 0 and <= 20) s._powerDivisor = 1 << psu;
+            // PCH 模块在自己的 main() 里做设备探测：不是它认识的 PCH 就直接加载失败。
+            // 失败不算错（有些平台确实没有），PCH 只是少一路读数。
+            s._pch = PawnIo.LoadModule("IntelPCHThermal");
+            if (s._pch is not null
+                && s._pch.TryExecute("ioctl_identity", null, 5, out var id, out _))
+                s.PchRoute = (int)id[0];
+
+            if (s._msr.TryReadMsr(MsrTemperatureTarget, out var t))
+                s._tjMax = (int)((t >> 16) & 0xFF);
+
+            if (s._msr.TryReadMsr(MsrRaplPowerUnit, out var u))
+            {
+                var esu = (int)((u >> 8) & 0x1F);
+                if (esu is >= 0 and <= 20) s._energyUnit = 1.0 / (1 << esu);
+
+                // 同一条 0x606 的 bits 3:0 是**功耗单位**（2^n 分之一瓦），0x610 里的瓦数字段靠它换算。
+                // 顺手记下来：这是"这颗 CPU 的固定属性"，不必每次读墙再发一条 rdmsr。
+                var psu = (int)(u & 0xF);
+                if (psu is >= 0 and <= 20) s._powerDivisor = 1 << psu;
+            }
+
+            return s;
         }
-
-        return s;
+        catch
+        {
+            // 初始化途中的 ioctl 异常不能把已装好的模块句柄留在驱动里
+            s.Dispose();
+            throw;
+        }
     }
 
     /// <summary>TjMax（这台是 100 ℃）。没读到返回 0 —— 调用方据此判"温度这条不可用"。</summary>

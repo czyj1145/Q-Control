@@ -38,12 +38,21 @@ public sealed class PawnIoGpuThermal : IDisposable
         if (mod is null) return null;
 
         var t = new PawnIoGpuThermal { _mod = mod };
-        if (!t.Discover())
+        try
         {
-            mod.Dispose();
-            return null;
+            if (!t.Discover())
+            {
+                t.Dispose();
+                return null;
+            }
+            return t;
         }
-        return t;
+        catch
+        {
+            // Discover 的 ioctl 跨 P/Invoke：异常路径也要归还驱动句柄，否则直到进程退出都占着它
+            t.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
