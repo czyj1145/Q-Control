@@ -148,8 +148,9 @@ internal static class FamilyFallback
         //    「此机型尚未完成适配…请执行一键采集」那一条，只剩一句含糊的"未适配、写入默认关闭"，
         //    用户按提示找不到该做什么。`fromUserProfile` 则**故意不传**：升级换的是发布档案，
         //    用户在采集向导里信任的是自己那份草案，不能顺手把新命令表也标成"本机采的、可自行开写"。
-        var upgraded = new Device(profile.Raw, new MatchResult(fields, block), current.EcOverride,
-                                  extraLightsByProfile: false, trustKnown: current.TrustKnown);
+        // 换档案必须保留本机的 EC 准入（否则启动后整条 EC 读写会被未适配闸门挡死），
+        // 但不继承独立灯珠与 0x0207 的标定信用（见 Device.WithSkuUpgrade）。
+        var upgraded = current.WithSkuUpgrade(profile, new MatchResult(fields, block));
 
         if (upgraded.Ec.Fans >= 3 && current.Ec.Fans < 3)
         {

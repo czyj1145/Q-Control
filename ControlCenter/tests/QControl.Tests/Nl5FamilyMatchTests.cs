@@ -384,6 +384,32 @@ public class Nl5FamilyMatchTests
         Assert.Null(DeviceResolver.ProfileBySku(sku));
     }
 
+    [Fact]
+    public void 按SKU升级保留EC准入但不继承0x0207信用()
+    {
+        // 已可信的家族档案机（G16 Pro）若 EC SKU 报 0x33 会升到猎刃16：升级只换命令表与
+        // 风扇路数，同一台机器不该突然变成「未适配」（那会把整条 EC 读写挡死）。
+        // 但 SKU 说不出固件实现 0x0207，也不能把猎刃16 的标定信用一起带过来。
+        var current = DeviceResolver.Resolve(new JsonObject
+        {
+            ["system_vendor"] = "COLORFUL",
+            ["system_product"] = "G16 Pro",
+        }, null, null);
+        Assert.True(current.MachineTrusted);
+
+        var profile = DeviceResolver.AllProfiles.First(p => p.Id == "thunderobot-leiren16");
+        var upgraded = current.WithSkuUpgrade(profile, new MatchResult([], new JsonObject()));
+
+        Assert.Equal("thunderobot-leiren16", upgraded.Id);
+        Assert.True(upgraded.MachineTrusted);         // EC 准入（读/写）保持开着
+        Assert.False(upgraded.CalibratedForMachine);
+        Assert.False(upgraded.SysReadable);           // 不继承 0x0207 信用
+        Assert.False(upgraded.SysChannelAllowed);
+        Assert.False(upgraded.ExtraLightsAllowed);    // 灯珠也不跟 SKU 走
+        Assert.True(upgraded.WritesAllowed);
+        Assert.True(upgraded.WithEcOverride(false).MachineTrusted);   // 换总闸不丢准入
+    }
+
     private static Device DeviceOf(string id)
         => new(DeviceResolver.AllProfiles.First(p => p.Id == id).Raw);
 
