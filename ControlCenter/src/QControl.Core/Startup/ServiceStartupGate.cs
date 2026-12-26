@@ -37,6 +37,7 @@ public sealed class ServiceStartupGate
     private readonly Func<int, bool> _bind;
     private readonly Func<int, bool> _portListening;
     private readonly Func<int, int, bool> _waitOurInstance;
+    private readonly Action<int>? _onBound;
     private readonly bool _elevated;
     private readonly bool _takeOverRequested;
 
@@ -49,7 +50,8 @@ public sealed class ServiceStartupGate
                               Func<int, bool> portListening,
                               Func<int, int, bool> waitOurInstance,
                               bool elevated,
-                              bool takeOverRequested)
+                              bool takeOverRequested,
+                              Action<int>? onBound = null)
     {
         _acquire = acquire;
         _isOurInstance = isOurInstance;
@@ -61,6 +63,7 @@ public sealed class ServiceStartupGate
         _waitOurInstance = waitOurInstance;
         _elevated = elevated;
         _takeOverRequested = takeOverRequested;
+        _onBound = onBound;
     }
 
     public ServiceStartupResult Enter(int port)
@@ -104,7 +107,10 @@ public sealed class ServiceStartupGate
         try { bound = _bind(port); }
         catch { bound = false; }
         if (bound)
+        {
+            _onBound?.Invoke(port);        // 凭据文件这类写盘副作用只在绑定成功后发生
             return new ServiceStartupResult(ServiceStartupDecision.Owner, owner, "已取得所有权并绑定端口");
+        }
 
         if (!_isOurInstance(port))
         {
@@ -126,7 +132,10 @@ public sealed class ServiceStartupGate
             try { rebound = _bind(port); }
             catch { rebound = false; }
             if (rebound)
+            {
+                _onBound?.Invoke(port);
                 return new ServiceStartupResult(ServiceStartupDecision.Owner, owner, "接管后已绑定端口");
+            }
             owner.Dispose();
             return new ServiceStartupResult(ServiceStartupDecision.TakeoverFailed, null, "旧实例退出后仍无法绑定端口");
         }

@@ -30,6 +30,8 @@ public class ServiceStartupGateTests
         public Func<int, bool>? InstanceIsReadOnly { get; set; }
         public Func<int, (bool, string)>? Handover { get; set; }
         public Func<int, bool>? Bind { get; set; }
+        public Action<int>? OnBound { get; set; }
+        public List<string> Steps { get; } = [];
         public bool PortListening { get; set; } = true;
         public int WakeCount { get; private set; }
         public int SideEffects { get; private set; }
@@ -42,10 +44,16 @@ public class ServiceStartupGateTests
             p => InstanceIsReadOnly?.Invoke(p) ?? false,
             p => Handover?.Invoke(p) ?? (true, "ok"),
             _ => WakeCount++,
-            p => Bind?.Invoke(p) ?? true,
+            p =>
+            {
+                var bound = Bind?.Invoke(p) ?? true;
+                if (bound) Steps.Add("bind");
+                return bound;
+            },
             _ => PortListening,
             (_, _) => IsOurInstance?.Invoke(0) ?? false,
-            elevated, takeover);
+            elevated, takeover,
+            p => { Steps.Add("onBound"); OnBound?.Invoke(p); });
 
         public void Enter(ServiceStartupGate gate, int port)
         {
@@ -166,5 +174,46 @@ public class ServiceStartupGateTests
 
         Assert.True(owner.Disposed);
         Assert.Equal(1, b.StopCount);
+    }
+
+    [Fact]
+    public void 绑定失败时不创建写凭据()
+    {
+        foreach (var bind in new Func<int, bool>[] { _ => false, _ => throw new IOException("bind failed") })
+        {
+            var owner = new FakeOwner(true);
+            var b = new Backend
+            {
+                IsOurInstance = _ => false,
+                Bind = bind,
+            };
+            b.Owners.Enqueue(owner);
+
+            var result = b.Gate().Enter(8765);
+
+            Assert.Equal(ServiceStartupDecision.ForeignPort, result.Decision);
+            Assert.Empty(b.Steps);
+            Assert.True(owner.Disposed);
+        }
+    }
+
+    [Fact]
+    public void 绑定成功后才创建写凭据()
+    {
+        var oldGone = false;
+        var owner = new FakeOwner(true);
+        var b = new Backend
+        {
+            IsOurInstance = _ => true,
+            InstanceIsReadOnly = _ => true,
+            Handover = _ => { oldGone = true; return (true, "旧实例已退出"); },
+            Bind = _ => oldGone,
+        };
+        b.Owners.Enqueue(owner);
+
+        var result = b.Gate(elevated: true).Enter(8765);
+
+        Assert.Equal(ServiceStartupDecision.Owner, result.Decision);
+        Assert.Equal(["bind", "onBound"], b.Steps);   // 接管后的第二次绑定同样排在凭据之前
     }
 }
