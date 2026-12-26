@@ -319,6 +319,16 @@ public class BacklightModesTests
     }
 
     [Fact]
+    public void Same不把重复地址的不同分区表误判为等价()
+    {
+        var a = new BacklightProfile(2, 1, [(5, [1, 2, 3]), (5, [1, 2, 3])]);
+        var b = new BacklightProfile(2, 1, [(5, [1, 2, 3]), (4, [4, 5, 6])]);
+
+        Assert.False(BacklightModes.Same(a, b));
+        Assert.False(BacklightModes.Same(b, a));
+    }
+
+    [Fact]
     public void 四套档案键_前三套跟系统档_custom是第四套()
     {
         Assert.Equal(["office", "game", "beast", "custom"], BacklightModes.Keys);
