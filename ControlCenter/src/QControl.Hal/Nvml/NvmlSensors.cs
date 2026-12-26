@@ -50,11 +50,11 @@ internal static class NvmlSensors
             if (nvmlDeviceGetUtilizationRates(dev, ref u) != 0) return null;
             return (double)u.Gpu;
         });
-        var power = Try<double>(dev, static dev =>
+        var power = SensorSanity.GpuPowerW(Try<double>(dev, static dev =>
         {
             if (nvmlDeviceGetPowerUsage(dev, out var mw) != 0) return null;
             return Math.Round(mw / 1000.0, 2);          // mW → W，与 smi 的小数位对齐
-        });
+        }));
         var clock = Try<double>(dev, static dev =>
         {
             if (nvmlDeviceGetClockInfo(dev, ClockGraphics, out var mhz) != 0) return null;
@@ -137,13 +137,13 @@ internal static class NvmlSensors
     {
         if (!NvmlOc.Instance.TryDevice(out var dev, out _)) return (null, null);
 
-        var now = SensorSanity.GpuPowerW(Try<double>(dev, static dev =>
+        var now = SensorSanity.GpuPowerLimitW(Try<double>(dev, static dev =>
         {
             if (nvmlDeviceGetEnforcedPowerLimit(dev, out var mw) != 0) return null;
             return Math.Round(mw / 1000.0, 2);
         }));
 
-        var rated = SensorSanity.GpuPowerW(Try<double>(dev, static dev =>
+        var rated = SensorSanity.GpuPowerLimitW(Try<double>(dev, static dev =>
         {
             if (nvmlDeviceGetPowerManagementDefaultLimit(dev, out var mw) != 0) return null;
             return Math.Round(mw / 1000.0, 2);
