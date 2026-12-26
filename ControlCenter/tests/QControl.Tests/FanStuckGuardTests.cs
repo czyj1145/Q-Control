@@ -429,6 +429,21 @@ public sealed class FanStuckGuardTests
     }
 
     [Fact]
+    public void 温度缺读后不把整段空档算进升温速率()
+    {
+        var g = Guard();
+        g.Update(1000, [4000, 4000, null], [70.0, null, null], null, true);
+        // 采样仍在继续（每 5 秒一拍），但这路温度一直读不到
+        for (var i = 1; i < 40; i++)
+            g.Update(1000 + i * 5, [4000, 4000, null], [null, null, null], null, true);
+
+        // 恢复后第一拍 90℃：窗口内只剩当前一点 ⇒ 速率未知，不能拿 200 秒前那点摊成 6℃/min
+        var v = g.Update(1200, [4000, 4000, null], [90.0, null, null], null, true);
+        Assert.Null(v.RisePerMin);
+        Assert.True(v.NeedSeconds >= 30, $"速率未知时不应按快速升温打折（need={v.NeedSeconds:0.0}s）");
+    }
+
+    [Fact]
     public void 重置后从头开始计时()
     {
         var g = Guard();
