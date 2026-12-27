@@ -83,21 +83,18 @@ internal sealed record ApiResponse(int Status, string ContentType, byte[] Body, 
         + "<p>The requested URL was not found on this server.</p>"
         + "</body></html>";
 
-    public static ApiResponse BadRequest(string error)
-        => Json(JsonSerializer.Serialize(new { ok = false, error }, JsonOptions), 400);
+    /// <summary>统一的错误包形状：`{"ok":false,"error":"…"}` + 指定状态码。</summary>
+    internal static ApiResponse Error(int status, string error)
+        => Json(new { ok = false, error }, status);
+
+    public static ApiResponse BadRequest(string error) => Error(400, error);
 
     /// <summary>
     /// 路径注册了、但方法不对（405）。`Allow` 头必须一起给 —— 只回状态码的话，
     /// 调用方只能靠猜"是不是路由没注册"，排障会跑偏。
     /// </summary>
     public static ApiResponse MethodNotAllowed(string method, string path, string allow)
-        => new(405, JsonContentType,
-               Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
-               {
-                   ok = false,
-                   error = $"{method} {path} 不支持这个方法（可用：{allow}）",
-               }, JsonOptions)),
-               Allow: allow);
+        => Error(405, $"{method} {path} 不支持这个方法（可用：{allow}）") with { Allow = allow };
 
     /// <summary>
     /// 请求来源不可信（跨站 `Origin` / 可疑 `Host` / 非 JSON 的 POST）。
@@ -106,8 +103,10 @@ internal sealed record ApiResponse(int Status, string ContentType, byte[] Body, 
     /// 错误文案里**不复述**收到的 Origin / Host —— 那些是调用方给的字符串，
     /// 只说明允许什么，别把不可信内容原样弹回去。
     /// </summary>
-    public static ApiResponse Forbidden(string error)
-        => Json(JsonSerializer.Serialize(new { ok = false, error }, JsonOptions), 403);
+    public static ApiResponse Forbidden(string error) => Error(403, error);
+
+    /// <summary>资源正忙（同一时刻只允许一个的动作）。</summary>
+    public static ApiResponse Conflict(string error) => Error(409, error);
 }
 
 /// <summary>一个被冻结的端点（用于自检与文档，不参与分发）。</summary>

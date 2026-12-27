@@ -42,21 +42,11 @@ internal static partial class PostHandlers
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
 
-        int? pl1 = OptRoundInt(body["pl1_w"]);
-        int? pl2 = OptRoundInt(body["pl2_w"]);
         // 六路电压偏移（mV，≤0）：core / cache / gt / gt_unslice / sa / e_cache。
         // 起点不假设 0，按读回来的值走。
-        int? coreMv = OptRoundInt(body["core_mv"]);
-        int? cacheMv = OptRoundInt(body["cache_mv"]);
-        int? gtMv = OptRoundInt(body["gt_mv"]);
-        int? gtUnsliceMv = OptRoundInt(body["gt_unslice_mv"]);
-        int? saMv = OptRoundInt(body["sa_mv"]);
-        int? eCacheMv = OptRoundInt(body["e_cache_mv"]);
+        var p = ReadCpuLimit(body);
 
-        var anyVolt = coreMv is not null || cacheMv is not null || gtMv is not null
-                      || gtUnsliceMv is not null || saMv is not null || eCacheMv is not null;
-
-        if (pl1 is null && pl2 is null && !anyVolt)
+        if (!p.HasWall && !p.HasVolt)
             return BadRequest("需要 pl1_w / pl2_w / core_mv / cache_mv / gt_mv / gt_unslice_mv / sa_mv / e_cache_mv 之一");
 
         // `enableWalls: true` —— 这是**用户显式点「应用」/「恢复默认」**的那条路：
@@ -64,10 +54,10 @@ internal static partial class PostHandlers
         // 把数字写进寄存器、CPU 根本不按它限功率，界面却报"已应用"（2026-11-29）。
         // 自动重放（切档 / 恢复出厂）不走这里，那些动作保持固件的启用状态。
         var res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
-            pl1, pl2, coreMv, cacheMv, gtMv, gtUnsliceMv, saMv, eCacheMv,
+            p.Pl1, p.Pl2, p.CoreMv, p.CacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv, p.ECacheMv,
             // ⚠️ 只改电压的请求（没有 pl1_w/pl2_w）必须传 **null**（不动使能位），
             //    传 false 会把两条墙一起关掉 —— 那是"调个欠压顺手把功耗墙废了"。
-            enableWalls: pl1 is not null || pl2 is not null ? true : null);
+            enableWalls: p.HasWall ? true : null);
 
         return Ok(res);
     }
@@ -119,26 +109,16 @@ internal static partial class PostHandlers
             return Ok(st.SaveAndApplyAmdCpuConfig(key, spl, sppt, fppt, ackOver));
         }
 
-        int? pl1 = OptRoundInt(body["pl1_w"]);
-        int? pl2 = OptRoundInt(body["pl2_w"]);
-        int? coreMv = OptRoundInt(body["core_mv"]);
-        int? cacheMv = OptRoundInt(body["cache_mv"]);
-        int? gtMv = OptRoundInt(body["gt_mv"]);
-        int? gtUnsliceMv = OptRoundInt(body["gt_unslice_mv"]);
-        int? saMv = OptRoundInt(body["sa_mv"]);
-        int? eCacheMv = OptRoundInt(body["e_cache_mv"]);
-
-        var anyVolt = coreMv is not null || cacheMv is not null || gtMv is not null
-                      || gtUnsliceMv is not null || saMv is not null || eCacheMv is not null;
-        if (pl1 is null && pl2 is null && !anyVolt)
+        var p = ReadCpuLimit(body);
+        if (!p.HasWall && !p.HasVolt)
             return BadRequest("需要 pl1_w / pl2_w 或任一路电压偏移");
 
         // `action:"reset"` 只由界面「复位」发：0 mV 在这里是"真的清成 0"，
         // 不是普通「应用」里的「不偏移」（后者一个字节都不发，否则会抹掉 BIOS / XTU 的设定）。
         var resetVoltages = Str(body["action"]) == "reset";
         var res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
-            pl1, pl2, coreMv, cacheMv, gtMv, gtUnsliceMv, saMv, eCacheMv,
-            enableWalls: pl1 is not null || pl2 is not null ? true : null,
+            p.Pl1, p.Pl2, p.CoreMv, p.CacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv, p.ECacheMv,
+            enableWalls: p.HasWall ? true : null,
             clearVoltages: resetVoltages);
 
         // PL1 有两份：MSR 0x610 与 BIOS/DPTF 在 MCHBAR 0x59A0 维护的那份，CPU 取更严的一条。
@@ -149,7 +129,7 @@ internal static partial class PostHandlers
         //    与 CpuLimitState 的 dptf_pl1_w 用同一口径，别让回执和界面一个说有限制、一个说没有。
         var mmioCap = QControl.Core.Power.PkgPowerLimitBits.EffectivePl1Watts(
             QControl.Hal.Msr.MchBarPowerLimit.Read());
-        if (pl1 is { } askedPl1 && mmioCap is { } cap && askedPl1 > cap)
+        if (p.Pl1 is { } askedPl1 && mmioCap is { } cap && askedPl1 > cap)
             res["warning"] = $"MSR 已写入 {askedPl1} W，但固件（DPTF）按当前系统模式把 PL1 限制在 "
                              + $"{cap} W，CPU 实际按 {cap} W 跑。"
                              + "这一份固件墙本程序只能读、不能写；要放开请切到上限更高的系统模式或在原厂软件里调整。";
@@ -163,7 +143,7 @@ internal static partial class PostHandlers
         // 存"我要的"而不存"真生效的"，下次切套就会照着一个没生效的值反复重写。
         int? I(string k) => res[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
         var requested = new QControl.Core.Power.CpuProfile(
-            pl1, pl2, coreMv, cacheMv, eCacheMv, gtMv, gtUnsliceMv, saMv);
+            p.Pl1, p.Pl2, p.CoreMv, p.CacheMv, p.ECacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv);
         var readback = new QControl.Core.Power.CpuProfile(
             I("pl1_w"), I("pl2_w"),
             I("core_offset_mv"), I("cache_offset_mv"), I("e_cache_offset_mv"),
@@ -181,7 +161,7 @@ internal static partial class PostHandlers
             if (res["volt_written"] is JsonValue vw && vw.TryGetValue<bool>(out var wrote) && wrote)
             {
                 var voltOnly = new QControl.Core.Power.CpuProfile(
-                    null, null, coreMv, cacheMv, eCacheMv, gtMv, gtUnsliceMv, saMv);
+                    null, null, p.CoreMv, p.CacheMv, p.ECacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv);
                 var savedProfile = QControl.Core.Power.CpuProfile.MergeSaved(old, readback, voltOnly);
                 res["saved"] = !savedProfile.IsEmpty && st.SaveCpuConfig(key, savedProfile);
             }
@@ -335,8 +315,26 @@ internal static partial class PostHandlers
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
         if (body["enabled"] is not JsonValue v || !v.TryGetValue<bool>(out var on))
-            return ApiResponse.Json(
-                """{"ok":false,"error":"缺少 enabled（true / false）"}""", 400);
+            return BadRequest("缺少 enabled（true / false）");
         return Ok(st.SetGpuOcAuto(on));
     }
+
+    /// <summary>CPU 调校请求体里那组公共字段（功耗墙 + 六路欠压），两处入口共用一套解析。</summary>
+    private readonly record struct CpuLimitPayload(
+        int? Pl1, int? Pl2, int? CoreMv, int? CacheMv, int? GtMv, int? GtUnsliceMv, int? SaMv, int? ECacheMv)
+    {
+        public bool HasWall => Pl1 is not null || Pl2 is not null;
+        public bool HasVolt => CoreMv is not null || CacheMv is not null || GtMv is not null
+                               || GtUnsliceMv is not null || SaMv is not null || ECacheMv is not null;
+    }
+
+    private static CpuLimitPayload ReadCpuLimit(JsonObject body) => new(
+        OptRoundInt(body["pl1_w"]),
+        OptRoundInt(body["pl2_w"]),
+        OptRoundInt(body["core_mv"]),
+        OptRoundInt(body["cache_mv"]),
+        OptRoundInt(body["gt_mv"]),
+        OptRoundInt(body["gt_unslice_mv"]),
+        OptRoundInt(body["sa_mv"]),
+        OptRoundInt(body["e_cache_mv"]));
 }

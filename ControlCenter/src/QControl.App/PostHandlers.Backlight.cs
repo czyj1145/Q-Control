@@ -109,16 +109,7 @@ internal static partial class PostHandlers
             var extraBody = new JsonObject();
             var zonesOnly = body["zones_only"] is JsonValue zv && zv.TryGetValue<bool>(out var only) && only;
             foreach (var name in zonesOnly ? Enumerable.Empty<string>() : st.Current.ExtraLightAddrs.Keys)
-            {
-                if (body[name] is JsonArray given) extraBody[name] = given.DeepClone();
-                else if (force && st.Model.Get("backlight", name) is JsonArray saved)
-                    extraBody[name] = saved.DeepClone();
-                if (extraBody[name] is null) continue;
-
-                if (body[name + "_effect"] is JsonNode reqEff) extraBody[name + "_effect"] = reqEff.DeepClone();
-                else if (st.Model.Get("backlight", name + "_effect") is JsonNode savedEff)
-                    extraBody[name + "_effect"] = savedEff.DeepClone();
-            }
+                CopyLight(st, body, name, extraBody, allowSaved: force);
 
             var res2 = Guarded(() =>
             {
@@ -144,21 +135,10 @@ internal static partial class PostHandlers
                 var old = st.Model.Get("backlight", "zones") as JsonArray;
                 st.Model.Set(["backlight", "zones"],
                     BacklightZones.Apply(old, zones, BacklightZones.Sanitize(st.Current.KbZones)));
-                if (effect is not null) st.Model.Set(["backlight", "effect"], JsonValue.Create(effect.Value));
                 // 独立灯珠的颜色也落盘，才不会被分区表裁剪逻辑当成脏数据清掉
-                foreach (var (name, node) in extraBody)
-                    st.Model.Set(["backlight", name], node?.DeepClone());
+                PersistExtraLights(st, extraBody, effect);
                 st.Model.Save();
-                // 用户亲自写了一次背光 ⇒ 作废"自动熄灯"的状态与在飞的熄灯/恢复写入
-                // （否则下一次有输入时会把用户刚点亮的灯按旧档位再写一遍）
-                st.NotifyBacklightUserWrite();
-                // 把「用户关灯」标记与跨进程「上次亮度」同步成这次明确选择
-                // （自己的写进静默期，采样拍不会替它补记；缺了这笔试就停在旧值）
-                st.NoteBacklightUserLevel(level);
-                MirrorBacklightProfile(st, body, level);
-                // 同一套颜色同步进原厂 LED 注册表：原厂 daemon 开机按那边的值重放灯效，
-                // 不镜像的话下一次它启动就把刚调的颜色盖回注册表里的旧色（本机是纯红）。
-                st.MirrorOemLedAll(st.LiveBacklightKey());
+                CompleteBacklightWrite(st, body, level);
             }
             return res2;
         }
@@ -184,10 +164,7 @@ internal static partial class PostHandlers
             if (effect is not null) st.Model.Set(["backlight", "effect"], JsonValue.Create(effect.Value));
             if (OptInt(body["addr"]) is { } addr) st.Model.Set(["backlight", "addr"], JsonValue.Create(addr));
             st.Model.Save();
-            st.NotifyBacklightUserWrite();
-            st.NoteBacklightUserLevel(level);
-            MirrorBacklightProfile(st, body, level);
-            st.MirrorOemLedAll(st.LiveBacklightKey());
+            CompleteBacklightWrite(st, body, level);
         }
         return res;
     }
@@ -231,16 +208,7 @@ internal static partial class PostHandlers
 
         var extras = new JsonObject();
         foreach (var name in targets)
-        {
-            if (body[name] is JsonArray given) extras[name] = given.DeepClone();
-            else if (st.Model.Get("backlight", name) is JsonArray saved) extras[name] = saved.DeepClone();
-            else continue;
-
-            // 这一路自己的灯效：请求给了就用请求的，否则沿用配置里记着的
-            // （两处都没有 ⇒ 键不出现，`ApplyExtraLights` 退回键盘那一档，老配置行为不变）
-            if (body[name + "_effect"] is JsonNode reqEff) extras[name + "_effect"] = reqEff.DeepClone();
-            else if (st.Model.Get("backlight", name + "_effect") is JsonNode savedEff) extras[name + "_effect"] = savedEff.DeepClone();
-        }
+            CopyLight(st, body, name, extras, allowSaved: true);
         if (extras.Count == 0)
             return Ok(new JsonObject
             {
@@ -271,18 +239,55 @@ internal static partial class PostHandlers
             // 与分区路径同一套落盘口径：颜色写进 `presets.backlight`，灯效也记上，
             // 否则下次进背光页显示的是旧色 / 旧灯效（EC 读不回颜色）。
             // `logo_effect` / `tail_effect` 也走这里（键名带后缀），只动被点名的那些。
-            foreach (var (name, node) in extras)
-                st.Model.Set(["backlight", name], node?.DeepClone());
-            if (effect is not null) st.Model.Set(["backlight", "effect"], JsonValue.Create(effect.Value));
+            PersistExtraLights(st, extras, effect);
             st.Model.Save();
-            st.NotifyBacklightUserWrite();
-            st.NoteBacklightUserLevel(level);
-            MirrorBacklightProfile(st, body, level);
-            // ⚠️ 无分区机型内部会直接返回（见 AppState.BacklightFollow.MirrorOemLedAll）：
-            //    那套注册表键是 NL5 那代原厂程序的存档格式，不替别的板子猜。
-            st.MirrorOemLedAll(st.LiveBacklightKey());
+            CompleteBacklightWrite(st, body, level);
         }
         return res;
+    }
+
+    /// <summary>
+    /// 把某颗独立灯珠（`logo` / `tail`）从请求拷进 <paramref name="target"/>：
+    /// 请求给了颜色就用请求的，没给且允许沿用配置时用档案里的旧色；两者都没有返回 false。
+    /// 灯效同理各自独立（`logo_effect` / `tail_effect`），两处都没有 ⇒ 键不出现，
+    /// `ApplyExtraLights` 退回键盘那一档，老配置行为不变。
+    /// </summary>
+    private static bool CopyLight(AppState st, JsonObject body, string name, JsonObject target, bool allowSaved)
+    {
+        if (body[name] is JsonArray given) target[name] = given.DeepClone();
+        else if (allowSaved && st.Model.Get("backlight", name) is JsonArray saved) target[name] = saved.DeepClone();
+        else return false;
+
+        if (body[name + "_effect"] is JsonNode reqEff) target[name + "_effect"] = reqEff.DeepClone();
+        else if (st.Model.Get("backlight", name + "_effect") is JsonNode savedEff)
+            target[name + "_effect"] = savedEff.DeepClone();
+        return true;
+    }
+
+    /// <summary>把独立灯珠颜色与本次灯效落进 `presets.backlight`（调用方负责随后 Save）。</summary>
+    private static void PersistExtraLights(AppState st, JsonObject extras, int? effect)
+    {
+        foreach (var (name, node) in extras)
+            st.Model.Set(["backlight", name], node?.DeepClone());
+        if (effect is not null) st.Model.Set(["backlight", "effect"], JsonValue.Create(effect.Value));
+    }
+
+    /// <summary>
+    /// 一次成功的背光下发之后统一的收尾：作废熄灯状态、同步用户亮度选择、
+    /// 记进当前档档案、并镜像到原厂 LED 注册表（daemon 开机按那边的值重放）。
+    /// </summary>
+    private static void CompleteBacklightWrite(AppState st, JsonObject body, int level)
+    {
+        // 用户亲自写了一次背光 ⇒ 作废"自动熄灯"的状态与在飞的熄灯/恢复写入
+        // （否则下一次有输入时会把用户刚点亮的灯按旧档位再写一遍）
+        st.NotifyBacklightUserWrite();
+        // 把「用户关灯」标记与跨进程「上次亮度」同步成这次明确选择
+        // （自己的写进静默期，采样拍不会替它补记；缺了这笔试就停在旧值）
+        st.NoteBacklightUserLevel(level);
+        MirrorBacklightProfile(st, body, level);
+        // 同一套颜色同步进原厂 LED 注册表：原厂 daemon 开机按那边的值重放灯效，
+        // 不镜像的话下一次它启动就把刚调的颜色盖回注册表里的旧色（本机是纯红）。
+        st.MirrorOemLedAll(st.LiveBacklightKey());
     }
 
     /// <summary>请求里点名了哪颗独立灯珠（`logo` / `tail` 数组，或它们的灯效键）。</summary>

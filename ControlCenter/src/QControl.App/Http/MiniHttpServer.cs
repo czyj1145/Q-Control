@@ -194,21 +194,13 @@ internal sealed class MiniHttpServer
                 // 这几处是**我们自己**校验失败（头太长 / 体太大 / 头不完整），
                 // 不属于"客户端断线"：必须回 400，不能让连接裸关。
                 // 裸关的症状是 curl `(52) Empty reply from server`、界面判"后端未响应"。
-                try
-                {
-                    await WriteResponseAsync(stream, ApiResponse.BadRequest(ex.Message), "GET").ConfigureAwait(false);
-                }
-                catch { /* 连 400 都写不出去：对方已经走了 */ }
+                await TryWriteAsync(stream, ApiResponse.BadRequest(ex.Message)).ConfigureAwait(false);
                 return;
             }
             catch (ForbiddenException ex)
             {
                 // 跨站页面 / 可疑 Host / 非 JSON 的 POST：如实回 403，别让它看起来"服务挂了"。
-                try
-                {
-                    await WriteResponseAsync(stream, ApiResponse.Forbidden(ex.Message), "GET").ConfigureAwait(false);
-                }
-                catch { /* 同上 */ }
+                await TryWriteAsync(stream, ApiResponse.Forbidden(ex.Message)).ConfigureAwait(false);
                 return;
             }
             catch (IOException) { return; }
@@ -261,12 +253,16 @@ internal sealed class MiniHttpServer
         }
     }
 
-    private static async Task TryWrite500(NetworkStream stream, Exception ex)
-    {
+    private static Task TryWrite500(NetworkStream stream, Exception ex)
         // 内部错误也要回 500，绝不让连接裸死 —— 否则界面 fetch reject，
         // 轮询连失两次就弹「后端未响应」，而后端其实活着。
-        try { await WriteResponseAsync(stream, InternalError(ex), "GET").ConfigureAwait(false); }
-        catch { /* 连 500 都写不出去，只能放弃 */ }
+        => TryWriteAsync(stream, InternalError(ex));
+
+    /// <summary>尽力写一条错误响应；对方已经走了 / 写不出去就放弃（错误响应不再套错误响应）。</summary>
+    private static async Task TryWriteAsync(NetworkStream stream, ApiResponse res)
+    {
+        try { await WriteResponseAsync(stream, res, "GET").ConfigureAwait(false); }
+        catch { /* 连响应都写不出去，只能放弃 */ }
     }
 
     private static ApiResponse InternalError(Exception ex)
