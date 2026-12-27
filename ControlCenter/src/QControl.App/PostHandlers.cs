@@ -206,8 +206,7 @@ internal static partial class PostHandlers
 
     // ================================================================ 工具
 
-    private static ApiResponse Ok(JsonNode node) => new(200, ApiResponse.JsonContentType,
-        Encoding.UTF8.GetBytes(JsonSerializer.Serialize(node, ApiResponse.JsonOptions)));
+    private static ApiResponse Ok(JsonNode node) => ApiResponse.Json(node);
 
     /// <summary>
     /// 跑一次 EC 写操作。守卫失败时 EcHal **抛异常**（WriteDenied），HTTP 层要转成 JSON：
@@ -232,23 +231,14 @@ internal static partial class PostHandlers
         }
     }
 
-    private static ApiResponse Forbidden(string error)
-        => new(403, ApiResponse.JsonContentType,
-               Encoding.UTF8.GetBytes(
-                   JsonSerializer.Serialize(new { ok = false, error }, ApiResponse.JsonOptions)));
+    private static ApiResponse Forbidden(string error) => ApiResponse.Forbidden(error);
 
     private static bool OkOf(JsonObject? o) => o?["ok"]?.GetValue<bool>() == true;
 
-    private static ApiResponse BadRequest(string error)
-        => new(400, ApiResponse.JsonContentType,
-               Encoding.UTF8.GetBytes(
-                   JsonSerializer.Serialize(new { ok = false, error }, ApiResponse.JsonOptions)));
+    private static ApiResponse BadRequest(string error) => ApiResponse.BadRequest(error);
 
     /// <summary>资源正忙（同一时刻只允许一个的动作）。</summary>
-    private static ApiResponse Conflict(string error)
-        => new(409, ApiResponse.JsonContentType,
-               Encoding.UTF8.GetBytes(
-                   JsonSerializer.Serialize(new { ok = false, error }, ApiResponse.JsonOptions)));
+    private static ApiResponse Conflict(string error) => ApiResponse.Conflict(error);
 
     /// <summary>解析请求体。空体 = 空对象；坏 JSON = 400（绝不按默认值执行动作）。</summary>
     private static bool TryBody(ApiRequest req, out JsonObject body, out ApiResponse? error)

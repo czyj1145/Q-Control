@@ -46,57 +46,17 @@ internal static partial class PostHandlers
             curveSys = parsedSys;
         }
 
-        Dictionary<string, IReadOnlyList<CurvePoint>>? mcs = null;
-        if (body["mode_curves"] is { } mcn)
-        {
-            if (mcn is not JsonObject mo) return Ok(FailObj("mode_curves 必须是对象"));
-            mcs = new Dictionary<string, IReadOnlyList<CurvePoint>>(StringComparer.Ordinal);
-            foreach (var (k, v) in mo)
-            {
-                if (!TryCurve(v, out var cp, out var e2))
-                    return Ok(FailObj($"{k} 曲线格式错误：{e2}"));
-                mcs[k] = cp;
-            }
-        }
+        if (!TryModeCurves(body["mode_curves"], "mode_curves", "", out var mcs, out var mcsErr))
+            return Ok(FailObj(mcsErr!));
 
-        Dictionary<string, IReadOnlyList<CurvePoint>>? mcsCpu = null;
-        if (body["mode_curves_cpu"] is { } mcnCpu)
-        {
-            if (mcnCpu is not JsonObject moCpu) return Ok(FailObj("mode_curves_cpu 必须是对象"));
-            mcsCpu = new Dictionary<string, IReadOnlyList<CurvePoint>>(StringComparer.Ordinal);
-            foreach (var (k, v) in moCpu)
-            {
-                if (!TryCurve(v, out var cp, out var e2))
-                    return Ok(FailObj($"{k} CPU 曲线格式错误：" + e2));
-                mcsCpu[k] = cp;
-            }
-        }
+        if (!TryModeCurves(body["mode_curves_cpu"], "mode_curves_cpu", "CPU ", out var mcsCpu, out var mcsCpuErr))
+            return Ok(FailObj(mcsCpuErr!));
 
-        Dictionary<string, IReadOnlyList<CurvePoint>>? mcsGpu = null;
-        if (body["mode_curves_gpu"] is { } mcnGpu)
-        {
-            if (mcnGpu is not JsonObject moGpu) return Ok(FailObj("mode_curves_gpu 必须是对象"));
-            mcsGpu = new Dictionary<string, IReadOnlyList<CurvePoint>>(StringComparer.Ordinal);
-            foreach (var (k, v) in moGpu)
-            {
-                if (!TryCurve(v, out var cp, out var e2))
-                    return Ok(FailObj($"{k} GPU 曲线格式错误：" + e2));
-                mcsGpu[k] = cp;
-            }
-        }
+        if (!TryModeCurves(body["mode_curves_gpu"], "mode_curves_gpu", "GPU ", out var mcsGpu, out var mcsGpuErr))
+            return Ok(FailObj(mcsGpuErr!));
 
-        Dictionary<string, IReadOnlyList<CurvePoint>>? mcsSys = null;
-        if (body["mode_curves_sys"] is { } mcnSys)
-        {
-            if (mcnSys is not JsonObject moSys) return Ok(FailObj("mode_curves_sys 必须是对象"));
-            mcsSys = new Dictionary<string, IReadOnlyList<CurvePoint>>(StringComparer.Ordinal);
-            foreach (var (k, v) in moSys)
-            {
-                if (!TryCurve(v, out var cp, out var e2))
-                    return Ok(FailObj($"{k} SYS 曲线格式错误：" + e2));
-                mcsSys[k] = cp;
-            }
-        }
+        if (!TryModeCurves(body["mode_curves_sys"], "mode_curves_sys", "SYS ", out var mcsSys, out var mcsSysErr))
+            return Ok(FailObj(mcsSysErr!));
 
         var result = st.Fan.Update(
             source: Str(body["source"]),
@@ -123,6 +83,35 @@ internal static partial class PostHandlers
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
         return Ok(st.Fan.EditCurve(Str(body["mode"])));
+    }
+
+    /// <summary>
+    /// 解析一组按档位名分组的曲线（`mode_curves*`）。键不存在 = 不改这一项；
+    /// `label` 只用于错误文案区分 CPU / GPU / SYS（空串 = 键盘默认那一组）。
+    /// </summary>
+    private static bool TryModeCurves(JsonNode? n, string key, string label,
+        out Dictionary<string, IReadOnlyList<CurvePoint>>? curves, out string? error)
+    {
+        curves = null;
+        error = null;
+        if (n is null) return true;
+        if (n is not JsonObject obj)
+        {
+            error = $"{key} 必须是对象";
+            return false;
+        }
+
+        curves = new Dictionary<string, IReadOnlyList<CurvePoint>>(StringComparer.Ordinal);
+        foreach (var (k, v) in obj)
+        {
+            if (!TryCurve(v, out var pts, out var e))
+            {
+                error = $"{k} {label}曲线格式错误：{e}";
+                return false;
+            }
+            curves[k] = pts;
+        }
+        return true;
     }
 
     /// <summary>
