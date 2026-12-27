@@ -64,7 +64,7 @@ internal static partial class PostHandlers
             curveCpu: curveCpu,
             curveGpu: curveGpu,
             curveSys: curveSys,
-            bindMode: body["bind_mode"] is JsonValue bv && bv.TryGetValue<bool>(out var bb) ? bb : null,
+            bindMode: BoolOf(body["bind_mode"]),
             tempWall: Num(body["temp_wall"]),
             modeCurves: mcs,
             modeCurvesCpu: mcsCpu,
@@ -73,7 +73,7 @@ internal static partial class PostHandlers
             mode: Str(body["mode"]),
             fixedMode: Str(body["fixed_mode"]),
             // 界面松手那次保存带 true：曲线立刻生效，不等 6 秒节流（拖动途中不带）
-            applyNow: body["apply_now"] is JsonValue av && av.TryGetValue<bool>(out var an) && an);
+            applyNow: Flag(body, "apply_now"));
 
         return Ok(result);
     }

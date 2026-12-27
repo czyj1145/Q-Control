@@ -187,7 +187,7 @@ internal static partial class PostHandlers
         // "固件接受/不接受这一档"，所以不记账 accepted/rejected（见上方 0x0203 说明）。
         // 未适配机型的勾选门按**机器**记：用户勾过、这次也真的写进去了 ⇒ 以后这台不再问。
         // ⚠️ 只有写成功才记，取消 / 失败都不记 —— 勾选框是"承认风险"，不是"点过就算"。
-        var didWrite = result["ok"] is JsonValue ok && ok.TryGetValue<bool>(out var wrote) && wrote;
+        var didWrite = OkOf(result);
 
         if (didWrite && !st.Current.Verified)
         {
@@ -269,7 +269,7 @@ internal static partial class PostHandlers
         // 可写命令。于是 `{"sub":256}` 会被当成**写**，参数全 0 = 地址 0 / 全黑 / 亮度 0，
         // 一发就把键盘灯关掉（我 2026-11-22 就这么把自己的灯灭了，还以为是"读回全 0"）。
         // 光看回包看不出区别，因为写命令的回包本来就是"数据区不变"。
-        var explicitRead = body["read"] is JsonValue rv && rv.TryGetValue<bool>(out var rb) ? rb : (bool?)null;
+        var explicitRead = BoolOf(body["read"]);
         var readGroup = st.Ec.Spec.ReadGroup;
 
         // ⚠️ `read:true` + 非读组 = "标着读、实际发写帧"：方向标记会骗过守卫，
