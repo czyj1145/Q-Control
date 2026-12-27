@@ -133,6 +133,31 @@ public sealed class HistoryDrawSmootherTests
     }
 
     [Fact]
+    public void 占用率两路随桶带过去且保留断线()
+    {
+        HistorySample S2(double t, double? cpuUsage, double? gpuUsage, double? fan2 = 1500)
+            => new(t, 50, 40, 10, 20, 2000, fan2, cpuUsage, gpuUsage);
+
+        var src = new[]
+        {
+            S2(0.0, 10, 0), S2(0.5, 30, 0), S2(1.0, 10, 0), S2(1.5, 10, 0),
+            S2(2.0, 20, 5), S2(2.5, 20, null, fan2: null), S2(3.0, 20, 5), S2(3.5, 20, 5),
+        };
+
+        var result = HistoryDrawSmoother.Smooth(src, 2);
+
+        // 第一桶完整：占用率取桶均值；第二桶按原始点画，占用率逐点原样带过去、断线不补。
+        Assert.Equal(5, result.Count);
+        Assert.Equal(15, result[0].CpuUsage!.Value, 3);
+        Assert.Equal(0, result[0].GpuUsage!.Value, 3);
+        Assert.All(result.Skip(1), p => Assert.Equal(20, p.CpuUsage!.Value, 3));
+        Assert.Equal(5, result[1].GpuUsage);
+        Assert.Null(result[2].GpuUsage);
+        Assert.Equal(5, result[3].GpuUsage);
+        Assert.Equal(5, result[4].GpuUsage);
+    }
+
+    [Fact]
     public void 时间倒退或全相同_原样返回不造平滑()
     {
         var flat = new[] { S(10, 50), S(10, 70), S(10, 90) };

@@ -62,6 +62,8 @@ public static class HistoryDrawSmoother
         }
 
         result.EnsureCapacity(Math.Min(n, cap));
+        // 只对画布上的六条线做 EMA；两路占用率只是随桶带过去，不参与断线判定
+        // （旧档没有占用率，不能因为它全 null 就把整张图打回逐点画）。
         Span<double?> prev = stackalloc double?[6];
         prev.Clear();
         var start = 0;
@@ -114,8 +116,10 @@ public static class HistoryDrawSmoother
 
         if (complete)
         {
+            var usage = UsageMean(src, start, end);
             dst.Add(new HistorySample(src[end - 1].T,
-                means[0], means[1], means[2], means[3], means[4], means[5]));
+                means[0], means[1], means[2], means[3], means[4], means[5],
+                usage.Cpu, usage.Gpu));
             return;
         }
 
@@ -125,8 +129,23 @@ public static class HistoryDrawSmoother
             dst.Add(new HistorySample(row.T,
                 means[0] ?? row.CpuT, means[1] ?? row.GpuT,
                 means[2] ?? row.CpuP, means[3] ?? row.GpuP,
-                means[4] ?? row.Fan, means[5] ?? row.Fan2));
+                means[4] ?? row.Fan, means[5] ?? row.Fan2,
+                row.CpuUsage, row.GpuUsage));
         }
+    }
+
+    // 占用率不带进 EMA、不参与断线判定，但必须随桶带过去，别把调用方拿到的点悄悄清成 null。
+    private static (double? Cpu, double? Gpu) UsageMean(IReadOnlyList<HistorySample> src, int start, int end)
+    {
+        double cpu = 0, gpu = 0;
+        var cpuCount = 0;
+        var gpuCount = 0;
+        for (var i = start; i < end; i++)
+        {
+            if (src[i].CpuUsage is { } c) { cpu += c; cpuCount++; }
+            if (src[i].GpuUsage is { } g) { gpu += g; gpuCount++; }
+        }
+        return (cpuCount > 0 ? cpu / cpuCount : null, gpuCount > 0 ? gpu / gpuCount : null);
     }
 
     // 顺序与 HistorySample 构造参数一致：CpuT / GpuT / CpuP / GpuP / Fan / Fan2。

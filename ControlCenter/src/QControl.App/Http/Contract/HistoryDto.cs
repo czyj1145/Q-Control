@@ -19,10 +19,12 @@ public sealed class HistoryPointsItemDto
 {
     [JsonPropertyName("cpu_p")] public double? CpuP { get; init; }
     [JsonPropertyName("cpu_t")] public long? CpuT { get; init; }
+    [JsonPropertyName("cpu_usage")] public double? CpuUsage { get; init; }
     [JsonPropertyName("fan")] public long? Fan { get; init; }
     [JsonPropertyName("fan2")] public long? Fan2 { get; init; }
     [JsonPropertyName("gpu_p")] public double? GpuP { get; init; }
     [JsonPropertyName("gpu_t")] public long? GpuT { get; init; }
+    [JsonPropertyName("gpu_usage")] public double? GpuUsage { get; init; }
     [JsonPropertyName("t")] public double? T { get; init; }
 }
 

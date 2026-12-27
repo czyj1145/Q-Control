@@ -356,6 +356,7 @@ public sealed partial class AppState
         // 曲线自动断开。**不能**把残值当有效值画出去。
         var gpuOk = gpu?["available"]?.GetValue<bool>() ?? false;
 
+        static double? Usage(JsonNode? node) => Num(node) is >= 0 and <= 100 and double n ? n : null;
         var pt = new HistPoint(
             T: (snap["ts"]?.GetValue<double>()) ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0,
             CpuT: Num(ec?["cpu_temp"]),
@@ -363,7 +364,9 @@ public sealed partial class AppState
             CpuP: Num(cpu?["power"]),
             GpuP: gpuOk ? Num(gpu!["power"]) : null,
             Fan: Num(ec?["fan1_rpm"]),
-            Fan2: Num(ec?["fan2_rpm"]));
+            Fan2: Num(ec?["fan2_rpm"]),
+            CpuUsage: Usage(cpu?["usage"]),
+            GpuUsage: gpuOk ? Usage(gpu!["usage"]) : null);
 
         lock (_histLock)
         {
@@ -394,7 +397,8 @@ public sealed partial class AppState
         try
         {
             var start = Stopwatch.GetTimestamp();
-            if (HistoryStore.Append(new HistorySample(pt.T, pt.CpuT, pt.GpuT, pt.CpuP, pt.GpuP, pt.Fan, pt.Fan2)))
+            if (HistoryStore.Append(new HistorySample(pt.T, pt.CpuT, pt.GpuT, pt.CpuP, pt.GpuP, pt.Fan, pt.Fan2,
+                pt.CpuUsage, pt.GpuUsage)))
                 return Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         }
         catch
