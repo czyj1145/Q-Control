@@ -268,7 +268,23 @@ internal static class HistoryStore
 
         var path = Path.Combine(dir, HistoryCsv.FileName(today));
         var fresh = true;
-        try { fresh = !File.Exists(path) || new FileInfo(path).Length == 0; } catch { /* 判不出来就当新文件 */ }
+        try
+        {
+            // 旧日档（升级前八列表头）另开同日续档。探测按 ReadWrite|Delete 共享打开，
+            // 与自己的导出和别的读者兼容；读不出来就按旧规矩当新文件，别把历史写死。
+            if (File.Exists(path))
+            {
+                using (var probe = new FileStream(path, FileMode.Open, FileAccess.Read,
+                                                  FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new StreamReader(probe, Encoding.UTF8))
+                {
+                    if (reader.ReadLine() == HistoryCsv.LegacyHeader)
+                        path = Path.Combine(dir, HistoryCsv.ContinuationName(today));
+                }
+                fresh = !File.Exists(path) || new FileInfo(path).Length == 0;
+            }
+        }
+        catch { /* 判不出来就当新文件，保持旧容错语义 */ }
 
         var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
         _writer = new StreamWriter(fs, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));

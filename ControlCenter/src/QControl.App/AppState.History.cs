@@ -19,7 +19,9 @@ public sealed partial class AppState
         [property: JsonPropertyName("cpu_p")] double? CpuP,
         [property: JsonPropertyName("gpu_p")] double? GpuP,
         [property: JsonPropertyName("fan")] double? Fan,
-        [property: JsonPropertyName("fan2")] double? Fan2)
+        [property: JsonPropertyName("fan2")] double? Fan2,
+        [property: JsonPropertyName("cpu_usage")] double? CpuUsage,
+        [property: JsonPropertyName("gpu_usage")] double? GpuUsage)
     {
         [JsonPropertyName("t"), JsonPropertyOrder(-1)]
         public double Timestamp => Math.Round(T, 3);
@@ -31,6 +33,7 @@ public sealed partial class AppState
         {
             T = Timestamp, CpuT = Integer(CpuT), GpuT = Integer(GpuT),
             CpuP = CpuP, GpuP = GpuP, Fan = Integer(Fan), Fan2 = Integer(Fan2),
+            CpuUsage = CpuUsage, GpuUsage = GpuUsage,
         };
     }
 
@@ -68,7 +71,7 @@ public sealed partial class AppState
         }
     }
 
-    // 锁内只复制值类型，避免 HTTP 编码阻塞采样。仅序列化有效区间，保留七键和 null。
+    // 锁内只复制值类型，避免 HTTP 编码阻塞采样。仅序列化有效区间，保留缺失读数的 null。
     internal byte[] HistoryBytes(JsonSerializerOptions options)
     {
         HistPoint[] buffer;

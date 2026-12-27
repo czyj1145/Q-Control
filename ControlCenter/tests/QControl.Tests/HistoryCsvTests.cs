@@ -15,14 +15,14 @@ namespace QControl.Tests;
 public sealed class HistoryCsvTests
 {
     private static readonly HistorySample Sample =
-        new(T: 1761920112.003, CpuT: 63, GpuT: 53, CpuP: 12.3, GpuP: 8.1, Fan: 3024, Fan2: 2218);
+        new(T: 1761920112.003, CpuT: 63, GpuT: 53, CpuP: 12.3, GpuP: 8.1, Fan: 3024, Fan2: 2218, CpuUsage: 23.5, GpuUsage: 0);
 
     [Fact]
-    public void 表头有八列且列序固定()
+    public void 保留原八列并在末尾追加两路占用率()
     {
         var cols = HistoryCsv.Header.Split(',');
         Assert.Equal(HistoryCsv.Columns, cols.Length);
-        Assert.Equal(["time", "t", "cpu_t", "gpu_t", "cpu_p", "gpu_p", "fan", "fan2"], cols);
+        Assert.Equal(["time", "t", "cpu_t", "gpu_t", "cpu_p", "gpu_p", "fan", "fan2", "cpu_usage", "gpu_usage"], cols);
     }
 
     [Fact]
@@ -64,6 +64,21 @@ public sealed class HistoryCsvTests
         Assert.Equal(Sample.GpuP, back.GpuP);
         Assert.Equal(Sample.Fan, back.Fan);
         Assert.Equal(Sample.Fan2, back.Fan2);
+        Assert.Equal(23.5, back.CpuUsage);
+        Assert.Equal(0, back.GpuUsage);
+    }
+
+    [Fact]
+    public void 旧档继续可读且不伪造占用率()
+    {
+        Assert.True(HistoryCsv.TryParse("2026-10-31 22:05:12,1761920112,63,53,12,8,3024,2218", out var s));
+        Assert.Null(s.CpuUsage);
+        Assert.Null(s.GpuUsage);
+        Assert.EndsWith(",3024,2218,,", HistoryCsv.Format(s));
+        var day = new DateOnly(2026, 10, 31);
+        Assert.True(HistoryCsv.TryFileDay(HistoryCsv.ContinuationName(day), out var parsed));
+        Assert.Equal(day, parsed);
+        Assert.False(HistoryCsv.TryParse(HistoryCsv.Format(s) + "101", out _));
     }
 
     [Fact]
@@ -91,6 +106,7 @@ public sealed class HistoryCsvTests
     [InlineData("2026-10-31 22:05:12,1761920112,NaN,,,,,,")]       // 读数是 NaN
     [InlineData("2026-10-31 22:05:12,1761920112,,,,,-Infinity,")]  // 读数是无穷
     [InlineData(HistoryCsv.Header)]                                 // 表头本身不是数据
+    [InlineData("2026-10-31 22:05:12,1761920112.000,,,,,,,,,101")] // 多出一列：损坏行
     public void 坏行一律丢掉_不猜(string? line)
     {
         Assert.False(HistoryCsv.TryParse(line, out _));

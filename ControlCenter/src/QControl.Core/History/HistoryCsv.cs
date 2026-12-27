@@ -16,7 +16,9 @@ public readonly record struct HistorySample(
     double? CpuP,
     double? GpuP,
     double? Fan,
-    double? Fan2);
+    double? Fan2,
+    double? CpuUsage = null,
+    double? GpuUsage = null);
 
 /// <summary>
 /// 历史采样的 CSV 编解码 —— **纯函数，不碰文件系统**（落盘与导出在 App 层的 `HistoryStore`）。
@@ -27,8 +29,8 @@ public readonly record struct HistorySample(
 ///
 /// 格式（首行表头，一行一条，`,` 分隔，UTF-8 无 BOM，小数点一律 `.`）：
 /// <code>
-/// time,t,cpu_t,gpu_t,cpu_p,gpu_p,fan,fan2
-/// 2026-10-31 22:05:12,1761920112.003,63,53,12.3,8.1,3024,2218
+/// time,t,cpu_t,gpu_t,cpu_p,gpu_p,fan,fan2,cpu_usage,gpu_usage
+/// 2026-10-31 22:05:12,1761920112.003,63,53,12.3,8.1,3024,2218,23.5,0
 /// </code>
 /// 三处约定：
 ///   · `time` 是**本地时间**（给人看，Excel 里能直接排序），`t` 是 **Unix 秒**（给程序对时）。
@@ -40,10 +42,11 @@ public readonly record struct HistorySample(
 public static class HistoryCsv
 {
     /// <summary>表头（列序即真源）。</summary>
-    public const string Header = "time,t,cpu_t,gpu_t,cpu_p,gpu_p,fan,fan2";
+    public const string LegacyHeader = "time,t,cpu_t,gpu_t,cpu_p,gpu_p,fan,fan2";
+    public const string Header = LegacyHeader + ",cpu_usage,gpu_usage";
 
     /// <summary>一行必须的列数（含 `time`）。</summary>
-    public const int Columns = 8;
+    public const int Columns = 10;
 
     /// <summary>历史档文件名前缀。</summary>
     public const string FilePrefix = "hist-";
@@ -63,7 +66,9 @@ public static class HistoryCsv
         Num(sb, s.CpuP, "0.##").Append(',');
         Num(sb, s.GpuP, "0.##").Append(',');
         Num(sb, s.Fan, "0").Append(',');
-        Num(sb, s.Fan2, "0");
+        Num(sb, s.Fan2, "0").Append(',');
+        Num(sb, s.CpuUsage, "0.##").Append(',');
+        Num(sb, s.GpuUsage, "0.##");
         return sb.ToString();
     }
 
@@ -79,7 +84,8 @@ public static class HistoryCsv
         if (string.IsNullOrWhiteSpace(line)) return false;
 
         var parts = line.Split(',');
-        if (parts.Length < Columns) return false;
+        // 只认旧八列和新十列：多出来的列同样是损坏行，不能悄悄丢掉尾部字段后当正常数据。
+        if (parts.Length != 8 && parts.Length != Columns) return false;
 
         // `double.TryParse` 会接受 "NaN" / "Infinity"：那是**损坏的存档**，不是一拍采样。
         // 让它进来等于给曲线塞一个无法绘制的点，而且"取不到"本该写空字段（见类注释）。
@@ -95,7 +101,12 @@ public static class HistoryCsv
             || !TryField(parts[7], out var fan2))
             return false;
 
-        sample = new HistorySample(t, cpuT, gpuT, cpuP, gpuP, fan, fan2);
+        double? cpuUsage = null, gpuUsage = null;
+        if (parts.Length == Columns &&
+            (!TryField(parts[8], out cpuUsage) || !TryField(parts[9], out gpuUsage)
+                || cpuUsage is < 0 or > 100 || gpuUsage is < 0 or > 100))
+            return false;
+        sample = new HistorySample(t, cpuT, gpuT, cpuP, gpuP, fan, fan2, cpuUsage, gpuUsage);
         return true;
     }
 
@@ -116,7 +127,11 @@ public static class HistoryCsv
     public static string FileName(DateOnly day)
         => FilePrefix + day.ToString(DayFormat, CultureInfo.InvariantCulture) + FileSuffix;
 
-    /// <summary>从文件名取出日期（只认 `hist-yyyy-MM-dd.csv`，别的返回 false）。</summary>
+    // 升级当天旧表已有数据时另开同日续档，避免在八列表头下追加十列。
+    public static string ContinuationName(DateOnly day)
+        => Path.ChangeExtension(FileName(day), "usage.csv");
+
+    /// <summary>仅接受日档和升级当天的同日续档。</summary>
     public static bool TryFileDay(string? fileName, out DateOnly day)
     {
         day = default;
@@ -132,6 +147,7 @@ public static class HistoryCsv
         if (name.Length <= FilePrefix.Length + FileSuffix.Length) return false;
 
         var core = name[FilePrefix.Length..^FileSuffix.Length];
+        if (core.EndsWith(".usage", StringComparison.Ordinal)) core = core[..^6];
         return DateOnly.TryParseExact(core, DayFormat, CultureInfo.InvariantCulture,
             DateTimeStyles.None, out day);
     }
