@@ -202,7 +202,7 @@ internal static partial class PostHandlers
 
     /// <summary>`released == false` = 交回这一笔真的发了但被拒（null = 本来就不用交回）。</summary>
     private static bool ReleaseFailed(JsonObject r)
-        => r["released"] is JsonValue v && v.TryGetValue<bool>(out var failed) && !failed;
+        => BoolOf(r["released"]) is false;
 
     // ================================================================ 工具
 
@@ -315,4 +315,19 @@ internal static partial class PostHandlers
 
     private static string? Str(JsonNode? n)
         => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    /// <summary>取可选布尔：键缺失或值不是 true/false ⇒ null。</summary>
+    private static bool? BoolOf(JsonNode? n)
+        => n is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
+
+    /// <summary>body 里某个键是否**明确为 true**（缺省 / 别的类型一律当 false）。</summary>
+    private static bool Flag(JsonObject body, string key) => BoolOf(body[key]) is true;
+
+    /// <summary>取必填布尔：缺失或不是布尔返回 false（调用方据此回 400）。</summary>
+    private static bool TryBool(JsonObject body, string key, out bool value)
+    {
+        var b = BoolOf(body[key]);
+        value = b ?? false;
+        return b is not null;
+    }
 }

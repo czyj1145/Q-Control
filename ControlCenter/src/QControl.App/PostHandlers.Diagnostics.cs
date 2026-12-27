@@ -28,7 +28,7 @@ internal static partial class PostHandlers
             string? select = null;
             if (TryBody(req, out var body, out _))
             {
-                var name = body["select"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+                var name = Str(body["select"]);
                 if (!string.IsNullOrWhiteSpace(name)
                     && name.IndexOfAny(new[] { '\\', '/' }) < 0
                     && string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal))
@@ -84,10 +84,6 @@ internal static partial class PostHandlers
         return Ok(st.ClearLogs(profiles, packs));
     }
 
-    /// <summary>body 里某个键是不是**明确的 true**（缺省 / 别的类型一律当 false）。</summary>
-    private static bool Flag(JsonObject body, string key)
-        => body[key] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
-
     /// <summary>
     /// `POST /api/app/machine-report`：导出「机型适配报告」，或（`adopt:true`）做一次
     /// 「一键机型档案采集」—— 采一段时间的 EC 帧、自动标定偏移、**验证性能档/背光的写入**、
@@ -118,10 +114,9 @@ internal static partial class PostHandlers
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
         // 只有明确写 false 才不落盘：坏 JSON / 缺字段都按"要存文件"处理（用户点的是导出）
-        var save = !(body["save"] is JsonValue sv
-                     && sv.TryGetValue<bool>(out var b) && !b);
+        var save = BoolOf(body["save"]) is not false;
 
-        var adopt = body["adopt"] is JsonValue av && av.TryGetValue<bool>(out var ab) && ab;
+        var adopt = Flag(body, "adopt");
         if (!adopt)
         {
             // ⚠️ 纯报告也要躲开采集窗口（2026-12-10 审查）：它同样按档案通读一遍 EC 读命令。
@@ -133,7 +128,7 @@ internal static partial class PostHandlers
             return Report(() => st.ExportMachineReport(save), save);
         }
 
-        var probe = body["probe"] is JsonValue pv && pv.TryGetValue<bool>(out var pb) && pb;
+        var probe = Flag(body, "probe");
         var seconds = (int)Math.Round(Num(body["seconds"]) ?? MachineAdopt.DefaultSeconds);
         var observe = (int)Math.Round(Num(body["observe"]) ?? 0);
 

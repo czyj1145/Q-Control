@@ -77,7 +77,7 @@ internal static partial class PostHandlers
         if (!TryBody(req, out var body, out var bad)) return bad!;
 
         // ⓪ 总开关：`{enabled:false}` 交回固件墙并停止重放，`true` 立刻套用当前那套
-        if (body["enabled"] is JsonValue enb && enb.TryGetValue<bool>(out var on))
+        if (BoolOf(body["enabled"]) is { } on)
         {
             if (on && st.IsAmdPlatform && !st.AmdPptSupported)
                 return Forbidden("当前 AMD 机型尚未适配，CPU 配置暂不可启用：" + st.AmdPowerUnsupportedReason());
@@ -105,7 +105,7 @@ internal static partial class PostHandlers
             if (OptRoundInt(body["spl_w"]) is not { } spl || OptRoundInt(body["sppt_w"]) is not { } sppt
                 || OptRoundInt(body["fppt_w"]) is not { } fppt)
                 return BadRequest("AMD 配置需要 spl_w、sppt_w、fppt_w 整数瓦数。");
-            var ackOver = body["ack_over_108"] is JsonValue av && av.TryGetValue<bool>(out var ack) && ack;
+            var ackOver = Flag(body, "ack_over_108");
             return Ok(st.SaveAndApplyAmdCpuConfig(key, spl, sppt, fppt, ackOver));
         }
 
@@ -136,7 +136,7 @@ internal static partial class PostHandlers
 
         // 复位是降风险动作（把偏移交回 0），不该在日志里留一个 60 秒"待确认"窗口：
         // 那窗口里进程重启会被判成崩溃回退，把刚清掉的旧偏移又写回去并关掉总开关。
-        if (resetVoltages && res["ok"] is JsonValue rv0 && rv0.TryGetValue<bool>(out var rok) && rok)
+        if (resetVoltages && OkOf(res))
             QControl.Hal.Msr.CpuPowerBoot.CommitNow("[cpu] 复位：提交电压清零与功耗墙");
 
         // 存的是**写完读回**的值（固件可能把墙改小、电压按芯片体质夹过）——
@@ -158,7 +158,7 @@ internal static partial class PostHandlers
         {
             // 墙被锁 / 写失败，但 SetCpuLimit 是**先写电压后写墙** —— 六路欠压可能已经生效。
             // 这时只保存电压部分（墙字段沿用旧值），否则下次重放会按旧配置把刚写的电压冲掉。
-            if (res["volt_written"] is JsonValue vw && vw.TryGetValue<bool>(out var wrote) && wrote)
+            if (Flag(res, "volt_written"))
             {
                 var voltOnly = new QControl.Core.Power.CpuProfile(
                     null, null, p.CoreMv, p.CacheMv, p.ECacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv);
@@ -225,7 +225,7 @@ internal static partial class PostHandlers
     private static ApiResponse KeyboardWinLock(ApiRequest req, AppState st)
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
-        if (body["locked"] is not JsonValue lv || !lv.TryGetValue<bool>(out var locked))
+        if (!TryBool(body, "locked", out var locked))
             return BadRequest("缺少 locked（true / false）");
 
         return Ok(st.SetWinKeyLock(locked));
@@ -240,7 +240,7 @@ internal static partial class PostHandlers
     private static ApiResponse CameraSet(ApiRequest req)
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
-        if (body["on"] is not JsonValue v || !v.TryGetValue<bool>(out var on))
+        if (!TryBool(body, "on", out var on))
             return BadRequest("缺少 on（true / false）");
         return Ok(QControl.Hal.Sys.CameraSwitch.Set(on));
     }
@@ -258,7 +258,7 @@ internal static partial class PostHandlers
     private static ApiResponse FanEnabled(ApiRequest req, AppState st)
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
-        if (body["enabled"] is not JsonValue ev || !ev.TryGetValue<bool>(out var on))
+        if (!TryBool(body, "enabled", out var on))
             return BadRequest("缺少 enabled（true / false）");
 
         var r = st.Fan.SetEnabled(on);
@@ -314,7 +314,7 @@ internal static partial class PostHandlers
     private static ApiResponse GpuOcAuto(ApiRequest req, AppState st)
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
-        if (body["enabled"] is not JsonValue v || !v.TryGetValue<bool>(out var on))
+        if (!TryBool(body, "enabled", out var on))
             return BadRequest("缺少 enabled（true / false）");
         return Ok(st.SetGpuOcAuto(on));
     }

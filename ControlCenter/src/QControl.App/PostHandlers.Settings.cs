@@ -82,7 +82,7 @@ internal static partial class PostHandlers
         }
 
         var r = path.Count == 2 && path[0] == "backlight" && (path[1] is "sync" or "sync_lights")
-                && value is JsonValue link && link.TryGetValue<bool>(out var linked)
+                && BoolOf(value) is { } linked
             ? st.Model.SetBacklightLink(path[1], linked)
             : st.Model.Set(path, value);
 
@@ -200,7 +200,7 @@ internal static partial class PostHandlers
                 // 不能走普通应用的「0 = 不偏移 = 不写」——否则界面说已归零、寄存器里还是旧欠压。
                 var cpu = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
                     fw?.Pl1, fw?.Pl2, 0, 0, 0, 0, 0, 0, clearVoltages: true);
-                var cpuOk = cpu["ok"] is JsonValue cv && cv.TryGetValue<bool>(out var cb) && cb;
+                var cpuOk = OkOf(cpu);
                 cpu["wall_written"] = cpuOk && fw is not null;
                 if (cpuOk)
                     QControl.Hal.Msr.CpuPowerBoot.CommitNow("[cpu] 恢复出厂：提交电压清零与固件墙");

@@ -32,7 +32,7 @@ internal static partial class PostHandlers
 
         // 灯光总开关（`enabled`）：关闭时写灯效码 0 锁定（FN+2 亮度键也点不亮），
         // 打开时按当前档位恢复档案里的颜色 / 灯效。与亮度 0 档是两个状态。
-        if (body["enabled"] is JsonValue pv && pv.TryGetValue<bool>(out var power))
+        if (BoolOf(body["enabled"]) is { } power)
         {
             var lv = OptRoundInt(body["level"]) ?? (st.EcBacklightLevelNow() is { } cur and > 0 ? cur : 2);
             return Guarded(() =>
@@ -40,14 +40,13 @@ internal static partial class PostHandlers
                 var err = st.SetBacklightPower(power, lv);
                 return err is null
                     ? new JsonObject { ["ok"] = true, ["enabled"] = power }
-                    : new JsonObject { ["ok"] = false, ["error"] = err };
+                    : FailObj(err);
             }, out _);
         }
 
         // 总开关关着：其它调色 / 亮度请求一律拒绝，别在锁定时改档案或写半状态。
-        if (st.Model.Get("backlight", "enabled") is JsonValue mev
-            && mev.TryGetValue<bool>(out var masterOn) && !masterOn)
-            return Ok(new JsonObject { ["ok"] = false, ["error"] = "灯光总开关已关闭，背光已锁定" });
+        if (BoolOf(st.Model.Get("backlight", "enabled")) is false)
+            return Ok(FailObj("灯光总开关已关闭，背光已锁定"));
 
         // ⚠️ 缺 `level` **绝不能当成 0**：0 = 关灯，而且紧接着的 MirrorBacklightProfile
         //    会把这个 0 永久写进该档档案 ⇒ 以后每次切到这档都是黑的（只能手动再拖亮度）。
@@ -99,7 +98,7 @@ internal static partial class PostHandlers
             // 直接变；写三条会让 EC 重刷三次 LED 引擎，肉眼看到"闪几下"）。
             // `force: true` = 全写：恢复默认 / 全部同色 / 采集探针这类"要绝对对齐"的动作，
             // 以及在别的进程动过灯之后手动刷一遍。
-            var force = body["force"] is JsonValue fv && fv.TryGetValue<bool>(out var fb) && fb;
+            var force = Flag(body, "force");
 
             // 独立灯珠（Logo / 尾灯）：只有机型档案声明了才存在。显式带了颜色就写；
             // force（灯效/亮度变化、恢复默认）则用已存的颜色一起重写，
@@ -107,7 +106,7 @@ internal static partial class PostHandlers
             // ⚠️ 每一路都带上**它自己的**灯效（`logo_effect` / `tail_effect`），
             //    别拿键盘那一档的顶上去 —— 那正是"改 Logo 带动尾灯"的来源。
             var extraBody = new JsonObject();
-            var zonesOnly = body["zones_only"] is JsonValue zv && zv.TryGetValue<bool>(out var only) && only;
+            var zonesOnly = Flag(body, "zones_only");
             foreach (var name in zonesOnly ? Enumerable.Empty<string>() : st.Current.ExtraLightAddrs.Keys)
                 CopyLight(st, body, name, extraBody, allowSaved: force);
 
@@ -136,9 +135,7 @@ internal static partial class PostHandlers
                 st.Model.Set(["backlight", "zones"],
                     BacklightZones.Apply(old, zones, BacklightZones.Sanitize(st.Current.KbZones)));
                 // 独立灯珠的颜色也落盘，才不会被分区表裁剪逻辑当成脏数据清掉
-                PersistExtraLights(st, extraBody, effect);
-                st.Model.Save();
-                CompleteBacklightWrite(st, body, level);
+                SaveBacklightState(st, body, level, effect, extraBody);
             }
             return res2;
         }
@@ -163,8 +160,7 @@ internal static partial class PostHandlers
                 st.Model.Set(["backlight", "rgb"], rgb.DeepClone());
             if (effect is not null) st.Model.Set(["backlight", "effect"], JsonValue.Create(effect.Value));
             if (OptInt(body["addr"]) is { } addr) st.Model.Set(["backlight", "addr"], JsonValue.Create(addr));
-            st.Model.Save();
-            CompleteBacklightWrite(st, body, level);
+            SaveBacklightState(st, body, level, effect);
         }
         return res;
     }
@@ -191,33 +187,25 @@ internal static partial class PostHandlers
         // 这台机器没有的灯效不要发：界面上不会摆，脚本可能硬塞，
         // 发下去就是"点了没反应"（例如本机没有流光溢彩 7）。
         if (effect is { } wantEff && !st.Current.KbEffects.Contains(wantEff))
-            return Ok(new JsonObject
-            {
-                ["ok"] = false,
-                ["error"] = $"本机没有灯效 {wantEff}（支持：{string.Join(" / ", st.Current.KbEffects)}）",
-            });
+            return Ok(FailObj($"本机没有灯效 {wantEff}（支持：{string.Join(" / ", st.Current.KbEffects)}）"));
         if (EffectOfLight(body, "logo") is { } le && !st.Current.KbEffects.Contains(le))
-            return Ok(new JsonObject { ["ok"] = false, ["error"] = $"Logo 灯没有灯效 {le}" });
+            return Ok(FailObj($"Logo 灯没有灯效 {le}"));
         if (EffectOfLight(body, "tail") is { } te && !st.Current.KbEffects.Contains(te))
-            return Ok(new JsonObject { ["ok"] = false, ["error"] = $"尾灯没有灯效 {te}" });
+            return Ok(FailObj($"尾灯没有灯效 {te}"));
 
         // 点名了哪一颗就只写哪一颗；一颗都没点名（亮度 / 灯效）才两颗都发
         var named = addrs.Keys.Where(n => body[n] is JsonArray).ToList();
         var targets = named.Count > 0 ? named : addrs.Keys.ToList();
-        var lightForce = body["force"] is JsonValue lfv && lfv.TryGetValue<bool>(out var lfb) && lfb;
+        var lightForce = Flag(body, "force");
 
         var extras = new JsonObject();
         foreach (var name in targets)
             CopyLight(st, body, name, extras, allowSaved: true);
         if (extras.Count == 0)
-            return Ok(new JsonObject
-            {
-                ["ok"] = false,
-                // 不是"配置坏了"，而是 EC 读不回灯的颜色：这一笔要是硬发，
-                // 就会拿界面上的预览色（白）改掉用户那颗灯现在的颜色。
-                ["error"] = "软件还不知道 Logo / 尾灯现在的颜色（EC 读不回来）："
-                            + "先在色盘上给它们各选一次颜色，之后亮度与灯效就能直接下发",
-            });
+            // 不是"配置坏了"，而是 EC 读不回灯的颜色：这一笔要是硬发，
+            // 就会拿界面上的预览色（白）改掉用户那颗灯现在的颜色。
+            return Ok(FailObj("软件还不知道 Logo / 尾灯现在的颜色（EC 读不回来）："
+                              + "先在色盘上给它们各选一次颜色，之后亮度与灯效就能直接下发"));
 
         var res = Guarded(() =>
         {
@@ -239,9 +227,7 @@ internal static partial class PostHandlers
             // 与分区路径同一套落盘口径：颜色写进 `presets.backlight`，灯效也记上，
             // 否则下次进背光页显示的是旧色 / 旧灯效（EC 读不回颜色）。
             // `logo_effect` / `tail_effect` 也走这里（键名带后缀），只动被点名的那些。
-            PersistExtraLights(st, extras, effect);
-            st.Model.Save();
-            CompleteBacklightWrite(st, body, level);
+            SaveBacklightState(st, body, level, effect, extras);
         }
         return res;
     }
@@ -264,20 +250,22 @@ internal static partial class PostHandlers
         return true;
     }
 
-    /// <summary>把独立灯珠颜色与本次灯效落进 `presets.backlight`（调用方负责随后 Save）。</summary>
-    private static void PersistExtraLights(AppState st, JsonObject extras, int? effect)
-    {
-        foreach (var (name, node) in extras)
-            st.Model.Set(["backlight", name], node?.DeepClone());
-        if (effect is not null) st.Model.Set(["backlight", "effect"], JsonValue.Create(effect.Value));
-    }
-
     /// <summary>
-    /// 一次成功的背光下发之后统一的收尾：作废熄灯状态、同步用户亮度选择、
-    /// 记进当前档档案、并镜像到原厂 LED 注册表（daemon 开机按那边的值重放）。
+    /// 一次成功的背光下发之后统一的落盘与收尾：先写本次涉及的独立灯珠颜色与灯效，
+    /// 再落盘并作废熄灯状态、同步用户亮度选择、记进当前档档案、镜像原厂 LED 注册表
+    /// （daemon 开机按那边的值重放）。
     /// </summary>
-    private static void CompleteBacklightWrite(AppState st, JsonObject body, int level)
+    private static void SaveBacklightState(AppState st, JsonObject body, int level, int? effect,
+                                           JsonObject? extras = null)
     {
+        if (extras is not null)
+        {
+            foreach (var (name, node) in extras)
+                st.Model.Set(["backlight", name], node?.DeepClone());
+            if (effect is not null) st.Model.Set(["backlight", "effect"], JsonValue.Create(effect.Value));
+        }
+        st.Model.Save();
+
         // 用户亲自写了一次背光 ⇒ 作废"自动熄灯"的状态与在飞的熄灯/恢复写入
         // （否则下一次有输入时会把用户刚点亮的灯按旧档位再写一遍）
         st.NotifyBacklightUserWrite();
@@ -323,8 +311,7 @@ internal static partial class PostHandlers
         //    例外：界面在**非当前档**的 tab 上把滑块显示成"这一档档案里记的亮度"，用户拖它
         //    就是对这一档的明确设定 ⇒ 请求带 `level_explicit: true` 时才采信 body.level
         //    （不带的话仍是上面那条防串档规则）。
-        var explicitLevel = body["level_explicit"] is JsonValue lev
-                            && lev.TryGetValue<bool>(out var levb) && levb;
+        var explicitLevel = Flag(body, "level_explicit");
         if (BacklightModes.DraftLevel(
                 explicitLevel,
                 OptRoundInt(body["level"]),
@@ -421,7 +408,7 @@ internal static partial class PostHandlers
     private static ApiResponse BacklightCustomOverride(ApiRequest req, AppState st)
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
-        if (body["on"] is not JsonValue v || !v.TryGetValue<bool>(out var on))
+        if (!TryBool(body, "on", out var on))
             return BadRequest("缺少 on（true / false）");
 
         return Ok(st.SetBacklightCustomOverride(on));
