@@ -196,7 +196,11 @@ public static class AmdDragonRangePower
         for (int attempt = 0; attempt < ResolveAttempts; attempt++)
         {
             if (attempt >= 2) Thread.Sleep(ResolveRetryMs);
-            var pm = query("ioctl_resolve_pm_table", 2);
+            // 未知 code name 的采集包也要走这里；单次 ioctl 失败不能把已读到的身份与
+            // code_name 一起带崩，按"这一拍没解析到"继续重试即可。
+            ulong[] pm;
+            try { pm = query("ioctl_resolve_pm_table", 2); }
+            catch { prevV = 0; prevA = 0; continue; }
             if (pm.Length < 2) { prevV = 0; prevA = 0; continue; }
             uint v = unchecked((uint)pm[0]);
             ulong a = pm[1];
