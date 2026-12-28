@@ -405,11 +405,13 @@ public static partial class PowerPlans
         //    只在真的要动墙时判（pl1/pl2 至少一个给了值）：总开关关闭那次 `{null, null, 0…}`
         //    只是归零欠压，不该被旧配置里的一对非法墙挡住。
         //    只给了一个墙时，另一头按当前 MSR 补齐 —— 防止"只改 PL1、把 PL2 留在下面"溜过去。
+        //    钳制后的目标墙在这里一次算好，0c（要不要记账）与第 2 步（写墙）共用。
+        int? wantPl1 = null, wantPl2 = null;
         if (cur is { } wallNow && (pl1Watts is not null || pl2Watts is not null))
         {
-            var wantPl1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(pl1Watts ?? wallNow.Pl1Watts, wallNow.Pl1Watts);
-            var wantPl2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(pl2Watts ?? wallNow.Pl2Watts, wallNow.Pl2Watts);
-            if (QControl.Core.Power.CpuPowerLimit.PairError(wantPl1, wantPl2) is { } pairError)
+            wantPl1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(pl1Watts ?? wallNow.Pl1Watts, wallNow.Pl1Watts);
+            wantPl2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(pl2Watts ?? wallNow.Pl2Watts, wallNow.Pl2Watts);
+            if (QControl.Core.Power.CpuPowerLimit.PairError(wantPl1.Value, wantPl2.Value) is { } pairError)
                 return new JsonObject
                 {
                     ["ok"] = false,
@@ -422,34 +424,14 @@ public static partial class PowerPlans
                 };
         }
 
-        // ---- 0c. 写之前先落一笔"待确认"日志（2026-12-02）----
-        // 顺序必须是「先记账、后写 MSR」：欠压压过头会当场蓝屏，那时已经没有机会再记账了。
-        // 记不上（盘满）也照写 —— 失去的只是"下次开机自动回退"这一层，不该因此拒绝用户的调整。
-        //
-        // ⚠️ `recordWrites: false` 只给**重放**用（开机 / 唤醒把已确认的配置再写一遍）：
-        //    重放的值在 60 秒确认期里本来就不该被当成"一次新冒险" —— 记了会留下一个假 pending，
-        //    那个窗口内任何一次进程重启（双击图标起第二个实例、覆盖安装、自检实例）都会被
-        //    下次启动判成"同一次开机内被强杀"，把用户的总开关关掉（2026-12-06 反馈的
-        //    "开机后 CPU 配置有时候是关着的"）。真正的连环崩风险由 BugcheckProbe 的蓝屏硬证据兜。
-        if (recordWrites) QControl.Hal.Msr.CpuPowerBoot.BeginChange();
-
-        // ---- 1. 电压偏移 ----
-        // ⚠️ 逐路记**实际写进去的钳制值**，而不是最后拿原始入参去落盘：
-        //    入参可能超出 [-150, 0] 被 Clamp 过，硬件里是钳制后的值；
-        //    拿原始值记账会让下次开机重放一个从没写过的数（2026-12-06 审查 B5）。
-        int? wroteCore = null, wroteCache = null, wroteGt = null,
-             wroteGtUnslice = null, wroteSa = null, wroteECache = null;
-        var wroteAnyVolt = false;
-        // 请求值是 0（「不偏移」）⇒ 这几路**一个字节都不写**（也不清零）。回包要如实说。
-        // 只有 clearVoltages=true（用户显式点「复位」）时，0 才作为真值写下去。
+        // ---- 0c. 先算清这一趟到底要写什么 ----
+        // 电压：过 ResolveWrite 后非 null，且与当前读回不一致（±1 mV 内视为已在位，不再重复写）。
+        // 功耗墙：给了 pl1/pl2、0x610 没被锁、且钳制后的目标（瓦数或使能位）与现值不同。
+        // 什么都不用写的请求（六路全「不偏移」/ 值已在位且墙没动 / 墙被锁着）不记待确认：
+        // 否则一次空应用就留下 60 秒窗口，进程在这期间被杀会被下次启动判成未确认写入 ——
+        // 白白回滚一次并关掉 CPU 调校总开关。
         var zeroSkipped = new List<string>();
-
-        // 某一路失败**不能**直接返回：前面已经写进硬件的平面必须照样记账，
-        // 否则持久化记录与硬件真实状态脱节（下次开机就按旧值重放）——
-        // 也不能对用户说"失败"就完事，得说清哪几路已经生效了。
-        string? voltError = null;
-        var voltFailed = false;
-
+        var voltSteps = new List<(QControl.Hal.Msr.FivrPlane Plane, int WriteMv, bool Already)>();
         foreach (var (plane, want) in new[]
                  {
                      (QControl.Hal.Msr.FivrPlane.Core, coreMv),
@@ -461,8 +443,6 @@ public static partial class PowerPlans
                  })
         {
             if (want is not { } mv) continue;
-            if (voltFailed) break;      // 已经失败过：后面的不再往下写，免得一路失败带走一片
-
             var v = QControl.Core.Power.CpuVoltageLimit.Clamp(mv);
 
             // ⚠️ 0（「不偏移」）= **什么都不写**。以前发 0 会把 BIOS / XTU / TS 设的偏移
@@ -473,24 +453,78 @@ public static partial class PowerPlans
                 continue;
             }
 
-            var (okV, _, errV) = QControl.Hal.Msr.FivrOffset.Write(plane, write);
-            if (!okV)
+            var curMv = voltNow?.Of(plane);
+            voltSteps.Add((plane, write, QControl.Core.Power.CpuVoltageLimit.AlreadyAt(curMv, write)));
+        }
+
+        var willWritePl = cur is { Locked: false } wallOpen && wantPl1 is { } w1 && wantPl2 is { } w2
+                          && (w1 != wallOpen.Pl1Watts || w2 != wallOpen.Pl2Watts
+                              || (enableWalls is { } en && (en != wallOpen.Pl1Enabled || en != wallOpen.Pl2Enabled)));
+        var willWrite = willWritePl || voltSteps.Any(s => !s.Already);
+
+        // ---- 0d. 写之前先落一笔"待确认"日志（2026-12-02）----
+        // 顺序必须是「先记账、后写 MSR」：欠压压过头会当场蓝屏，那时已经没有机会再记账了。
+        // 记不上（盘满）也照写 —— 失去的只是"下次开机自动回退"这一层，不该因此拒绝用户的调整。
+        //
+        // ⚠️ `recordWrites: false` 只给**重放**用（开机 / 唤醒把已确认的配置再写一遍）：
+        //    重放的值在 60 秒确认期里本来就不该被当成"一次新冒险" —— 记了会留下一个假 pending，
+        //    那个窗口内任何一次进程重启（双击图标起第二个实例、覆盖安装、自检实例）都会被
+        //    下次启动判成"同一次开机内被强杀"，把用户的总开关关掉（2026-12-06 反馈的
+        //    "开机后 CPU 配置有时候是关着的"）。真正的连环崩风险由 BugcheckProbe 的蓝屏硬证据兜。
+        // ⚠️ `willWrite` 为假（没有任何一条真的会发出去）时同样不记：见 0c。
+        if (recordWrites && willWrite) QControl.Hal.Msr.CpuPowerBoot.BeginChange();
+
+        // ---- 1. 电压偏移 ----
+        // ⚠️ 逐路记**实际写进去的钳制值**，而不是最后拿原始入参去落盘：
+        //    入参可能超出 [-150, 0] 被 Clamp 过，硬件里是钳制后的值；
+        //    拿原始值记账会让下次开机重放一个从没写过的数（2026-12-06 审查 B5）。
+        int? wroteCore = null, wroteCache = null, wroteGt = null,
+             wroteGtUnslice = null, wroteSa = null, wroteECache = null;
+        // 写后读回（或"已在位"那一路的当前值）：回包用它回填六路，末尾不再整轮重读。
+        int? readCore = null, readCache = null, readGt = null,
+             readGtUnslice = null, readSa = null, readECache = null;
+        var wroteAnyVolt = false;
+
+        // 某一路失败**不能**直接返回：前面已经写进硬件的平面必须照样记账，
+        // 否则持久化记录与硬件真实状态脱节（下次开机就按旧值重放）——
+        // 也不能对用户说"失败"就完事，得说清哪几路已经生效了。
+        string? voltError = null;
+        var voltFailed = false;
+
+        foreach (var (plane, write, already) in voltSteps)
+        {
+            if (voltFailed) break;      // 已经失败过：后面的不再往下写，免得一路失败带走一片
+
+            int? got;
+            if (already)
             {
-                voltFailed = true;
-                voltError = errV ?? "设置电压失败";
-                break;
+                // 目标与当前读回已经在 ±1 mV 内：不再重复写。省的不只是一次 MSR 事务 ——
+                // 功耗墙被固件锁住时自动重试每 30 秒来一趟，以前会把六路欠压原样重写一遍。
+                got = voltNow?.Of(plane);
+            }
+            else
+            {
+                var (okV, nowV, errV) = QControl.Hal.Msr.FivrOffset.Write(plane, write);
+                if (!okV)
+                {
+                    voltFailed = true;
+                    voltError = errV ?? "设置电压失败";
+                    break;
+                }
+                got = nowV;
             }
 
+            // 已经在位（本次跳过写）同样算"已生效"：它本来就在硬件里，配置与日志要把它记下来。
             wroteAnyVolt = true;
             // 记的就是写进去的那个负值（0 在上面已经跳过了，永远走不到这里）。
             switch (plane)
             {
-                case QControl.Hal.Msr.FivrPlane.Core: wroteCore = v; break;
-                case QControl.Hal.Msr.FivrPlane.Cache: wroteCache = v; break;
-                case QControl.Hal.Msr.FivrPlane.Gt: wroteGt = v; break;
-                case QControl.Hal.Msr.FivrPlane.GtUnslice: wroteGtUnslice = v; break;
-                case QControl.Hal.Msr.FivrPlane.Sa: wroteSa = v; break;
-                case QControl.Hal.Msr.FivrPlane.ECache: wroteECache = v; break;
+                case QControl.Hal.Msr.FivrPlane.Core: wroteCore = write; readCore = got; break;
+                case QControl.Hal.Msr.FivrPlane.Cache: wroteCache = write; readCache = got; break;
+                case QControl.Hal.Msr.FivrPlane.Gt: wroteGt = write; readGt = got; break;
+                case QControl.Hal.Msr.FivrPlane.GtUnslice: wroteGtUnslice = write; readGtUnslice = got; break;
+                case QControl.Hal.Msr.FivrPlane.Sa: wroteSa = write; readSa = got; break;
+                case QControl.Hal.Msr.FivrPlane.ECache: wroteECache = write; readECache = got; break;
             }
         }
 
@@ -576,10 +610,10 @@ public static partial class PowerPlans
         }
         else
         {
-            // 当前值参与上限：别的机型原厂墙可能比默认量程高（如 PL2 200 W），
-            // 用固定 175 当上限会把"原样写回"变成"偷偷改小"。
-            var pl1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(pl1Watts ?? now.Pl1Watts, now.Pl1Watts);
-            var pl2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(pl2Watts ?? now.Pl2Watts, now.Pl2Watts);
+            // 钳制后的目标墙在 0b 已算好（同一对值，不重算）：当前值参与上限 ——
+            // 别的机型原厂墙可能比默认量程高（如 PL2 200 W），用固定 175 当上限会把"原样写回"变成"偷偷改小"。
+            var pl1 = wantPl1 ?? now.Pl1Watts;
+            var pl2 = wantPl2 ?? now.Pl2Watts;
 
             var (ok, after, error) = QControl.Hal.Msr.PkgPowerLimitMsr.Write(pl1, pl2, enableWalls);
             if (ok) QControl.Hal.Msr.CpuPowerBoot.Save(pl1, pl2);
@@ -601,7 +635,17 @@ public static partial class PowerPlans
         }
 
         // ---- 3. 回包必须带电压现值：界面靠它渲染，不带就永远停在上一次的旧值 ----
-        var voltAfter = QControl.Hal.Msr.FivrOffset.ReadAll();
+        // 起始快照（voltNow）+ 每一路写后读回（read*）已经覆盖六路，不再整轮重读（省 12 次 MSR 事务）。
+        // 只有起始快照没读到时（voltNow 为 null）才回退整读：那时手里没有未写几路的真值。
+        var voltAfter = voltNow is { } vn
+            ? new QControl.Hal.Msr.FivrOffsetValues(
+                Core: readCore ?? vn.Core,
+                Gt: readGt ?? vn.Gt,
+                Cache: readCache ?? vn.Cache,
+                GtUnslice: readGtUnslice ?? vn.GtUnslice,
+                Sa: readSa ?? vn.Sa,
+                ECache: readECache ?? vn.ECache)
+            : QControl.Hal.Msr.FivrOffset.ReadAll();
         result["volt_available"] = voltAfter?.Complete ?? false;
         result["core_offset_mv"] = voltAfter?.Core;
         result["cache_offset_mv"] = voltAfter?.Cache;

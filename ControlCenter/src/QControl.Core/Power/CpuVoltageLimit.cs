@@ -62,6 +62,20 @@ public static class CpuVoltageLimit
         return clear ? v : v == 0 ? null : v;             // 不偏移 = 什么都不写；显式复位才把 0 真写下去
     }
 
+    /// <summary>
+    /// 目标值与当前读回值是否已经算同一档（±1 mV 量化容差，与 `FivrOffset.Write` 的写后读回校验同一口径）。
+    ///
+    /// <para>
+    /// 给写入侧做"值已经在位就不再重复写"的判据：再发一遍写命令没有任何收益，而功耗墙被固件
+    /// 锁住时自动重试每 30 秒来一趟，会把六路欠压原样重写一遍。
+    /// </para>
+    /// <para>
+    /// ⚠️ 读不到当前值（null）一律当"不在位" —— 宁可多写一次，也不能把未知当成一致。
+    /// </para>
+    /// </summary>
+    public static bool AlreadyAt(int? currentMv, int targetMv)
+        => currentMv is { } c && Math.Abs(c - targetMv) <= 1;
+
     /// <summary>界面上的值文案（`-125 mV`；0 说成「不偏移」更好懂）。</summary>
     public static string Label(int milliVolts)
         => milliVolts == 0

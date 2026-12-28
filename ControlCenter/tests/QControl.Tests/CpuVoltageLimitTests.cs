@@ -80,4 +80,18 @@ public class CpuVoltageLimitTests
     [Fact]
     public void 普通应用即使传零也不会清掉固件偏移()
         => Assert.Null(CpuVoltageLimit.ResolveWrite(0));
+
+    // ---- 值已经在位就不再重复写（±1 mV 量化容差）----
+    // 读回与目标的差在 1 mV 内视为同一档：功耗墙被锁时自动重试每 30 秒来一趟，
+    // 以前会把六路欠压原样重写一遍；读不到当前值一律当"不在位"，宁可多写一次。
+
+    [Theory]
+    [InlineData(-125, -125, true)]
+    [InlineData(-124, -125, true)]      // 1/1024 V 量化误差
+    [InlineData(-126, -125, true)]
+    [InlineData(-120, -125, false)]     // 差 5 mV = 滑块一档，必须写
+    [InlineData(0, -5, false)]
+    [InlineData(null, -125, false)]     // 读不到 ≠ 已经在位
+    public void 已在位判据只认一毫伏容差(int? current, int target, bool expected)
+        => Assert.Equal(expected, CpuVoltageLimit.AlreadyAt(current, target));
 }

@@ -76,6 +76,10 @@ public static class PkgPowerLimitMsr
 
         var next = PkgPowerLimitBits.WithWatts(v, pl1Watts, pl2Watts, div, enableWall);
 
+        // 目标值与寄存器现值逐位相同（瓦数、使能位都没变）⇒ 不再发一次 wrmsr：
+        // 读回就是现值，直接按成功返回。重放同一套配置、或重复点「应用」时省一次写。
+        if (next == v) return (true, now, null);
+
         if (!MsrAccess.Write(MsrPkgPowerLimit, next))
             return (false, null, "写 MSR 0x610 被拒（模块不放行这条寄存器）");
 
