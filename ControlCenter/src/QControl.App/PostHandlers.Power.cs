@@ -35,8 +35,8 @@ internal static partial class PostHandlers
     ///    出现过"写 70/70、六秒后读回 80/80"）。代价是 MSR 易失，靠开机/唤醒重放。
     /// ⚠️ 2026-11-29 又删掉电源计划的 Turbo 开关与能效偏好（PERFBOOSTMODE / PERFEPP）：
     ///    那是没有 ring0 通道时的降级手段，现在有真通道，留着只是多一个旋钮。
-    /// ⚠️ 也不再扫 ThrottleStop 进程去"谦让"：写完读回不一致时 `SetCpuLimit` 会照实报错，
-    ///    不靠猜是谁改的。
+    /// ⚠️ ThrottleStop / XTU 在跑时由 `SetCpuLimit` 直接拒绝写入（见 ThrottleStopGuard / XtuGuard），
+    ///    不靠写完读回不一致再猜是谁改的。
     /// </summary>
     private static ApiResponse CpuTuningSet(ApiRequest req)
     {

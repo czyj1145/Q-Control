@@ -69,6 +69,12 @@ public static class FivrOffset
     /// <summary>MSR 0x150：FIVR / OC mailbox。</summary>
     public const uint MsrOcMailbox = 0x150;
 
+    /// <summary>邮箱 11 位有符号字段能表达的最深欠压（mV）。硬件极限，不是界面滑块的下限（-125）。</summary>
+    public const int MinOffsetMv = -249;
+
+    /// <summary>允许的最浅值 = 不偏移。加压一律不给（同类调校工具同一口径）。</summary>
+    public const int MaxOffsetMv = 0;
+
     private const int PlaneShift = 40;
     private const int WriteBit = 32;
     private const int ValueShift = 21;
@@ -106,13 +112,22 @@ public static class FivrOffset
     /// </summary>
     private static readonly object MailboxLock = new();
 
+    /// <summary>
+    /// 发一条"读命令"再回读同一个 MSR，拿原始值（调用方已持 <see cref="MailboxLock"/>）。
+    /// 读 / 扫描 / 写后校验共用这一条事务，命令字的拼法只留一处。
+    /// </summary>
+    private static ulong? ReadRawLocked(FivrPlane plane)
+    {
+        if (!MsrAccess.Write(MsrOcMailbox, Command(plane, write: false, 0))) return null;
+        return MsrAccess.Read(MsrOcMailbox);
+    }
+
     /// <summary>读一个平面。设备不在 / 命令被拒 / 回读失败 ⇒ null。</summary>
     public static int? Read(FivrPlane plane)
     {
         lock (MailboxLock)
         {
-            if (!MsrAccess.Write(MsrOcMailbox, Command(plane, write: false, 0))) return null;
-            return MsrAccess.Read(MsrOcMailbox) is { } v ? Decode(v) : null;
+            return ReadRawLocked(plane) is { } v ? Decode(v) : null;
         }
     }
 
@@ -155,14 +170,12 @@ public static class FivrOffset
         {
             for (var domain = 0; domain <= maxDomain; domain++)
             {
-                var cmd = (1UL << 63) | ((ulong)domain << PlaneShift) | (1UL << 36);
-                if (!MsrAccess.Write(MsrOcMailbox, cmd))
+                if (ReadRawLocked((FivrPlane)domain) is not { } raw)
                 {
                     rows.Add((domain, 0, null));
                     continue;
                 }
 
-                var raw = MsrAccess.Read(MsrOcMailbox) ?? 0;
                 var hasValue = (raw & 0xFFFF_FFFF) != 0;
                 rows.Add((domain, raw, hasValue ? Decode(raw) : null));
             }
@@ -178,6 +191,13 @@ public static class FivrOffset
     /// </summary>
     public static (bool Ok, int? Now, string? Error) Write(FivrPlane plane, int milliVolts)
     {
+        // 写入层自己兜底，不依赖调用方先钳制（加压与超深偏移都直接拒绝）：
+        // 这两类值一旦漏进来就是改错电压，宁可在这里拦掉。
+        if (milliVolts > MaxOffsetMv)
+            return (false, null, $"禁止加压：偏移值必须 ≤ {MaxOffsetMv} mV（收到 {milliVolts} mV）");
+        if (milliVolts < MinOffsetMv)
+            return (false, null, $"偏移过深：低于 {MinOffsetMv} mV 的写入已拒绝（收到 {milliVolts} mV）");
+
         if (!MsrAccess.Available)
             return (false, null, "PawnIO 通道不可用（MSR 模块装不上或设备打不开）");
 
