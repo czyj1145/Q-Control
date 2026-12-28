@@ -80,7 +80,7 @@ internal static class MemTrim
     private static long _session;
     private static bool _running;
     private static long _lastTick;                 // Environment.TickCount64；0 = 从未跑过
-    private static JsonObject _last = LastSkeleton();
+    private static JsonObject _last = CreateReport();
 
     /// <summary>界面是否开着（由 <c>UiHost</c> 维护，本类不碰任何 WPF 类型）。</summary>
     public static bool UiOpen { get { lock (Gate) return _uiOpen; } }
@@ -243,28 +243,8 @@ internal static class MemTrim
             {
                 _running = false;
                 _lastTick = Environment.TickCount64;
-                _last = new JsonObject
-                {
-                    ["why"] = why,
-                    ["ok"] = ok,
-                    ["before_mb"] = before < 0 ? null : Math.Round(before, 1),
-                    ["after_mb"] = after < 0 ? null : Math.Round(after, 1),
-                    ["saved_mb"] = before < 0 || after < 0 ? null : Math.Round(before - after, 1),
-                    // 提交那一组：**这才是"长期占用"**，工作集那组只是"在不在 RAM 里"。
-                    ["commit_before_mb"] = commitBefore < 0 ? null : Math.Round(commitBefore, 1),
-                    ["commit_after_mb"] = commitAfter < 0 ? null : Math.Round(commitAfter, 1),
-                    ["commit_saved_mb"] = commitBefore < 0 || commitAfter < 0
-                        ? null
-                        : Math.Round(commitBefore - commitAfter, 1),
-                    ["gc_before_mb"] = gcBefore < 0 ? null : Math.Round(gcBefore, 1),
-                    ["gc_after_mb"] = gcAfter < 0 ? null : Math.Round(gcAfter, 1),
-                    ["gc_saved_mb"] = gcBefore < 0 || gcAfter < 0
-                        ? null
-                        : Math.Round(gcBefore - gcAfter, 1),
-                    ["ms"] = (int)sw.ElapsedMilliseconds,
-                    ["at"] = DateTimeOffset.Now.ToUnixTimeSeconds(),
-                    ["at_text"] = DateTime.Now.ToString("HH:mm:ss"),
-                };
+                _last = CreateReport(why, ok, before, after, commitBefore, commitAfter,
+                    gcBefore, gcAfter, (int)sw.ElapsedMilliseconds);
             }
 
             // 只在"真降了东西"时才写一行：托盘常驻期间日志本来就该是安静的。
@@ -284,13 +264,17 @@ internal static class MemTrim
     /// 私有提交（Private Bytes）—— 含**已换出到页面文件**的部分。
     /// 这是"系统为这个进程承诺了多少内存"，`SetProcessWorkingSetSize` 动不了它。
     /// </summary>
-    private static double CommitMb()
+    private static double CommitMb() => ProcessMb(static p => p.PrivateMemorySize64);
+
+    private static double WorkingSetMb() => ProcessMb(static p => p.WorkingSet64);
+
+    private static double ProcessMb(Func<Process, long> readBytes)
     {
         try
         {
             using var me = Process.GetCurrentProcess();
             me.Refresh();
-            return me.PrivateMemorySize64 / 1048576.0;
+            return readBytes(me) / 1048576.0;
         }
         catch
         {
@@ -314,36 +298,24 @@ internal static class MemTrim
         }
     }
 
-    private static double WorkingSetMb()
+    private static JsonObject CreateReport(string? why = null, bool? ok = null,
+        double before = -1, double after = -1, double commitBefore = -1, double commitAfter = -1,
+        double gcBefore = -1, double gcAfter = -1, int? ms = null)
     {
-        try
+        var report = new JsonObject { ["why"] = why, ["ok"] = ok };
+        AddMeasurements("", before, after);
+        AddMeasurements("commit_", commitBefore, commitAfter);
+        AddMeasurements("gc_", gcBefore, gcAfter);
+        report["ms"] = ms;
+        report["at"] = ms.HasValue ? DateTimeOffset.Now.ToUnixTimeSeconds() : null;
+        report["at_text"] = ms.HasValue ? DateTime.Now.ToString("HH:mm:ss") : null;
+        return report;
+
+        void AddMeasurements(string prefix, double start, double end)
         {
-            using var me = Process.GetCurrentProcess();
-            me.Refresh();
-            return me.WorkingSet64 / 1048576.0;
-        }
-        catch
-        {
-            return -1;
+            report[prefix + "before_mb"] = start < 0 ? null : Math.Round(start, 1);
+            report[prefix + "after_mb"] = end < 0 ? null : Math.Round(end, 1);
+            report[prefix + "saved_mb"] = start < 0 || end < 0 ? null : Math.Round(start - end, 1);
         }
     }
-
-    private static JsonObject LastSkeleton() => new()
-    {
-        ["why"] = null,
-        ["ok"] = null,
-        ["before_mb"] = null,
-        ["after_mb"] = null,
-        ["saved_mb"] = null,
-        // 提交那一组：工作集那三个键说"挪走了多少页"，这三个才说"真的少了多少"。
-        ["commit_before_mb"] = null,
-        ["commit_after_mb"] = null,
-        ["commit_saved_mb"] = null,
-        ["gc_before_mb"] = null,
-        ["gc_after_mb"] = null,
-        ["gc_saved_mb"] = null,
-        ["ms"] = null,
-        ["at"] = null,
-        ["at_text"] = null,
-    };
 }
