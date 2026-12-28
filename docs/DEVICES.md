@@ -43,6 +43,9 @@
 采集包的 `amd_power.verdict` 是**适配判定卡**：按 code name / PM 表版本 / EC `0x29-0x2B` 默认值
 给出「需新 SMU 解码 / 需新 EC 映射 / 可复用现有判据 / 已适配 / 证据不足」，并附原厂三档 APMD；
 它只读，不授予写入权限。未适配机型在界面、接口与日志里会直接说出卡在哪一层（非 AMD / CPU 主板 BIOS 未命中 / 机型档案未标定）。
+采集包的 `amd_power.smu` 另附 SMU 版本与 PM 表只读布局探测：按表头镜像（Zen4 / Zen5）或
+TEL × 电流 ≈ 功耗（Zen3）定位 PPT / TDC / EDC 限值与当前值、热限值和电压字段；识别不出就不填，
+未知 code name 或 PM 表版本不匹配时也会附探测结果作证据（仍不授予写入）。
 
 **AMD 功耗白名单在机型档案里（2026-12-18）**：`power.amd_ppt` 声明 `protocol`、`write_path`、`cpu`、
 `board_manufacturer`、`board_product`、`bios_version`。当前只支持 `protocol: "dp118-ec-v1"` 与
@@ -57,7 +60,9 @@
 全程只用固件默认值过渡，不再写 15 W 下限。R16 Pro 实测：狂暴 75/90/108、游戏 55/65/102、办公 45/45/45 W。
 缺项时仍按旧顺序（先压到下限）且释放失败会自动重试，不会把残留覆盖留在硬件里。
 
-SMU 协议表在 `Core/Power/AmdSmuPmProfiles.cs`（当前只有 `dp118-ec-v1`：code 28 / PM 表 `0x540108` / 3 个字）。
+SMU 协议表在 `Core/Power/AmdSmuPmProfiles.cs`（当前只有 `dp118-ec-v1`：code 28 / PM 表 `0x540108` / 3 个字 / 表长 `0x6BC` 字节）。
+SMU PM 表读取先连续两次解析到相同的版本与地址才采信（不一致间隔重试，仍不一致退回最后一次可用值）；
+读到全零或前 20 个 float 与上次完全相同时会更新重读一次，避免拿到未刷新的旧表。
 采集判定为 `reusable` 时，`amd_power.verdict.suggested_amd_ppt` 会给出可粘贴的档案草稿，
 但程序不会自动写档案、也不会因此启用写入，仍须作者复核并标 `verified` / `calibrated_for`。
 

@@ -12,6 +12,9 @@ public sealed record AmdSmuPmProfile(
     Func<ulong[], DragonRangePpt> DecodeLimits,
     Func<ulong[], DragonRangePowerValues> DecodeMeasured)
 {
+    /// <summary>PM 表总字节数（0 = 未知，按保守长度读取）。</summary>
+    public int TableBytes { get; init; }
+
     /// <summary>当前唯一实机标定过的协议：COLORFIRE R16 Pro DP118 / Ryzen 7 8745HX。</summary>
     public static readonly AmdSmuPmProfile Dp118Ec = new(
         AmdPowerDeviceProfile.Dp118EcProtocol,
@@ -19,7 +22,10 @@ public sealed record AmdSmuPmProfile(
         DragonRangePpt.Version,
         3,
         words => DragonRangePpt.Decode(DragonRangePpt.Version, words),
-        words => DragonRangePowerValues.Decode(DragonRangePpt.Version, words));
+        words => DragonRangePowerValues.Decode(DragonRangePpt.Version, words))
+    {
+        TableBytes = 0x6BC,
+    };
 
     public static readonly IReadOnlyList<AmdSmuPmProfile> All = [Dp118Ec];
 
