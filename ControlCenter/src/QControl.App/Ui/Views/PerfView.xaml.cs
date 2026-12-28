@@ -1142,7 +1142,7 @@ public partial class PerfView : UserControl
         if (p.ActiveConfig is { Length: > 0 } activeKey)
         {
             _activeConfig = activeKey;
-            CpuConfigTag.Text = Loc.T("CPU 调校 · 当前「") + AppState.CpuConfigLabel(activeKey) + "」";
+            CpuConfigTag.Text = Loc.T("CPU 调校 · 当前「") + Loc.T(AppState.CpuConfigLabel(activeKey)) + (Loc.IsEnglish ? "\"" : "」");
         }
         if (p.Configs is { } cfgs) _configs = cfgs;
 
@@ -1541,7 +1541,7 @@ public partial class PerfView : UserControl
             if (configs[key] is not JsonObject m) continue;
             int? W(string k) => m[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
             var saved = m["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var b) && b;
-            var name = Str(m, "name") ?? AppState.CpuConfigLabel(key);
+            var name = Loc.T(Str(m, "name") ?? AppState.CpuConfigLabel(key));
             if (amd)
             {
                 if (W("spl_w") is not { } s1) continue;
@@ -1764,7 +1764,7 @@ public partial class PerfView : UserControl
             var host = new Grid();
             var name = new TextBlock
             {
-                Text = AppState.CpuConfigLabel(key),
+                Text = Loc.T(AppState.CpuConfigLabel(key)),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
             };
