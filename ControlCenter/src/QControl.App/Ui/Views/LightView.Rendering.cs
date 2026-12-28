@@ -336,7 +336,7 @@ public partial class LightView
             button.Background = Frozen(Color.FromRgb((byte)rgb[0], (byte)rgb[1], (byte)rgb[2]));
             button.BorderBrush = (Brush)FindResource(name == _activeExtra ? "AccBrush" : "LineBrush");
             var effectName = _effects.FirstOrDefault(e => e.Code == EffectForLight(name)).Name;
-            button.ToolTip = $"{(name == "logo" ? "Logo 灯" : "尾灯")} #{rgb[0]:X2}{rgb[1]:X2}{rgb[2]:X2}"
+            button.ToolTip = $"{Loc.T(name == "logo" ? "Logo 灯" : "尾灯")} #{rgb[0]:X2}{rgb[1]:X2}{rgb[2]:X2}"
                              + (effectName is null ? "" : Loc.T(" · 灯效 ") + effectName)
                              + Loc.T(" · 点这里再用下方色盘改色");
         }

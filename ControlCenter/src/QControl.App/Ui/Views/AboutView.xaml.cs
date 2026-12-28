@@ -385,8 +385,8 @@ public partial class AboutView : UserControl
         {
             var at = first["at"]?.GetValue<string>() ?? "";
             var title = first["title"]?.GetValue<string>() ?? "";
-            _guardLastValue.Text = $"{at}  {title}{(first["acked"]?.GetValue<bool>() == true ? "（已读）" : "")}";
-            _guardLastValue.ToolTip = $"{first["detail"]?.GetValue<string>()}";
+            _guardLastValue.Text = $"{at}  {Loc.T(title)}{(first["acked"]?.GetValue<bool>() == true ? Loc.T("（已读）") : "")}";
+            _guardLastValue.ToolTip = Loc.T(first["detail"]?.GetValue<string>());
         }
 
         // ---- 写入确认（两阶段提交的等待窗口）----
