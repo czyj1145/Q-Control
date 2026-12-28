@@ -12,17 +12,46 @@ public sealed partial class AppState
     private long _histVersion;
     public long HistoryVersion => Interlocked.Read(ref _histVersion);
 
-    private readonly record struct HistPoint(
-        [property: JsonIgnore] double T,
-        [property: JsonPropertyName("cpu_t")] double? CpuT,
-        [property: JsonPropertyName("gpu_t")] double? GpuT,
-        [property: JsonPropertyName("cpu_p")] double? CpuP,
-        [property: JsonPropertyName("gpu_p")] double? GpuP,
-        [property: JsonPropertyName("fan")] double? Fan,
-        [property: JsonPropertyName("fan2")] double? Fan2,
-        [property: JsonPropertyName("cpu_usage")] double? CpuUsage,
-        [property: JsonPropertyName("gpu_usage")] double? GpuUsage)
+    // 8 个读数共用一个有效位图，避免每个 double? 单独占用对齐空间。
+    private readonly struct HistPoint
     {
+        private readonly byte _present;
+        private readonly double _cpuT, _gpuT, _cpuP, _gpuP, _fan, _fan2, _cpuUsage, _gpuUsage;
+
+        public HistPoint(double T, double? CpuT, double? GpuT, double? CpuP, double? GpuP,
+            double? Fan, double? Fan2, double? CpuUsage, double? GpuUsage)
+        {
+            this.T = T;
+            byte present = 0;
+            _cpuT = Store(CpuT, 0);
+            _gpuT = Store(GpuT, 1);
+            _cpuP = Store(CpuP, 2);
+            _gpuP = Store(GpuP, 3);
+            _fan = Store(Fan, 4);
+            _fan2 = Store(Fan2, 5);
+            _cpuUsage = Store(CpuUsage, 6);
+            _gpuUsage = Store(GpuUsage, 7);
+            _present = present;
+
+            double Store(double? value, int bit)
+            {
+                if (value.HasValue) present |= (byte)(1 << bit);
+                return value.GetValueOrDefault();
+            }
+        }
+
+        private double? Read(double value, int bit) => (_present & (1 << bit)) != 0 ? value : null;
+
+        [JsonIgnore] public double T { get; }
+        [JsonPropertyName("cpu_t")] public double? CpuT => Read(_cpuT, 0);
+        [JsonPropertyName("gpu_t")] public double? GpuT => Read(_gpuT, 1);
+        [JsonPropertyName("cpu_p")] public double? CpuP => Read(_cpuP, 2);
+        [JsonPropertyName("gpu_p")] public double? GpuP => Read(_gpuP, 3);
+        [JsonPropertyName("fan")] public double? Fan => Read(_fan, 4);
+        [JsonPropertyName("fan2")] public double? Fan2 => Read(_fan2, 5);
+        [JsonPropertyName("cpu_usage")] public double? CpuUsage => Read(_cpuUsage, 6);
+        [JsonPropertyName("gpu_usage")] public double? GpuUsage => Read(_gpuUsage, 7);
+
         [JsonPropertyName("t"), JsonPropertyOrder(-1)]
         public double Timestamp => Math.Round(T, 3);
 
