@@ -284,7 +284,14 @@ internal static class HistoryStore
                 fresh = !File.Exists(path) || new FileInfo(path).Length == 0;
             }
         }
-        catch { /* 判不出来就当新文件，保持旧容错语义 */ }
+        catch
+        {
+            // 探测失败时 path 可能已经切到续档：退回主档并按主档是否为空重算 fresh，
+            // 别把表头写进一份已有数据的续档（那会变成 Excel 眼里的一行坏数据）。
+            path = Path.Combine(dir, HistoryCsv.FileName(today));
+            try { fresh = !File.Exists(path) || new FileInfo(path).Length == 0; }
+            catch { fresh = true; }
+        }
 
         var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
         _writer = new StreamWriter(fs, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
