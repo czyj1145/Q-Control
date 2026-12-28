@@ -95,7 +95,7 @@
   -->
 
   <!--
-    .NET 10 使用 System.GC.Gen0MaxBudget 限制第 0 代分配预算为 2 MiB。
+    .NET 10 使用 System.GC.Gen0MaxBudget 限制第 0 代分配预算为 1 MiB。
     这不会限制整个堆。通过 /api/debug/mem 的 gc.gen0_max_budget_bytes 和
     gc.conserve_memory 检查运行时实际采用的值。旧键 Gen0Size 和 Conserve 未生效。
   -->
