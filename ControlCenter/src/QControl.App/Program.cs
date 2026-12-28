@@ -519,7 +519,18 @@ internal static class Program
                 argv.Contains(ElevationPlan.TakeoverFlag),
                 // 凭据文件也是写盘副作用：只有端口真的绑上后才创建，避免绑定失败时
                 // 换掉仍在运行的实例的令牌（它内存里还是旧值，写接口会全部拒绝）。
-                p => { auth = ApiAuth.Create(p); });
+                p =>
+                {
+                    try { auth = ApiAuth.Create(p); }
+                    catch
+                    {
+                        // 凭据建不起来就不能把刚绑上的监听留在端口上：启动门会收掉所有权。
+                        server?.Stop();
+                        server = null;
+                        auth = null;
+                        throw;
+                    }
+                });
 
             var result = gate.Enter(port);
             switch (result.Decision)

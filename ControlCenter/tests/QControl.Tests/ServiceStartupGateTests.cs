@@ -216,4 +216,44 @@ public class ServiceStartupGateTests
         Assert.Equal(ServiceStartupDecision.Owner, result.Decision);
         Assert.Equal(["bind", "onBound"], b.Steps);   // 接管后的第二次绑定同样排在凭据之前
     }
+
+    [Fact]
+    public void 绑定后回调抛异常不能穿过启动门或泄漏所有权()
+    {
+        var owner = new FakeOwner(true);
+        var b = new Backend
+        {
+            OnBound = _ => throw new IOException("凭据写入失败"),
+        };
+        b.Owners.Enqueue(owner);
+
+        var result = b.Gate().Enter(8765);
+
+        Assert.Equal(ServiceStartupDecision.TakeoverFailed, result.Decision);
+        Assert.Null(result.Owner);
+        Assert.True(owner.Disposed);
+        Assert.Contains("凭据写入失败", result.Detail);
+    }
+
+    [Fact]
+    public void 接管后绑定回调抛异常同样释放所有权()
+    {
+        var oldGone = false;
+        var owner = new FakeOwner(true);
+        var b = new Backend
+        {
+            IsOurInstance = _ => true,
+            InstanceIsReadOnly = _ => true,
+            Handover = _ => { oldGone = true; return (true, "旧实例已退出"); },
+            Bind = _ => oldGone,
+            OnBound = _ => throw new IOException("凭据写入失败"),
+        };
+        b.Owners.Enqueue(owner);
+
+        var result = b.Gate(elevated: true).Enter(8765);
+
+        Assert.Equal(ServiceStartupDecision.TakeoverFailed, result.Decision);
+        Assert.Null(result.Owner);
+        Assert.True(owner.Disposed);
+    }
 }

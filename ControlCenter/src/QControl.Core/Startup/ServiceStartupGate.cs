@@ -108,8 +108,9 @@ public sealed class ServiceStartupGate
         catch { bound = false; }
         if (bound)
         {
-            _onBound?.Invoke(port);        // 凭据文件这类写盘副作用只在绑定成功后发生
-            return new ServiceStartupResult(ServiceStartupDecision.Owner, owner, "已取得所有权并绑定端口");
+            // 凭据文件这类写盘副作用只在绑定成功后发生；它失败同样不能把异常放过启动门，
+            // 否则所有权与半截监听会留在原地，挡住下一次启动。
+            return AfterBound(port, owner, "已取得所有权并绑定端口");
         }
 
         if (!_isOurInstance(port))
@@ -132,10 +133,7 @@ public sealed class ServiceStartupGate
             try { rebound = _bind(port); }
             catch { rebound = false; }
             if (rebound)
-            {
-                _onBound?.Invoke(port);
-                return new ServiceStartupResult(ServiceStartupDecision.Owner, owner, "接管后已绑定端口");
-            }
+                return AfterBound(port, owner, "接管后已绑定端口");
             owner.Dispose();
             return new ServiceStartupResult(ServiceStartupDecision.TakeoverFailed, null, "旧实例退出后仍无法绑定端口");
         }
@@ -143,5 +141,17 @@ public sealed class ServiceStartupGate
         _wake(port);
         owner.Dispose();
         return new ServiceStartupResult(ServiceStartupDecision.ExistingInstance, null, "已有实例在跑，已唤醒界面");
+    }
+
+    private ServiceStartupResult AfterBound(int port, IServiceOwner owner, string detail)
+    {
+        try { _onBound?.Invoke(port); }
+        catch (Exception ex)
+        {
+            owner.Dispose();
+            return new ServiceStartupResult(ServiceStartupDecision.TakeoverFailed, null,
+                "绑定端口后初始化失败：" + ex.Message);
+        }
+        return new ServiceStartupResult(ServiceStartupDecision.Owner, owner, detail);
     }
 }
