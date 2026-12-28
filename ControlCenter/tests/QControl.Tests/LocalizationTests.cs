@@ -10,6 +10,24 @@ namespace QControl.Tests;
 /// </summary>
 public class LocalizationTests
 {
+    [Theory]
+    [InlineData("快捷控制", "Quick controls")]
+    [InlineData("电池与供电", "Battery & power")]
+    [InlineData("曲线编辑器", "Curve editor")]
+    [InlineData("系统性能模式", "System performance mode")]
+    [InlineData("自动熄灭", "Auto-off")]
+    [InlineData("EC 状态", "EC status")]
+    [InlineData("诊断中心", "Diagnostics")]
+    [InlineData("简体中文", "Simplified Chinese")]
+    [InlineData("界面语言 / Interface language", "Interface language")]
+    [InlineData("1 块硬盘", "1 drive")]
+    [InlineData("3 块硬盘", "3 drives")]
+    public void EnglishInterfaceLabels(string source, string expected)
+    {
+        Assert.Equal(expected, Loc.TranslateIn(UiLanguage.En, source));
+        Assert.Equal(source, Loc.TranslateIn(UiLanguage.Zh, source));
+    }
+
     [Fact]
     public void StableKeysRemainAvailableAlongsideEnglishTemplates()
     {

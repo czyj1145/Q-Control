@@ -200,7 +200,7 @@
                             Margin="0,0,10,0" Click="FanApply_Click"/>
                     <Button x:Name="FanMaxButton" Content="{loc:T X0129}" Style="{StaticResource MiniButton}"
                             Click="FanMax_Click"/>
-                    <Button x:Name="FanMinButton" Content="最小转速" Style="{StaticResource MiniButton}"
+                    <Button x:Name="FanMinButton" Content="{loc:T 最小转速}" Style="{StaticResource MiniButton}"
                             Margin="10,0,0,0" Click="FanMin_Click"/>
                   </StackPanel>
 
