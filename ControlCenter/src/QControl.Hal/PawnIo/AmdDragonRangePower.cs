@@ -16,6 +16,10 @@ public static class AmdDragonRangePower
     public const int MaxLimitW = DragonRangePpt.MaxW;
 
     private const string PciMutexName = "Global\\Access_PCI";
+    private const int ProbeWordsFallback = 128;   // 1024 字节，小于已知最小的 AMD PM 表（0x514）
+    private const int HeaderFloats = 20;          // 过期 / 全零判定看前 20 个 float
+    private const int ResolveAttempts = 6;
+    private const int ResolveRetryMs = 15;
     private static readonly object Gate = new();
 
     /// <summary>读当前 SMU PM 表里的 STAPM / Slow / Fast 限值（W）。</summary>
@@ -39,6 +43,7 @@ public static class AmdDragonRangePower
     /// 采集用只读探测：不要求机型在写入白名单内，也不发送任何 SMU 设置命令。
     /// 返回 CPU/主板/BIOS 身份、白名单命中情况、RyzenSMU 识别到的 code name，
     /// 以及（仅当确认为 Dragon Range 且 PM 表版本匹配时）当前 STAPM / Slow / Fast 限值。
+    /// 另附 SMU 版本与按表头特征探测到的 PM 表字段（只读证据，不授予写入）。
     /// 供机型采集包标定其它 AMD 机型用；只在用户主动采集时调用。
     /// </summary>
     public static JsonObject ProbeForCapture(JsonNode? devicePower = null)
@@ -80,27 +85,47 @@ public static class AmdDragonRangePower
             var code = Query("ioctl_get_code_name", 1);
             long? codeName = code.Length > 0 ? (long)code[0] : null;
             o["code_name"] = codeName;
+
+            try
+            {
+                var sv = Query("ioctl_get_smu_version", 1);
+                if (sv.Length > 0)
+                {
+                    uint v = unchecked((uint)sv[0]);
+                    o["smu_version"] = $"{v >> 16 & 0xFF}.{v >> 8 & 0xFF}.{v & 0xFF}";
+                }
+            }
+            catch { /* 版本号是附加证据，读不到不影响原有字段 */ }
+
             var smuProfile = AmdSmuPmProfile.ForCodeName(codeName);
+            if (smuProfile is not null) o["protocol"] = smuProfile.Protocol;
+
+            var (version, address, _) = ResolvePmTable(Query);
+            o["pm_table_version"] = version != 0 ? $"0x{version:X8}" : null;
+            o["pm_table_address"] = address != 0 ? $"0x{address:X8}" : null;
+
             if (smuProfile is null)
             {
                 o["ok"] = false;
                 o["reason"] = $"RyzenSMU 识别为 code {codeName?.ToString() ?? "未知"}，尚未收录对应的 SMU PM 表协议。";
+                ProbeTableBestEffort(o, Query, version, address, ProbeWordsFallback, complete: false);
                 return o;
             }
-            o["protocol"] = smuProfile.Protocol;
-            var pm = Query("ioctl_resolve_pm_table", 2);
-            o["pm_table_version"] = pm.Length > 0 ? $"0x{pm[0]:X8}" : null;
-            o["pm_table_address"] = pm.Length > 1 ? $"0x{pm[1]:X8}" : null;
-            if (pm.Length < 2 || pm[0] != smuProfile.PmTableVersion)
+
+            if (version != smuProfile.PmTableVersion || !AmdPmTableProbe.IsUsableLocation(version, address))
             {
                 o["ok"] = false;
-                o["reason"] = $"PM 表版本或地址不匹配（期望 0x{smuProfile.PmTableVersion:X8}）。";
+                o["reason"] = version == 0 || address == 0
+                    ? "PM 表版本或地址未解析。"
+                    : $"PM 表版本或地址不匹配（期望 0x{smuProfile.PmTableVersion:X8}）。";
+                ProbeTableBestEffort(o, Query, version, address, ProbeWordsFallback, complete: false);
                 return o;
             }
-            Query("ioctl_update_pm_table", 0);
-            var words = Query("ioctl_read_pm_table", smuProfile.WordCount);
-            var limits = smuProfile.DecodeLimits(words);
-            var measured = smuProfile.DecodeMeasured(words);
+
+            int words = smuProfile.TableBytes > 0 ? (smuProfile.TableBytes + 7) / 8 : ProbeWordsFallback;
+            var data = ReadTableFresh(Query, words, null);
+            var limits = smuProfile.DecodeLimits(data);
+            var measured = smuProfile.DecodeMeasured(data);
             o["ok"] = true;
             o["stapm_w"] = Math.Round((double)limits.Stapm, 2);
             o["slow_w"] = Math.Round((double)limits.Slow, 2);
@@ -108,6 +133,7 @@ public static class AmdDragonRangePower
             o["measured_stapm_w"] = measured.Stapm;
             o["measured_slow_w"] = measured.Slow;
             o["measured_fast_w"] = measured.Fast;
+            o["pm_table"] = BuildPmTableInfo(words * 8, complete: true, data);
             return o;
         }
         catch (Exception ex)
@@ -124,6 +150,92 @@ public static class AmdDragonRangePower
         }
     }
 
+    /// <summary>只读探测：PM 表版本未知或与白名单不匹配时，仍尽力读一段做字段布局识别。</summary>
+    private static void ProbeTableBestEffort(JsonObject o, Func<string, int, ulong[]> query,
+                                             uint version, ulong address, int words, bool complete)
+    {
+        if (!AmdPmTableProbe.IsUsableLocation(version, address)) return;
+        try
+        {
+            var data = ReadTableFresh(query, words, null);
+            o["pm_table"] = BuildPmTableInfo(words * 8, complete, data);
+        }
+        catch (Exception ex)
+        {
+            o["pm_table"] = new JsonObject { ["error"] = ex.Message };
+        }
+    }
+
+    private static JsonObject BuildPmTableInfo(int bytes, bool complete, ulong[] data)
+    {
+        var floats = AmdPmTableProbe.WordsToFloats(data);
+        var reading = AmdPmTableProbe.Probe(floats);
+        var pm = new JsonObject
+        {
+            ["bytes"] = bytes,
+            ["floats"] = complete ? (bytes + 3) / 4 : floats.Length,
+            ["complete"] = complete,
+        };
+        if (reading is { } r)
+        {
+            pm["layout"] = r.Family;
+            pm["fields"] = r.ToJson();
+        }
+        return pm;
+    }
+
+    /// <summary>
+    /// 其他程序共用 SMU 时单次解析可能被污染：连续两次版本与地址一致才采信，
+    /// 不一致时间隔重试；始终不一致则退回最后一次可用的非零结果。
+    /// </summary>
+    private static (uint Version, ulong Address, bool Confirmed) ResolvePmTable(Func<string, int, ulong[]> query)
+    {
+        uint lastV = 0, prevV = 0;
+        ulong lastA = 0, prevA = 0;
+        bool confirmed = false;
+        for (int attempt = 0; attempt < ResolveAttempts; attempt++)
+        {
+            if (attempt >= 2) Thread.Sleep(ResolveRetryMs);
+            var pm = query("ioctl_resolve_pm_table", 2);
+            if (pm.Length < 2) { prevV = 0; prevA = 0; continue; }
+            uint v = unchecked((uint)pm[0]);
+            ulong a = pm[1];
+            if (!AmdPmTableProbe.IsUsableLocation(v, a)) { prevV = 0; prevA = 0; continue; }
+            lastV = v;
+            lastA = a;
+            if (attempt > 0 && v == prevV && a == prevA) { confirmed = true; break; }
+            prevV = v;
+            prevA = a;
+        }
+        return (lastV, lastA, confirmed);
+    }
+
+    /// <summary>
+    /// 先更新再读；读到全零或前 20 个 float 与上次完全相同（表没刷新）时再更新重读一次。
+    /// </summary>
+    private static ulong[] ReadTableFresh(Func<string, int, ulong[]> query, int words, float[]? prevHeader)
+    {
+        ulong[] Read()
+        {
+            query("ioctl_update_pm_table", 0);
+            return query("ioctl_read_pm_table", words);
+        }
+
+        var data = Read();
+        var first = FirstFloats(data, HeaderFloats);
+        bool allZero = first.Length > 0 && first.All(x => x == 0f);
+        bool unchanged = prevHeader is { Length: > 0 } p
+                         && first.Length >= p.Length
+                         && first.AsSpan(0, p.Length).SequenceEqual(p);
+        return allZero || unchanged ? Read() : data;
+    }
+
+    private static float[] FirstFloats(ulong[] data, int count)
+    {
+        var all = AmdPmTableProbe.WordsToFloats(data);
+        return all.Length <= count ? all : all[..count];
+    }
+
     private sealed class Session : IDisposable
     {
         public PawnIoModule Module { get; } = PawnIo.LoadModule("RyzenSMU")
@@ -131,6 +243,7 @@ public static class AmdDragonRangePower
         private readonly Mutex _pci = new(false, PciMutexName);
         private readonly AmdSmuPmProfile _profile;
         private bool _resolved;
+        private float[]? _prevHeader;
 
         public Session(AmdSmuPmProfile profile) => _profile = profile;
 
@@ -163,15 +276,16 @@ public static class AmdDragonRangePower
             {
                 if (Query("ioctl_get_code_name", 1)[0] != (ulong)_profile.CodeName)
                     throw new InvalidDataException($"未识别为已收录的 SMU 协议 {_profile.Protocol}（code {_profile.CodeName}）。");
-                var pm = Query("ioctl_resolve_pm_table", 2);
-                if (pm[0] != _profile.PmTableVersion || pm[1] < 0x100000 || (pm[1] & 3) != 0)
-                    throw new InvalidDataException($"功耗表版本或地址不匹配（0x{pm[0]:X8}）。");
+                var (version, address, _) = ResolvePmTable(Query);
+                if (version != _profile.PmTableVersion || !AmdPmTableProbe.IsUsableLocation(version, address))
+                    throw new InvalidDataException($"功耗表版本或地址不匹配（0x{version:X8}）。");
                 _resolved = true;
             }
-            Query("ioctl_update_pm_table", 0);
-            var words = Query("ioctl_read_pm_table", _profile.WordCount);
-            var limits = _profile.DecodeLimits(words);
-            Measured = _profile.DecodeMeasured(words);
+            int words = Math.Max(_profile.WordCount, 10);
+            var data = ReadTableFresh(Query, words, _prevHeader);
+            _prevHeader = FirstFloats(data, HeaderFloats);
+            var limits = _profile.DecodeLimits(data);
+            Measured = _profile.DecodeMeasured(data);
             return limits;
         }
 

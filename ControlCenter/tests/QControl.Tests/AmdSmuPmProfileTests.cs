@@ -16,6 +16,7 @@ public class AmdSmuPmProfileTests
         Assert.Equal(28, p.CodeName);
         Assert.Equal(0x540108ul, p.PmTableVersion);
         Assert.Equal(3, p.WordCount);
+        Assert.Equal(0x6BC, p.TableBytes);
     }
 
     [Fact]

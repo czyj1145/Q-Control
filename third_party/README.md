@@ -18,8 +18,9 @@
   `LpcACPIEC` 走 ACPI EC 的标准端口时序（`0x62` / `0x66`），本软件只用它**读** EC RAM
   （`GET /api/debug/ecram` 把 256 字节原样读回来等诊断口），封装里没有写 EC RAM 的入口；
   读流程本身要按 ACPI 规范往这两个端口写地址与读命令，而模块的端口白名单也只放行这两个。
-  `RyzenSMU` 只用于 AMD 平台 CPU 功耗配置：读 code name 与 PM 表里的功耗限值（`ioctl_get_code_name` /
-  `ioctl_resolve_pm_table` / `ioctl_update_pm_table` / `ioctl_read_pm_table`），
+  `RyzenSMU` 只用于 AMD 平台 CPU 功耗配置：读 code name、SMU 版本与 PM 表里的功耗限值
+  （`ioctl_get_code_name` / `ioctl_get_smu_version` / `ioctl_resolve_pm_table` /
+  `ioctl_update_pm_table` / `ioctl_read_pm_table`），采集包里按表头特征只读解析 PM 表字段，
   模块本身还带写 SMU 命令的入口，本软件不调用。
   `Nvidia` 只读 NVIDIA GB20x（RTX 50 系）的 GPU 热点（BAR0 + `0xAD0A90` channel 0，
   bit30 有效，`(raw & 0xFFFF) / 256.0`）与 48 路显存温度（BAR0 + `0x900000`）；

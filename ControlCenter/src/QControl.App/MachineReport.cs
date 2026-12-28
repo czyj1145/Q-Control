@@ -676,7 +676,35 @@ internal static partial class MachineReport
                     Kv("主板", Join(" / ", Str(sm["board_manufacturer"]), Str(sm["board_product"])));
                 if (Str(sm["bios_version"]) is { Length: > 0 } abios) Kv("BIOS", abios);
                 if (sm["code_name"] is { } acode) Kv("SMU code", acode.ToJsonString());
+                if (Str(sm["smu_version"]) is { Length: > 0 } asv) Kv("SMU 版本", asv);
                 if (Str(sm["pm_table_version"]) is { Length: > 0 } apm) Kv("PM 表版本", apm);
+                if (sm["pm_table"] is JsonObject pt)
+                {
+                    if (Str(pt["layout"]) is { Length: > 0 } layout && pt["fields"] is JsonObject pf)
+                    {
+                        var parts = new List<string>();
+                        void AddProbeField(string key, string label, string unit)
+                        {
+                            if (pf[key] is { } node) parts.Add(label + " " + node.ToJsonString() + unit);
+                        }
+                        AddProbeField("ppt_limit_w", "PPT 限值", " W");
+                        AddProbeField("ppt_power_w", "PPT 当前", " W");
+                        AddProbeField("tdc_limit_a", "TDC 限值", " A");
+                        AddProbeField("tdc_current_a", "TDC 当前", " A");
+                        AddProbeField("edc_limit_a", "EDC 限值", " A");
+                        AddProbeField("edc_current_a", "EDC 当前", " A");
+                        AddProbeField("thermal_limit_c", "热限值", " °C");
+                        Kv("PM 表探测", layout + (parts.Count > 0 ? "：" + string.Join(" / ", parts) : ""));
+                    }
+                    else if (pt["error"] is { } pe)
+                    {
+                        Kv("PM 表探测", "失败：" + pe.ToJsonString());
+                    }
+                    else
+                    {
+                        Kv("PM 表探测", "未识别字段布局");
+                    }
+                }
                 if (smuOk)
                 {
                     Kv("当前限值", "STAPM " + sm["stapm_w"]?.ToJsonString() + " W / Slow "
