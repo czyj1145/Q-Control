@@ -36,7 +36,16 @@ public static class Loc
     private static Dictionary<string, string> _strings = new(StringComparer.Ordinal);
     // 中文 XAML 只需要稳定键，独立加载以免连带常驻整个英文词典和模板。
     private static readonly Lazy<Dictionary<string, (string Zh, string En)>> Keys = new(LoadKeys);
-    private static List<(Regex Rx, string En, string Prefix)> _rules = new();
+    // 仅在前缀命中时创建正则，避免常驻所有模板或反复挤占全局正则缓存。
+    private sealed class Template(string pattern, string en, string prefix)
+    {
+        public readonly string Prefix = prefix;
+        public readonly string English = en;
+        public readonly int Length = pattern.Length;
+        public readonly Lazy<Regex> Matcher = new(() => new Regex(pattern, RegexOptions.Singleline));
+    }
+
+    private static List<Template> _rules = new();
     private static List<(string Zh, string En)> _phrases = new();
     private static volatile bool _loaded;
 
@@ -130,11 +139,12 @@ public static class Loc
         if (_strings.TryGetValue(text, out var exact)) return exact;
 
         // 2) 模板匹配：把 {0} / {1} 当捕获组
-        foreach (var (rx, en, prefix) in _rules)
+        foreach (var rule in _rules)
         {
-            if (!text.StartsWith(prefix, StringComparison.Ordinal)) continue;
-            var m = rx.Match(text);
+            if (!text.StartsWith(rule.Prefix, StringComparison.Ordinal)) continue;
+            var m = rule.Matcher.Value.Match(text);
             if (!m.Success) continue;
+            var en = rule.English;
             var args = new object[m.Groups.Count - 1];
             for (var i = 1; i < m.Groups.Count; i++)
             {
@@ -171,7 +181,7 @@ public static class Loc
                     .GetManifestResourceStream("ccloc/en.json");
                 if (stream is not null)
                 {
-                    using var doc = JsonDocument.Parse(stream);
+                    using var doc = JsonDocument.Parse(ReadResource(stream));
                     LoadDocument(doc.RootElement);
                 }
             }
@@ -186,6 +196,14 @@ public static class Loc
         }
     }
 
+    // 嵌入资源只读一次，避免共享数组池长期保留整份词典的读取缓冲。
+    private static byte[] ReadResource(Stream stream)
+    {
+        var bytes = new byte[checked((int)stream.Length)];
+        stream.ReadExactly(bytes);
+        return bytes;
+    }
+
     private static Dictionary<string, (string Zh, string En)> LoadKeys()
     {
         var keys = new Dictionary<string, (string Zh, string En)>(StringComparer.Ordinal);
@@ -193,10 +211,17 @@ public static class Loc
         {
             using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ccloc/en.json");
             if (stream is null) return keys;
-            using var doc = JsonDocument.Parse(stream);
-            if (!doc.RootElement.TryGetProperty("keys", out var items) || items.ValueKind != JsonValueKind.Object)
-                return keys;
-            foreach (var p in items.EnumerateObject())
+            // 中文界面只解析 keys，跳过数千条英文翻译的 DOM 索引。
+            var reader = new Utf8JsonReader(ReadResource(stream));
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) return keys;
+            while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+            {
+                if (reader.ValueTextEquals("keys"u8)) break;
+                reader.Skip();
+            }
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) return keys;
+            using var doc = JsonDocument.ParseValue(ref reader);
+            foreach (var p in doc.RootElement.EnumerateObject())
             {
                 var arr = p.Value;
                 if (arr.ValueKind != JsonValueKind.Array || arr.GetArrayLength() < 2) continue;
@@ -210,7 +235,7 @@ public static class Loc
     private static void LoadDocument(JsonElement root)
     {
         var strings = new Dictionary<string, string>(StringComparer.Ordinal);
-        var rules = new List<(Regex Rx, string En, string Prefix)>();
+        var rules = new List<Template>();
         var phrases = new List<(string Zh, string En)>();
 
         if (root.TryGetProperty("strings", out var sEl) && sEl.ValueKind == JsonValueKind.Object)
@@ -219,8 +244,8 @@ public static class Loc
             {
                 if (p.Value.ValueKind != JsonValueKind.String) continue;
                 var en = p.Value.GetString() ?? "";
-                if (p.Name.Length == 0) continue;
-                strings[p.Name] = en;
+                var zh = p.Name;
+                if (zh.Length != 0) strings[zh] = en;
             }
         }
 
@@ -241,18 +266,17 @@ public static class Loc
         foreach (var (zh, en) in strings)
         {
             if (!Regex.IsMatch(zh, @"\{\d+\}")) continue;
-            var rx = BuildTemplateRegex(zh);
-            if (rx is not null) rules.Add((rx, en, zh[..zh.IndexOf('{')]));
+            rules.Add(new Template(TemplatePattern(zh), en, zh[..zh.IndexOf('{')]));
         }
         // 字面量长的先试，避免 "共 {0} 项" 抢了更具体模板的匹配
-        rules.Sort((a, b) => b.Rx.ToString().Length.CompareTo(a.Rx.ToString().Length));
+        rules.Sort((a, b) => b.Length.CompareTo(a.Length));
 
         _strings = strings;
         _rules = rules;
         _phrases = phrases;
     }
 
-    private static Regex? BuildTemplateRegex(string template)
+    private static string TemplatePattern(string template)
     {
         var sb = new StringBuilder("^");
         var i = 0;
@@ -272,15 +296,14 @@ public static class Loc
             i++;
         }
         sb.Append('$');
-        // 大多数模板在一次会话中从未命中，避免为数百条模板生成常驻动态代码。
-        try { return new Regex(sb.ToString(), RegexOptions.Singleline); }
-        catch { return null; }
+        return sb.ToString();
     }
 
     /// <summary>测试用：词典里有没有这条（不改变语言）。</summary>
     public static bool HasEntry(string zh)
     {
         EnsureLoaded();
-        return _strings.ContainsKey(zh) || _strings.Keys.Any(k => Regex.IsMatch(zh, @"\{\d+\}") && BuildTemplateRegex(k)?.IsMatch(zh) == true);
+        return _strings.ContainsKey(zh) || (Regex.IsMatch(zh, @"\{\d+\}")
+            && _strings.Keys.Any(k => Regex.IsMatch(zh, TemplatePattern(k), RegexOptions.Singleline)));
     }
 }
