@@ -343,10 +343,10 @@ public partial class AboutView : UserControl
             {
                 total++;
                 var available = node?["available"]?.GetValue<bool>() == true;
-                var detail = node?["detail"]?.GetValue<string>() ?? "";
+                var detail = Loc.T(node?["detail"]?.GetValue<string>());
                 var name = CapName(key);
                 if (!available) off.Add(name);
-                details.Add($"{(available ? "✓" : "✗")} {name}：{detail}");
+                details.Add($"{(available ? "✓" : "✗")} {name}{(Loc.IsEnglish ? ": " : "：")}{detail}");
             }
         }
         _guardCapValue.Text = total == 0 ? "--"
@@ -367,8 +367,9 @@ public partial class AboutView : UserControl
             var tips = new List<string>();
             foreach (var n in active)
             {
-                titles.Add(n?["title"]?.GetValue<string>() ?? Loc.T("告警"));
-                tips.Add($"{n?["title"]?.GetValue<string>()}：{n?["detail"]?.GetValue<string>()}");
+                var title = Loc.T(n?["title"]?.GetValue<string>() ?? "告警");
+                titles.Add(title);
+                tips.Add(title + (Loc.IsEnglish ? ": " : "：") + Loc.T(n?["detail"]?.GetValue<string>()));
             }
             _guardActiveValue.Text = Loc.T($"{active.Count} 条（{string.Join("、", titles)}）");
             _guardActiveValue.ToolTip = string.Join("\n", tips);
@@ -511,7 +512,7 @@ public partial class AboutView : UserControl
         // 两件事分开说：目录不可写时开关仍是开、标签写「写入失败」，
         // 否则用户点了开关会被弹回"关"，以为开关坏了。
         var logOn = log.Enabled == true;
-        var offReason = log.OffReason;   // 后端给的原文（"日志总开关已关闭" / "--no-log" / 目录不可写）
+        var offReason = Loc.T(log.OffReason);   // 后端给的原文（"日志总开关已关闭" / "--no-log" / 目录不可写）
         LogSwitch.IsOn = logOn;
         LogSwitchHint.Text = logOn
             ? Loc.T("程序输出同时写入日志目录（按天分文件，保留 7 天）")
@@ -529,7 +530,7 @@ public partial class AboutView : UserControl
         var path = Str(log.Path);
         var file = Str(log.File);
         LogPath.Text = active
-            ? $"{(string.IsNullOrEmpty(file) ? "（今天还没有内容）" : file)} · {log.Dir ?? ""}"
+            ? $"{(string.IsNullOrEmpty(file) ? Loc.T("（今天还没有内容）") : file)} · {log.Dir ?? ""}"
             : Loc.T("没有在写 · ") + (string.IsNullOrEmpty(offReason) ? Loc.T("日志未启用") : offReason!);
         LogPath.ToolTip = path ?? log.Dir ?? "";
 

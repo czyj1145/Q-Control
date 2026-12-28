@@ -22,6 +22,15 @@ public class LocalizationTests
     [InlineData("界面语言 / Interface language", "Interface language")]
     [InlineData("1 块硬盘", "1 drive")]
     [InlineData("3 块硬盘", "3 drives")]
+    [InlineData("Fn 键锁", "Fn Lock")]
+    [InlineData("已锁定（F1~F12 优先）", "Locked (F1–F12 first)")]
+    [InlineData("已解锁（多媒体键优先）", "Unlocked (media keys first)")]
+    [InlineData("已解锁", "Unlocked")]
+    [InlineData("独立显卡 驱动", "Discrete GPU driver")]
+    [InlineData("MAC ABC · DHCP 自动获取", "MAC ABC · Automatic (DHCP)")]
+    [InlineData("日志总开关已关闭", "Logging is turned off")]
+    [InlineData("60 次 / 10 秒，超限拦截", "60 writes per 10 s, excess writes blocked")]
+    [InlineData("可读温度（CPU 62 ℃ / GPU 48 ℃）", "Temperature readings available (CPU 62 ℃ / GPU 48 ℃)")]
     public void EnglishInterfaceLabels(string source, string expected)
     {
         Assert.Equal(expected, Loc.TranslateIn(UiLanguage.En, source));
