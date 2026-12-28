@@ -56,6 +56,14 @@ public static class PkgPowerLimitMsr
     }
 
     /// <summary>
+    /// 目标（瓦数与使能位）与寄存器现值逐位一致 ⇒ 不用发 wrmsr。
+    /// <see cref="Write"/> 与调用方的"写前记账"判据共用这一条，避免一边判定不用写、一边真发了写。
+    /// </summary>
+    public static bool NeedsWrite(PkgPowerLimitState now, int pl1Watts, int pl2Watts,
+                                  bool? enableWall = null)
+        => PkgPowerLimitBits.NeedsWrite(now.Raw, pl1Watts, pl2Watts, UnitDivisor(), enableWall);
+
+    /// <summary>
     /// 写 PL1 / PL2（瓦特）。**只改这两条瓦数** —— 使能位、钳制位、时间窗、锁位原样保留
     /// （见 <see cref="PkgPowerLimitBits.WithWatts"/> 的说明）。
     ///
@@ -74,11 +82,12 @@ public static class PkgPowerLimitMsr
         var now = PkgPowerLimitBits.Decode(v, div);
         if (now.Locked) return (false, now, "MSR 0x610 被固件锁定（bit63=1），软件写不进去");
 
-        var next = PkgPowerLimitBits.WithWatts(v, pl1Watts, pl2Watts, div, enableWall);
-
         // 目标值与寄存器现值逐位相同（瓦数、使能位都没变）⇒ 不再发一次 wrmsr：
         // 读回就是现值，直接按成功返回。重放同一套配置、或重复点「应用」时省一次写。
-        if (next == v) return (true, now, null);
+        // 判据与调用方（SetCpuLimit 的写前记账）共用同一个 NeedsWrite，别各算各的。
+        if (!NeedsWrite(now, pl1Watts, pl2Watts, enableWall)) return (true, now, null);
+
+        var next = PkgPowerLimitBits.WithWatts(v, pl1Watts, pl2Watts, div, enableWall);
 
         if (!MsrAccess.Write(MsrPkgPowerLimit, next))
             return (false, null, "写 MSR 0x610 被拒（模块不放行这条寄存器）");

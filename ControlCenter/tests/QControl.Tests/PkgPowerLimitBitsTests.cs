@@ -130,4 +130,21 @@ public class PkgPowerLimitBitsTests
         Assert.Equal(157, PkgPowerLimitBits.Decode(after, 8).Pl2Watts);
         Assert.True(PkgPowerLimitBits.Decode(after, 8).Pl1Enabled);   // 使能位没被负数污染
     }
+
+    [Fact]
+    public void 解码瓦数相同但寄存器有余数时仍需写入()
+    {
+        // 低 15 位 563 = 70*8 + 3：解码出来是 70 W，但写 70 W 会把计数改成 560。
+        // 写前记账不能拿"整数瓦数相等"当"不用写"，否则这一笔真发了 wrmsr 却没 pending。
+        var raw = 563UL | (1UL << 15) | (150UL * 8 << 32) | (1UL << 47);
+        var s = PkgPowerLimitBits.Decode(raw, 8);
+        Assert.Equal(70, s.Pl1Watts);
+        Assert.Equal(150, s.Pl2Watts);
+        Assert.True(PkgPowerLimitBits.NeedsWrite(raw, 70, 150, 8, null));
+
+        // 逐位一致（含使能位）时不用写
+        var exact = Raw(70, 150);
+        Assert.False(PkgPowerLimitBits.NeedsWrite(exact, 70, 150, 8, true));
+        Assert.True(PkgPowerLimitBits.NeedsWrite(exact, 70, 150, 8, false));
+    }
 }

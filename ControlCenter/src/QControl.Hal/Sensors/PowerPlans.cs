@@ -457,9 +457,9 @@ public static partial class PowerPlans
             voltSteps.Add((plane, write, QControl.Core.Power.CpuVoltageLimit.AlreadyAt(curMv, write)));
         }
 
+        // 用与 PkgPowerLimitMsr.Write 同一套位级判据：解出来的整数瓦数相等不代表寄存器不用动。
         var willWritePl = cur is { Locked: false } wallOpen && wantPl1 is { } w1 && wantPl2 is { } w2
-                          && (w1 != wallOpen.Pl1Watts || w2 != wallOpen.Pl2Watts
-                              || (enableWalls is { } en && (en != wallOpen.Pl1Enabled || en != wallOpen.Pl2Enabled)));
+                          && QControl.Hal.Msr.PkgPowerLimitMsr.NeedsWrite(wallOpen, w1, w2, enableWalls);
         var willWrite = willWritePl || voltSteps.Any(s => !s.Already);
 
         // ---- 0d. 写之前先落一笔"待确认"日志（2026-12-02）----
