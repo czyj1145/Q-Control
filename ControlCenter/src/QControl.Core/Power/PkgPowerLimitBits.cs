@@ -93,4 +93,14 @@ public static class PkgPowerLimitBits
 
         return next;
     }
+
+    /// <summary>
+    /// 目标（瓦数 + 使能位）与寄存器现值是否已经逐位一致。
+    ///
+    /// ⚠️ 不能拿解出来的整数瓦数比较：分母不是 1 时，寄存器低 15 位可能不是 unitDivisor 的整数倍，
+    ///    解码后瓦数相同、但写下去仍会改动寄存器。调用方若据此判断"不用写"，就会漏掉写前记账。
+    /// </summary>
+    public static bool NeedsWrite(ulong raw, int pl1Watts, int pl2Watts, int unitDivisor,
+                                  bool? enableWall = null)
+        => WithWatts(raw, pl1Watts, pl2Watts, unitDivisor, enableWall) != raw;
 }
