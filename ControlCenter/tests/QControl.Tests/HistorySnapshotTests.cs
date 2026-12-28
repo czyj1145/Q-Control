@@ -13,6 +13,21 @@ public sealed partial class AppState
     }
 
     [Fact]
+    public void HistoryPacksAllMissingValueCombinationsWithoutLosingPrecision()
+    {
+        Assert.True(System.Runtime.CompilerServices.Unsafe.SizeOf<HistPoint>() <= 80);
+        for (int mask = 0; mask < 256; mask++)
+        {
+            double? Value(int i) => (mask & (1 << i)) == 0 ? null : i * 1.234567890123;
+            var point = new HistPoint(1, Value(0), Value(1), Value(2), Value(3),
+                Value(4), Value(5), Value(6), Value(7));
+            Assert.Equal(Enumerable.Range(0, 8).Select(Value), new[] {
+                point.CpuT, point.GpuT, point.CpuP, point.GpuP,
+                point.Fan, point.Fan2, point.CpuUsage, point.GpuUsage });
+        }
+    }
+
+    [Fact]
     public void ChartChangesOnlySendsNewPointsAfterTrimming()
     {
         Assert.Empty(ChartChanges(-1).Added!);
