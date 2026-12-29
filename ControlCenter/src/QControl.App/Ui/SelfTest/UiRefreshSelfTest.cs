@@ -186,9 +186,16 @@ internal static class UiRefreshSelfTest
             case PerfView performance:
                 var renderPower = typeof(PerfView).GetMethod("RenderCpuPower", BindingFlags.Instance|BindingFlags.NonPublic)!;
                 var power = new LocalApi.CpuPowerInfo(true,45,80,false,false,null,null,null,null,null,null,null,true,"intel");
+                var panel = performance.CpuPanel;
+                typeof(CpuTuningPanel).GetMethod("Render", BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.DeclaredOnly)!
+                    .Invoke(panel,[power]);
                 renderPower.Invoke(performance,[power]);
                 window.UpdateLayout();
                 if (!performance.TsTag.IsVisible) throw new InvalidOperationException("未显示 TS 接管");
+                if (!panel.StateLine.IsVisible ||
+                    panel.StateLine.TranslatePoint(new Point(),panel).Y -
+                    panel.ResetButton.TranslatePoint(new Point(0,panel.ResetButton.ActualHeight),panel).Y < 9)
+                    throw new InvalidOperationException("TS 接管说明与复位按钮间距不足");
                 renderPower.Invoke(performance,[power with { TsRunning=false }]);
                 window.UpdateLayout();
                 if (performance.TsTag.IsVisible || performance.TsTagText.Text.Length != 0 || !performance.CpuStateBox.IsVisible)

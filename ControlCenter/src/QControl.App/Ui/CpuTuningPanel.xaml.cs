@@ -417,7 +417,7 @@ internal partial class CpuTuningPanel : UserControl
                 head.Children.Remove(val);
                 row.Children.Clear();
                 row.Children.Add(name);
-                val.Width = 48;
+                val.MinWidth = 48;
                 val.Margin = new Thickness(6,0,0,0);
                 var line = Views.ConsoleLayout.Pair(slider,val);
                 line.MinHeight = 24;
