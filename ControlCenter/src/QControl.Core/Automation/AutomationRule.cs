@@ -24,11 +24,14 @@ public sealed record AutomationRule(
     /// 配置被重新提交时用来判断：当前生效的规则是否还能原样保持，不必先还档再重来。
     /// </summary>
     public bool SameEffects(AutomationRule other)
-        => string.Equals(Mode, other.Mode, StringComparison.Ordinal)
-           && Brightness == other.Brightness
-           && string.Equals(CpuConfig, other.CpuConfig, StringComparison.Ordinal)
-           && string.Equals(PowerPlan, other.PowerPlan, StringComparison.Ordinal)
-           && Restore == other.Restore;
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return string.Equals(Mode, other.Mode, StringComparison.Ordinal)
+               && Brightness == other.Brightness
+               && string.Equals(CpuConfig, other.CpuConfig, StringComparison.Ordinal)
+               && string.Equals(PowerPlan, other.PowerPlan, StringComparison.Ordinal)
+               && Restore == other.Restore;
+    }
 }
 
 /// <summary>
@@ -57,6 +60,7 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
     /// </summary>
     public bool KeepsActive(AutomationRule active)
     {
+        ArgumentNullException.ThrowIfNull(active);
         if (!Enabled) return false;
         return Rules.FirstOrDefault(r => r.Id == active.Id) is { Enabled: true } next
                && next.SameEffects(active);
@@ -79,8 +83,14 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                 var id = Str(r["id"]);
                 if (string.IsNullOrWhiteSpace(id)) id = $"rule-{index}";
                 id = id.Trim();
-                if (!ids.Add(id)) id = $"{id}-{index}";
-                ids.Add(id);
+                if (!ids.Add(id))
+                {
+                    // 加后缀后仍可能撞上后面某条的原始 id（例如已有 rule-2-2 时第 2 条重名），
+                    // 继续往后找唯一后缀：状态机按 id 记生效规则，重复 id 会让两条规则串档。
+                    var suffix = index;
+                    while (!ids.Add($"{id}-{suffix}")) suffix++;
+                    id = $"{id}-{suffix}";
+                }
                 var name = Str(r["name"]);
                 if (string.IsNullOrWhiteSpace(name)) name = id;
                 var when = r["when"] as JsonObject;
@@ -289,6 +299,7 @@ public sealed class AutomationEngine
 
     public static AutomationRule? Match(AutomationConfig cfg, bool? acPlugged, IReadOnlyList<string> running)
     {
+        ArgumentNullException.ThrowIfNull(cfg);
         foreach (var r in cfg.Rules)
         {
             if (!r.Enabled) continue;
@@ -302,6 +313,7 @@ public sealed class AutomationEngine
 
     public AutomationDecision Tick(AutomationConfig cfg, bool? acPlugged, IReadOnlyList<string> running)
     {
+        ArgumentNullException.ThrowIfNull(cfg);
         if (!cfg.Enabled)
         {
             if (_activeId is null) { Reset(); return new(AutomationDecisionKind.None); }

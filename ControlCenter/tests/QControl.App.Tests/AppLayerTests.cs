@@ -79,6 +79,34 @@ public class ApiAuthTests
 
         Assert.Null(ApiAuth.TokenOf(new Dictionary<string, string>()));
     }
+
+    [Fact]
+    public void 路由表与令牌保护双向对齐_新增写口不会漏保护()
+    {
+        var endpoints = Router.AllEndpoints.ToList();
+        var registered = endpoints.Select(e => (e.Method, e.Path)).ToHashSet();
+        var writes = endpoints
+            .Where(e => e.Method == "POST" && e.Path != "/api/app/quit")
+            .Select(e => e.Path)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        Assert.NotEmpty(writes);
+        foreach (var path in writes)
+            Assert.True(ApiAuth.RequiresToken("POST", path), $"POST 写口漏了令牌保护：{path}");
+
+        // 唯一豁免的退出口必须真的注册、且确实豁免（否则普通用户的 stop.cmd 会失效）
+        Assert.Contains(("POST", "/api/app/quit"), registered);
+        Assert.False(ApiAuth.RequiresToken("POST", "/api/app/quit"));
+
+        // GET 调试口虽然只读，但会绕过常规通道 / 大量写盘；路径必须与路由表一致，
+        // 否则 RequiresToken 里写错一个字符就会让保护静默落空。
+        foreach (var path in new[] { "/api/debug/ecram", "/api/debug/acpi" })
+        {
+            Assert.Contains(("GET", path), registered);
+            Assert.True(ApiAuth.RequiresToken("GET", path), $"调试口漏了令牌保护：{path}");
+        }
+    }
 }
 
 public class RouterContractTests
