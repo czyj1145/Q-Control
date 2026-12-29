@@ -22,7 +22,7 @@ public class LocCacheTests
     {
         Assert.Equal("Dashboard", Loc.TranslateIn(UiLanguage.En, "总览"));
         Assert.Equal("Dashboard", Loc.TranslateIn(UiLanguage.En, "总览"));
-        Assert.True(Loc.IsCached("总览"));
+        Assert.False(Loc.IsCached("总览"));
     }
 
     [Fact]

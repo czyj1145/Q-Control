@@ -129,8 +129,11 @@ public static class Loc
     {
         if (string.IsNullOrEmpty(text)) return text ?? "";
         if (language != UiLanguage.En || !HasCjk(text)) return text;
+        EnsureLoaded();
+        // 精确译文已有词典持有，只缓存需要扫描模板或短语的结果。
+        if (_strings.TryGetValue(text, out var exact)) return exact;
         if (Cache.TryGetValue(text, out var cached)) return cached;
-        var translated = Translate(text, depth: 0);
+        var translated = TranslateDynamic(text, depth: 0);
         if (Cache.Count < CacheLimit) Cache.TryAdd(text, translated);
         return translated;
     }
@@ -142,13 +145,8 @@ public static class Loc
         return Current == UiLanguage.En ? pair.En : pair.Zh;
     }
 
-    private static string Translate(string text, int depth)
+    private static string TranslateDynamic(string text, int depth)
     {
-        EnsureLoaded();
-
-        // 1) 精确匹配
-        if (_strings.TryGetValue(text, out var exact)) return exact;
-
         // 2) 模板匹配：把 {0} / {1} 当捕获组
         foreach (var rule in _rules)
         {
@@ -161,7 +159,7 @@ public static class Loc
             {
                 var cap = m.Groups[i].Value;
                 // 捕获到的值本身可能还是中文（如「已切换：{模式名}」），最多再翻一层
-                args[i - 1] = depth < 2 && HasCjk(cap) ? Translate(cap, depth + 1) : cap;
+                args[i - 1] = depth < 2 && HasCjk(cap) ? (_strings.TryGetValue(cap, out var nested) ? nested : TranslateDynamic(cap, depth + 1)) : cap;
             }
             try { return string.Format(CultureInfo.InvariantCulture, en, args); }
             catch (FormatException) { return en; }
@@ -232,6 +230,7 @@ public static class Loc
             }
             if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) return keys;
             using var doc = JsonDocument.ParseValue(ref reader);
+            keys.EnsureCapacity(doc.RootElement.GetPropertyCount());
             foreach (var p in doc.RootElement.EnumerateObject())
             {
                 var arr = p.Value;
@@ -251,6 +250,7 @@ public static class Loc
 
         if (root.TryGetProperty("strings", out var sEl) && sEl.ValueKind == JsonValueKind.Object)
         {
+            strings.EnsureCapacity(sEl.GetPropertyCount());
             foreach (var p in sEl.EnumerateObject())
             {
                 if (p.Value.ValueKind != JsonValueKind.String) continue;

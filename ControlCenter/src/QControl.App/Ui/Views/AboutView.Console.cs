@@ -360,15 +360,17 @@ public partial class AboutView
             Diagnostic(channel,"通信通道"),Diagnostic(channel,"写入总闸")];
         var combined = Diagnostic(memory,"前后台合计",
             "界面和后台进程的私有工作集之和，接近任务管理器中 Q-Control 进程组的内存。采样时刻不同，数值可能略有差异。");
-        var privateWorking = Diagnostic(memory,"私有工作集",
+        var privateWorking = Diagnostic(memory,"前台私有工作集",
             "界面进程独占的物理内存。最接近任务管理器“进程”页中该进程的“内存”，不含后台进程。");
-        var working = Diagnostic(memory,"工作集",
+        var backendWorking = Diagnostic(memory,"后台私有工作集",
+            "后台进程独占的物理内存，接近任务管理器中后台进程的“内存”。");
+        var working = Diagnostic(memory,"前台工作集",
             "界面进程当前使用的物理内存，包括私有工作集和可与其他进程共享的部分。");
-        var privateBytes = Diagnostic(memory,"专用内存",
+        var privateBytes = Diagnostic(memory,"前台专用内存",
             "系统为界面进程单独承诺的内存总量，其中一部分可能不在物理内存中。");
-        var heap = Diagnostic(memory,"托管堆",
+        var heap = Diagnostic(memory,"前台托管堆",
             "界面进程中 .NET 对象占用的估算内存，可能包含尚未回收的对象。不含原生资源。");
-        var threads = Diagnostic(memory,"线程数",
+        var threads = Diagnostic(memory,"前台线程数",
             "界面进程当前拥有的线程数量，包括正在运行和等待的线程。");
         combined.Value.SetResourceReference(TextBlock.ForegroundProperty,"AccBrush");
         combined.Value.FontSize = 16;
@@ -381,10 +383,13 @@ public partial class AboutView
             var privateMb = AppState.PrivateWorkingSetMb();
             var id = ++sampleId;
             combined.Set(null);
-            if (privateMb > 0 && UiBridge.Connected)
+            backendWorking.Set(null);
+            if (UiBridge.Connected)
                 Offload(LocalApi.BackendPrivateWorkingSet, backend =>
                 {
-                    if (id == sampleId && backend > 0)
+                    if (id != sampleId || backend <= 0) return;
+                    backendWorking.Set($"{backend:F1} MiB");
+                    if (privateMb > 0)
                         combined.Set($"{privateMb + backend:F1} MiB");
                 });
             privateWorking.Set(privateMb > 0 ? $"{privateMb:F1} MiB" : null);

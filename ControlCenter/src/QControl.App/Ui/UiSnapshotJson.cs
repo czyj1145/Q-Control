@@ -7,6 +7,7 @@ namespace QControl.App.Ui;
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(StatusDto))]
 [JsonSerializable(typeof(LocalApi.OutgoingStatus))]
+[JsonSerializable(typeof(LocalApi.WindowRequest))]
 [JsonSerializable(typeof(LocalApi.OutgoingWindow))]
 [JsonSerializable(typeof(LocalApi.WindowPacket))]
 [JsonSerializable(typeof(LocalApi.StatusPacket))]

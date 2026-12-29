@@ -13,12 +13,6 @@ internal sealed partial class LocalApi
         T Arg<T>(int index) => args[index].Deserialize<T>(UiBridge.Options)!;
         switch (method)
         {
-            case nameof(RefreshWindow):
-                bool dash = args[0].GetBoolean();
-                var freshness = SnapshotFreshness;
-                return new OutgoingWindow(StatusReply(dash, args[1].GetInt64(), dashboard: dash),
-                    dash ? HistoryReply(args[2].GetInt64()) : null, HistoryWindowSec,
-                    GuideVisible(), CrashDemoteNote, SelfHealNote, freshness?.AgeMs, freshness?.Failed ?? false, Updates.UpdateChecker.Instance.HasUpdate);
             case nameof(KeepUiAlive): KeepUiAlive(); return true;
             case nameof(AdoptStage): return AdoptStage;
             case nameof(AdoptStep): return AdoptStep;
@@ -174,6 +168,17 @@ internal sealed partial class LocalApi
         }
     }
 
+    internal readonly record struct WindowRequest(bool Dash, long StatusVersion, long HistoryVersion);
+
+    internal OutgoingWindow WindowReply(WindowRequest request)
+    {
+        var freshness = SnapshotFreshness;
+        return new(StatusReply(request.Dash, request.StatusVersion, dashboard: request.Dash),
+            request.Dash ? HistoryReply(request.HistoryVersion) : null, HistoryWindowSec,
+            GuideVisible(), CrashDemoteNote, SelfHealNote, freshness?.AgeMs, freshness?.Failed ?? false,
+            Updates.UpdateChecker.Instance.HasUpdate);
+    }
+
     internal sealed record OutgoingWindow(OutgoingStatus Status, HistoryPacket? History, int Seconds,
         bool ShowGuide, string? CrashNote, string HealNote, long? AgeMs, bool Failed, bool HasUpdate = false);
 
@@ -231,8 +236,8 @@ internal sealed partial class LocalApi
         WindowPacket packet;
         try
         {
-            packet = UiBridge.Call<WindowPacket>(nameof(RefreshWindow), dash, _statusVersion,
-                dash ? _lastHistVersion : -1L);
+            packet = UiBridge.Request<WindowPacket>(nameof(RefreshWindow),
+                new WindowRequest(dash, _statusVersion, dash ? _lastHistVersion : -1L));
         }
         catch (JsonException)
         {

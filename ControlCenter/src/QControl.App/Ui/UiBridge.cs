@@ -119,7 +119,10 @@ internal static class UiBridge
     internal static bool HasState { get; private set; }
     internal static bool Connected => _client != null;
 
-    internal static T Call<T>(string method, params object?[] args)
+    internal static T Call<T>(string method, params object?[] args) =>
+        Request<T>(method, args);
+
+    internal static T Request<T>(string method, object args)
     {
         int id = Interlocked.Increment(ref _next);
         var reply = new TaskCompletionSource<Channel.Frame>(TaskCreationOptions.RunContinuationsAsynchronously);
