@@ -280,6 +280,28 @@ public partial class MainWindow : Window
         };
         _beat.Start();
 
+        // 独立前台不运行 AppState 的内存巡检。等待交互结束，在空闲优先级检查堆增长。
+        if (UiBridge.Connected)
+        {
+            long idleAfter = 0;
+            void Active(object? sender, InputEventArgs e) => idleAfter = _openClock.ElapsedMilliseconds + 3000;
+            PreviewMouseMove += Active;
+            PreviewMouseDown += Active;
+            PreviewMouseWheel += Active;
+            PreviewKeyDown += Active;
+            var review = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(5) };
+            review.Tick += (_, _) =>
+            {
+                long elapsed = _openClock.ElapsedMilliseconds;
+                bool busy = elapsed < idleAfter || Mouse.Captured != null || PageHost.Parent is ResizeViewport { Previewing: true };
+                // 系统已经收回驻留页时跳过，避免压缩反而把冷页读回前台。
+                if (_pageMemory.ReviewDue(elapsed, busy) && AppState.PrivateWorkingSetMb() > 30)
+                    Mem.GcWatchdog.Check(checkFull: true, lean: false);
+            };
+            review.Start();
+            Closed += (_, _) => review.Stop();
+        }
+
         UiTheme.Changed += OnThemeChanged;
         // 主窗口关掉时把引导小窗一并收掉（不设 Owner，最小化 Q-Control 时它要继续浮着）
         Closed += (_, _) =>

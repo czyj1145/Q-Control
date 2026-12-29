@@ -4,6 +4,20 @@ namespace QControl.Tests;
 
 public class PageMemoryPolicyTests
 {
+    [Fact]
+    public void LongSessionChecksWaitForIdleAndPageBuild()
+    {
+        var policy = new PageMemoryPolicy();
+        Assert.False(policy.ReviewDue(119999, false));
+        Assert.False(policy.ReviewDue(120000, true));
+        policy.Building(121000, 0);
+        Assert.False(policy.ReviewDue(121500, false));
+        policy.Take(123000, 0);
+        Assert.True(policy.ReviewDue(123000, false));
+        Assert.False(policy.ReviewDue(137999, false));
+        Assert.True(policy.ReviewDue(138000, false));
+    }
+
     private const long MiB = 1024 * 1024;
 
     [Fact]
