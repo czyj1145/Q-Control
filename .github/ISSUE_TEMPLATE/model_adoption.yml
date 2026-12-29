@@ -1,0 +1,66 @@
+name: 机型适配反馈
+description: 提交「关于 › 机型适配 › 一键采集」得到的采集包或本机档案
+title: "[适配] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先读 [`docs/DEVICES.md`](../blob/main/docs/DEVICES.md)。采集包由程序自动脱敏，提交前仍请确认其中没有序列号、UUID、主机名、MAC、用户名或安装路径。只读采集不会写 EC；完整采集会短暂切换性能档与背光并恢复。
+  - type: input
+    id: model
+    attributes:
+      label: 机型
+      description: 品牌 + 完整型号；或 `wmic csproduct get name` 的输出
+      placeholder: 例：七彩虹 隐星 G16 Pro（NL5）
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Q-Control 版本
+      description: 「关于」页里的版本号
+      placeholder: 0.4.2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 采集方式
+      options:
+        - 完整采集（会短暂写 EC 并恢复）
+        - 只读采集（不写 EC）
+        - 只有本机档案 devices/*.json
+    validations:
+      required: true
+
+  - type: textarea
+    id: capture
+    attributes:
+      label: 采集包 / 本机档案
+      description: 把 `logs/adopt-*.json` 或本机 `devices/*.json` 直接拖进来；正文里也请贴采集摘要。
+      placeholder: 拖入 .json 文件，或粘贴采集结果摘要
+    validations:
+      required: true
+
+  - type: textarea
+    id: verified
+    attributes:
+      label: 已验证 / 未验证项
+      description: 哪些能力在原厂控制中心里核对过（性能档、背光、风扇、分区、灯珠槽位等），哪些只是推断。
+      placeholder: |
+        已核对：性能档三档切换、键盘三区背光
+        未核对：SYS 风扇归属、Logo / 尾灯槽位
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我已确认内容不含个人身份或设备唯一标识（序列号 / UUID / MAC / 主机名）
+          required: true
+        - label: 我理解未复核的档案只会以草案形式存在，作者复核前不会进入正式机型表
+          required: true
