@@ -244,16 +244,15 @@ internal sealed class TrendSurface : FrameworkElement
                     if (_count == 0) continue;
                     for (int col=1;col<4;col++)
                         Cell(layer,_stats[series,col-1],col,cy-7,muted);
+                    // 共用一条路径，基线两端只参与填充，断点处另起一段。
                     var path = new StreamGeometry();
-                    var fill = new StreamGeometry();
-                    using (var area = fill.Open())
                     using (var pen = path.Open())
                     {
                         bool started = false;
                         double last = Left;
                         void EndRun()
                         {
-                            if (started) area.LineTo(new Point(last,y+h-5),false,false);
+                            if (started) pen.LineTo(new Point(last,y+h-5),false,false);
                             started = false;
                         }
                         for (int i=0;i<_count;i++)
@@ -264,18 +263,18 @@ internal sealed class TrendSurface : FrameworkElement
                             if (started) pen.LineTo(p,true,false);
                             else
                             {
-                                pen.BeginFigure(p,false,false);
-                                area.BeginFigure(new Point(p.X,y+h-5),true,true);
+                                pen.BeginFigure(new Point(p.X,y+h-5),true,false);
+                                pen.LineTo(p,false,false);
                             }
-                            area.LineTo(p,false,false);
                             last = p.X;
                             started = true;
                         }
                         EndRun();
                     }
+                    path.Freeze();
                     var tint = ((SolidColorBrush)color).Color;
                     layer.DrawGeometry(new LinearGradientBrush(Color.FromArgb(compact ? (byte)25 : (byte)58,tint.R,tint.G,tint.B),
-                        Color.FromArgb(0,tint.R,tint.G,tint.B),90),null,fill);
+                        Color.FromArgb(0,tint.R,tint.G,tint.B),90),null,path);
                     if (separator != null && channel == 1)
                     {
                         layer.PushOpacity(.45);
