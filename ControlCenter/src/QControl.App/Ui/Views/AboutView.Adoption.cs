@@ -35,6 +35,51 @@ public partial class AboutView
     //     以前它调 save:false 重新采一份，用户拿到的是"和发给我们的不一样"的另一份）。
 
     private bool _adoptBusy;
+    private bool _consoleLayout = false;
+    private UiLanguage _captureLanguage = Loc.Current;
+    private string _idleCaptureHint = Loc.TKey("X0087");
+
+    // 页面可能在切换语言前就已创建。只替换静态文案，保留采集进度、错误和结果。
+    private void RefreshCaptureLanguage()
+    {
+        if (_captureLanguage == Loc.Current) return;
+        _captureLanguage = Loc.Current;
+
+        if (AdoptHint.Text == _idleCaptureHint)
+            AdoptHint.Text = Loc.TKey("X0087");
+        _idleCaptureHint = Loc.TKey("X0087");
+        if (!_adoptBusy && _adoptText is null)
+        {
+            var initial = _consoleLayout ? "待采集" : "还没采集过";
+            if (AdoptState.Text == initial || AdoptState.Text == Loc.TranslateIn(UiLanguage.En, initial))
+                AdoptState.Text = _consoleLayout ? Loc.T(initial) : Loc.TKey("X0088");
+        }
+
+        if (_consoleLayout)
+        {
+            AdoptPrivacy.Text = Loc.T("完整采集会短暂切换性能档和背光并恢复。只读采集不写 EC。报告已脱敏。");
+            AdoptPrivacy.ToolTip = Loc.TKey("X0078");
+        }
+        else AdoptPrivacy.Text = Loc.TKey("X0078");
+
+        for (var i = 0; i < _adoptSegs.Length; i++)
+            _adoptSegs[i].ToolTip = Loc.TKey($"X{239 + i:D4}");
+
+        SetButton(AdoptSaveButton, "X0096", "X0095");
+        SetButton(AdoptReadonlyButton, "X0094", "X0093");
+        SetButton(AdoptCopyButton, "X0092", "X0091");
+        SetButton(AdoptSubmitButton, "X0090", "X0089");
+        SetButton(AdoptStopButton, "X0037", "X0101");
+        SetButton(AdoptRestartButton, "X0100", "X0099");
+        SetButton(AdoptEnableButton, "X0098", "X0097");
+        SetButton(AdoptVendorButton, "X0080", "X0079");
+
+        static void SetButton(Button button, string label, string tip)
+        {
+            button.Content = Loc.TKey(label);
+            button.ToolTip = Loc.TKey(tip);
+        }
+    }
 
     /// <summary>
     /// 这一轮采集里用户按过「结束」。只用来决定**收尾怎么说**：
@@ -406,7 +451,7 @@ public partial class AboutView
             if (skipNote is not null) summary += Loc.T(" · 引导跳过");
             AdoptHint.Text = summary;
             AdoptHint.ToolTip = (result.Raw?["missing"] is JsonArray miss && miss.Count > 0)
-                ? string.Join("\n", miss.Select(m => Text(m)))
+                ? string.Join("\n", miss.Select(m => Loc.T(Text(m))))
                 : null;
             // 没写档案 ⇒ 重启不会改变任何东西，别摆一颗点了没反应的「重启」按钮
             AdoptRestartButton.Visibility = written ? Visibility.Visible : Visibility.Collapsed;
@@ -466,7 +511,7 @@ public partial class AboutView
             var perf = raw?["writes_verified"]?["perf"] is JsonNode p && p.GetValue<bool>();
             var light = raw?["writes_verified"]?["backlight"] is JsonNode b && b.GetValue<bool>();
             var skip = Text(raw?["probe_skip"]);
-            sb.Append(skip is { Length: > 0 } ? Loc.T(" · 写入没验：") + skip
+            sb.Append(skip is { Length: > 0 } ? Loc.T(" · 写入没验：") + Loc.T(skip)
                 : perf && light ? Loc.T(" · 写入读回一致")
                 : perf || light ? Loc.T(" · 只有") + (perf ? Loc.T("性能档") : Loc.T("背光")) + Loc.T("读回一致")
                 : Loc.T(" · 写入没对上（见报告）"));
@@ -778,6 +823,7 @@ public partial class AboutView
     /// 仍按普通"未适配"处理 —— 宁可不提，也不能把广达机误说成别的模具。</param>
     private void RenderAdopt(bool trusted, bool verified, QControl.Core.Devices.MachineOdmInfo odm)
     {
+        RefreshCaptureLanguage();
         AdoptTagBox.Style = (Style)FindResource(trusted ? "CardTag" : "CardTagWarn");
         AdoptTag.Style = (Style)FindResource(trusted ? "CardTagText" : "CardTagTextWarn");
 
@@ -795,7 +841,7 @@ public partial class AboutView
         if (!verified && odm.IsNonQuanta)
         {
             AdoptTag.Text = Loc.T("非广达模具 · 不支持");
-            AdoptDesc.Text = Loc.T("本机识别为") + odm.Name + Loc.T("模具，不是广达模具。")
+            AdoptDesc.Text = Loc.T("本机识别为") + Loc.T(odm.Name) + Loc.T("模具，不是广达模具。")
                              + Loc.T("本程序仅支持广达 RW_GMWMI 机型，EC 读写保持关闭；")
                              + Loc.T("温度与占用取自 CPU / 显卡自身传感器。这类机型无需采集，采集包也无法用于适配。");
             return;
