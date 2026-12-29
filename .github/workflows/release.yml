@@ -54,6 +54,9 @@ jobs:
       - name: 单元测试
         run: dotnet test ControlCenter/tests/QControl.Tests/QControl.Tests.csproj -c Release -p:SignBinaries=false --logger "console;verbosity=normal"
 
+      - name: 应用层单元测试
+        run: dotnet test ControlCenter/tests/QControl.App.Tests/QControl.App.Tests.csproj -c Release -p:SignBinaries=false --logger "console;verbosity=normal"
+
       - name: 准备签名证书（可选）
         shell: pwsh
         env:
