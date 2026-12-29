@@ -229,7 +229,7 @@ internal sealed class ConsoleOverview : UserControl
                 double? relative = status?.FanRpmScale is > 0 && rpm.HasValue
                     ? Math.Clamp(rpm.Value * 100d / status.FanRpmScale.Value,0,100) : null;
                 _metrics[slot].Show(name,rpm?.ToString(),applied ? duty : relative,
-                    applied ? Loc.T("占空比") : Loc.T("转速占量程的比例"));
+                    Loc.T("转速比"));
             }
             var duties = CoolView.AppliedDuties(fans);
             Fan(0,"CPU",ec?.Fan1Rpm,duties.Cpu);
