@@ -12,6 +12,8 @@ public sealed class AutomationRuleThenDto
 {
     [JsonPropertyName("mode")] public string? Mode { get; init; }
     [JsonPropertyName("brightness")] public int? Brightness { get; init; }
+    [JsonPropertyName("cpu_config")] public string? CpuConfig { get; init; }
+    [JsonPropertyName("power_plan")] public string? PowerPlan { get; init; }
 }
 
 public sealed class AutomationRuleDto

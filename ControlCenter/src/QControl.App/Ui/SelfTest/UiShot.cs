@@ -49,7 +49,9 @@ internal static class UiShot
         };
         // 自动化规则弹窗：截图模式通常没有后端配置，给一份演示规则拍版式
         // （列表空态与有规则两版都靠它；--ui-dialog automation-edit 直接进编辑表单）。
-        LocalApi.FakeAutomation = dialog is "automation" or "automation-edit" ? AutomationDemo() : null;
+        var automationDemo = dialog is "automation" or "automation-edit";
+        LocalApi.FakeAutomation = automationDemo ? AutomationDemo() : null;
+        LocalApi.FakePlans = automationDemo ? AutomationDemoPlans() : null;
 
         // 转场动效已全部删除（2026-10-28），截图不再需要"先关动画"——
         // 翻页是瞬时到位的，拍到的一定是稳定帧。
@@ -348,6 +350,27 @@ internal static class UiShot
         _ => null,
     };
 
+    /// <summary>自动化规则弹窗的演示电源计划（只给截图用，不读系统、不写配置）。</summary>
+    private static QControl.App.Http.Contract.PowerPlansDto AutomationDemoPlans() => new()
+    {
+        Active = "381b4222-f694-41f0-9685-ff5bb260df2e",
+        Plans =
+        [
+            new QControl.App.Http.Contract.PowerPlansPlansItemDto
+            {
+                Guid = "381b4222-f694-41f0-9685-ff5bb260df2e", Name = "平衡",
+            },
+            new QControl.App.Http.Contract.PowerPlansPlansItemDto
+            {
+                Guid = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", Name = "高性能",
+            },
+            new QControl.App.Http.Contract.PowerPlansPlansItemDto
+            {
+                Guid = "a1841308-3541-4fab-bc81-f71556f20b4a", Name = "节能",
+            },
+        ],
+    };
+
     /// <summary>自动化规则弹窗的演示配置（只给截图用，不写配置、不碰硬件）。</summary>
     private static QControl.App.Http.Contract.AutomationDto AutomationDemo() => new()
     {
@@ -363,7 +386,13 @@ internal static class UiShot
                 Name = "打游戏",
                 Enabled = true,
                 When = new QControl.App.Http.Contract.AutomationRuleWhenDto { Ac = "plugged", Processes = ["Game.exe"] },
-                Then = new QControl.App.Http.Contract.AutomationRuleThenDto { Mode = "game", Brightness = 80 },
+                Then = new QControl.App.Http.Contract.AutomationRuleThenDto
+                {
+                    Mode = "game",
+                    Brightness = 80,
+                    CpuConfig = "c2",
+                    PowerPlan = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+                },
                 Restore = true,
             },
             new QControl.App.Http.Contract.AutomationRuleDto
@@ -376,7 +405,13 @@ internal static class UiShot
                     Ac = "unplugged",
                     Processes = ["PotPlayerMini64.exe", "vlc.exe"],
                 },
-                Then = new QControl.App.Http.Contract.AutomationRuleThenDto { Mode = "office", Brightness = 40 },
+                Then = new QControl.App.Http.Contract.AutomationRuleThenDto
+                {
+                    Mode = "office",
+                    Brightness = 40,
+                    CpuConfig = "c1",
+                    PowerPlan = "381b4222-f694-41f0-9685-ff5bb260df2e",
+                },
                 Restore = true,
             },
             new QControl.App.Http.Contract.AutomationRuleDto
@@ -385,7 +420,11 @@ internal static class UiShot
                 Name = "渲染跑满",
                 Enabled = false,
                 When = new QControl.App.Http.Contract.AutomationRuleWhenDto { Ac = "any", Processes = ["Blender.exe"] },
-                Then = new QControl.App.Http.Contract.AutomationRuleThenDto { Mode = "beast" },
+                Then = new QControl.App.Http.Contract.AutomationRuleThenDto
+                {
+                    Mode = "beast",
+                    CpuConfig = "c3",
+                },
                 Restore = false,
             },
         ],

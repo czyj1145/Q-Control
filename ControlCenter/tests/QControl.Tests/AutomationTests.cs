@@ -35,6 +35,8 @@ public class AutomationTests
     [InlineData("""{"rules":[{"when":{"ac":"ac"},"then":{"mode":"game"}}]}""", "when.ac")]
     [InlineData("""{"rules":[{"then":{"mode":"turbo"}}]}""", "then.mode")]
     [InlineData("""{"rules":[{"then":{"brightness":101}}]}""", "brightness")]
+    [InlineData("""{"rules":[{"then":{"cpu_config":"c4"}}]}""", "cpu_config")]
+    [InlineData("""{"rules":[{"then":{"power_plan":"not-a-guid"}}]}""", "power_plan")]
     [InlineData("""{"rules":[{"then":{}}]}""", "至少要有一个动作")]
     [InlineData("""{"rules":[{"id":"a","then":{"mode":"game"}},{"id":"a","then":{"mode":"office"}}]}""", "重复")]
     public void 严格校验拒绝非法配置(string json, string expected)
@@ -42,6 +44,51 @@ public class AutomationTests
         var cfg = AutomationConfig.ParseStrict(JsonNode.Parse(json), out var error);
         Assert.Null(cfg);
         Assert.Contains(expected, error);
+    }
+
+    [Fact]
+    public void 配置往返保留CPU配置与电源计划()
+    {
+        var cfg = AutomationConfig.ParseStrict(JsonNode.Parse("""
+            {"enabled":true,"rules":[
+              {"id":"render","name":"渲染","when":{"ac":"plugged"},
+               "then":{"mode":"beast","cpu_config":"c3",
+                       "power_plan":"8C5E7FDA-E8BF-4A96-9A85-A6E23A8C635C"},"restore":true}
+            ]}
+            """), out var error);
+        Assert.Null(error);
+        var r = Assert.Single(cfg!.Rules);
+        Assert.Equal("c3", r.CpuConfig);
+        Assert.Equal("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", r.PowerPlan);
+
+        var round = AutomationConfig.ParseStrict(JsonNode.Parse(cfg.ToJson().ToJsonString()), out var err2);
+        Assert.Null(err2);
+        var r2 = Assert.Single(round!.Rules);
+        Assert.Equal(r.CpuConfig, r2.CpuConfig);
+        Assert.Equal(r.PowerPlan, r2.PowerPlan);
+    }
+
+    [Theory]
+    [InlineData("""{"rules":[{"then":{"cpu_config":"c2"}}]}""")]
+    [InlineData("""{"rules":[{"then":{"power_plan":"381b4222-f694-41f0-9685-ff5bb260df2e"}}]}""")]
+    public void 新增动作可以单独作为唯一动作(string json)
+    {
+        var cfg = AutomationConfig.ParseStrict(JsonNode.Parse(json), out var error);
+        Assert.Null(error);
+        Assert.Single(cfg!.Rules);
+    }
+
+    [Fact]
+    public void 宽容读取丢弃非法的新增动作字段()
+    {
+        var cfg = Cfg("""
+            {"rules":[{"id":"x","then":{"mode":"game","cpu_config":"c9",
+                      "power_plan":"oops"},"restore":true}]}
+            """);
+        var r = Assert.Single(cfg.Rules);
+        Assert.Equal("game", r.Mode);
+        Assert.Null(r.CpuConfig);
+        Assert.Null(r.PowerPlan);
     }
 
     [Fact]

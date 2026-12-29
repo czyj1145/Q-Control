@@ -3,7 +3,10 @@ using QControl.Core.Power;
 
 namespace QControl.Core.Automation;
 
-/// <summary>一条自定义自动化规则：条件满足时执行模式 / 亮度动作。</summary>
+/// <summary>
+/// 一条自定义自动化规则：条件满足时执行模式 / 亮度 / CPU 配置 / 电源计划动作。
+/// 新增的两个动作（cpu_config / power_plan）缺省为 null = 不改变。
+/// </summary>
 public sealed record AutomationRule(
     string Id,
     string Name,
@@ -12,7 +15,9 @@ public sealed record AutomationRule(
     IReadOnlyList<string> Processes,
     string? Mode,
     int? Brightness,
-    bool Restore);
+    bool Restore,
+    string? CpuConfig = null,
+    string? PowerPlan = null);
 
 /// <summary>
 /// 自动化规则配置（存在 <c>presets.perf.automation</c>）。
@@ -25,7 +30,13 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
     public const int HoldTicks = 2;
 
     public static readonly string[] ModeNames = ["office", "game", "beast"];
+    /// <summary>CPU 配置键（与 AppState.CpuConfigKeys / presets.cpu.profiles 一致）。</summary>
+    public static readonly string[] CpuConfigNames = ["c1", "c2", "c3"];
     private static readonly string[] AcNames = ["any", "plugged", "unplugged"];
+
+    /// <summary>电源计划 GUID 归一成小写 D 格式；不是合法 GUID 给 null。</summary>
+    private static string? GuidOrNull(string? raw)
+        => raw is not null && Guid.TryParse(raw.Trim(), out var g) ? g.ToString("D") : null;
 
     public static AutomationConfig Parse(JsonNode? node)
     {
@@ -65,8 +76,11 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                 if (then?["brightness"] is JsonValue bv && bv.TryGetValue<double>(out var bd)
                     && double.IsFinite(bd) && bd >= 0 && bd <= 100)
                     brightness = (int)Math.Round(bd);
+                var cpuConfig = Str(then?["cpu_config"])?.Trim().ToLowerInvariant();
+                if (cpuConfig is not null && !CpuConfigNames.Contains(cpuConfig)) cpuConfig = null;
+                var powerPlan = GuidOrNull(Str(then?["power_plan"]));
                 rules.Add(new AutomationRule(id, name.Trim(), Bool(r["enabled"], true), ac, processes,
-                    mode, brightness, Bool(r["restore"], true)));
+                    mode, brightness, Bool(r["restore"], true), cpuConfig, powerPlan));
             }
         }
         return new(enabled, rules);
@@ -137,6 +151,8 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
 
                 string? mode = null;
                 int? brightness = null;
+                string? cpuConfig = null;
+                string? powerPlan = null;
                 if (r.TryGetPropertyValue("then", out var tn) && tn is not null)
                 {
                     if (tn is not JsonObject then) { error = $"{where}.then 必须是对象"; return null; }
@@ -154,9 +170,23 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                         { error = $"{where}.then.brightness 只接受 0~100 的整数"; return null; }
                         brightness = (int)bd;
                     }
+                    if (then.TryGetPropertyValue("cpu_config", out var cn) && cn is not null)
+                    {
+                        var raw = Str(cn)?.Trim().ToLowerInvariant();
+                        if (raw is null || !CpuConfigNames.Contains(raw))
+                        { error = $"{where}.then.cpu_config 只接受 c1 / c2 / c3"; return null; }
+                        cpuConfig = raw;
+                    }
+                    if (then.TryGetPropertyValue("power_plan", out var pn) && pn is not null)
+                    {
+                        if (GuidOrNull(Str(pn)) is not { } guid)
+                        { error = $"{where}.then.power_plan 必须是电源计划 GUID"; return null; }
+                        powerPlan = guid;
+                    }
+                    // 未知字段不在这里报错：旧配置/手写 JSON 里的多余键由解析忽略，与 Parse 的宽容口径一致。
                 }
-                if (mode is null && brightness is null)
-                { error = $"{where}.then 至少要有一个动作（mode 或 brightness）"; return null; }
+                if (mode is null && brightness is null && cpuConfig is null && powerPlan is null)
+                { error = $"{where}.then 至少要有一个动作（mode / brightness / cpu_config / power_plan）"; return null; }
 
                 var restore = true;
                 if (r.TryGetPropertyValue("restore", out var rsn) && rsn is not null)
@@ -164,7 +194,8 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                     if (rsn is not JsonValue rsv || !rsv.TryGetValue<bool>(out restore))
                     { error = $"{where}.restore 必须是 true / false"; return null; }
                 }
-                rules.Add(new AutomationRule(id, name, ruleEnabled, ac, processes, mode, brightness, restore));
+                rules.Add(new AutomationRule(id, name, ruleEnabled, ac, processes, mode, brightness, restore,
+                    cpuConfig, powerPlan));
             }
         }
         return new AutomationConfig(enabled, rules);
@@ -183,7 +214,13 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                 ["name"] = r.Name,
                 ["enabled"] = r.Enabled,
                 ["when"] = new JsonObject { ["ac"] = r.Ac, ["processes"] = procs },
-                ["then"] = new JsonObject { ["mode"] = r.Mode, ["brightness"] = r.Brightness },
+                ["then"] = new JsonObject
+                {
+                    ["mode"] = r.Mode,
+                    ["brightness"] = r.Brightness,
+                    ["cpu_config"] = r.CpuConfig,
+                    ["power_plan"] = r.PowerPlan,
+                },
                 ["restore"] = r.Restore,
             });
         }
