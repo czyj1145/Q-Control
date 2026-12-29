@@ -71,9 +71,10 @@ for name, body in docs.items():
         elif url.fragment and key in anchors and unquote(url.fragment) not in anchors[key]:
             errors.append(f"{name}: missing heading {link}")
 # Workflow actions must be pinned to a full commit SHA (supply-chain hygiene).
-for name, body in docs.items():
+for name in sorted(files):
     if not (name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))):
         continue
+    body = (root / name).read_text(encoding="utf-8-sig")
     for action in re.findall(r"^\s*-?\s*uses:\s*([^\s#]+)", body, re.M):
         if action.startswith("./"):
             continue
