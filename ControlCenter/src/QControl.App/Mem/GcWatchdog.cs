@@ -104,12 +104,19 @@ internal static class GcWatchdog
     /// <summary>丢到线程池：一发 Aggressive 是阻塞全堆回收，不能在采样线程上直接跑。</summary>
     public static void CollectAsync(string why) => ThreadPool.QueueUserWorkItem(_ => Run(why));
 
-    // 仅归还托管堆空闲段，不换出正在显示的窗口。关窗后由 MemTrim 接手。
+    // HeapOptimizeResources 只归还原生堆的空闲页，不换出窗口仍在用的内存。
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool HeapSetInformation(nint heap, int informationClass,
+        ref long information, nuint length);
+
     public static void AfterPageBuild() => ThreadPool.QueueUserWorkItem(_ =>
     {
         if (!MemTrim.UiOpen || MemTrim.Busy) return;
         if (Slack() > 2L * 1024 * 1024 || GC.GetTotalMemory(false) >= 12L * 1024 * 1024)
             Run("建页后");
+        // HEAP_OPTIMIZE_RESOURCES_INFORMATION { DWORD Version = 1, Flags = 0 }
+        long info = 1;
+        _ = HeapSetInformation(0, 3, ref info, sizeof(long));
     });
 
     /// <summary>已提交但没人用的字节数（取不到给 0 = 不动作）。</summary>
