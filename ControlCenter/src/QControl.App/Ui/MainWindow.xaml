@@ -155,9 +155,9 @@
           </Grid>
         </Border>
 
-        <Grid Grid.Row="1" ClipToBounds="True">
+        <loc:ResizeViewport Grid.Row="1" ClipToBounds="True">
           <ContentControl x:Name="PageHost" Focusable="False"/>
-        </Grid>
+        </loc:ResizeViewport>
       </Grid>
     </Grid>
 
