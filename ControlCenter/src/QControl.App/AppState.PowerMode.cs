@@ -116,7 +116,7 @@ public sealed partial class AppState
 
     /// <summary>
     /// `presets.perf.follow_power_plan`：切系统模式时要不要同步切换 Windows 电源计划。
-    /// **默认开**（与 `presets.default.json` 一致）；关掉 = 隔离 —— 拔电自动切档、进程联动、
+    /// **默认开**（与 `presets.default.json` 一致）；关掉 = 隔离 —— 拔电自动切档、
     /// 开机恢复这些后端路径一律不再动电源计划（界面手动切档与 FN 键在各自入口同样看这个键）。
     /// </summary>
     public bool FollowPowerPlan
@@ -132,8 +132,8 @@ public sealed partial class AppState
     /// 从这里把原档取出来，才能把那次切档还回去。
     /// </para>
     /// <para>
-    /// ⚠️ 只认 `reason="ac"`：那是拔电这条路的账，进程联动（`link`）的账归
-    /// <see cref="WatchProcessLink"/>，两边不能互相认领。
+    /// ⚠️ 只认 `reason="ac"`：那是拔电这条路的账；旧版进程联动遗留的残账
+    /// 已由 <see cref="RestoreAutoStateOnStartup"/> 开机作废。
     /// </para>
     /// </summary>
     /// <param name="fromFile">原档是从状态文件读出来的（= 重启过，用完要把那笔账清掉）。</param>
@@ -242,9 +242,7 @@ public sealed partial class AppState
             {
                 Console.WriteLine(Loc.T($"[perf] 电池上已手动切到 {mode}：插回适配器时不再恢复旧档"));
                 _autoPerfBefore = null;
-                // ⚠️ 只销"拔电"那笔账：`auto-switch.json` 是**两件事共用**的（见 AppState.AutoLink
-                //    的类注释）。盘上若是进程联动刚写下的 `reason="link"`，顺手删掉会让联动进程
-                //    退出后再也还不了档 —— 机器永久停在联动档，而且日志会谎报"用户手动切档"。
+                // 只销"拔电"那笔账：确认这笔账确实属于拔电自动切档，别误删别的记录。
                 if (LoadAutoState() is { Reason: "ac" }) ClearAutoState();
             }
             return;

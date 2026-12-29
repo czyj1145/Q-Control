@@ -1,70 +1,29 @@
-using QControl.Hal.Msr;
 using System.Text.Json.Nodes;
+using QControl.Hal.Msr;
 using QControl.Core.Power;
 
 namespace QControl.App;
 
 /// <summary>
-/// AppState 分片：**进程联动** + **自动切档的崩溃恢复**（2026-11-28 加）。
+/// AppState 分片：**自动切档的崩溃恢复**（2026-11-28 加，2026-12-29 收口）。
 ///
-/// 两件事共用一套状态文件，因为它们吵的是同一个旋钮：
-/// <list type="number">
-/// <item>进程联动（`presets.perf.link`）：配置里的进程一在跑就切到目标档，退出后还回原来那档。</item>
-/// <item>崩溃恢复：自动切档的"原来那一档"以前只记在内存里（`_autoPerfBefore`）。
-///   程序崩一次 / 被任务管理器结束，插回电时就再也不知道该恢复成什么，
-///   用户会看到"笔记本一直卡在办公模式"。现在落盘，开机补一次。</item>
-/// </list>
+/// 自动切档（拔电切办公、还档、开机重放）的「原来那一档」以前只记在内存里
+/// （<c>_autoPerfBefore</c>）。程序崩一次 / 被任务管理器结束，插回电时就再也不知道
+/// 该恢复成什么，用户会看到「笔记本一直卡在办公模式」。现在落盘，开机补一次。
 ///
 /// 三条纪律（与拔电切办公同源）：
 ///   · 走四道门：机型/总闸 → 管理员 → arm → 写；写完**读回 APMD** 才算成功；
 ///   · 不改 `presets.perf.last_mode`（自动切档不是用户的选择）；
 ///   · 用户中途自己换过档就不恢复（<see cref="ProcessLinkPolicy.RestoreTarget"/>）。
 ///
-/// ⚠️ 进程判定放在采样拍上（每 2 拍扫一次，≈2~4 秒），不另起线程 ——
-///    和拔电切档同一个时钟，关着界面也照样生效。
+/// ⚠️ 旧版「进程联动」（`presets.perf.link`，无界面、默认关闭）已由自定义自动化规则
+///    取代并移除；状态文件里可能残留的 `reason="link"` 记录开机时直接作废，不再据此写 EC。
+///    进程类自动化统一走 <see cref="AppState.Automation"/>。
 /// </summary>
 public sealed partial class AppState
 {
-    /// <summary>每几拍扫一次进程表（插电 1 秒/拍、电池 2 秒/拍 ⇒ 2~4 秒一次）。</summary>
-    private const int LinkTickEvery = 2;
-
-    /// <summary>命中多少拍才切（≈10 秒）：加载器/更新器反复开关子进程不该让档位跳。</summary>
-    private const int LinkHoldOnTicks = 5;
-
-    /// <summary>未命中多少拍才恢复（≈30 秒）：退到主菜单又进游戏很常见，别急着还档。</summary>
-    private const int LinkHoldOffTicks = 15;
-
-    private int _linkOnStreak;
-    private int _linkOffStreak;
+    /// <summary>开机崩溃恢复只补一次。</summary>
     private bool _autoStateRestored;
-    private int _linkTick;
-
-    /// <summary>
-    /// 还档失败后的重试冷却（<see cref="Environment.TickCount64"/> 毫秒，单调时钟）。
-    /// 写失败时状态记录要留着（否则机器永久停在联动档），但也不能每 2 秒刷一条失败日志。
-    /// </summary>
-    private const int LinkRestoreRetryMs = 30_000;
-    private long _linkRestoreRetryAt;
-
-    // ================================================================ 配置
-
-    // 同一轮仅在锁内读一次；关闭时不复制名单，锁外只持有不可变字符串和独立列表。
-    private (bool Enabled, string Target, List<string>? Processes)? ReadProcessLink()
-    {
-        lock (_model.SyncRoot)
-        {
-            if ((_model.Presets["perf"] as JsonObject)?["link"] is not JsonObject cfg) return null;
-            if (!Truthy(cfg["enabled"])) return (false, "game", null);
-            var target = Str(cfg["target"]);
-            var names = new List<string>();
-            if (cfg["processes"] is JsonArray processes)
-                foreach (var node in processes)
-                    if (Str(node) is { Length: > 0 } name) names.Add(name);
-            return (true, target is "office" or "game" or "beast" ? target : "game", names);
-        }
-    }
-
-    // ================================================================ 状态文件
 
     private readonly record struct AutoState(string Reason, string Target, string? Prev, string At);
 
@@ -138,10 +97,13 @@ public sealed partial class AppState
     // ================================================================ 开机补一次
 
     /// <summary>
-    /// 开机后补一次"把上次自动切过去的档位还回来"。
+    /// 开机后补一次"把上次拔电自动切过去的档位还回来"。
     /// 只补一次（`_autoStateRestored`）；EC 还没就绪时直接跳过，下一拍不再试 ——
     /// 因为这段最多等 30 秒，等不到就说明这次开机不该动硬件。
     /// </summary>
+    /// <param name="currentMode">
+    /// 这一拍的档位（null = EC 这一拍没读到档位：再等）。
+    /// </param>
     /// <param name="plugged">
     /// 这一拍的供电形态（true = 插着适配器 / false = 电池 / null = 读不到）。
     /// 拔电那笔账（`reason="ac"`）**只在还插着电时**才该撤销，见下面的注释。
@@ -150,7 +112,7 @@ public sealed partial class AppState
     private bool RestoreAutoStateOnStartup(string? currentMode, bool? plugged)
     {
         if (_autoStateRestored) return false;
-        if (currentMode is null) return false;        // EC 这一拍没读到档位：再等
+        if (currentMode is null) return false;
 
         if (LoadAutoState() is not { } st)
         {
@@ -158,34 +120,39 @@ public sealed partial class AppState
             return false;
         }
 
-        if (st.Reason == "ac")
+        // 旧版进程联动已移除：清掉它遗留的残账，不再按它动硬件。
+        if (st.Reason != "ac")
         {
-            // ⚠️ 拔电自动切档（`reason="ac"`）在**电池上重启程序**时不能撤销（2026-12-10 修）。
-            //    那笔账记的是"拔电前那一档"（通常是高性能档），在电池上把它还回去 =
-            //    纯电池供电下平白把机器拉回高性能档：多耗电、更热、更吵，而用户什么都没做。
-            //    更糟的是插回适配器那一刻的"恢复"从此没人做 —— `_autoPerfBefore` 只活在内存里，
-            //    重启后是空的，这笔账又被这里清掉了。
-            //    所以：仍用电池 ⇒ **留着这笔账**，交给 `WatchPowerSource` 的回插分支去还。
-            if (plugged == false)
-            {
-                _autoStateRestored = true;
-                Console.WriteLine(Loc.T($"[auto] 上次（{st.At}）拔电自动切到「{ModeLabelOf(st.Target)}」后没来得及还回去；")
-                                  + Loc.T("现在仍在用电池，先不动它（插回适配器时再恢复）"));
-                return false;
-            }
+            _autoStateRestored = true;
+            ClearAutoState();
+            return false;
+        }
 
-            // 读不到供电形态（`ACLineStatus` = 255 / `GetSystemPowerStatus` 失败：刚唤醒、
-            // ACPI 电池驱动重载）时**不能猜** —— 照"插着电"处理会把机器在电池上拉回高性能档，
-            // 正是上面那条要防的事。判不了就下一拍再看，只在开机窗口内等；超时按"不动硬件"收场，
-            // 账留着，交给回插分支（与电池上重启同一条路）。
-            if (plugged is null)
-            {
-                if (Environment.TickCount64 - _startedTick <= BootModeRestoreWindowMs) return false;
-                _autoStateRestored = true;
-                Console.WriteLine(Loc.T($"[auto] 上次（{st.At}）拔电自动切到「{ModeLabelOf(st.Target)}」后没来得及还回去；")
-                                  + Loc.T("一直读不到供电形态，先不动它（插回适配器时再恢复）"));
-                return false;
-            }
+        // ⚠️ 拔电自动切档（`reason="ac"`）在**电池上重启程序**时不能撤销（2026-12-10 修）。
+        //    那笔账记的是"拔电前那一档"（通常是高性能档），在电池上把它还回去 =
+        //    纯电池供电下平白把机器拉回高性能档：多耗电、更热、更吵，而用户什么都没做。
+        //    更糟的是插回适配器那一刻的"恢复"从此没人做 —— `_autoPerfBefore` 只活在内存里，
+        //    重启后是空的，这笔账又被这里清掉了。
+        //    所以：仍用电池 ⇒ **留着这笔账**，交给 `WatchPowerSource` 的回插分支去还。
+        if (plugged == false)
+        {
+            _autoStateRestored = true;
+            Console.WriteLine(Loc.T($"[auto] 上次（{st.At}）拔电自动切到「{ModeLabelOf(st.Target)}」后没来得及还回去；")
+                              + Loc.T("现在仍在用电池，先不动它（插回适配器时再恢复）"));
+            return false;
+        }
+
+        // 读不到供电形态（`ACLineStatus` = 255 / `GetSystemPowerStatus` 失败：刚唤醒、
+        // ACPI 电池驱动重载）时**不能猜** —— 照"插着电"处理会把机器在电池上拉回高性能档，
+        // 正是上面那条要防的事。判不了就下一拍再看，只在开机窗口内等；超时按"不动硬件"收场，
+        // 账留着，交给回插分支（与电池上重启同一条路）。
+        if (plugged is null)
+        {
+            if (Environment.TickCount64 - _startedTick <= BootModeRestoreWindowMs) return false;
+            _autoStateRestored = true;
+            Console.WriteLine(Loc.T($"[auto] 上次（{st.At}）拔电自动切到「{ModeLabelOf(st.Target)}」后没来得及还回去；")
+                              + Loc.T("一直读不到供电形态，先不动它（插回适配器时再恢复）"));
+            return false;
         }
 
         _autoStateRestored = true;
@@ -199,7 +166,7 @@ public sealed partial class AppState
             return false;
         }
 
-        var why = $"上次（{st.At}）自动切到「{ModeLabelOf(st.Target)}」后程序没来得及还回去";
+        var why = $"上次（{st.At}）拔电自动切到「{ModeLabelOf(st.Target)}」后程序没来得及还回去";
         Console.WriteLine(Loc.T($"[auto] {why}：{currentMode} → {ModeLabelOf(want)}"));
         if (SwitchModeForAuto(want, $"开机恢复：{why}", "restore", bootReplay: true) != AutoWrite.Done)
         {
@@ -211,128 +178,10 @@ public sealed partial class AppState
         return true;
     }
 
-    // ================================================================ 进程联动
-
-    /// <summary>采样拍里调（每 <see cref="LinkTickEvery"/> 拍一次真扫进程表）。</summary>
-    private void WatchProcessLink(string? currentMode)
-    {
-        // 自定义自动化与本联动共用同一个采样节拍；放在最前面，联动关掉也照常评估。
-        try { WatchAutomation(currentMode); } catch { /* 自动化规则不影响采样 */ }
-
-        // 自定义自动化正在生效时，本联动让位：否则两条路径在同一拍里先后写档位，
-        // 后写的那个会覆盖前一个（表现为规则刚生效就被联动抢回去，退出时还档也对不上）。
-        lock (_automationGate)
-        {
-            if (_automation.SuppressLegacyLink) return;
-        }
-
-        if (ReadProcessLink() is not { } link) return;
-
-        // 功能关掉时：如果我们正按它切过档，就还回去（不然档位会永远停在目标档）
-        if (!link.Enabled)
-        {
-            _linkOnStreak = _linkOffStreak = 0;
-            if (LoadAutoState() is { Reason: "link" } off2)
-            {
-                var back = ProcessLinkPolicy.RestoreTarget(currentMode, off2.Target, off2.Prev);
-                if (back is null)
-                {
-                    // 当前档不是我们切的（或没记原档）：这笔账留着只会开机时白清一次。
-                    ClearAutoState();
-                    _linkRestoreRetryAt = 0;
-                }
-                else if (Environment.TickCount64 >= _linkRestoreRetryAt)
-                {
-                    Console.WriteLine(Loc.T($"[link] 联动已关闭：把档位还回 {ModeLabelOf(back)}"));
-                    // ⚠️ 先写成功再销账（2026-12-08 审查）：以前无条件 ClearAutoState()，
-                    //    EC 写入被拒 / 回读不一致时机器永久停在联动档，且没有任何重试路径。
-                    if (SwitchModeForAuto(back, "联动关闭后还档", "restore") == AutoWrite.Done)
-                    {
-                        ClearAutoState();
-                        _linkRestoreRetryAt = 0;
-                    }
-                    else
-                        _linkRestoreRetryAt = Environment.TickCount64 + LinkRestoreRetryMs;
-                }
-            }
-            return;
-        }
-
-        var wanted = link.Processes!;
-        if (wanted.Count == 0) return;          // 名单是空的：什么都不会触发（界面上有提示）
-
-        var matched = ProcessLinkPolicy.Matches(RunningProcessNames(), wanted);
-        if (matched)
-        {
-            _linkOnStreak++;
-            _linkOffStreak = 0;
-        }
-        else
-        {
-            _linkOffStreak++;
-            _linkOnStreak = 0;
-        }
-
-        if (matched && ProcessLinkPolicy.ShouldActivate(_linkOnStreak, LinkHoldOnTicks))
-        {
-            _linkOnStreak = 0;
-            if (LoadAutoState() is { Reason: "link" } active && active.Target == link.Target) return;  // 已经在目标档
-
-            if (currentMode == link.Target)
-            {
-                // 已经是目标档：记一笔（prev 留空 ⇒ 退出时不会去"还"一个我们没改过的档）
-                SaveAutoState("link", link.Target, null);
-                return;
-            }
-
-            if (SwitchModeForAuto(link.Target, $"检测到联动进程（{string.Join(" / ", wanted.Take(3))}）",
-                    "link", prev: currentMode) == AutoWrite.Done)
-                _linkRestoreRetryAt = 0;         // 新的一轮联动开始，上一轮还档的冷却不再有意义
-            return;
-        }
-
-        if (!matched && ProcessLinkPolicy.ShouldRestore(_linkOffStreak, LinkHoldOffTicks))
-        {
-            _linkOffStreak = 0;
-            if (LoadAutoState() is not { Reason: "link" } st) return;
-
-            var back = ProcessLinkPolicy.RestoreTarget(currentMode, st.Target, st.Prev);
-            if (back is null)
-            {
-                Console.WriteLine(Loc.T($"[link] 联动进程已退出，但当前档位是 {currentMode ?? "?"}（不是我们切的），不还档"));
-                ClearAutoState();
-                _linkRestoreRetryAt = 0;
-                return;
-            }
-            // 上一次还档失败还在冷却：保留状态，等 EC / 权限恢复后再试。
-            if (Environment.TickCount64 < _linkRestoreRetryAt) return;
-            Console.WriteLine(Loc.T($"[link] 联动进程已退出：{ModeLabelOf(st.Target)} → {ModeLabelOf(back)}"));
-            // ⚠️ 销账必须排在写入成功之后（同上）：清了再写，写失败就再也找不到原档了。
-            if (SwitchModeForAuto(back, "联动进程已退出，还回原档", "restore") == AutoWrite.Done)
-            {
-                ClearAutoState();
-                _linkRestoreRetryAt = 0;
-            }
-            else
-                _linkRestoreRetryAt = Environment.TickCount64 + LinkRestoreRetryMs;
-        }
-    }
-
-    /// <summary>只认文件名：拿进程名就够，避免为了取路径去做昂贵的 MainModule 访问。</summary>
-    private static List<string> RunningProcessNames()
-    {
-        // 复用 Toolhelp 快照，避免为每个进程创建 Process 和线程信息对象。
-        try { return ThrottleStopGuard.ProcessNames(); }
-        catch { return []; } // 枚举失败仍按这一拍没命中处理
-    }
-
     /// <summary>
-    /// 自动切档的统一执行体（拔电联动 / 进程联动 / 开机恢复 / 还档都走这里）：
+    /// 自动切档的统一执行体（拔电联动 / 开机恢复 / 还档都走这里）：
     /// 四道门 → arm → 写 → 读回 APMD → 记账。
-    ///
-    /// `prev` 只有"进程联动第一次切过去"时才传（拔电那条自己记在 <see cref="_autoPerfBefore"/>）。
     /// </summary>
-    /// <summary>结果说明见 <see cref="AutoWrite"/>；写档阶段的失败返回 Retry（可能只是通道瞬时占用）。</summary>
     /// <param name="bootReplay">开机重放：静默恢复，不弹 OSD（用户没做任何操作，弹出来像 bug）。</param>
     private AutoWrite SwitchModeForAuto(string target, string why, string reason, string? prev = null,
                                         bool bootReplay = false)
@@ -363,7 +212,7 @@ public sealed partial class AppState
 
             applied = true;
             // "还档"本身不该再记一笔（记了会留下一条 reason=restore 的残账，开机时白清一次）；
-            // 自动化规则自己管理还档，不写共用状态文件，避免和拔电 / 进程联动互相覆盖。
+            // 自动化规则自己管理还档，不写共用状态文件，避免和拔电切档互相覆盖。
             if (reason is not ("restore" or "automation")) SaveAutoState(reason, target, prev);
             SyncPlanFor(target);
             if (PowerModePolicy.AutoSwitchShowsOsd(bootReplay))

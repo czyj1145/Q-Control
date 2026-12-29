@@ -275,12 +275,6 @@ public sealed class AutomationEngine
 
     public string? ActiveRuleId => _activeId;
 
-    /// <summary>
-    /// 自定义自动化正在生效 ⇒ 旧版进程联动应让位。
-    /// 两套系统共用同一个采样拍，若都写模式，后写的那个会覆盖前一个，用户看到的是档位乱跳。
-    /// </summary>
-    public bool SuppressLegacyLink => _activeId is not null;
-
     public static AutomationRule? Match(AutomationConfig cfg, bool? acPlugged, IReadOnlyList<string> running)
     {
         foreach (var r in cfg.Rules)
