@@ -274,7 +274,8 @@ public partial class MainWindow : Window
         _beat.Tick += (_, _) => SelfHealTick();
         _beat.Tick += (_, _) =>
         {
-            if (_pageMemory.Take(Environment.TickCount64, GC.GetTotalAllocatedBytes(false)))
+            if (_pageMemory.Take(Environment.TickCount64, GC.GetTotalAllocatedBytes(false),
+                PageHost.Parent is ResizeViewport { Previewing: true }))
                 Mem.GcWatchdog.AfterPageBuild();
         };
         _beat.Start();

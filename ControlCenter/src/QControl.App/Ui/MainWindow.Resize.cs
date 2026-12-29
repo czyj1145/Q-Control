@@ -9,6 +9,7 @@ internal sealed class ResizeViewport : System.Windows.Controls.Decorator
 {
     private readonly ScaleTransform _scale = new();
     private Size _source;
+    internal bool Previewing => _source.Width > 0;
 
     internal void BeginPreview()
     {

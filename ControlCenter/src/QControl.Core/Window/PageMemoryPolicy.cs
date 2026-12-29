@@ -6,19 +6,21 @@ public sealed class PageMemoryPolicy
     private long _due;
     private long _nextAllowed;
     private long _baseline;
-    private bool _pending;
+    private int _builds;
 
     public void Building(long now, long allocated)
     {
-        if (!_pending) _baseline = allocated;
-        _pending = true;
-        _due = Math.Max(now + 2000, _nextAllowed);
+        if (_builds++ == 0) _baseline = allocated;
+        // 连续首次打开多个页面会集中创建模板，最后一次建页后统一检查。
+        _due = _builds >= 4 ? now + 2000 : Math.Max(now + 2000, _nextAllowed);
     }
 
-    public bool Take(long now, long allocated)
+    public bool Take(long now, long allocated, bool resizing = false)
     {
-        if (!_pending || now < _due) return false;
-        _pending = false;
+        if (_builds == 0) return false;
+        if (resizing) _due = Math.Max(_due, now + 2000);
+        if (now < _due) return false;
+        _builds = 0;
         if (allocated - _baseline < 8L * 1024 * 1024) return false;
         _nextAllowed = now + 30_000;
         return true;
