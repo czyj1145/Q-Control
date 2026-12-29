@@ -32,7 +32,7 @@
 
 | 字段 | 说明 |
 |---|---|
-| `enabled` | 总开关。关闭时如果当前有生效规则且 `restore=true`，会先按规则还档再停用 |
+| `enabled` | 总开关。关闭时如果当前有生效规则且 `restore=true`，下一拍会先按规则还档再停用 |
 | `rules` | 规则列表，最多 32 条，**按顺序取第一条匹配的** |
 | `id` / `name` | 标识与显示名；`id` 重复会被拒绝，缺省自动编号 |
 | `enabled` | 单条规则开关（默认 `true`） |
@@ -63,6 +63,20 @@
   走与界面相同的 `SetCpuLimit`：ThrottleStop / Intel XTU 正在运行会被直接拒绝（不写 MSR），
   `SetActiveCpuConfig` 把选择退回原套并返回失败原因，自动化只记 `last_error`、不重试；
   退出 TS / XTU 后规则再次触发或重启程序即可正常套用。
+
+### 配置被删改、或引用的设置不可用时
+
+- **关闭总开关 / 禁用、删除、改动生效中的规则**：如果旧规则 `restore=true`，下一拍先按旧规则
+  还档，再按新配置重新评估（采样线程执行，和正常退出走同一条通道）。只改名称、条件或其它
+  规则时，生效中的规则保持不变，「进入前的值」也不会丢；退出时照常还档。
+- **整份配置被外部清掉**（手改 `model.json`、恢复出厂设置）：仍按记住的旧规则还档；
+  若旧规则 `restore=false` 则只清除状态。
+- **规则引用的电源计划被删掉**：`powercfg /setactive` 返回非 0 → 只把原因记进 `last_error`
+  （弹窗「上次失败」可见），同一条规则的其它动作照常执行；规则不会反复重试，也不会崩溃。
+  弹窗列表与编辑表单会把该计划显示为「当前不可用 · GUID」，改成别的计划或「不改变」即可。
+- **规则引用的 CPU 配置**：只有 `c1 / c2 / c3` 三个固定槽位，没有删除操作，改名不影响规则
+  （规则存的是键）。槽位被复位 / 清空后，切到该套会按默认或固件默认值套用，不会失败。
+- **进程名单里的程序不存在**：只是永远匹配不到，不影响其它规则。
 
 ### 管理方式
 
@@ -106,7 +120,7 @@ POST /api/automation    # 整份替换 {enabled, rules}；字段非法一律 400
 
 ## 测试
 
-- 规则解析 / 严格校验 / 状态机（防抖、优先级、还档）见 `ControlCenter/tests/QControl.Tests/AutomationTests.cs`。
+- 规则解析 / 严格校验 / 状态机（防抖、优先级、还档、配置重提时的保持判定）见 `ControlCenter/tests/QControl.Tests/AutomationTests.cs`。
 - 弹窗草稿模型（表单 ↔ JSON、进程名单拆分、保存前校验、摘要、新增动作校验）见 `ControlCenter/tests/QControl.App.Tests/AutomationDraftTests.cs`。
 - 命令行参数解析、状态摘要与令牌/路由契约见 `ControlCenter/tests/QControl.App.Tests/AppLayerTests.cs`。
 - 契约自检（`QControl.exe --selftest`）会核对 `/api/automation` 的 DTO 往返与缺测表达。
