@@ -43,7 +43,7 @@ public readonly record struct EcStats(long Count, double Seconds);
 /// 所以本类的核心不是"发命令"，而是**识别出这次读到的到底是不是我的应答**：
 /// 校验长度 32 + 校验前 4 字节回显 == 我发的 group/sub，不符就丢弃重试。
 /// </summary>
-public sealed class GmWmi : IDisposable
+public sealed class GmWmi : IDisposable, IEcTransport
 {
     public const int BufferSize = 32;
 

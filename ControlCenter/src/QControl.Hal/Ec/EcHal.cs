@@ -51,7 +51,7 @@ public readonly record struct SysProbeSample(
 /// </summary>
 public sealed class EcHal : IDisposable
 {
-    private readonly GmWmi _io;
+    private readonly IEcTransport _io;
     private readonly EcSpec _ec;
     private readonly Func<Device> _device;
     private readonly ModelStore? _model;
@@ -194,7 +194,7 @@ public sealed class EcHal : IDisposable
     private double _probeUntil;
     private ushort[] _probeSubs = [];
 
-    public EcHal(GmWmi io, Func<Device> device, ModelStore? model = null)
+    public EcHal(IEcTransport io, Func<Device> device, ModelStore? model = null)
     {
         _io = io;
         _ec = io.Spec;
@@ -208,7 +208,7 @@ public sealed class EcHal : IDisposable
     }
 
     public EcSpec Spec => _ec;
-    public GmWmi Transport => _io;
+    public IEcTransport Transport => _io;
     public string? LastError => _io.LastError;
 
     /// <summary>
