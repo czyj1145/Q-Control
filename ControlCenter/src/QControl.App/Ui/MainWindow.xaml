@@ -155,7 +155,9 @@
           </Grid>
         </Border>
 
-        <ContentControl x:Name="PageHost" Grid.Row="1" Focusable="False"/>
+        <Grid Grid.Row="1" ClipToBounds="True">
+          <ContentControl x:Name="PageHost" Focusable="False"/>
+        </Grid>
       </Grid>
     </Grid>
 

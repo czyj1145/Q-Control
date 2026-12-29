@@ -74,6 +74,7 @@ internal sealed class UpdateChecker
     private int _running;
 
     private readonly object _gate = new();
+    internal bool HasUpdate { get { lock (_gate) return _state == "newer"; } }
 
     // ---------------------------------------------------------------- 网络
 

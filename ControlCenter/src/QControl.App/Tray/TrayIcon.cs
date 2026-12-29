@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using QControl.App.Render;
 using static QControl.App.WindowNative;
 
 namespace QControl.App.Tray;
@@ -307,7 +306,8 @@ internal sealed class TrayIcon : IDisposable
         }
         AttachSelf(_hwnd);
 
-        _hicon = BuildGlyphIcon();
+        // 使用应用程序 PE 中的 Assets/qcontrol.ico。ExtractIconEx 返回的句柄归本实例所有。
+        ExtractIconEx(Environment.ProcessPath!, 0, IntPtr.Zero, out _hicon, 1);
         if (_hicon == IntPtr.Zero)
         {
             _error = Loc.T("图标创建失败：") + Marshal.GetLastWin32Error();
@@ -607,80 +607,6 @@ internal sealed class TrayIcon : IDisposable
         });
     }
 
-    // ---------------------------------------------------------------- 图标
-
-    /// <summary>
-    /// 画图标：渐变圆环 + 深底 + **Q 字形**（2026-10-23 用户要求把五角星换掉）。
-    ///
-    /// 自绘而不是带 .ico 资源：颜色跟界面主色一致，改主题色时不用再导一次图。
-    /// 32×32 交给外壳缩放到托盘尺寸；软件光栅化出预乘 BGRA 后建位图 + 图标。
-    ///
-    /// ⚠️ 字形几何与 `spike/_gen_app_icon.py`、`Ui/MainWindow.xaml` 的侧栏 logo **同源**
-    ///    （设计空间 16×16：碗心 (8,8)、中心线半径 5.6、描边 2.8；尾巴从 (10.263,10.263)
-    ///    画到 (15.2,15.2)、宽 2.5、沿 45° 从碗心里穿出去）。三处任一改动都要同步，
-    ///    否则托盘 / 侧栏 / exe 三个图标会长得不一样。
-    ///    **别把尾巴起点放在中心线上** —— 那样会被读成放大镜手柄。
-    /// </summary>
-    private static IntPtr BuildGlyphIcon()
-    {
-        const int n = 32;
-        var c = new SoftCanvas(n, n);
-        var cx = n / 2f;
-        var cy = n / 2f;
-
-        // 渐变圆环（上 #4DD6FF → 下 #7C5CFF，与旧 GDI+ 渐变刷同向）
-        c.FillEllipseGradient(new PointF(cx, cy), n / 2f - 0.5f,
-                              (77, 214, 255, 255), (124, 92, 255, 255));
-
-        // 深色内圆
-        c.FillEllipse(new PointF(cx, cy), n / 2f - 2.4f, 16, 20, 28, 255);
-
-        // Q 字形：设计单位 → 像素（k=1.13 ⇒ 墨迹约 17.5px，与原来那颗星的分量相当）
-        const float k = 1.13f;
-        const float bowlC = 8f;        // 碗心（设计）
-        const float bowlR = 5.6f;      // 碗的中心线半径（设计）
-        const float bowlW = 2.8f;      // 碗的描边（设计）
-        const float tailW = 2.5f;      // 尾巴宽度（设计，比碗细一档）
-        // ⚠️ 下面两个是**坐标偏移**（碗心 → 端点，x 与 y 同值），不是半径。
-        //    生成脚本里尾巴写的是两个点 (10.263,10.263) → (15.2,15.2)，
-        //    偏移量 = 这两个数减碗心 8；再乘 √2 当"半径"用就把尾巴缩回碗里了（踩过）。
-        const float tailOff0 = 2.263f; // = 3.2 × 0.7071
-        const float tailOff1 = 7.2f;   // = 15.2 − 8
-        const float inkC = 8.725f;     // 墨迹中心（设计）——见生成脚本里的推导
-        const float inkShift = n / 2f - inkC * k;   // 让墨迹落在 32×32 的正中
-
-        var gx = inkShift + bowlC * k;
-        var gy = gx;
-        c.StrokeEllipse(new PointF(gx, gy), bowlR * k, bowlW * k, 77, 214, 255, 255);
-        c.StrokeLine(new PointF(gx + tailOff0 * k, gy + tailOff0 * k),
-                     new PointF(gx + tailOff1 * k, gy + tailOff1 * k),
-                     tailW * k, 77, 214, 255, 255);
-
-        // 预乘 BGRA → 32bpp 位图；配一张全 0 的 1bpp 掩码（alpha 通道说了算）
-        var hbmpColor = CreateBitmap(n, n, 1, 32, c.Buffer);
-        var mask = new byte[(n + 7) / 8 * n];   // 全 0 = 全透明（由 alpha 覆盖）
-        var hbmpMask = CreateBitmap(n, n, 1, 1, mask);
-        if (hbmpColor == IntPtr.Zero || hbmpMask == IntPtr.Zero)
-        {
-            if (hbmpColor != IntPtr.Zero) DeleteObject(hbmpColor);
-            if (hbmpMask != IntPtr.Zero) DeleteObject(hbmpMask);
-            return IntPtr.Zero;
-        }
-
-        var info = new IconInfo
-        {
-            fIcon = true,
-            xHotspot = 0,
-            yHotspot = 0,
-            hbmMask = hbmpMask,
-            hbmColor = hbmpColor,
-        };
-        var hicon = CreateIconIndirect(ref info);
-        DeleteObject(hbmpColor);
-        DeleteObject(hbmpMask);
-        return hicon;
-    }
-
     // ---------------------------------------------------------------- P/Invoke
 
     private const int WsPopup = unchecked((int)0x80000000);
@@ -713,15 +639,7 @@ internal sealed class TrayIcon : IDisposable
         public uint dwInfoFlags;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IconInfo
-    {
-        public bool fIcon;
-        public int xHotspot;
-        public int yHotspot;
-        public IntPtr hbmMask;
-        public IntPtr hbmColor;
-    }
+
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool Shell_NotifyIcon(int dwMessage, ref NotifyIconData lpdata);
@@ -737,8 +655,8 @@ internal sealed class TrayIcon : IDisposable
     private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr CreateIconIndirect(ref IconInfo piconInfo);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint ExtractIconEx(string file, int index, IntPtr large, out IntPtr small, uint count);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);

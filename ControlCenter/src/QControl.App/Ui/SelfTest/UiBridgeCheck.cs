@@ -37,7 +37,7 @@ internal static class UiBridgeCheck
             """{"Version":4,"Partial":false,"Frame":{"cpu":{"usage":32.5}}}""", UiSnapshotJson.Default.StatusPacket);
         if (status is not { Version: 4, Frame.Cpu.Usage: 32.5 }) return 13;
         var node = System.Text.Json.Nodes.JsonNode.Parse("""{"cpu":{"usage":32.5},"extra":42}""")!.AsObject();
-        var outgoing = new LocalApi.OutgoingWindow(new(5, true, node), sample, 90, true, null, "ok", 42, false);
+        var outgoing = new LocalApi.OutgoingWindow(new(5, true, node), sample, 90, true, null, "ok", 42, false, HasUpdate: true);
         using var buffer = new MemoryStream();
         var probe = new UiBridge.Channel(buffer);
         probe.Send(1, "window", outgoing);
@@ -45,7 +45,7 @@ internal static class UiBridgeCheck
         using var received = probe.Receive().Data;
         var window = System.Text.Json.JsonSerializer.Deserialize<LocalApi.WindowPacket>(received.Data.Span, UiBridge.Options);
         if (window is not { Status: { Version: 5, Partial: true, Frame.Cpu.Usage: 32.5 },
-            History.Version: 3, Seconds: 90, ShowGuide: true, HealNote: "ok", AgeMs: 42, Failed: false }) return 18;
+            History.Version: 3, Seconds: 90, ShowGuide: true, HasUpdate: true, HealNote: "ok", AgeMs: 42, Failed: false }) return 18;
         node["fan_rpm_scale"] = 5500;
         node["ec_available"] = true;
         node["memory"] = new System.Text.Json.Nodes.JsonObject { ["percent"] = 42 };
