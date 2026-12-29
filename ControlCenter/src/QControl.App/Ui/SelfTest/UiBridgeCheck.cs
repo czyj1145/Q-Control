@@ -79,6 +79,7 @@ internal static class UiBridgeCheck
         if (!lights.Zones.SequenceEqual(api.KbZoneAddrs) || lights.Preset.Zones.Length != lights.Zones.Length ||
             api.Lighting("game").Editing != "game" || lights.Writable != api.BacklightWritable) return 22;
         if (api.ShortcutState().FnLocked != null || api.CameraEnabled != null) return 17;
+        if (AppState.PrivateWorkingSetMb() > 0 && LocalApi.BackendPrivateWorkingSet() <= 0) return 20;
         if (api.HasState || api.Status(true) != null || api.History() != null) return 3;
         if (api.Post("/api/app/quit").Ok) return 4;
         try { UiBridge.Call<bool>("UnknownOperation"); return 5; }

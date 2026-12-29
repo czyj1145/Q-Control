@@ -85,15 +85,16 @@ internal sealed class TrendSurface : FrameworkElement
             var values = _samples[series];
             if (values == null || values.Length != count) _samples[series] = values = new double?[count];
             for (var i=0;i<count;i++) values[i] = Read(_points[_points.Count-count+i],series);
-            _stats[series,0] = Format(values.Min());
-            _stats[series,1] = Format(values.Average());
-            _stats[series,2] = Format(values.Max());
+            _stats[series,0] = Reading(values.Min(),series);
+            _stats[series,1] = Reading(values.Average(),series);
+            _stats[series,2] = Reading(values.Max(),series);
         }
         ResetPlot();
     }
 
-    private static string Format(double? value) => value?.ToString("0",CultureInfo.CurrentCulture) ?? "";
-    private double PlotRight => ActualWidth - Math.Clamp(ActualWidth*.30,206,222);
+    internal static string Reading(double? value,int series) =>
+        value is double v && double.IsFinite(v) ? v.ToString("0",CultureInfo.CurrentCulture) + Units[series/2] : "";
+    private double PlotRight => ActualWidth - Math.Clamp(ActualWidth*.32,244,260);
     private double Left => ActualWidth < 640 ? 39 : 48;
     private const double Top = 25;
 
@@ -189,8 +190,7 @@ internal sealed class TrendSurface : FrameworkElement
             {
                 var y = Top+h*band;
                 layer.DrawLine(grid,new Point(0,y),new Point(ActualWidth,y));
-                Text(layer,_names[band],1,y+h/2-14,_colors[band*2],false,true);
-                Text(layer,Units[band],1,y+h/2,muted);
+                Text(layer,_names[band],1,y+h/2-7,_colors[band*2],false,true);
                 if (compact) layer.PushOpacity(.55);
                 for (int step=0;step<5;step++)
                     layer.DrawLine(grid,new Point(Left+width*step/5,y),new Point(Left+width*step/5,y+h));
@@ -208,11 +208,7 @@ internal sealed class TrendSurface : FrameworkElement
                     Text(layer,channel==0?"CPU":"GPU",right+24,cy-7,ink,false,true);
                     if (values.Length == 0) continue;
                     for (int col=1;col<4;col++)
-                    {
-                        var reading = _stats[series,col-1];
-                        if (Units[band] == "%" && !string.IsNullOrEmpty(reading)) reading += "%";
-                        Cell(layer,reading,col,cy-7,muted);
-                    }
+                        Cell(layer,_stats[series,col-1],col,cy-7,muted);
                     var path = new StreamGeometry();
                     var fill = new StreamGeometry();
                     using (var area = fill.Open())
@@ -265,7 +261,7 @@ internal sealed class TrendSurface : FrameworkElement
             if (_samples[series][selected] is not double value || !double.IsFinite(value)) continue;
             int band = series/2, channel = series%2;
             double y = Top+h*band;
-            var reading = Format(value) + (Units[band] == "%" ? "%" : "");
+            var reading = Reading(value,series);
             Cell(dc,reading,0,y+h*(.35+.30*channel)-7,ink,true);
             var point = new Point(Left+width*_positions[selected],y+h-5-(h-10)*Math.Clamp(value/_limits[band],0,1));
             dc.DrawEllipse(_colors[series],null,point,2.6,2.6);

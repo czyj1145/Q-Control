@@ -627,9 +627,11 @@ internal sealed class ConsoleOverview : UserControl
             value.SetResourceReference(TextBlock.ForegroundProperty,"TxtBrush");
             value.FontWeight = FontWeights.Bold;
             var name = Note(label);
+            name.Margin = value.Margin = new Thickness(0);
+            name.TextWrapping = TextWrapping.NoWrap;
             name.VerticalAlignment = value.VerticalAlignment = VerticalAlignment.Center;
             var line = Row((.92,name),(2.1,slider),(.83,value));
-            line.ColumnDefinitions[0].MinWidth = 61;
+            line.ColumnDefinitions[0].MinWidth = Loc.IsEnglish ? 76 : 61;
             line.ColumnDefinitions[2].MinWidth = 42;
             line.Height = 46;
             return line;
@@ -916,7 +918,8 @@ internal sealed class ConsoleOverview : UserControl
                     value.FontSize = i == 0 ? 22 : 17;
                     value.FontWeight = FontWeights.Bold;
                     if (i == 0) value.SetResourceReference(TextBlock.ForegroundProperty,brush);
-                    var name = Note(Loc.T(labels[i]));
+                    var name = Note(i == 0 && Loc.IsEnglish ? "Temp" : Loc.T(labels[i]));
+                    if (i == 0) name.ToolTip = Loc.T(labels[i]);
                     var unit = Note(units[i]);
                     unit.VerticalAlignment = VerticalAlignment.Center;
                     unit.MinWidth = 16;

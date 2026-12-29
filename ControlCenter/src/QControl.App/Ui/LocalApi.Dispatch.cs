@@ -82,6 +82,7 @@ internal sealed partial class LocalApi
             case nameof(ShortcutState): return ShortcutState();
             case nameof(ToggleCamera): return ToggleCamera();
             case nameof(CameraEnabled): return CameraEnabled;
+            case nameof(BackendPrivateWorkingSet): return AppState.PrivateWorkingSetMb();
             case nameof(ModelLoadError): return ModelLoadError;
             case nameof(SavedTheme): return SavedTheme;
             case nameof(SaveTheme): SaveTheme(Arg<string>(0)); return true;
@@ -196,6 +197,10 @@ internal sealed partial class LocalApi
         }
         return new(_statusVersion, LastWasPartial, knownVersion == _statusVersion ? null : frame, dashboard);
     }
+
+    // 只在独立界面进程中请求后台采样，避免同一进程被重复统计。
+    internal static double BackendPrivateWorkingSet() =>
+        UiBridge.Connected ? UiBridge.Call<double>(nameof(BackendPrivateWorkingSet)) : -1;
 
     internal sealed record WindowPacket(StatusPacket Status, HistoryPacket? History, int Seconds,
         bool ShowGuide, string? CrashNote, string HealNote, long? AgeMs, bool Failed, bool HasUpdate = false);

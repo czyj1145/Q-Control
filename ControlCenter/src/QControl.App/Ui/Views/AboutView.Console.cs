@@ -358,6 +358,8 @@ public partial class AboutView
             Diagnostic(channel,"链路状态"),Diagnostic(channel,"连续失败次数"),
             Diagnostic(channel,"下次探测"),Diagnostic(channel,"最近错误"),
             Diagnostic(channel,"通信通道"),Diagnostic(channel,"写入总闸")];
+        var combined = Diagnostic(memory,"前后台合计",
+            "界面和后台进程的私有工作集之和，接近任务管理器中 Q-Control 进程组的内存。采样时刻不同，数值可能略有差异。");
         var privateWorking = Diagnostic(memory,"私有工作集",
             "界面进程独占的物理内存。最接近任务管理器“进程”页中该进程的“内存”，不含后台进程。");
         var working = Diagnostic(memory,"工作集",
@@ -368,14 +370,23 @@ public partial class AboutView
             "界面进程中 .NET 对象占用的估算内存，可能包含尚未回收的对象。不含原生资源。");
         var threads = Diagnostic(memory,"线程数",
             "界面进程当前拥有的线程数量，包括正在运行和等待的线程。");
-        privateWorking.Value.SetResourceReference(TextBlock.ForegroundProperty,"AccBrush");
-        privateWorking.Value.FontSize = 16;
+        combined.Value.SetResourceReference(TextBlock.ForegroundProperty,"AccBrush");
+        combined.Value.FontSize = 16;
         var sample = Note("");
         sample.ToolTip = Loc.T("界面进程 ID 和本次采样时间。点击刷新诊断可重新读取。");
+        int sampleId = 0;
         void ReadProcess()
         {
             using var process = System.Diagnostics.Process.GetCurrentProcess();
             var privateMb = AppState.PrivateWorkingSetMb();
+            var id = ++sampleId;
+            combined.Set(null);
+            if (privateMb > 0 && UiBridge.Connected)
+                Offload(LocalApi.BackendPrivateWorkingSet, backend =>
+                {
+                    if (id == sampleId && backend > 0)
+                        combined.Set($"{privateMb + backend:F1} MiB");
+                });
             privateWorking.Set(privateMb > 0 ? $"{privateMb:F1} MiB" : null);
             working.Set($"{process.WorkingSet64 / 1048576.0:F1} MiB");
             privateBytes.Set($"{process.PrivateMemorySize64 / 1048576.0:F1} MiB");
