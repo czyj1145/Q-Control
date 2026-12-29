@@ -97,9 +97,10 @@ public partial class CoolView
 
     internal static (long? Cpu, long? Gpu, long? Sys) AppliedDuties(FanCurveStateDto? state)
     {
-        // 手动写入值是目标。返回空值让仪表按实时 RPM 展示转速比。
+        // 只有自定义风扇开着时 applied_duty_* 才是当前占空比。返回空值让仪表按实时 RPM 展示转速比。
+        // 关着时由固件调速，EC 不回读占空比；即使交回失败残留了上次写入的 UFA，也不拿它冒充当前占空比。
         static long? Valid(long? value) => value is >= 0 and <= 100 ? value : null;
-        return state is null or { Mode: "manual" } or { EcHurricane: true } ? (null,null,null) :
+        return state is not { Enabled: true } or { Mode: "manual" } or { EcHurricane: true } ? (null,null,null) :
             (Valid(state.AppliedDutyCpu),Valid(state.AppliedDutyGpu),Valid(state.AppliedDutySys));
     }
 
@@ -255,7 +256,7 @@ public partial class CoolView
             var percent = duty ?? SpeedPercent(rpm,scale);
             _wheel.Display(rpm,percent);
             _duty.Visibility = percent.HasValue ? Visibility.Visible : Visibility.Collapsed;
-            _duty.Text = Loc.T(duty.HasValue ? "占空比" : "转速比") + $"  {percent}%";
+            _duty.Text = Loc.T("转速比") + $"  {percent}%";
 
         }
     }

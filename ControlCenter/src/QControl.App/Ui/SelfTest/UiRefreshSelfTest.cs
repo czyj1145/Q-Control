@@ -105,7 +105,7 @@ internal static class UiRefreshSelfTest
             Memory = new() { Used=3*gb,Total=10*gb }, Hwmon = new() { Vmem=new() { UsedGb=7,LimitGb=10 } },
             DiskInfo = [new() { VolumeBytes=100*gb,UsedBytes=44*gb },new() { VolumeBytes=100*gb,UsedBytes=56*gb }]
         };
-        var fan = new FanCurveStateDto { MinDuty=30,Hysteresis=3,TempWall=92,MinInterval=5,AppliedDutyCpu=54 };
+        var fan = new FanCurveStateDto { Enabled=true,MinDuty=30,Hysteresis=3,TempWall=92,MinInterval=5,AppliedDutyCpu=54 };
         var page = (DependencyObject)window.PageHost.Content;
         void Require(params string[] values)
         {
@@ -176,10 +176,11 @@ internal static class UiRefreshSelfTest
                 if (CoolView.SpeedPercent(2500,5000)!=50 || CoolView.SpeedPercent(6000,5000)!=100 ||
                     CoolView.SpeedPercent(0,5000)!=0 || CoolView.SpeedPercent(null,5000)!=null)
                     throw new InvalidOperationException("风扇转速比错误");
-                if (CoolView.AppliedDuties(new() { AppliedDutyCpu=63,AppliedDutyGpu=40,AppliedDutySys=88 }) != (63L,40L,88L) ||
-                    CoolView.AppliedDuties(new() { Mode="manual", AppliedDutyCpu=90, AppliedDutyGpu=80, AppliedDutySys=70 }) != (null,null,null) ||
-                    CoolView.AppliedDuties(new() { EcHurricane=true,AppliedDutyCpu=80 }).Cpu.HasValue ||
-                    CoolView.AppliedDuties(new() { AppliedDutyGpu=255 }).Gpu.HasValue)
+                if (CoolView.AppliedDuties(new() { Enabled=true, AppliedDutyCpu=63,AppliedDutyGpu=40,AppliedDutySys=88 }) != (63L,40L,88L) ||
+                    CoolView.AppliedDuties(new() { Enabled=false, AppliedDutyCpu=63,AppliedDutyGpu=40,AppliedDutySys=88 }) != (null,null,null) ||
+                    CoolView.AppliedDuties(new() { Enabled=true, Mode="manual", AppliedDutyCpu=90, AppliedDutyGpu=80, AppliedDutySys=70 }) != (null,null,null) ||
+                    CoolView.AppliedDuties(new() { Enabled=true, EcHurricane=true,AppliedDutyCpu=80 }).Cpu.HasValue ||
+                    CoolView.AppliedDuties(new() { Enabled=true, AppliedDutyGpu=255 }).Gpu.HasValue)
                     throw new InvalidOperationException("风扇占空比混用或未清除");
                 CheckFanWheel();
                 break;
