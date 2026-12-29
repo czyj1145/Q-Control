@@ -322,7 +322,7 @@ public partial class AboutView
         var channel = new StackPanel();
         var memory = new StackPanel { Visibility=Visibility.Collapsed };
         var reportRows = new List<(StackPanel Section,string Label,KvRow Row)>();
-        KvRow Diagnostic(StackPanel parent,string label)
+        KvRow Diagnostic(StackPanel parent,string label,string? hint = null)
         {
             var value = Value();
             var caption = Note(Loc.T(label));
@@ -331,6 +331,11 @@ public partial class AboutView
             var root = new Border { Child = Row((1,caption),(1.8,value)), Visibility = Visibility.Collapsed,
                 MinHeight=36 };
             root.SetResourceReference(Border.BorderBrushProperty,"LineBrush");
+            if (hint != null)
+            {
+                root.Background = System.Windows.Media.Brushes.Transparent;
+                root.ToolTip = new TextBlock { Text = Loc.T(hint), MaxWidth = 320, TextWrapping = TextWrapping.Wrap };
+            }
             root.IsVisibleChanged += (_,_) =>
             {
                 var first = true;
@@ -353,13 +358,21 @@ public partial class AboutView
             Diagnostic(channel,"链路状态"),Diagnostic(channel,"连续失败次数"),
             Diagnostic(channel,"下次探测"),Diagnostic(channel,"最近错误"),
             Diagnostic(channel,"通信通道"),Diagnostic(channel,"写入总闸")];
-        var working = Diagnostic(memory,"工作集");
-        var privateBytes = Diagnostic(memory,"专用内存");
-        var heap = Diagnostic(memory,"托管堆");
-        var threads = Diagnostic(memory,"线程数");
+        var privateWorking = Diagnostic(memory,"私有工作集",
+            "界面进程独占的物理内存。最接近任务管理器“进程”页中该进程的“内存”，不含后台进程。");
+        var working = Diagnostic(memory,"工作集",
+            "界面进程当前使用的物理内存，包括私有工作集和可与其他进程共享的部分。");
+        var privateBytes = Diagnostic(memory,"专用内存",
+            "系统为界面进程单独承诺的内存总量，其中一部分可能不在物理内存中。");
+        var heap = Diagnostic(memory,"托管堆",
+            "界面进程中 .NET 对象占用的估算内存，可能包含尚未回收的对象。不含原生资源。");
+        var threads = Diagnostic(memory,"线程数",
+            "界面进程当前拥有的线程数量，包括正在运行和等待的线程。");
         void ReadProcess()
         {
             using var process = System.Diagnostics.Process.GetCurrentProcess();
+            var privateMb = AppState.PrivateWorkingSetMb();
+            privateWorking.Set(privateMb > 0 ? $"{privateMb:F1} MiB" : null);
             working.Set($"{process.WorkingSet64 / 1048576.0:F1} MiB");
             privateBytes.Set($"{process.PrivateMemorySize64 / 1048576.0:F1} MiB");
             heap.Set($"{GC.GetTotalMemory(false) / 1048576.0:F1} MiB");

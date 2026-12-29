@@ -35,7 +35,7 @@ public sealed partial class AppState
     /// 任何"还能省 X MB"的说法都是猜。
     ///
     /// 口径说明（别和任务管理器混着看）：
-    ///   · `process.ws_mb`        = 任务管理器「内存」那一列（含与其他进程共享的 dll 页）
+    ///   · `process.ws_mb`        = 总工作集（包含可共享页）
     ///   · `process.private_ws_mb`= **独占的常驻页**（真正的"这个进程占了多少 RAM"）
     ///   · `process.shared_mb`    = ws − private_ws，即与其他进程共享的文件映射页
     ///   · `process.priv_mb`      = 提交（Private Bytes），含**已换出到页面文件**的部分
@@ -260,7 +260,7 @@ public sealed partial class AppState
     /// ⚠️ 一次 syscall，不枚举模块、不碰页表 —— 开销可忽略。对比 <see cref="ModuleFlags"/>
     ///    那次 147 个模块的枚举：实测能把工作集顶上去十几 MB（诊断本身会污染被测量）。
     /// </summary>
-    private static double PrivateWorkingSetMb()
+    internal static double PrivateWorkingSetMb()
     {
         try
         {
