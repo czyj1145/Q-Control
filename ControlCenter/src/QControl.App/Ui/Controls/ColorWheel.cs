@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -45,7 +46,11 @@ internal sealed class ColorWheel : FrameworkElement
     public ColorWheel()
     {
         SnapsToDevicePixels = true;
-        Focusable = false;
+        // 可访问性：键盘可聚焦，方向键改色相/饱和度（见 OnKeyDown）。
+        Focusable = true;
+        KeyboardNavigation.SetIsTabStop(this, true);
+        AutomationProperties.SetName(this, "Color wheel");
+        AutomationProperties.SetHelpText(this, "Arrow keys adjust hue and saturation");
         Cursor = Cursors.Cross;
     }
 
@@ -64,6 +69,7 @@ internal sealed class ColorWheel : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
+        Focus();
         _dragging = true;
         CaptureMouse();
         Pick(e.GetPosition(this), commit: false);
@@ -83,6 +89,31 @@ internal sealed class ColorWheel : FrameworkElement
         _dragging = false;
         ReleaseMouseCapture();
         Pick(e.GetPosition(this), commit: true);
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// 键盘取色：左右改色相（±5°），上下改饱和度（±0.05），每次按键都提交（commit=true）。
+    /// 与鼠标松手走同一个 <see cref="Picked"/> 事件，调用方无需区分输入方式。
+    /// </summary>
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        double dh = 0, ds = 0;
+        switch (e.Key)
+        {
+            case Key.Left: dh = -5; break;
+            case Key.Right: dh = 5; break;
+            case Key.Up: ds = 0.05; break;
+            case Key.Down: ds = -0.05; break;
+            default: return;
+        }
+        var (hue, sat, _) = RgbToHsv(_color);
+        hue = (hue + dh + 360) % 360;
+        sat = Math.Clamp(sat + ds, 0, 1);
+        var (red, green, blue) = HsvToRgb(hue, sat, 1);
+        SetColor(Color.FromRgb(red, green, blue));
+        Picked?.Invoke(red, green, blue, true);
         e.Handled = true;
     }
 

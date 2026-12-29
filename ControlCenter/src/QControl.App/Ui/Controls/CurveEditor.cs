@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -42,6 +43,17 @@ internal sealed class CurveEditor : FrameworkElement
     private double? _wall;
     private bool _protecting;
     private int? _drag;
+    private int? _selected;
+
+    public CurveEditor()
+    {
+        // 可访问性：键盘可聚焦；方向键移动选中点，PageUp/PageDown 切换选中的点。
+        Focusable = true;
+        KeyboardNavigation.SetIsTabStop(this, true);
+        AutomationProperties.SetName(this, "Fan curve editor");
+        AutomationProperties.SetHelpText(this,
+            "Left/Right: temperature, Up/Down: duty, PageUp/PageDown: select point");
+    }
 
     /// <summary>点位被拖动。参数 true = 松手（该落盘了），false = 拖动中（只更新界面/防抖）。</summary>
     public event Action<bool>? Changed;
@@ -239,8 +251,10 @@ internal sealed class CurveEditor : FrameworkElement
         {
             var dragging = i == _drag;
             var brush = dragging ? dragColor : point;
-            dc.DrawEllipse(brush, null,
-                new Point(XOf(a, _points[i].T), YOf(a, _points[i].D)), dragging ? 6 : 4, dragging ? 6 : 4);
+            var at = new Point(XOf(a, _points[i].T), YOf(a, _points[i].D));
+            dc.DrawEllipse(brush, null, at, dragging ? 6 : 4, dragging ? 6 : 4);
+            if (i == _selected && IsKeyboardFocused)
+                dc.DrawEllipse(null, new Pen(line, 1.5), at, 8, 8);
         }
 
         DrawTempCross(dc, a, temp, dpi);
@@ -357,6 +371,8 @@ internal sealed class CurveEditor : FrameworkElement
         var index = Nearest(e.GetPosition(this));
         if (index < 0) return;               // 没点到点：不拦截（保持外层可滚动）
         _drag = index;
+        _selected = index;
+        Focus();
         CaptureMouse();
         Cursor = Cursors.SizeAll;
         e.Handled = true;
@@ -410,6 +426,63 @@ internal sealed class CurveEditor : FrameworkElement
     ///   · 鼠标没按下时在画布上移动也会继续改点。
     /// 当作一次松手处理（`Changed(true)` 让外层 Normalize + 落盘）。
     /// </summary>
+    protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+    {
+        base.OnGotKeyboardFocus(e);
+        InvalidateVisual();
+    }
+
+    protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
+    {
+        base.OnLostKeyboardFocus(e);
+        InvalidateVisual();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (!Mutable || _points.Count == 0) return;
+
+        if (_selected is null || _selected < 0 || _selected >= _points.Count) _selected = 0;
+        var i = _selected.Value;
+
+        double dt = 0;
+        var dd = 0;
+        switch (e.Key)
+        {
+            case Key.PageUp:
+                _selected = (i - 1 + _points.Count) % _points.Count;
+                InvalidateVisual();
+                e.Handled = true;
+                return;
+            case Key.PageDown:
+                _selected = (i + 1) % _points.Count;
+                InvalidateVisual();
+                e.Handled = true;
+                return;
+            case Key.Left: dt = -1; break;
+            case Key.Right: dt = 1; break;
+            case Key.Up: dd = 5; break;
+            case Key.Down: dd = -5; break;
+            default: return;
+        }
+
+        var lo = i > 0 ? Math.Max(TMin, _points[i - 1].T) : TMin;
+        var hi = i < _points.Count - 1 ? Math.Min(TMax, _points[i + 1].T) : TMax;
+        var pt = _points[i];
+        var nt = Math.Clamp(Math.Round(pt.T + dt), lo, hi);
+        var nd = Math.Clamp(pt.D + dd, Math.Max(0, _floor), 100);
+        if (Math.Abs(nt - pt.T) < 0.0001 && nd == pt.D)
+        {
+            e.Handled = true;
+            return;
+        }
+        ((List<CurvePt>)_points)[i] = new CurvePt(nt, nd);
+        InvalidateVisual();
+        Changed?.Invoke(true);
+        e.Handled = true;
+    }
+
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
         base.OnLostMouseCapture(e);

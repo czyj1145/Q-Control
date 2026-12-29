@@ -70,6 +70,7 @@ internal static class UiTheme
     {
         _styles = null;
         _paletteRes = null;
+        HighContrastPalette.Reset();
     }
 
     /// <summary>
@@ -136,7 +137,10 @@ internal static class UiTheme
 
     private static void Resolve(bool notify)
     {
-        var next = ThemeIntent.IsLight(Mode) ? UiPalette.Light : UiPalette.Dark;
+        // 系统高对比度优先于深/浅主题；关闭后回到用户选择的主题。
+        var next = SystemParameters.HighContrast
+            ? HighContrastPalette.Current
+            : (ThemeIntent.IsLight(Mode) ? UiPalette.Light : UiPalette.Dark);
         if (ReferenceEquals(next, Palette) && notify) return;
         UiHeartbeat.Step(Loc.T("主题:重灌调色板"));
         Palette = next;
