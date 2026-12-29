@@ -252,4 +252,31 @@ public class AutomationTests
         Assert.Equal("b", switched.Rule?.Id);
         Assert.Equal("b", engine.ActiveRuleId);
     }
+
+    [Fact]
+    public void 宽容读取时重复id加后缀仍撞名也保持唯一()
+    {
+        // 第 1、3 条叫 dup，第 2 条叫 dup-3：旧写法给第 3 条加 "-3" 会再撞一次，
+        // 而状态机按 id 记生效规则，重复 id 会让两条规则互相串档。
+        var cfg = Cfg("""
+            {"enabled":true,"rules":[
+              {"id":"dup","then":{"mode":"office"}},
+              {"id":"dup-3","then":{"mode":"game"}},
+              {"id":"dup","then":{"mode":"beast"}}
+            ]}
+            """);
+        Assert.Equal(3, cfg.Rules.Count);
+        Assert.Equal(cfg.Rules.Count, cfg.Rules.Select(r => r.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+    }
+
+    [Fact]
+    public void 公共方法收到null参数时明确拒绝()
+    {
+        var rule = new AutomationRule("r1", "x", true, "any", [], "game", null, true);
+        var cfg = new AutomationConfig(false, [rule]);
+        Assert.Throws<ArgumentNullException>(() => rule.SameEffects(null!));
+        Assert.Throws<ArgumentNullException>(() => cfg.KeepsActive(null!));
+        Assert.Throws<ArgumentNullException>(() => AutomationEngine.Match(null!, true, []));
+        Assert.Throws<ArgumentNullException>(() => new AutomationEngine().Tick(null!, true, []));
+    }
 }

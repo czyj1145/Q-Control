@@ -203,24 +203,8 @@ public sealed partial class AppState
             _automationAppliedMode = null;
         }
 
-        // ---- 屏幕亮度 ----
-        if (_automationPrevBrightness is { } prevBrightness && next.Brightness != _automationAppliedBrightness)
-        {
-            if (previous.Restore && _automationAppliedBrightness is { } appliedBrightness)
-            {
-                var cur = ScreenBrightness.Read();
-                var curLevel = cur["level"] is JsonValue lv && lv.TryGetValue<int>(out var now) ? now : (int?)null;
-                if (curLevel is null || curLevel == appliedBrightness)
-                {
-                    var r = ScreenBrightness.Set(prevBrightness);
-                    if (!Truthy(r["ok"])) _automationLastError = "恢复亮度失败：" + (Str(r["error"]) ?? "未知原因");
-                }
-            }
-            _automationPrevBrightness = null;
-            _automationAppliedBrightness = null;
-        }
-
-        // ---- 电源计划（放在模式之后：模式恢复会 SyncPlanFor 改一次计划）----
+        // ---- 电源计划（放在模式之后：模式恢复会 SyncPlanFor 改一次计划；
+        //      放在亮度之前：切计划会重放该计划的亮度索引，先切计划再还亮度才不会被覆盖）----
         if (_automationPrevPlan is { } prevPlan && _automationAppliedPlan is { } appliedPlan
             && !(next.PowerPlan is { } p && string.Equals(p, appliedPlan, StringComparison.OrdinalIgnoreCase)))
         {
@@ -236,6 +220,23 @@ public sealed partial class AppState
             }
             _automationPrevPlan = null;
             _automationAppliedPlan = null;
+        }
+
+        // ---- 屏幕亮度 ----
+        if (_automationPrevBrightness is { } prevBrightness && next.Brightness != _automationAppliedBrightness)
+        {
+            if (previous.Restore && _automationAppliedBrightness is { } appliedBrightness)
+            {
+                var cur = ScreenBrightness.Read();
+                var curLevel = cur["level"] is JsonValue lv && lv.TryGetValue<int>(out var now) ? now : (int?)null;
+                if (curLevel is null || curLevel == appliedBrightness)
+                {
+                    var r = ScreenBrightness.Set(prevBrightness);
+                    if (!Truthy(r["ok"])) _automationLastError = "恢复亮度失败：" + (Str(r["error"]) ?? "未知原因");
+                }
+            }
+            _automationPrevBrightness = null;
+            _automationAppliedBrightness = null;
         }
 
         // ---- CPU 配置 ----
@@ -264,6 +265,15 @@ public sealed partial class AppState
         // 等计划动作再覆盖时，进入前的值不能是模式联动后的那条（否则退出时还原不回去）。
         var planBefore = CurrentPowerPlan();
 
+        // 进入规则前先记下真实屏幕亮度：后面的模式 / 电源计划切换都会重放计划里的亮度索引，
+        // 等亮度动作再读就已经不是进入前的值了。
+        int? brightnessBefore = null;
+        if (rule.Brightness is not null && rule.Restore && _automationPrevBrightness is null)
+        {
+            var cur = ScreenBrightness.Read();
+            if (cur["level"] is JsonValue lv && lv.TryGetValue<int>(out var now)) brightnessBefore = now;
+        }
+
         // ---- 性能模式 ----
         if (rule.Mode is { } mode && !string.Equals(mode, currentMode, StringComparison.Ordinal))
         {
@@ -278,6 +288,24 @@ public sealed partial class AppState
             else errors.Add($"切换模式到 {mode} 失败");
         }
 
+        // ---- Windows 电源计划（放在模式之后：显式指定的计划优先于模式联动切的那条；
+        //      放在亮度之前：切计划会重放该计划的亮度索引，先切计划再设亮度才不会被覆盖）----
+        if (rule.PowerPlan is { } plan)
+        {
+            var before = CurrentPowerPlan();
+            if (!string.Equals(plan, before, StringComparison.OrdinalIgnoreCase))
+            {
+                var r = QControl.Hal.Sensors.PowerPlans.SetActive(plan);
+                if (Truthy(r["ok"]))
+                {
+                    if (planBefore is not null) _automationPrevPlan ??= planBefore;
+                    _automationAppliedPlan = plan;
+                    applied.Add($"power_plan={plan}");
+                }
+                else errors.Add("切换电源计划失败：" + (Str(r["error"]) ?? "未知原因"));
+            }
+        }
+
         // ---- 屏幕亮度 ----
         if (rule.Brightness is { } level)
         {
@@ -287,12 +315,7 @@ public sealed partial class AppState
             }
             else
             {
-                int? before = _automationPrevBrightness;
-                if (rule.Restore && before is null)
-                {
-                    var cur = ScreenBrightness.Read();
-                    if (cur["level"] is JsonValue lv && lv.TryGetValue<int>(out var now)) before = now;
-                }
+                var before = _automationPrevBrightness ?? brightnessBefore;
                 var b = ScreenBrightness.Set(level);
                 if (Truthy(b["ok"]))
                 {
@@ -318,23 +341,6 @@ public sealed partial class AppState
             else errors.Add($"切换 CPU 配置到 {cpu} 失败：" + (Str(r["error"]) ?? "未知原因"));
         }
 
-        // ---- Windows 电源计划（放在模式之后：显式指定的计划优先于模式联动切的那条）----
-        if (rule.PowerPlan is { } plan)
-        {
-            var before = CurrentPowerPlan();
-            if (!string.Equals(plan, before, StringComparison.OrdinalIgnoreCase))
-            {
-                var r = QControl.Hal.Sensors.PowerPlans.SetActive(plan);
-                if (Truthy(r["ok"]))
-                {
-                    if (planBefore is not null) _automationPrevPlan ??= planBefore;
-                    _automationAppliedPlan = plan;
-                    applied.Add($"power_plan={plan}");
-                }
-                else errors.Add("切换电源计划失败：" + (Str(r["error"]) ?? "未知原因"));
-            }
-        }
-
         _automationLastError = errors.Count > 0 ? string.Join("；", errors) : null;
         _automationLastEvent = $"{DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture)} apply {rule.Id}";
         Console.WriteLine(Loc.T($"[automation] 规则「{rule.Name}」生效：{string.Join(", ", applied)}"));
@@ -358,6 +364,19 @@ public sealed partial class AppState
                 if (res != AutoWrite.Done) errors.Add($"恢复模式到 {prevMode} 失败");
             }
 
+            // ---- 电源计划（放在模式之后：把模式联动改过的计划再按进入前的值还回去；
+            //      放在亮度之前：切计划会重放该计划的亮度索引，先切计划再还亮度才不会被覆盖）----
+            if (_automationPrevPlan is { } prevPlan && _automationAppliedPlan is { } appliedPlan
+                && (planAtExit is null || string.Equals(planAtExit, appliedPlan, StringComparison.OrdinalIgnoreCase)))
+            {
+                var cur = CurrentPowerPlan();
+                if (!string.Equals(cur, prevPlan, StringComparison.OrdinalIgnoreCase))
+                {
+                    var r = QControl.Hal.Sensors.PowerPlans.SetActive(prevPlan);
+                    if (!Truthy(r["ok"])) errors.Add("恢复电源计划失败：" + (Str(r["error"]) ?? "未知原因"));
+                }
+            }
+
             // ---- 屏幕亮度（只有当前仍是我们调成的那个值才还回去）----
             if (_automationPrevBrightness is { } prevBrightness)
             {
@@ -368,18 +387,6 @@ public sealed partial class AppState
                 {
                     var r = ScreenBrightness.Set(prevBrightness);
                     if (!Truthy(r["ok"])) errors.Add("恢复亮度失败：" + (Str(r["error"]) ?? "未知原因"));
-                }
-            }
-
-            // ---- 电源计划（放在模式之后：把模式联动改过的计划再按进入前的值还回去）----
-            if (_automationPrevPlan is { } prevPlan && _automationAppliedPlan is { } appliedPlan
-                && (planAtExit is null || string.Equals(planAtExit, appliedPlan, StringComparison.OrdinalIgnoreCase)))
-            {
-                var cur = CurrentPowerPlan();
-                if (!string.Equals(cur, prevPlan, StringComparison.OrdinalIgnoreCase))
-                {
-                    var r = QControl.Hal.Sensors.PowerPlans.SetActive(prevPlan);
-                    if (!Truthy(r["ok"])) errors.Add("恢复电源计划失败：" + (Str(r["error"]) ?? "未知原因"));
                 }
             }
 
