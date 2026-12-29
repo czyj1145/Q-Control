@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using QControl.Core.Automation;
 using QControl.Core.Localization;
+using QControl.Hal.Msr;
 using QControl.Hal.Sys;
 
 namespace QControl.App;
@@ -25,6 +26,10 @@ namespace QControl.App;
 /// </summary>
 public sealed partial class AppState
 {
+    /// <summary>每几拍扫一次进程表（插电 1 秒/拍、电池 2 秒/拍 ⇒ 2~4 秒一次）。</summary>
+    private const int AutomationTickEvery = 2;
+    private int _automationTick;
+
     private readonly AutomationEngine _automation = new();
     /// <summary>跨线程（采样拍 / HTTP 配置写入）保护引擎与「当前生效规则」记账。</summary>
     private readonly object _automationGate = new();
@@ -107,7 +112,7 @@ public sealed partial class AppState
         }
     }
 
-    /// <summary>由 <see cref="WatchProcessLink"/> 的采样拍调用（约每 2 拍一次）。</summary>
+    /// <summary>由采样循环调用（每 <see cref="AutomationTickEvery"/> 拍一次真扫进程表）。</summary>
     private void WatchAutomation(string? currentMode)
     {
         // 配置被关闭 / 删除 / 改动：先按旧规则还档（挂在采样线程里做，和正常退出走同一条通道）。
@@ -309,6 +314,14 @@ public sealed partial class AppState
         _automationPrevPlan = null;
         _automationAppliedPlan = null;
         lock (_automationGate) _automationActiveRule = null;
+    }
+
+    /// <summary>只认文件名：拿进程名就够，避免为了取路径去做昂贵的 MainModule 访问。</summary>
+    private static List<string> RunningProcessNames()
+    {
+        // 复用 Toolhelp 快照，避免为每个进程创建 Process 和线程信息对象。
+        try { return ThrottleStopGuard.ProcessNames(); }
+        catch { return []; } // 枚举失败仍按这一拍没命中处理
     }
 
     /// <summary>当前 Windows 电源计划 GUID（小写 D 格式；读不到给 null）。</summary>

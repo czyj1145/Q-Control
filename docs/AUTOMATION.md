@@ -49,14 +49,13 @@
 每条规则至少要有一个动作（`mode` / `brightness` / `cpu_config` / `power_plan`）。
 规则不会直接读写 EC：模式切换复用 `SwitchModeForAuto`（管理员、总闸、机型校验、arm、回读、
 温控保护全部保留），亮度复用 `ScreenBrightness.Set`，CPU 配置复用 `SetActiveCpuConfig`，
-电源计划复用 `PowerPlans.SetActive`；不写 `perf.last_mode`，也不占用拔电 / 进程联动共用的
+电源计划复用 `PowerPlans.SetActive`；不写 `perf.last_mode`，也不动拔电自动切档的
 `auto-switch.json`。写入失败只记录 `last_error` 与日志，不反复重试。未知字段会被忽略（兼容旧配置与手写 JSON）。
 
 动作按固定顺序执行：模式 → 亮度 → CPU 配置 → 电源计划。
 
-**与旧版「进程联动」（`presets.perf.link`）的关系**：两者共用同一个采样拍，
-自定义自动化一旦有规则生效，旧版进程联动会让位，避免同一拍里先后写模式互相覆盖；
-自动化退出后旧版联动照常恢复。想完全由自定义规则接管，建议关掉旧版进程联动。
+> 历史配置里若还留着 `presets.perf.link`（旧版进程联动，无界面、默认关闭），会被直接忽略；
+> 其残留的 `auto-switch.json` 中 `reason="link"` 账目开机时作废。进程类自动切换统一改用本页规则。
 
 ### 与「跟随性能模式」、TS / XTU 的关系
 

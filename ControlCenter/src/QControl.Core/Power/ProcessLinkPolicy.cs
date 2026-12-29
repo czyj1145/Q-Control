@@ -1,15 +1,10 @@
 namespace QControl.Core.Power;
 
 /// <summary>
-/// 「自动切档」的判定规则（纯逻辑，单测直接打这里）。
-///
-/// 两种自动切档共用同一套状态机：
-///   · 拔插电源（`presets.perf.auto_office_on_battery`）—— 真源在 <see cref="PowerModePolicy"/>；
-///   · 进程联动（`presets.perf.link`）—— 指定进程在跑就切到目标档，退出就还回去。
-///
-/// 为什么要有"连续 N 拍"而不是一看到就切：游戏启动器/更新器会反复开关子进程，
-/// 单拍判定会让档位在两三秒里来回跳（用户感知就是"风扇忽快忽慢"）。
-/// 进入要快（10 秒内必须切过去，否则加载画面都过了），退出要慢（游戏退了可能马上重开）。
+/// 进程名归一与「自动切档是否该还回原档」的纯判定（可单测）。
+/// 两处共用：
+///   · 自定义自动化规则（<c>presets.perf.automation</c>）的进程匹配；
+///   · 拔电自动切档（<c>presets.perf.auto_office_on_battery</c>）开机崩溃恢复的还档判定。
 /// </summary>
 public static class ProcessLinkPolicy
 {
@@ -40,12 +35,6 @@ public static class ProcessLinkPolicy
         if (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) n = n[..^4];
         return n.Trim();
     }
-
-    /// <summary>连续命中够久就该切过去。</summary>
-    public static bool ShouldActivate(int consecutiveOn, int holdOnTicks) => consecutiveOn >= Math.Max(1, holdOnTicks);
-
-    /// <summary>连续未命中够久才恢复（防"退到主菜单又进游戏"这种反复）。</summary>
-    public static bool ShouldRestore(int consecutiveOff, int holdOffTicks) => consecutiveOff >= Math.Max(1, holdOffTicks);
 
     /// <summary>
     /// 恢复目标：只在"当前档位还是我们自己切过去的那一档"时才恢复。

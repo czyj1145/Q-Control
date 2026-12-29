@@ -1264,8 +1264,7 @@ public sealed partial class AppState : IDisposable
                 // 挂在采样这一拍上 —— 它就是"每秒走一次的时钟"，且关着界面也照样走。
                 try { WatchPowerSource(snap); } catch { /* 自动切档不许影响采样 */ }
 
-                // 进程联动 + 自动切档的崩溃恢复（presets.perf.link / auto-switch.json）。
-                // 与拔电切档同一个时钟：关着界面也照样跑，进程表每 2 拍（≈2~4 秒）扫一次。
+                // 自动切档的崩溃恢复（auto-switch.json）：只认拔电那笔账，开机补一次。
                 var perfMode = Str((snap["perf"] as JsonObject)?["mode"]);
                 // 这一拍的供电形态：两条开机恢复路径都要用它（拔电那笔账只在还插着电时
                 // 才该撤销，见 RestoreAutoStateOnStartup）。
@@ -1290,9 +1289,9 @@ public sealed partial class AppState : IDisposable
                 // 按**所选 CPU 配置**套用功耗墙 + 六路欠压（2026-11-29 起与系统模式脱钩）：
                 // 采样线程只看 `presets.cpu.active`，切系统模式不会碰 MSR。
                 try { WatchCpuConfig(); } catch { /* 套用不许影响采样 */ }
-                if (++_linkTick % LinkTickEvery == 0)
+                if (++_automationTick % AutomationTickEvery == 0)
                 {
-                    try { WatchProcessLink(perfMode); } catch { /* 联动不许影响采样 */ }
+                    try { WatchAutomation(perfMode); } catch { /* 自动化规则不许影响采样 */ }
                 }
 
                 // 键盘背光自动熄灭（presets.light）：闲置 / 锁屏判定挂在这一拍，

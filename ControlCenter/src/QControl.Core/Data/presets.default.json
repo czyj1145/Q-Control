@@ -107,11 +107,6 @@
  "perf": {
   "auto_office_on_battery": true,
   "follow_power_plan": true,
-  "link": {
-   "enabled": false,
-   "target": "game",
-   "processes": []
-  },
   "last_mode": null,
   "modes": {
    "beast": {

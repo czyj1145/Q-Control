@@ -210,22 +210,6 @@ public class AutomationTests
     }
 
     [Fact]
-    public void 自动化生效期间压制旧版进程联动()
-    {
-        var cfg = Cfg("""{"enabled":true,"rules":[{"id":"r1","then":{"mode":"game"},"restore":true}]}""");
-        var engine = new AutomationEngine();
-        Assert.False(engine.SuppressLegacyLink);
-        engine.Tick(cfg, null, []);
-        Assert.False(engine.SuppressLegacyLink);           // 防抖未满，规则尚未生效
-        Assert.Equal(AutomationDecisionKind.Apply, engine.Tick(cfg, null, []).Kind);
-        Assert.True(engine.SuppressLegacyLink);            // 生效期间旧版联动让位
-
-        var off = engine.Tick(new AutomationConfig(false, cfg.Rules), null, []);
-        Assert.Equal(AutomationDecisionKind.Restore, off.Kind);
-        Assert.False(engine.SuppressLegacyLink);           // 退出后旧版联动恢复工作
-    }
-
-    [Fact]
     public void 动作相同但条件变化不影响保持判定()
     {
         var active = new AutomationRule("r1", "x", true, "any", ["a.exe"], "office", null, true);
