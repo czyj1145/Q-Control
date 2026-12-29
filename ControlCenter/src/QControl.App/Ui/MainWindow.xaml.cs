@@ -461,6 +461,7 @@ public partial class MainWindow : Window
         // 补回 WS_CAPTION：没有它 DWM 不播收栏动画（见 MainWindow.Caption.cs）。
         // 必须在安装最大化守卫之后 —— 那个钩子只关心 WM_GETMINMAXINFO，互不干扰。
         InstallCaptionGuard();
+        InstallResizePreview();
 
     }
 

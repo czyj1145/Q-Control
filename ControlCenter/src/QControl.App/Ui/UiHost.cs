@@ -1,6 +1,4 @@
 using System.Windows;
-using System.Windows.Interop;
-using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace QControl.App.Ui;
@@ -101,7 +99,6 @@ internal static class UiHost
 
     private static void Run(LocalApi api, string? page)
     {
-        try { RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly; } catch { }
         UiTheme.ResetPalette();
         var window = new MainWindow(api, page);
         window.Closed += (_, _) =>
