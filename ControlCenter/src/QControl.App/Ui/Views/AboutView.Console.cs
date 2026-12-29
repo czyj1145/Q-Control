@@ -328,7 +328,7 @@ public partial class AboutView
             var caption = Note(Loc.T(label));
             caption.Margin = new Thickness(0);
             caption.VerticalAlignment = VerticalAlignment.Center;
-            var root = new Border { Child = Row((1,caption),(1.8,value)), Visibility = Visibility.Collapsed,
+            var root = new Border { Child = parent == memory ? Pair(caption,value) : Row((1,caption),(1.8,value)), Visibility = Visibility.Collapsed,
                 MinHeight=36 };
             root.SetResourceReference(Border.BorderBrushProperty,"LineBrush");
             if (hint != null)
@@ -368,6 +368,10 @@ public partial class AboutView
             "界面进程中 .NET 对象占用的估算内存，可能包含尚未回收的对象。不含原生资源。");
         var threads = Diagnostic(memory,"线程数",
             "界面进程当前拥有的线程数量，包括正在运行和等待的线程。");
+        privateWorking.Value.SetResourceReference(TextBlock.ForegroundProperty,"AccBrush");
+        privateWorking.Value.FontSize = 16;
+        var sample = Note("");
+        sample.ToolTip = Loc.T("界面进程 ID 和本次采样时间。点击刷新诊断可重新读取。");
         void ReadProcess()
         {
             using var process = System.Diagnostics.Process.GetCurrentProcess();
@@ -377,6 +381,7 @@ public partial class AboutView
             privateBytes.Set($"{process.PrivateMemorySize64 / 1048576.0:F1} MiB");
             heap.Set($"{GC.GetTotalMemory(false) / 1048576.0:F1} MiB");
             threads.Set(process.Threads.Count.ToString());
+            sample.Text = $"PID {process.Id}  ·  {DateTime.Now:HH:mm:ss}";
         }
         Button Command(string name,RoutedEventHandler? click=null)
         {
@@ -402,6 +407,7 @@ public partial class AboutView
         void ShowProcess(bool show)
         {
             if (show) ReadProcess();
+            sample.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             refresh.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             environment.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
             memory.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
@@ -410,10 +416,12 @@ public partial class AboutView
         }
         ShowProcess(false);
         var readout = Well(Column(environment,memory));
-        readout.MinHeight = 156;
+        // 两个选项卡预留相同高度，切换时下方操作按钮保持原位。
+        readout.MinHeight = memory.Children.Count * 36 + readout.Padding.Top + readout.Padding.Bottom;
         readout.Margin = new Thickness(0,5,0,6);
-        var diagnostics = layout.Section(Loc.T("只读诊断"),Icons.Sys,null,
-            Inline(runtimeTab,processTab),readout,Inline(refresh,CopyResults(environment,memory)));
+        var diagnostics = layout.Section(Loc.T("只读诊断"),Icons.Sys,sample,
+            new WrapPanel { Children = { runtimeTab,processTab } },readout,
+            new WrapPanel { Children = { refresh,CopyResults(environment,memory) } });
         var monitor = Well(channel);
         monitor.Margin = new Thickness(0,5,0,6);
         monitor.MinHeight = 156;

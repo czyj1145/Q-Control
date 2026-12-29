@@ -3467,6 +3467,7 @@
     "通信通道": "Channel",
     "写入总闸": "Master write switch",
     "私有工作集": "Private working set",
+    "界面进程 ID 和本次采样时间。点击刷新诊断可重新读取。": "UI process ID and sample time. Select Refresh diagnostics to read the values again.",
     "界面进程独占的物理内存。最接近任务管理器“进程”页中该进程的“内存”，不含后台进程。": "Physical memory used only by the UI process. Closest to Memory for this process on Task Manager’s Processes tab. Excludes background processes.",
     "界面进程当前使用的物理内存，包括私有工作集和可与其他进程共享的部分。": "Physical memory currently used by the UI process, including its private working set and pages that can be shared with other processes.",
     "系统为界面进程单独承诺的内存总量，其中一部分可能不在物理内存中。": "Memory committed exclusively to the UI process. Some of it may be outside physical memory.",
