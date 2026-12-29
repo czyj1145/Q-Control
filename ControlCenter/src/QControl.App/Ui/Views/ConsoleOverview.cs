@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using QControl.App.Http.Contract;
 using QControl.App.Osd;
 using QControl.App.Ui.Controls;
@@ -1039,23 +1040,84 @@ internal sealed class ConsoleOverview : UserControl
         private sealed class SignalBackdrop : FrameworkElement
         {
             private int _profile;
-            private readonly StreamGeometry?[] _waves = new StreamGeometry?[32];
-            private readonly ScaleTransform _waveScale = new();
-            private System.Windows.Media.Imaging.RenderTargetBitmap? _image;
+            private WriteableBitmap? _image;
             private (Size Size, double Dpi, bool Light, int Profile) _imageKey;
 
-            // 保留当前档位的波形，窗口缩放只更新共用坐标变换。
-            private StreamGeometry BuildWave(double phase)
+            // 逐列计算折线覆盖率。先合成 32 条线，再乘纵向渐隐，避免交点过亮。
+            private void PaintWaves(WriteableBitmap image,
+                double width, double height, int offset, double scale, bool light)
             {
-                var line = new StreamGeometry { Transform = _waveScale };
-                using var path = line.Open();
-                for (int x=0;x<=120;x++)
+                int rows = image.PixelHeight;
+                // 分块写入，临时数组控制在 64 KiB 以内。
+                int columns = Math.Max(1,16384 / rows);
+                var pixels = System.Buffers.ArrayPool<int>.Shared.Rent(columns * rows);
+                Span<double> y = stackalloc double[32];
+                Span<double> slope = stackalloc double[32];
+                Span<double> radius = stackalloc double[32];
+                var start = light ? Color.FromRgb(37,120,155) : Color.FromRgb(129,196,221);
+                var mid = light ? Color.FromRgb(98,116,154) : Color.FromRgb(195,199,177);
+                var stop = light ? Color.FromRgb(117,72,184) : Color.FromRgb(185,168,226);
+                double fade = light ? .25 : .54;
+                image.Lock();
+                try
                 {
-                    double y = 160+phase*58+(28+_profile*9)*Math.Sin(x*.108+phase*2.6)+15*Math.Cos(x*.195-phase*3);
-                    if (x == 0) path.BeginFigure(new Point(x,y),false,false);
-                    else path.LineTo(new Point(x,y),true,false);
+                    int segment = -1;
+                    for (int left=0;left<image.PixelWidth;left+=columns)
+                    {
+                        int count = Math.Min(columns,image.PixelWidth-left);
+                        Array.Clear(pixels,0,count*rows);
+                        for (int col=0;col<count;col++)
+                        {
+                            double x = (left+col+.5)/width;
+                            double u = x*120;
+                            if ((int)u != segment)
+                            {
+                                segment = (int)u;
+                                for (int i=0;i<32;i++)
+                                {
+                                    double phase = i/31.0;
+                                    double Wave(int t) => (160+phase*58+(28+_profile*9)*Math.Sin(t*.108+phase*2.6)
+                                        +15*Math.Cos(t*.195-phase*3))*height/220-offset;
+                                    y[i] = Wave(segment);
+                                    slope[i] = Wave(segment+1)-y[i];
+                                    double dy = slope[i]*120/width;
+                                    radius[i] = .55*scale*Math.Sqrt(1+dy*dy);
+                                }
+                            }
+                            for (int i=0;i<32;i++)
+                            {
+                                double center = y[i]+slope[i]*(u-segment);
+                                double opacity = (light ? .76 : .48)*(.18+.44*i/31);
+                                double reach = radius[i]+.5;
+                                int end = Math.Min(rows,(int)Math.Ceiling(center+radius[i]));
+                                for (int row=Math.Max(0,(int)(center-radius[i]));row<end;row++)
+                                {
+                                    double coverage = Math.Clamp(reach-Math.Abs(row+.5-center),0,1);
+                                    ref int a = ref pixels[row*count+col];
+                                    a += (int)((255-a)*coverage*opacity+.5);
+                                }
+                            }
+                            var color = x<.5 ? start : mid;
+                            var next = x<.5 ? mid : stop;
+                            double t = x<.5 ? 2*x : 2*x-1;
+                            int Blend(byte a,byte b) => (int)(a+(b-a)*t+.5);
+                            int r = Blend(color.R,next.R), g = Blend(color.G,next.G), b = Blend(color.B,next.B);
+                            for (int row=0;row<rows;row++)
+                            {
+                                ref int pixel = ref pixels[row*count+col];
+                                if (pixel==0) continue;
+                                int a = (int)(pixel*Math.Clamp(((row+offset+.5)/height-fade)/(1-fade),0,1)+.5);
+                                pixel = (a<<24) | ((r*a+127)/255<<16) | ((g*a+127)/255<<8) | (b*a+127)/255;
+                            }
+                        }
+                        image.WritePixels(new Int32Rect(left,0,count,rows),pixels,count*4,0);
+                    }
                 }
-                return line;
+                finally
+                {
+                    image.Unlock();
+                    System.Buffers.ArrayPool<int>.Shared.Return(pixels);
+                }
             }
 
             internal int Profile
@@ -1064,7 +1126,6 @@ internal sealed class ConsoleOverview : UserControl
                 {
                     if (_profile == value) return;
                     _profile = value;
-                    Array.Clear(_waves);
                     InvalidateVisual();
                 }
             }
@@ -1095,61 +1156,23 @@ internal sealed class ConsoleOverview : UserControl
                 for (int i=0;i<8;i++) dc.DrawLine(stripe,new Point(w-82+i*7,5),new Point(w-79+i*7,0));
 
                 var light = UiTheme.Palette == UiPalette.Light;
-                // 32 条曲线叠加透明蒙版会产生大块中间缓冲。只栅格化可见波形，
-                // 保留当前尺寸的一张图。网格、仪表和实时数据仍由 WPF 独立绘制。
                 var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+                // 超大窗口按像素预算限制背景缓存，不改变控件和读数的分辨率。
+                scale = Math.Min(scale,Math.Sqrt(1048576/(w*h*.61)));
                 var key = (RenderSize,scale,light,_profile);
-                // 最低纵坐标为 (160 - 46 - 15) / 220，暗色蒙版从 54% 开始。
-                var offset = Math.Floor(h * (light ? .4 : .54) * scale) / scale;
+                int offset = (int)(h*(light ? .4 : .54)*scale);
                 if (_image == null || _imageKey != key)
                 {
-                    // 开窗时滚动条和读数会改变几次布局，按小块取整后可复用同一缓冲。
-                    var width = Math.Ceiling(w * scale / 64) * 64;
-                    var height = Math.Ceiling((h - offset) * scale / 16) * 16;
-                    if (width * height > 1024 * 1024)
-                    {
-                        _image = null;
-                        DrawWaves(dc,w,h,light);
-                        return;
-                    }
-                    var visual = new DrawingVisual();
-                    using (var target = visual.RenderOpen())
-                    {
-                        target.PushTransform(new TranslateTransform(0,-offset));
-                        DrawWaves(target,w,h,light);
-                        target.Pop();
-                    }
+                    int width = (int)Math.Ceiling(w*scale);
+                    int height = (int)Math.Ceiling(h*scale)-offset;
                     if (_image == null || _image.PixelWidth != width || _image.PixelHeight != height ||
                         _imageKey.Dpi != scale)
-                        _image = new System.Windows.Media.Imaging.RenderTargetBitmap(
-                            (int)width,(int)height,96*scale,96*scale,PixelFormats.Pbgra32);
-                    else
-                        _image.Clear();
-                    _image.Render(visual);
+                        _image = new WriteableBitmap(
+                            width,height,96*scale,96*scale,PixelFormats.Pbgra32,null);
+                    PaintWaves(_image,w*scale,h*scale,offset,scale,light);
                     _imageKey = key;
                 }
-                dc.DrawImage(_image,new Rect(0,offset,_image.Width,_image.Height));
-            }
-
-            private void DrawWaves(DrawingContext dc,double w,double h,bool light)
-            {
-                var brush = new LinearGradientBrush(light ? Color.FromRgb(37,120,155) : Color.FromRgb(129,196,221),
-                    light ? Color.FromRgb(117,72,184) : Color.FromRgb(185,168,226),0.0);
-                brush.GradientStops.Add(new GradientStop(light ? Color.FromRgb(98,116,154) : Color.FromRgb(195,199,177),.5));
-                dc.PushOpacityMask(new LinearGradientBrush(Colors.Transparent,Colors.White,90)
-                    { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0,h*(light ? .25 : .54)),EndPoint = new Point(0,h) });
-                var pen = new Pen(brush,1.1);
-                _waveScale.ScaleX = w/120;
-                _waveScale.ScaleY = h/220;
-                for (int i=0;i<_waves.Length;i++)
-                {
-                    var phase = i/(double)(_waves.Length-1);
-                    var line = _waves[i] ??= BuildWave(phase);
-                    dc.PushOpacity((light ? .76 : .48)*(.18+.44*phase));
-                    dc.DrawGeometry(null,pen,line);
-                    dc.Pop();
-                }
-                dc.Pop();
+                dc.DrawImage(_image,new Rect(0,offset/scale,_image.Width,_image.Height));
             }
         }
     }
