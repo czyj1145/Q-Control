@@ -247,8 +247,8 @@ internal sealed class HotkeyService : IDisposable
         if (!_cbwmi.Start(OnCbwmiEvent))
         {
             _cbwmiError = _cbwmi.LastError;
-            Console.Error.WriteLine(Loc.T($"[hotkey] 摄像头键订阅失败（{CbwmiClass}）：{_cbwmiError}")
-                                    + Loc.T(" —— 摄像头物理键不会有反应，其余 FN 组合键不受影响"));
+            Console.Error.WriteLine(Loc.T($"[hotkey] Fn 锁与强冷事件订阅失败（{CbwmiClass}）：{_cbwmiError}")
+                                    + Loc.T(" —— Fn 锁与强冷状态无法同步"));
         }
 
         // 基线在后台建：两次 EC 读约 0.9s，不能挡在启动路径上
@@ -728,7 +728,7 @@ internal sealed class HotkeyService : IDisposable
     ///
     /// <para>
     /// 所以这里改成看**这一位有没有变**：`Dat5` 只随摄像头键翻，触控板/麦克风/FnLock
-    /// 那一族事件不动它。变了就是摄像头键，目标状态 = 1 开 / 2 关。
+    /// 那一族事件不动它。变化只用于识别按键，切换以 Windows 的实际设备状态为准。
     /// 每次仍打 `[camera]` 日志（b6 / 位的变化 / 设备在位），真机上分不清时靠它定位。
     /// </para>
     /// </summary>
@@ -750,7 +750,13 @@ internal sealed class HotkeyService : IDisposable
         // 一次按键抛 3~4 个事件，只处理第一个（缓存一更新，后面的自然走上面的快速否决）
         lock (_dedupeLock)
         {
-            if ((DateTime.UtcNow - _cameraAt).TotalMilliseconds < 600) return;
+            if ((DateTime.UtcNow - _cameraAt).TotalMilliseconds < 600)
+            {
+                // 600ms 内快速连按：这一拍不动作，但 EC 相机位已经翻过去了；
+                // 基线必须跟着走，否则下次按键会撞上 b6 == latch 的快速否决而没反应。
+                Interlocked.Exchange(ref _cameraLatch, b6);
+                return;
+            }
             _cameraAt = DateTime.UtcNow;
         }
         if (Interlocked.CompareExchange(ref _cameraBusy, 1, 0) != 0) return;
@@ -766,13 +772,14 @@ internal sealed class HotkeyService : IDisposable
 
     private void CameraKeyCore(byte b6)
     {
-        // 关键路径上**不读 EC**：`[6]` 在触发那一刻就等于 EC 的相机位（实测 8/8 次一致），
-        // 拿它直接当目标状态（1=开、2=关），设备操作走完再回头核对一次。
-        // 之前是先读 0x0202 → 再动设备，那一次往返就要 150~300ms（EC 有节流、还排在采样后面）。
-        var target = b6 == 1;
-        Interlocked.Exchange(ref _cameraLatch, b6);   // 先记下来：同一次按键的后续事件立刻走快速否决
-
-        var r = CameraSwitch.Set(target);
+        // 沿用每次按键的一次读取，改在切换之前做，读取失败不尝试操作设备。
+        var hw = _ec.ReadHardwareStatus();
+        if (hw["camera"] is not JsonValue v || !v.TryGetValue<uint>(out var c) || c > 0xFF) return;
+        // 基线一律同步到 EC 现场位：事件过期（c != b6）时不能把 latch 留在旧值，
+        // 否则下一次真按键会被「b6 == latch」快速否决吞掉；旧值等于 b6 则是同一次按键的重复事件。
+        if (Interlocked.Exchange(ref _cameraLatch, (int)c) == b6 || c != b6) return;
+        var r = CameraSwitch.Toggle();
+        var target = r["on"]?.GetValue<bool>() == true;
         var ok = r["ok"]?.GetValue<bool>() == true;
         Console.WriteLine($"[camera] {(target ? "启用" : "禁用")}：ok={ok} changed={r["changed"]} "
                           + Loc.T($"耗时={Environment.TickCount64 - _cameraT0}ms ")
@@ -781,22 +788,6 @@ internal sealed class HotkeyService : IDisposable
                                        : "操作失败：" + (r["error"]?.GetValue<string>() ?? "未知原因"),
                 ok ? (target ? "ok" : "off") : "warn");
 
-        // 后台核对：`[6]` 与 EC 位万一不一致（这版固件没见，但别的机型未可知），
-        // 以 EC 为准修正缓存并留一行日志 —— 不能把错当成"判据不成立"吞掉。
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                var hw = _ec.ReadHardwareStatus();
-                if (hw["camera"] is JsonValue v && v.TryGetValue<uint>(out var c) && c <= 0xFF
-                    && (int)c != b6)
-                {
-                    Console.WriteLine(Loc.T($"[camera] 注意：事件 [6]={b6} 与 EC 相机位={c} 不一致，以 EC 为准"));
-                    Interlocked.Exchange(ref _cameraLatch, (int)c);   // 0 = 后续一律放过
-                }
-            }
-            catch { /* 核对失败不影响本次操作 */ }
-        });
     }
 
     // ---------------------------------------------------------------- CBWMI：FN+1
