@@ -186,4 +186,34 @@ public class AutomationTests
         Assert.Equal(AutomationDecisionKind.Restore, d.Kind);
         Assert.Null(engine.ActiveRuleId);
     }
+
+    [Fact]
+    public void 配置重提时判断生效规则能否原样保持()
+    {
+        var active = new AutomationRule("r1", "打游戏", true, "any", [], "game", 80, true, "c2", null);
+
+        // 只改名称 / 条件 / 其它规则：动作与 restore 没变 → 保持生效，不丢「进入前的值」
+        var renamed = Cfg("""
+            {"enabled":true,"rules":[
+              {"id":"r1","name":"新名字","when":{"ac":"plugged"},"then":{"mode":"game","brightness":80,"cpu_config":"c2"},"restore":true},
+              {"id":"r2","then":{"mode":"office"}}
+            ]}
+            """);
+        Assert.True(renamed.KeepsActive(active));
+
+        // 关闭总开关、禁用规则、删除规则、改动作、改 restore → 都要先还档
+        Assert.False(Cfg("""{"enabled":false,"rules":[{"id":"r1","then":{"mode":"game","brightness":80,"cpu_config":"c2"},"restore":true}]}""").KeepsActive(active));
+        Assert.False(Cfg("""{"enabled":true,"rules":[{"id":"r1","enabled":false,"then":{"mode":"game","brightness":80,"cpu_config":"c2"},"restore":true}]}""").KeepsActive(active));
+        Assert.False(Cfg("""{"enabled":true,"rules":[{"id":"r2","then":{"mode":"game","brightness":80,"cpu_config":"c2"},"restore":true}]}""").KeepsActive(active));
+        Assert.False(Cfg("""{"enabled":true,"rules":[{"id":"r1","then":{"mode":"beast","brightness":80,"cpu_config":"c2"},"restore":true}]}""").KeepsActive(active));
+        Assert.False(Cfg("""{"enabled":true,"rules":[{"id":"r1","then":{"mode":"game","brightness":80,"cpu_config":"c2"},"restore":false}]}""").KeepsActive(active));
+    }
+
+    [Fact]
+    public void 动作相同但条件变化不影响保持判定()
+    {
+        var active = new AutomationRule("r1", "x", true, "any", ["a.exe"], "office", null, true);
+        var next = Cfg("""{"enabled":true,"rules":[{"id":"r1","when":{"ac":"unplugged","processes":["b.exe"]},"then":{"mode":"office"},"restore":true}]}""");
+        Assert.True(next.KeepsActive(active));
+    }
 }

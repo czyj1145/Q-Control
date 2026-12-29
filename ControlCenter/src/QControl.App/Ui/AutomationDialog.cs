@@ -616,7 +616,7 @@ internal sealed class AutomationDialog
         var name = _drafts[index].Name;
         var go = await UiDialog.ConfirmAsync(_window, Loc.T("删除自动化规则"),
             Loc.T($"确定删除规则「{name}」吗？") + "\n"
-            + Loc.T("删除后这条规则不再触发；已经按它改过的模式、亮度等不会自动还原。"),
+            + Loc.T("删除后这条规则不再触发；如果它正在生效且开启了「退出时恢复」，会先把改过的模式、亮度等还原。"),
             Loc.T("删除"), Loc.T("取消"), danger: true);
         if (!go || _closed || index >= _drafts.Count) return;
 

@@ -26,6 +26,12 @@ namespace QControl.App;
 public sealed partial class AppState
 {
     private readonly AutomationEngine _automation = new();
+    /// <summary>跨线程（采样拍 / HTTP 配置写入）保护引擎与「当前生效规则」记账。</summary>
+    private readonly object _automationGate = new();
+    /// <summary>当前生效的规则（记住它：配置被删/改后仍能按它的 restore 还档）。</summary>
+    private AutomationRule? _automationActiveRule;
+    /// <summary>配置改动要求下一拍先还档，再按新配置评估（硬件写入仍留在采样线程）。</summary>
+    private bool _automationRestorePending;
     private string? _automationPrevMode;
     private string? _automationAppliedMode;
     private int? _automationPrevBrightness;
@@ -40,11 +46,13 @@ public sealed partial class AppState
     public JsonObject AutomationState()
     {
         var cfg = ReadAutomationConfig();
+        string? activeId;
+        lock (_automationGate) activeId = _automation.ActiveRuleId;
         return new JsonObject
         {
             ["ok"] = true,
             ["enabled"] = cfg.Enabled,
-            ["active_rule_id"] = _automation.ActiveRuleId,
+            ["active_rule_id"] = activeId,
             ["last_event"] = _automationLastEvent,
             ["last_error"] = _automationLastError,
             ["rules"] = cfg.ToJson()["rules"]!.DeepClone(),
@@ -57,12 +65,27 @@ public sealed partial class AppState
         if (cfg is null) return new JsonObject { ["ok"] = false, ["error"] = error ?? "配置无效" };
         _model.Set(["perf", "automation"], cfg.ToJson());
         _model.Save();
-        _automationJson = null;
-        _automationCached = new AutomationConfig(false, []);
-        _automation.Reset();
-        ClearAutomationTracking();
-        _automationLastError = null;
-        _automationLastEvent = "config";
+        lock (_model.SyncRoot)
+        {
+            _automationJson = null;
+            _automationCached = new AutomationConfig(false, []);
+        }
+
+        lock (_automationGate)
+        {
+            var active = _automationActiveRule;
+            if (active is null || !cfg.KeepsActive(active))
+            {
+                // 关闭总开关、禁用 / 删除 / 改动生效中的规则：挂起还档，下一拍由采样线程按旧规则
+                // 把改过的模式、亮度等还回去（不在 HTTP 线程直接碰硬件）。
+                _automation.Reset();
+                _automationRestorePending = active is not null;
+            }
+            // active 仍被新配置原样保留（例如只改了名称或别的规则）：引擎与「进入前的值」都不动，
+            // 规则继续生效、退出时照常还档。
+            _automationLastError = null;
+            _automationLastEvent = "config";
+        }
         return AutomationState();
     }
 
@@ -87,6 +110,19 @@ public sealed partial class AppState
     /// <summary>由 <see cref="WatchProcessLink"/> 的采样拍调用（约每 2 拍一次）。</summary>
     private void WatchAutomation(string? currentMode)
     {
+        // 配置被关闭 / 删除 / 改动：先按旧规则还档（挂在采样线程里做，和正常退出走同一条通道）。
+        AutomationRule? pending;
+        lock (_automationGate)
+        {
+            pending = _automationRestorePending ? _automationActiveRule : null;
+            _automationRestorePending = false;
+        }
+        if (pending is not null)
+        {
+            if (pending.Restore) RestoreAutomation(pending, currentMode);
+            else ClearAutomation(pending);
+        }
+
         var cfg = ReadAutomationConfig();
         bool? plugged = null;
         if (_cache?["battery"] is JsonObject batt && batt["plugged"] is JsonValue pv)
@@ -96,17 +132,20 @@ public sealed partial class AppState
             ? RunningProcessNames()
             : [];
 
-        var d = _automation.Tick(cfg, plugged, running);
+        AutomationDecision d;
+        lock (_automationGate) d = _automation.Tick(cfg, plugged, running);
         if (d.Kind == AutomationDecisionKind.None) return;
 
         if (d.Kind == AutomationDecisionKind.Clear)
         {
-            if (d.Rule is { } cleared)
-            {
-                _automationLastEvent = $"{DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture)} clear {cleared.Id}";
-                Console.WriteLine(Loc.T($"[automation] 规则「{cleared.Name}」退出（不还档）"));
-            }
-            ClearAutomationTracking();
+            // d.Rule 为空 = 生效中的规则被从配置里删掉 / 整份配置被清掉（如手改 model.json、
+            // 恢复出厂）：用记住的旧规则决定是否还档。
+            var cleared = d.Rule;
+            if (cleared is null)
+                lock (_automationGate) cleared = _automationActiveRule;
+            if (cleared is { Restore: true }) RestoreAutomation(cleared, currentMode);
+            else if (cleared is not null) ClearAutomation(cleared);
+            else ClearAutomationTracking();
             return;
         }
 
@@ -117,6 +156,7 @@ public sealed partial class AppState
 
     private void ApplyAutomationRule(AutomationRule rule, string? currentMode)
     {
+        lock (_automationGate) _automationActiveRule = rule;
         var applied = new List<string>();
         var errors = new List<string>();
 
@@ -251,6 +291,13 @@ public sealed partial class AppState
         ClearAutomationTracking();
     }
 
+    private void ClearAutomation(AutomationRule cleared)
+    {
+        _automationLastEvent = $"{DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture)} clear {cleared.Id}";
+        Console.WriteLine(Loc.T($"[automation] 规则「{cleared.Name}」退出（不还档）"));
+        ClearAutomationTracking();
+    }
+
     private void ClearAutomationTracking()
     {
         _automationPrevMode = null;
@@ -261,6 +308,7 @@ public sealed partial class AppState
         _automationAppliedCpu = null;
         _automationPrevPlan = null;
         _automationAppliedPlan = null;
+        lock (_automationGate) _automationActiveRule = null;
     }
 
     /// <summary>当前 Windows 电源计划 GUID（小写 D 格式；读不到给 null）。</summary>

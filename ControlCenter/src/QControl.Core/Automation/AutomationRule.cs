@@ -17,7 +17,19 @@ public sealed record AutomationRule(
     int? Brightness,
     bool Restore,
     string? CpuConfig = null,
-    string? PowerPlan = null);
+    string? PowerPlan = null)
+{
+    /// <summary>
+    /// 动作与还档开关是否完全一致（名称、条件、启用状态不参与）。
+    /// 配置被重新提交时用来判断：当前生效的规则是否还能原样保持，不必先还档再重来。
+    /// </summary>
+    public bool SameEffects(AutomationRule other)
+        => string.Equals(Mode, other.Mode, StringComparison.Ordinal)
+           && Brightness == other.Brightness
+           && string.Equals(CpuConfig, other.CpuConfig, StringComparison.Ordinal)
+           && string.Equals(PowerPlan, other.PowerPlan, StringComparison.Ordinal)
+           && Restore == other.Restore;
+}
 
 /// <summary>
 /// 自动化规则配置（存在 <c>presets.perf.automation</c>）。
@@ -37,6 +49,18 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
     /// <summary>电源计划 GUID 归一成小写 D 格式；不是合法 GUID 给 null。</summary>
     private static string? GuidOrNull(string? raw)
         => raw is not null && Guid.TryParse(raw.Trim(), out var g) ? g.ToString("D") : null;
+
+    /// <summary>
+    /// 配置被整份替换后，当前生效的规则能否原样保持：新配置仍开启、同 id 的规则仍启用，
+    /// 且动作与 <c>restore</c> 都没变。为 false 时调用方应先按旧规则还档，再按新配置重新评估
+    /// （关闭总开关、禁用/删除/改动生效中的规则都属于这种）。
+    /// </summary>
+    public bool KeepsActive(AutomationRule active)
+    {
+        if (!Enabled) return false;
+        return Rules.FirstOrDefault(r => r.Id == active.Id) is { Enabled: true } next
+               && next.SameEffects(active);
+    }
 
     public static AutomationConfig Parse(JsonNode? node)
     {
