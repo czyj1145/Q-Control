@@ -113,15 +113,19 @@ internal static class UiRefreshSelfTest
             foreach (var value in values)
                 if (!visible.Contains(value)) throw new InvalidOperationException($"新版页面缺少读数 {value}");
         }
-        static void CheckBlocked(TextBlock note,params FrameworkElement[] areas)
+        static void CheckBlocked(TextBlock note,FrameworkElement[] areas,params FrameworkElement[] content)
         {
             var enabled = areas.Select(a => a.IsEnabled).ToArray();
+            var shaded = content.Select(EcBlockUi.GetShaded).ToArray();
             var visibility = note.Visibility;
             EcBlockUi.Apply(true,note,areas);
             if (note.Visibility != Visibility.Visible || areas.Any(a => a.IsEnabled || a.Opacity != 1))
                 throw new InvalidOperationException("原厂占用时应禁用写入，但不降低区域透明度");
+            if (EcBlockUi.GetShaded(note) || content.Any(c => !EcBlockUi.GetShaded(c)))
+                throw new InvalidOperationException("受限内容应整块置灰，原因说明保持正常");
             EcBlockUi.Apply(false,note,areas);
-            if (!areas.Select(a => a.IsEnabled).SequenceEqual(enabled))
+            if (!areas.Select(a => a.IsEnabled).SequenceEqual(enabled) ||
+                !content.Select(EcBlockUi.GetShaded).SequenceEqual(shaded))
                 throw new InvalidOperationException("解除占用后控件状态未恢复");
             note.Visibility = visibility;
         }
@@ -170,7 +174,8 @@ internal static class UiRefreshSelfTest
                     throw new InvalidOperationException("设置页应有一个全局恢复入口");
                 break;
             case CoolView cooling:
-                CheckBlocked(cooling.EcBlockNote,cooling.CurveGate,cooling.LockPanel,cooling.CurveBlock);
+                CheckBlocked(cooling.EcBlockNote,[cooling.CurveGate,cooling.LockPanel,cooling.CurveBlock],
+                    cooling.CurveGate,cooling.LockPanel,cooling.Editor,cooling.SlotsHost,cooling.CurveToolsRow);
                 if (PageControls(page).OfType<Button>().Count(b => Equals(b.Content,Loc.T("恢复风扇出厂"))) != 1)
                     throw new InvalidOperationException("散热页应有一个风扇恢复入口");
                 if (CoolView.SpeedPercent(2500,5000)!=50 || CoolView.SpeedPercent(6000,5000)!=100 ||
@@ -198,7 +203,8 @@ internal static class UiRefreshSelfTest
                 system.Update(status,fan);
                 break;
             case PerfView performance:
-                CheckBlocked(performance.EcBlockNote,performance.ModesHost);
+                CheckBlocked(performance.EcBlockNote,[performance.ModesHost,performance.GfxBlock],
+                    performance.ModesHost,performance.GfxBlock);
                 var renderPower = typeof(PerfView).GetMethod("RenderCpuPower", BindingFlags.Instance|BindingFlags.NonPublic)!;
                 var power = new LocalApi.CpuPowerInfo(true,45,80,false,false,null,null,null,null,null,null,null,true,"intel");
                 var panel = performance.CpuPanel;
@@ -247,7 +253,8 @@ internal static class UiRefreshSelfTest
                 if (sample.IsVisible) throw new InvalidOperationException("切回运行环境后仍显示内存采样时间");
                 break;
             case LightView lighting:
-                CheckBlocked(lighting.EcBlockNote,lighting.Ctl);
+                CheckBlocked(lighting.EcBlockNote,[lighting.Ctl],
+                    lighting.TabsHost,lighting.EffHost,lighting.HexText,lighting.Wheel);
                 static Color Ink(long effect,int zone,double seconds,int level=2)
                     => LightView.PreviewInk(effect,level,[255,100,32],zone,3,seconds);
                 if (Ink(3,0,0)==Ink(3,0,1.5) || Ink(6,0,0)==Ink(6,0,2) ||

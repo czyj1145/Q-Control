@@ -47,7 +47,6 @@ internal sealed class CurveEditor : FrameworkElement
 
     public CurveEditor()
     {
-        IsEnabledChanged += (_, _) => InvalidateVisual();
         // 可访问性：键盘可聚焦；方向键移动选中点，PageUp/PageDown 切换选中的点。
         Focusable = true;
         KeyboardNavigation.SetIsTabStop(this, true);
@@ -149,7 +148,7 @@ internal sealed class CurveEditor : FrameworkElement
 
         var grid = Frozen(p.Line);
         var label = Frozen(p.Dim);
-        var line = IsEnabled ? Frozen(p.Acc) : label;
+        var line = Frozen(p.Acc);
         var point = line;
         var dragColor = Frozen(p.Warn);
         var temp = Frozen(p.Warn);
@@ -243,7 +242,7 @@ internal sealed class CurveEditor : FrameworkElement
                     ctx.LineTo(new Point(XOf(a,sample.T),YOf(a,sample.D)),false,false);
                 ctx.LineTo(new Point(XOf(a,_points[^1].T),a.Y1),false,false);
             }
-            dc.DrawGeometry(new LinearGradientBrush(line.Color,Colors.Transparent,90) { Opacity = .23 },null,area);
+            dc.DrawGeometry(new LinearGradientBrush(p.Acc,Colors.Transparent,90) { Opacity = .23 },null,area);
         }
         dc.DrawGeometry(null, new Pen(line, 2.2), geo);
 

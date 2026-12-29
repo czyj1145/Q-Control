@@ -156,6 +156,9 @@ public partial class LightView
         {
             if (e.WidthChanged) Wheel.Width = Wheel.Height = Math.Clamp(e.NewSize.Width - 286,105,145);
         };
+        EcBlockUi.ShadeCard(preview,Ctl);
+        EcBlockUi.ShadeCard(effects,BrightSlider);
+        EcBlockUi.ShadeCard(colors,Wheel);
         Ctl.Children.Add(preview);
         Ctl.Children.Add(onlyBrightness ? effects : Row((1,effects),(1,colors)));
         Body.Children.Add(Ctl);

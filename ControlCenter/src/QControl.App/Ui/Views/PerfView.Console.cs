@@ -141,11 +141,12 @@ public partial class PerfView
         AutoHost.Margin = new Thickness(0,0,6,0);
         BrightBlock.Margin = new Thickness(18,0,0,0);
         var mode = layout.Section(Loc.T("系统性能模式"),Icons.Perf,PerfState,EcBlockNote,
-            ModesHost,ModesNote,Row((1,AutoHost),(1,BrightBlock)));
+            EcBlockUi.Shade(ModesHost,ModesHost),ModesNote,Row((1,AutoHost),(1,BrightBlock)));
         RebootRow.Child = Pair(RebootText,RebootCancel);
         GfxBlock.Children.Add(GfxHost);
         GfxBlock.Children.Add(RebootRow);
         var output = layout.Section(Loc.T("显卡输出"),Icons.Gpu,null,GfxBlock);
+        EcBlockUi.ShadeCard(output,GfxBlock);
         output.SetBinding(VisibilityProperty,new Binding("Visibility") { Source = GfxBlock });
         FollowPlanSwitch.Margin = new Thickness(8,0,0,0);
         FollowPlanRow.Children.Add(Inline(Note(Loc.T("跟随性能模式")),FollowPlanSwitch));

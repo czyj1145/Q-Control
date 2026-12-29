@@ -143,6 +143,7 @@ internal sealed class UiPalette
         res["BgBrush"] = Solid(Bg);
         res["BgGradBrush"] = new LinearGradientBrush(Bg, BgBottom, 90);
         res["PanelBrush"] = Solid(Panel);
+        res["DisabledVeilBrush"] = Solid(WithAlpha(Blend(Colors.Gray, Panel, .20), 0x78));
         res["Panel2Brush"] = Solid(Panel2);
         res["CardBrush"] = new LinearGradientBrush(Panel, CardBottom, 90);
         res["LineBrush"] = Solid(Line);

@@ -249,12 +249,8 @@ public partial class PerfView : UserControl
         UpdateReboot(status?.Reboot);
         ApplyCaps(status);
 
-        // 原厂占用 EC：三档按钮（写 0x0300）整块置灰 + 一句说明。
-        // ⚠️ 只动 ModesHost：CPU 调校走 MSR、电源计划走 powercfg，跟 EC 通道无关，原厂在跑也能用。
-        var blockedByVendor = status?.Ec?.Contended == true;
-        EcBlockUi.Apply(blockedByVendor, EcBlockNote, ModesHost);
-        // 显卡选项的禁用颜色由模板处理。
-        GfxBlock.IsEnabled = !blockedByVendor;
+        // 原厂占用时仅限制系统模式和显卡输出。CPU 调校与电源计划仍可使用。
+        EcBlockUi.Apply(status?.Ec?.Contended == true, EcBlockNote, ModesHost, GfxBlock);
 
         // 有没有电池只在**变化时**动一次（这段每秒都跑，每次改 Visibility 会连带重排）
         if (status?.Battery?.Present is { } present && present != _battPresent)

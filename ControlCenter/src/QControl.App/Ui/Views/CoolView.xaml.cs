@@ -77,7 +77,7 @@ public partial class CoolView : UserControl
     private int _ver;
     private DispatcherTimer? _saveTimer;
     private CurvePt[]? _shownPoints;
-    private (bool Follow,string? Fixed,string? Current,string? Locked,string? Edit,string Kind,bool Enabled)? _slotSelection;
+    private (bool Follow,string? Fixed,string? Current,string? Locked,string? Edit,string Kind)? _slotSelection;
     private readonly Dictionary<string,List<CurvePt>> _shownSlots = new();
     private string _capsSig = "";
     private Border? _saveBox;
@@ -883,8 +883,7 @@ public partial class CoolView : UserControl
         // 三档小折线显示的是**正在编辑的那一路**（cpu / gpu / sys）—— 与主画布同一条曲线，
         // 否则"编辑 GPU 曲线、小图却画 CPU"会让人以为改错地方了。
         var modes = Modes;
-        var enabled = SlotsHost.IsEnabled;
-        var selection = (_bindMode,_fixedMode,_status?.Perf?.Mode,_editLock,_editMode,_curveKind,enabled);
+        var selection = (_bindMode,_fixedMode,_status?.Perf?.Mode,_editLock,_editMode,_curveKind);
         var changed = _slotSelection != selection || _shownSlots.Count != modes.Length;
         foreach (var mode in modes)
         {
@@ -1010,29 +1009,24 @@ public partial class CoolView : UserControl
                 line.Children.Clear();
                 title.Width = double.NaN;
                 title.FontWeight = FontWeights.Bold;
-                title.SetResourceReference(TextBlock.ForegroundProperty,!enabled ? "DimBrush" : isEdit ? "ConsoleViolet" : hot ? "OkBrush" : "TxtBrush");
+                title.SetResourceReference(TextBlock.ForegroundProperty,isEdit ? "ConsoleViolet" : hot ? "OkBrush" : "TxtBrush");
                 nums.Text = pts.Count > 0 ? $"{pts.Min(pt=>pt.D)} – {pts.Max(pt=>pt.D)} %" : "";
                 nums.Margin = new Thickness(0,4,0,0);
                 nums.FontSize = 12;
-                row.SetResourceReference(Border.BackgroundProperty,enabled && isEdit ? "Acc2SoftBrush" : "Panel2Brush");
-                row.SetResourceReference(Border.BorderBrushProperty,!enabled ? (isEdit ? "DimBrush" : "LineBrush") : isEdit ? "ConsoleViolet" : hot ? "OkBrush" : "LineBrush");
+                row.SetResourceReference(Border.BackgroundProperty,isEdit ? "Acc2SoftBrush" : "Panel2Brush");
+                row.SetResourceReference(Border.BorderBrushProperty,isEdit ? "ConsoleViolet" : hot ? "OkBrush" : "LineBrush");
                 graph.Height = 36;
                 graph.MinWidth = 32;
                 graph.MaxWidth = 90;
                 graph.HorizontalAlignment = HorizontalAlignment.Right;
                 graph.Margin = new Thickness(2,0,0,0);
-                spark.SetResourceReference(ShapePath.StrokeProperty,enabled ? "AccBrush" : "DimBrush");
+                spark.SetResourceReference(ShapePath.StrokeProperty,"AccBrush");
                 actHost.Width = double.NaN;
                 actHost.Margin = new Thickness(5,0,0,0);
                 if (act.Children.Count > 0 && act.Children[0] is Border { Child: TextBlock flag } badge)
                 {
                     badge.Margin = new Thickness(0);
                     badge.Padding = new Thickness(3,2,3,2);
-                    if (!enabled)
-                    {
-                        badge.SetResourceReference(Border.BackgroundProperty,"LineBrush");
-                        flag.SetResourceReference(TextBlock.ForegroundProperty,"DimBrush");
-                    }
                     flag.FontSize = 11;
                     flag.TextWrapping = TextWrapping.NoWrap;
                     flag.TextAlignment = TextAlignment.Center;

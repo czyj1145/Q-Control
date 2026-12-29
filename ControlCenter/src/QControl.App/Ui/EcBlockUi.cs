@@ -26,6 +26,36 @@ namespace QControl.App.Ui;
 /// </summary>
 internal static class EcBlockUi
 {
+    // 遮罩已覆盖整块内容时，子控件保留原有选中态和配色，不再叠加单控件的禁用色。
+    public static readonly DependencyProperty ShadedProperty = DependencyProperty.RegisterAttached(
+        "Shaded", typeof(bool), typeof(EcBlockUi), new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits));
+
+    public static bool GetShaded(DependencyObject element) => (bool)element.GetValue(ShadedProperty);
+
+    // 只在不透明底板上方绘制一层灰色。避免降低整个容器的 Opacity，露出窗口的点阵背景。
+    internal static Grid Shade(FrameworkElement content, UIElement source)
+    {
+        var veil = new Border { IsHitTestVisible = false };
+        veil.SetResourceReference(Border.BackgroundProperty, "DisabledVeilBrush");
+        var region = new Grid { Children = { content, veil } };
+        void Update()
+        {
+            veil.Visibility = source.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
+            if (source.IsEnabled) region.ClearValue(ShadedProperty);
+            else region.SetValue(ShadedProperty, true);
+        }
+        source.IsEnabledChanged += (_, _) => Update();
+        Update();
+        return region;
+    }
+
+    internal static void ShadeCard(Border card, UIElement source)
+    {
+        var body = (FrameworkElement)card.Child;
+        card.Child = null;
+        card.Child = Shade(body, source);
+    }
+
     /// <summary>
     /// 页面里那句常驻说明（三页共用同一份文案，别各写一句）。
     ///
