@@ -97,8 +97,7 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                 var mode = Str(then?["mode"])?.ToLowerInvariant();
                 if (mode is not null && !ModeNames.Contains(mode)) mode = null;
                 int? brightness = null;
-                if (then?["brightness"] is JsonValue bv && bv.TryGetValue<double>(out var bd)
-                    && double.IsFinite(bd) && bd >= 0 && bd <= 100)
+                if (Num(then?["brightness"]) is { } bd && bd >= 0 && bd <= 100)
                     brightness = (int)Math.Round(bd);
                 var cpuConfig = Str(then?["cpu_config"])?.Trim().ToLowerInvariant();
                 if (cpuConfig is not null && !CpuConfigNames.Contains(cpuConfig)) cpuConfig = null;
@@ -189,8 +188,7 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                     }
                     if (then.TryGetPropertyValue("brightness", out var bn) && bn is not null)
                     {
-                        if (bn is not JsonValue bv || !bv.TryGetValue<double>(out var bd)
-                            || !double.IsFinite(bd) || bd != Math.Round(bd) || bd < 0 || bd > 100)
+                        if (Num(bn) is not { } bd || bd != Math.Round(bd) || bd < 0 || bd > 100)
                         { error = $"{where}.then.brightness 只接受 0~100 的整数"; return null; }
                         brightness = (int)bd;
                     }
@@ -256,6 +254,20 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
 
     private static string? Str(JsonNode? node)
         => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    /// <summary>
+    /// 读 JSON 数值：内存 JsonObject 里存的是 CLR int/long/double，从文本解析的是 JsonElement，
+    /// 而 JsonValue.TryGetValue 不做数值类型转换 —— 两条路径都要接住，否则刚写进内存的亮度会被读成 null。
+    /// </summary>
+    private static double? Num(JsonNode? node)
+    {
+        if (node is not JsonValue v) return null;
+        if (v.TryGetValue<double>(out var d)) return double.IsFinite(d) ? d : null;
+        if (v.TryGetValue<long>(out var l)) return l;
+        if (v.TryGetValue<int>(out var i)) return i;
+        if (v.TryGetValue<decimal>(out var m)) return (double)m;
+        return null;
+    }
 }
 
 public enum AutomationDecisionKind { None, Apply, Restore, Clear }
