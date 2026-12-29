@@ -30,6 +30,18 @@ public class AutomationTests
         Assert.Equal(cfg.ToJson().ToJsonString(), again.ToJson().ToJsonString());
     }
 
+    [Fact]
+    public void 内存JsonObject里的整数亮度不丢()
+    {
+        // SetAutomationConfig 把 cfg.ToJson()（brightness 是 CLR int）直接放进 ModelStore，
+        // ReadAutomationConfig 不经过文本往返直接 Parse —— TryGetValue<double> 会静默失败。
+        var memory = Cfg("""{"enabled":true,"rules":[{"id":"r1","then":{"brightness":70}}]}""").ToJson();
+        Assert.Equal(70, AutomationConfig.Parse(memory).Rules[0].Brightness);
+        var strict = AutomationConfig.ParseStrict(memory, out var error);
+        Assert.Null(error);
+        Assert.Equal(70, strict!.Rules[0].Brightness);
+    }
+
     [Theory]
     [InlineData("""{"enabled":"yes"}""", "enabled")]
     [InlineData("""{"rules":[{"when":{"ac":"ac"},"then":{"mode":"game"}}]}""", "when.ac")]

@@ -528,7 +528,10 @@ internal sealed class AutomationDialog
         void SyncBright()
         {
             brightSlider.IsEnabled = brightSwitch.IsOn;
-            brightValue.Text = $"{(int)Math.Round(brightSlider.Value)}%";
+            var value = (int)Math.Round(brightSlider.Value);
+            brightValue.Text = $"{value}%";
+            // 草稿与开关状态同步落在交互时：保存只读 draft，避免控件状态在提交前被重置后静默丢掉亮度。
+            draft.Brightness = brightSwitch.IsOn ? value : null;
         }
         brightSlider.ValueChanged += (_, _) => SyncBright();
         brightSwitch.Click += (_, _) =>
@@ -581,7 +584,6 @@ internal sealed class AutomationDialog
             draft.Ac = (acCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "any";
             draft.Processes = AutomationDraft.SplitProcesses(procBox.Text);
             draft.Mode = (modeCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } m ? m : null;
-            draft.Brightness = brightSwitch.IsOn ? (int)Math.Round(brightSlider.Value) : null;
             draft.CpuConfig = (cpuCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } c ? c : null;
             draft.PowerPlan = (planCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } p
                 ? AutomationDraft.NormalizeGuid(p) : null;
