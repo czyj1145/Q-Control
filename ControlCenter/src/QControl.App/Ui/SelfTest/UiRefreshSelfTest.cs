@@ -194,6 +194,17 @@ internal static class UiRefreshSelfTest
                 Require("Test Model","test-id",Loc.T("已验证"));
                 if (!diagnostics.AdoptProgressBox.IsVisible || diagnostics.AdoptSegGrid.ColumnDefinitions.Count != 4)
                     throw new InvalidOperationException("采集进度条待机时不可见");
+                PageControls(page).OfType<Button>().Single(b => Equals(b.Content, Loc.T("进程内存")))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.UpdateLayout();
+                foreach (var label in new[] { "私有工作集", "工作集", "专用内存", "托管堆", "线程数" })
+                {
+                    if (label == "私有工作集" && AppState.PrivateWorkingSetMb() <= 0) continue;
+                    var metric = PageControls(page).OfType<Border>().Any(row => row.IsVisible &&
+                        row.ToolTip is TextBlock { Text.Length: > 0 } &&
+                        PageControls(row).OfType<TextBlock>().Any(t => t.Text == Loc.T(label)));
+                    if (!metric) throw new InvalidOperationException($"缺少内存读数或说明 {label}");
+                }
                 break;
             case LightView lighting:
                 static Color Ink(long effect,int zone,double seconds,int level=2)
