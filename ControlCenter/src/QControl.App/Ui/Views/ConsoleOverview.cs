@@ -1041,6 +1041,8 @@ internal sealed class ConsoleOverview : UserControl
             private int _profile;
             private readonly StreamGeometry?[] _waves = new StreamGeometry?[32];
             private readonly ScaleTransform _waveScale = new();
+            private System.Windows.Media.Imaging.RenderTargetBitmap? _image;
+            private (Size Size, double Dpi, bool Light, int Profile) _imageKey;
 
             // 保留当前档位的波形，窗口缩放只更新共用坐标变换。
             private StreamGeometry BuildWave(double phase)
@@ -1067,6 +1069,12 @@ internal sealed class ConsoleOverview : UserControl
                 }
             }
 
+            protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+            {
+                base.OnDpiChanged(oldDpi,newDpi);
+                InvalidateVisual();
+            }
+
             protected override void OnRender(DrawingContext dc)
             {
                 var w = ActualWidth;
@@ -1087,6 +1095,44 @@ internal sealed class ConsoleOverview : UserControl
                 for (int i=0;i<8;i++) dc.DrawLine(stripe,new Point(w-82+i*7,5),new Point(w-79+i*7,0));
 
                 var light = UiTheme.Palette == UiPalette.Light;
+                // 32 条曲线叠加透明蒙版会产生大块中间缓冲。只栅格化可见波形，
+                // 保留当前尺寸的一张图。网格、仪表和实时数据仍由 WPF 独立绘制。
+                var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+                var key = (RenderSize,scale,light,_profile);
+                // 最低纵坐标为 (160 - 46 - 15) / 220，暗色蒙版从 54% 开始。
+                var offset = Math.Floor(h * (light ? .4 : .54) * scale) / scale;
+                if (_image == null || _imageKey != key)
+                {
+                    // 开窗时滚动条和读数会改变几次布局，按小块取整后可复用同一缓冲。
+                    var width = Math.Ceiling(w * scale / 64) * 64;
+                    var height = Math.Ceiling((h - offset) * scale / 16) * 16;
+                    if (width * height > 1024 * 1024)
+                    {
+                        _image = null;
+                        DrawWaves(dc,w,h,light);
+                        return;
+                    }
+                    var visual = new DrawingVisual();
+                    using (var target = visual.RenderOpen())
+                    {
+                        target.PushTransform(new TranslateTransform(0,-offset));
+                        DrawWaves(target,w,h,light);
+                        target.Pop();
+                    }
+                    if (_image == null || _image.PixelWidth != width || _image.PixelHeight != height ||
+                        _imageKey.Dpi != scale)
+                        _image = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                            (int)width,(int)height,96*scale,96*scale,PixelFormats.Pbgra32);
+                    else
+                        _image.Clear();
+                    _image.Render(visual);
+                    _imageKey = key;
+                }
+                dc.DrawImage(_image,new Rect(0,offset,_image.Width,_image.Height));
+            }
+
+            private void DrawWaves(DrawingContext dc,double w,double h,bool light)
+            {
                 var brush = new LinearGradientBrush(light ? Color.FromRgb(37,120,155) : Color.FromRgb(129,196,221),
                     light ? Color.FromRgb(117,72,184) : Color.FromRgb(185,168,226),0.0);
                 brush.GradientStops.Add(new GradientStop(light ? Color.FromRgb(98,116,154) : Color.FromRgb(195,199,177),.5));
