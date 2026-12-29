@@ -219,6 +219,13 @@ public sealed partial class AppState
         // 自定义自动化与本联动共用同一个采样节拍；放在最前面，联动关掉也照常评估。
         try { WatchAutomation(currentMode); } catch { /* 自动化规则不影响采样 */ }
 
+        // 自定义自动化正在生效时，本联动让位：否则两条路径在同一拍里先后写档位，
+        // 后写的那个会覆盖前一个（表现为规则刚生效就被联动抢回去，退出时还档也对不上）。
+        lock (_automationGate)
+        {
+            if (_automation.SuppressLegacyLink) return;
+        }
+
         if (ReadProcessLink() is not { } link) return;
 
         // 功能关掉时：如果我们正按它切过档，就还回去（不然档位会永远停在目标档）
