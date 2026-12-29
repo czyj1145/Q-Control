@@ -1,0 +1,581 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using QControl.App.Http;
+using QControl.App.Http.Contract;
+using QControl.App.Ui.Controls;
+using QControl.App.Ui.Views;
+
+namespace QControl.App.Ui;
+
+/// <summary>
+/// 「自动化规则」弹窗（设置页 › 自动化 › 管理规则…）。
+///
+/// 沿用 <see cref="UiDialog"/> / <see cref="ReleaseNotesDialog"/> 的叠层做法：挂在主窗口
+/// Overlay 上（半透明遮罩 + DialogCard），Esc / 点遮罩关闭，不跑嵌套消息循环。
+/// 样式全部取自 Theme.xaml（console 主题下为方角、细线分隔），行布局复用
+/// <see cref="UiKit.MakeSetRow"/>，与设置页是同一套观感。
+///
+/// 两条纪律与设置页一致：
+///   · 开关点击不改本地状态，写完以 POST 回包（后端真值）重画 —— 失败时界面不会停在假状态；
+///   · 规则在弹窗里只是草稿：点「保存规则」才提交，本地先校验一遍，后端拒绝的原因也显示在表单里。
+/// </summary>
+internal sealed class AutomationDialog
+{
+    private readonly LocalApi _api;
+    private readonly MainWindow _window;
+    private readonly bool _openEditor;
+    private readonly Grid _mask;
+    private readonly Border _card;
+    private readonly StackPanel _root;
+    private readonly TaskCompletionSource _done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private AutomationDto? _state;
+    private List<AutomationDraft> _drafts = [];
+    private bool _loading = true;
+    private bool _busy;
+    private bool _closed;
+    private string? _error;
+
+    /// <summary>-1 = 规则列表；否则为正在编辑的下标（等于 _drafts.Count 表示新增）。</summary>
+    private int _editing = -1;
+    private AutomationDraft? _editingDraft;
+
+    private AutomationDialog(MainWindow window, LocalApi api, bool openEditor)
+    {
+        _window = window;
+        _api = api;
+        _openEditor = openEditor;
+
+        _mask = new Grid
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0)),
+            Focusable = true,          // 收 Esc
+        };
+        _card = new Border
+        {
+            Style = Style("DialogCard"),
+            MaxWidth = 640,
+            MinWidth = 520,
+            Padding = new Thickness(22, 18, 22, 18),
+        };
+        _root = new StackPanel();
+        _card.Child = _root;
+        _mask.Children.Add(_card);
+
+        // 点遮罩空白处：列表里 = 关闭；编辑中 = 退回列表（别让一次误点把刚填的表单丢掉）
+        _mask.MouseLeftButtonDown += (_, _) =>
+        {
+            if (_editing >= 0) BackToList();
+            else Close();
+        };
+        _card.MouseLeftButtonDown += (_, e) => e.Handled = true;
+        _mask.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape) return;
+            e.Handled = true;
+            if (_editing >= 0) BackToList();
+            else Close();
+        };
+    }
+
+    /// <summary>打开弹窗。<paramref name="openEditor"/> 只给截图用：直接进第一条规则的编辑表单。</summary>
+    public static Task ShowAsync(FrameworkElement ctx, LocalApi api, bool openEditor = false)
+        => Window.GetWindow(ctx) is MainWindow window
+            ? new AutomationDialog(window, api, openEditor).RunAsync()
+            : Task.CompletedTask;
+
+    private async Task RunAsync()
+    {
+        _window.Overlay.Children.Add(_mask);
+        _mask.Focus();
+        Render();
+        await LoadAsync();
+        await _done.Task;
+    }
+
+    private async Task LoadAsync()
+    {
+        AutomationDto? state = null;
+        try { state = await Task.Run(() => _api.Automation()); }
+        catch { /* 读不到就按失败态画，允许重试 */ }
+
+        await OnUiAsync(() =>
+        {
+            if (_closed) return;
+            _state = state;
+            _drafts = state?.Rules?.Select(AutomationDraft.From).ToList() ?? [];
+            _loading = false;
+            if (_openEditor && _drafts.Count > 0)
+            {
+                _editing = 0;
+                _editingDraft = _drafts[0].Clone();
+            }
+            Render();
+        });
+    }
+
+    /// <summary>
+    /// 显式回到界面线程：不依赖调用时已装好 <see cref="System.Threading.SynchronizationContext"/>
+    /// （截图 / 自检路径在 Dispatcher.Run 之前就打开弹窗，那时捕获不到同步上下文）。
+    /// </summary>
+    private Task OnUiAsync(Action action)
+        => _window.Dispatcher.CheckAccess() ? Run(action) : _window.Dispatcher.InvokeAsync(action).Task;
+
+    private Task<T> OnUiAsync<T>(Func<T> work)
+        => _window.Dispatcher.CheckAccess() ? Task.FromResult(work()) : _window.Dispatcher.InvokeAsync(work).Task;
+
+    private static Task Run(Action action)
+    {
+        action();
+        return Task.CompletedTask;
+    }
+
+    private void Close()
+    {
+        if (_closed) return;
+        _closed = true;
+        _window.Overlay.Children.Remove(_mask);
+        _done.TrySetResult();
+    }
+
+    private void BackToList()
+    {
+        _editing = -1;
+        _editingDraft = null;
+        _error = null;
+        Render();
+    }
+
+    // ================================================================ 渲染
+
+    private Style Style(string key) => (Style)_window.FindResource(key);
+
+    private TextBlock Note(string text, bool warn = false)
+    {
+        var block = new TextBlock
+        {
+            Text = text,
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 13,
+            Margin = new Thickness(0, 6, 0, 5),
+        };
+        block.SetResourceReference(TextBlock.ForegroundProperty, warn ? "WarnBrush" : "DimBrush");
+        return block;
+    }
+
+    private StackPanel Footer(params FrameworkElement[] buttons)
+    {
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 14, 0, 0),
+        };
+        for (var i = 0; i < buttons.Length; i++)
+        {
+            buttons[i].Margin = new Thickness(i == 0 ? 0 : 8, 0, 0, 0);
+            panel.Children.Add(buttons[i]);
+        }
+        return panel;
+    }
+
+    private Button Button(string text, string style, Action click)
+    {
+        var button = new Button { Content = text, Style = Style(style) };
+        button.Click += (_, _) => click();
+        return button;
+    }
+
+    private void Render()
+    {
+        _root.Children.Clear();
+        var editing = _editing >= 0 && _editingDraft is not null;
+
+        _root.Children.Add(new TextBlock
+        {
+            Text = Loc.T(editing ? (_editing < _drafts.Count ? "编辑规则" : "新增规则") : "自动化规则"),
+            Style = Style("DialogTitle"),
+        });
+        _root.Children.Add(new TextBlock
+        {
+            Text = editing
+                ? Loc.T("条件同时满足才会触发；动作至少设置一项。")
+                : Loc.T("按电源和进程条件自动切换性能模式或屏幕亮度。不涉及风扇和 EC 直写。"),
+            Style = Style("DialogBody"),
+            FontSize = 12,
+            Margin = new Thickness(0, 6, 0, 0),
+        });
+        var rule = new Border { Height = 1, Margin = new Thickness(0, 12, 0, 0) };
+        rule.SetResourceReference(Border.BackgroundProperty, "LineBrush");
+        _root.Children.Add(rule);
+
+        if (editing) BuildEditor();
+        else BuildList();
+
+        // 列表视图把焦点收回遮罩，Esc / 点遮罩随时可用（删规则确认框关掉后焦点会丢）；
+        // 编辑视图里焦点交给名称框（见 BuildEditor），不在这里抢。
+        if (!editing) _mask.Focus();
+    }
+
+    private void BuildList()
+    {
+        if (_loading)
+        {
+            _root.Children.Add(Note(Loc.T("读取中…")));
+            _root.Children.Add(Footer(Button(Loc.T("完成"), "DialogPrimaryButton", Close)));
+            return;
+        }
+
+        if (_state is null)
+        {
+            _root.Children.Add(Note(Loc.T("读取失败：后端可能还没就绪"), warn: true));
+            var retry = Button(Loc.T("重试"), "DialogGhostButton", () =>
+            {
+                _loading = true;
+                _state = null;
+                Render();
+                _ = LoadAsync();
+            });
+            var close = Button(Loc.T("关闭窗口"), "DialogPrimaryButton", Close);
+            _root.Children.Add(Footer(retry, close));
+            return;
+        }
+
+        // ---- 总开关 ----
+        var master = new SwitchButton { Style = Style("SwitchButton"), IsOn = _state.Enabled == true };
+        master.Click += async (_, _) => await ToggleMasterAsync(!master.IsOn);
+        _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Auto, Loc.T("启用自动化"),
+            Loc.T("关闭后所有规则暂停；已按规则改过的模式和亮度会按「退出时恢复」还原"), master).Root);
+
+        // ---- 运行态 ----
+        var active = _drafts.FirstOrDefault(r => r.Id == _state.ActiveRuleId);
+        var bits = new List<string>
+        {
+            active is not null ? Loc.T($"正在生效：{active.Name}") : Loc.T("当前没有生效的规则"),
+        };
+        if (!string.IsNullOrWhiteSpace(_state.LastEvent)) bits.Add(Loc.T($"最近事件：{_state.LastEvent}"));
+        var status = Note(string.Join(" · ", bits));
+        status.FontSize = 12;
+        status.Margin = new Thickness(0, 8, 0, 6);
+        _root.Children.Add(status);
+        if (!string.IsNullOrWhiteSpace(_state.LastError))
+            _root.Children.Add(Note(Loc.T($"上次失败：{_state.LastError}"), warn: true));
+
+        // ---- 规则列表 ----
+        var list = new StackPanel();
+        if (_drafts.Count == 0)
+        {
+            var head = Note(Loc.T("还没有规则"));
+            head.Margin = new Thickness(0, 0, 0, 4);
+            head.SetResourceReference(TextBlock.ForegroundProperty, "TxtBrush");
+            var hint = new TextBlock
+            {
+                Text = Loc.T("点击「新增规则」添加一条：满足条件时自动切换性能模式或屏幕亮度。"),
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 12,
+            };
+            hint.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
+            var empty = new Border
+            {
+                Padding = new Thickness(12, 12, 12, 12),
+                Margin = new Thickness(0, 4, 0, 4),
+                Child = new StackPanel { Children = { head, hint } },
+            };
+            empty.SetResourceReference(Border.BackgroundProperty, "Panel2Brush");
+            list.Children.Add(empty);
+        }
+        else
+        {
+            for (var i = 0; i < _drafts.Count; i++)
+            {
+                var index = i;
+                var draft = _drafts[i];
+                var toggle = new SwitchButton
+                {
+                    Style = Style("SwitchButton"),
+                    IsOn = draft.Enabled,
+                    ToolTip = Loc.T("启用这条规则"),
+                };
+                toggle.Click += async (_, _) => await ToggleRuleAsync(index, !toggle.IsOn);
+                System.Windows.Automation.AutomationProperties.SetName(toggle, Loc.T("启用这条规则") + " · " + draft.Name);
+                var edit = Button(Loc.T("编辑"), "MiniButton", () =>
+                {
+                    _editing = index;
+                    _editingDraft = _drafts[index].Clone();
+                    _error = null;
+                    Render();
+                });
+                var del = Button(Loc.T("删除"), "MiniButtonDanger", () => _ = DeleteAsync(index));
+                var tools = ConsoleLayout.Inline(toggle, edit, del);
+
+                var summary = (draft.Id == _state.ActiveRuleId ? Loc.T("生效中") + " · " : "") + draft.Describe();
+                list.Children.Add(UiKit.MakeSetRow(_window, null, draft.Name, summary, tools).Root);
+            }
+        }
+
+        var scroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = false,
+            Margin = new Thickness(0, 6, 0, 0),
+            MaxHeight = Math.Clamp(_window.ActualHeight > 0 ? _window.ActualHeight * 0.42 : 260, 160, 340),
+            Content = list,
+        };
+        _root.Children.Add(scroll);
+
+        var add = new Button
+        {
+            Content = Loc.T("新增规则"),
+            Style = Style("MiniButton"),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 8, 0, 0),
+        };
+        add.Click += (_, _) =>
+        {
+            _editing = _drafts.Count;
+            _editingDraft = AutomationDraft.New(_drafts);
+            _error = null;
+            Render();
+        };
+        _root.Children.Add(add);
+
+        if (_error is { Length: > 0 }) _root.Children.Add(Note(_error, warn: true));
+
+        _root.Children.Add(Footer(Button(Loc.T("完成"), "DialogPrimaryButton", Close)));
+    }
+
+    private TextBox Input(string text, double width)
+    {
+        var box = new TextBox
+        {
+            Text = text,
+            Style = Style("PointInput"),
+            Width = width,
+            Height = 30,
+            FontSize = 13,
+            Padding = new Thickness(8, 3, 8, 3),
+            TextAlignment = TextAlignment.Left,
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+        return box;
+    }
+
+    private ComboBox Combo(IReadOnlyList<(string Key, string Label)> items, string selected)
+    {
+        var combo = new ComboBox { Style = Style("Select"), MinWidth = 132 };
+        foreach (var (key, label) in items)
+            combo.Items.Add(new ComboBoxItem { Content = label, Tag = key });
+        foreach (var item in combo.Items.OfType<ComboBoxItem>())
+        {
+            if ((string?)item.Tag != selected) continue;
+            combo.SelectedItem = item;
+            break;
+        }
+        return combo;
+    }
+
+    private void BuildEditor()
+    {
+        var draft = _editingDraft!;
+
+        // ---- 名称 ----
+        var nameBox = Input(draft.Name, 220);
+        nameBox.MaxLength = 80;
+        nameBox.Loaded += (_, _) => nameBox.Focus();
+        _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Sliders, Loc.T("名称"),
+            Loc.T("给这条规则起个名字"), nameBox).Root);
+
+        // ---- 电源条件 ----
+        var acCombo = Combo(
+        [
+            ("any", Loc.T("任意电源")),
+            ("plugged", Loc.T("仅插电")),
+            ("unplugged", Loc.T("仅电池")),
+        ], draft.Ac);
+        _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Power, Loc.T("电源条件"),
+            Loc.T("插电 / 电池决定这条规则什么时候适用"), acCombo).Root);
+
+        // ---- 进程名单 ----
+        var procBox = Input(AutomationDraft.JoinProcesses(draft.Processes), 240);
+        procBox.AcceptsReturn = true;
+        procBox.TextWrapping = TextWrapping.Wrap;
+        procBox.VerticalContentAlignment = VerticalAlignment.Top;
+        procBox.Height = 68;
+        procBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Window, Loc.T("进程"),
+            Loc.T("每行一个进程名（如 Game.exe），留空表示不限进程"), procBox).Root);
+
+        // ---- 性能模式 ----
+        var modeCombo = Combo(
+        [
+            ("", Loc.T("不改变")),
+            ("office", Loc.T("办公模式")),
+            ("game", Loc.T("游戏模式")),
+            ("beast", Loc.T("狂暴模式")),
+        ], draft.Mode ?? "");
+        _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Perf, Loc.T("性能模式"),
+            Loc.T("条件满足时切换到这一档"), modeCombo).Root);
+
+        // ---- 屏幕亮度 ----
+        var brightOn = draft.Brightness is not null;
+        var brightSwitch = new SwitchButton { Style = Style("SwitchButton"), IsOn = brightOn };
+        var brightSlider = new Slider
+        {
+            Style = Style("RangeSlider"),
+            IsMoveToPointEnabled = true,
+            Minimum = 0,
+            Maximum = 100,
+            SmallChange = 1,
+            LargeChange = 10,
+            Width = 132,
+            Value = draft.Brightness ?? 70,
+            IsEnabled = brightOn,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        var brightValue = new TextBlock
+        {
+            FontSize = 12,
+            MinWidth = 34,
+            TextAlignment = TextAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        brightValue.SetResourceReference(TextBlock.ForegroundProperty, "TxtBrush");
+        void SyncBright()
+        {
+            brightSlider.IsEnabled = brightSwitch.IsOn;
+            brightValue.Text = $"{(int)Math.Round(brightSlider.Value)}%";
+        }
+        brightSlider.ValueChanged += (_, _) => SyncBright();
+        brightSwitch.Click += (_, _) =>
+        {
+            brightSwitch.IsOn = !brightSwitch.IsOn;
+            SyncBright();
+        };
+        SyncBright();
+        _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Sun, Loc.T("屏幕亮度"),
+            Loc.T("条件满足时把屏幕亮度调到指定值"),
+            ConsoleLayout.Inline(brightSwitch, brightSlider, brightValue)).Root);
+
+        // ---- 退出时恢复 ----
+        var restoreSwitch = new SwitchButton { Style = Style("SwitchButton"), IsOn = draft.Restore };
+        restoreSwitch.Click += (_, _) => restoreSwitch.IsOn = !restoreSwitch.IsOn;
+        _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Refresh, Loc.T("退出时恢复"),
+            Loc.T("条件不再满足时，恢复到切换前的模式和亮度"), restoreSwitch).Root);
+
+        if (_error is { Length: > 0 }) _root.Children.Add(Note(_error, warn: true));
+
+        var save = new Button { Content = Loc.T("保存规则"), Style = Style("DialogPrimaryButton"), IsDefault = true };
+        save.Click += async (_, _) =>
+        {
+            if (_busy) return;
+            draft.Name = nameBox.Text.Trim();
+            draft.Ac = (acCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "any";
+            draft.Processes = AutomationDraft.SplitProcesses(procBox.Text);
+            draft.Mode = (modeCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } m ? m : null;
+            draft.Brightness = brightSwitch.IsOn ? (int)Math.Round(brightSlider.Value) : null;
+            draft.Restore = restoreSwitch.IsOn;
+
+            if (draft.Validate() is { } invalid)
+            {
+                _error = invalid;
+                Render();
+                return;
+            }
+
+            var next = _drafts.Select(r => r.Clone()).ToList();
+            if (_editing < next.Count) next[_editing] = draft.Clone();
+            else next.Add(draft.Clone());
+
+            if (await SaveConfigAsync(_state?.Enabled == true, next))
+            {
+                _editing = -1;
+                _editingDraft = null;
+                _error = null;
+            }
+            Render();
+        };
+        _root.Children.Add(Footer(Button(Loc.T("返回"), "DialogGhostButton", BackToList), save));
+    }
+
+    // ================================================================ 写入
+
+    private async Task ToggleMasterAsync(bool want)
+    {
+        if (_busy) return;
+        await SaveConfigAsync(want, _drafts.Select(r => r.Clone()).ToList());
+        Render();
+    }
+
+    private async Task ToggleRuleAsync(int index, bool want)
+    {
+        if (_busy || index < 0 || index >= _drafts.Count) return;
+        var next = _drafts.Select(r => r.Clone()).ToList();
+        next[index].Enabled = want;
+        await SaveConfigAsync(_state?.Enabled == true, next);
+        Render();
+    }
+
+    private async Task DeleteAsync(int index)
+    {
+        if (_busy || index < 0 || index >= _drafts.Count) return;
+        var name = _drafts[index].Name;
+        var go = await UiDialog.ConfirmAsync(_window, Loc.T("删除自动化规则"),
+            Loc.T($"确定删除规则「{name}」吗？") + "\n"
+            + Loc.T("删除后这条规则不再触发；已经按它改过的模式或亮度不会自动还原。"),
+            Loc.T("删除"), Loc.T("取消"), danger: true);
+        if (!go || _closed || index >= _drafts.Count) return;
+
+        var next = _drafts.Where((_, i) => i != index).Select(r => r.Clone()).ToList();
+        await SaveConfigAsync(_state?.Enabled == true, next);
+        Render();
+    }
+
+    /// <summary>
+    /// 整份提交（POST /api/automation 语义就是整份替换）。成功后用回包刷新本地真值，
+    /// 失败时把后端原因放进 <see cref="_error"/> 由下一次 Render 显示。
+    /// </summary>
+    private async Task<bool> SaveConfigAsync(bool enabled, IReadOnlyList<AutomationDraft> rules)
+    {
+        if (_busy) return false;
+        _busy = true;
+        _error = null;
+        try
+        {
+            var body = new JsonObject
+            {
+                ["enabled"] = enabled,
+                ["rules"] = new JsonArray(rules.Select(r => (JsonNode?)r.ToJson()).ToArray()),
+            };
+            var result = await Task.Run(() => _api.Post("/api/automation", body));
+            return await OnUiAsync(() =>
+            {
+                if (!result.Ok)
+                {
+                    _error = result.Why(Loc.T("保存失败"));
+                    return false;
+                }
+
+                if (result.Raw is { } raw)
+                {
+                    try
+                    {
+                        _state = raw.Deserialize<AutomationDto>(ApiResponse.JsonOptions) ?? _state;
+                        _drafts = _state?.Rules?.Select(AutomationDraft.From).ToList() ?? [];
+                    }
+                    catch
+                    {
+                        // 回包形状不对：保留旧状态，下次打开弹窗再与后端对齐
+                    }
+                }
+                return true;
+            });
+        }
+        finally { _busy = false; }
+    }
+}

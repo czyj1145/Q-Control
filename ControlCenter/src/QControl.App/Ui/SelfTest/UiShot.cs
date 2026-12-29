@@ -47,6 +47,9 @@ internal static class UiShot
             "installed" => VendorPresence.Installed,
             _ => null,
         };
+        // 自动化规则弹窗：截图模式通常没有后端配置，给一份演示规则拍版式
+        // （列表空态与有规则两版都靠它；--ui-dialog automation-edit 直接进编辑表单）。
+        LocalApi.FakeAutomation = dialog is "automation" or "automation-edit" ? AutomationDemo() : null;
 
         // 转场动效已全部删除（2026-10-28），截图不再需要"先关动画"——
         // 翻页是瞬时到位的，拍到的一定是稳定帧。
@@ -339,7 +342,53 @@ internal static class UiShot
         // （否则每次改卡片样式都得真升一次版本才能看图）。
         "update-done" => UiDialog.UpdateResultAsync(window, true, "0.2.14", null, askStar: true),
         "update-failed" => UiDialog.UpdateResultAsync(window, false, "0.2.13", "安装包校验失败：SHA256 不匹配"),
+        // 自动化规则弹窗：列表（含生效态）与编辑表单各拍一张，版式问题只能看图发现
+        "automation" => AutomationDialog.ShowAsync(window, new LocalApi(null)),
+        "automation-edit" => AutomationDialog.ShowAsync(window, new LocalApi(null), openEditor: true),
         _ => null,
+    };
+
+    /// <summary>自动化规则弹窗的演示配置（只给截图用，不写配置、不碰硬件）。</summary>
+    private static QControl.App.Http.Contract.AutomationDto AutomationDemo() => new()
+    {
+        Ok = true,
+        Enabled = true,
+        ActiveRuleId = "game",
+        LastEvent = "18:02:41 apply game",
+        Rules =
+        [
+            new QControl.App.Http.Contract.AutomationRuleDto
+            {
+                Id = "game",
+                Name = "打游戏",
+                Enabled = true,
+                When = new QControl.App.Http.Contract.AutomationRuleWhenDto { Ac = "plugged", Processes = ["Game.exe"] },
+                Then = new QControl.App.Http.Contract.AutomationRuleThenDto { Mode = "game", Brightness = 80 },
+                Restore = true,
+            },
+            new QControl.App.Http.Contract.AutomationRuleDto
+            {
+                Id = "movie",
+                Name = "电池看片",
+                Enabled = true,
+                When = new QControl.App.Http.Contract.AutomationRuleWhenDto
+                {
+                    Ac = "unplugged",
+                    Processes = ["PotPlayerMini64.exe", "vlc.exe"],
+                },
+                Then = new QControl.App.Http.Contract.AutomationRuleThenDto { Mode = "office", Brightness = 40 },
+                Restore = true,
+            },
+            new QControl.App.Http.Contract.AutomationRuleDto
+            {
+                Id = "render",
+                Name = "渲染跑满",
+                Enabled = false,
+                When = new QControl.App.Http.Contract.AutomationRuleWhenDto { Ac = "any", Processes = ["Blender.exe"] },
+                Then = new QControl.App.Http.Contract.AutomationRuleThenDto { Mode = "beast" },
+                Restore = false,
+            },
+        ],
     };
 
     /// <summary>渲染窗口的**内容根**（无边框窗口里 = 整个界面）。</summary>

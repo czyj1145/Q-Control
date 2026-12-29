@@ -44,6 +44,10 @@
 
 ### 管理方式
 
+- **设置页**：设置 › 自动化 › 管理规则…。弹窗里可以开关总开关、启用/停用单条规则、
+  新增 / 编辑 / 删除规则，并看到当前生效规则、最近事件与上次失败原因。改动都走
+  `POST /api/automation` 并以后端回包重画，非法输入在表单里直接提示。
+
 - **命令行**（操作正在运行的实例，默认 `127.0.0.1:8765`）：
 
 ```powershell
@@ -80,5 +84,6 @@ POST /api/automation    # 整份替换 {enabled, rules}；字段非法一律 400
 ## 测试
 
 - 规则解析 / 严格校验 / 状态机（防抖、优先级、还档）见 `ControlCenter/tests/QControl.Tests/AutomationTests.cs`。
+- 弹窗草稿模型（表单 ↔ JSON、进程名单拆分、保存前校验、摘要）见 `ControlCenter/tests/QControl.App.Tests/AutomationDraftTests.cs`。
 - 命令行参数解析、状态摘要与令牌/路由契约见 `ControlCenter/tests/QControl.App.Tests/AppLayerTests.cs`。
 - 契约自检（`QControl.exe --selftest`）会核对 `/api/automation` 的 DTO 往返与缺测表达。
