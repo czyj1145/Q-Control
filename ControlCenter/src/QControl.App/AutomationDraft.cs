@@ -68,6 +68,19 @@ internal sealed class AutomationDraft
         Restore = Restore,
     };
 
+    /// <summary>
+    /// 按上下移动一条规则的位置（列表顺序 = 优先级，越靠上越先匹配）。
+    /// 返回新列表，不改动原列表；下标越界时原样返回（调用方可据此跳过无意义的提交）。
+    /// </summary>
+    public static List<AutomationDraft> Reorder(IReadOnlyList<AutomationDraft> rules, int index, int delta)
+    {
+        var next = rules.Select(r => r.Clone()).ToList();
+        var to = index + delta;
+        if (index < 0 || index >= next.Count || to < 0 || to >= next.Count) return next;
+        (next[index], next[to]) = (next[to], next[index]);
+        return next;
+    }
+
     /// <summary>新建一条空规则：id 自动避开已有规则（rule-1、rule-2…）。</summary>
     public static AutomationDraft New(IEnumerable<AutomationDraft> existing)
     {

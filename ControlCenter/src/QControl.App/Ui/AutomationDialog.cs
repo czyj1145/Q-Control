@@ -305,7 +305,12 @@ internal sealed class AutomationDialog
         if (!string.IsNullOrWhiteSpace(_state.LastError))
             _root.Children.Add(Note(Loc.T($"上次失败：{_state.LastError}"), warn: true));
 
-        // ---- 规则列表 ----
+        // ---- 优先级说明 + 规则列表 ----
+        var priority = Note(Loc.T("规则按从上到下顺序匹配，第一条满足条件的生效；越靠上优先级越高，可用 ↑ / ↓ 调整顺序。"));
+        priority.FontSize = 12;
+        priority.Margin = new Thickness(0, 2, 0, 2);
+        _root.Children.Add(priority);
+
         var list = new StackPanel();
         if (_drafts.Count == 0)
         {
@@ -342,6 +347,16 @@ internal sealed class AutomationDialog
                 };
                 toggle.Click += async (_, _) => await ToggleRuleAsync(index, !toggle.IsOn);
                 System.Windows.Automation.AutomationProperties.SetName(toggle, Loc.T("启用这条规则") + " · " + draft.Name);
+                var up = Button("↑", "MiniButton", () => _ = MoveAsync(index, -1));
+                up.IsEnabled = i > 0;
+                up.Focusable = true;
+                up.ToolTip = Loc.T("上移（提高优先级）");
+                var down = Button("↓", "MiniButton", () => _ = MoveAsync(index, +1));
+                down.IsEnabled = i < _drafts.Count - 1;
+                down.Focusable = true;
+                down.ToolTip = Loc.T("下移（降低优先级）");
+                System.Windows.Automation.AutomationProperties.SetName(up, Loc.T("上移") + " · " + draft.Name);
+                System.Windows.Automation.AutomationProperties.SetName(down, Loc.T("下移") + " · " + draft.Name);
                 var edit = Button(Loc.T("编辑"), "MiniButton", () =>
                 {
                     _editing = index;
@@ -350,11 +365,13 @@ internal sealed class AutomationDialog
                     Render();
                 });
                 var del = Button(Loc.T("删除"), "MiniButtonDanger", () => _ = DeleteAsync(index));
-                var tools = ConsoleLayout.Inline(toggle, edit, del);
+                var tools = ConsoleLayout.Inline(toggle, up, down, edit, del);
 
                 var summary = (draft.Id == _state.ActiveRuleId ? Loc.T("生效中") + " · " : "")
                               + draft.Describe(PlanName, CpuName);
-                list.Children.Add(UiKit.MakeSetRow(_window, null, draft.Name, summary, tools).Root);
+                var row = UiKit.MakeSetRowFull(_window, null, $"{i + 1}. {draft.Name}", summary, tools);
+                System.Windows.Automation.AutomationProperties.SetName(row.Root, Loc.T($"优先级 {i + 1}") + " · " + draft.Name);
+                list.Children.Add(row.Root);
             }
         }
 
@@ -606,6 +623,17 @@ internal sealed class AutomationDialog
         if (_busy || index < 0 || index >= _drafts.Count) return;
         var next = _drafts.Select(r => r.Clone()).ToList();
         next[index].Enabled = want;
+        await SaveConfigAsync(_state?.Enabled == true, next);
+        Render();
+    }
+
+    /// <summary>上下移动规则（列表顺序即优先级）；整份提交，成功后按后端回包重画。</summary>
+    private async Task MoveAsync(int index, int delta)
+    {
+        if (_busy || index < 0 || index >= _drafts.Count) return;
+        var next = AutomationDraft.Reorder(_drafts, index, delta);
+        // 边界（第一条上移 / 最后一条下移）：顺序没变就不必白提交一次
+        if (_drafts.Select(r => r.Id).SequenceEqual(next.Select(r => r.Id), StringComparer.Ordinal)) return;
         await SaveConfigAsync(_state?.Enabled == true, next);
         Render();
     }

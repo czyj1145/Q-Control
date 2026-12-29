@@ -164,6 +164,42 @@ public class AutomationDraftTests
     }
 
     [Fact]
+    public void 上下移动规则改变优先级且不改动原列表()
+    {
+        var rules = new List<AutomationDraft>
+        {
+            new() { Id = "a", Name = "通用" },
+            new() { Id = "b", Name = "打游戏" },
+            new() { Id = "c", Name = "渲染" },
+        };
+
+        var up = AutomationDraft.Reorder(rules, 1, -1);
+        Assert.Equal(["b", "a", "c"], up.Select(r => r.Id));
+        Assert.Equal(["a", "b", "c"], rules.Select(r => r.Id));
+
+        var down = AutomationDraft.Reorder(up, 0, +1);
+        Assert.Equal(["a", "b", "c"], down.Select(r => r.Id));
+    }
+
+    [Theory]
+    [InlineData(0, -1)]
+    [InlineData(2, +1)]
+    [InlineData(-1, +1)]
+    [InlineData(3, -1)]
+    public void 边界移动保持原顺序(int index, int delta)
+    {
+        var rules = new List<AutomationDraft>
+        {
+            new() { Id = "a" },
+            new() { Id = "b" },
+            new() { Id = "c" },
+        };
+
+        var next = AutomationDraft.Reorder(rules, index, delta);
+        Assert.Equal(["a", "b", "c"], next.Select(r => r.Id));
+    }
+
+    [Fact]
     public void 摘要包含条件动作与恢复标记()
     {
         var draft = new AutomationDraft
