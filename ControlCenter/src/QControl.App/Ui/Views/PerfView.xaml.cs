@@ -253,7 +253,7 @@ public partial class PerfView : UserControl
         // ⚠️ 只动 ModesHost：CPU 调校走 MSR、电源计划走 powercfg，跟 EC 通道无关，原厂在跑也能用。
         var blockedByVendor = status?.Ec?.Contended == true;
         EcBlockUi.Apply(blockedByVendor, EcBlockNote, ModesHost);
-        // 显卡选项的模板已有禁用透明度，避免父容器重复变暗。
+        // 显卡选项的禁用颜色由模板处理。
         GfxBlock.IsEnabled = !blockedByVendor;
 
         // 有没有电池只在**变化时**动一次（这段每秒都跑，每次改 Visibility 会连带重排）
@@ -1019,8 +1019,6 @@ public partial class PerfView : UserControl
         var powerReason = isAmd && p.AmdSupported ? p.CpuPowerReason : null;
         var cpuLocked = !canEditCpu || locked || (isAmd && !p.AmdSupported);
         CpuPanel.IsEnabled = !cpuLocked && (hasPl || hasVolt || hasAmd);
-        // 三行的灰来自 PlanRow 模板的禁用触发器（IsEnabled=false 时整行 0.45），
-        CpuEntryLabel.Opacity = cpuLocked ? 0.45 : 1.0;
         CpuCfgSwitch.IsEnabled = !locked && (!isAmd || p.AmdSupported) && powerReason is null;
         CpuCfgSwitch.ToolTip = powerReason ?? (tsOn
             ? Loc.T("ThrottleStop 正在运行：它守着功耗墙与偏移电压，这里改了也会被它改回 —— 请先退出")

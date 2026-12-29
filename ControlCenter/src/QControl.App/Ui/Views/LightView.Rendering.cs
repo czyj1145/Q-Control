@@ -36,13 +36,12 @@ public partial class LightView
         _status = status;
         if (_syncBusy) return;
 
-        // 原厂占用 EC：背光所有写入都是 0x0100，右栏控制面板与四颗灯效按钮整块置灰；
-        // 分区 tab 是纯选择（不写 EC），留着让用户还能翻着看。
+        // 原厂占用 EC 时禁用整个控制区，保留预览和档案的可读性。
         // 背光不接管的机型（`ec.backlight_mode: none`，例：隐星 G15）走同一套让位，但整页收掉：
         // 那台机器连"翻着看"都不成立（我们一个字节都读不回颜色），留着三区 tab 就是画错。
         var locked = !_lighting.Writable;
         EcBlockUi.Apply(status?.Ec?.Contended == true || locked, EcBlockNote,
-                        locked ? EcBlockUi.BacklightNote : EcBlockUi.Note, Ctl, ModeHost);
+                        locked ? EcBlockUi.BacklightNote : EcBlockUi.Note, Ctl);
         Body.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;
         if (locked) return;
 
@@ -339,10 +338,7 @@ public partial class LightView
                      EffHost, Wheel, _swatchRow, BrightSlider, SecExtraLights,
                      ResetButton, SecSync, SecLightSync, SecAllSync,
                  })
-        {
             el.IsEnabled = on;
-            el.Opacity = on ? 1 : 0.45;
-        }
         RenderSync();
     }
 

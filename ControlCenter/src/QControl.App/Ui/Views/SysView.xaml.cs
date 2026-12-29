@@ -233,9 +233,6 @@ public partial class SysView : UserControl
         {
             var on = writable;
             box.IsEnabled = on;
-            // WPF 的 Border 不会自己变灰（只有模板化的控件才会）⇒ 显式压一档透明度，
-            // 让人一眼看出"这些不是能拖的东西"。不是装饰动效，是状态。
-            box.Opacity = on ? 1.0 : 0.55;
             box.ToolTip = on
                 ? spec.Hint
                 : Loc.T("这台机器还没有标定 EC 写入：参数可以看，但不会生效");

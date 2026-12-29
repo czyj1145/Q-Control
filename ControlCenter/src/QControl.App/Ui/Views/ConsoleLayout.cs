@@ -297,10 +297,7 @@ internal sealed class ConsoleLayout
     internal static FrameworkElement Ec(FrameworkElement element, bool trusted)
     {
         if (trusted) return element;
-        var wrapper = new Grid { Children = { element } };
-        wrapper.Opacity = .52;
-        wrapper.IsEnabled = false;
-        return wrapper;
+        return new Grid { IsEnabled = false, Children = { element } };
     }
 }
 

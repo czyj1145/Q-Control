@@ -214,6 +214,10 @@ public partial class LightView
                 Background = Frozen(Color.FromRgb((byte)rgb[0], (byte)rgb[1], (byte)rgb[2])),
                 ToolTip = name,
             };
+            var color = button.Background;
+            var gray = ColorWheel.Gray(rgb[0],rgb[1],rgb[2]);
+            var disabled = Frozen(Color.FromRgb(gray,gray,gray));
+            button.IsEnabledChanged += (_,_) => button.Background = button.IsEnabled ? color : disabled;
             button.Click += Pure_Click;
             _pures.Add((button, rgb));
             _swatchRow.Children.Add(button);

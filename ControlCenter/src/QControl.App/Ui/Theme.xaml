@@ -1105,7 +1105,8 @@
               <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccBrush}"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
-              <Setter Property="Opacity" Value="0.45"/>
+              <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
+              <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
