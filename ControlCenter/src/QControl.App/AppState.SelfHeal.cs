@@ -213,12 +213,58 @@ public sealed partial class AppState
         // 判据从"至少完整跑过一拍"起算，见 AppState.Loop 末尾。
         if (!_frameSeen) return;
         if (SnapshotFreshness is not { } f) return;   // 还没起第一帧：不归这里判
+        CheckEcLinkLost();
+
         if (f.Failed) return;                         // 帧在出、只是这一拍内容失败：界面自己会说
 
         var seconds = f.AgeMs / 1000;
         if (seconds < StallRestartSeconds) return;
 
         SelfHealRestart($"后端采样已经 {seconds} 秒没有出帧（界面上的读数与历史都停在那之前）");
+    }
+
+    /// <summary>EC 链路断掉持续了多久（`TickCount64`；0 = 当前正常）。</summary>
+    private long _ecLinkLostSince;
+
+    /// <summary>连续慢拍计数（采样线程每拍更新，自救巡查线程读）。</summary>
+    private int _slowTickStreak;
+
+    internal void NoteSlowTick(bool slow)
+    {
+        if (slow) Interlocked.Increment(ref _slowTickStreak);
+        else Interlocked.Exchange(ref _slowTickStreak, 0);
+    }
+
+    /// <summary>
+    /// 慢性退化自救：帧仍在出、EC 却已断链降速或连续慢拍，给断路器 / 闩锁一段自愈窗口后
+    /// 仍恢复不了就重启进程。原厂占用不进失败计数，不会误触发；节奏仍由 SelfHealBook 裁决。
+    /// </summary>
+    private void CheckEcLinkLost()
+    {
+        var linkBroken = _ec.Transport.Breaker.IsOpen
+                         || _ec.Transport.ChannelReason is not null;
+        if (!linkBroken)
+        {
+            _ecLinkLostSince = 0;
+            return;
+        }
+
+        var since = _ecLinkLostSince;
+        if (since == 0)
+        {
+            _ecLinkLostSince = Environment.TickCount64;
+            return;
+        }
+        var brokenSeconds = (Environment.TickCount64 - since) / 1000.0;
+        var streak = Volatile.Read(ref _slowTickStreak);
+        if (!EcLinkLostPolicy.ShouldRestart(frameSeen: true, linkBroken: true,
+                                            brokenSeconds: brokenSeconds, slowTickStreak: streak))
+            return;
+
+        var why = brokenSeconds >= EcLinkLostPolicy.BrokenLinkSeconds
+            ? $"EC 链路已连续 {brokenSeconds:0} 秒不可用（风扇写入已停，探针未能自愈）"
+            : $"EC 采样连续 {streak} 拍超过 8 秒（风扇控制已明显滞后）";
+        SelfHealRestart(why);
     }
 
     /// <summary>

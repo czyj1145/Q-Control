@@ -187,6 +187,13 @@ public sealed class EcHal : IDisposable
     private long _statusGuardWarnAt;
 
     /// <summary>
+    /// 状态读取后的副作用恢复是否已经做过一次完整的 UFA 交回（0x0206=0 + 三路 0xFF）。
+    /// 首次用来清掉进程崩溃可能留在 EC 里的旧目标；之后每次 0x0200 读仍会把 0x0206 置 1，
+    /// 所以照旧清接管标志，但不再每拍重发 0x0205 —— 那只是白压 8051 的 ACPI 邮箱。
+    /// </summary>
+    private bool _statusGuardUfaCleared;
+
+    /// <summary>
     /// 「采集探针」的临时写授权（见 <see cref="OpenWriteProbe"/>）：
     /// 到期时刻 + 放行的子命令白名单。**只绕过机型/总闸那一道门**，管理员与 arm 照判。
     /// </summary>
@@ -838,9 +845,17 @@ public sealed class EcHal : IDisposable
             {
                 try
                 {
-                    // 本会话 UFA 已被拒时不再每拍撞 0x0205；只清接管标志让固件自己调速。
-                    if (_fanWriteRejected) SetFanControl(false, escape: true);
-                    else ReleaseToEcCore();
+                    var action = StatusGuardPolicy.Decide(canGuard, controlling, beforeZero: true,
+                                                          _statusGuardUfaCleared, _fanWriteRejected);
+                    if (action == StatusGuardAction.ReleaseFanToEc)
+                    {
+                        ReleaseToEcCore();
+                        _statusGuardUfaCleared = true;
+                    }
+                    else if (action == StatusGuardAction.ClearTakeoverOnly)
+                    {
+                        SetFanControl(false, escape: true);
+                    }
                     var chk = ValueOf(Exchange(EcCommand.Read(Sub("omcc"))), (EcFrame.Dat2, 1));
                     if (chk != 0) WarnStatusGuard($"恢复自动后 0x0206 仍为 {chk}");
                 }

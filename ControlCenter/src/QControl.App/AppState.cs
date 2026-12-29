@@ -1386,7 +1386,9 @@ public sealed partial class AppState : IDisposable
             // 温度转速会停在上一帧，而界面自身察觉不到"数据是死的" —— 日志里必须留痕，
             // 否则事后只有"数字看着正常但不对"这一条线索。
             // 卡住时会每拍都超时 ⇒ 60 秒最多打一行，别把日志刷成一片。
-            if (spent >= SlowTickMs && Environment.TickCount64 - _slowLoggedAt >= 60_000)
+            var slow = spent >= SlowTickMs;
+            NoteSlowTick(slow);
+            if (slow && Environment.TickCount64 - _slowLoggedAt >= 60_000)
             {
                 _slowLoggedAt = Environment.TickCount64;
                 Console.Error.WriteLine(Loc.T($"[sample] 这一拍花了 {spent / 1000.0:0.#} 秒（EC 慢或卡住）：")
