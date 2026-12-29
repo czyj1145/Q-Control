@@ -40,4 +40,23 @@
     <SatelliteResourceLanguages>zh-Hans;zh-Hant</SatelliteResourceLanguages>
   </PropertyGroup>
 
+  <!--
+    构建期质量与诊断：
+      · 当前代码在 Release 下零警告，直接升级成错误，防止新警告混进来；
+      · SourceLink 把 PDB 关联回 GitHub 提交，发布包仍不带 PDB（见 pack-release.ps1），
+        符号由发布工作流单独归档，崩溃栈才能定位到具体行；
+      · CI 下启用确定性构建路径。
+    SDK 版本由仓库根目录 global.json 固定，避免补丁升级悄悄带来新警告。
+  -->
+  <PropertyGroup>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="11.0.101" PrivateAssets="all" />
+  </ItemGroup>
+
 </Project>
