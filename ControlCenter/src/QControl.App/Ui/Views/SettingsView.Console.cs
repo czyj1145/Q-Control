@@ -115,9 +115,14 @@ public partial class SettingsView
         var reset = new Button { Content=Loc.T("恢复出厂设置"),Style=layout.Style("MiniButtonDanger"),
             Height=ActionHeight,Padding=new Thickness(12,0,12,0),FontSize=ActionFontSize };
         reset.Click += async (_,_) => await SysView.RestoreDefaultsAsync(this,_api,reset);
+        var automationButton = new Button { Content=Loc.T("管理规则…"),Style=layout.Style("MiniButton"),
+            Height=ActionHeight,Padding=new Thickness(12,0,12,0),FontSize=ActionFontSize };
+        automationButton.Click += (_,_) => _ = AutomationDialog.ShowAsync(this,_api);
+        var automation = layout.FlowSection(Loc.T("自动化"),Icons.Auto,null,
+            Pair(Note(Loc.T("按电源和进程条件自动切换性能模式或屏幕亮度")),automationButton));
         var recovery = layout.FlowSection(Loc.T("配置恢复"),Icons.Shield,null,
             Pair(Note(Loc.T("重置全部预设，包括性能、散热和背光。")),reset));
-        var preferences = new Border { Child = Column(start,keys,vendor,recovery),Margin = CardMargin,
+        var preferences = new Border { Child = Column(start,keys,vendor,automation,recovery),Margin = CardMargin,
             VerticalAlignment = VerticalAlignment.Top,BorderThickness=new Thickness(1,1,1,0) };
         preferences.SetResourceReference(Border.BorderBrushProperty,"LineBrush");
         var columns = Row((1,Column(about,checks,Ec(write,trusted))),(1.94,preferences));

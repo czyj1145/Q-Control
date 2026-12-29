@@ -54,6 +54,7 @@ internal sealed partial class LocalApi
             case nameof(About): return About();
             case nameof(LogUsage): return LogUsage();
             case nameof(Guard): return Guard();
+            case nameof(Automation): return Automation();
             case nameof(CrashDemoteNote): return CrashDemoteNote;
             case nameof(SelfHealNote): return SelfHealNote;
             case nameof(Capture): return Capture();

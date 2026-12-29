@@ -718,6 +718,17 @@ internal sealed partial class LocalApi
         => UiBridge.Connected ? UiBridge.Call<UpdateDto?>(nameof(Update)) :
            Read<UpdateDto>(() => _state!.UpdateState());
 
+    /// <summary>截图专用：假装已有几条自动化规则（与 <see cref="FakeVendorPresence"/> 同一套口子）。</summary>
+    internal static AutomationDto? FakeAutomation;
+
+    /// <summary>
+    /// `GET /api/automation`：自动化规则配置 + 运行态（正在生效的规则 / 上次事件 / 上次错误）。
+    /// 纯内存读取，不碰硬件；写配置走 <see cref="UiActions.Post"/>（POST /api/automation）。
+    /// </summary>
+    public AutomationDto? Automation()
+        => UiBridge.Connected ? UiBridge.Call<AutomationDto?>(nameof(Automation)) :
+           FakeAutomation ?? Read<AutomationDto>(() => _state!.AutomationState());
+
     private T? Read<T>(Func<JsonObject> source) where T : class
     {
         if (_state is null) return null;
