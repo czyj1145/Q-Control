@@ -548,6 +548,14 @@ public sealed partial class AppState
     private void RestoreLastModeOnBoot(string? currentMode, bool? plugged, bool autoWroteThisTick)
     {
         if (_bootModeDone || !BootModeRestoreAllowed) return;
+        // 自定义自动化已生效 ⇒ 不再用通用的「上次选的档位」覆盖规则选的档位；
+        // 否则开机 65 秒窗口里的重试会把规则档位抢回去，而规则仍显示「生效中」。
+        if (HasActiveAutomationRule)
+        {
+            _bootModeDone = true;
+            Console.WriteLine(Loc.T("[perf] 开机恢复档位：自定义自动化已生效，按规则走，不再重放 last_mode"));
+            return;
+        }
 
         if (Environment.TickCount64 - _startedTick > BootModeRestoreWindowMs)
         {
