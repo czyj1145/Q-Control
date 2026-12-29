@@ -121,13 +121,17 @@
         <Setter TargetName="Tint" Property="Opacity" Value=".14"/>
       </Trigger>
       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Tint" Property="Opacity" Value=".24"/></Trigger>
-      <Trigger Property="IsEnabled" Value="False">
+      <MultiTrigger>
+        <MultiTrigger.Conditions>
+          <Condition Property="IsEnabled" Value="False"/>
+          <Condition Property="ui:EcBlockUi.Shaded" Value="False"/>
+        </MultiTrigger.Conditions>
         <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
         <Setter TargetName="Stripe" Property="Background" Value="{DynamicResource DimBrush}"/>
         <Setter TargetName="Marker" Property="Fill" Value="{DynamicResource DimBrush}"/>
         <Setter TargetName="Keyline" Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
         <Setter TargetName="Tint" Property="Opacity" Value="0"/>
-      </Trigger>
+      </MultiTrigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
 
@@ -139,10 +143,14 @@
     <ControlTemplate.Triggers>
       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Opacity" Value=".88"/></Trigger>
       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value=".72"/></Trigger>
-      <Trigger Property="IsEnabled" Value="False">
+      <MultiTrigger>
+        <MultiTrigger.Conditions>
+          <Condition Property="IsEnabled" Value="False"/>
+          <Condition Property="ui:EcBlockUi.Shaded" Value="False"/>
+        </MultiTrigger.Conditions>
         <Setter TargetName="Face" Property="Background" Value="{DynamicResource DimBrush}"/>
         <Setter TargetName="PrimaryLabel" Property="TextElement.Foreground" Value="{DynamicResource BgBrush}"/>
-      </Trigger>
+      </MultiTrigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
 
@@ -158,11 +166,15 @@
       <Trigger Property="IsPressed" Value="True">
         <Setter TargetName="Box" Property="Background" Value="{DynamicResource NavOnFillBrush}"/>
       </Trigger>
-      <Trigger Property="IsEnabled" Value="False">
+      <MultiTrigger>
+        <MultiTrigger.Conditions>
+          <Condition Property="IsEnabled" Value="False"/>
+          <Condition Property="ui:EcBlockUi.Shaded" Value="False"/>
+        </MultiTrigger.Conditions>
         <Setter TargetName="Box" Property="Background" Value="{DynamicResource Panel2Brush}"/>
         <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
         <Setter TargetName="Box" Property="TextElement.Foreground" Value="{DynamicResource DimBrush}"/>
-      </Trigger>
+      </MultiTrigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
 
@@ -191,12 +203,16 @@
         <Setter TargetName="Selection" Property="Visibility" Value="Visible"/>
         <Setter Property="Foreground" Value="{DynamicResource AccBrush}"/>
       </Trigger>
-      <Trigger Property="IsEnabled" Value="False">
+      <MultiTrigger>
+        <MultiTrigger.Conditions>
+          <Condition Property="IsEnabled" Value="False"/>
+          <Condition Property="ui:EcBlockUi.Shaded" Value="False"/>
+        </MultiTrigger.Conditions>
         <Setter TargetName="Face" Property="Background" Value="{DynamicResource Panel2Brush}"/>
         <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
         <Setter TargetName="Selection" Property="Background" Value="{DynamicResource DimBrush}"/>
-      </Trigger>
+      </MultiTrigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
   <ControlTemplate x:Key="ConsoleRange" TargetType="Slider">
@@ -209,9 +225,13 @@
               <ControlTemplate TargetType="RepeatButton">
                 <Grid Background="Transparent"><Border Background="{DynamicResource AccBrush}" Height="4" x:Name="Fill"/></Grid>
                 <ControlTemplate.Triggers>
-                  <Trigger Property="IsEnabled" Value="False">
+                  <MultiTrigger>
+                    <MultiTrigger.Conditions>
+                      <Condition Property="IsEnabled" Value="False"/>
+                      <Condition Property="ui:EcBlockUi.Shaded" Value="False"/>
+                    </MultiTrigger.Conditions>
                     <Setter TargetName="Fill" Property="Background" Value="{DynamicResource DimBrush}"/>
-                  </Trigger>
+                  </MultiTrigger>
                 </ControlTemplate.Triggers>
               </ControlTemplate>
             </RepeatButton.Template>
@@ -226,9 +246,13 @@
               <ControlTemplate TargetType="Thumb">
                 <Border x:Name="Handle" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource AccBrush}" BorderThickness="2"/>
                 <ControlTemplate.Triggers>
-                  <Trigger Property="IsEnabled" Value="False">
+                  <MultiTrigger>
+                    <MultiTrigger.Conditions>
+                      <Condition Property="IsEnabled" Value="False"/>
+                      <Condition Property="ui:EcBlockUi.Shaded" Value="False"/>
+                    </MultiTrigger.Conditions>
                     <Setter TargetName="Handle" Property="BorderBrush" Value="{DynamicResource DimBrush}"/>
-                  </Trigger>
+                  </MultiTrigger>
                 </ControlTemplate.Triggers>
               </ControlTemplate>
             </Thumb.Template>
@@ -247,10 +271,14 @@
         <Setter TargetName="Dot" Property="HorizontalAlignment" Value="Right"/>
         <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource BgBrush}"/>
       </Trigger>
-      <Trigger Property="IsEnabled" Value="False">
+      <MultiTrigger>
+        <MultiTrigger.Conditions>
+          <Condition Property="IsEnabled" Value="False"/>
+          <Condition Property="ui:EcBlockUi.Shaded" Value="False"/>
+        </MultiTrigger.Conditions>
         <Setter TargetName="Track" Property="Background" Value="{DynamicResource LineBrush}"/>
         <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource DimBrush}"/>
-      </Trigger>
+      </MultiTrigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
 </ResourceDictionary>

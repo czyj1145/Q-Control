@@ -40,6 +40,7 @@ public partial class SysView
         for (int i=0;i<2;i++) SliderGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
         var policy = layout.Section(Loc.T("温控保护"),Icons.Shield,RwTagHost,ModelTagHost,SliderGrid,fanReset);
+        EcBlockUi.ShadeCard(policy,this);
         SliderGrid.Margin = new Thickness(0,6,0,6);
         Scroll.Content = policy;
     }

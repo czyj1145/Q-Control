@@ -351,8 +351,9 @@ public partial class CoolView
         gateRow.Children.Add(_fanCount);
         gateRow.Children.Add(Inline(CurveGate,mode,HurricaneBox));
         gateRow.Children.Add(CurveOffNote);
-        var gate = new Border { Child = gateRow, Style = layout.Style("ConsolePanel"),
-            BorderThickness = new Thickness(1),Padding = CardPadding, Margin = CardMargin };
+        gateRow.Margin = CardPadding;
+        var gate = new Border { Child = EcBlockUi.Shade(gateRow,CurveGate), Style = layout.Style("ConsolePanel"),
+            BorderThickness = new Thickness(1), Margin = CardMargin };
         _rotors = [new Rotor("CPU","AccBrush"),new Rotor("GPU","ConsoleViolet"),new Rotor("SYS","OkBrush")];
         FansHost.Orientation = Orientation.Vertical;
         foreach (var rotor in _rotors) FansHost.Children.Add(rotor);
@@ -394,7 +395,7 @@ public partial class CoolView
         }
         LockPanel.Content = Column(Pair(Note(Loc.T("手动控制")),ManualSwitch),FanSliders,actions);
         actions.Margin = new Thickness(-3,10,-3,0);
-        var fan = layout.Section(Loc.T("风扇控制"),Icons.Fan,null,LeftBlock,LockPanel,PchBlock,GuardText);
+        var fan = layout.Section(Loc.T("风扇控制"),Icons.Fan,null,LeftBlock,EcBlockUi.Shade(LockPanel,LockPanel),PchBlock,GuardText);
         BindModeBox.Child = BindModeTag;
         CurveStateBox.Child = CurveStateTag;
         AlarmBar.Child = AlarmText;
@@ -435,9 +436,11 @@ public partial class CoolView
         CurveResetButton.Height = ActionHeight;
         CurveResetButton.FontSize = 12;
         var editor = layout.Section(Loc.T("曲线编辑器"),Icons.Curve,editTools,CurveBlock);
+        EcBlockUi.ShadeCard(editor,Editor);
         editTools.SetBinding(IsEnabledProperty,new Binding(nameof(IsEnabled)) { Source = CurveBlock });
         CurveToolsRow.Children.Add(Inline(SrcCpu,SrcGpu,SrcSys));
         var slots = layout.Section(Loc.T("曲线档案"),Icons.Curve,null,CurveToolsRow,SlotsHost);
+        EcBlockUi.ShadeCard(slots,SlotsHost);
         slots.MinHeight = 355;
         slots.SetBinding(VisibilityProperty,new Binding("Visibility") { Source = CurveBlock });
         slots.SetBinding(IsEnabledProperty,new Binding("IsEnabled") { Source = CurveBlock });

@@ -34,7 +34,6 @@ internal sealed class ColorWheel : FrameworkElement
     private static WriteableBitmap? _cacheBitmap;
     private static int _cacheW, _cacheH;
     private static double _cacheDpr;
-    private static bool _cacheEnabled;
 
     private Color _color = Color.FromRgb(255, 255, 255);
     private bool _dragging;
@@ -44,11 +43,8 @@ internal sealed class ColorWheel : FrameworkElement
     private static readonly Pen DotBlack = MakePen(Color.FromArgb(0xb3, 0, 0, 0), 1);
     private static readonly Pen DotHalo = MakePen(Color.FromArgb(0xcc, 255, 255, 255), 1);
 
-    internal static byte Gray(int r,int g,int b) => (byte)((299*r+587*g+114*b+500)/1000);
-
     public ColorWheel()
     {
-        IsEnabledChanged += (_, _) => { _bitmap = null; InvalidateVisual(); };
         SnapsToDevicePixels = true;
         // 可访问性：键盘可聚焦，方向键改色相/饱和度（见 OnKeyDown）。
         Focusable = true;
@@ -190,7 +186,7 @@ internal sealed class ColorWheel : FrameworkElement
         if (_bitmap is not null && bw == _bw && bh == _bh && Math.Abs(dpr - _dpr) < 0.01) return;
 
         // 同一尺寸 + 同一 DPI 的位图已经算过（上一次窗口会话）⇒ 直接复用
-        if (_cacheBitmap is not null && IsEnabled == _cacheEnabled && bw == _cacheW && bh == _cacheH && Math.Abs(dpr - _cacheDpr) < 0.01)
+        if (_cacheBitmap is not null && bw == _cacheW && bh == _cacheH && Math.Abs(dpr - _cacheDpr) < 0.01)
         {
             _bitmap = _cacheBitmap;
             _bw = bw;
@@ -203,7 +199,6 @@ internal sealed class ColorWheel : FrameworkElement
         _bh = bh;
         _dpr = dpr;
 
-        bool enabled = IsEnabled;
         var pixels = new byte[bw * bh * 4];
         var cx = (bw - 1) / 2.0;
         var cy = (bh - 1) / 2.0;
@@ -221,7 +216,6 @@ internal sealed class ColorWheel : FrameworkElement
                 var (red, green, blue) = HsvToRgb(Math.Atan2(dy, dx) * 180 / Math.PI,
                     Math.Min(1, rr / radius), 1);
 
-                if (!enabled) red = green = blue = Gray(red, green, blue);
                 var i = (y * bw + x) * 4;
                 pixels[i] = blue;                                // BGRA
                 pixels[i + 1] = green;
@@ -236,7 +230,6 @@ internal sealed class ColorWheel : FrameworkElement
         _bitmap = new WriteableBitmap(bw, bh, 96 * dpr, 96 * dpr, PixelFormats.Bgra32, null);
         _bitmap.WritePixels(new Int32Rect(0, 0, bw, bh), pixels, bw * 4, 0);
         _bitmap.Freeze();
-        _cacheEnabled = enabled;
         _cacheBitmap = _bitmap;
         _cacheW = bw;
         _cacheH = bh;

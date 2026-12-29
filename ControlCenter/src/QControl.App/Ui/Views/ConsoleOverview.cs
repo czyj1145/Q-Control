@@ -313,6 +313,7 @@ internal sealed class ConsoleOverview : UserControl
                 MaxWidth=224, Margin=new Thickness(4,12,4,3) };
             bezel.SetResourceReference(Border.BorderBrushProperty,"LineBrush");
             bezel.SetResourceReference(Border.BackgroundProperty,"BgBrush");
+            EcBlockUi.ShadeCard(bezel,_modes);
             _mode.Margin = new Thickness(0,3,0,0);
             _profileName.Margin = new Thickness(0);
             _profileName.FontSize = 12;
@@ -431,7 +432,7 @@ internal sealed class ConsoleOverview : UserControl
             _lock.IsEnabled = false;
             var lightLevel = Level(Loc.T("屏幕亮度"),_brightness);
             var volumeLevel = Level(Loc.T("系统音量"),_volume);
-            var quick = layout.Section(Loc.T("快捷控制"),Icons.Sliders,null,_switches,lightLevel,volumeLevel);
+            var quick = layout.Section(Loc.T("快捷控制"),Icons.Sliders,null,EcBlockUi.Shade(_switches,_switches),lightLevel,volumeLevel);
             Trends = new TrendSurface();
             // 矮窗口优先保留读数高度，压缩图表和快捷区的纵向间隔。
             owner.SizeChanged += (_,e) =>
