@@ -111,6 +111,7 @@ public sealed partial class AppState : IDisposable
     private readonly EcFanHardware _fanHw;
     private readonly OsdWindow _osd;
     private readonly HotkeyService _hotkey;
+    internal bool? FnLocked => _hotkey.FnLocked;
 
     /// <summary>
     /// 系统开关类提示（CapsLock / NumLock / ScrollLock / 触控板 / 麦克风）。
@@ -234,6 +235,8 @@ public sealed partial class AppState : IDisposable
 
     private int _curveHealTick;           // 曲线自愈计数（每 30 拍试一次，与 _tick 分开）
     private JsonObject? _ident;
+    internal string? SystemVendor { get; }
+    internal string? SystemProduct { get; }
 
     // ---- 硬件档案：后台采一次 + 长期缓存 ----
     private readonly object _hwLock = new();
@@ -349,6 +352,8 @@ public sealed partial class AppState : IDisposable
                 : null);
 
         var ident = MachineIdent.Collect();
+        SystemVendor = Str(ident["system_vendor"]);
+        SystemProduct = Str(ident["system_product"]);
         _device = DeviceResolver.Resolve(ident, _model.EcEnabled);
         _ecOverride = _model.EcEnabled;
 

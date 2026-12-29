@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Nodes;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -56,10 +56,12 @@ internal sealed partial class GuideWindow : Window
 
         // 默认落在工作区右上角：原厂控制中心一般居中，这样不挡它。
         var area = SystemParameters.WorkArea;
+        MaxHeight = Math.Max(160,area.Height - 48);
         Left = Math.Max(area.Left + 8, area.Right - Width - 24);
         Top = Math.Max(area.Top + 8, area.Top + 24);
 
-        _poll = new DispatcherTimer(DispatcherPriority.Background)
+        // 引导步骤自带常驻脉动动画，轮询不能用 Background —— 那会被动画时钟饿死。
+        _poll = new DispatcherTimer(DispatcherPriority.Normal)
         {
             Interval = TimeSpan.FromMilliseconds(300),
         };
@@ -155,7 +157,7 @@ internal sealed partial class GuideWindow : Window
             combo.ToolTip = Loc.T(q.Hint);
             // 显示翻成当前语言；提交时按下标映射回原始选项（采集包里的值保持稳定）
             combo.ItemsSource = q.Options.Select(o => Loc.T(o)).ToArray();
-            combo.Tag = q.Options;
+            combo.DataContext = q.Options;
         }
 
         void BindMulti(TextBlock label, StackPanel panel, string id)
@@ -241,7 +243,7 @@ internal sealed partial class GuideWindow : Window
     /// </summary>
     private void SyncKeyboardColor()
     {
-        var originals = HwKeyboard.Tag as IReadOnlyList<string>;
+        var originals = HwKeyboard.DataContext as IReadOnlyList<string>;
         var idx = HwKeyboard.SelectedIndex;
         var sel = originals is not null && idx >= 0 && idx < originals.Count ? originals[idx] : null;
         var show = sel == AdoptGuide.HardwareNoZones;
@@ -272,7 +274,7 @@ internal sealed partial class GuideWindow : Window
         };
         if (cb.Name == nameof(HwKeyboard)) SyncKeyboardColor();
         if (other is null) return;
-        var originals = cb.Tag as IReadOnlyList<string>;
+        var originals = cb.DataContext as IReadOnlyList<string>;
         var idx = cb.SelectedIndex;
         var original = originals is not null && idx >= 0 && idx < originals.Count ? originals[idx] : null;
         other.Visibility = original == AdoptGuide.HardwareOther
@@ -284,7 +286,7 @@ internal sealed partial class GuideWindow : Window
     private static string AnswerOf(ComboBox combo, TextBox other)
     {
         if (combo.SelectedItem is not string shown) return "";
-        var originals = combo.Tag as IReadOnlyList<string>;
+        var originals = combo.DataContext as IReadOnlyList<string>;
         var idx = combo.SelectedIndex;
         var sel = originals is not null && idx >= 0 && idx < originals.Count ? originals[idx] : shown;
         return sel == AdoptGuide.HardwareOther ? other.Text : sel;

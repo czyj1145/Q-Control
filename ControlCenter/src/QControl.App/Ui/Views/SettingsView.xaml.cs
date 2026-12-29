@@ -29,8 +29,6 @@ namespace QControl.App.Ui.Views;
 ///     绝不停在用户点出来的样子（所有设置都走这个套路）；
 ///   · 原厂软件的两颗各管一件事：「启动时自动退出」只写配置、下次启动生效；
 ///     「立即退出」只管此刻。别合并；
-///   · 「锁定 Win 键」的真值**不在配置里**，在钩子身上（`AppState.WinKeyLocked`）：
-///     钩子装失败时配置可能写着 true —— 开关只认实际拦截状态，见 <see cref="SyncWinKey"/>。
 ///
 /// ⚠️ 两个慢读（`/api/app/settings` 要查计划任务，`/api/vendor/state` 要枚举进程）都走后台，
 ///    回 UI 只经 Dispatcher；关窗后的回包直接丢弃。
@@ -62,7 +60,6 @@ public partial class SettingsView : UserControl
 
     private readonly Dictionary<string, CardButton> _startModeButtons = new(StringComparer.Ordinal);
     private readonly ComboBox _startPageCombo;
-    private readonly SwitchButton _themeAutoSwitch;
     private readonly ComboBox _osdModeCombo;
 
     /// <summary>
@@ -84,7 +81,6 @@ public partial class SettingsView : UserControl
         ("off", Loc.T("关闭")),
     ];
 
-    private readonly SwitchButton _winLockSwitch;
     private readonly SwitchButton _vendorKillSwitch;
     private readonly SwitchButton _vendorBlockSwitch;
     private string _vendorSavedStart = "auto";
@@ -111,8 +107,7 @@ public partial class SettingsView : UserControl
     internal SettingsView(LocalApi api)
     {
         _api = api;
-        InitializeComponent();
-        UiKit.ApplyCardGap(CardGrid);
+        InitializeConsole(new ConsoleLayout(this));
 
         // ---------------- EC 写入 ----------------
         _ecSwitch = new SwitchButton { Style = (Style)FindResource("SwitchButton") };
@@ -138,7 +133,14 @@ public partial class SettingsView : UserControl
             Loc.T("已设置：静默进托盘（下次生效）"));
         StartRows.Children.Add(UiKit.MakeSetRow(this, Icons.Tray, Loc.T("启动方式"),
             Loc.T("双击程序启动时：直接开窗口或静默进托盘"),
-            UiKit.SegBox(this, segWindow, segTray)).Root);
+            ConsoleLayout.Inline(segWindow,segTray)).Root);
+        {
+            segWindow.MinWidth = 72;
+            segTray.MinWidth = 85;
+            segTray.Margin = new Thickness(7,0,0,0);
+            segWindow.Height = segTray.Height = 33;
+            segWindow.FontSize = segTray.FontSize = 13;
+        }
 
         _autoStartSwitch = new SwitchButton { Style = (Style)FindResource("SwitchButton") };
         _autoStartSwitch.Click += AutoStart_Click;
@@ -149,6 +151,7 @@ public partial class SettingsView : UserControl
         // （2026-10-28 曾搬到「界面与按键」补行；现在那张卡有「锁定 Win 键」撑起来了，
         //   留着它那卡就四行、这卡三行 —— 两列底边差一整行，正是用户说的"不整齐"。）
         _startPageCombo = new ComboBox { Style = (Style)FindResource("Select") };
+        _startPageCombo.MinWidth=82;
         foreach (var (key, label) in StartPages)
             _startPageCombo.Items.Add(new ComboBoxItem { Content = label, Tag = key });
         _startPageCombo.SelectionChanged += StartPage_Changed;
@@ -165,12 +168,7 @@ public partial class SettingsView : UserControl
                  })
             LanguageCombo.Items.Add(new ComboBoxItem { Content = label, Tag = key });
 
-        // ---------------- 界面与提示（三行；密度那一行见 XAML 顶部说明，不做） ----------------
-        _themeAutoSwitch = new SwitchButton { Style = (Style)FindResource("SwitchButton") };
-        _themeAutoSwitch.Click += ThemeAuto_Click;
-        UiRows.Children.Add(UiKit.MakeSetRow(this, Icons.Auto, Loc.T("跟随系统外观"),
-            Loc.T("开着时跟随 Windows 的浅色/深色设置（马上生效）"),
-            _themeAutoSwitch).Root);
+        UiRows.Children.Add(UiKit.MakeSetRow(this,Icons.Sun,Loc.T("外观"),Loc.T("切换后立即生效"),AppearancePicker()).Root);
 
         // FN 提示条五选一（2026-12-12 加「关闭」）：原厂控制中心也会弹它自己那套，
         // 用户要求能选"谁显示"。默认「原厂为主，只补背光」—— 原厂没有背光那张图。
@@ -181,27 +179,11 @@ public partial class SettingsView : UserControl
         var osdRow = UiKit.MakeSetRow(this, Icons.Bell, Loc.T("FN 提示条"),
             Loc.T("FN 键的提示归谁画"), _osdModeCombo);
         _osdDesc = osdRow.Desc;
-        UiRows.Children.Add(osdRow.Root);
 
-        // 锁定 Win 键（2026-11-21）：打游戏防误触。钩子在**本进程内**，控制中心一退出
-        // 按键立刻恢复 —— 所以说明里必须写清楚，别让人以为这是改系统设置。
-        // ⚠️ 状态**不跨重启**（用户定：开机一律关，每次手动开），所以文案用"只对本次运行有效"。
-        // 状态读 `AppState.WinKeyLocked`（钩子实际装着没有），不读配置。
-        _winLockSwitch = new SwitchButton { Style = (Style)FindResource("SwitchButton") };
-        _winLockSwitch.Click += WinKeyLock_Click;
-        UiRows.Children.Add(UiKit.MakeSetRow(this, Icons.Keyboard, Loc.T("锁定 Win 键"),
-            Loc.T("只对本次运行有效：Win 键不再弹开始菜单，退出控制中心即恢复"),
-            _winLockSwitch).Root);
-
-        // 「启动默认页」已搬回「启动与窗口」卡（2026-11-21）：它管的是"启动后落在哪一页"，
-        // 本就是那一类；而且搬走后两列各三行、底边齐。
-        // （2026-10-28 曾把它搬到这张卡，是为了给右卡补一行 —— 现在右卡有「锁定 Win 键」了。）
-
-        // 「背光自动熄灭」那一行 2026-11-01 搬到背光页「亮度」正下方（见类头注释）。
-
-        // 「界面动效」整行已删（2026-10-28 用户要求删掉全部装饰动效）：
-        // 界面上已经没有过渡可关，留一个怎么拨都一样的开关是噪音。
-        // `presets.ui.motion` 这个配置项也一并下架（老 model.json 里的残留字段会被忽略）。
+        {
+            _osdModeCombo.MinWidth = 119;
+            UiRows.Children.Add(osdRow.Root);
+        }
 
         // ---------------- 原厂软件（三行） ----------------
         //
@@ -228,11 +210,25 @@ public partial class SettingsView : UserControl
             ToolTip = Loc.T("停服务 + 结束进程（只影响现在，下次开机会回来）"),
         };
         _vendorStop.Click += VendorStop_Click;
+        {
+            _vendorStop.Content = Loc.T("立即退出原厂");
+            _vendorStop.Height = 33;
+        }
         var vendorRow = UiKit.MakeSetRow(this, null, Loc.T("当前状态"), Loc.T("读取中…"), _vendorStop);
         _vendorNow = vendorRow.Desc;
         VendorRows.Children.Add(vendorRow.Root);
 
-        TrimRowTails();
+        {
+            foreach (var group in new[] { StartRows,UiRows,VendorRows,EcRows })
+                foreach (var row in group.Children.OfType<Border>())
+                {
+                    row.Margin = new Thickness(0);
+                    row.MinHeight = group == EcRows ? 47 : 51;
+                    row.Padding = new Thickness(0,4,0,4);
+                }
+            vendorRow.Root.MinHeight = 58;
+            _vendorNow.TextWrapping = TextWrapping.Wrap;
+        }
 
         Loaded += (_, _) =>
         {
@@ -242,32 +238,9 @@ public partial class SettingsView : UserControl
         };
     }
 
-    /// <summary>
-    /// 四组行的行距**按可见行**收尾：可见行之间 6px、最后一个可见行 0。
-    /// 原因：SetRow 自带的 6px 下边距是行间距，最后一行下面是卡片 padding —— 留着就
-    /// 变成"卡底比卡头厚 6px"，还白占 4×6px 高度；设置页本来就是一屏快到顶的页。
-    /// ⚠️ 必须在**所有行都加完之后**调（构造末尾）。
-    /// ⚠️ 用 NormalizeRowGaps 而不是 TrimLastRowGap：EC 卡最后一行提示平时是收起的，
-    ///    按"最后一个子元素"归零会把 6px 留到传感器行身上 —— 卡底比卡头厚 6px。
-    ///    显隐一变就重算一次。
-    /// </summary>
-    private void TrimRowTails()
-    {
-        UiKit.NormalizeRowGaps(EcRows);
-        UiKit.NormalizeRowGaps(StartRows);
-        UiKit.NormalizeRowGaps(UiRows);
-        UiKit.NormalizeRowGaps(VendorRows);
-    }
-
-    /// <summary>
-    /// 主窗口每秒推一份快照进来。这一页只用它同步两件活状态（Win 键钩子 / 原厂进程）。
-    /// </summary>
     public void Update(StatusDto? status)
     {
-        _ = status;
-        // 「锁定 Win 键」的真值是进程内的钩子状态，托盘菜单也能切 ⇒ 每拍对一次，
-        // 否则设置页开着时用托盘切换，界面一直显示旧状态（只读一个布尔，不碰 EC）。
-        if (!_busy) SyncWinKey();
+        RenderAccess(status);
         if (++_tick % 5 == 0) LoadVendor();
     }
 
@@ -333,14 +306,12 @@ public partial class SettingsView : UserControl
         //    早先这行在方法末尾，读不到 /api/app/settings 时直接 return ⇒
         //    「跟随系统外观」这颗开关停在旧状态，只有切页（Loaded 重新触发）才归位。
         SyncThemeViews();
-        // 同理：Win 锁的真源是进程内的钩子状态（`/api/app/settings` 里根本没有它），
-        // 读不到设置也必须刷 —— 否则钩子被安全软件摘掉后开关还停在"开"。
-        SyncWinKey();
         SyncLanguageCombo(s?.Language);
 
         if (s is null)
         {
             EcTag.Text = Loc.T("EC 读不到");
+            if (_accessRows != null) ConsoleLayout.SetStatus(EcTagBox,EcTag,false);
             _ecDesc.Text = Loc.T("读不到设置（后端没初始化，或 /api/app/settings 失败）");
             _ecSwitch.IsEnabled = false;
             return;
@@ -375,11 +346,12 @@ public partial class SettingsView : UserControl
         EcTag.Text = !capable ? Loc.T("EC 不可用")
                    : !trusted ? Loc.T("未适配")
                    : on ? Loc.T("EC 已开启") : Loc.T("EC 已关闭");
+        if (_accessRows != null) ConsoleLayout.SetStatus(EcTagBox,EcTag,capable && trusted && on);
         _ecDesc.Text = !capable
             ? Loc.T($"{who} · 本机没有可用的 EC 命令表（没连上广达 RW_GMWMI 接口），控制中心不碰 EC")
             : !trusted
                 ? Loc.T($"{who} · 尚未完成适配：EC 读写已停用。")
-                  + Loc.T("请在「关于 › 机型适配」中执行「一键采集」，完成后重启本程序启用")
+                  + Loc.T("请在「关于 › 机型适配」中执行「完整采集」，完成后重启本程序启用")
                 : verified
                     ? on
                         ? Loc.T($"{who} · 已验证机型。风扇/性能模式/键盘背光/显卡模式都靠 EC 命令下发")
@@ -400,7 +372,6 @@ public partial class SettingsView : UserControl
         //    自己现查就是每 5 秒在 UI 线程上做一次计划任务 COM 查询 + 两条注册表读
         //    （2026-12-10 审查）。这份值本来就是 <see cref="RefreshVendor"/> 在后台线程取回来的。
         _vendorPresence = presence;
-
         if (s is null)
         {
             _vendorNow.Text = Loc.T("读取失败：后端可能还没就绪");
@@ -424,7 +395,10 @@ public partial class SettingsView : UserControl
 
         var bits = new List<string> { kinds.Count > 0 ? Loc.T("运行中：") + string.Join(" + ", kinds) : Loc.T("未运行") };
         if (s.Task?.Exists == true) bits.Add(Loc.T("登录自启：") + (s.Task.Enabled == true ? Loc.T("开") : Loc.T("已禁用")));
-        if (s.Service?.Exists == true) bits.Add(Loc.T("OSD 服务：") + ServiceLabel(s.Service.StartLabel));
+        if (s.Service is { Exists:true } osd)
+            bits.Add(Loc.T("原厂 OSD 服务：") + ServiceLabel(osd.StartLabel) + (osd.Running switch
+                { true => " · " + Loc.T("运行中"), false => " · " + Loc.T("未运行"), _ => "" }));
+        else if (s.Service?.Exists == false) bits.Add(Loc.T("原厂 OSD 服务：未安装"));
         // 残留优先说：入口还在但程序文件没了，上面那两行"已禁用 / 按需"会让人以为
         // 原厂只是被关掉了（设置页是全程序唯一能看到原厂现状的地方）。
         if (presence == VendorPresence.Stale)
@@ -526,7 +500,12 @@ public partial class SettingsView : UserControl
     /// <summary>主题相关的两处显示：标签说"跟随系统"还是当前色，开关跟着 <see cref="UiTheme"/>。</summary>
     private void SyncThemeViews()    {
         _syncing = true;
-        _themeAutoSwitch.IsOn = UiTheme.Mode == ThemeMode.Auto;
+        foreach (var (button,mode) in _appearances)
+        {
+            var selected = mode == UiTheme.Mode;
+            button.SetResourceReference(ForegroundProperty,selected ? "AccBrush" : "TxtBrush");
+            button.SetResourceReference(BackgroundProperty,selected ? "AccSoftBrush" : "Panel2Brush");
+        }
         _syncing = false;
         ThemeTag.Text = UiTheme.Mode == ThemeMode.Auto
             ? Loc.T("跟随系统")
@@ -618,18 +597,6 @@ public partial class SettingsView : UserControl
     }
 
 
-    private void ThemeAuto_Click(object sender, RoutedEventArgs e)
-    {
-        if (_syncing) return;
-        var want = !_themeAutoSwitch.IsOn;
-
-        // 打开 = 跟随系统；关掉 = 钉在当前生效的那一档（不是翻到反色）
-        var next = want ? ThemeMode.Auto : UiTheme.ManualCurrent();
-        if (UiTheme.SetMode(next)) _api.SaveTheme(UiTheme.Token(next));
-        SyncThemeViews();
-        Toast(want ? Loc.T("已跟随系统外观：Windows 切换深浅色时界面马上跟着变") : Loc.T("已固定为当前外观"), true);
-    }
-
     private void OsdMode_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_busy || _syncing) return;
@@ -699,54 +666,6 @@ public partial class SettingsView : UserControl
         // 一句说完，**不许折行**：这一行的说明原来是一行，折成两行会把整张卡的行高顶起来
         // （用户按行高对齐排的版）。原因写在灰项的 ToolTip 里，那里不占高度。
         _osdDesc.Text = vendorPresent ? Loc.T("FN 键的提示归谁画") : Loc.T("原厂不在，前两项不可选");
-    }
-
-    /// <summary>
-    /// 「锁定 Win 键」按**实际拦截状态**画（<see cref="LocalApi.WinKeyLocked"/>），不按配置画：
-    /// 钩子装失败时配置里可能写着 true，而一个键都没拦住 —— 那种界面就是在撒谎。
-    ///
-    /// 每拍都会调（见 <see cref="Update"/>）：这个开关在**托盘菜单**里也能切，
-    /// 设置页开着的时候从托盘点一下，界面必须跟着变，否则它显示的就是旧状态。
-    /// 值没变就一个字节都不写（不白动 DP，也不白动 `_syncing` 那道门）。
-    /// </summary>
-    private void SyncWinKey()
-    {
-        var on = _api.WinKeyLocked;
-        if (_winLockSwitch.IsOn == on) return;
-
-        _syncing = true;
-        _winLockSwitch.IsOn = on;
-        _syncing = false;
-    }
-
-    /// <summary>
-    /// 锁定 / 解锁 Win 键。走 `/api/keyboard/win-lock`（不走 `/api/app/settings`：
-    /// 这个开关的真值在钩子身上，不在配置里，写失败必须把开关拨回去）。
-    ///
-    /// ⚠️ 别在这里自己拨 `IsOn`：成功与否以钩子实际状态为准，`SyncWinKey` 统一回读。
-    /// </summary>
-    private async void WinKeyLock_Click(object sender, RoutedEventArgs e)
-    {
-        if (_busy || _syncing) return;
-        var want = !_winLockSwitch.IsOn;
-
-        _busy = true;
-        try
-        {
-            var result = await Task.Run(() => _api.Post("/api/keyboard/win-lock",
-                new JsonObject { ["locked"] = want }));
-            Toast(result.Ok
-                    ? want
-                        ? Loc.T("已锁定 Win 键：按 Win 不再弹开始菜单（关掉控制中心会自动恢复）")
-                        : Loc.T("已解锁 Win 键")
-                    : result.Why(Loc.T("切换失败")),
-                result.Ok);
-        }
-        finally
-        {
-            _busy = false;
-            SyncWinKey();      // 无论成败都回到真值
-        }
     }
 
     /// <summary>

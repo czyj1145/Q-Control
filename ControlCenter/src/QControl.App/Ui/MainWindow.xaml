@@ -38,69 +38,66 @@
   </Window.Resources>
 
   <Grid>
-    <!-- 背景层：底色渐变 + 左上偏紫、右上偏青的两团流光（CSS 变量 bg 的两个 radial-gradient） -->
+    <!-- 背景层：底色渐变和点阵 -->
     <Rectangle Fill="{DynamicResource BgGradBrush}"/>
-    <Grid ClipToBounds="True">
-      <Ellipse Width="900" Height="500" HorizontalAlignment="Left" VerticalAlignment="Top"
-               Margin="-140,-260,0,0" Fill="{DynamicResource GlowPrimaryBrush}"/>
-      <Ellipse Width="800" Height="460" HorizontalAlignment="Right" VerticalAlignment="Top"
-               Margin="0,-180,-100,0" Fill="{DynamicResource GlowSecondaryBrush}"/>
-    </Grid>
+    <Rectangle x:Name="DotField" IsHitTestVisible="False" Opacity=".86">
+      <Rectangle.Fill>
+        <DrawingBrush TileMode="Tile" Viewport="0,0,8,8" ViewportUnits="Absolute"
+                      Viewbox="0,0,8,8" ViewboxUnits="Absolute">
+          <DrawingBrush.Drawing>
+            <GeometryDrawing Brush="{DynamicResource LineHoverBrush}">
+              <GeometryDrawing.Geometry><EllipseGeometry Center="4,4" RadiusX=".97" RadiusY=".97"/></GeometryDrawing.Geometry>
+            </GeometryDrawing>
+          </DrawingBrush.Drawing>
+        </DrawingBrush>
+      </Rectangle.Fill>
+    </Rectangle>
 
     <Grid>
       <Grid.ColumnDefinitions>
-        <!-- 中文两字标签用 84px，英文长标签才用 100px（见 UiMetricExtension）。 -->
-        <ColumnDefinition Width="{loc:UiMetric RailWidth}"/>
+        <ColumnDefinition x:Name="RailColumn" Width="174"/>
         <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
 
       <!-- ==================== 侧栏 ==================== -->
-      <!-- 侧栏右侧圆角 14（对应 CSS 的 border-radius:0 14px 14px 0） -->
-      <Border Grid.Column="0" Background="{DynamicResource RailBrush}"
-              BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0"
-              CornerRadius="0,14,14,0">
-        <Grid Margin="{loc:UiMetric RailMargin}">
-          <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
-          </Grid.RowDefinitions>
-
-          <!-- 品牌：只剩一枚 logo，机型全留在悬停提示里
-               ⚠️ 字形是 **Q**（2026-10-23 用户要求把「星」换掉）—— 不是字体里的字母，
-                  是画出来的圆环 + 穿心尾巴：设计空间 16×16，数字与
-                  `spike/_gen_app_icon.py`、`Tray/TrayIcon.BuildGlyphIcon` 同源，
-                  改字形要三处一起改（否则侧栏 / 托盘 / exe 图标会长得不一样）。
-
-               ⚠️ **不用 Viewbox，且 Ellipse 的 Width/Height 要按「墨迹外径」填**
-                  （2026-10-23 尾修「侧栏 logo 没居中」）：WPF 的 Shape 是 Stretch=Fill 语义，
-                  **描边画在布局框内**（不像 Canvas 坐标那样以几何线为中心往两边摊）——
-                  所以 `Ellipse Width=11.2 StrokeThickness=2.8` 出来的是 11.2px 的墨迹，
-                  不是 11.2+2.8=14。这就是之前「字形偏小又偏右下」的根因：
-                  按中心线半径算的框，实际被描边吃掉了一圈。
-                  现在按 **32×32 的 Canvas + 坐标直接乘 k=1.10** 落地（1 单位 = 1 像素）：
-                  碗的墨迹外径 15.4 = 2×(中心线 6.16 + 半描边 1.54)，其布局框左上 = 中心 − 7.7。
-                  墨迹中心落在 (16,16)（设计 8.725 × 1.10 反推 → 碗心 15.203）。 -->
-          <Border Grid.Row="0" Width="32" Height="32" CornerRadius="11"
-                  HorizontalAlignment="Center" Background="{DynamicResource LogoBrush}"
-                  ToolTip="{loc:T X0056}">
-            <Canvas Width="32" Height="32" ClipToBounds="False">
-              <!-- 碗：中心线半径 5.6×1.10=6.16，描边 2.8×1.10=3.08 ⇒ 墨迹外径 15.4 -->
-              <Ellipse Canvas.Left="7.503" Canvas.Top="7.503" Width="15.4" Height="15.4"
-                       Stroke="#0B0D12" StrokeThickness="3.08"/>
-              <!-- 尾巴：设计 (10.263,10.263)→(15.2,15.2)，宽 2.5，圆头（Line 的描边是居中的） -->
-              <Line X1="17.692" Y1="17.692" X2="23.123" Y2="23.123"
-                    Stroke="#0B0D12" StrokeThickness="2.75"
-                    StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-            </Canvas>
+      <Border x:Name="ConsoleRail" TextElement.FontFamily="Bahnschrift, Microsoft YaHei UI" Background="{DynamicResource RailBrush}" Padding="11,10"
+              BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0">
+        <DockPanel>
+          <Border DockPanel.Dock="Top" Padding="4,6,4,16" Height="62" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource LineBrush}">
+            <DockPanel>
+              <Image Width="32" Height="32" Source="/QControl;component/Assets/qcontrol-mark.png" Margin="0,0,9,0"/>
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="ConsoleBrand" Text="Q-Control" FontWeight="Bold" FontSize="19" Foreground="{DynamicResource TxtBrush}"/>
+                <TextBlock x:Name="BuildLabel" Margin="0,4,0,0" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource DimBrush}"/>
+              </StackPanel>
+            </DockPanel>
           </Border>
-
-          <!-- 业务页导航（6 项，等分剩余高度 —— 对应 .nav 的 space-evenly） -->
-          <Grid x:Name="NavHost" Grid.Row="1" Margin="0,10,0,0"/>
-
-          <!-- 底部固定区：白天/黑夜 → 关于 → 设置（顺序是用户定的，别调） -->
-          <StackPanel Grid.Row="2" x:Name="FootHost"/>
-        </Grid>
+          <StackPanel DockPanel.Dock="Bottom">
+            <Border Padding="4,6" BorderThickness="0,1" BorderBrush="{DynamicResource LineBrush}">
+              <StackPanel TextElement.Foreground="{DynamicResource DimBrush}" TextElement.FontSize="12">
+                <DockPanel Margin="0,7">
+                  <TextBlock x:Name="TrustLabel" DockPanel.Dock="Right" FontWeight="SemiBold"/>
+                  <ContentControl x:Name="MachineIcon" DockPanel.Dock="Left" Margin="0,0,6,0"/>
+                  <TextBlock x:Name="MachineCaption"/>
+                </DockPanel>
+                <DockPanel Margin="0,7">
+                  <TextBlock x:Name="WriteLabel" DockPanel.Dock="Right" FontWeight="SemiBold"/>
+                  <ContentControl x:Name="WriteIcon" DockPanel.Dock="Left" Margin="0,0,6,0"/>
+                  <TextBlock x:Name="WriteCaption"/>
+                </DockPanel>
+              </StackPanel>
+            </Border>
+            <Grid Margin="0,6,0,0">
+              <ContentControl x:Name="ConsoleSettings"/>
+              <Ellipse x:Name="UpdateDot" Width="8" Height="8" Fill="{DynamicResource HotBrush}"
+                       HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,10,0"
+                       IsHitTestVisible="False" Visibility="Collapsed"/>
+            </Grid>
+          </StackPanel>
+          <ScrollViewer x:Name="ConsoleScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="ConsoleMenu"/>
+          </ScrollViewer>
+        </DockPanel>
       </Border>
 
       <!-- ==================== 右侧 ==================== -->
@@ -110,13 +107,13 @@
           <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Height="56" Background="{DynamicResource TopbarBrush}"
+        <Border x:Name="TopBar" Grid.Row="0" Height="57" Background="{DynamicResource TopbarBrush}"
                 BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1"
                 MouseLeftButtonDown="Topbar_MouseDown">
           <Grid>
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
 
@@ -131,25 +128,47 @@
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
               </Grid.ColumnDefinitions>
-              <TextBlock x:Name="PageTitle" Text="{loc:T X0055}" FontSize="15" FontWeight="SemiBold"
+              <StackPanel Orientation="Horizontal">
+                <Border x:Name="PageIndex" Margin="0,0,11,0" Width="35" Height="31" Background="{DynamicResource AccBrush}">
+                  <Border.Clip><PathGeometry Figures="M0,0 H35 V20 L24,31 H0 Z"/></Border.Clip>
+                  <TextBlock x:Name="PageNumber" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource OnAccFgBrush}" FontFamily="Bahnschrift" FontWeight="Bold" FontSize="18"/>
+                </Border>
+              <TextBlock VerticalAlignment="Center" x:Name="PageTitle" Text="{loc:T X0055}" FontSize="23" FontWeight="Bold"
                          Foreground="{DynamicResource TxtBrush}"/>
+              </StackPanel>
               <TextBlock x:Name="PageDesc" Grid.Column="1" Text="{loc:T X0054}"
-                         FontSize="11" Margin="10,0,0,0" VerticalAlignment="Center"
+                         FontSize="12" Margin="11,9,0,0" FontFamily="Bahnschrift" VerticalAlignment="Center"
                          TextTrimming="CharacterEllipsis"
                          Foreground="{DynamicResource DimBrush}"/>
             </Grid>
 
             <!-- 状态胶囊由 code-behind 填（顺序：CPU / GPU / 风扇 / EC / 警告） -->
-            <StackPanel x:Name="ChipHost" Grid.Column="1" Orientation="Horizontal"
-                        VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <Grid x:Name="StatusStrip" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock x:Name="MachineLabel" TextAlignment="Right" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" FontSize="12" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis" Foreground="{DynamicResource DimBrush}"/>
+              <TextBlock x:Name="StatusProfile" Grid.Column="1" FontSize="12" VerticalAlignment="Center"
+                         Foreground="{DynamicResource DimBrush}"/>
+              <StackPanel Grid.Column="2" Orientation="Horizontal">
+                <Border Width="1" Height="20" Background="{DynamicResource LineBrush}" Margin="10,0,4,0"/>
+                <Button x:Name="AppearanceSwitch" Click="ChangeAppearance" Style="{StaticResource RailButton}"
+                      Width="38" ToolTip="切换白天 / 黑夜模式"/>
+                <Border Width="1" Height="20" Background="{DynamicResource LineBrush}" Margin="4,0"/>
+              </StackPanel>
+            </Grid>
 
             <!-- 标题栏按钮：系统窗口按钮在无边框模式下就靠这三颗 -->
-            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
-              <Button x:Name="MinButton" Style="{StaticResource CaptionButton}"
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+
+              <Button x:Name="MinButton" Width="38" Height="38" FontSize="12" Style="{StaticResource CaptionButton}"
                       Content="&#xE921;" Click="Minimize_Click" ToolTip="{loc:T X0053}"/>
-              <Button x:Name="MaxButton" Style="{StaticResource CaptionButton}"
+              <Button x:Name="MaxButton" Width="38" Height="38" FontSize="12" Style="{StaticResource CaptionButton}"
                       Content="&#xE922;" Click="Maximize_Click" ToolTip="{loc:T X0052}"/>
-              <Button x:Name="CloseButton" Style="{StaticResource CaptionCloseButton}"
+              <Button x:Name="CloseButton" Width="38" Height="38" FontSize="12" Style="{StaticResource CaptionCloseButton}"
                       Content="&#xE8BB;" Click="Close_Click" ToolTip="{loc:T X0051}"/>
             </StackPanel>
           </Grid>

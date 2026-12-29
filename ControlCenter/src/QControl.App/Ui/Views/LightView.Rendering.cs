@@ -26,7 +26,6 @@ public partial class LightView
         if (_syncBusy) return;
         // 灯珠集合只随「识别结果 / 换机」变（没有用户开关），
         // 指纹变了就重建控件，再把颜色补上 —— 顺序不能反。
-        RefreshExtraLights();
         LoadFromPresets();
         Update(_status);
     }
@@ -41,11 +40,25 @@ public partial class LightView
         // 分区 tab 是纯选择（不写 EC），留着让用户还能翻着看。
         // 背光不接管的机型（`ec.backlight_mode: none`，例：隐星 G15）走同一套让位，但整页收掉：
         // 那台机器连"翻着看"都不成立（我们一个字节都读不回颜色），留着三区 tab 就是画错。
-        var locked = !_api.BacklightWritable;
+        var locked = !_lighting.Writable;
         EcBlockUi.Apply(status?.Ec?.Contended == true || locked, EcBlockNote,
                         locked ? EcBlockUi.BacklightNote : EcBlockUi.Note, Ctl, ModeHost);
         Body.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;
         if (locked) return;
+
+        // 首次加载和换机都以当前快照为准，档案选择与系统当前模式分别显示。
+        if (status?.Device?.Caps?.PerfModes is {} modes)
+        {
+            if (_modeChips.Count == 0 && modes.Count > 0)
+            {
+                BuildModes(true);
+                RenderModes();
+            }
+            foreach (var (id,chip) in _modeChips)
+                chip.Chip.Visibility = id == "custom" || modes.Contains(id) ? Visibility.Visible : Visibility.Collapsed;
+            ModeHost.Columns = Math.Max(1,_modeChips.Values.Count(x => x.Chip.Visibility == Visibility.Visible));
+            ModeHost.Visibility = modes.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         // ---- 系统模式：可能是我们在性能页切的，也可能是 Fn 键 / 原厂软件改的 ----
         // 只要它变了，**非自定义接管状态下**就把档案选中态自动带回当前系统档
@@ -59,14 +72,12 @@ public partial class LightView
             {
                 _editMode = key;
                 LoadFromPresets();          // 载入新档的配色（后端重放的是同一份，页面不再等快照）
-                RenderZones();
             }
-            RenderModes();
+            else RenderModes();
         }
 
         if (status is null)
         {
-            LevelTag.Text = Loc.T("读取中…");
             return;
         }
 
@@ -76,12 +87,6 @@ public partial class LightView
         if (!EditingLive)
         {
             RenderLevel(_level);
-            LevelTag.Text = _level switch
-            {
-                0 => Loc.T("这一档：关闭 · 切过去才生效"),
-                1 => Loc.T("这一档：50% · 切过去才生效"),
-                _ => Loc.T("这一档：100% · 切过去才生效"),
-            };
             return;
         }
 
@@ -89,7 +94,6 @@ public partial class LightView
         if (!_power)
         {
             RenderLevel(_level);
-            LevelTag.Text = Loc.T("灯光总开关已关闭，背光已锁定");
             return;
         }
 
@@ -111,7 +115,6 @@ public partial class LightView
         }
 
         RenderLevel(level);
-        LevelTag.Text = level is { } lv ? Loc.T("档位 ") + lv : Loc.T("档位读不到");
     }
 
     /// <summary>首帧：颜色 / 灯效 / 分区 / 联动开关从 presets 恢复一次（之后不覆盖用户正在调的值）。</summary>
@@ -120,18 +123,26 @@ public partial class LightView
     ///   · 那一档有档案 ⇒ 读它；
     ///   · 还没有（只调过别的档）⇒ 退回当前生效的那套，不自己编一套。
     /// </remarks>
-    private void LoadFromPresets()
+    private void LoadFromPresets(LocalApi.LightingSnapshot? initial = null)
     {
-        _customOverride = _api.BacklightCustomOverride;
-        _lastCurMode = _api.PerfModeKey ?? _lastCurMode;
-
-        // 编辑目标必须落在四套档案之一；没选过就跟着系统走（接管开着则先给你看自定义）
-        if (BacklightModes.Key(_editMode) is null)
-            _editMode = _customOverride
-                ? "custom"
-                : (BacklightModes.Key(_lastCurMode) ?? BacklightModes.Keys[0]);
-
-        var saved = _api.SavedModeProfile(_editMode) ?? _api.SavedBacklight();
+        var previous = _lighting;
+        _lighting = initial ?? _api.Lighting(_editMode);
+        _customOverride = _lighting.Custom;
+        _lastCurMode = _lighting.Current ?? _lastCurMode;
+        _editMode = _lighting.Editing;
+        var saved = _lighting.Preset;
+        if (!previous.Zones.SequenceEqual(_lighting.Zones) ||
+            SigOfExtraLights(_lighting.Extras) != _extraSig)
+        {
+            _tabs.Clear();
+            _extraTabs.Clear();
+            _extraColors.Clear();
+            _extraEffects.Clear();
+            _extraKnown.Clear();
+            TabsHost.Children.Clear();
+            BuildTabs();
+            BuildExtraLights();
+        }
 
         _zones = saved.Zones.Select(x => x.ToArray()).ToArray();
         if (saved.Effect is { } eff && _effects.Any(e => e.Code == eff)) _effect = eff;
@@ -141,7 +152,7 @@ public partial class LightView
         _power = saved.Power;
 
         // 模式按钮由 AppState 就绪时机决定：构造时读不到就等首帧配置加载后再补建一次。
-        if (_modeChips.Count == 0 && _api.HasPerfModes) BuildModes();
+        if (_modeChips.Count == 0 && _lighting.HasModes) BuildModes();
 
         // 神光同步要求键盘与两颗灯珠同色；流光溢彩只走键盘（原厂边界），
         // 从配置恢复时若仍是 7，界面先切到常亮，避免显示"同步中"却只有键盘在变。
@@ -161,7 +172,7 @@ public partial class LightView
         // 独立灯珠：档案里没记过就摆白色**占位** —— EC 读不回它现在的颜色。
         // ⚠️ 不能借键盘当前色：那样预览会把键盘的青色画到 Logo 灯上，
         //    和下面那句"软件读不到这盏灯当前的颜色"自相矛盾（2026-12-03 截图发现）。
-        foreach (var name in _api.ExtraLightAddrs.Keys)
+        foreach (var name in _lighting.Extras.Keys)
         {
             var rgb = name == "logo" ? saved.Logo : saved.Tail;
             _extraColors[name] = rgb?.ToArray() ?? [255, 255, 255];
@@ -177,13 +188,13 @@ public partial class LightView
         RenderEffectSelection();
         _suppress = false;
 
-        RenderEffectTag();
+        SyncPreview();
         RenderZones();
         RenderSync();
         RenderPower();
         RenderExtras();
         RenderModes();
-        SyncAutoOff();
+        SyncAutoOff((_lighting.OwnTimer,_lighting.Minutes,_lighting.OnLock));
     }
 
     // ================================================================ 渲染
@@ -196,12 +207,12 @@ public partial class LightView
         RenderSyncLayout();
 
         // 有分区才画分区；没有分区（只有亮度的机型）时只要有一个独立灯珠就继续往下画色值
+        if (_zones.Length > 0) _active = Math.Clamp(_active, 0, _zones.Length - 1);
+        _lightingSurface.Sync();
         if (_zones.Length == 0 && _activeExtra is null) return;
 
         if (_zones.Length > 0)
         {
-            _active = Math.Clamp(_active, 0, _zones.Length - 1);
-            Keyboard.SetZones(_zones, _active);
             for (var i = 0; i < _tabs.Count; i++)
                 _tabs[i].IsOn = _activeExtra is null && i == _active;
         }
@@ -211,10 +222,27 @@ public partial class LightView
         int[]? rgb = _activeExtra is not null && _extraColors.TryGetValue(_activeExtra, out var extra)
             ? extra
             : _zones.Length > 0 ? _zones[_active] : null;
+        if (_zoneName != null && _colorSample != null)
+        {
+            _zoneName.Text = _activeExtra switch
+            {
+                "logo" => "Logo", "tail" => Loc.T("尾灯"),
+                _ when _zones.Length == 3 => Loc.T(new[] { "左区","中区","右区" }[_active]),
+                _ => ZoneNames(_zones.Length)[_active]
+            };
+            if (rgb is {Length:>=3})
+            {
+                var color = Color.FromRgb((byte)rgb[0],(byte)rgb[1],(byte)rgb[2]);
+                if (_colorSample.Background is not SolidColorBrush current || current.Color != color)
+                    _colorSample.Background = Frozen(color);
+            }
+            else _colorSample.Background = null;
+            if (rgb == null) HexText.Text = "";
+        }
         if (rgb is null) return;
 
         RenderMainView();
-        RenderPreview(rgb);
+
 
         HexText.Text = "#" + rgb[0].ToString("X2") + rgb[1].ToString("X2") + rgb[2].ToString("X2");
         Wheel.SetColor(Color.FromRgb((byte)rgb[0], (byte)rgb[1], (byte)rgb[2]));
@@ -224,8 +252,11 @@ public partial class LightView
             button.IsOn = pures[0] == rgb[0] && pures[1] == rgb[1] && pures[2] == rgb[2];
     }
 
+    private bool? _renderedPower;
+
     private void RenderLevel(int? level)
     {
+        _lightingSurface.Sync();
         _suppress = true;
         try
         {
@@ -239,8 +270,8 @@ public partial class LightView
             {
                 BrightValue.Text = Loc.T("读取中…");
             }
-            LightSwitch.IsOn = _power;
-            RenderPower();
+            if (LightSwitch.IsOn != _power) LightSwitch.IsOn = _power;
+            if (_renderedPower != _power) RenderPower();
         }
         finally
         {
@@ -248,11 +279,9 @@ public partial class LightView
         }
     }
 
-    private void RenderEffectTag()
+    private void SyncPreview()
     {
-        var on = ActiveEffect;
-        var name = _effects.FirstOrDefault(e => e.Code == on).Name;
-        EffectTag.Text = name is null ? Loc.T("无灯效") : Loc.T("灯效 ") + name;
+        _lightingSurface.Sync();
     }
 
     /// <summary>
@@ -280,6 +309,7 @@ public partial class LightView
     /// </summary>
     private void RenderEffectSelection()
     {
+        _lightingSurface.Sync();
         var on = ActiveEffect;
         foreach (var (code, button) in _effButtons) button.IsOn = code == on;
     }
@@ -301,10 +331,12 @@ public partial class LightView
     /// </summary>
     private void RenderPower()
     {
+        _renderedPower = _power;
+        AutoOffCombo.IsEnabled = _power;
         var on = _power;
         foreach (var el in new UIElement[]
                  {
-                     EffHost, Wheel, PuresHost, BrightSlider, SecExtraLights,
+                     EffHost, Wheel, _swatchRow, BrightSlider, SecExtraLights,
                      ResetButton, SecSync, SecLightSync, SecAllSync,
                  })
         {
@@ -374,11 +406,11 @@ public partial class LightView
     /// 清空选中并给 tooltip 让用户自己重选 —— 显示成"闲置 5 分钟"而实际跑 7 分钟，
     /// 是这一页最不该有的假信息。
     /// </summary>
-    private void SyncAutoOff()
+    private void SyncAutoOff((bool Own,int Minutes,bool OnLock)? snapshot = null)
     {
         if (!_api.HasState) return;
 
-        var (own, minutes, onLock) = _api.ModeAutoOff(_editMode);
+        var (own, minutes, onLock) = snapshot ?? _api.ModeAutoOff(_editMode);
         var want = onLock ? LockCode : minutes;
         var scope = own
             ? Loc.T($"「{BacklightModes.Label(_editMode)}」档自己的设置")
@@ -411,11 +443,11 @@ public partial class LightView
 
     /// <summary>
     /// 主题变了（由 <see cref="MainWindow"/> 统一转发，页面自己不订 <see cref="UiTheme.Changed"/>，
-    /// 原因见 <see cref="DashView.ApplyTheme"/> 的注释）。
+    /// 原因见 <see cref="MainWindow.OnThemeChanged"/> 的注释）。
     /// </summary>
     public void ApplyTheme()
     {
-        Keyboard.RefreshTheme();
+        _lightingSurface.InvalidateVisual();
         RenderZones();
     }
 }

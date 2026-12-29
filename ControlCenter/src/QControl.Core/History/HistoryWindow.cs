@@ -21,6 +21,7 @@ public static class HistoryWindow
     public const string ConfigKey = "history_window_s";
 
     /// <summary>默认时间窗（秒）。</summary>
+    public const int ShortSec = 60;
     public const int DefaultSec = 150;
 
     /// <summary>可调范围与刻度（秒）。</summary>

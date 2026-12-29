@@ -8,6 +8,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using QControl.App.Http.Contract;
 using QControl.App.Ui.Controls;
+using static QControl.App.Ui.Views.ConsoleLayout;
 using ShapePath = System.Windows.Shapes.Path;
 
 namespace QControl.App.Ui.Views;
@@ -26,6 +27,15 @@ namespace QControl.App.Ui.Views;
 /// </summary>
 public partial class HardwareView : UserControl
 {
+    internal Controls.CardButton AdvButton = null!;
+    internal Button RefreshButton = null!;
+    internal Button CopyButton = null!;
+    internal TextBlock OsTitle = null!;
+    internal WrapPanel OsRows = null!;
+    internal TextBlock StatValue = null!;
+    internal TextBlock StatSub = null!;
+    internal StackPanel GroupsHost = null!;
+
     // ---------------------------------------------------------------- 版式常量
 
     /// <summary>分组 id → 图标（不完全同名：sys→主板用板卡图标、mem→内存条、display→屏幕）。</summary>
@@ -59,7 +69,6 @@ public partial class HardwareView : UserControl
     /// <summary>
     /// 「徽标 + 组名」那一列的宽度，在 1320 视口下的实测值（211）。
     /// </summary>
-    private const double GroupColWidth = 211;
 
     /// <summary>哪一组用哪条行当「主型号」（默认第一条普通行）。</summary>
     private static Dictionary<string, string> HwHeroKey => new(StringComparer.Ordinal)
@@ -102,19 +111,7 @@ public partial class HardwareView : UserControl
     internal HardwareView(LocalApi api)
     {
         _api = api;
-        InitializeComponent();
-
-        UiKit.FillViewport(Scroll, Root);
-        // 组与组之间 space-evenly：
-        // 卡片被页框撑高后多出来的高度**均摊到组距**上，不是让某一组变胖、更不是全堆到
-        // 卡片底部（上限给太小就是这样：上面紧凑、下面一大片空白）。
-        //   · 上限 40：1320×880 下这个页框的实测余量约 25/组；40 让窗口再高一点也能摊满，
-        //     同时不至于把 7 组拉成稀疏清单；
-        //   · 下限 6：展开进阶信息后组变多、内容超高时，宁可让页框滚动也不把组挤到一起。
-        UiKit.EnableSpaceEvenly(GroupsHost, minGap: 6, maxGap: 40);
-
-        // 展开态跨会话记住（`presets.ui.hw_adv_open`，走通用配置项）。
-        // 没写过 = 折叠，与首次打开一致
+        InitializeConsole(new ConsoleLayout(this));
         _advOn = api.HwAdvOpen;
         AdvButton.IsOn = _advOn;
 
@@ -132,7 +129,7 @@ public partial class HardwareView : UserControl
         _poll.Tick += (_, _) => { _poll.Stop(); _polls++; Load(); };
 
         // 主题变化由 MainWindow 统一转发（ApplyTheme）—— 页面自己不订全局事件，
-        // 原因见 DashView.ApplyTheme 的注释（关窗 Unloaded 不触发 ⇒ 订阅泄漏 ⇒
+        // 原因见 MainWindow.OnThemeChanged 的注释（关窗 Unloaded 不触发 ⇒ 订阅泄漏 ⇒
         // 下一个窗口切主题时调到死线程上的控件 ⇒ 闪退）。
 
         // 页面是缓存复用的：切回来会再触发一次 Loaded，而 MainWindow 的
@@ -174,6 +171,7 @@ public partial class HardwareView : UserControl
                 _failed = true;
                 StatValue.Text = Loc.T("读取失败");
                 StatSub.Text = Loc.T("后端没有响应（/api/hardware）");
+                StatSub.Visibility = Visibility.Visible;
             }
             return;
         }
@@ -285,6 +283,7 @@ public partial class HardwareView : UserControl
         if (_groups.Count == 0)
         {
             StatValue.Text = _waiting ? Loc.T("正在采集…") : _failed ? Loc.T("读取失败") : "--";
+            StatSub.Visibility = _waiting ? Visibility.Visible : Visibility.Collapsed;
             StatSub.Text = _waiting ? Loc.T("八组 WMI 查询并行跑，通常不到 0.2 秒") : "";
             return;
         }
@@ -299,6 +298,7 @@ public partial class HardwareView : UserControl
 
         StatValue.Text = Loc.T($"{_groups.Count} 类 · {count} 项");
         StatSub.Text = sub;
+        StatSub.Visibility = sub.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>系统横幅：系统全名（去掉 "Microsoft " 前缀）+ 版本号/计算机名等提升行。</summary>
@@ -326,6 +326,97 @@ public partial class HardwareView : UserControl
         }
     }
 
+    private (bool? Trusted, bool? Available, bool? Writes, long? Count)? _ecState;
+
+    internal void UpdateEcState(StatusDto? status)
+    {
+        var state = (status?.Device?.MachineTrusted,status?.EcAvailable,status?.EcWrites,
+            (long?)status?.Device?.Caps?.FanCount);
+        if (_ecState == state) return;
+        _ecState = state;
+        if (_groups.Count > 0 && !_groups.Any(g => g.Id == "ec")) RenderGroups();
+    }
+
+    private void InitializeConsole(ConsoleLayout layout)
+    {
+        AdvButton = new() { Style = layout.Style("MiniCard"), ToolTip = Loc.TKey("X0155") };
+        AdvButton.Click += Adv_Click;
+        RefreshButton = new() { Style = layout.Style("MiniButton"), ToolTip = Loc.TKey("X0154") };
+        RefreshButton.Click += Refresh_Click;
+        CopyButton = new() { Style = layout.Style("MiniButton"), ToolTip = Loc.TKey("X0153") };
+        CopyButton.Click += Copy_Click;
+        OsTitle = Note(Loc.TKey("X0011"));
+        OsRows = new() { Orientation = Orientation.Horizontal };
+        StatValue = Note("--");
+        StatSub = Note("");
+        StatSub.Visibility = Visibility.Collapsed;
+        GroupsHost = new();
+        var tools = Inline(AdvButton,RefreshButton,CopyButton);
+        RefreshButton.Margin = new Thickness(ActionGap,0,0,0);
+        foreach (var control in new Control[] { AdvButton,RefreshButton,CopyButton })
+        {
+            control.MinWidth = control == AdvButton ? 118 : 104;
+            control.Height = ActionHeight;
+            control.FontSize = ActionFontSize;
+        }
+        var heading = Value(Loc.T("硬件规格"));
+        heading.Margin = new Thickness(0);
+        heading.FontSize = 15;
+        var top = Pair(heading,tools);
+        top.Margin = new Thickness(4,7,3,7);
+        OsTitle.FontWeight = FontWeights.Bold;
+        OsTitle.FontSize = 18;
+        OsTitle.SetResourceReference(ForegroundProperty,"TxtBrush");
+        StatValue.SetResourceReference(ForegroundProperty,"OkBrush");
+        var totals = Column(StatValue,StatSub);
+        totals.VerticalAlignment = VerticalAlignment.Center;
+        StatValue.Margin = StatSub.Margin = new Thickness(0,2,0,2);
+        var summary = Well(totals);
+        summary.MinWidth = 125;
+        summary.BorderThickness = new Thickness(2,0,0,0);
+        summary.SetResourceReference(Border.BorderBrushProperty,"OkBrush");
+        var identity = Pair(Column(OsTitle,OsRows),summary);
+        identity.Margin = new Thickness(13,10,13,10);
+        identity.MinHeight = 69;
+        var table = new Border { Child = Column(identity,GroupsHost), Margin = new Thickness(4,4,3,4), BorderThickness = new Thickness(1,2,1,1) };
+        table.SetResourceReference(Border.BackgroundProperty,"PanelBrush");
+        table.SetResourceReference(Border.BorderBrushProperty,"LineBrush");
+        layout.Mount(Column(top,table));
+    }
+
+    private FrameworkElement SpecColumns(IEnumerable<HwRow> rows)
+    {
+        var columns = new Grid();
+        columns.ColumnDefinitions.Add(new ColumnDefinition());
+        columns.ColumnDefinitions.Add(new ColumnDefinition());
+        foreach (var row in rows.Where(r => !r.Adv || _advOn))
+        {
+            var key = Note(Loc.T(row.K));
+            key.Width = 82;
+            key.FontSize = 12;
+            key.Margin = new Thickness(0,3,6,1);
+            var value = Value(Loc.T(row.V));
+            value.Margin = new Thickness(0,3,12,1);
+            value.FontSize = 12;
+            if (row.Mono) value.FontFamily = new FontFamily("Consolas");
+            if (!string.IsNullOrWhiteSpace(row.Sub))
+            {
+                var sub = new Run("  " + Loc.T(row.Sub)) { FontSize = 11, FontWeight = FontWeights.Normal };
+                sub.SetResourceReference(TextElement.ForegroundProperty,"DimBrush");
+                value.Inlines.Add(sub);
+            }
+            var cell = new DockPanel { Children = { key,value }, VerticalAlignment = VerticalAlignment.Top };
+            var index = columns.Children.Count;
+            if (index % 2 == 0) columns.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetColumn(cell,index % 2);
+            Grid.SetRow(cell,index / 2);
+            columns.Children.Add(cell);
+        }
+        if (columns.Children.Count % 2 != 0)
+            Grid.SetColumnSpan(columns.Children[^1],2);
+        return columns;
+    }
+
     private void RenderGroups()
     {
         GroupsHost.Children.Clear();
@@ -338,6 +429,15 @@ public partial class HardwareView : UserControl
             .Select(x => x.g)
             .ToList();
 
+        // 规格快照有时不含 EC 组。只使用已收到的状态，不发起额外 EC 访问。
+        if (_ecState is { Trusted: not null } ec && sorted.Count > 0 && !sorted.Any(g => g.Id == "ec"))
+        {
+            var fans = ec.Count is > 0 ? Loc.T("风扇数量") + " " + ec.Count : null;
+            var fields = new List<HwRow> { new("机型", ec.Trusted == true ? "已适配" : "未适配",fans,false,false) };
+            if (ec.Available is bool available) fields.Add(new("通信",available ? "可用" : "不可用",null,false,false));
+            if (ec.Writes is bool writes) fields.Add(new("写入总闸",writes ? "已开启" : "已关闭",null,false,false));
+            sorted.Add(new HwGroup("ec","EC 状态",fields));
+        }
         foreach (var g in sorted)
         {
             // 横幅提走的行不再在这一组里出现（一条信息只出现一次）
@@ -350,7 +450,7 @@ public partial class HardwareView : UserControl
 
             var color = HwColors.TryGetValue(g.Id, out var c) ? c : default;
             var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(GroupColWidth) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(138) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             // 左：徽标 + 组名
@@ -372,16 +472,29 @@ public partial class HardwareView : UserControl
             var hero = heroIdx >= 0 ? rest[heroIdx] : null;
             var chips = rest.Where((_, i) => i != heroIdx).ToList();
 
-            var right = new StackPanel { Margin = new Thickness(20, 0, 0, 0) };
+            var right = new StackPanel { Margin = new Thickness(12, 0, 0, 0) };
             if (hero is not null) right.Children.Add(HeroBlock(hero));
-            right.Children.Add(RowsFlow(chips));
+            right.Children.Add(SpecColumns(chips));
             Grid.SetColumn(right, 1);
             grid.Children.Add(right);
 
             // 卡片 padding 12px 10px —— 组的**视觉组距**靠这层内边距撑，
             // 不靠组与组之间的空白。少了它，卡片被页框撑高后多出来的高度只能全灌进
             // space-evenly 的 gap，8 组就变成"每组之间一条大河"（用户眼里的"间隔很怪"）。
-            GroupsHost.Children.Add(new Border { Padding = new Thickness(10, 12, 10, 12), Child = grid });
+            var band = new Border { Child = grid };
+            {
+                grid.VerticalAlignment = VerticalAlignment.Center;
+                band.MinHeight = g.Id is "display" or "ec" ? 53 : 73;
+                band.Padding = g.Id is "display" or "ec" ? new Thickness(13,6,13,6) : new Thickness(13,9,13,9);
+                band.BorderThickness = new Thickness(0,1,0,0);
+                band.SetResourceReference(Border.BorderBrushProperty,"LineBrush");
+                var label = (TextBlock)left.Children[1];
+                label.FontWeight = FontWeights.Bold;
+                label.SetResourceReference(TextBlock.ForegroundProperty,"TxtBrush");
+                band.SetResourceReference(Border.BackgroundProperty,
+                    GroupsHost.Children.Count % 2 == 0 ? "PanelBrush" : "Panel2Brush");
+            }
+            GroupsHost.Children.Add(band);
         }
     }
 
@@ -389,35 +502,7 @@ public partial class HardwareView : UserControl
     /// 指标流：普通行横排换行（间距 5/24），进阶行**各自独占一行**且折叠时隐藏。
     /// 顺序必须保持原顺序 ⇒ 遇到进阶行就切一段新的流面板，不能"普通行排完再排进阶行"。
     /// </summary>
-    private FrameworkElement RowsFlow(List<HwRow> rows)
-    {
-        var outer = new StackPanel();
-        WrapPanel? flow = null;
 
-        // ⚠️ 建流的那一刻就要挂上 outer：只写 `flow ??= new WrapPanel(...)` 而漏了
-        //    outer.Children.Add ⇒ WrapPanel 永远进不了可视化树，孩子（指标行）全都白造，
-        //    整页只剩每组一行主型号。
-        WrapPanel StartFlow()
-        {
-            var f = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0) };
-            outer.Children.Add(f);
-            return f;
-        }
-
-        foreach (var r in rows)
-        {
-            if (r.Adv)
-            {
-                flow = null;
-                if (!_advOn) continue;
-                outer.Children.Add(ChipPair(r.K, r.V, r.Sub, mono: r.Mono, fullWidth: true));
-                continue;
-            }
-            flow ??= StartFlow();
-            flow.Children.Add(ChipPair(r.K, r.V, r.Sub, mono: r.Mono));
-        }
-        return outer;
-    }
 
     /// <summary>一行「灰标签 + 白值」；sub 跟在值后面当小字。</summary>
     private FrameworkElement ChipPair(string k, string v, string? sub, bool mono = false, bool fullWidth = false)
@@ -465,6 +550,11 @@ public partial class HardwareView : UserControl
     private FrameworkElement HeroBlock(HwRow hero)
     {
         var text = new TextBlock { Style = (Style)FindResource("HwHero") };
+        {
+            text.FontSize = 14;
+            text.FontWeight = FontWeights.SemiBold;
+            text.Margin = new Thickness(0,2,0,2);
+        }
         text.Inlines.Add(new Run(Loc.T(hero.V)));
         if (!string.IsNullOrEmpty(hero.Sub))
         {
@@ -506,6 +596,12 @@ public partial class HardwareView : UserControl
             // 深浅主题同一套色：原色块 + 白图标，见 MakeBadge 注释。
             bg = new SolidColorBrush(color);
             fg = Brushes.White;
+        }
+        {
+            badge.Width = badge.Height = 28;
+            badge.CornerRadius = new CornerRadius(0);
+            fg = color == default ? fg : new SolidColorBrush(color);
+            bg = new SolidColorBrush(Color.FromArgb(29,color.R,color.G,color.B));
         }
         badge.Background = bg;
 
@@ -614,7 +710,7 @@ public partial class HardwareView : UserControl
 
     /// <summary>
     /// 主题变了（由 <see cref="MainWindow"/> 统一转发，页面自己不订 <see cref="UiTheme.Changed"/>，
-    /// 原因见 <see cref="DashView.ApplyTheme"/> 的注释）。
+    /// 原因见 <see cref="MainWindow.OnThemeChanged"/> 的注释）。
     /// </summary>
     public void ApplyTheme()
     {
@@ -625,7 +721,7 @@ public partial class HardwareView : UserControl
     // ================================================================ 小工具
 
     /// <summary>按钮内容 = 图标 + 文字（与其它 mini 按钮同规格）。</summary>
-    private static StackPanel ButtonContent(Geometry icon, string text)
+    private StackPanel ButtonContent(Geometry icon, string text)
     {
         var path = new ShapePath
         {
@@ -652,7 +748,7 @@ public partial class HardwareView : UserControl
         line.Children.Add(new TextBlock
         {
             Text = text,
-            FontSize = 11.5,
+            FontSize = ActionFontSize,
             VerticalAlignment = VerticalAlignment.Center,
         });
         return line;

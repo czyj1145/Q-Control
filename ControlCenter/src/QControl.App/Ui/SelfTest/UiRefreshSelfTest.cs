@@ -1,8 +1,10 @@
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using QControl.App.Ui.Controls;
+using QControl.App.Http.Contract;
 using QControl.App.Ui.Views;
 
 namespace QControl.App.Ui.SelfTest;
@@ -66,15 +68,208 @@ internal static class UiRefreshSelfTest
         return field?.GetValue(window) is Border;
     }
 
-    /// <summary>
-    /// 读那颗开关的 <c>IsOn</c>。走反射而不是给页面开口子 —— 自检专用属性会把
-    /// 测试的关注点带进生产 API。
-    /// </summary>
     private static bool? ReadThemeAuto(SettingsView view)
     {
-        var field = typeof(SettingsView).GetField("_themeAutoSwitch",
-            BindingFlags.Instance | BindingFlags.NonPublic);
-        return (field?.GetValue(view) as SwitchButton)?.IsOn;
+        var button = PageControls(view).OfType<Button>()
+            .SingleOrDefault(b => Equals(b.Content,Loc.T("跟随系统")));
+        return button == null ? null : ReferenceEquals(button.Background,button.FindResource("AccSoftBrush"));
+    }
+
+    private static IEnumerable<UIElement> PageControls(DependencyObject root)
+    {
+        if (root is UIElement element) yield return element;
+        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+            foreach (var descendant in PageControls(child))
+                yield return descendant;
+    }
+
+    // 模板内的 Border 不在逻辑树里，切换布局后检查实际显示的控件。
+    private static void CheckConsoleEdges(DependencyObject node, string page)
+    {
+        if (node is UIElement { IsVisible: false }) return;
+        if (node is Border border && border.CornerRadius != default)
+            throw new InvalidOperationException(
+                $"{page} 新版仍有圆角 {border.CornerRadius} ({border.TemplatedParent?.GetType().Name} / {border.Name})");
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+            CheckConsoleEdges(VisualTreeHelper.GetChild(node,i), page);
+    }
+
+    // 只推送内存样本，不触发设备操作。首帧到达前 LocalApi 没有机型配置。
+    private static void CheckConsoleReadings(MainWindow window)
+    {
+        const long gb = 1L << 30;
+        var status = new StatusDto
+        {
+            Device = new() { MachineTrusted=true,Caps=new() { EcRead=true,FanCount=2,PerfModes=["office","game","beast"] } },
+            Perf = new() { Mode="game" }, Ec = new() { Fan1Rpm=2710,Fan2Rpm=2300 },
+            Memory = new() { Used=3*gb,Total=10*gb }, Hwmon = new() { Vmem=new() { UsedGb=7,LimitGb=10 } },
+            DiskInfo = [new() { VolumeBytes=100*gb,UsedBytes=44*gb },new() { VolumeBytes=100*gb,UsedBytes=56*gb }]
+        };
+        var fan = new FanCurveStateDto { MinDuty=30,Hysteresis=3,TempWall=92,MinInterval=5,AppliedDutyCpu=54 };
+        var page = (DependencyObject)window.PageHost.Content;
+        void Require(params string[] values)
+        {
+            var visible = PageControls(page).OfType<TextBlock>().Where(t=>t.IsVisible).Select(t=>t.Text).ToHashSet();
+            foreach (var value in values)
+                if (!visible.Contains(value)) throw new InvalidOperationException($"新版页面缺少读数 {value}");
+        }
+        switch (page)
+        {
+            case ConsoleOverview dashboard:
+                dashboard.Update(status,null,fan);
+                window.UpdateLayout();
+                Require("30%","70%","50%","54%","Fn + Esc");
+                var controls = PageControls(page).ToArray();
+                var periods = controls.OfType<Button>().Where(b => b.Tag is int).ToArray();
+                if (!periods.Select(b => (int)b.Tag).SequenceEqual(new[] { 60,150 }) ||
+                    controls.OfType<Slider>().Count() != 2)
+                    throw new InvalidOperationException("历史趋势仅允许两档，快捷区保留亮度及音量滑块");
+                foreach (var period in periods)
+                {
+                    period.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    if (!Equals(period.Background,dashboard.FindResource("AccSoftBrush")))
+                        throw new InvalidOperationException("历史趋势选中态未更新");
+                }
+                if (ConsoleOverview.NextBacklight(0) != 1 || ConsoleOverview.NextBacklight(1) != 2 ||
+                    ConsoleOverview.NextBacklight(2) != 0 || ConsoleOverview.NextBacklight(null) != null ||
+                    ConsoleOverview.NextBacklight(3) != null)
+                    throw new InvalidOperationException("键盘背光三档循环错误");
+                if (!ConsoleOverview.ManualMax(new() { Enabled=true, Mode="manual", AppliedDutyCpu=100, AppliedDutyGpu=100 }) ||
+                    ConsoleOverview.ManualMax(new() { Enabled=true, Mode="auto", AppliedDutyCpu=100, AppliedDutyGpu=100 }) ||
+                    ConsoleOverview.ManualMax(new() { Enabled=true, Mode="manual", AppliedDutyCpu=100, AppliedDutyGpu=100, AppliedDutySys=70 }))
+                    throw new InvalidOperationException("最大转速误判了温控或手动档位");
+                break;
+            case SettingsView:
+                if (PageControls(page).OfType<TextBlock>().Any(t=>t.Text==Loc.T("锁定 Win 键")))
+                    throw new InvalidOperationException("新版设置不应重复快捷控制中的 Win 键锁");
+                if (PageControls(page).OfType<Button>().Count(b => Equals(b.Content,Loc.T("恢复出厂设置"))) != 1)
+                    throw new InvalidOperationException("设置页应有一个全局恢复入口");
+                break;
+            case CoolView:
+                if (PageControls(page).OfType<Button>().Count(b => Equals(b.Content,Loc.T("恢复风扇出厂"))) != 1)
+                    throw new InvalidOperationException("散热页应有一个风扇恢复入口");
+                if (CoolView.SpeedPercent(2500,5000)!=50 || CoolView.SpeedPercent(6000,5000)!=100 ||
+                    CoolView.SpeedPercent(0,5000)!=0 || CoolView.SpeedPercent(null,5000)!=null)
+                    throw new InvalidOperationException("风扇转速比错误");
+                if (CoolView.AppliedDuties(new() { AppliedDutyCpu=63,AppliedDutyGpu=40,AppliedDutySys=88 }) != (63L,40L,88L) ||
+                    CoolView.AppliedDuties(new() { Mode="manual", AppliedDutyCpu=90, AppliedDutyGpu=80, AppliedDutySys=70 }) != (null,null,null) ||
+                    CoolView.AppliedDuties(new() { EcHurricane=true,AppliedDutyCpu=80 }).Cpu.HasValue ||
+                    CoolView.AppliedDuties(new() { AppliedDutyGpu=255 }).Gpu.HasValue)
+                    throw new InvalidOperationException("风扇占空比混用或未清除");
+                CheckFanWheel();
+                break;
+            case ConsoleSystem system:
+                system.Update(status,fan);
+                window.UpdateLayout();
+                Require("30% / 3 °C","92 / 89 °C","54%  ·  2710 RPM");
+                var driveValue = PageControls(page).OfType<TextBlock>().First(t => t.Text == "44%");
+                system.Update(new StatusDto { DiskInfo = [
+                    new() { VolumeBytes=100*gb,UsedBytes=61*gb,Temp=42 },new() { Model="SSD B" }] },fan);
+                window.UpdateLayout();
+                Require("61%","42 °C","SSD B");
+                if (driveValue.Text != "61%" || !driveValue.IsVisible)
+                    throw new InvalidOperationException("存储设备更新时重复创建控件");
+                system.Update(status,fan);
+                break;
+            case PerfView performance:
+                var renderPower = typeof(PerfView).GetMethod("RenderCpuPower", BindingFlags.Instance|BindingFlags.NonPublic)!;
+                var power = new LocalApi.CpuPowerInfo(true,45,80,false,false,null,null,null,null,null,null,null,true,"intel");
+                renderPower.Invoke(performance,[power]);
+                window.UpdateLayout();
+                if (!performance.TsTag.IsVisible) throw new InvalidOperationException("未显示 TS 接管");
+                renderPower.Invoke(performance,[power with { TsRunning=false }]);
+                window.UpdateLayout();
+                if (performance.TsTag.IsVisible || performance.TsTagText.Text.Length != 0 || !performance.CpuStateBox.IsVisible)
+                    throw new InvalidOperationException("TS 退出后仍显示接管");
+                foreach (var key in new[] { "c2", "c3", "c1" })
+                {
+                    renderPower.Invoke(performance,[power with { TsRunning=false,CpuEnabled=true,ActiveConfig=key }]);
+                    if (performance.CpuPanel.DisplayedConfig != key || !performance.CpuPanel.IsEnabled)
+                        throw new InvalidOperationException("CPU 配置未同步到 " + key);
+                }
+                break;
+            case AboutView diagnostics:
+                diagnostics.UpdateProfile(new StatusDto { Device = new() { Id="test-id",Name="Test Model",MachineTrusted=true } });
+                window.UpdateLayout();
+                Require("Test Model","test-id",Loc.T("已验证"));
+                if (!diagnostics.AdoptProgressBox.IsVisible || diagnostics.AdoptSegGrid.ColumnDefinitions.Count != 4)
+                    throw new InvalidOperationException("采集进度条待机时不可见");
+                break;
+            case LightView lighting:
+                static Color Ink(long effect,int zone,double seconds,int level=2)
+                    => LightView.PreviewInk(effect,level,[255,100,32],zone,3,seconds);
+                if (Ink(3,0,0)==Ink(3,0,1.5) || Ink(6,0,0)==Ink(6,0,2) ||
+                    Ink(6,0,1)==Ink(6,1,1) || Ink(7,0,.1)==Ink(7,1,.1) || Ink(7,0,0)!=Ink(7,1,1) || Ink(7,0,0)==Ink(7,0,.05) ||
+                    Ink(1,0,0)==Ink(1,0,0,1) || Ink(7,0,0,0)!=Ink(7,1,1,0))
+                    throw new InvalidOperationException("灯效预览的时间、分区或亮度变化错误");
+                if (!LightView.ParseHex("#2060e0",out var rgb) || rgb!=Color.FromRgb(32,96,224) ||
+                    !LightView.ParseHex("FFFFFF",out _) || LightView.ParseHex("#FFFFFZ",out _) ||
+                    LightView.ParseHex("#12345",out _))
+                    throw new InvalidOperationException("背光 HEX 输入解析错误");
+                lighting.Update(status);
+                window.UpdateLayout();
+                var profiles = PageControls(page).OfType<CardButton>()
+                    .Where(b=>b.IsVisible && b.Tag is "office" or "game" or "beast" or "custom").ToList();
+                if (profiles.Count != 4 || !profiles.Any(b=>b.IsOn && b.Tag is "game"))
+                    throw new InvalidOperationException("背光档案没有跟随首帧机型和系统模式");
+                // 仅预览，不触发松手写入。拖动时保留同一份键帽绘图，只换画刷。
+                var preview = typeof(LightView).GetField("_lightingSurface", BindingFlags.Instance|BindingFlags.NonPublic)!
+                    .GetValue(lighting) as FrameworkElement ?? throw new InvalidOperationException("缺少灯光预览");
+                var pick = typeof(LightView).GetMethod("OnWheelPicked", BindingFlags.Instance|BindingFlags.NonPublic)!;
+                pick.Invoke(lighting,[32,96,224,false]);
+                if (!preview.IsArrangeValid || lighting.HexText.Text != "#2060E0")
+                    throw new InvalidOperationException("拖动色盘时预览未同步或键盘重复布局");
+                break;
+        }
+    }
+
+    // 复用同一只完整的风扇，先满再降、重复刷新，并在小尺寸上检查最后 1% 的缺口。
+    private static void CheckFanWheel()
+    {
+        foreach (int side in new[] { 52,66,85 })
+        {
+            var wheel = new CoolView.FanWheel { Background=Brushes.Black, Foreground=Brushes.White };
+            var size = new Size(side,side);
+            var pixels = new int[side*side];
+            foreach (int? pct in new int?[] { 100,99,95,83,67,50,47,35,0,25,75,98,100,null })
+            {
+                wheel.Display(pct == 0 ? 0 : 6500, pct);
+                wheel.Measure(size);
+                wheel.Arrange(new Rect(size));
+                wheel.UpdateLayout();
+                var image = new System.Windows.Media.Imaging.RenderTargetBitmap(side,side,96,96,PixelFormats.Pbgra32);
+                image.Render(wheel);
+                image.CopyPixels(pixels,side*4,0);
+                for (int step=0;step<100;step++)
+                {
+                    var theta = (step+.5) * Math.Tau / 100;
+                    int x = (int)(side*(.5+37.0/84*Math.Sin(theta)));
+                    int y = (int)(side*(.5-37.0/84*Math.Cos(theta)));
+                    int pixel = pixels[side*y+x];
+                    if (pct.HasValue ? ((pixel & 255) >= 128) != (step < pct.Value) : pixel != 0)
+                        throw new InvalidOperationException($"风扇 {side}px 占空比 {pct}% 在 {step}% 处绘制错误");
+                }
+            }
+        }
+    }
+
+    private static void CheckEditorCoordinates()
+    {
+        {
+            var editor = new CurveEditor();
+            foreach (var width in new[] { 355,516 })
+            {
+                var size = new Size(width,284);
+                editor.Measure(size);
+                editor.Arrange(new Rect(size));
+                foreach (var point in new CurvePt[] { new(30,30),new(63,57),new(100,100) })
+                    if (editor.FromCanvas(editor.ToCanvas(point),CurveEditor.TMin,CurveEditor.TMax) != point)
+                        throw new InvalidOperationException($"曲线坐标往返不一致 {width} {point}");
+                if (editor.FromCanvas(new Point(0,284),40,80) != new CurvePt(40,30) ||
+                    editor.FromCanvas(new Point(width,0),40,80) != new CurvePt(80,100))
+                    throw new InvalidOperationException("拖动曲线越过了相邻点或转速下限");
+            }
+        }
     }
 
     public static int Run()
@@ -91,6 +286,7 @@ internal static class UiRefreshSelfTest
                 // 与 UiHost.Run 同一条规矩：会话开始先换一份干净的调色板字典
                 // （见 UiReopenSelfTest 里那段说明）。
                 UiTheme.ResetPalette();
+                CheckEditorCoordinates();
 
                 var window = new MainWindow(state: null)
                 {
@@ -125,6 +321,10 @@ internal static class UiRefreshSelfTest
                         fail = $"{key} 页在重复点击后被重建了（应为复用同一实例、原地刷新）";
                         break;
                     }
+                    CheckConsoleReadings(window);
+                    CheckConsoleEdges(window.PageHost,key);
+                    if (!window.ConsoleRail.IsVisible)
+                        throw new InvalidOperationException($"导航栏不可见 {key}");
                     passed++;
                 }
 

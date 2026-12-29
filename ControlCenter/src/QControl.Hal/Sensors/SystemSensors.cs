@@ -14,7 +14,7 @@ namespace QControl.Hal.Sensors;
 public sealed class SystemSensors
 {
     private readonly object _lock = new();
-    private (double At, ulong Total)? _lastNet;
+    private (double At, ulong Sent, ulong Recv)? _lastNet;
     private (double At, double? Wh)? _fullWhCache;
     private (double At, double? Wh)? _designWhCache;
 
@@ -358,21 +358,15 @@ public sealed class SystemSensors
             }
 
             var rate = 0.0;
-            var total = sent + recv;
-            if (_lastNet is { } last)
+            double? down = null, up = null;
+            if (_lastNet is { } last && now > last.At && sent >= last.Sent && recv >= last.Recv)
             {
                 var dt = now - last.At;
-                if (dt > 0 && total >= last.Total)
-                {
-                    // max(0, ...)：累计量在"断 VPN / 切网卡 / 禁用后重启"时会变小，
-                    // 直接相减会按无符号下溢成一个巨大的数，显示成天文速率。
-                    // ⚠️ 判据是"当前累计 < 上次累计"，不能拿差值去和上次累计比：
-                    //    刚开机累计量还很小，一个窗口的增量就可能超过它（total > 2×last），
-                    //    那样正常的突发流量会被误判成计数器重置、速率恒显示 0。
-                    rate = Math.Max(0.0, (double)(total - last.Total) / dt);
-                }
+                down = (recv - last.Recv) / dt;
+                up = (sent - last.Sent) / dt;
+                rate = down.Value + up.Value;
             }
-            _lastNet = (now, total);
+            _lastNet = (now, sent, recv);
 
             var result = new JsonObject
             {
@@ -380,6 +374,12 @@ public sealed class SystemSensors
                 ["recv_mb"] = Math.Round(recv / 1048576.0, 1),
                 ["sent_mb"] = Math.Round(sent / 1048576.0, 1),
             };
+            // 首帧和网卡计数器回退时没有可信的分向速率。
+            if (down.HasValue && up.HasValue)
+            {
+                result["recv_rate"] = Math.Round(down.Value);
+                result["sent_rate"] = Math.Round(up.Value);
+            }
             _netCache = (now, result);
             return (JsonObject)result.DeepClone();
         }
@@ -513,6 +513,7 @@ public sealed class SystemSensors
         return new JsonObject
         {
             ["percent"] = Math.Round(100.0 * commit / limit, 1),
+            ["limit_gb"] = Math.Round((decimal)limit * page / 1073741824m, 1),
             ["used_gb"] = Math.Round(usedBytes / (1024m * 1024m * 1024m), 1),
         };
     }

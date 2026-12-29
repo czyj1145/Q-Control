@@ -49,6 +49,7 @@ internal sealed partial class LocalApi
             case nameof(Settings): return Settings();
             case nameof(Vendor): return Vendor();
             case nameof(Hardware): return Hardware();
+            case nameof(ReadProfileIdentity): return ReadProfileIdentity();
             case nameof(Odm): return Odm();
             case nameof(About): return About();
             case nameof(LogUsage): return LogUsage();
@@ -65,6 +66,7 @@ internal sealed partial class LocalApi
             case nameof(AutoOfficeOnBattery): return AutoOfficeOnBattery;
             case nameof(FollowPowerPlan): return FollowPowerPlan;
             case nameof(HwAdvOpen): return HwAdvOpen;
+            case nameof(Lighting): return Lighting(Arg<string?>(0));
             case nameof(SavedBacklight): return SavedBacklight();
             case nameof(PerfModeKey): return PerfModeKey;
             case nameof(BacklightCustomOverride): return BacklightCustomOverride;
@@ -77,6 +79,9 @@ internal sealed partial class LocalApi
             case nameof(ModeAutoOff): return ModeAutoOff(Arg<string?>(0));
             case nameof(KbZoneAddrs): return KbZoneAddrs;
             case nameof(WinKeyLocked): return WinKeyLocked;
+            case nameof(ShortcutState): return ShortcutState();
+            case nameof(ToggleCamera): return ToggleCamera();
+            case nameof(CameraEnabled): return CameraEnabled;
             case nameof(ModelLoadError): return ModelLoadError;
             case nameof(SavedTheme): return SavedTheme;
             case nameof(SaveTheme): SaveTheme(Arg<string>(0)); return true;
@@ -122,7 +127,8 @@ internal sealed partial class LocalApi
     // 总览只消费卡片、曲线量程和顶栏告警。直接写原节点，避免为筛选字段复制树。
     internal sealed class StatusWriter : JsonConverter<OutgoingStatus>
     {
-        private static readonly string[] Fields = ["cpu", "gpu", "ec", "ec_available", "fan_rpm_scale", "env", "device"];
+        private static readonly string[] Fields = ["cpu", "gpu", "ec", "ec_available", "fan_rpm_scale", "env", "device",
+            "memory", "battery", "hwmon", "network", "perf", "fan_oem_max", "pch", "system", "ts", "ec_writes"];
 
         public override OutgoingStatus Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
             => throw new NotSupportedException();
@@ -143,6 +149,22 @@ internal sealed partial class LocalApi
                     if (frame[field] is not { } node) continue;
                     writer.WritePropertyName(field);
                     node.WriteTo(writer, options);
+                }
+                // 总览只需容量，不随每一帧转发磁盘型号、序列号与 SMART 明细。
+                if (frame["disk_info"] is JsonArray drives)
+                {
+                    writer.WriteStartArray("disk_info");
+                    foreach (var drive in drives)
+                    {
+                        if (drive?["used_bytes"] is not {} used || drive["volume_bytes"] is not {} total) continue;
+                        writer.WriteStartObject();
+                        writer.WritePropertyName("used_bytes");
+                        used.WriteTo(writer,options);
+                        writer.WritePropertyName("volume_bytes");
+                        total.WriteTo(writer,options);
+                        writer.WriteEndObject();
+                    }
+                    writer.WriteEndArray();
                 }
                 writer.WriteEndObject();
             }

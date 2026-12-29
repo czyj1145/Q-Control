@@ -17,8 +17,6 @@ namespace QControl.App.Ui.Views;
 ///
 /// 后端 DTO 有十几种「温度/转速」的列表形状（cpu/gpu × office/game/beast），
 /// 它们字段名一样、类型不同，**不能靠泛型擦除统一** —— 所以每个形状一个重载。
-/// 这里只做转换与签名（`_curveSig` / `_slotsSig` 用来判断"要不要重画"），
-/// 不碰控件、不写接口。加新档位时照现有重载补一条即可。
 /// </summary>
 public partial class CoolView
 {
@@ -34,7 +32,7 @@ public partial class CoolView
     /// <summary>DTO 里每个 {t,d} 数组都是独立生成的类（字段完全一样），统一走这一个归一。</summary>
     private static List<CurvePt> PointsOf<T>(List<T>? list, Func<T, (double T, long D)> pick)
     {
-        var result = new List<CurvePt>();
+        var result = new List<CurvePt>(list?.Count ?? 0);
         if (list is null) return result;
         foreach (var p in list)
         {
@@ -90,15 +88,12 @@ public partial class CoolView
     /// <summary>把上面那份元组列表转成 CurvePt（三档的 DTO 类型不同，先归一成元组再转）。</summary>
     private static List<CurvePt> PointsOf(List<(double T, int D)>? list)
     {
-        var result = new List<CurvePt>();
+        var result = new List<CurvePt>(list?.Count ?? 0);
         if (list is null) return result;
         foreach (var (t, d) in list) result.Add(new CurvePt(t, d));
         result.Sort((a, b) => a.T.CompareTo(b.T));
         return result;
     }
-
-    private static string Sig(List<CurvePt>? pts)
-        => pts is null ? "" : string.Join(",", pts.Select(p => $"{(int)p.T}:{p.D}"));
 
     private static JsonArray CurveJson(List<CurvePt> pts)
     {

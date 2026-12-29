@@ -494,7 +494,7 @@ public partial class AboutView
                 if (names.Count > 4) list += Loc.T($"\n  · 另有 {names.Count - 4} 个");
                 extra.Append(Loc.T("\n\n采集包：")).Append(packFiles)
                      .Append(Loc.T(" 个，合计 ")).Append(Humanize.TryBytes(usage.PackBytes) ?? "0 B")
-                     .Append(Loc.T("（logs\\adopt-*.json 与同名 .txt —— 「一键采集」生成、要发给作者的那份）"))
+                     .Append(Loc.T("（logs\\adopt-*.json 与同名 .txt —— 「完整采集」生成、要发给作者的那份）"))
                      .Append(list.Length > 0 ? "\n" + list : "");
             }
 
@@ -505,7 +505,7 @@ public partial class AboutView
                 if (names.Count > 4) list += Loc.T($"\n  · 另有 {names.Count - 4} 个");
                 extra.Append(Loc.T("\n\n机型档案：")).Append(profFiles)
                      .Append(Loc.T(" 个，合计 ")).Append(Humanize.TryBytes(usage.ProfileBytes) ?? "0 B")
-                     .Append(Loc.T("（一键采集给本机存的温度/转速偏移）"))
+                     .Append(Loc.T("（完整采集给本机存的温度/转速偏移）"))
                      .Append(list.Length > 0 ? "\n" + list : "")
                      .Append(Loc.T("\n删掉后要重启控制中心才会回落到内置档案；重启之前仍在用内存里那份。"));
             }

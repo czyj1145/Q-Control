@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
@@ -56,11 +56,6 @@ public partial class CoolView : UserControl
     private const int SaveDebounceMs = 500;
 
     private readonly LocalApi _api;
-    private readonly FanDial _fan1;
-    private readonly FanDial _fan2;
-    /// <summary>第三路（SYS / 系统风扇）：只有 caps.fan_count ≥ 3 的机型才存在。</summary>
-    private readonly FanDial _fan3;
-    private readonly Border _spacer3;
     /// <summary>这台机器有没有第三路（`caps.fan_count ≥ 3`）。决定风扇圈与滑块行显不显示。</summary>
     private bool _hasFan3;
     /// <summary>要不要显示 SYS 曲线按钮。三风扇机型恒真；两风扇机型只有显式打开调试开关才真。</summary>
@@ -81,8 +76,9 @@ public partial class CoolView : UserControl
     private bool _saving;
     private int _ver;
     private DispatcherTimer? _saveTimer;
-    private string _curveSig = "";
-    private string _slotsSig = "";
+    private CurvePt[]? _shownPoints;
+    private (bool Follow,string? Fixed,string? Current,string? Locked,string? Edit,string Kind)? _slotSelection;
+    private readonly Dictionary<string,List<CurvePt>> _shownSlots = new();
     private string _capsSig = "";
     private Border? _saveBox;
     private TextBlock? _saveText;
@@ -113,29 +109,7 @@ public partial class CoolView : UserControl
     internal CoolView(LocalApi api)
     {
         _api = api;
-        InitializeComponent();
-
-        _fan1 = new FanDial("CPU");
-        _fan2 = new FanDial("GPU");
-        // 第三路先建好但藏起来：两风扇机型上多一个空圆环就是假数据。
-        // 显不显示由 RenderCaps 按 caps.fan_count 决定（见 _hasFan3）。
-        _fan3 = new FanDial("SYS") { Visibility = Visibility.Collapsed };
-        // 转速与环下温度的来源（精简口径，与总览页一致）：
-        // CPU/GPU 转速来自 EC 0x0200；CPU 环下温度 DTS 优先、EC 兜底；
-        // GPU 环下温度 EC 优先、NVML 兜底；SYS 那路只在 0x0207 可信时出现。
-        _fan1.ToolTip = Loc.T("EC 0x0200 · DTS / EC");
-        _fan2.ToolTip = Loc.T("EC 0x0200 · EC / NVML");
-        _fan3.ToolTip = Loc.T("EC 0x0207 · SYS");
-        _spacer3 = new Border { Width = 15, Visibility = Visibility.Collapsed };
-        FansHost.Children.Add(_fan1);
-        FansHost.Children.Add(new Border { Width = 15 });
-        FansHost.Children.Add(_fan2);
-        FansHost.Children.Add(_spacer3);
-        FansHost.Children.Add(_fan3);
-
-        // Tag = 编辑目标（cpu / gpu / sys 三路曲线，按原厂语义各听各的温度）。
-        // 原厂没有"只听一边 / 取最高"这种曲线来源 —— 别加回那个按钮。
-        // SYS 只在三风扇机型（caps.fan_count ≥ 3）上显示，见 RenderCaps。
+        InitializeConsole(new ConsoleLayout(this));
         foreach (var (key, button) in new (string, CardButton)[]
                  { ("cpu", SrcCpu), ("gpu", SrcGpu), ("sys", SrcSys) })
         {
@@ -144,7 +118,6 @@ public partial class CoolView : UserControl
         }
 
         Editor.Changed += OnCurveDragged;
-        UiKit.FillViewport(Scroll, Root);
 
         // 行高基准要在「真的可见」之后才量得到：曲线关着时三档区是折叠的。
         // 打开「自定义风扇」当场补量一次，不然这一会话里行高都锁不住。
@@ -159,7 +132,7 @@ public partial class CoolView : UserControl
         Fan2Slider.IsMoveToPointEnabled = true;
 
         // 主题变化由 MainWindow 统一转发（ApplyTheme）—— 页面自己不订全局事件，
-        // 原因见 DashView.ApplyTheme 的注释（关窗 Unloaded 不触发 ⇒ 订阅泄漏 ⇒
+        // 原因见 MainWindow.OnThemeChanged 的注释（关窗 Unloaded 不触发 ⇒ 订阅泄漏 ⇒
         // 下一个窗口切主题时调到死线程上的控件 ⇒ 闪退）。
 
         // Loaded 之后才读：构造函数可能在 Dispatcher 消息循环起来之前就跑（--page cool 截图路径）
@@ -175,13 +148,13 @@ public partial class CoolView : UserControl
 
     /// <summary>
     /// 主题变了（由 <see cref="MainWindow"/> 统一转发，页面自己不订 <see cref="UiTheme.Changed"/>，
-    /// 原因见 <see cref="DashView.ApplyTheme"/> 的注释）。
+    /// 原因见 <see cref="MainWindow.OnThemeChanged"/> 的注释）。
     /// </summary>
     public void ApplyTheme()
     {
         Editor.RefreshTheme();
         RenderPoints(false);      // 点位框的字色/底色跟着主题走
-        _slotsSig = "";           // 三档小折线的颜色也随主题，强制重建
+        _slotSelection = null;           // 三档小折线的颜色也随主题，强制重建
         RenderSlots();
     }
 
@@ -192,13 +165,22 @@ public partial class CoolView : UserControl
     /// 拉最新 fancurve 快照 + 重画。编辑中（脏 / 拖点中 / 有编辑锁）由 <see cref="Merge"/>
     /// 自己冻结，不会把正在拖的点弹回原位置。
     /// </summary>
+    internal void ApplyModelReset()
+    {
+        ResetLocal();
+        _policyView?.Refresh();
+        Refresh();
+    }
+
     public void Refresh() => Update(_status);
 
     /// <summary>主窗口每秒推一份 /api/status 快照（null = 这一拍没数据）。</summary>
-    public void Update(StatusDto? status)
+    public void Update(StatusDto? status) => UpdateFrame(status,_api.FanState());
+
+    internal void UpdateFrame(StatusDto? status,FanCurveStateDto? fan)
     {
         _status = status;
-        _fan = _api.FanState();
+        _fan = fan;
 
         if (_fan is not null) Merge();
         RenderFans(status);
@@ -387,6 +369,9 @@ public partial class CoolView : UserControl
                 + Loc.T("不会对着一个不说话的 EC 一直硬写。");
         }
 
+        // 新版只在有异常或受限时占用一行，正常状态不重复显示守护说明。
+        GuardText.Visibility = tone == "DimBrush" && !noFanWrite && guard?.Enabled != false
+                ? Visibility.Collapsed : Visibility.Visible;
         if (text != _guardText)
         {
             _guardText = text;
@@ -404,28 +389,7 @@ public partial class CoolView : UserControl
     private void RenderFans(StatusDto? status)
     {
         var ec = status?.Ec;
-        // 满量程刻度：观察到的峰值（默认 5000），三个环共用一套，左右才对称。
-        // 先设刻度再写转速，免得这一拍先按旧刻度画一次。
-        var scale = status?.FanRpmScale ?? 5000;
-        _fan1.SetScale(scale);
-        _fan2.SetScale(scale);
-        _fan3.SetScale(scale);
-        _fan1.SetRpm(ec?.Fan1Rpm);
-        _fan2.SetRpm(ec?.Fan2Rpm);
-        _fan3.SetRpm(LongOf(ec?.Fan3Rpm));
-
-        // 环下面那行标签写温度（2026-12-13 用户要求：散热页原来一个温度都看不到）。
-        // 三路各听各的，与曲线/原厂语义一致：
-        //   CPU / GPU 取 EC 快照的 cpu_temp / gpu_temp —— 正是曲线插值用的那两个数
-        //   （cpu_temp 已优先 DTS，见 StatusEcDto）；
-        //   SYS 只有 0x0207 那一帧里有，走 fancurve 的 temp_sys（引擎的兜底读与它同源）。
-        // 取不到就退回「CPU 风扇」这种标签，不写假温度。
-        _fan1.SetTemp(ec?.CpuTemp);
-        _fan2.SetTemp(ec?.GpuTemp);
-        // ⚠️ SYS 那一路的 a2 在部分机型上是"固件拿 GPU 温度填的字节"（引擎判定
-        //    `sys_temp_trusted=false`），`temp_sys` 这时给的是曲线实际用的最热那路温度。
-        //    那种数不能标成 SYS 温度 —— 环下面只留「SYS 风扇」，不拿 CPU/GPU 冒充。
-        _fan3.SetTemp(_fan?.SysTempTrusted == false ? null : _fan?.TempSys);
+        RenderRotors();
 
         // PCH 走 PawnIO 的 IntelPCHThermal；取不到只藏这一截（同一行里还有「保护」，
         // 行本身必须留着，见 XAML 注释：这两项共一行是为了不把散热页顶出滚动条）。
@@ -562,8 +526,13 @@ public partial class CoolView : UserControl
             var stuck = _fan?.StuckDuty;
             if (tagKind == FanTagKind.AutoRunning)
             {
-                FanModeTag.Text = Loc.T("自动 · CPU ") + Dump(LongOf(_fan?.DutyCpu))
-                                + "% / GPU " + Dump(LongOf(_fan?.DutyGpu)) + "%";
+                var duty = AppliedDuties(_fan);
+                FanModeTag.Text = _rotors == null
+                    ? Loc.T("自动 · CPU ") + Dump(LongOf(_fan?.DutyCpu)) + "% / GPU " + Dump(LongOf(_fan?.DutyGpu)) + "%"
+                    : duty.Cpu.HasValue && duty.Gpu.HasValue
+                        ? Loc.T("自动 · CPU ") + duty.Cpu + "% / GPU " + duty.Gpu + "%"
+                            + (_hasFan3 && duty.Sys.HasValue ? " / SYS " + duty.Sys + "%" : "")
+                        : Loc.T("自动");
                 FanModeTag.ToolTip = Loc.T("由软件曲线按温度调速：CPU 风扇听 CPU 曲线，GPU 风扇听 GPU 曲线")
                     + Loc.T("（关掉「自定义风扇」即交回 EC 固件，几秒内生效）");
             }
@@ -722,11 +691,16 @@ public partial class CoolView : UserControl
     {
         var on = _fan?.Enabled == true;
         CurveSwitch.IsOn = on;
+        {
+            _policyView.IsEnabled = on && _status?.Device?.Caps?.FanCurve == true
+                && _status.Ec?.Contended != true;
+        }
 
-        CurveOffNote.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        CurveOffNote.Visibility = on || (LockPanel.Visibility != Visibility.Visible && CurveBlock.Visibility != Visibility.Visible)
+            ? Visibility.Collapsed : Visibility.Visible;
         // 关着时「跟随/固定」徽标收起：那说的是"切模式换哪条曲线"，曲线没开时没意义，
         // 腾出的位置给 CurveOffNote（行内，不额外占高度）。
-        BindModeBox.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        BindModeBox.Visibility = Visibility.Visible;
 
         foreach (var el in new FrameworkElement[] { CurveToolsRow, SlotsHost, PointsHost, Editor })
         {
@@ -735,6 +709,13 @@ public partial class CoolView : UserControl
         }
         FixSwitch.IsEnabled = on;
         BindModeBox.Opacity = on ? 1.0 : 0.45;
+        {
+            _pointActions.Opacity = on ? 1 : .45;
+            BindAllButton.IsEnabled = on;
+            if (FixSwitch.Parent is FrameworkElement source) source.Opacity = on ? 1 : .45;
+            if (ManualSwitch.Parent is FrameworkElement manual) manual.Opacity = on ? 1 : .45;
+            if (_curveLabel != null) _curveLabel.Opacity = on ? 1 : .45;
+        }
         // 手动面板：曲线关着就不能动（2026-11-25 起不再出说明文字）
         var canManual = on;
         ManualSwitch.IsEnabled = canManual;
@@ -778,9 +759,8 @@ public partial class CoolView : UserControl
         // 第三路：只认机型能力表（`caps.fan_count`）。它是从档案来的，不是猜的 ——
         // 没这个数就是两风扇，多摆一个 SYS 圈和滑块等于骗人。
         _hasFan3 = fanCount >= 3;
+        RenderRotors();
         _showSysCurve = _hasFan3 || debugSys;
-        _fan3.Visibility = _hasFan3 ? Visibility.Visible : Visibility.Collapsed;
-        _spacer3.Visibility = _hasFan3 ? Visibility.Visible : Visibility.Collapsed;
         Fan3Row.Visibility = _hasFan3 ? Visibility.Visible : Visibility.Collapsed;
         SrcSys.Visibility = _showSysCurve ? Visibility.Visible : Visibility.Collapsed;
         SrcSys.ToolTip = _hasFan3
@@ -792,6 +772,7 @@ public partial class CoolView : UserControl
         LockPanel.Visibility = manual ? Visibility.Visible : Visibility.Collapsed;
         // 可用性（曲线总开关）由 RenderCurveEnabled 每拍统一管。
         CurveBlock.Visibility = curve ? Visibility.Visible : Visibility.Collapsed;
+        SizeCurveColumns();
         // 这一块画的是**转速**（两个叶轮 + 一行 PCH）。转速没有就整块拿掉 ——
         // 摆两个「--」圆环等于放假数据（项目铁律），温度在总览页/曲线里照常显示。
         // ⚠️ 例外是"原厂占用 EC"：这一行就是那句"为什么没有转速"，必须留着；
@@ -809,7 +790,7 @@ public partial class CoolView : UserControl
         // 总闸开着、档案两项能力都假 = 该机型档案不提供风扇写命令（ZERO NLZE 的单台采集
         // 曾出现 0x0205 报 WMI 常规故障）。卡头那颗「自定义风扇」也一起收掉 —— 留着一个点了必被拒的开关等于摆假功能。
         // 用户自己在设置里关掉 EC 总闸时（writes=false）保持原样，设置页才是回去的入口。
-        CurveGate.Visibility = noWrites && writes ? Visibility.Collapsed : Visibility.Visible;
+        CurveGate.Visibility = noWrites ? Visibility.Collapsed : Visibility.Visible;
         CoolNote.Visibility = noWrites ? Visibility.Visible : Visibility.Collapsed;
         CoolNote.Text = native && writes
             ? Loc.T("本机固件不提供风扇转速控制（原厂控制中心也没有这一项）：转速与温度照常显示")
@@ -900,11 +881,6 @@ public partial class CoolView : UserControl
         _ => PointsOf(SlotPoints(_fan?.ModeCurvesCpu, key)),
     };
 
-    /// <summary>某一档某一路的签名（判断"要不要重画三档小折线"）。</summary>
-    private string SlotSigOf(string kind, string key)
-        => string.Join(",", SlotsOf(kind, key)
-            .Select(p => p.T.ToString("F1", CultureInfo.InvariantCulture) + ":" + p.D));
-
     /// <summary>转速下限（曲线不会出现比它更低的点，画布上有一条虚线）。</summary>
     private int Floor => (int)(_fan?.MinDuty ?? 30);
 
@@ -921,26 +897,38 @@ public partial class CoolView : UserControl
 
         // 三档小折线显示的是**正在编辑的那一路**（cpu / gpu / sys）—— 与主画布同一条曲线，
         // 否则"编辑 GPU 曲线、小图却画 CPU"会让人以为改错地方了。
-        var sig = string.Join("|",
-            _bindMode, _fixedMode, _status?.Perf?.Mode, _editLock, _editMode, _curveKind,
-            SlotSigOf(_curveKind, "office"),
-            SlotSigOf(_curveKind, "game"),
-            SlotSigOf(_curveKind, "beast"));
-        if (sig == _slotsSig) return;
-        _slotsSig = sig;
+        var modes = Modes;
+        var selection = (_bindMode,_fixedMode,_status?.Perf?.Mode,_editLock,_editMode,_curveKind);
+        var changed = _slotSelection != selection || _shownSlots.Count != modes.Length;
+        foreach (var mode in modes)
+        {
+            var points = SlotsOf(_curveKind,mode.Key);
+            if (_shownSlots.TryGetValue(mode.Key,out var previous) && previous.SequenceEqual(points)) continue;
+            _shownSlots[mode.Key] = points;
+            changed = true;
+        }
+        if (!changed) return;
+        _slotSelection = selection;
 
         SlotsHost.Children.Clear();
         var following = _bindMode;
         var cur = _status?.Perf?.Mode;
 
-        foreach (var spec in Modes)
+        var comparisons = new List<IReadOnlyList<CurvePt>>();
+        if (_curveLabel != null) _curveLabel.Text = _curveKind.ToUpperInvariant();
+        foreach (var spec in modes)
         {
-            var pts = SlotsOf(_curveKind, spec.Key);
+            var pts = _shownSlots[spec.Key];
             var isLocked = _editLock == spec.Key;
             var isCur = following && spec.Key == cur;
             var isFixedHere = !following && spec.Key == _fixedMode;
             var isEdit = isLocked || (_editLock is null && spec.Key == _editMode);
             var hot = isLocked || isEdit || isCur || isFixedHere;
+            if (_curveLabel != null)
+            {
+                if (isEdit) _curveLabel.Text = spec.Label + " · " + _curveKind.ToUpperInvariant();
+                else if (pts.Count > 1) comparisons.Add(pts);
+            }
 
             var row = new Border
             {
@@ -948,7 +936,11 @@ public partial class CoolView : UserControl
             };
             // 行高锁定成同一份：旗标行天然比按钮行矮一点点，
             // 不锁的话选中曲线时那一行会缩短，整块内容上下跳。
-            if (_rowH is { } rowH) row.MinHeight = rowH;
+            {
+                row.MinHeight = 72;
+                row.Margin = new Thickness(0,3,0,SlotsHost.Children.Count == modes.Length - 1 ? 3 : 13);
+                row.BorderThickness = new Thickness(2,1,1,1);
+            }
 
             var line = new DockPanel { LastChildFill = true };
             row.Child = line;
@@ -972,57 +964,11 @@ public partial class CoolView : UserControl
             actHost.Children.Add(act);
             DockPanel.SetDock(actHost, Dock.Right);
 
-            if (isLocked)
             {
-                // 只有旗标，不摆「跟随当前模式」按钮：退出锁定 = 点「当前」那一行
-                // （行点击走 LoadModeCurve，点到当前档就自动解锁跟随）。
-                act.Children.Add(Flag(Loc.T("编辑中"), edit: true,
-                    tip: Loc.T("下方编辑器载入的就是这条曲线；保存只写回这一档。")
-                         + Loc.T("想回到跟随当前模式：点上面标着「当前」的那一行")));
-            }
-            else if (following)
-            {
-                // 跟随模式（固定曲线开关关）：按钮 = 「编辑」= 把这一档载入编辑器。
-                // 当前档本来就在编辑器里，不摆按钮（点了也是同一条）。每行最多一个。
-                if (isCur)
+                if (isFixedHere || isCur || isEdit)
                 {
-                    // isEdit = 编辑器真的停在这一档。锁在别的档时旗标只说「当前」，
-                    // 点这一行 = 解锁回到跟随（行点击走 LoadModeCurve）。
-                    act.Children.Add(Flag(isEdit ? Loc.T("当前 · 可编辑") : Loc.T("当前"), edit: false,
-                        tip: isEdit
-                            ? Loc.T("下方编辑器现在就是这一条：直接拖点或改数字即可，保存写回本档。")
-                              + Loc.T("切系统模式编辑器会自动跟着换")
-                            : Loc.T("点这一行回到跟随当前模式（有未保存的修改会先确认）")));
-                }
-                else
-                {
-                    var edit = new Button
-                    {
-                        Content = Loc.T("编辑"),
-                        Style = (Style)FindResource("MiniButton"),
-                        ToolTip = Loc.T($"载入「{spec.Label}」的曲线到下方编辑器（不影响正在跑的曲线，保存只写这一档）"),
-                    };
-                    edit.Click += (_, _) => LoadModeCurve(spec.Key);
-                    act.Children.Add(edit);
-                }
-            }
-            else
-            {
-                // 固定模式（固定曲线开关开）：按钮 = 「用这条」= 把固定曲线换成这一档。
-                // 已经固定的那一档就是编辑器目标，只有旗标、没有按钮。
-                if (isFixedHere)
-                    act.Children.Add(Flag(Loc.T("固定中"), edit: false,
-                        tip: Loc.T("固定曲线就属于这一档，下方编辑器改的就是它")));
-                else
-                {
-                    var pick = new Button
-                    {
-                        Content = Loc.T("用这条"),
-                        Style = (Style)FindResource("MiniButton"),
-                        ToolTip = Loc.T($"把固定曲线换成「{spec.Label}」这一档，之后就能编辑它"),
-                    };
-                    pick.Click += (_, _) => UseModeCurve(spec.Key);
-                    act.Children.Add(pick);
+                    var state = isFixedHere ? "固定中" : isCur ? "当前" : "已选";
+                    act.Children.Add(Flag(Loc.T(state),edit:isEdit,tip:spec.Label));
                 }
             }
 
@@ -1072,7 +1018,43 @@ public partial class CoolView : UserControl
                 ToolTip = pts.Count == 0 ? Loc.T("这一档还没有曲线") : null,
             });
 
-            // 点整行 = 载入这一档曲线（原来的「编辑」按钮；行尾只剩一个按钮）。
+            {
+                var title = (TextBlock)line.Children[0];
+                var graph = (Viewbox)line.Children[^1];
+                line.Children.Clear();
+                title.Width = double.NaN;
+                title.FontWeight = FontWeights.Bold;
+                title.SetResourceReference(TextBlock.ForegroundProperty,isEdit ? "ConsoleViolet" : hot ? "OkBrush" : "TxtBrush");
+                nums.Text = pts.Count > 0 ? $"{pts.Min(pt=>pt.D)} – {pts.Max(pt=>pt.D)} %" : "";
+                nums.Margin = new Thickness(0,4,0,0);
+                nums.FontSize = 12;
+                row.SetResourceReference(Border.BackgroundProperty,isEdit ? "Acc2SoftBrush" : "Panel2Brush");
+                row.SetResourceReference(Border.BorderBrushProperty,isEdit ? "ConsoleViolet" : hot ? "OkBrush" : "LineBrush");
+                graph.Height = 36;
+                graph.MinWidth = 32;
+                graph.MaxWidth = 90;
+                graph.HorizontalAlignment = HorizontalAlignment.Right;
+                graph.Margin = new Thickness(2,0,0,0);
+                spark.SetResourceReference(ShapePath.StrokeProperty,"AccBrush");
+                actHost.Width = double.NaN;
+                actHost.Margin = new Thickness(5,0,0,0);
+                if (act.Children.Count > 0 && act.Children[0] is Border { Child: TextBlock flag } badge)
+                {
+                    badge.Margin = new Thickness(0);
+                    badge.Padding = new Thickness(3,2,3,2);
+                    flag.FontSize = 11;
+                    flag.TextWrapping = TextWrapping.NoWrap;
+                    flag.TextAlignment = TextAlignment.Center;
+                }
+                var info = ConsoleLayout.Column(title,nums);
+                info.VerticalAlignment = VerticalAlignment.Center;
+                DockPanel.SetDock(actHost,Dock.Left);
+                line.Children.Add(info);
+                line.Children.Add(actHost);
+                line.Children.Add(graph);
+            }
+
+            // 新版通过整行选择档案，原版保留行尾按钮。
             // 已经在编辑的那一行不挂事件：无意义重载还会弹"丢弃未保存修改"。
             var canPick = following ? !isEdit : !isFixedHere;
             if (canPick)
@@ -1083,9 +1065,25 @@ public partial class CoolView : UserControl
                     ? Loc.T($"点这一行：把「{spec.Label}」的曲线载入下方编辑器（不影响正在跑的曲线，保存只写这一档）")
                     : Loc.T($"点这一行：把固定曲线换成「{spec.Label}」这一档");
                 row.MouseLeftButtonUp += (_, e) => PickModeRow(pickKey, e);
+                {
+                    row.Focusable = true;
+                    System.Windows.Automation.AutomationProperties.SetName(row,spec.Label);
+                    row.KeyDown += (_,e) =>
+                    {
+                        if (e.Key is not (Key.Enter or Key.Space) || e.IsRepeat) return;
+                        e.Handled = true;
+                        if (_bindMode) LoadModeCurve(pickKey);
+                        else UseModeCurve(pickKey);
+                    };
+                }
             }
 
             SlotsHost.Children.Add(row);
+        }
+
+        {
+            Editor.Comparisons = comparisons;
+            Editor.InvalidateVisual();
         }
 
         // 首次布局后把「按钮行」的高度记下来，之后所有行（含旗标行）都按这个高度撑开。
@@ -1183,13 +1181,12 @@ public partial class CoolView : UserControl
     /// </summary>
     private void RenderPoints(bool skipIfSame)
     {
-        var sig = Sig(_curve);
-        if (skipIfSame && sig == _curveSig && PointsHost.Children.Count > 0)
+        if (skipIfSame && _shownPoints != null && _shownPoints.SequenceEqual(_curve ?? []) && PointsHost.Children.Count > 0)
         {
             RenderSaveState();
             return;
         }
-        _curveSig = sig;
+        _shownPoints = _curve?.ToArray() ?? [];
 
         PointsHost.Children.Clear();
         _pointInputs.Clear();
@@ -1224,20 +1221,49 @@ public partial class CoolView : UserControl
                 del.SetResourceReference(TextBlock.ForegroundProperty, "HotBrush");
                 del.MouseLeftButtonDown += (_, _) => DeletePoint(index);
 
-                var row = new StackPanel { Orientation = Orientation.Horizontal };
-                row.Children.Add(new TextBlock { Text = "≥", Style = (Style)FindResource("PointLabel") });
-                row.Children.Add(t);
-                row.Children.Add(new TextBlock { Text = "°C →", Style = (Style)FindResource("PointLabel") });
-                row.Children.Add(d);
-                row.Children.Add(new TextBlock { Text = "%", Style = (Style)FindResource("PointLabel") });
-                row.Children.Add(del);
-
-                PointsHost.Children.Add(new Border
                 {
-                    Style = (Style)FindResource("PointBox"),
-                    Child = row,
-                });
-                _pointInputs.Add((t, d));
+                    var point = new DockPanel { Margin = new Thickness(4,3,4,3) };
+                    var slider = new Slider
+                    {
+                        Style = (Style)FindResource("RangeSlider"), Minimum = Floor, Maximum = 100,
+                        TickFrequency = 1, IsSnapToTickEnabled = true, Margin = new Thickness(4,0,4,0), Value = pt.D
+                    };
+                    slider.ValueChanged += (_,_) =>
+                    {
+                        if (slider.IsMouseCaptureWithin) d.Text = slider.Value.ToString("0",CultureInfo.InvariantCulture);
+                    };
+                    slider.AddHandler(System.Windows.Controls.Primitives.Thumb.DragCompletedEvent,
+                        new System.Windows.Controls.Primitives.DragCompletedEventHandler((_,e) =>
+                        {
+                            if (e.Canceled) { slider.Value = pt.D; SyncPointInputs(); return; }
+                            if (slider.IsVisible && slider.IsEnabled) CommitPoint(index,false,slider.Value.ToString("0",CultureInfo.InvariantCulture));
+                        }));
+                    slider.PreviewMouseLeftButtonUp += (_,_) =>
+                    {
+                        if (Mouse.Captured is System.Windows.Controls.Primitives.RepeatButton && slider.IsMouseCaptureWithin && slider.Value != pt.D)
+                            CommitPoint(index,false,slider.Value.ToString("0",CultureInfo.InvariantCulture));
+                    };
+                    d.TextChanged += (_,_) =>
+                    {
+                        if (!slider.IsMouseCaptureWithin && int.TryParse(d.Text,out var duty)) slider.Value = duty;
+                    };
+                    t.Width = d.Width = 32;
+                    point.Children.Add(t);
+                    point.Children.Add(new TextBlock { Text = "°", Style = (Style)FindResource("PointLabel") });
+                    var unit = new TextBlock { Text = "%", Style = (Style)FindResource("PointLabel") };
+                    DockPanel.SetDock(del,Dock.Right);
+                    DockPanel.SetDock(unit,Dock.Right);
+                    DockPanel.SetDock(d,Dock.Right);
+                    point.Children.Add(del);
+                    point.Children.Add(unit);
+                    point.Children.Add(d);
+                    point.Children.Add(slider);
+                    var tile = new Border { Child = point, Margin = new Thickness(2) };
+                    tile.SetResourceReference(BackgroundProperty,"Panel2Brush");
+                    PointsHost.Children.Add(tile);
+                    _pointInputs.Add((t,d));
+                }
+
             }
         }
 
@@ -1249,7 +1275,6 @@ public partial class CoolView : UserControl
             ToolTip = Loc.T("在温度跨度最大的区间中间插一个点"),
         };
         add.Click += (_, _) => AddPoint();
-        PointsHost.Children.Add(add);
 
         _saveText = new TextBlock { Style = (Style)FindResource("CardTagText"), Text = Loc.T("已保存") };
         _saveBox = new Border
@@ -1259,7 +1284,29 @@ public partial class CoolView : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 0, 6),
         };
-        PointsHost.Children.Add(_saveBox);
+        {
+            _pointActions.Children.Clear();
+            add.Content = Loc.T("+ 添加点");
+            add.Template = (ControlTemplate)FindResource("ConsoleButton");
+            add.HorizontalContentAlignment = HorizontalAlignment.Center;
+            _saveBox.CornerRadius = new CornerRadius(0);
+            _saveBox.BorderThickness = new Thickness(3,0,0,0);
+            _saveBox.Padding = new Thickness(8,0,8,0);
+            _saveBox.Height = 24;
+            _saveText.VerticalAlignment = VerticalAlignment.Center;
+            add.FontSize = 12;
+            add.Padding = new Thickness(7,4,7,4);
+            add.Height = ConsoleLayout.ActionHeight;
+            add.Margin = new Thickness(ConsoleLayout.ActionGap,0,0,0);
+            add.IsEnabled = (_curve?.Count ?? 0) < MaxPoints;
+            _saveBox.Margin = new Thickness(0);
+            _saveBox.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(add,Dock.Right);
+            DockPanel.SetDock(_saveBox,Dock.Right);
+            _pointActions.Children.Add(add);
+            _pointActions.Children.Add(_saveBox);
+            _pointActions.Children.Add(ConsoleLayout.Note(Loc.T("曲线点位") + $"   {_curve?.Count ?? 0} / {MaxPoints}"));
+        }
         _saveKind = "";
 
         RenderSaveState();
@@ -2117,6 +2164,7 @@ public partial class CoolView : UserControl
 
             // 清掉本地编辑状态再重载：编辑锁 / 未保存标记会挡住服务器值
             ResetLocal();
+            _policyView?.Refresh();
             _fan = _api.FanState();
             if (_fan is not null) Merge();
             RenderCurve();
@@ -2183,8 +2231,8 @@ public partial class CoolView : UserControl
         _saving = false;
         _saveTimer?.Stop();
         _saveTimer = null;
-        _curveSig = "";
-        _slotsSig = "";
+        _shownPoints = null;
+        _slotSelection = null;
     }
 
     private void Normalize()

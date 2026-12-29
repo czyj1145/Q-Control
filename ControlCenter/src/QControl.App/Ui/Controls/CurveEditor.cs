@@ -18,7 +18,7 @@ internal readonly record struct CurvePt(double T, int D);
 /// 拖点规则：温度夹在**左右邻点之间**，保持单调 —— 否则一拖过头排序就会
 /// 把索引打乱，正在拖的那个点直接"丢手"。
 ///
-/// ⚠️ 必须自己画一块背景矩形：FrameworkElement 没有背景就不收鼠标事件（HistoryChart 同一条坑）。
+/// ⚠️ 必须自己画一块背景矩形：FrameworkElement 没有背景就不收鼠标事件。
 /// ⚠️ 配色不在这里硬编码：全部读 <see cref="UiTheme.Palette"/>，换主题由宿主调
 ///    <see cref="RefreshTheme"/> 触发重绘（画刷在 OnRender 里现造并 Freeze，不缓存也能过）。
 /// </summary>
@@ -34,6 +34,7 @@ internal sealed class CurveEditor : FrameworkElement
     public const double TMax = 100;
 
     private IReadOnlyList<CurvePt> _points = [];
+    private CurvePt[] _drawnPoints = [];
     private double? _tempNow;
     private int? _dutyNow;
     private bool _running;
@@ -52,7 +53,11 @@ internal sealed class CurveEditor : FrameworkElement
     public void SetData(IReadOnlyList<CurvePt> points, double? tempNow, int? dutyNow,
                         bool running, int floor, double? wall, bool protecting)
     {
+        // 编辑器始终指向最新可编辑列表。独立比较上一次绘制的值，捕获原地编辑。
         _points = points;
+        if (_tempNow == tempNow && _dutyNow == dutyNow && _running == running &&
+            _floor == floor && _wall == wall && _protecting == protecting &&
+            _drawnPoints.Length == points.Count && _drawnPoints.SequenceEqual(points)) return;
         _tempNow = tempNow;
         _dutyNow = dutyNow;
         _running = running;
@@ -86,25 +91,30 @@ internal sealed class CurveEditor : FrameworkElement
     public bool IsDragging => _drag is not null;
 
     // ---------------------------------------------------------------- 坐标换算
-    // 与 drawFanCurve 的 fcAxes 同一套：pad = min(34, W*0.09)，x0=pad / x1=W-14 / y0=8 / y1=H-22。
+    internal IReadOnlyList<IReadOnlyList<CurvePt>> Comparisons { get; set; } = [];
 
-    private (double W, double H, double Pad, double X0, double X1, double Y0, double Y1) Axes()
+    // 新版多留一格低温区用于读图，实际编辑的下限仍由 TMin 和转速下限控制。
+    // 绘制、命中与拖动共用同一份坐标变换。
+    private readonly record struct Plot(double W, double H, double X0, double X1,
+        double Y0, double Y1, double StartTemp, int StartDuty)
+    {
+        public double Temperature(double x) => StartTemp + (x - X0) / Math.Max(1, X1 - X0) * (TMax - StartTemp);
+        public double Duty(double y) => StartDuty + (Y1 - y) / Math.Max(1, Y1 - Y0) * (100 - StartDuty);
+    }
+
+    private Plot Axes()
     {
         var w = Math.Max(1, ActualWidth);
         var h = Math.Max(1, ActualHeight);
-        var pad = Math.Min(34, w * 0.09);
-        return (w, h, pad, pad, w - 14, 8, h - 22);
+        return new Plot(w,h,Math.Min(40,w*.1),w-16,38,h-36,20,_floor >= 20 ? 20 : 0);
     }
 
-    private static double XOf(in (double W, double H, double Pad, double X0, double X1, double Y0, double Y1) a, double t)
-        => a.X0 + (ClampT(t) - TMin) / (TMax - TMin) * (a.X1 - a.X0);
+    private static double XOf(in Plot a, double t)
+        => a.X0 + (Math.Round(Math.Clamp(double.IsFinite(t) ? t : TMin,a.StartTemp,TMax)) - a.StartTemp)
+            / (TMax - a.StartTemp) * (a.X1 - a.X0);
 
-    /// <summary>
-    /// ⚠️ 除以 100.0 不是 100：<see cref="ClampD"/> 返回 int，`int / 100` 是**整除**，
-    /// 于是 0~99% 全变成 0 —— 折线整条被压到底边、只有 100% 那点跳上去（第一版就是这个症状）。
-    /// </summary>
-    private static double YOf(in (double W, double H, double Pad, double X0, double X1, double Y0, double Y1) a, double d)
-        => a.Y1 - ClampD(d, 0) / 100.0 * (a.Y1 - a.Y0);
+    private static double YOf(in Plot a, double d)
+        => a.Y1 - (ClampD(d, a.StartDuty) - a.StartDuty) / (100.0 - a.StartDuty) * (a.Y1 - a.Y0);
 
     private static double ClampT(double v) => double.IsFinite(v)
         ? Math.Round(Math.Max(TMin, Math.Min(TMax, v)))
@@ -117,6 +127,8 @@ internal sealed class CurveEditor : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
+        if (_drawnPoints.Length != _points.Count) _drawnPoints = new CurvePt[_points.Count];
+        for (int i=0;i<_points.Count;i++) _drawnPoints[i] = _points[i];
         var a = Axes();
         var p = UiTheme.Palette;
         var light = ReferenceEquals(p, UiPalette.Light);
@@ -125,33 +137,35 @@ internal sealed class CurveEditor : FrameworkElement
         var grid = Frozen(p.Line);
         var label = Frozen(p.Dim);
         var line = Frozen(p.Acc);
-        var point = Frozen(p.Acc2);
+        var point = line;
         var dragColor = Frozen(p.Warn);
         var temp = Frozen(p.Warn);
-        var floorBrush = Frozen(Color.FromRgb(0x2f, 0x6b, 0x4f));
+        var floorBrush = Frozen(p.Ok);
         var wallBrush = Frozen(p.Hot);
 
         // 背景：既是视觉底（CSS canvas 的 #0d1119 / 近白），也是鼠标事件的命中区
         var bg = Frozen(light ? Color.FromRgb(0xf7, 0xf9, 0xfd) : Color.FromRgb(0x0d, 0x11, 0x19));
         var border = Frozen(p.Line);
-        var round = new Pen(border, 1);
-        dc.DrawRoundedRectangle(bg, round, new Rect(0.5, 0.5, Math.Max(0, a.W - 1), Math.Max(0, a.H - 1)), 10, 10);
+        var frame = new Rect(0.5, 0.5, Math.Max(0, a.W - 1), Math.Max(0, a.H - 1));
+        dc.DrawRectangle(bg, new Pen(border, 1), frame);
 
         // ---- 网格 ----
         var gridPen = new Pen(grid, 1);
-        var step = a.W < 420 ? 20 : 10;
-        for (var t = TMin; t <= TMax; t += step)
+        var step = 20;
+        for (var t = a.StartTemp; t <= TMax; t += step)
         {
             var x = XOf(a, t);
             dc.DrawLine(gridPen, new Point(x, a.Y0), new Point(x, a.Y1));
             dc.DrawText(Text(((int)t).ToString(CultureInfo.InvariantCulture) + "°", 10, label, dpi),
-                new Point(x - 8, a.H - 8));
+                new Point(x - 8, a.H - 24));
         }
-        foreach (var d in new[] { 0, 25, 50, 75, 100 })
+        dc.DrawText(Text(Loc.T("占空比") + " %",11,label,dpi),new Point(11,10));
+        for (var d = a.StartDuty; d <= 100; d += 20)
         {
             var y = YOf(a, d);
-            dc.DrawLine(gridPen, new Point(a.Pad, y), new Point(a.X1, y));
-            dc.DrawText(Text(d + "%", 10, label, dpi), new Point(6, y + 3));
+            dc.DrawLine(gridPen, new Point(a.X0, y), new Point(a.X1, y));
+            dc.DrawText(Text(d.ToString(CultureInfo.InvariantCulture), 10, label, dpi),
+                new Point(10,y-7));
         }
 
         // ---- 转速下限：曲线不会比它更低，画出来"拖不下去"才有解释 ----
@@ -159,8 +173,7 @@ internal sealed class CurveEditor : FrameworkElement
         {
             var y = YOf(a, _floor);
             var pen = new Pen(floorBrush, 1) { DashStyle = new DashStyle([4, 4], 0) };
-            dc.DrawLine(pen, new Point(a.Pad, y), new Point(a.X1, y));
-            dc.DrawText(Text(Loc.T("下限 ") + _floor + "%", 10, floorBrush, dpi), new Point(a.Pad + 4, y - 14));
+            dc.DrawLine(pen, new Point(a.X0, y), new Point(a.X1, y));
         }
 
         // ---- 温度保护墙：红带 + 虚线；触发时整带加深、标签改"保护中" ----
@@ -177,8 +190,20 @@ internal sealed class CurveEditor : FrameworkElement
 
             var text = (_protecting ? Loc.T("保护中 ") : Loc.T("保护墙 "))
                        + ((int)wall).ToString(CultureInfo.InvariantCulture) + "°";
-            var lx = wx + 46 > a.X1 ? Math.Max(2, wx - 50) : wx + 4;
-            dc.DrawText(Text(text, 10, wallBrush, dpi), new Point(lx, 16));
+            var caption = Text(text + "C", 11, wallBrush, dpi);
+            dc.DrawText(caption, new Point(a.X1 - caption.Width,10));
+        }
+
+        if (Comparisons.Count > 0)
+        {
+            var reference = new Pen(label,1.25) { DashStyle = new DashStyle([4,4],0) };
+            dc.PushOpacity(.65);
+            foreach (var curve in Comparisons)
+                for (var i=1; i<curve.Count; i++)
+                    dc.DrawLine(reference,
+                        new Point(XOf(a,curve[i-1].T),YOf(a,curve[i-1].D)),
+                        new Point(XOf(a,curve[i].T),YOf(a,curve[i].D)));
+            dc.Pop();
         }
 
         if (_points.Count == 0)
@@ -196,6 +221,17 @@ internal sealed class CurveEditor : FrameworkElement
                 ctx.LineTo(new Point(XOf(a, _points[i].T), YOf(a, _points[i].D)), true, false);
         }
         geo.Freeze();
+        {
+            var area = new StreamGeometry();
+            using (var ctx = area.Open())
+            {
+                ctx.BeginFigure(new Point(XOf(a,_points[0].T),a.Y1),true,true);
+                foreach (var sample in _points)
+                    ctx.LineTo(new Point(XOf(a,sample.T),YOf(a,sample.D)),false,false);
+                ctx.LineTo(new Point(XOf(a,_points[^1].T),a.Y1),false,false);
+            }
+            dc.DrawGeometry(new LinearGradientBrush(p.Acc,Colors.Transparent,90) { Opacity = .23 },null,area);
+        }
         dc.DrawGeometry(null, new Pen(line, 2.2), geo);
 
         // ---- 点（拖动中的那个放大 + 换色） ----
@@ -233,14 +269,14 @@ internal sealed class CurveEditor : FrameworkElement
                 ? Color.FromArgb(0xf8, 0xff, 0xff, 0xff)
                 : Color.FromArgb(0xf0, 20, 24, 33));
             bgBrush.Freeze();
-            dc.DrawRoundedRectangle(bgBrush, new Pen(dragColor, 1), new Rect(bx, by, w, 18), 4, 4);
+            dc.DrawRoundedRectangle(bgBrush, new Pen(dragColor, 1), new Rect(bx, by, w, 18), 0, 0);
             dc.DrawText(ft, new Point(bx + 6, by + 2));
         }
     }
 
     /// <summary>当前温度竖虚线 + 交点（运行中取实测占空比，否则取曲线插值）。</summary>
     private void DrawTempCross(DrawingContext dc,
-                               in (double W, double H, double Pad, double X0, double X1, double Y0, double Y1) a,
+                               in Plot a,
                                Brush temp, double dpi)
     {
         if (_tempNow is not { } t) return;
@@ -284,17 +320,27 @@ internal sealed class CurveEditor : FrameworkElement
 
     // ---------------------------------------------------------------- 拖点
 
+    internal Point ToCanvas(CurvePt point)
+    {
+        var a = Axes();
+        return new Point(XOf(a,point.T),YOf(a,point.D));
+    }
+
+    internal CurvePt FromCanvas(Point at, double lo, double hi)
+    {
+        var a = Axes();
+        return new CurvePt(ClampT(Math.Max(lo, Math.Min(hi, a.Temperature(at.X)))),
+            ClampD(a.Duty(at.Y), _floor));
+    }
+
     private int Nearest(Point at)
     {
         if (_points.Count == 0) return -1;
-        var a = Axes();
         var best = -1;
         var bestD = 16.0;                    // 判定半径 16 CSS px（与 Web 同值）
         for (var i = 0; i < _points.Count; i++)
         {
-            var dx = XOf(a, _points[i].T) - at.X;
-            var dy = YOf(a, _points[i].D) - at.Y;
-            var d = Math.Sqrt(dx * dx + dy * dy);
+            var d = (ToCanvas(_points[i]) - at).Length;
             if (d < bestD)
             {
                 bestD = d;
@@ -327,7 +373,6 @@ internal sealed class CurveEditor : FrameworkElement
             return;
         }
 
-        var a = Axes();
         var at = e.GetPosition(this);
 
         // 温度夹在左右邻点之间（curl 式单调保护），占空比不低于转速下限
@@ -336,9 +381,7 @@ internal sealed class CurveEditor : FrameworkElement
         if (index > 0) lo = Math.Max(lo, _points[index - 1].T);
         if (index < _points.Count - 1) hi = Math.Min(hi, _points[index + 1].T);
 
-        var t = ClampT(Math.Max(lo, Math.Min(hi,
-            TMin + (at.X - a.X0) / Math.Max(1, a.X1 - a.X0) * (TMax - TMin))));
-        var d = ClampD((a.Y1 - at.Y) / Math.Max(1, a.Y1 - a.Y0) * 100, _floor);
+        var (t,d) = FromCanvas(at,lo,hi);
 
         if (Math.Abs(_points[index].T - t) < 0.0001 && _points[index].D == d) return;
 

@@ -75,6 +75,8 @@ public sealed class StatusDeviceDto
 
 public sealed class StatusDiskInfoItemDto
 {
+    [JsonPropertyName("volume_bytes")] public long? VolumeBytes { get; init; }
+    [JsonPropertyName("used_bytes")] public long? UsedBytes { get; init; }
     [JsonPropertyName("bus")] public string? Bus { get; init; }
     [JsonPropertyName("firmware")] public string? Firmware { get; init; }
     [JsonPropertyName("health")] public string? Health { get; init; }
@@ -221,6 +223,7 @@ public sealed class StatusHwmonDto
 
 public sealed class StatusHwmonVmemDto
 {
+    [JsonPropertyName("limit_gb")] public double? LimitGb { get; init; }
     [JsonPropertyName("percent")] public double? Percent { get; init; }
     [JsonPropertyName("used_gb")] public double? UsedGb { get; init; }
 }
@@ -234,6 +237,8 @@ public sealed class StatusMemoryDto
 
 public sealed class StatusNetworkDto
 {
+    [JsonPropertyName("sent_rate")] public double? SentRate { get; init; }
+    [JsonPropertyName("recv_rate")] public double? RecvRate { get; init; }
     [JsonPropertyName("rate")] public double? Rate { get; init; }
     [JsonPropertyName("recv_mb")] public double? RecvMb { get; init; }
     [JsonPropertyName("sent_mb")] public double? SentMb { get; init; }

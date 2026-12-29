@@ -21,7 +21,7 @@ public static class Icons
     public static Geometry Cpu { get => field ??= Make("M 8.5,6.5 H 15.5 A 2,2 0 0 1 17.5,8.5 V 15.5 A 2,2 0 0 1 15.5,17.5 H 8.5 A 2,2 0 0 1 6.5,15.5 V 8.5 A 2,2 0 0 1 8.5,6.5 Z M 9.5,3.2 L 9.5,6.5 M 14.5,3.2 L 14.5,6.5 M 9.5,17.5 L 9.5,20.8 M 14.5,17.5 L 14.5,20.8 M 3.2,9.5 L 6.5,9.5 M 3.2,14.5 L 6.5,14.5 M 17.5,9.5 L 20.8,9.5 M 17.5,14.5 L 20.8,14.5"); }
 
     /// <summary>SVG #ic-gpu</summary>
-    public static Geometry Gpu { get => field ??= Make("M 4.7,5.5 H 19.3 A 2.2,2.2 0 0 1 21.5,7.7 V 15.8 A 2.2,2.2 0 0 1 19.3,18 H 4.7 A 2.2,2.2 0 0 1 2.5,15.8 V 7.7 A 2.2,2.2 0 0 1 4.7,5.5 Z M 5.6,11.8 A 3,3 0 1 1 11.6,11.8 A 3,3 0 1 1 5.6,11.8 Z M 14.6,9.4 L 18.8,9.4 M 14.6,11.8 L 18.8,11.8 M 14.6,14.2 L 17,14.2 M 5.5,18 L 5.5,21 L 11.5,21"); }
+    public static Geometry Gpu { get => field ??= Make("M4,4 H20 Q22,4 22,6 V15 Q22,17 20,17 H4 Q2,17 2,15 V6 Q2,4 4,4 Z M5.5,10.5 A3,3 0 1 1 11.5,10.5 A3,3 0 1 1 5.5,10.5 Z M15,9 H18.5 M15,12 H18.5 M6,17 V20 H15 V17"); }
 
     /// <summary>SVG #ic-chart</summary>
     public static Geometry Chart { get => field ??= Make("M 4,4 L 4,20 L 20,20 M 7.5,15.5 L 11.1,11.2 L 14.1,13.8 L 18.5,8"); }
@@ -48,16 +48,16 @@ public static class Icons
     public static Geometry Oc { get => field ??= Make("M 4,17.5 L 8.8,12.7 L 12.2,16.1 L 20,8.3 M 15,8.3 L 20,8.3 L 20,13.3"); }
 
     /// <summary>SVG #ic-gfx-hybrid</summary>
-    public static Geometry GfxHybrid { get => field ??= Make("M 2.4,12 A 5,5 0 1 1 12.4,12 A 5,5 0 1 1 2.4,12 Z M 5.8,12 A 1.6,1.6 0 1 1 9,12 A 1.6,1.6 0 1 1 5.8,12 Z M 7.4,10.4 L 7.4,8 M 8.79,12.8 L 10.89,14.01 M 6.01,12.8 L 3.91,14.01 M 15.8,8.2 H 19.8 A 1.8,1.8 0 0 1 21.6,10 V 14 A 1.8,1.8 0 0 1 19.8,15.8 H 15.8 A 1.8,1.8 0 0 1 14,14 V 10 A 1.8,1.8 0 0 1 15.8,8.2 Z M 16.4,8.2 L 16.4,6 M 19.2,8.2 L 19.2,6 M 16.4,15.8 L 16.4,18 M 19.2,15.8 L 19.2,18"); }
+    public static Geometry GfxHybrid { get => field ??= Make("M3,10 V9 Q3,6 6,6 H20 L16,2 M20,6 L16,10 M21,14 V15 Q21,18 18,18 H4 L8,22 M4,18 L8,14"); }
 
     /// <summary>SVG #ic-gfx-dgpu</summary>
-    public static Geometry GfxDgpu { get => field ??= Make("M 3.2,12 A 8.8,8.8 0 1 1 20.8,12 A 8.8,8.8 0 1 1 3.2,12 Z M 9.2,12 A 2.8,2.8 0 1 1 14.8,12 A 2.8,2.8 0 1 1 9.2,12 Z M 12,9.2 L 12,4.8 M 14.42,13.4 L 18.48,15.74 M 9.58,13.4 L 5.52,15.74"); }
+    public static Geometry GfxDgpu { get => field ??= Make("M2,3 V19 M2,5 H19 L22,8 V17 H2 M6,17 V20 H14 V17 M5.5,11 A3,3 0 1 1 11.5,11 A3,3 0 1 1 5.5,11 Z M14.5,13 L16,9 M18,13 L19.5,9"); }
 
     /// <summary>SVG #ic-gfx-igpu</summary>
-    public static Geometry GfxIgpu { get => field ??= Make("M 7,4.6 H 17 A 2.4,2.4 0 0 1 19.4,7 V 17 A 2.4,2.4 0 0 1 17,19.4 H 7 A 2.4,2.4 0 0 1 4.6,17 V 7 A 2.4,2.4 0 0 1 7,4.6 Z M 13.2,7.4 L 10.1,12.6 L 13,12.6 L 12.1,16.8 L 15.5,11.2 L 12.6,11.2 Z M 9.4,4.6 L 9.4,2.2 M 14.6,4.6 L 14.6,2.2 M 9.4,19.4 L 9.4,21.8 M 14.6,19.4 L 14.6,21.8 M 4.6,9.4 L 2.2,9.4 M 4.6,14.6 L 2.2,14.6 M 19.4,9.4 L 21.8,9.4 M 19.4,14.6 L 21.8,14.6"); }
+    public static Geometry GfxIgpu { get => field ??= Make("M5,5 H17 L19,7 V19 H5 Z M9,9 H15 V15 H9 Z M9,2 V5 M15,2 V5 M9,19 V22 M15,19 V22 M2,9 H5 M2,15 H5 M19,9 H22 M19,15 H22"); }
 
     /// <summary>SVG #ic-ec</summary>
-    public static Geometry Ec { get => field ??= Make("M 8.5,6.5 H 15.5 A 2,2 0 0 1 17.5,8.5 V 15.5 A 2,2 0 0 1 15.5,17.5 H 8.5 A 2,2 0 0 1 6.5,15.5 V 8.5 A 2,2 0 0 1 8.5,6.5 Z M 12.9,8.8 L 10.3,12.4 L 12.7,12.4 L 11.8,15.4 L 14.7,11.5 L 12.3,11.5 Z M 3.4,10 L 6.5,10 M 3.4,14 L 6.5,14 M 17.5,10 L 20.6,10 M 17.5,14 L 20.6,14"); }
+    public static Geometry Ec { get => field ??= Make("M6,5.5 H18 V18.5 H6 Z M13,8.8 L10,12 H14 L11,15.2 M2.5,9 H6 M2.5,15 H6 M18,9 H21.5 M18,15 H21.5"); }
 
     /// <summary>SVG #ic-window</summary>
     public static Geometry Window { get => field ??= Make("M 5.2,4 H 18.8 A 2.2,2.2 0 0 1 21,6.2 V 17.8 A 2.2,2.2 0 0 1 18.8,20 H 5.2 A 2.2,2.2 0 0 1 3,17.8 V 6.2 A 2.2,2.2 0 0 1 5.2,4 Z M 3,9 L 21,9 M 6.5,6.5 L 6.51,6.5 M 9.2,6.5 L 9.21,6.5"); }
@@ -87,13 +87,13 @@ public static class Icons
     public static Geometry Disk { get => field ??= Make("M 4.8,4.5 H 19.2 A 1.8,1.8 0 0 1 21,6.3 V 9.7 A 1.8,1.8 0 0 1 19.2,11.5 H 4.8 A 1.8,1.8 0 0 1 3,9.7 V 6.3 A 1.8,1.8 0 0 1 4.8,4.5 Z M 4.8,12.5 H 19.2 A 1.8,1.8 0 0 1 21,14.3 V 17.7 A 1.8,1.8 0 0 1 19.2,19.5 H 4.8 A 1.8,1.8 0 0 1 3,17.7 V 14.3 A 1.8,1.8 0 0 1 4.8,12.5 Z M 7,8 L 7.01,8 M 7,16 L 7.01,16"); }
 
     /// <summary>SVG #ic-battery</summary>
-    public static Geometry Battery { get => field ??= Make("M 4.7,7 H 16.8 A 2.2,2.2 0 0 1 19,9.2 V 14.3 A 2.2,2.2 0 0 1 16.8,16.5 H 4.7 A 2.2,2.2 0 0 1 2.5,14.3 V 9.2 A 2.2,2.2 0 0 1 4.7,7 Z M 22,10.8 L 22,13.2 M 12.4,9.4 L 9.8,12.8 L 12.1,12.8 L 11.1,15.6 L 13.9,12 L 11.6,12 Z"); }
+    public static Geometry Battery { get => field ??= Make("M4,6 H17 Q19,6 19,8 V16 Q19,18 17,18 H4 Q2,18 2,16 V8 Q2,6 4,6 Z M22,10 V14 M11.5,9 L8.5,12 H12.5 L9.5,15"); }
 
     /// <summary>SVG #ic-net</summary>
     public static Geometry Net { get => field ??= Make("M 2.5,9.2 A 15.5,15.5 0 0 1 21.5,9.2 M 6,12.8 A 10,10 0 0 1 18,12.8 M 9.6,16.2 A 4.6,4.6 0 0 1 14.4,16.2 M 10.9,19 A 1.1,1.1 0 1 1 13.1,19 A 1.1,1.1 0 1 1 10.9,19 Z"); }
 
     /// <summary>SVG #ic-ram</summary>
-    public static Geometry Ram { get => field ??= Make("M 4.1,7 H 19.9 A 1.6,1.6 0 0 1 21.5,8.6 V 12.9 A 1.6,1.6 0 0 1 19.9,14.5 H 4.1 A 1.6,1.6 0 0 1 2.5,12.9 V 8.6 A 1.6,1.6 0 0 1 4.1,7 Z M 6.5,14.5 L 6.5,17 M 10.5,14.5 L 10.5,17 M 14.5,14.5 L 14.5,17 M 18.5,14.5 L 18.5,17 M 6,11 L 18,11"); }
+    public static Geometry Ram { get => field ??= Make("M4,6 H20 Q22,6 22,8 V13 Q22,15 20,15 H4 Q2,15 2,13 V8 Q2,6 4,6 Z M6,15 V18 M10,15 V18 M14,15 V18 M18,15 V18 M6,10.5 H18"); }
 
     /// <summary>SVG #ic-monitor</summary>
     public static Geometry Monitor { get => field ??= Make("M 4.7,4.5 H 19.3 A 2.2,2.2 0 0 1 21.5,6.7 V 14.8 A 2.2,2.2 0 0 1 19.3,17 H 4.7 A 2.2,2.2 0 0 1 2.5,14.8 V 6.7 A 2.2,2.2 0 0 1 4.7,4.5 Z M 9,20.5 L 15,20.5 M 12,17 L 12,20.5"); }
@@ -111,7 +111,7 @@ public static class Icons
     public static Geometry Copy { get => field ??= Make("M 10.5,8.5 H 18.5 A 2,2 0 0 1 20.5,10.5 V 18.5 A 2,2 0 0 1 18.5,20.5 H 10.5 A 2,2 0 0 1 8.5,18.5 V 10.5 A 2,2 0 0 1 10.5,8.5 Z M 15.5,5.5 L 6.5,5.5 A 2,2 0 0 0 4.5,7.5 L 4.5,16.5"); }
 
     /// <summary>SVG #ic-refresh</summary>
-    public static Geometry Refresh { get => field ??= Make("M 20,11.5 A 8,8 0 1 0 17.4,17.8 M 20,5.5 L 20,11.5 L 14,11.5"); }
+    public static Geometry Refresh { get => field ??= Make("M20,9 A8.5,8.5 0 1 0 19,17 M20,3.5 V9 H14.5"); }
 
     /// <summary>完成态的大对勾（更新完成卡片）。单独画而不是复用 Shield：徽章里要一眼看出是勾。</summary>
     public static Geometry Check { get => field ??= Make("M 5,12.4 L 9.9,17.2 L 19,6.8"); }
@@ -132,7 +132,7 @@ public static class Icons
     public static Geometry EffBreath { get => field ??= Make("M 2.5,9.4 C 4.9,9.4 5.9,6 8.3,6 C 10.7,6 11.7,9.4 14.1,9.4 C 16.5,9.4 17.5,6 19.9,6 M 2.5,17.4 C 4.9,17.4 5.9,14 8.3,14 C 10.7,14 11.7,17.4 14.1,17.4 C 16.5,17.4 17.5,14 19.9,14"); }
 
     /// <summary>SVG #ic-eff-cycle</summary>
-    public static Geometry EffCycle { get => field ??= Make("M 4,10.6 A 8,8 0 0 1 17.4,5.7 M 18.2,2.6 L 18.2,6.2 L 14.6,6.2 M 20,13.4 A 8,8 0 0 1 6.6,18.3 M 5.8,21.4 L 5.8,17.8 L 9.4,17.8"); }
+    public static Geometry EffCycle { get => field ??= Make("M3,10 A9.2,9.2 0 0 1 19,6 M19,2 V6 H15 M21,14 A9.2,9.2 0 0 1 5,18 M5,22 V18 H9"); }
 
     /// <summary>SVG #ic-eff-wave</summary>
     public static Geometry EffWave { get => field ??= Make("M 2.4,7.6 C 4.3,5.3 6.2,5.3 8.1,7.6 C 10,9.9 11.9,9.9 13.8,7.6 C 15.7,5.3 17.6,5.3 19.5,7.6 M 2.4,12.4 C 4.3,10.1 6.2,10.1 8.1,12.4 C 10,14.7 11.9,14.7 13.8,12.4 C 15.7,10.1 17.6,10.1 19.5,12.4 M 2.4,17.2 C 4.3,14.9 6.2,14.9 8.1,17.2 C 10,19.5 11.9,19.5 13.8,17.2 C 15.7,14.9 17.6,14.9 19.5,17.2"); }
@@ -150,7 +150,7 @@ public static class Icons
     public static Geometry Gear { get => field ??= Make("M 9,12 A 3,3 0 1 1 15,12 A 3,3 0 1 1 9,12 Z M 19.4,15 A 1.65,1.65 0 0 0 19.73,16.82 L 19.79,16.88 A 2,2 0 0 1 16.96,19.71 L 16.9,19.65 A 1.65,1.65 0 0 0 15.08,19.32 A 1.65,1.65 0 0 0 14.08,20.83 L 14.08,21 A 2,2 0 0 1 10.08,21 L 10.08,20.91 A 1.65,1.65 0 0 0 9,19.4 A 1.65,1.65 0 0 0 7.18,19.73 L 7.12,19.79 A 2,2 0 0 1 4.29,16.96 L 4.35,16.9 A 1.65,1.65 0 0 0 4.68,15.08 A 1.65,1.65 0 0 0 3.17,14.08 L 3,14.08 A 2,2 0 0 1 3,10.08 L 3.09,10.08 A 1.65,1.65 0 0 0 4.6,9 A 1.65,1.65 0 0 0 4.27,7.18 L 4.21,7.12 A 2,2 0 0 1 7.04,4.29 L 7.1,4.35 A 1.65,1.65 0 0 0 9,4.6 A 1.65,1.65 0 0 0 10,3.09 L 10,3 A 2,2 0 0 1 14,3 L 14,3.09 A 1.65,1.65 0 0 0 15,4.6 A 1.65,1.65 0 0 0 16.82,4.27 L 16.88,4.21 A 2,2 0 0 1 19.71,7.04 L 19.65,7.1 A 1.65,1.65 0 0 0 19.4,9 A 1.65,1.65 0 0 0 20.91,10 L 21,10 A 2,2 0 0 1 21,14 L 20.91,14 A 1.65,1.65 0 0 0 19.4,15 Z"); }
 
     /// <summary>模式「办公」图标</summary>
-    public static Geometry ModeOffice { get => field ??= Make("M 4,20 C 4,20 6.5,10.5 20,4 C 20,4 21,16.5 12.5,19.5 C 8.4,20.8 4,20 4,20 Z M 5.5,18.5 C 7,13 10.5,9.5 15,7.5"); }
+    public static Geometry ModeOffice { get => field ??= Make("M5,19 C2,8 12,6 21,3 C21,15 17,22 5,19 Z M3,21 L14,11"); }
 
     /// <summary>模式「游戏」图标</summary>
     public static Geometry ModeGame { get => field ??= Make("M 7,7.5 H 17 A 5,5 0 0 1 22,12.5 V 12.5 A 5,5 0 0 1 17,17.5 H 7 A 5,5 0 0 1 2,12.5 V 12.5 A 5,5 0 0 1 7,7.5 Z M 7,12.5 L 10,12.5 M 8.5,11 L 8.5,14 M 16,11.5 L 16.01,11.5 M 18,13.5 L 18.01,13.5"); }
