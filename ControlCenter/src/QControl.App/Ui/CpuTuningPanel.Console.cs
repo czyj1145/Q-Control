@@ -35,7 +35,7 @@ internal partial class CpuTuningPanel
     private UniformGrid _profiles = null!, _voltages = null!;
     private void InitializeConsole(ConsoleLayout layout)
     {
-        StateLine = new() { Text = "", TextWrapping = TextWrapping.Wrap, FontSize = 12, Visibility = Visibility.Collapsed };
+        StateLine = Warning(10);
         EditBlock = new();
         Pl1Panel = new();
         Pl1Value = Note(Loc.TKey("X0011"));
@@ -43,7 +43,7 @@ internal partial class CpuTuningPanel
         Pl2Panel = new();
         Pl2Value = Note(Loc.TKey("X0011"));
         Pl2Slider = new() { Style = layout.Style("RangeSlider"), IsMoveToPointEnabled = true, ToolTip = Loc.TKey("X0017"), Minimum = 15, Maximum = 175, TickFrequency = 5, SmallChange = 5, LargeChange = 10, IsSnapToTickEnabled = true };
-        Pl2Warn = new() { Text = "", TextWrapping = TextWrapping.Wrap, FontSize = 12, Visibility = Visibility.Collapsed };
+        Pl2Warn = Warning(6);
         AmdBlock = new() { Visibility = Visibility.Collapsed };
         SplValue = Note(Loc.TKey("X0011"));
         SplSlider = new() { Style = layout.Style("RangeSlider"), IsMoveToPointEnabled = true, ToolTip = Loc.TKey("X0015"), Minimum = 15, Maximum = 95, TickFrequency = 5, SmallChange = 5, LargeChange = 10, IsSnapToTickEnabled = true };
@@ -51,7 +51,7 @@ internal partial class CpuTuningPanel
         SpptSlider = new() { Style = layout.Style("RangeSlider"), IsMoveToPointEnabled = true, ToolTip = Loc.TKey("X0013"), Minimum = 15, Maximum = 95, TickFrequency = 5, SmallChange = 5, LargeChange = 10, IsSnapToTickEnabled = true };
         FpptValue = Note(Loc.TKey("X0011"));
         FpptSlider = new() { Style = layout.Style("RangeSlider"), IsMoveToPointEnabled = true, ToolTip = Loc.TKey("X0010"), Minimum = 15, Maximum = 120, TickFrequency = 1, SmallChange = 5, LargeChange = 10, IsSnapToTickEnabled = true };
-        AmdWarn = new() { Text = "", TextWrapping = TextWrapping.Wrap, FontSize = 12, Visibility = Visibility.Collapsed };
+        AmdWarn = Warning(6);
         VoltSection = new();
         BiosLine = new() { Text = "", TextWrapping = TextWrapping.Wrap, FontSize = 12, Visibility = Visibility.Collapsed };
         RetryButton = new() { Style = layout.Style("MiniButton"), Content = Loc.TKey("X0007"), ToolTip = Loc.TKey("X0006"), Visibility = Visibility.Collapsed };
@@ -106,4 +106,10 @@ internal partial class CpuTuningPanel
         layout.Scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
         layout.Scroll.Content = Column(_profiles,EditBlock,StateLine);
     }
+
+    private static TextBlock Warning(double gap) => new()
+    {
+        TextWrapping = TextWrapping.Wrap, FontSize = 12, Visibility = Visibility.Collapsed,
+        Margin = new Thickness(0,gap,0,0)
+    };
 }
