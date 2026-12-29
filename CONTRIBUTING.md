@@ -31,7 +31,8 @@ dotnet test ControlCenter/tests/QControl.Tests/QControl.Tests.csproj -c Release 
 workflow 的 action 固定情况。使用 Python 3.10 或更高版本，无额外依赖。
 
 CI 还会：收集单元测试覆盖率并执行门禁（Core 行覆盖 ≥ 85%、分支 ≥ 75%，脚本为
-`.github/scripts/check_coverage.py`）、运行 CodeQL 静态分析、以及只读的界面自检
+`.github/scripts/check_coverage.py`）、运行应用层测试（`QControl.App.Tests`：CLI、令牌与路由契约）、
+运行 CodeQL 静态分析、以及只读的界面自检
 （`--ui-reopen-selftest` / `--ui-refresh-selftest` / `--ui-fit-selftest`，当前为提示性任务）。
 本地跑覆盖率：
 

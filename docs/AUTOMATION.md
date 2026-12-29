@@ -1,0 +1,84 @@
+# 自定义自动化与命令行
+
+[文档索引](README.md) · [架构与代码入口](ARCHITECTURE.md) · [协议与安全边界](PROTOCOL.md)
+
+## 自动化规则
+
+规则保存在 `model.json` 的 `presets.perf.automation`，**默认关闭**。采样线程每两拍评估一次，
+条件连续两拍命中才生效、连续两拍失配才退出，避免进程启动器或电源读数抖动导致来回切换。
+
+```json
+{
+  "enabled": true,
+  "rules": [
+    {
+      "id": "game-on-ac",
+      "name": "插电游戏",
+      "enabled": true,
+      "when": { "ac": "plugged", "processes": ["Game.exe"] },
+      "then": { "mode": "game", "brightness": 80 },
+      "restore": true
+    }
+  ]
+}
+```
+
+### 字段
+
+| 字段 | 说明 |
+|---|---|
+| `enabled` | 总开关。关闭时如果当前有生效规则且 `restore=true`，会先按规则还档再停用 |
+| `rules` | 规则列表，最多 32 条，**按顺序取第一条匹配的** |
+| `id` / `name` | 标识与显示名；`id` 重复会被拒绝，缺省自动编号 |
+| `enabled` | 单条规则开关（默认 `true`） |
+| `when.ac` | `any`（默认）/ `plugged` / `unplugged`；读不到供电状态时插电/电池规则都不命中 |
+| `when.processes` | 进程名列表（忽略大小写与 `.exe` 后缀，最多 32 个）；为空表示不限制。多个条件之间是 **AND** |
+| `then.mode` | `office` / `game` / `beast`，走与界面相同的四道门 + arm + 写后读回 |
+| `then.brightness` | `0~100` 整数，内建屏亮度（WMI 写入并回读） |
+| `restore` | 规则退出时是否还回进入前的模式 / 亮度（默认 `true`；只还回仍是我们改过的值） |
+
+每条规则至少要有一个动作（`mode` 或 `brightness`）。规则不会直接读写 EC：模式切换复用
+`SwitchModeForAuto`（管理员、总闸、机型校验、arm、回读、温控保护全部保留），亮度复用
+`ScreenBrightness.Set`；不写 `perf.last_mode`，也不占用拔电 / 进程联动共用的
+`auto-switch.json`。写入失败只记录 `last_error` 与日志，不反复重试。
+
+### 管理方式
+
+- **命令行**（操作正在运行的实例，默认 `127.0.0.1:8765`）：
+
+```powershell
+QControl.exe --cli automation show
+QControl.exe --cli automation enable
+QControl.exe --cli automation disable
+QControl.exe --cli automation set .\rules.json
+```
+
+- **HTTP**（`POST` 需要 `X-QC-Token`，即管理员终端）：
+
+```powershell
+GET  /api/automation    # 返回 {ok, enabled, active_rule_id, last_event, last_error, rules}
+POST /api/automation    # 整份替换 {enabled, rules}；字段非法一律 400，不静默改值
+```
+
+## 命令行（`--cli`）
+
+`QControl.exe --cli` 只作为客户端，通过本地 HTTP API 操作**正在运行**的实例；不另起后端、
+不弹 UAC、不打开窗口。写命令需要读取程序目录里的 `.api-token-<端口>`（仅管理员可读），
+请在管理员终端中执行。
+
+| 命令 | 说明 |
+|---|---|
+| `status [--json]` | 当前模式 / 供电 / 电池 / CPU·GPU 读数 |
+| `mode [office\|game\|beast]` | 查看或切换性能模式 |
+| `brightness <0-100>` | 内建屏亮度 |
+| `automation show\|enable\|disable\|set <file>` | 查看或修改自动化规则 |
+| `get <path>` | 调只读接口（如 `/api/status`、`/api/guard`） |
+| `post <path> [json]` | 调写接口（如 `post /api/ec/perf '{"mode":2}'`） |
+
+通用选项：`--port <n>` 指定实例端口，`--json` 让 `status` 输出原始 JSON。
+
+## 测试
+
+- 规则解析 / 严格校验 / 状态机（防抖、优先级、还档）见 `ControlCenter/tests/QControl.Tests/AutomationTests.cs`。
+- 命令行参数解析、状态摘要与令牌/路由契约见 `ControlCenter/tests/QControl.App.Tests/AppLayerTests.cs`。
+- 契约自检（`QControl.exe --selftest`）会核对 `/api/automation` 的 DTO 往返与缺测表达。
