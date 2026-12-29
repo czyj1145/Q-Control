@@ -205,6 +205,12 @@ internal static class UiRefreshSelfTest
                         PageControls(row).OfType<TextBlock>().Any(t => t.Text == Loc.T(label)));
                     if (!metric) throw new InvalidOperationException($"缺少内存读数或说明 {label}");
                 }
+                var sample = PageControls(page).OfType<TextBlock>()
+                    .Single(t => t.Text.StartsWith($"PID {Environment.ProcessId}  ·  ", StringComparison.Ordinal));
+                if (!sample.IsVisible) throw new InvalidOperationException("内存采样时间不可见");
+                PageControls(page).OfType<Button>().Single(b => Equals(b.Content, Loc.T("运行环境")))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (sample.IsVisible) throw new InvalidOperationException("切回运行环境后仍显示内存采样时间");
                 break;
             case LightView lighting:
                 static Color Ink(long effect,int zone,double seconds,int level=2)
