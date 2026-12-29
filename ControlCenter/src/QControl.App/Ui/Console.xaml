@@ -121,19 +121,28 @@
         <Setter TargetName="Tint" Property="Opacity" Value=".14"/>
       </Trigger>
       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Tint" Property="Opacity" Value=".24"/></Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False">
+        <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
+        <Setter TargetName="Stripe" Property="Background" Value="{DynamicResource DimBrush}"/>
+        <Setter TargetName="Marker" Property="Fill" Value="{DynamicResource DimBrush}"/>
+        <Setter TargetName="Keyline" Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+        <Setter TargetName="Tint" Property="Opacity" Value="0"/>
+      </Trigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
 
   <ControlTemplate x:Key="ConsolePrimary" TargetType="Button">
     <ctrl:CutCornerBorder x:Name="Face" Background="{DynamicResource AccBrush}" Padding="{TemplateBinding Padding}">
-      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+      <ContentPresenter x:Name="PrimaryLabel" HorizontalAlignment="Center" VerticalAlignment="Center"
                         TextElement.Foreground="{DynamicResource OnAccFgBrush}"/>
     </ctrl:CutCornerBorder>
     <ControlTemplate.Triggers>
       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Opacity" Value=".88"/></Trigger>
       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value=".72"/></Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False">
+        <Setter TargetName="Face" Property="Background" Value="{DynamicResource DimBrush}"/>
+        <Setter TargetName="PrimaryLabel" Property="TextElement.Foreground" Value="{DynamicResource BgBrush}"/>
+      </Trigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
 
@@ -149,7 +158,11 @@
       <Trigger Property="IsPressed" Value="True">
         <Setter TargetName="Box" Property="Background" Value="{DynamicResource NavOnFillBrush}"/>
       </Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".48"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False">
+        <Setter TargetName="Box" Property="Background" Value="{DynamicResource Panel2Brush}"/>
+        <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+        <Setter TargetName="Box" Property="TextElement.Foreground" Value="{DynamicResource DimBrush}"/>
+      </Trigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
 
@@ -178,7 +191,12 @@
         <Setter TargetName="Selection" Property="Visibility" Value="Visible"/>
         <Setter Property="Foreground" Value="{DynamicResource AccBrush}"/>
       </Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False">
+        <Setter TargetName="Face" Property="Background" Value="{DynamicResource Panel2Brush}"/>
+        <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
+        <Setter TargetName="Selection" Property="Background" Value="{DynamicResource DimBrush}"/>
+      </Trigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
   <ControlTemplate x:Key="ConsoleRange" TargetType="Slider">
@@ -189,7 +207,12 @@
           <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
             <RepeatButton.Template>
               <ControlTemplate TargetType="RepeatButton">
-                <Grid Background="Transparent"><Border Background="{DynamicResource AccBrush}" Height="4"/></Grid>
+                <Grid Background="Transparent"><Border Background="{DynamicResource AccBrush}" Height="4" x:Name="Fill"/></Grid>
+                <ControlTemplate.Triggers>
+                  <Trigger Property="IsEnabled" Value="False">
+                    <Setter TargetName="Fill" Property="Background" Value="{DynamicResource DimBrush}"/>
+                  </Trigger>
+                </ControlTemplate.Triggers>
               </ControlTemplate>
             </RepeatButton.Template>
           </RepeatButton>
@@ -201,16 +224,18 @@
           <Thumb Width="12" Height="16">
             <Thumb.Template>
               <ControlTemplate TargetType="Thumb">
-                <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource AccBrush}" BorderThickness="2"/>
+                <Border x:Name="Handle" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource AccBrush}" BorderThickness="2"/>
+                <ControlTemplate.Triggers>
+                  <Trigger Property="IsEnabled" Value="False">
+                    <Setter TargetName="Handle" Property="BorderBrush" Value="{DynamicResource DimBrush}"/>
+                  </Trigger>
+                </ControlTemplate.Triggers>
               </ControlTemplate>
             </Thumb.Template>
           </Thumb>
         </Track.Thumb>
       </Track>
     </Grid>
-    <ControlTemplate.Triggers>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
-    </ControlTemplate.Triggers>
   </ControlTemplate>
   <ControlTemplate x:Key="ConsoleSwitch" TargetType="ctrl:SwitchButton">
     <Border x:Name="Track" Background="{DynamicResource SliderTrackBrush}" Width="35" Height="20">
@@ -222,7 +247,10 @@
         <Setter TargetName="Dot" Property="HorizontalAlignment" Value="Right"/>
         <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource BgBrush}"/>
       </Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False">
+        <Setter TargetName="Track" Property="Background" Value="{DynamicResource LineBrush}"/>
+        <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource DimBrush}"/>
+      </Trigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
 </ResourceDictionary>

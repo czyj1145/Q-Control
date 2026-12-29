@@ -33,7 +33,6 @@ public partial class SysView
         IsEnabledChanged += (_,_) =>
         {
             RwTagHost.Visibility = IsEnabled ? Visibility.Visible : Visibility.Collapsed;
-            SliderGrid.Opacity = IsEnabled ? 1 : .55;
         };
         ModelTagHost.Child = ModelTag;
         SliderGrid.ColumnDefinitions.Add(new ColumnDefinition());

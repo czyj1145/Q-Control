@@ -65,11 +65,6 @@ internal static class EcBlockUi
         {
             if (area is null) continue;
             area.IsEnabled = !blocked;
-            // ⚠️ 光 IsEnabled 不够：本项目的卡片按钮样式在禁用态只改了很淡的描边，
-            //    截图对比过（三档按钮几乎看不出变化）。压暗到 0.45 与"曲线关着"那套
-            //    视觉一致（见 CoolView.RenderCurveEnabled 的 0.45）。
-            //    ⚠️ 调用点必须排在那些"每拍把 Opacity 设回 1.0"的方法**之后**，否则会被覆盖。
-            area.Opacity = blocked ? 0.45 : 1.0;
         }
 
         if (note is null) return;

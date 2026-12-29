@@ -149,7 +149,6 @@ public partial class LightView
         };
         var sample = Pair(_zoneName,picker);
         sample.SetBinding(IsEnabledProperty,new System.Windows.Data.Binding("IsEnabled") { Source=Wheel });
-        sample.SetBinding(OpacityProperty,new System.Windows.Data.Binding("Opacity") { Source=Wheel });
         SecSync.Margin = SecLightSync.Margin = SecAllSync.Margin = new Thickness(0,5,0,5);
         var colors = layout.Section(Loc.T("颜色与联动"),Icons.EffWave,null,
             new DockPanel { Children = { Wheel,Column(sample,swatches,SecExtraLights,SecSync,SecLightSync) } },SecAllSync);

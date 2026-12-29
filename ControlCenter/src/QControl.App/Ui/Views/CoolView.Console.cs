@@ -440,7 +440,6 @@ public partial class CoolView
         slots.MinHeight = 355;
         slots.SetBinding(VisibilityProperty,new Binding("Visibility") { Source = CurveBlock });
         slots.SetBinding(IsEnabledProperty,new Binding("IsEnabled") { Source = CurveBlock });
-        slots.SetBinding(OpacityProperty,new Binding("Opacity") { Source = CurveBlock });
         _policyView = new SysView(_api,CurveResetButton);
         var right = new DockPanel();
         DockPanel.SetDock(_policyView,Dock.Bottom);

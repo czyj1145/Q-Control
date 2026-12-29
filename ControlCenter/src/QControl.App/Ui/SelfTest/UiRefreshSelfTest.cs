@@ -113,6 +113,18 @@ internal static class UiRefreshSelfTest
             foreach (var value in values)
                 if (!visible.Contains(value)) throw new InvalidOperationException($"新版页面缺少读数 {value}");
         }
+        static void CheckBlocked(TextBlock note,params FrameworkElement[] areas)
+        {
+            var enabled = areas.Select(a => a.IsEnabled).ToArray();
+            var visibility = note.Visibility;
+            EcBlockUi.Apply(true,note,areas);
+            if (note.Visibility != Visibility.Visible || areas.Any(a => a.IsEnabled || a.Opacity != 1))
+                throw new InvalidOperationException("原厂占用时应禁用写入，但不降低区域透明度");
+            EcBlockUi.Apply(false,note,areas);
+            if (!areas.Select(a => a.IsEnabled).SequenceEqual(enabled))
+                throw new InvalidOperationException("解除占用后控件状态未恢复");
+            note.Visibility = visibility;
+        }
         switch (page)
         {
             case ConsoleOverview dashboard:
@@ -157,7 +169,8 @@ internal static class UiRefreshSelfTest
                 if (PageControls(page).OfType<Button>().Count(b => Equals(b.Content,Loc.T("恢复出厂设置"))) != 1)
                     throw new InvalidOperationException("设置页应有一个全局恢复入口");
                 break;
-            case CoolView:
+            case CoolView cooling:
+                CheckBlocked(cooling.EcBlockNote,cooling.CurveGate,cooling.LockPanel,cooling.CurveBlock);
                 if (PageControls(page).OfType<Button>().Count(b => Equals(b.Content,Loc.T("恢复风扇出厂"))) != 1)
                     throw new InvalidOperationException("散热页应有一个风扇恢复入口");
                 if (CoolView.SpeedPercent(2500,5000)!=50 || CoolView.SpeedPercent(6000,5000)!=100 ||
@@ -184,6 +197,7 @@ internal static class UiRefreshSelfTest
                 system.Update(status,fan);
                 break;
             case PerfView performance:
+                CheckBlocked(performance.EcBlockNote,performance.ModesHost);
                 var renderPower = typeof(PerfView).GetMethod("RenderCpuPower", BindingFlags.Instance|BindingFlags.NonPublic)!;
                 var power = new LocalApi.CpuPowerInfo(true,45,80,false,false,null,null,null,null,null,null,null,true,"intel");
                 var panel = performance.CpuPanel;
@@ -232,6 +246,7 @@ internal static class UiRefreshSelfTest
                 if (sample.IsVisible) throw new InvalidOperationException("切回运行环境后仍显示内存采样时间");
                 break;
             case LightView lighting:
+                CheckBlocked(lighting.EcBlockNote,lighting.Ctl);
                 static Color Ink(long effect,int zone,double seconds,int level=2)
                     => LightView.PreviewInk(effect,level,[255,100,32],zone,3,seconds);
                 if (Ink(3,0,0)==Ink(3,0,1.5) || Ink(6,0,0)==Ink(6,0,2) ||

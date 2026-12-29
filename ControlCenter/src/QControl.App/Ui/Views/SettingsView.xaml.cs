@@ -331,9 +331,6 @@ public partial class SettingsView : UserControl
         _syncing = true;
         _ecSwitch.IsOn = on && trusted;
         _ecSwitch.IsEnabled = capable && trusted;
-        // ⚠️ 只靠 IsEnabled 看不出来：本项目的开关样式"关"和"禁用"长得一样（都是灰圆点），
-        //    用户会以为点了没反应。跟 EC 让位那套（EcBlockUi）一样压暗一档。
-        _ecSwitch.Opacity = capable && trusted ? 1.0 : 0.45;
         _autoStartSwitch.IsOn = s.Autostart == true;
         SyncOsdModeCombo(s.OsdMode);
         _vendorKillSwitch.IsOn = s.VendorKillOnStart == true;
@@ -643,10 +640,7 @@ public partial class SettingsView : UserControl
                 item.IsEnabled = enabled;
                 if (!enabled)
                 {
-                    // ⚠️ 光设 IsEnabled=false 在点开的下拉里**看不出来**（截图实测：
-                    //    前两项文字 (175,180,189) 与可用项 (174,179,189) 几乎一样亮）——
-                    //    用户看到的是"看着能点却点不动"。压半透明度才真的像禁用。
-                    item.Opacity = 0.45;
+                    item.SetResourceReference(Control.ForegroundProperty,"DimBrush");
                     item.ToolTip = Loc.T("原厂控制中心不在这台机器上，它的提示条起不来");
                     // 禁用的控件默认不弹 ToolTip —— 不设这个，原因就等于没写。
                     ToolTipService.SetShowOnDisabled(item, true);
@@ -654,7 +648,7 @@ public partial class SettingsView : UserControl
                 else
                 {
                     // 用户后来又把原厂装回来了：清掉本地值，交还给主题和选中态 Trigger。
-                    item.ClearValue(UIElement.OpacityProperty);
+                    item.ClearValue(Control.ForegroundProperty);
                     item.ClearValue(FrameworkElement.ToolTipProperty);
                 }
             }
