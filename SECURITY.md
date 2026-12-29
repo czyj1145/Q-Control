@@ -45,6 +45,21 @@ Q-Control 以管理员权限运行、直接写入 EC，并在本机监听 HTTP �
 - 任务管理器强杀后风扇停在最后写入值：跳过退出流程，应走 `stop.cmd` 或托盘退出。
 - 自签名证书触发 SmartScreen：见 README「下载」。
 
+## 发布物校验与供应链
+
+- 发布包由 [`.github/workflows/release.yml`](.github/workflows/release.yml) 从 tag 构建
+  （构建 → 测试 → 打包 → 安装器自检 → 生成证明），并同时提供 `SHA256.txt` 与
+  GitHub Artifact Attestation（SLSA 构建来源证明）。
+- 可核对来源：`gh attestation verify <文件> --repo czyj1145/Q-Control`；或对照发布页
+  `SHA256.txt`（PowerShell `Get-FileHash -Algorithm SHA256 -LiteralPath <文件路径>`）。
+- 自签名 Authenticode 证书只消除「未知发布者」提示，**不构成第三方信任**；不要把签名者
+  名称当作真实性依据，以 `SHA256.txt` 与 attestation 为准。Gitee Releases 附件由维护者
+  另行上传，同样附 `SHA256.txt`，但 attestation 仅在 GitHub 发布页提供。
+- 发布包不携带 PDB；符号文件由发布工作流单独归档（工作流 artifact，保留 400 天），
+  配合 SourceLink 可把崩溃栈定位到具体提交与行号。
+- 依赖更新由 Dependabot 提 PR，代码扫描由 CodeQL 定期运行；GitHub Actions 一律固定到
+  完整 commit SHA（`check_repo.py` 会检查）。
+
 ## 处理流程
 
 先实机复现并确认影响范围，再决定私密修复发布或转公开讨论。修复发布时致谢报告者，可要求匿名。
