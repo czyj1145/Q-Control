@@ -15,11 +15,21 @@ public sealed class HeapPolicyTests
         Assert.True(HeapPolicy.CollectYoung(false, 2 * MiB, 20_000));
     }
 
+    [Fact]
+    public void HeapGrowthRespectsLiveSetAndCooldown()
+    {
+        Assert.False(HeapPolicy.Compact(true, 0, 119_999, 16 * MiB, 8 * MiB));
+        Assert.False(HeapPolicy.Compact(true, 0, 120_000, 16 * MiB, 13 * MiB));
+        Assert.True(HeapPolicy.Compact(true, 0, 120_000, 16 * MiB, 10 * MiB));
+        Assert.False(HeapPolicy.Compact(false, 0, 120_000, 11 * MiB, 0));
+    }
+
     [Theory]
     [InlineData(false, 6, 60_000, false)]
     [InlineData(false, 8, 29_999, false)]
     [InlineData(false, 8, 30_000, true)]
-    [InlineData(true, 16, 120_000, false)]
+    [InlineData(true, 6, 120_000, false)]
+    [InlineData(true, 7, 120_000, true)]
     [InlineData(true, 24, 119_999, false)]
     [InlineData(true, 24, 120_000, true)]
     public void CompactOnlyWithEnoughSlack(bool open, int free, int ms, bool expected)

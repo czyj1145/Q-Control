@@ -1,9 +1,9 @@
 {
   "strings": {
+    "条件满足时切换的电源计划（跟随模式时以规则为准）": "Power plan to switch to when conditions match (the rule wins over \"Follow performance mode\")",
     "按电源和进程条件自动切换性能模式、亮度、CPU 配置或电源计划。": "Switch performance mode, brightness, CPU configuration or power plan automatically based on power source and running processes.",
     "按电源和进程条件自动切换模式、亮度、CPU 配置与电源计划": "Switch mode, brightness, CPU configuration and power plan automatically based on power source and processes",
     "至少要设置一个动作（性能模式、亮度、CPU 配置或电源计划）": "Set at least one action (performance mode, brightness, CPU configuration or power plan)",
-    "条件满足时切换的电源计划（跟随模式时以规则为准）": "Power plan to switch to when conditions match (the rule wins over \"Follow performance mode\")",
     "关闭后所有规则暂停；已按规则改过的模式、亮度等会按「退出时恢复」还原": "When off, all rules are paused; modes, brightness and other changes made by a rule are restored if it has \"Restore on exit\" on",
     "点击「新增规则」添加一条：满足条件时自动切换性能模式、亮度或其它设置。": "Click \"Add rule\" to create one: when its conditions match, the performance mode, brightness or other settings change automatically.",
     "条件满足时切换到这一套 CPU 配置": "CPU configuration to switch to when conditions match",
@@ -3546,9 +3546,9 @@
     "前台托管堆": "UI managed heap",
     "前台线程数": "UI threads",
     "后台私有工作集": "Backend private WS",
-    "后台进程独占的物理内存，接近任务管理器中后台进程的“内存”。": "Physical memory used exclusively by the backend, close to its Memory value in Task Manager.",
+    "后台主进程和运行中的风扇恢复进程的私有工作集之和。": "Combined private working sets of the backend and its fan recovery helper when running.",
     "前后台合计": "UI + backend total",
-    "界面和后台进程的私有工作集之和，接近任务管理器中 Q-Control 进程组的内存。采样时刻不同，数值可能略有差异。": "Sum of the private working sets of the UI and backend processes. Close to Memory for the Q-Control group in Task Manager. Sampling times may differ.",
+    "界面、后台及运行中的风扇恢复进程的私有工作集之和，接近任务管理器中 Q-Control 进程组的内存。采样时刻不同，数值可能略有差异。": "Sum of the private working sets of the UI, backend and active fan recovery helper. Close to Memory for the Q-Control group in Task Manager. Sampling times may differ.",
     "界面进程 ID 和本次采样时间。点击刷新诊断可重新读取。": "UI process ID and sample time. Select Refresh diagnostics to read the values again.",
     "界面进程独占的物理内存。最接近任务管理器“进程”页中该进程的“内存”，不含后台进程。": "Physical memory used only by the UI process. Closest to Memory for this process on Task Manager’s Processes tab. Excludes background processes.",
     "界面进程当前使用的物理内存，包括私有工作集和可与其他进程共享的部分。": "Physical memory currently used by the UI process, including its private working set and pages that can be shared with other processes.",

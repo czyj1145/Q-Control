@@ -51,7 +51,7 @@ internal static class GcWatchdog
     /// </summary>
     public const long SlackBytes = 4L * 1024 * 1024;
 
-    private static long _lastYoung;
+    private static long _lastYoung, _afterCompact;
 
     private static readonly object Gate = new();
 
@@ -72,7 +72,8 @@ internal static class GcWatchdog
         long last;
         lock (Gate) last = _lastTick;
         var elapsed = last == 0 ? long.MaxValue : Environment.TickCount64 - last;
-        if (checkFull && HeapPolicy.Compact(open, Slack(), elapsed))
+        if (checkFull && HeapPolicy.Compact(open, Slack(), elapsed,
+            GC.GetGCMemoryInfo().TotalCommittedBytes, Interlocked.Read(ref _afterCompact)))
         {
             CollectAsync("空闲");
             return;
@@ -117,7 +118,7 @@ internal static class GcWatchdog
         try
         {
             var gi = GC.GetGCMemoryInfo();
-            var slack = gi.TotalCommittedBytes - gi.HeapSizeBytes;
+            var slack = gi.TotalCommittedBytes - gi.HeapSizeBytes + gi.FragmentedBytes;
             return slack > 0 ? slack : 0;
         }
         catch
@@ -163,7 +164,9 @@ internal static class GcWatchdog
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive,
                        blocking: true, compacting: true);
 
-            after = GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576.0;
+            long committed = GC.GetGCMemoryInfo().TotalCommittedBytes;
+            Interlocked.Exchange(ref _afterCompact, committed);
+            after = committed / 1048576.0;
             return (before, after);
         }
         catch

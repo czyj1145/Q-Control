@@ -19,6 +19,9 @@ internal sealed class TrendSurface : FrameworkElement
     private readonly string[,] _stats = new string[6,3];
     private int _period = QControl.Core.History.HistoryWindow.DefaultSec;
     private double[] _positions = [];
+    private int _count;
+    // 每个文字位置最多保留一份绘制结果，动态读数变化时替换。
+    private readonly Dictionary<Point,(string Text, Brush Brush, DrawingGroup Drawing)> _labels = new();
     private double _duration;
     private double? _cursor;
     private bool _locked;
@@ -31,6 +34,12 @@ internal sealed class TrendSurface : FrameworkElement
     private static readonly Typeface Strong = new(Font.FontFamily, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
 
     internal void ResetPlot()
+    {
+        _labels.Clear();
+        InvalidatePlot();
+    }
+
+    private void InvalidatePlot()
     {
         _plot = null;
         InvalidateVisual();
@@ -76,20 +85,35 @@ internal sealed class TrendSurface : FrameworkElement
         var span = end - first;
         var timed = span > 0 && _points.Skip(start).All(p => p.T.HasValue);
         _duration = timed ? span.GetValueOrDefault() : Math.Max(0,count-1);
-        if (_positions.Length != count) _positions = new double[count];
+        _count = count;
+        if (_positions.Length < count)
+        {
+            int capacity = (count + 31) & ~31;
+            _positions = new double[capacity];
+            for (int i=0;i<_samples.Length;i++) _samples[i] = new double?[capacity];
+        }
         for (int i=0;i<count;i++)
             _positions[i] = timed ? Math.Clamp((_points[start+i].T - first).GetValueOrDefault() / _duration,0,1)
                 : (double)i/Math.Max(1,count-1);
         for (var series=0;series<6;series++)
         {
             var values = _samples[series];
-            if (values == null || values.Length != count) _samples[series] = values = new double?[count];
-            for (var i=0;i<count;i++) values[i] = Read(_points[_points.Count-count+i],series);
-            _stats[series,0] = Reading(values.Min(),series);
-            _stats[series,1] = Reading(values.Average(),series);
-            _stats[series,2] = Reading(values.Max(),series);
+            double min = double.PositiveInfinity, max = double.NegativeInfinity, sum = 0;
+            int n = 0;
+            for (int i=0;i<count;i++)
+            {
+                values[i] = Read(_points[start+i],series);
+                if (values[i] is not double v || !double.IsFinite(v)) continue;
+                min = Math.Min(min,v);
+                max = Math.Max(max,v);
+                sum += v;
+                n++;
+            }
+            _stats[series,0] = Reading(min,series);
+            _stats[series,1] = Reading(n == 0 ? null : sum/n,series);
+            _stats[series,2] = Reading(max,series);
         }
-        ResetPlot();
+        InvalidatePlot();
     }
 
     internal static string Reading(double? value,int series) =>
@@ -100,9 +124,9 @@ internal sealed class TrendSurface : FrameworkElement
 
     private int SelectedIndex()
     {
-        int selected = _positions.Length-1;
+        int selected = _count-1;
         if (_cursor is double cursor && selected > 0)
-            for (int i=0;i<_positions.Length;i++)
+            for (int i=0;i<_count;i++)
                 if (Math.Abs(_positions[i]-cursor) < Math.Abs(_positions[selected]-cursor)) selected = i;
         return selected;
     }
@@ -149,12 +173,23 @@ internal sealed class TrendSurface : FrameworkElement
         var ink = (Brush)FindResource("TxtBrush");
 
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        if (_plotSize != RenderSize || _plotDpi != dpi) _labels.Clear();
         dc.DrawRectangle(Brushes.Transparent,null,new Rect(RenderSize));
         void Text(DrawingContext target,string value, double x,double y,Brush brush,bool alignRight=false,bool bold=false,bool center=false)
         {
             if (string.IsNullOrEmpty(value)) return;
+            var slot = new Point(x,y);
+            if (_labels.TryGetValue(slot,out var cached) && cached.Text == value && cached.Brush == brush)
+            {
+                target.DrawDrawing(cached.Drawing);
+                return;
+            }
             var text = new FormattedText(value,CultureInfo.CurrentUICulture,FlowDirection.LeftToRight,bold ? Strong : Font,bold ? 13 : 12,brush,dpi);
-            target.DrawText(text,new Point(center ? x-text.Width/2 : alignRight ? x-text.Width : x,y));
+            var drawing = new DrawingGroup();
+            using (var label = drawing.Open())
+                label.DrawText(text,new Point(center ? x-text.Width/2 : alignRight ? x-text.Width : x,y));
+            _labels[slot] = (value,brush,drawing);
+            target.DrawDrawing(drawing);
         }
         var columnWidth = (ActualWidth-right-52)/4;
         double Col(int col) => right + 52 + columnWidth*(col+.5);
@@ -206,7 +241,7 @@ internal sealed class TrendSurface : FrameworkElement
                     var cy = y+h*(.35+.30*channel);
                     layer.DrawEllipse(color,null,new Point(right+12,cy),4,4);
                     Text(layer,channel==0?"CPU":"GPU",right+24,cy-7,ink,false,true);
-                    if (values.Length == 0) continue;
+                    if (_count == 0) continue;
                     for (int col=1;col<4;col++)
                         Cell(layer,_stats[series,col-1],col,cy-7,muted);
                     var path = new StreamGeometry();
@@ -221,7 +256,7 @@ internal sealed class TrendSurface : FrameworkElement
                             if (started) area.LineTo(new Point(last,y+h-5),false,false);
                             started = false;
                         }
-                        for (int i=0;i<values.Length;i++)
+                        for (int i=0;i<_count;i++)
                         {
                             if (values[i] is not double value || !double.IsFinite(value)) { EndRun(); continue; }
                             var p = new Point(Left+width*_positions[i],
