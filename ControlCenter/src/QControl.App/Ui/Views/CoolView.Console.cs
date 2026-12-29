@@ -370,7 +370,7 @@ public partial class CoolView
             target.HorizontalAlignment = HorizontalAlignment.Right;
             slider.Margin = new Thickness(0,0,5,0);
             var line = Row((1,label),(2.13,slider),(.75,target));
-            line.ColumnDefinitions[0].MinWidth = 59;
+            line.ColumnDefinitions[0].MinWidth = Loc.IsEnglish ? 71 : 59;
             line.ColumnDefinitions[2].MinWidth = 39;
             line.MinHeight = 34;
             return line;
@@ -379,7 +379,9 @@ public partial class CoolView
         FanSliders.Children.Add(Speed("GPU",Fan2Slider,Fan2Value));
         Fan3Row.Children.Add(Speed("SYS",Fan3Slider,Fan3Value));
         FanSliders.Children.Add(Fan3Row);
-        var actions = Row((.8,FanApplyButton),(1.25,FanMaxButton),(1.25,FanMinButton));
+        var actions = Loc.IsEnglish
+            ? Column(FanApplyButton,Row((1,FanMaxButton),(1,FanMinButton)))
+            : (FrameworkElement)Row((.8,FanApplyButton),(1.25,FanMaxButton),(1.25,FanMinButton));
         FanApplyButton.Content = Loc.T("应用");
         FanMinButton.Content = Loc.T("最小转速");
         foreach (var button in new[] { FanApplyButton, FanMaxButton, FanMinButton })

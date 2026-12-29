@@ -108,7 +108,7 @@ public partial class LightView
         brightness.VerticalAlignment = BrightValue.VerticalAlignment = VerticalAlignment.Center;
         brightness.Margin = BrightValue.Margin = new Thickness(0,11,0,0);
         var effects = layout.Section(Loc.T("亮度与效果"),Icons.Sun,null,
-            Row((1.76,brightness),(1.1,BrightSlider),(.39,BrightValue)),EffHost,
+            Row((1.15,brightness),(1.7,BrightSlider),(.65,BrightValue)),EffHost,
             Pair(Note(Loc.T("自动熄灭")),AutoOffCombo));
         SecSync.Children.Add(Pair(Note(Loc.T("分区联动")),SyncSwitch));
         SecLightSync.Children.Add(Pair(Note(Loc.T("灯珠联动")),LightSyncSwitch));

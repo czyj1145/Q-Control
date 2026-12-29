@@ -116,6 +116,9 @@ internal static class UiRefreshSelfTest
         switch (page)
         {
             case ConsoleOverview dashboard:
+                if (TrendSurface.Reading(100,0) != "100°C" || TrendSurface.Reading(49.8,3) != "50W" ||
+                    TrendSurface.Reading(0,5) != "0%" || TrendSurface.Reading(null,1) != "")
+                    throw new InvalidOperationException("历史趋势单位或缺失读数错误");
                 dashboard.Update(status,null,fan);
                 window.UpdateLayout();
                 Require("30%","70%","50%","54%","Fn + Esc");

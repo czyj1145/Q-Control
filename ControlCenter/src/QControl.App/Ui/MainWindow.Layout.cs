@@ -73,6 +73,7 @@ public partial class MainWindow
         PageNumber.Text = section.Number;
         PageTitle.Text = LayoutTitle(key,Meta[key].Title);
         PageDesc.Text = string.Join("\u2009",section.Caption.ToCharArray());
+        PageDesc.Visibility = Loc.IsEnglish ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private string LayoutTitle(string key, string title) =>
@@ -99,6 +100,7 @@ public partial class MainWindow
             text.Children.Add(new TextBlock { Text = Section(spec.Key).Caption, Margin = new Thickness(0,1,0,0), FontSize = 10.5, LineHeight=14,
                 FontFamily = new System.Windows.Media.FontFamily("Bahnschrift"), Opacity = .8 });
             var caption = (TextBlock)text.Children[1];
+            if (Loc.IsEnglish) caption.Visibility = Visibility.Collapsed;
             var item = new ToggleButton { Content = new StackPanel { Orientation = Orientation.Horizontal,
                 Children = { UiKit.Icon(spec.Icon,20),text } }, Template = (ControlTemplate)FindResource("ConsoleNavigation"), Height=54.5,
                 Focusable = false };

@@ -136,7 +136,7 @@ internal sealed class ConsoleLayout
         return box;
     }
 
-    private StackPanel Heading(string title, Geometry icon)
+    private DockPanel Heading(string title, Geometry icon)
     {
         var stripe = new Border { Width = 4, Height = 15, Margin = new Thickness(3,0,6,0),
             RenderTransform = new SkewTransform(-13,0) };
@@ -146,14 +146,14 @@ internal sealed class ConsoleLayout
             : icon == Icons.Power || icon == Icons.Sun || icon == Icons.Disk ? "WarnBrush"
             : icon == Icons.Alert || icon == Icons.Oc ? "ConsoleRose" : "AccBrush";
         stripe.SetResourceReference(Border.BackgroundProperty, accent);
-        var heading = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var heading = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
         heading.Children.Add(stripe);
         var glyph = UiKit.Icon(icon, 18);
         glyph.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,accent);
         heading.Children.Add(glyph);
         heading.Children.Add(new TextBlock
         {
-            Text = title, Style = (Style)_view.FindResource("ConsoleHeading"),
+            Text = title, TextWrapping = TextWrapping.Wrap, Style = (Style)_view.FindResource("ConsoleHeading"),
             Margin = new Thickness(7,0,0,0), VerticalAlignment = VerticalAlignment.Center
         });
         return heading;

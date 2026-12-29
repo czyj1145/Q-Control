@@ -99,7 +99,9 @@ public partial class SettingsView
             caption.FontSize = 12;
             var state = Note("");
             state.FontSize = 11;
-            var line = Pair(Inline(box,Column(name,caption)),state);
+            var line = new DockPanel();
+            line.Children.Add(box);
+            line.Children.Add(Column(Pair(name,state),caption));
             var root = new Border { Child=line, Padding=new Thickness(0,6,0,6),BorderThickness=new Thickness(0,0,0,i == 5 ? 0 : 1) };
             root.SetResourceReference(Border.BorderBrushProperty,"LineBrush");
             _accessRows[i] = new KvRow { Root=root,Value=state };
