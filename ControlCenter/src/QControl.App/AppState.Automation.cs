@@ -74,8 +74,20 @@ public sealed partial class AppState
     {
         var cfg = AutomationConfig.ParseStrict(body, out var error);
         if (cfg is null) return new JsonObject { ["ok"] = false, ["error"] = error ?? "配置无效" };
-        _model.Set(["perf", "automation"], cfg.ToJson());
-        _model.Save();
+        var next = cfg.ToJson();
+        // 原子写：model.json 坏文件拒写保护生效时必须如实报错，不能回 ok，
+        // 否则界面显示保存成功而重启后配置全丢（与 ModelStore.Set 同一纪律）。
+        var saved = _model.UpdateAtomic(work =>
+        {
+            if (work["perf"] is not JsonObject perf)
+            {
+                perf = new JsonObject();
+                work["perf"] = perf;
+            }
+            perf["automation"] = next;
+            return true;
+        });
+        if (!saved.Ok) return new JsonObject { ["ok"] = false, ["error"] = saved.Error ?? "配置写入失败" };
         lock (_model.SyncRoot)
         {
             _automationJson = null;
@@ -173,9 +185,10 @@ public sealed partial class AppState
             // B 的 restore=true 没设亮度 ⇒ B 退出会把 A 故意不还的亮度还原回去）。
             AutomationRule? previous;
             lock (_automationGate) previous = _automationActiveRule;
+            List<string>? settleErrors = null;
             if (previous is not null && !string.Equals(previous.Id, rule.Id, StringComparison.Ordinal))
-                SettleSwitch(previous, rule, currentMode);
-            ApplyAutomationRule(rule, currentMode);
+                settleErrors = SettleSwitch(previous, rule, currentMode);
+            ApplyAutomationRule(rule, currentMode, settleErrors);
         }
         else RestoreAutomation(rule, currentMode);
     }
@@ -184,8 +197,9 @@ public sealed partial class AppState
     /// 两条规则直接切换时的逐项结算：只结算「新规则不会继续维持」的动作。
     /// 新规则也设成同一值的那一项保留进入前的值，避免先还回去再写一遍（少一次 EC / 计划写入）。
     /// </summary>
-    private void SettleSwitch(AutomationRule previous, AutomationRule next, string? currentMode)
+    private List<string> SettleSwitch(AutomationRule previous, AutomationRule next, string? currentMode)
     {
+        var errors = new List<string>();
         var planAtSwitch = CurrentPowerPlan();
 
         // ---- 性能模式 ----
@@ -197,7 +211,7 @@ public sealed partial class AppState
                 && !string.Equals(prevMode, currentMode, StringComparison.Ordinal))
             {
                 var res = SwitchModeForAuto(prevMode, $"规则「{previous.Name}」让位给「{next.Name}」，恢复原档", "restore");
-                if (res != AutoWrite.Done) _automationLastError = $"恢复模式到 {prevMode} 失败";
+                if (res != AutoWrite.Done) errors.Add($"恢复模式到 {prevMode} 失败");
             }
             _automationPrevMode = null;
             _automationAppliedMode = null;
@@ -215,7 +229,7 @@ public sealed partial class AppState
                 if (!string.Equals(cur, prevPlan, StringComparison.OrdinalIgnoreCase))
                 {
                     var r = QControl.Hal.Sensors.PowerPlans.SetActive(prevPlan);
-                    if (!Truthy(r["ok"])) _automationLastError = "恢复电源计划失败：" + (Str(r["error"]) ?? "未知原因");
+                    if (!Truthy(r["ok"])) errors.Add("恢复电源计划失败：" + (Str(r["error"]) ?? "未知原因"));
                 }
             }
             _automationPrevPlan = null;
@@ -232,7 +246,7 @@ public sealed partial class AppState
                 if (curLevel is null || curLevel == appliedBrightness)
                 {
                     var r = ScreenBrightness.Set(prevBrightness);
-                    if (!Truthy(r["ok"])) _automationLastError = "恢复亮度失败：" + (Str(r["error"]) ?? "未知原因");
+                    if (!Truthy(r["ok"])) errors.Add("恢复亮度失败：" + (Str(r["error"]) ?? "未知原因"));
                 }
             }
             _automationPrevBrightness = null;
@@ -248,18 +262,21 @@ public sealed partial class AppState
                 && !string.Equals(prevCpu, ActiveCpuConfig, StringComparison.Ordinal))
             {
                 var r = SetActiveCpuConfig(prevCpu);
-                if (!Truthy(r["ok"])) _automationLastError = $"恢复 CPU 配置到 {prevCpu} 失败";
+                if (!Truthy(r["ok"])) errors.Add($"恢复 CPU 配置到 {prevCpu} 失败");
             }
             _automationPrevCpu = null;
             _automationAppliedCpu = null;
         }
+        return errors;
     }
 
-    private void ApplyAutomationRule(AutomationRule rule, string? currentMode)
+    private void ApplyAutomationRule(AutomationRule rule, string? currentMode,
+                                     IReadOnlyList<string>? settleErrors = null)
     {
         lock (_automationGate) _automationActiveRule = rule;
         var applied = new List<string>();
         var errors = new List<string>();
+        if (settleErrors is not null) errors.AddRange(settleErrors);
 
         // 进入规则前先记下真实电源计划：模式切换可能按「跟随性能模式」先改一次计划，
         // 等计划动作再覆盖时，进入前的值不能是模式联动后的那条（否则退出时还原不回去）。
@@ -281,7 +298,9 @@ public sealed partial class AppState
             var res = SwitchModeForAuto(mode, $"自动化规则「{rule.Name}」", "automation");
             if (res == AutoWrite.Done)
             {
-                _automationPrevMode ??= before;
+                // 四项动作统一口径：只有 restore=true 才记「进入前的值」，
+                // 让规则切换时新规则不会继承上一条 restore=false 的旧档。
+                if (rule.Restore) _automationPrevMode ??= before;
                 _automationAppliedMode = mode;
                 applied.Add($"mode={mode}");
             }
@@ -298,7 +317,7 @@ public sealed partial class AppState
                 var r = QControl.Hal.Sensors.PowerPlans.SetActive(plan);
                 if (Truthy(r["ok"]))
                 {
-                    if (planBefore is not null) _automationPrevPlan ??= planBefore;
+                    if (rule.Restore && planBefore is not null) _automationPrevPlan ??= planBefore;
                     _automationAppliedPlan = plan;
                     applied.Add($"power_plan={plan}");
                 }
@@ -334,7 +353,7 @@ public sealed partial class AppState
             var r = SetActiveCpuConfig(cpu);
             if (Truthy(r["ok"]))
             {
-                _automationPrevCpu ??= before;
+                if (rule.Restore) _automationPrevCpu ??= before;
                 _automationAppliedCpu = cpu;
                 applied.Add($"cpu={cpu}");
             }
