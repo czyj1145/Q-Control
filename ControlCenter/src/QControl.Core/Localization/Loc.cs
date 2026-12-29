@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
@@ -48,6 +49,13 @@ public static class Loc
     private static List<Template> _rules = new();
     private static List<(string Zh, string En)> _phrases = new();
     private static volatile bool _loaded;
+
+    // 英文结果缓存：界面每秒刷新会对同一批文案反复调用 Loc.T，模板/短语匹配是线性扫描，
+    // 缓存后热路径只做一次字典查找。设上限，避免动态文案把内存撑大。
+    private const int CacheLimit = 2048;
+    private static readonly ConcurrentDictionary<string, string> Cache = new(StringComparer.Ordinal);
+    internal static int CacheCount => Cache.Count;
+    internal static bool IsCached(string text) => Cache.ContainsKey(text);
 
     /// <summary>当前生效的界面语言。默认中文，AppState 构造时按配置/系统语言重设。</summary>
     public static UiLanguage Current { get; private set; } = UiLanguage.Zh;
@@ -121,7 +129,10 @@ public static class Loc
     {
         if (string.IsNullOrEmpty(text)) return text ?? "";
         if (language != UiLanguage.En || !HasCjk(text)) return text;
-        return Translate(text, depth: 0);
+        if (Cache.TryGetValue(text, out var cached)) return cached;
+        var translated = Translate(text, depth: 0);
+        if (Cache.Count < CacheLimit) Cache.TryAdd(text, translated);
+        return translated;
     }
 
     /// <summary>按稳定 key 取词（XAML 里难转义的文案用；中文模式返回原文）。</summary>
