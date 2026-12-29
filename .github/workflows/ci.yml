@@ -1,10 +1,11 @@
 # ═══════════════════════════════════════════════════════════════
-#  持续集成：编译与单元测试
+#  持续集成：编译、单元测试、覆盖率、界面自检与无签名打包
 #  编译**整个解决方案**（App / Core / Hal / EcProbe / Tests，以及 net48 的
 #  安装器 Setup 与绿色版启动器 Boot）。net48 两个项目靠
 #  Microsoft.NETFramework.ReferenceAssemblies 拿引用程序集，不再依赖本机装没装
 #  Windows SDK 组件 —— 以前只编 App，安装器 / 启动器写坏了 CI 也不会红。
 #  CI 环境不存在自签名证书，Directory.Build.targets 会自动跳过签名。
+#  actions 一律固定到 commit SHA（check_repo.py 会检查，Dependabot 负责更新）。
 # ═══════════════════════════════════════════════════════════════
 name: build
 
@@ -22,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - run: python3 .github/scripts/check_repo.py
@@ -33,17 +34,68 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: 10.0.x
 
       - name: 编译整个解决方案（含 net48 安装器与启动器）
         run: dotnet build ControlCenter/QControl.slnx -c Release -p:SignBinaries=false
 
-      - name: 运行单元测试（离线，不需要硬件与管理权限）
-        run: dotnet test ControlCenter/tests/QControl.Tests/QControl.Tests.csproj -c Release -p:SignBinaries=false --logger "console;verbosity=normal"
+      - name: 运行单元测试并收集覆盖率（离线，不需要硬件与管理权限）
+        run: >
+          dotnet test ControlCenter/tests/QControl.Tests/QControl.Tests.csproj
+          -c Release -p:SignBinaries=false
+          --collect:"XPlat Code Coverage"
+          --results-directory ControlCenter/TestResults
+          --logger "console;verbosity=normal"
+
+      - name: 覆盖率门禁（Core 行 ≥ 85%，分支 ≥ 75%）
+        run: python .github/scripts/check_coverage.py ControlCenter/TestResults
+
+      - name: 上传覆盖率报告
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage
+          path: ControlCenter/TestResults/**/coverage.cobertura.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # 界面自检在无真机、无管理员下只读运行（不建 AppState / 不碰 EC）。
+  # 先设为提示性（continue-on-error）：runner 的字体与桌面会话可能影响一屏适配断言，
+  # 观察稳定后再去掉。
+  ui-selftest:
+    name: 界面自检（只读，仅提示）
+    runs-on: windows-latest
+    timeout-minutes: 15
+    continue-on-error: true
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: 编译主程序
+        run: dotnet build ControlCenter/src/QControl.App/QControl.App.csproj -c Release -p:SignBinaries=false
+
+      - name: 运行界面自检（重开 / 刷新 / 一屏适配）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'ControlCenter/src/QControl.App/bin/Release/net10.0-windows/QControl.exe'
+          foreach ($arg in '--ui-reopen-selftest', '--ui-refresh-selftest', '--ui-fit-selftest') {
+            Write-Host "== $arg"
+            $p = Start-Process -FilePath $exe -ArgumentList @($arg, '--no-log') -Wait -PassThru -NoNewWindow
+            if ($p.ExitCode -ne 0) { throw "$arg 失败（退出码 $($p.ExitCode)）" }
+          }
 
   # ═══════════════════════════════════════════════════════════════
   #  无签名打包（Windows）：干净检出必须能同时产出安装版与绿色版
@@ -59,9 +111,11 @@ jobs:
     timeout-minutes: 25
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
           dotnet-version: 10.0.x
 

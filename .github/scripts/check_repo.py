@@ -70,6 +70,16 @@ for name, body in docs.items():
             errors.append(f"{name}: missing tracked target {link}")
         elif url.fragment and key in anchors and unquote(url.fragment) not in anchors[key]:
             errors.append(f"{name}: missing heading {link}")
+# Workflow actions must be pinned to a full commit SHA (supply-chain hygiene).
+for name, body in docs.items():
+    if not (name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))):
+        continue
+    for action in re.findall(r"^\s*-?\s*uses:\s*([^\s#]+)", body, re.M):
+        if action.startswith("./"):
+            continue
+        if not re.search(r"@[0-9a-f]{40}$", action):
+            errors.append(f"{name}: action not pinned to full SHA: {action}")
+
 if errors:
     sys.exit("\n".join(errors))
 print(f"Repository checks passed for {version}")

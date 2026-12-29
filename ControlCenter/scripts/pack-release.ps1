@@ -39,7 +39,9 @@
 param(
     [switch]$SkipPublish,
     [switch]$SkipSign,
-    [switch]$Force
+    [switch]$Force,
+    # 可选：把发布产物里的 PDB 另存到此目录（不随分发包，供发布工作流归档符号）。
+    [string]$SymbolsDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -169,7 +171,16 @@ if ($stageSize -gt 20MB) {
     throw "发布产物有 $(Format-Mb $stageSize) —— 这不像框架依赖发布（运行时又被塞进来了？）"
 }
 
-# pdb 不进分发包：对最终用户没有意义
+# pdb 不进分发包：对最终用户没有意义；需要归档时先另存到 -SymbolsDir。
+if (-not [string]::IsNullOrWhiteSpace($SymbolsDir)) {
+    $symDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SymbolsDir)
+    if (Test-Path -LiteralPath $symDir) { Remove-Item -LiteralPath $symDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $symDir | Out-Null
+    Get-ChildItem $stage -Filter *.pdb -File | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $symDir $_.Name) -Force
+    }
+    Info "符号文件：$((Get-ChildItem $symDir -Filter *.pdb -File).Count) 个 → $symDir"
+}
 Get-ChildItem $stage -Filter *.pdb -File | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
 
 # ---------------------------------------------------------------- 1b. 运行时依赖
