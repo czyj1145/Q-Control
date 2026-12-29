@@ -45,8 +45,14 @@ public sealed partial class AppState
     private string? _automationAppliedCpu;
     private string? _automationPrevPlan;
     private string? _automationAppliedPlan;
-    private string? _automationLastEvent;
-    private string? _automationLastError;
+    private volatile string? _automationLastEvent;
+    private volatile string? _automationLastError;
+
+    /// <summary>是否有自动化规则正在生效（开机恢复等路径用来让位，避免抢档）。</summary>
+    private bool HasActiveAutomationRule
+    {
+        get { lock (_automationGate) return _automationActiveRule is not null || _automation.ActiveRuleId is not null; }
+    }
 
     public JsonObject AutomationState()
     {
@@ -129,8 +135,12 @@ public sealed partial class AppState
         }
 
         var cfg = ReadAutomationConfig();
-        bool? plugged = null;
-        if (_cache?["battery"] is JsonObject batt && batt["plugged"] is JsonValue pv)
+        // 与拔电自动切档共用同一份「已确认」供电形态（见 WatchPowerSource 的 2.5 秒确认门）：
+        // 本机 ACLineStatus 会偶发报 0 一秒多又自己回来，若直接拿快照原始值判断 ac 条件，
+        // 一次假拔电就可能让 ac=unplugged / ac=plugged 规则误触发。
+        // 台式机 / 电池缺席时 _acConfirmed 恒为 null，退回读快照原始值（插电恒 true）。
+        bool? plugged = _acConfirmed;
+        if (plugged is null && _cache?["battery"] is JsonObject batt && batt["plugged"] is JsonValue pv)
             plugged = Truthy(pv);
 
         IReadOnlyList<string> running = cfg.Enabled && cfg.Rules.Any(r => r.Enabled && r.Processes.Count > 0)
@@ -155,8 +165,93 @@ public sealed partial class AppState
         }
 
         if (d.Rule is not { } rule) return;
-        if (d.Kind == AutomationDecisionKind.Apply) ApplyAutomationRule(rule, currentMode);
+        if (d.Kind == AutomationDecisionKind.Apply)
+        {
+            // 引擎在 A → B 直接切换时只发 Apply B（没有中间的退出拍）：
+            // 先按旧规则逐项结算，再让 B 从当前实值进入。否则旧规则的 prev/applied 记账会
+            // 留在 tracking 里，被 B 退出时误还原（典型：A 的 restore=false 改过亮度，
+            // B 的 restore=true 没设亮度 ⇒ B 退出会把 A 故意不还的亮度还原回去）。
+            AutomationRule? previous;
+            lock (_automationGate) previous = _automationActiveRule;
+            if (previous is not null && !string.Equals(previous.Id, rule.Id, StringComparison.Ordinal))
+                SettleSwitch(previous, rule, currentMode);
+            ApplyAutomationRule(rule, currentMode);
+        }
         else RestoreAutomation(rule, currentMode);
+    }
+
+    /// <summary>
+    /// 两条规则直接切换时的逐项结算：只结算「新规则不会继续维持」的动作。
+    /// 新规则也设成同一值的那一项保留进入前的值，避免先还回去再写一遍（少一次 EC / 计划写入）。
+    /// </summary>
+    private void SettleSwitch(AutomationRule previous, AutomationRule next, string? currentMode)
+    {
+        var planAtSwitch = CurrentPowerPlan();
+
+        // ---- 性能模式 ----
+        if (_automationPrevMode is { } prevMode && _automationAppliedMode is { } appliedMode
+            && !(next.Mode is { } m && string.Equals(m, appliedMode, StringComparison.Ordinal)))
+        {
+            if (previous.Restore
+                && (currentMode is null || string.Equals(currentMode, appliedMode, StringComparison.Ordinal))
+                && !string.Equals(prevMode, currentMode, StringComparison.Ordinal))
+            {
+                var res = SwitchModeForAuto(prevMode, $"规则「{previous.Name}」让位给「{next.Name}」，恢复原档", "restore");
+                if (res != AutoWrite.Done) _automationLastError = $"恢复模式到 {prevMode} 失败";
+            }
+            _automationPrevMode = null;
+            _automationAppliedMode = null;
+        }
+
+        // ---- 屏幕亮度 ----
+        if (_automationPrevBrightness is { } prevBrightness && next.Brightness != _automationAppliedBrightness)
+        {
+            if (previous.Restore && _automationAppliedBrightness is { } appliedBrightness)
+            {
+                var cur = ScreenBrightness.Read();
+                var curLevel = cur["level"] is JsonValue lv && lv.TryGetValue<int>(out var now) ? now : (int?)null;
+                if (curLevel is null || curLevel == appliedBrightness)
+                {
+                    var r = ScreenBrightness.Set(prevBrightness);
+                    if (!Truthy(r["ok"])) _automationLastError = "恢复亮度失败：" + (Str(r["error"]) ?? "未知原因");
+                }
+            }
+            _automationPrevBrightness = null;
+            _automationAppliedBrightness = null;
+        }
+
+        // ---- 电源计划（放在模式之后：模式恢复会 SyncPlanFor 改一次计划）----
+        if (_automationPrevPlan is { } prevPlan && _automationAppliedPlan is { } appliedPlan
+            && !(next.PowerPlan is { } p && string.Equals(p, appliedPlan, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (previous.Restore
+                && (planAtSwitch is null || string.Equals(planAtSwitch, appliedPlan, StringComparison.OrdinalIgnoreCase)))
+            {
+                var cur = CurrentPowerPlan();
+                if (!string.Equals(cur, prevPlan, StringComparison.OrdinalIgnoreCase))
+                {
+                    var r = QControl.Hal.Sensors.PowerPlans.SetActive(prevPlan);
+                    if (!Truthy(r["ok"])) _automationLastError = "恢复电源计划失败：" + (Str(r["error"]) ?? "未知原因");
+                }
+            }
+            _automationPrevPlan = null;
+            _automationAppliedPlan = null;
+        }
+
+        // ---- CPU 配置 ----
+        if (_automationPrevCpu is { } prevCpu && _automationAppliedCpu is { } appliedCpu
+            && !(next.CpuConfig is { } c && string.Equals(c, appliedCpu, StringComparison.Ordinal)))
+        {
+            if (previous.Restore
+                && string.Equals(ActiveCpuConfig, appliedCpu, StringComparison.Ordinal)
+                && !string.Equals(prevCpu, ActiveCpuConfig, StringComparison.Ordinal))
+            {
+                var r = SetActiveCpuConfig(prevCpu);
+                if (!Truthy(r["ok"])) _automationLastError = $"恢复 CPU 配置到 {prevCpu} 失败";
+            }
+            _automationPrevCpu = null;
+            _automationAppliedCpu = null;
+        }
     }
 
     private void ApplyAutomationRule(AutomationRule rule, string? currentMode)
@@ -186,20 +281,27 @@ public sealed partial class AppState
         // ---- 屏幕亮度 ----
         if (rule.Brightness is { } level)
         {
-            int? before = _automationPrevBrightness;
-            if (rule.Restore && before is null)
+            if (_automationAppliedBrightness == level)
             {
-                var cur = ScreenBrightness.Read();
-                if (cur["level"] is JsonValue lv && lv.TryGetValue<int>(out var now)) before = now;
+                // 规则直接切换时上一条已调到同一亮度（SettleSwitch 保留了这一项）：不必重复写 WMI
             }
-            var b = ScreenBrightness.Set(level);
-            if (Truthy(b["ok"]))
+            else
             {
-                if (rule.Restore) _automationPrevBrightness ??= before;
-                _automationAppliedBrightness = level;
-                applied.Add($"brightness={level}");
+                int? before = _automationPrevBrightness;
+                if (rule.Restore && before is null)
+                {
+                    var cur = ScreenBrightness.Read();
+                    if (cur["level"] is JsonValue lv && lv.TryGetValue<int>(out var now)) before = now;
+                }
+                var b = ScreenBrightness.Set(level);
+                if (Truthy(b["ok"]))
+                {
+                    if (rule.Restore) _automationPrevBrightness ??= before;
+                    _automationAppliedBrightness = level;
+                    applied.Add($"brightness={level}");
+                }
+                else errors.Add("设置亮度失败：" + (Str(b["error"]) ?? "未知原因"));
             }
-            else errors.Add("设置亮度失败：" + (Str(b["error"]) ?? "未知原因"));
         }
 
         // ---- CPU 配置 ----

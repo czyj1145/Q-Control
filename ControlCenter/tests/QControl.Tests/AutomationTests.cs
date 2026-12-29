@@ -216,4 +216,28 @@ public class AutomationTests
         var next = Cfg("""{"enabled":true,"rules":[{"id":"r1","when":{"ac":"unplugged","processes":["b.exe"]},"then":{"mode":"office"},"restore":true}]}""");
         Assert.True(next.KeepsActive(active));
     }
+
+    [Fact]
+    public void 规则直接切换时引擎只发新规则的Apply_由应用层逐项结算旧规则()
+    {
+        var cfg = Cfg("""
+            {"enabled":true,"rules":[
+              {"id":"a","when":{"processes":["a.exe"]},"then":{"mode":"game","brightness":80},"restore":false},
+              {"id":"b","when":{"processes":["b.exe"]},"then":{"mode":"beast"},"restore":true}
+            ]}
+            """);
+        var engine = new AutomationEngine();
+        Assert.Equal(AutomationDecisionKind.None, engine.Tick(cfg, null, ["a.exe"]).Kind);
+        Assert.Equal(AutomationDecisionKind.Apply, engine.Tick(cfg, null, ["a.exe"]).Kind);
+        Assert.Equal("a", engine.ActiveRuleId);
+
+        // 两条规则条件不重叠 ⇒ 中间没有 Restore/Clear，直接 Apply b；
+        // 应用层必须先按 a 的 restore=false 逐项结算（认账不还），再让 b 从当前实值进入，
+        // 否则 b 退出时会把 a 故意不还的亮度还原。
+        Assert.Equal(AutomationDecisionKind.None, engine.Tick(cfg, null, ["b.exe"]).Kind);
+        var switched = engine.Tick(cfg, null, ["b.exe"]);
+        Assert.Equal(AutomationDecisionKind.Apply, switched.Kind);
+        Assert.Equal("b", switched.Rule?.Id);
+        Assert.Equal("b", engine.ActiveRuleId);
+    }
 }
