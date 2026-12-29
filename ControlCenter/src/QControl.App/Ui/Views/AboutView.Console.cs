@@ -359,11 +359,11 @@ public partial class AboutView
             Diagnostic(channel,"下次探测"),Diagnostic(channel,"最近错误"),
             Diagnostic(channel,"通信通道"),Diagnostic(channel,"写入总闸")];
         var combined = Diagnostic(memory,"前后台合计",
-            "界面和后台进程的私有工作集之和，接近任务管理器中 Q-Control 进程组的内存。采样时刻不同，数值可能略有差异。");
+            "界面、后台及运行中的风扇恢复进程的私有工作集之和，接近任务管理器中 Q-Control 进程组的内存。采样时刻不同，数值可能略有差异。");
         var privateWorking = Diagnostic(memory,"前台私有工作集",
             "界面进程独占的物理内存。最接近任务管理器“进程”页中该进程的“内存”，不含后台进程。");
         var backendWorking = Diagnostic(memory,"后台私有工作集",
-            "后台进程独占的物理内存，接近任务管理器中后台进程的“内存”。");
+            "后台主进程和运行中的风扇恢复进程的私有工作集之和。");
         var working = Diagnostic(memory,"前台工作集",
             "界面进程当前使用的物理内存，包括私有工作集和可与其他进程共享的部分。");
         var privateBytes = Diagnostic(memory,"前台专用内存",

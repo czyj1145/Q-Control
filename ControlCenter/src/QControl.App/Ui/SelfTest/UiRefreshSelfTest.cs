@@ -123,6 +123,15 @@ internal static class UiRefreshSelfTest
                 window.UpdateLayout();
                 Require("30%","70%","50%","54%","Fn + Esc");
                 var controls = PageControls(page).ToArray();
+                var trend = controls.OfType<TrendSurface>().Single();
+                foreach (int count in new[] { 65, 1, 0, 33 })
+                {
+                    trend.Update(new HistoryDto { Points = Enumerable.Range(0,count)
+                        .Select(i => new HistoryPointsItemDto { T = i, CpuT = 50+i }).ToList() });
+                    var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(800,300,96,96,PixelFormats.Pbgra32);
+                    bitmap.Render(trend);
+                }
+                trend.Update(null);
                 var periods = controls.OfType<Button>().Where(b => b.Tag is int).ToArray();
                 if (!periods.Select(b => (int)b.Tag).SequenceEqual(new[] { 60,150 }) ||
                     controls.OfType<Slider>().Count() != 2)

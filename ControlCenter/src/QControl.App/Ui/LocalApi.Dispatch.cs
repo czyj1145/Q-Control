@@ -77,7 +77,7 @@ internal sealed partial class LocalApi
             case nameof(ShortcutState): return ShortcutState();
             case nameof(ToggleCamera): return ToggleCamera();
             case nameof(CameraEnabled): return CameraEnabled;
-            case nameof(BackendPrivateWorkingSet): return AppState.PrivateWorkingSetMb();
+            case nameof(BackendPrivateWorkingSet): return _state?.BackendWorkingSetMb() ?? AppState.PrivateWorkingSetMb();
             case nameof(ModelLoadError): return ModelLoadError;
             case nameof(SavedTheme): return SavedTheme;
             case nameof(SaveTheme): SaveTheme(Arg<string>(0)); return true;

@@ -250,6 +250,27 @@ public sealed partial class AppState
                                                     ref ProcessMemoryCountersEx2 counters,
                                                     uint cb);
 
+    [DllImport("psapi.dll", EntryPoint = "GetProcessMemoryInfo")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetAgentMemoryInfo(Microsoft.Win32.SafeHandles.SafeProcessHandle process,
+        ref ProcessMemoryCountersEx2 counters, uint cb);
+
+    // 只计入本实例启动的恢复进程。持有安全句柄，避免进程退出后 PID 被复用。
+    internal double BackendWorkingSetMb()
+    {
+        var main = PrivateWorkingSetMb();
+        var agent = _fanRecoveryAgent;
+        if (main <= 0 || agent is null) return main;
+        try
+        {
+            if (agent.HasExited) return main;
+            var c = new ProcessMemoryCountersEx2 { cb = (uint)Marshal.SizeOf<ProcessMemoryCountersEx2>() };
+            if (!GetAgentMemoryInfo(agent.SafeHandle, ref c, c.cb) || c.PrivateWorkingSetSize == 0) return -1;
+            return Math.Round(main + c.PrivateWorkingSetSize.ToUInt64() / 1048576.0, 1);
+        }
+        catch { return -1; }
+    }
+
     /// <summary>
     /// 私有工作集（MB）—— **独占的常驻页**。取不到返回 -1，**不拿 ws 顶替**
     /// （那会把共享 dll 页算成自己的，本机实测差 23 MB）。
