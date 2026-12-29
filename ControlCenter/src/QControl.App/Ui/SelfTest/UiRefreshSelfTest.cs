@@ -200,9 +200,9 @@ internal static class UiRefreshSelfTest
                 PageControls(page).OfType<Button>().Single(b => Equals(b.Content, Loc.T("进程内存")))
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 window.UpdateLayout();
-                foreach (var label in new[] { "私有工作集", "工作集", "专用内存", "托管堆", "线程数" })
+                foreach (var label in new[] { "前台私有工作集", "前台工作集", "前台专用内存", "前台托管堆", "前台线程数" })
                 {
-                    if (label == "私有工作集" && AppState.PrivateWorkingSetMb() <= 0) continue;
+                    if (label == "前台私有工作集" && AppState.PrivateWorkingSetMb() <= 0) continue;
                     var metric = PageControls(page).OfType<Border>().Any(row => row.IsVisible &&
                         row.ToolTip is TextBlock { Text.Length: > 0 } &&
                         PageControls(row).OfType<TextBlock>().Any(t => t.Text == Loc.T(label)));

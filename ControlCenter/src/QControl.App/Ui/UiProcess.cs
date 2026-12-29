@@ -158,6 +158,13 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
             using var frame = data;
             try
             {
+                // 高频刷新直接读取值类型，避免每帧构建参数数组和 JSON 文档。
+                if (method == nameof(LocalApi.RefreshWindow))
+                {
+                    var window = JsonSerializer.Deserialize<LocalApi.WindowRequest>(frame.Data.Span, UiBridge.Options);
+                    channel.Send(id, "", api.WindowReply(window));
+                    return;
+                }
                 using var request = JsonDocument.Parse(frame.Data);
                 var args = request.RootElement;
                 object? result = true;
