@@ -4,46 +4,59 @@ using System.Windows.Media;
 
 namespace QControl.App.Ui;
 
+// 在原尺寸上布局缓存页，只由外层视口裁剪最终画面，避免缩小时先裁剪再缩放。
+internal sealed class ResizeViewport : System.Windows.Controls.Decorator
+{
+    private readonly ScaleTransform _scale = new();
+    private Size _source;
+
+    internal void BeginPreview()
+    {
+        if (_source.Width > 0) return;
+        if (Child.RenderSize.Width <= 0 || Child.RenderSize.Height <= 0) return;
+        _source = Child.RenderSize;
+        Child.RenderTransform = _scale;
+        Child.CacheMode = new BitmapCache();
+        InvalidateMeasure();
+    }
+
+    internal void EndPreview()
+    {
+        if (_source.Width <= 0) return;
+        _source = default;
+        Child.ClearValue(CacheModeProperty);
+        Child.ClearValue(RenderTransformProperty);
+        InvalidateMeasure();
+    }
+
+    protected override Size MeasureOverride(Size constraint)
+    {
+        if (_source.Width <= 0) return base.MeasureOverride(constraint);
+        Child.Measure(_source);
+        return new Size(Math.Min(constraint.Width, _source.Width), Math.Min(constraint.Height, _source.Height));
+    }
+
+    protected override Size ArrangeOverride(Size size)
+    {
+        if (_source.Width <= 0) return base.ArrangeOverride(size);
+        Child.Arrange(new Rect(_source));
+        _scale.ScaleX = size.Width / _source.Width;
+        _scale.ScaleY = size.Height / _source.Height;
+        return size;
+    }
+}
+
 public partial class MainWindow
 {
     private void InstallResizePreview()
     {
         const int wmSizing = 0x0214, wmExitSizeMove = 0x0232, wmCancelMode = 0x001F;
-        var viewport = (FrameworkElement)PageHost.Parent;
-        var scale = new ScaleTransform();
-        bool active = false;
-
-        // 拖动期间由合成器缩放内容，标题栏与导航仍按实际尺寸布局。
-        viewport.SizeChanged += (_, e) =>
-        {
-            if (!active) return;
-            scale.ScaleX = e.NewSize.Width / PageHost.Width;
-            scale.ScaleY = e.NewSize.Height / PageHost.Height;
-        };
+        var viewport = (ResizeViewport)PageHost.Parent;
         HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(
             (IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled) =>
             {
-                if (message == wmSizing && !active && PageHost.ActualWidth > 0 && PageHost.ActualHeight > 0)
-                {
-                    active = true;
-                    scale.ScaleX = scale.ScaleY = 1;
-                    PageHost.Width = PageHost.ActualWidth;
-                    PageHost.Height = PageHost.ActualHeight;
-                    PageHost.HorizontalAlignment = HorizontalAlignment.Left;
-                    PageHost.VerticalAlignment = VerticalAlignment.Top;
-                    PageHost.RenderTransform = scale;
-                    PageHost.CacheMode = new BitmapCache();
-                }
-                else if (active && message is wmExitSizeMove or wmCancelMode)
-                {
-                    active = false;
-                    PageHost.ClearValue(CacheModeProperty);
-                    PageHost.ClearValue(RenderTransformProperty);
-                    PageHost.ClearValue(WidthProperty);
-                    PageHost.ClearValue(HeightProperty);
-                    PageHost.ClearValue(HorizontalAlignmentProperty);
-                    PageHost.ClearValue(VerticalAlignmentProperty);
-                }
+                if (message == wmSizing) viewport.BeginPreview();
+                else if (message is wmExitSizeMove or wmCancelMode) viewport.EndPreview();
                 return IntPtr.Zero;
             });
     }
