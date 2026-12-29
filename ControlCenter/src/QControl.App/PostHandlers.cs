@@ -80,6 +80,8 @@ internal static partial class PostHandlers
             // 告警已读（只改内存标记，不删记录）
             "/api/guard/ack" => GuardAck(req, st),
 
+            // ---- 自定义自动化 ----
+            "/api/automation" => AutomationSet(req, st),
             // ---- 配置读写 ----
             "/api/model/preset" => ModelPreset(req, st),
             "/api/model/reset" => ModelReset(req, st),

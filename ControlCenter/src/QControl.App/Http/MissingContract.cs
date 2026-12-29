@@ -41,6 +41,7 @@ internal static class MissingContract
         ["/api/app/about"] = typeof(AboutDto),
         ["/api/app/log/usage"] = typeof(LogUsageDto),
         ["/api/app/update"] = typeof(UpdateDto),
+        ["/api/automation"] = typeof(AutomationDto),
     };
 
     /// <summary>

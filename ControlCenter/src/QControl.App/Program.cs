@@ -51,6 +51,10 @@ internal static class Program
         // ⚠️ 必须排在 FileLog.Attach 之前 —— 那个 tee 是包在当时的 Console.Out 外面的。
         ConsoleHost.Ensure(argv);
 
+        // 命令行客户端：只通过本地 HTTP 操作正在运行的实例，不建后端 / 托盘 / 窗口。
+        if (argv.Length > 0 && string.Equals(argv[0], "--cli", StringComparison.OrdinalIgnoreCase))
+            return Cli.Run(argv[1..]);
+
         // ⚠️ 必须排在任何窗口（含托盘）创建之前：DPI 感知一旦被系统按虚拟化值
         //    定下来，界面算出的窗口尺寸就会在 150% 屏上翻 1.5 倍。
         TrayIcon.InitDpiMode();
@@ -241,6 +245,8 @@ internal static class Program
                   --selftest           跑契约自检后退出（DTO 往返比对 + 路由清单）
                   --import-pack <file> 把用户发来的采集包（logs\adopt-*.json）转成机型档案
                                        可配 --out <dir> / --force / --allow-write / --dry-run
+                  --cli <命令>         命令行操作正在运行的实例（status / mode / brightness /
+                                       automation / get / post；写命令需管理员终端）
                   --autostart-selftest 用临时名字验证计划任务/注册表读写后退出
                   --watchdog            看护模式（由计划任务每 2 分钟调用一次）：探测本机 8765，
                                         不应答就重启常驻实例；正常时静默退出
@@ -697,6 +703,9 @@ internal static class Program
                     // 硬件防护：能力检测 + 活动告警 + 策略 + 统计（只读，不写硬件）
                     "/api/guard" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.GuardState(), ApiResponse.JsonOptions),
+                    // 自定义自动化：规则配置 + 运行态（只读配置树与内存状态）
+                    "/api/automation" => System.Text.Json.JsonSerializer
+                        .SerializeToUtf8Bytes(s.AutomationState(), ApiResponse.JsonOptions),
                     "/api/hardware" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.HardwareInfo(), ApiResponse.JsonOptions),
                     _ => null,
@@ -1339,6 +1348,7 @@ internal static class SelfTest
         ("app_log_usage", typeof(LogUsageDto)),
         // 检查更新（2026-10-27）：state / latest / assets 三层都要能无损装下
         ("app_update", typeof(UpdateDto)),
+        ("automation", typeof(AutomationDto)),
     ];
 
     public static int Run(StubData fixtures)

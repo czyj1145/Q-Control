@@ -216,6 +216,9 @@ public sealed partial class AppState
     /// <summary>采样拍里调（每 <see cref="LinkTickEvery"/> 拍一次真扫进程表）。</summary>
     private void WatchProcessLink(string? currentMode)
     {
+        // 自定义自动化与本联动共用同一个采样节拍；放在最前面，联动关掉也照常评估。
+        try { WatchAutomation(currentMode); } catch { /* 自动化规则不影响采样 */ }
+
         if (ReadProcessLink() is not { } link) return;
 
         // 功能关掉时：如果我们正按它切过档，就还回去（不然档位会永远停在目标档）
@@ -352,8 +355,9 @@ public sealed partial class AppState
                 return AutoFail(why, $"写入后回读不一致（期望 APMD {w}，实际 {got}）", retry: true);
 
             applied = true;
-            // "还档"本身不该再记一笔（记了会留下一条 reason=restore 的残账，开机时白清一次）
-            if (reason != "restore") SaveAutoState(reason, target, prev);
+            // "还档"本身不该再记一笔（记了会留下一条 reason=restore 的残账，开机时白清一次）；
+            // 自动化规则自己管理还档，不写共用状态文件，避免和拔电 / 进程联动互相覆盖。
+            if (reason is not ("restore" or "automation")) SaveAutoState(reason, target, prev);
             SyncPlanFor(target);
             if (PowerModePolicy.AutoSwitchShowsOsd(bootReplay))
                 _hotkey.ShowOsd("perf", "性能模式", ModeLabelOf(target), null,

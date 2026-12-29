@@ -110,6 +110,10 @@
     <ProjectReference Include="..\QControl.Hal\QControl.Hal.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="QControl.App.Tests" />
+  </ItemGroup>
+
   <!-- 与安装器共用同一份「点安装 → 静默覆盖 → 自动拉起」交接文件，避免两边路径/格式各写一套。 -->
   <ItemGroup>
     <Compile Include="..\Shared\UpdateHandoff.cs" Link="Shared\UpdateHandoff.cs" />

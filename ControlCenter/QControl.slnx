@@ -8,6 +8,7 @@
     <Project Path="src/QControl.Setup/QControl.Setup.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/QControl.App.Tests/QControl.App.Tests.csproj" />
     <Project Path="tests/QControl.Tests/QControl.Tests.csproj" />
   </Folder>
 </Solution>

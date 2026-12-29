@@ -56,6 +56,9 @@ jobs:
       - name: 覆盖率门禁（Core 行 ≥ 85%，分支 ≥ 75%）
         run: python .github/scripts/check_coverage.py ControlCenter/TestResults
 
+      - name: 运行应用层单元测试（App / CLI / 路由契约，不计入覆盖率门禁）
+        run: dotnet test ControlCenter/tests/QControl.App.Tests/QControl.App.Tests.csproj -c Release -p:SignBinaries=false --logger "console;verbosity=normal"
+
       - name: 上传覆盖率报告
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

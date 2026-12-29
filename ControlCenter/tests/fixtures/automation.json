@@ -1,0 +1,1 @@
+{"ok":true,"enabled":false,"active_rule_id":null,"last_event":null,"last_error":null,"rules":[{"id":"game-on-ac","name":"Gaming on AC","enabled":false,"when":{"ac":"plugged","processes":["Game.exe"]},"then":{"mode":"game","brightness":80},"restore":true}]}

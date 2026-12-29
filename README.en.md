@@ -51,6 +51,8 @@ During normal operation on unadapted models, EC reads and writes are disabled. C
 - **Keyboard backlight**: whole-bar brightness and three-zone colors, auto-off, FN hotkeys with OSD hints.
 - **Camera switch**: one Fn key disables / enables the camera device; when disabled it disappears from Windows and no app can open it; press again to restore.
 - **Tray, autostart, updates**: update check from two sources, in-app download and install (SHA256 verified before launching the installer).
+- **Custom automation**: rules triggered by AC power state / process list switch performance mode or brightness (off by default); manage with `--cli automation` or `POST /api/automation`, see [AUTOMATION.md](docs/AUTOMATION.md).
+- **CLI**: `QControl.exe --cli status|mode|brightness|automation|get|post` operates the running instance; write commands need an elevated terminal.
 
 > Design principle: if data cannot be read, hide the whole row instead of showing placeholders; EC writes require administrator and are explicitly blocked without elevation.
 
@@ -98,6 +100,7 @@ Moving from "connect only" to "writable" needs no command line: **About › Mach
 | [PROTOCOL.md](docs/PROTOCOL.md) | EC protocol: interface, command IDs, frame layout, safety rules |
 | [DEVICES.md](docs/DEVICES.md) | Device profile format, matching rules, capture flow |
 | [SAMPLING.md](docs/SAMPLING.md) | Sampling latency diagnostics |
+| [AUTOMATION.md](docs/AUTOMATION.md) | Custom automation rules and CLI usage (Chinese) |
 | [SECURITY.md](SECURITY.md) | Reporting vulnerabilities |
 
 ## Contributing

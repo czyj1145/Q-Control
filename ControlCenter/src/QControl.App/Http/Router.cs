@@ -51,6 +51,8 @@ internal static class Router
         // 硬件防护（2026-12-02）：防护能力检测 + 当前告警 + 策略 + 统计（只读）。
         // 桩只服务于纯桩模式；真机走 AppState.GuardState()。
         ["/api/guard"] = "guard",
+        // 自定义自动化：规则配置 + 运行态（active_rule_id / last_event）。桩只服务于纯桩模式。
+        ["/api/automation"] = "automation",
     };
 
     /// <summary>POST 端点全集。**路径必须存在**，否则界面会当 404 处理。</summary>
@@ -130,6 +132,10 @@ internal static class Router
         // 原厂三档曲线只读导入：预览不写任何配置；导入只改我们的 perf.modes 档案
         ["/api/fancurve/oem-preview"] = "只读查看原厂 UserFan1/2/3 三档曲线（预览，不导入）",
         ["/api/fancurve/import-oem"] = "把原厂三档 UserFan 曲线导入到 perf.modes 档案",
+        // ---- 自定义自动化 ----
+        // 整份替换规则配置（enabled + rules）；只写 presets.perf.automation，不直接碰硬件。
+        // 规则由采样线程按 AC 形态 / 进程名单评估，动作走既有安全通道（模式 / 亮度）。
+        ["/api/automation"] = "保存自动化规则（enabled + rules；只写配置）",
         // ---- 配置读写 ----
         ["/api/model/preset"] = "按 path 写配置项（一级 path = 按节合并多个键）",
         ["/api/model/reset"] = "恢复出厂（可选单个 section）",
