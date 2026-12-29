@@ -1,0 +1,74 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using QControl.Core.Localization;
+
+namespace QControl.Tests;
+
+/// <summary>
+/// 本地化完整性：源码里以字面量传给 <c>Loc.T("…")</c> 的中文必须都在 en.json 的 strings 里，
+/// 稳定键（TKey）必须都在 en.json 的 keys 里。新增界面文案忘了补翻译会在这里直接失败。
+/// </summary>
+public class LocalizationCompletenessTests
+{
+    private static readonly Regex LocTCall =
+        new(@"Loc\.T\(\s*""((?:[^""\\]|\\.)*)""\s*\)", RegexOptions.Compiled);
+
+    private static readonly Regex KeyCall =
+        new(@"(?:TKey|TranslateKey)\(\s*""([^""]+)""", RegexOptions.Compiled);
+
+    [Fact]
+    public void 所有精确文案都有英文翻译()
+    {
+        using var en = LoadEn();
+        var strings = en.RootElement.GetProperty("strings");
+        var missing = new List<string>();
+
+        foreach (var file in SourceFiles("QControl.App", "*.cs").Concat(SourceFiles("QControl.Core", "*.cs")))
+        {
+            var text = File.ReadAllText(file);
+            foreach (Match m in LocTCall.Matches(text))
+            {
+                var zh = Unescape(m.Groups[1].Value);
+                if (!Loc.HasCjk(zh)) continue;
+                if (!strings.TryGetProperty(zh, out _))
+                    missing.Add($"{Path.GetFileName(file)}: {zh}");
+            }
+        }
+
+        Assert.True(missing.Count == 0,
+            "缺少英文翻译（en.json strings）：\n" + string.Join("\n", missing.Distinct().Take(50)));
+    }
+
+    [Fact]
+    public void XAML与代码使用的稳定键都存在()
+    {
+        using var en = LoadEn();
+        var keys = en.RootElement.GetProperty("keys");
+        var used = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var file in SourceFiles("QControl.App", "*.cs").Concat(SourceFiles("QControl.App", "*.xaml")))
+        {
+            var text = File.ReadAllText(file);
+            foreach (Match m in KeyCall.Matches(text))
+                used.Add(m.Groups[1].Value);
+        }
+
+        var missing = used.Where(k => !keys.TryGetProperty(k, out _)).OrderBy(k => k, StringComparer.Ordinal).ToList();
+        Assert.True(missing.Count == 0, "en.json keys 缺少：" + string.Join(", ", missing));
+    }
+
+    private static JsonDocument LoadEn()
+        => JsonDocument.Parse(File.ReadAllText(
+            RepoPaths.In("ControlCenter", "src", "QControl.Core", "Localization", "en.json")));
+
+    private static IEnumerable<string> SourceFiles(string project, string pattern)
+    {
+        var root = RepoPaths.In("ControlCenter", "src", project);
+        return Directory.EnumerateFiles(root, pattern, SearchOption.AllDirectories)
+            .Where(p => !p.Contains(@"\bin\") && !p.Contains(@"\obj\") && !p.Contains(@"\_tmp\"));
+    }
+
+    private static string Unescape(string s)
+        => s.Replace("\\n", "\n").Replace("\\r", "\r").Replace("\\t", "\t")
+            .Replace("\\\"", "\"").Replace("\\\\", "\\");
+}
