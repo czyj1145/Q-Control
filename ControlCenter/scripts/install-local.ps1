@@ -285,7 +285,7 @@ function Invoke-Worker {
             Invoke-RestMethod -Uri 'http://127.0.0.1:8765/api/app/quit' -Method Post -TimeoutSec 3 | Out-Null
             Log '已通过 /api/app/quit 请求退出' 'DarkGray'
             $stopped = $true
-        } catch { Log '接口没响应（没在跑 / 端口不同）—— 直接按进程收' 'DarkGray' }
+        } catch { Log '接口没响应（没在跑 / 端口不同）—— 等待进程正常退出' 'DarkGray' }
 
         $deadline = (Get-Date).AddSeconds(20)
         while ((Get-Date) -lt $deadline) {
@@ -294,10 +294,7 @@ function Invoke-Worker {
         }
         $procs = @(Get-Process -Name QControl -ErrorAction SilentlyContinue)
         if ($procs.Count -gt 0) {
-            Log ("还有 " + $procs.Count + " 个 QControl 进程，强制结束") 'DarkGray'
-            $procs | Stop-Process -Force
-            Start-Sleep -Milliseconds 800
-            $stopped = $true
+            throw "QControl 尚未正常退出，已中止安装，未覆盖文件。"
         }
         if (-not $stopped) { Log '本来就没在跑' 'DarkGray' }
 
@@ -397,7 +394,7 @@ function Invoke-Worker {
         Set-Phase 'failed' $msg
         # 兜底：装坏了也别让控制中心躺在地上 —— 把现有的那份拉起来
         try {
-            if (@(Get-Process -Name QControl -ErrorAction SilentlyContinue).Count -eq 0) {
+            if ($doStart -and @(Get-Process -Name QControl -ErrorAction SilentlyContinue).Count -eq 0) {
                 Log '兜底启动现有版本…' 'Yellow'
                 $null = Start-QControl $dir
             }

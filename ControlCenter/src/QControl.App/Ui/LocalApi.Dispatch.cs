@@ -18,7 +18,7 @@ internal sealed partial class LocalApi
                 var freshness = SnapshotFreshness;
                 return new OutgoingWindow(StatusReply(dash, args[1].GetInt64(), dashboard: dash),
                     dash ? HistoryReply(args[2].GetInt64()) : null, HistoryWindowSec,
-                    GuideVisible(), CrashDemoteNote, SelfHealNote, freshness?.AgeMs, freshness?.Failed ?? false);
+                    GuideVisible(), CrashDemoteNote, SelfHealNote, freshness?.AgeMs, freshness?.Failed ?? false, Updates.UpdateChecker.Instance.HasUpdate);
             case nameof(KeepUiAlive): KeepUiAlive(); return true;
             case nameof(AdoptStage): return AdoptStage;
             case nameof(AdoptStep): return AdoptStep;
@@ -151,7 +151,7 @@ internal sealed partial class LocalApi
     }
 
     internal sealed record OutgoingWindow(OutgoingStatus Status, HistoryPacket? History, int Seconds,
-        bool ShowGuide, string? CrashNote, string HealNote, long? AgeMs, bool Failed);
+        bool ShowGuide, string? CrashNote, string HealNote, long? AgeMs, bool Failed, bool HasUpdate = false);
 
     private bool _dashboardFrame;
 
@@ -176,7 +176,7 @@ internal sealed partial class LocalApi
     }
 
     internal sealed record WindowPacket(StatusPacket Status, HistoryPacket? History, int Seconds,
-        bool ShowGuide, string? CrashNote, string HealNote, long? AgeMs, bool Failed);
+        bool ShowGuide, string? CrashNote, string HealNote, long? AgeMs, bool Failed, bool HasUpdate = false);
 
     internal bool GuideVisible()
     {
@@ -187,12 +187,12 @@ internal sealed partial class LocalApi
 
     // 常规刷新只往返一次，图表沿用增量协议。最小化时不调用，避免续订全量采样。
     internal readonly record struct WindowFrame(StatusDto? Status, HistoryDto? History, int Seconds,
-        bool ShowGuide, string? CrashNote, string HealNote, (long AgeMs, bool Failed)? Freshness);
+        bool ShowGuide, string? CrashNote, string HealNote, (long AgeMs, bool Failed)? Freshness, bool HasUpdate = false);
 
     internal WindowFrame RefreshWindow(bool dash)
     {
         if (!UiBridge.Connected)
-            return new(Status(dash), dash ? History() : null, HistoryWindowSec, GuideVisible(), CrashDemoteNote, SelfHealNote, SnapshotFreshness);
+            return new(Status(dash), dash ? History() : null, HistoryWindowSec, GuideVisible(), CrashDemoteNote, SelfHealNote, SnapshotFreshness, Updates.UpdateChecker.Instance.HasUpdate);
 
         FinishWarmup();
         return ReadWindow(dash);
@@ -212,7 +212,7 @@ internal sealed partial class LocalApi
             return new(null, null, HistoryWindowSec, GuideVisible(), CrashDemoteNote, SelfHealNote, SnapshotFreshness);
         }
         return new(ApplyStatus(packet.Status), dash ? ApplyHistory(packet.History) : null,
-            packet.Seconds, packet.ShowGuide, packet.CrashNote, packet.HealNote, packet.AgeMs is long age ? (age, packet.Failed) : null);
+            packet.Seconds, packet.ShowGuide, packet.CrashNote, packet.HealNote, packet.AgeMs is long age ? (age, packet.Failed) : null, packet.HasUpdate);
     }
 
     private StatusDto? RemoteStatus(bool allowPartial)
