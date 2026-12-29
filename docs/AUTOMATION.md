@@ -16,7 +16,12 @@
       "name": "插电游戏",
       "enabled": true,
       "when": { "ac": "plugged", "processes": ["Game.exe"] },
-      "then": { "mode": "game", "brightness": 80 },
+      "then": {
+        "mode": "game",
+        "brightness": 80,
+        "cpu_config": "c2",
+        "power_plan": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+      },
       "restore": true
     }
   ]
@@ -35,18 +40,36 @@
 | `when.processes` | 进程名列表（忽略大小写与 `.exe` 后缀，最多 32 个）；为空表示不限制。多个条件之间是 **AND** |
 | `then.mode` | `office` / `game` / `beast`，走与界面相同的四道门 + arm + 写后读回 |
 | `then.brightness` | `0~100` 整数，内建屏亮度（WMI 写入并回读） |
-| `restore` | 规则退出时是否还回进入前的模式 / 亮度（默认 `true`；只还回仍是我们改过的值） |
+| `then.cpu_config` | `c1` / `c2` / `c3`，切到对应那套 CPU 配置（总开关关着时只改选择、不写 MSR） |
+| `then.power_plan` | Windows 电源计划 GUID（`powercfg /setactive`，看退出码；大小写不敏感，存盘归一成小写） |
+| `restore` | 规则退出时是否还回进入前的设置（默认 `true`；只还回**仍是我们改成的那个值**，用户中途手动改过的不抢回） |
 
-每条规则至少要有一个动作（`mode` 或 `brightness`）。规则不会直接读写 EC：模式切换复用
-`SwitchModeForAuto`（管理员、总闸、机型校验、arm、回读、温控保护全部保留），亮度复用
-`ScreenBrightness.Set`；不写 `perf.last_mode`，也不占用拔电 / 进程联动共用的
-`auto-switch.json`。写入失败只记录 `last_error` 与日志，不反复重试。
+每条规则至少要有一个动作（`mode` / `brightness` / `cpu_config` / `power_plan`）。
+规则不会直接读写 EC：模式切换复用 `SwitchModeForAuto`（管理员、总闸、机型校验、arm、回读、
+温控保护全部保留），亮度复用 `ScreenBrightness.Set`，CPU 配置复用 `SetActiveCpuConfig`，
+电源计划复用 `PowerPlans.SetActive`；不写 `perf.last_mode`，也不占用拔电 / 进程联动共用的
+`auto-switch.json`。写入失败只记录 `last_error` 与日志，不反复重试。未知字段会被忽略（兼容旧配置与手写 JSON）。
+
+动作按固定顺序执行：模式 → 亮度 → CPU 配置 → 电源计划。
+
+### 与「跟随性能模式」、TS / XTU 的关系
+
+- **电源计划跟随性能模式**：切模式本身会按 `presets.perf.follow_power_plan` 联动一次 Windows
+  电源计划。规则里的 `power_plan` 排在模式之后执行，所以规则生效时**以规则指定的计划为准**；
+  退出时先取退出瞬间的计划、再还模式，最后按「退出瞬间仍是规则设的计划」把计划还回**进入
+  规则前**的那条（不是模式联动后的那条），所以同时改模式和计划也能精确还原。规则生效期间
+  若用户又手动切模式（FN / 界面 / 拔电联动），跟随模式会照常改计划，规则不会反复抢回。
+- **CPU 配置**：总开关关着时只改选择、不写 MSR，TS / XTU 在不在跑都不影响。总开关开着时
+  走与界面相同的 `SetCpuLimit`：ThrottleStop / Intel XTU 正在运行会被直接拒绝（不写 MSR），
+  `SetActiveCpuConfig` 把选择退回原套并返回失败原因，自动化只记 `last_error`、不重试；
+  退出 TS / XTU 后规则再次触发或重启程序即可正常套用。
 
 ### 管理方式
 
 - **设置页**：设置 › 自动化 › 管理规则…。弹窗里可以开关总开关、启用/停用单条规则、
-  新增 / 编辑 / 删除规则，并看到当前生效规则、最近事件与上次失败原因。改动都走
-  `POST /api/automation` 并以后端回包重画，非法输入在表单里直接提示。
+  新增 / 编辑 / 删除规则，动作可选性能模式、屏幕亮度、CPU 配置、电源计划，
+  并看到当前生效规则、最近事件与上次失败原因。改动都走 `POST /api/automation` 并以后端
+  回包重画，非法输入在表单里直接提示。
 
 - **命令行**（操作正在运行的实例，默认 `127.0.0.1:8765`）：
 
@@ -84,6 +107,6 @@ POST /api/automation    # 整份替换 {enabled, rules}；字段非法一律 400
 ## 测试
 
 - 规则解析 / 严格校验 / 状态机（防抖、优先级、还档）见 `ControlCenter/tests/QControl.Tests/AutomationTests.cs`。
-- 弹窗草稿模型（表单 ↔ JSON、进程名单拆分、保存前校验、摘要）见 `ControlCenter/tests/QControl.App.Tests/AutomationDraftTests.cs`。
+- 弹窗草稿模型（表单 ↔ JSON、进程名单拆分、保存前校验、摘要、新增动作校验）见 `ControlCenter/tests/QControl.App.Tests/AutomationDraftTests.cs`。
 - 命令行参数解析、状态摘要与令牌/路由契约见 `ControlCenter/tests/QControl.App.Tests/AppLayerTests.cs`。
 - 契约自检（`QControl.exe --selftest`）会核对 `/api/automation` 的 DTO 往返与缺测表达。

@@ -35,10 +35,15 @@ internal sealed class AutomationDialog
 
     private AutomationDto? _state;
     private List<AutomationDraft> _drafts = [];
+    /// <summary>可选电源计划（打开弹窗时读一次；powercfg 要起进程，放后台）。</summary>
+    private List<(string Guid, string Name)> _plans = [];
+    /// <summary>CPU 配置键 → 显示名（用户改过名就用改过的；读不到退回「配置 1/2/3」）。</summary>
+    private Dictionary<string, string> _cpuNames = new(StringComparer.Ordinal);
     private bool _loading = true;
     private bool _busy;
     private bool _closed;
     private string? _error;
+    private int _loadSeq;
 
     /// <summary>-1 = 规则列表；否则为正在编辑的下标（等于 _drafts.Count 表示新增）。</summary>
     private int _editing = -1;
@@ -99,14 +104,48 @@ internal sealed class AutomationDialog
 
     private async Task LoadAsync()
     {
+        var seq = Interlocked.Increment(ref _loadSeq);
         AutomationDto? state = null;
-        try { state = await Task.Run(() => _api.Automation()); }
+        var plans = new List<(string Guid, string Name)>();
+        var cpuNames = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            await Task.Run(() =>
+            {
+                state = _api.Automation();
+                // 电源计划列表（powercfg /list，起进程）与 CPU 配置名：读不到就退回默认，
+                // 不影响弹窗打开 —— 下拉里仍能选已有值。
+                try
+                {
+                    if (_api.Plans() is { Plans: { } list })
+                        foreach (var p in list)
+                        {
+                            if (string.IsNullOrWhiteSpace(p.Guid)) continue;
+                            var guid = p.Guid!.Trim();
+                            plans.Add((guid, string.IsNullOrWhiteSpace(p.Name) ? guid : p.Name!.Trim()));
+                        }
+                }
+                catch { /* 计划列表读不到：下拉里只有「不改变」与规则里已有的值 */ }
+
+                try
+                {
+                    if (_api.CpuPower() is { Configs: JsonObject cfgs })
+                        foreach (var key in AppState.CpuConfigKeys)
+                            if (cfgs[key] is JsonObject o && o["name"] is JsonValue nv
+                                && nv.TryGetValue<string>(out var n) && !string.IsNullOrWhiteSpace(n))
+                                cpuNames[key] = n.Trim();
+                }
+                catch { /* 读不到就用「配置 1/2/3」默认名 */ }
+            });
+        }
         catch { /* 读不到就按失败态画，允许重试 */ }
 
         await OnUiAsync(() =>
         {
-            if (_closed) return;
+            if (_closed || seq != _loadSeq) return;
             _state = state;
+            _plans = plans;
+            _cpuNames = cpuNames;
             _drafts = state?.Rules?.Select(AutomationDraft.From).ToList() ?? [];
             _loading = false;
             if (_openEditor && _drafts.Count > 0)
@@ -192,6 +231,7 @@ internal sealed class AutomationDialog
 
     private void Render()
     {
+        if (_closed) return;
         _root.Children.Clear();
         var editing = _editing >= 0 && _editingDraft is not null;
 
@@ -204,7 +244,7 @@ internal sealed class AutomationDialog
         {
             Text = editing
                 ? Loc.T("条件同时满足才会触发；动作至少设置一项。")
-                : Loc.T("按电源和进程条件自动切换性能模式或屏幕亮度。不涉及风扇和 EC 直写。"),
+                : Loc.T("按电源和进程条件自动切换性能模式、亮度、CPU 配置或电源计划。"),
             Style = Style("DialogBody"),
             FontSize = 12,
             Margin = new Thickness(0, 6, 0, 0),
@@ -249,7 +289,7 @@ internal sealed class AutomationDialog
         var master = new SwitchButton { Style = Style("SwitchButton"), IsOn = _state.Enabled == true };
         master.Click += async (_, _) => await ToggleMasterAsync(!master.IsOn);
         _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Auto, Loc.T("启用自动化"),
-            Loc.T("关闭后所有规则暂停；已按规则改过的模式和亮度会按「退出时恢复」还原"), master).Root);
+            Loc.T("关闭后所有规则暂停；已按规则改过的模式、亮度等会按「退出时恢复」还原"), master).Root);
 
         // ---- 运行态 ----
         var active = _drafts.FirstOrDefault(r => r.Id == _state.ActiveRuleId);
@@ -274,7 +314,7 @@ internal sealed class AutomationDialog
             head.SetResourceReference(TextBlock.ForegroundProperty, "TxtBrush");
             var hint = new TextBlock
             {
-                Text = Loc.T("点击「新增规则」添加一条：满足条件时自动切换性能模式或屏幕亮度。"),
+                Text = Loc.T("点击「新增规则」添加一条：满足条件时自动切换性能模式、亮度或其它设置。"),
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 12,
             };
@@ -312,7 +352,8 @@ internal sealed class AutomationDialog
                 var del = Button(Loc.T("删除"), "MiniButtonDanger", () => _ = DeleteAsync(index));
                 var tools = ConsoleLayout.Inline(toggle, edit, del);
 
-                var summary = (draft.Id == _state.ActiveRuleId ? Loc.T("生效中") + " · " : "") + draft.Describe();
+                var summary = (draft.Id == _state.ActiveRuleId ? Loc.T("生效中") + " · " : "")
+                              + draft.Describe(PlanName, CpuName);
                 list.Children.Add(UiKit.MakeSetRow(_window, null, draft.Name, summary, tools).Root);
             }
         }
@@ -379,15 +420,24 @@ internal sealed class AutomationDialog
         return combo;
     }
 
+    private string? PlanName(string guid)
+        => _plans.FirstOrDefault(p => string.Equals(p.Guid, guid, StringComparison.OrdinalIgnoreCase)).Name;
+
+    private string? CpuName(string key)
+        => _cpuNames.TryGetValue(key, out var name) ? name : null;
+
     private void BuildEditor()
     {
         var draft = _editingDraft!;
+        var form = new StackPanel { Margin = new Thickness(0, 4, 6, 0) };
+        void Row(FrameworkElement row) => form.Children.Add(row);
 
         // ---- 名称 ----
         var nameBox = Input(draft.Name, 220);
         nameBox.MaxLength = 80;
         nameBox.Loaded += (_, _) => nameBox.Focus();
-        _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Sliders, Loc.T("名称"),
+        System.Windows.Automation.AutomationProperties.SetName(nameBox, Loc.T("名称"));
+        Row(UiKit.MakeSetRow(_window, Icons.Sliders, Loc.T("名称"),
             Loc.T("给这条规则起个名字"), nameBox).Root);
 
         // ---- 电源条件 ----
@@ -397,7 +447,8 @@ internal sealed class AutomationDialog
             ("plugged", Loc.T("仅插电")),
             ("unplugged", Loc.T("仅电池")),
         ], draft.Ac);
-        _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Power, Loc.T("电源条件"),
+        System.Windows.Automation.AutomationProperties.SetName(acCombo, Loc.T("电源条件"));
+        Row(UiKit.MakeSetRow(_window, Icons.Power, Loc.T("电源条件"),
             Loc.T("插电 / 电池决定这条规则什么时候适用"), acCombo).Root);
 
         // ---- 进程名单 ----
@@ -407,7 +458,8 @@ internal sealed class AutomationDialog
         procBox.VerticalContentAlignment = VerticalAlignment.Top;
         procBox.Height = 68;
         procBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-        _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Window, Loc.T("进程"),
+        System.Windows.Automation.AutomationProperties.SetName(procBox, Loc.T("进程"));
+        Row(UiKit.MakeSetRow(_window, Icons.Window, Loc.T("进程"),
             Loc.T("每行一个进程名（如 Game.exe），留空表示不限进程"), procBox).Root);
 
         // ---- 性能模式 ----
@@ -418,8 +470,18 @@ internal sealed class AutomationDialog
             ("game", Loc.T("游戏模式")),
             ("beast", Loc.T("狂暴模式")),
         ], draft.Mode ?? "");
-        _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Perf, Loc.T("性能模式"),
+        System.Windows.Automation.AutomationProperties.SetName(modeCombo, Loc.T("性能模式"));
+        Row(UiKit.MakeSetRow(_window, Icons.Perf, Loc.T("性能模式"),
             Loc.T("条件满足时切换到这一档"), modeCombo).Root);
+
+        // ---- CPU 配置 ----
+        var cpuItems = new List<(string Key, string Label)> { ("", Loc.T("不改变")) };
+        foreach (var key in AppState.CpuConfigKeys)
+            cpuItems.Add((key, CpuName(key) ?? Loc.T(AppState.CpuConfigLabel(key))));
+        var cpuCombo = Combo(cpuItems, draft.CpuConfig ?? "");
+        System.Windows.Automation.AutomationProperties.SetName(cpuCombo, Loc.T("CPU 配置"));
+        Row(UiKit.MakeSetRow(_window, Icons.Cpu, Loc.T("CPU 配置"),
+            Loc.T("条件满足时切换到这一套 CPU 配置"), cpuCombo).Root);
 
         // ---- 屏幕亮度 ----
         var brightOn = draft.Brightness is not null;
@@ -457,16 +519,40 @@ internal sealed class AutomationDialog
             brightSwitch.IsOn = !brightSwitch.IsOn;
             SyncBright();
         };
+        System.Windows.Automation.AutomationProperties.SetName(brightSwitch, Loc.T("屏幕亮度"));
         SyncBright();
-        _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Sun, Loc.T("屏幕亮度"),
+        Row(UiKit.MakeSetRow(_window, Icons.Sun, Loc.T("屏幕亮度"),
             Loc.T("条件满足时把屏幕亮度调到指定值"),
             ConsoleLayout.Inline(brightSwitch, brightSlider, brightValue)).Root);
+
+        // ---- Windows 电源计划 ----
+        var planItems = new List<(string Key, string Label)> { ("", Loc.T("不改变")) };
+        foreach (var (guid, name) in _plans) planItems.Add((guid, name));
+        if (draft.PowerPlan is { Length: > 0 } currentPlan && PlanName(currentPlan) is null)
+            planItems.Add((currentPlan, Loc.T("当前不可用") + " · " + currentPlan));
+        var planCombo = Combo(planItems, draft.PowerPlan ?? "");
+        System.Windows.Automation.AutomationProperties.SetName(planCombo, Loc.T("电源计划"));
+        Row(UiKit.MakeSetRow(_window, Icons.Power, Loc.T("电源计划"),
+            Loc.T("条件满足时切换的电源计划（跟随模式时以规则为准）"), planCombo).Root);
 
         // ---- 退出时恢复 ----
         var restoreSwitch = new SwitchButton { Style = Style("SwitchButton"), IsOn = draft.Restore };
         restoreSwitch.Click += (_, _) => restoreSwitch.IsOn = !restoreSwitch.IsOn;
-        _root.Children.Add(UiKit.MakeSetRow(_window, Icons.Refresh, Loc.T("退出时恢复"),
-            Loc.T("条件不再满足时，恢复到切换前的模式和亮度"), restoreSwitch).Root);
+        System.Windows.Automation.AutomationProperties.SetName(restoreSwitch, Loc.T("退出时恢复"));
+        Row(UiKit.MakeSetRow(_window, Icons.Refresh, Loc.T("退出时恢复"),
+            Loc.T("条件不再满足时，恢复到切换前的模式、亮度等设置"), restoreSwitch).Root);
+
+        // 表单可滚动：动作多了以后小屏窗口里不能把底部的保存按钮顶出窗口
+        var formScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = false,
+            Margin = new Thickness(0, 0, 0, 0),
+            MaxHeight = Math.Clamp(_window.ActualHeight > 0 ? _window.ActualHeight - 250 : 480, 200, 640),
+            Content = form,
+        };
+        _root.Children.Add(formScroll);
 
         if (_error is { Length: > 0 }) _root.Children.Add(Note(_error, warn: true));
 
@@ -479,6 +565,9 @@ internal sealed class AutomationDialog
             draft.Processes = AutomationDraft.SplitProcesses(procBox.Text);
             draft.Mode = (modeCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } m ? m : null;
             draft.Brightness = brightSwitch.IsOn ? (int)Math.Round(brightSlider.Value) : null;
+            draft.CpuConfig = (cpuCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } c ? c : null;
+            draft.PowerPlan = (planCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } p
+                ? AutomationDraft.NormalizeGuid(p) : null;
             draft.Restore = restoreSwitch.IsOn;
 
             if (draft.Validate() is { } invalid)
@@ -527,7 +616,7 @@ internal sealed class AutomationDialog
         var name = _drafts[index].Name;
         var go = await UiDialog.ConfirmAsync(_window, Loc.T("删除自动化规则"),
             Loc.T($"确定删除规则「{name}」吗？") + "\n"
-            + Loc.T("删除后这条规则不再触发；已经按它改过的模式或亮度不会自动还原。"),
+            + Loc.T("删除后这条规则不再触发；已经按它改过的模式、亮度等不会自动还原。"),
             Loc.T("删除"), Loc.T("取消"), danger: true);
         if (!go || _closed || index >= _drafts.Count) return;
 

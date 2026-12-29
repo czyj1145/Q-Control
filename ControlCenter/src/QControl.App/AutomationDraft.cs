@@ -27,7 +27,14 @@ internal sealed class AutomationDraft
     public string? Mode { get; set; }
     /// <summary>null = 不改变屏幕亮度。</summary>
     public int? Brightness { get; set; }
+    /// <summary>null = 不改变 CPU 配置（c1 / c2 / c3）。</summary>
+    public string? CpuConfig { get; set; }
+    /// <summary>null = 不改变 Windows 电源计划；值是归一化后的小写 GUID。</summary>
+    public string? PowerPlan { get; set; }
     public bool Restore { get; set; } = true;
+
+    public static string? NormalizeGuid(string? raw)
+        => raw is not null && Guid.TryParse(raw.Trim(), out var g) ? g.ToString("D") : null;
 
     public static AutomationDraft From(AutomationRuleDto dto) => new()
     {
@@ -42,6 +49,8 @@ internal sealed class AutomationDraft
             .ToList() ?? [],
         Mode = dto.Then?.Mode is { } m && AutomationConfig.ModeNames.Contains(m) ? m : null,
         Brightness = dto.Then?.Brightness is { } b && b is >= 0 and <= 100 ? b : null,
+        CpuConfig = dto.Then?.CpuConfig is { } c && AutomationConfig.CpuConfigNames.Contains(c) ? c : null,
+        PowerPlan = NormalizeGuid(dto.Then?.PowerPlan),
         Restore = dto.Restore ?? true,
     };
 
@@ -54,6 +63,8 @@ internal sealed class AutomationDraft
         Processes = [.. Processes],
         Mode = Mode,
         Brightness = Brightness,
+        CpuConfig = CpuConfig,
+        PowerPlan = PowerPlan,
         Restore = Restore,
     };
 
@@ -79,7 +90,13 @@ internal sealed class AutomationDraft
         Name = Name,
         Enabled = Enabled,
         When = new AutomationRuleWhenDto { Ac = Ac, Processes = [.. Processes] },
-        Then = new AutomationRuleThenDto { Mode = Mode, Brightness = Brightness },
+        Then = new AutomationRuleThenDto
+        {
+            Mode = Mode,
+            Brightness = Brightness,
+            CpuConfig = CpuConfig,
+            PowerPlan = PowerPlan,
+        },
         Restore = Restore,
     };
 
@@ -93,7 +110,13 @@ internal sealed class AutomationDraft
             ["ac"] = Ac,
             ["processes"] = new JsonArray(Processes.Select(p => (JsonNode?)p).ToArray()),
         },
-        ["then"] = new JsonObject { ["mode"] = Mode, ["brightness"] = Brightness },
+        ["then"] = new JsonObject
+        {
+            ["mode"] = Mode,
+            ["brightness"] = Brightness,
+            ["cpu_config"] = CpuConfig,
+            ["power_plan"] = PowerPlan,
+        },
         ["restore"] = Restore,
     };
 
@@ -126,12 +149,19 @@ internal sealed class AutomationDraft
         if (Ac is not ("any" or "plugged" or "unplugged")) return Loc.T("电源条件无效");
         if (Mode is not null && !AutomationConfig.ModeNames.Contains(Mode)) return Loc.T("性能模式无效");
         if (Brightness is { } b && b is < 0 or > 100) return Loc.T("亮度必须在 0 到 100 之间");
-        if (Mode is null && Brightness is null) return Loc.T("至少要设置一个动作（性能模式或屏幕亮度）");
+        if (CpuConfig is not null && !AutomationConfig.CpuConfigNames.Contains(CpuConfig))
+            return Loc.T("CPU 配置无效");
+        if (PowerPlan is not null && NormalizeGuid(PowerPlan) is null)
+            return Loc.T("电源计划无效");
+        if (Mode is null && Brightness is null && CpuConfig is null && PowerPlan is null)
+            return Loc.T("至少要设置一个动作（性能模式、亮度、CPU 配置或电源计划）");
         return null;
     }
 
     /// <summary>列表里那行摘要：条件 + 动作（如「插电时 + 运行 Game.exe → 游戏模式 · 亮度 80% · 退出时恢复」）。</summary>
-    public string Describe()
+    /// <param name="planName">电源计划 GUID → 显示名（拿不到就显示 GUID）。</param>
+    /// <param name="cpuName">CPU 配置键 → 显示名（拿不到就显示「配置 1/2/3」）。</param>
+    public string Describe(Func<string, string?>? planName = null, Func<string, string?>? cpuName = null)
     {
         var when = new List<string>
         {
@@ -153,6 +183,10 @@ internal sealed class AutomationDraft
         var then = new List<string>();
         if (Mode is { } m) then.Add(ModeLabel(m));
         if (Brightness is { } b) then.Add(Loc.T($"亮度 {b}%"));
+        if (CpuConfig is { } cpu)
+            then.Add(Loc.T("CPU：") + (cpuName?.Invoke(cpu) ?? Loc.T(AppState.CpuConfigLabel(cpu))));
+        if (PowerPlan is { } plan)
+            then.Add(Loc.T("电源计划：") + (planName?.Invoke(plan) ?? plan));
         return string.Join(" + ", when) + " → " + string.Join(" · ", then)
                + (Restore ? Loc.T(" · 退出时恢复") : "");
     }

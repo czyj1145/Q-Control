@@ -363,10 +363,13 @@ internal sealed partial class LocalApi
     // ⚠️ 下面两个**会真的去问系统**（powercfg 要起进程、NVML 要开库），
     //    调用方必须放在 Task.Run 里，别在 UI 线程上每秒调（那正是"界面一秒一卡"的成因）。
 
+    /// <summary>截图专用：假装有几条电源计划（与 <see cref="FakeAutomation"/> 同一套口子）。</summary>
+    internal static PowerPlansDto? FakePlans;
+
     /// <summary>`GET /api/power/plans`：电源计划列表 + 当前项。</summary>
     public PowerPlansDto? Plans()
         => UiBridge.Connected ? UiBridge.Call<PowerPlansDto?>(nameof(Plans)) :
-           Read<PowerPlansDto>(() => QControl.Hal.Sensors.PowerPlans.List());
+           FakePlans ?? Read<PowerPlansDto>(() => QControl.Hal.Sensors.PowerPlans.List());
 
     /// <summary>
     /// 内建屏亮度（0~100）—— **没有对应的 HTTP GET**，读只走这里；

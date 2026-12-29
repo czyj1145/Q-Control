@@ -34,6 +34,71 @@ public class AutomationDraftTests
     }
 
     [Fact]
+    public void 草稿与接口DTO往返保留新增动作字段()
+    {
+        var dto = new AutomationRuleDto
+        {
+            Id = "render",
+            Name = "渲染",
+            Enabled = true,
+            When = new AutomationRuleWhenDto { Ac = "plugged", Processes = ["Blender.exe"] },
+            Then = new AutomationRuleThenDto
+            {
+                Mode = "beast",
+                Brightness = 100,
+                CpuConfig = "c3",
+                PowerPlan = "8C5E7FDA-E8BF-4A96-9A85-A6E23A8C635C",
+            },
+            Restore = true,
+        };
+
+        var draft = AutomationDraft.From(dto);
+        Assert.Equal("c3", draft.CpuConfig);
+        Assert.Equal("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", draft.PowerPlan);
+
+        var back = AutomationDraft.From(draft.ToJson().Deserialize<AutomationRuleDto>(
+            QControl.App.Http.ApiResponse.JsonOptions)!);
+        Assert.Equal("c3", back.CpuConfig);
+        Assert.Equal("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", back.PowerPlan);
+        Assert.Equal("beast", back.Mode);
+        Assert.Equal(100, back.Brightness);
+    }
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("c1", null, true)]
+    [InlineData("c4", null, false)]
+    [InlineData(null, "381b4222-f694-41f0-9685-ff5bb260df2e", true)]
+    [InlineData(null, "not-a-guid", false)]
+    public void 新增动作校验(string? cpu, string? plan, bool ok)
+    {
+        var draft = new AutomationDraft { Name = "规则", CpuConfig = cpu, PowerPlan = plan };
+        Assert.Equal(ok, draft.Validate() is null);
+    }
+
+    [Fact]
+    public void 摘要包含新增动作()
+    {
+        var draft = new AutomationDraft
+        {
+            Name = "渲染",
+            Ac = "plugged",
+            Mode = "beast",
+            CpuConfig = "c3",
+            PowerPlan = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+            Restore = true,
+        };
+
+        var text = draft.Describe(
+            planName: guid => guid.StartsWith("8c5e") ? "高性能" : null,
+            cpuName: key => key == "c3" ? "渲染档" : null);
+
+        Assert.Contains("狂暴模式", text);
+        Assert.Contains("CPU：渲染档", text);
+        Assert.Contains("电源计划：高性能", text);
+    }
+
+    [Fact]
     public void 非法字段在读取时回落到安全默认()
     {
         var dto = new AutomationRuleDto

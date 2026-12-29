@@ -119,7 +119,7 @@ public partial class SettingsView
             Height=ActionHeight,Padding=new Thickness(12,0,12,0),FontSize=ActionFontSize };
         automationButton.Click += (_,_) => _ = AutomationDialog.ShowAsync(this,_api);
         var automation = layout.FlowSection(Loc.T("自动化"),Icons.Auto,null,
-            Pair(Note(Loc.T("按电源和进程条件自动切换性能模式或屏幕亮度")),automationButton));
+            Pair(Note(Loc.T("按电源和进程条件自动切换模式、亮度、CPU 配置与电源计划")),automationButton));
         var recovery = layout.FlowSection(Loc.T("配置恢复"),Icons.Shield,null,
             Pair(Note(Loc.T("重置全部预设，包括性能、散热和背光。")),reset));
         var preferences = new Border { Child = Column(start,keys,vendor,automation,recovery),Margin = CardMargin,
