@@ -982,7 +982,7 @@ internal sealed class HotkeyService : IDisposable
         ["count"] = _cbwmi?.Count ?? 0,
         ["fan_events"] = _fanEvents,
         // Fn 锁：null = 还没收到过 Fn+Esc
-        ["fn_lock"] = _fnLock < 0 ? null : _fnLock == 1,
+        ["fn_lock"] = FnLocked,
         ["last"] = _cbwmi?.LastAt,
         ["last_detail"] = _lastDetail,
         ["error"] = _cbwmi?.LastError ?? _cbwmiError,
@@ -992,7 +992,8 @@ internal sealed class HotkeyService : IDisposable
     private string? _lastDetail;
 
     /// <summary>Fn 锁状态：-1 = 还没收到过事件；0 = 多媒体键优先；1 = F1~F12 优先。</summary>
-    private int _fnLock = -1;
+    private volatile int _fnLock = -1;
+    internal bool? FnLocked => _fnLock switch { 1 => true, 0 => false, _ => null };
 
     // ---------------------------------------------------------------- 原始缓冲区差分
 

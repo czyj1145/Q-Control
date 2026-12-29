@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:ClassModifier="internal"
         Title="{loc:T X0049}"
-        Width="352" SizeToContent="Height"
+        Width="390" SizeToContent="Height"
         WindowStyle="None" ResizeMode="NoResize" WindowStartupLocation="Manual"
         ShowInTaskbar="False" ShowActivated="False" Topmost="True"
         Background="{DynamicResource BgBrush}"
@@ -38,17 +38,21 @@
       <ResourceDictionary.MergedDictionaries>
         <loc:SessionThemeDictionary/>
       </ResourceDictionary.MergedDictionaries>
+      <CornerRadius x:Key="SelectItemRadius">0</CornerRadius>
+      <CornerRadius x:Key="DialogCheckRadius">0</CornerRadius>
     </ResourceDictionary>
   </Window.Resources>
 
-  <Border Style="{StaticResource CardBox}" Margin="6" Padding="14">
+  <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource AccBrush}"
+          BorderThickness="0,3,0,0" Padding="14">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel>
       <Grid x:Name="DragBar" Background="Transparent" Cursor="SizeAll"
             MouseLeftButtonDown="DragBar_MouseDown"
             ToolTip="{loc:T X0050}">
-        <TextBlock Text="{loc:T X0049}" Style="{StaticResource CardTitle}" Margin="0"/>
+        <TextBlock Text="{loc:T X0049}" Style="{StaticResource CardTitle}" Margin="0" FontSize="16"/>
         <TextBlock x:Name="StepNo" Text="1/4" HorizontalAlignment="Right"
-                   VerticalAlignment="Center" Style="{StaticResource SetDesc}" Margin="0"/>
+                   VerticalAlignment="Center" Style="{StaticResource SetDesc}" Foreground="{DynamicResource AccBrush}" FontWeight="Bold" Margin="0"/>
       </Grid>
 
       <!-- 步骤条（2026-11-17）：哪几步做完了、现在在第几步，一眼看完。
@@ -62,15 +66,15 @@
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
-        <Border x:Name="StepSeg1" Grid.Column="0" Margin="0,0,3,0" CornerRadius="2"
+        <Border x:Name="StepSeg1" Grid.Column="0" Margin="0,0,3,0" CornerRadius="0"
                 Background="{DynamicResource LineBrush}"/>
-        <Border x:Name="StepSeg2" Grid.Column="1" Margin="0,0,3,0" CornerRadius="2"
+        <Border x:Name="StepSeg2" Grid.Column="1" Margin="0,0,3,0" CornerRadius="0"
                 Background="{DynamicResource LineBrush}"/>
-        <Border x:Name="StepSeg3" Grid.Column="2" Margin="0,0,3,0" CornerRadius="2"
+        <Border x:Name="StepSeg3" Grid.Column="2" Margin="0,0,3,0" CornerRadius="0"
                 Background="{DynamicResource LineBrush}"/>
-        <Border x:Name="StepSeg4" Grid.Column="3" Margin="0,0,3,0" CornerRadius="2"
+        <Border x:Name="StepSeg4" Grid.Column="3" Margin="0,0,3,0" CornerRadius="0"
                 Background="{DynamicResource LineBrush}"/>
-        <Border x:Name="StepSeg5" Grid.Column="4" CornerRadius="2"
+        <Border x:Name="StepSeg5" Grid.Column="4" CornerRadius="0"
                 Background="{DynamicResource LineBrush}"/>
       </Grid>
 
@@ -87,22 +91,22 @@
            只在不能点的时候置灰 —— 位置永远不挪。 -->
       <UniformGrid Columns="2" Margin="0,12,0,0">
         <Button x:Name="DoneButton" Content="{loc:T X0045}"
-                Style="{StaticResource MiniButtonAccent}" Margin="0,0,4,0" Click="Done_Click"
+                Style="{StaticResource MiniButtonAccent}" Template="{StaticResource ConsolePrimary}" MinHeight="32" Margin="0,0,4,0" Click="Done_Click"
                 ToolTip="{loc:T X0044}"/>
         <Button x:Name="SkipButton" Content="{loc:T X0043}"
-                Style="{StaticResource MiniButton}" Margin="4,0,0,0" Click="Skip_Click"
+                Style="{StaticResource MiniButton}" Template="{StaticResource ConsoleButton}" HorizontalContentAlignment="Center" MinHeight="32" Margin="4,0,0,0" Click="Skip_Click"
                 ToolTip="{loc:T X0042}"/>
       </UniformGrid>
 
       <UniformGrid Columns="3" Margin="0,8,0,0">
         <Button x:Name="BackButton" Content="{loc:T X0041}"
-                Style="{StaticResource MiniButton}" Margin="0,0,3,0" Click="Back_Click" IsEnabled="False"
+                Style="{StaticResource MiniButton}" Template="{StaticResource ConsoleButton}" HorizontalContentAlignment="Center" MinHeight="32" Margin="0,0,3,0" Click="Back_Click" IsEnabled="False"
                 ToolTip="{loc:T X0040}"/>
         <Button x:Name="ExtendButton" Content="{loc:T X0039}"
-                Style="{StaticResource MiniButton}" Margin="3,0,3,0" Click="Extend_Click"
+                Style="{StaticResource MiniButton}" Template="{StaticResource ConsoleButton}" HorizontalContentAlignment="Center" MinHeight="32" Margin="3,0,3,0" Click="Extend_Click"
                 ToolTip="{loc:T X0038}"/>
         <Button x:Name="StopButton" Content="{loc:T X0037}"
-                Style="{StaticResource MiniButton}" Margin="3,0,0,0" Click="Stop_Click"
+                Style="{StaticResource MiniButton}" Template="{StaticResource ConsoleButton}" HorizontalContentAlignment="Center" MinHeight="32" Margin="3,0,0,0" Click="Stop_Click"
                 ToolTip="{loc:T X0036}"/>
       </UniformGrid>
 
@@ -112,59 +116,60 @@
            问题文本与选项都在 AdoptGuide.HardwareQuestions（单一真源），这里只摆控件。
            默认收起；只有 finished 才展开，不挡原厂操作那几步。 -->
       <StackPanel x:Name="HardwarePanel" Visibility="Collapsed" Margin="0,12,0,0">
-        <Separator Margin="0,0,0,10"/>
-        <TextBlock Text="{loc:T X0035}" Style="{StaticResource SetTitle}"
+        <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,0,0,10"/>
+        <TextBlock Text="{loc:T X0035}" Foreground="{DynamicResource AccBrush}" Style="{StaticResource SetTitle}"
                    Margin="0,0,0,8"/>
         <TextBlock Text="{loc:T X0034}"
                    Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
-        <TextBlock x:Name="HwFansQ" Style="{StaticResource SetDesc}" TextWrapping="Wrap"/>
-        <ComboBox x:Name="HwFans" Style="{StaticResource Select}" HorizontalAlignment="Stretch"
+        <TextBlock x:Name="HwFansQ" FontWeight="SemiBold" Foreground="{DynamicResource TxtBrush}" FontSize="13" Style="{StaticResource SetDesc}" TextWrapping="Wrap"/>
+        <ComboBox x:Name="HwFans" Style="{StaticResource Select}" Tag="Survey" MinHeight="32" HorizontalAlignment="Stretch"
                   Margin="0,3,0,0" SelectionChanged="HwChoice_Changed"/>
-        <TextBox x:Name="HwFansOther" Visibility="Collapsed" Margin="0,3,0,0" Height="24" Padding="4,2"
+        <TextBox x:Name="HwFansOther" Visibility="Collapsed" Margin="0,3,0,0" Height="30" Padding="7,3"
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"/>
 
-        <TextBlock x:Name="HwLightsQ" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+        <TextBlock x:Name="HwLightsQ" FontWeight="SemiBold" Foreground="{DynamicResource TxtBrush}" FontSize="13" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,9,0,0"/>
         <StackPanel x:Name="HwLightsChecks" Margin="0,3,0,0"/>
-        <TextBox x:Name="HwLightsOther" Visibility="Collapsed" Margin="0,3,0,0" Height="24" Padding="4,2"
+        <TextBox x:Name="HwLightsOther" Visibility="Collapsed" Margin="0,3,0,0" Height="30" Padding="7,3"
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"/>
 
-        <TextBlock x:Name="HwKeyboardQ" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-        <ComboBox x:Name="HwKeyboard" Style="{StaticResource Select}" HorizontalAlignment="Stretch"
+        <TextBlock x:Name="HwKeyboardQ" FontWeight="SemiBold" Foreground="{DynamicResource TxtBrush}" FontSize="13" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,9,0,0"/>
+        <ComboBox x:Name="HwKeyboard" Style="{StaticResource Select}" Tag="Survey" MinHeight="32" HorizontalAlignment="Stretch"
                   Margin="0,3,0,0" SelectionChanged="HwChoice_Changed"/>
-        <TextBox x:Name="HwKeyboardOther" Visibility="Collapsed" Margin="0,3,0,0" Height="24" Padding="4,2"
+        <TextBox x:Name="HwKeyboardOther" Visibility="Collapsed" Margin="0,3,0,0" Height="30" Padding="7,3"
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"/>
 
-        <TextBlock x:Name="HwKeyboardColorQ" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,6,0,0"
+        <TextBlock x:Name="HwKeyboardColorQ" FontWeight="SemiBold" Foreground="{DynamicResource TxtBrush}" FontSize="13" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,9,0,0"
                    Visibility="Collapsed"/>
-        <ComboBox x:Name="HwKeyboardColor" Style="{StaticResource Select}" HorizontalAlignment="Stretch"
+        <ComboBox x:Name="HwKeyboardColor" Style="{StaticResource Select}" Tag="Survey" MinHeight="32" HorizontalAlignment="Stretch"
                   Margin="0,3,0,0" SelectionChanged="HwChoice_Changed" Visibility="Collapsed"/>
-        <TextBox x:Name="HwKeyboardColorOther" Visibility="Collapsed" Margin="0,3,0,0" Height="24" Padding="4,2"
+        <TextBox x:Name="HwKeyboardColorOther" Visibility="Collapsed" Margin="0,3,0,0" Height="30" Padding="7,3"
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"/>
 
-        <TextBlock x:Name="HwVendorFanQ" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-        <ComboBox x:Name="HwVendorFan" Style="{StaticResource Select}" HorizontalAlignment="Stretch"
+        <TextBlock x:Name="HwVendorFanQ" FontWeight="SemiBold" Foreground="{DynamicResource TxtBrush}" FontSize="13" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,9,0,0"/>
+        <ComboBox x:Name="HwVendorFan" Style="{StaticResource Select}" Tag="Survey" MinHeight="32" HorizontalAlignment="Stretch"
                   Margin="0,3,0,0" SelectionChanged="HwChoice_Changed"/>
-        <TextBox x:Name="HwVendorFanOther" Visibility="Collapsed" Margin="0,3,0,0" Height="24" Padding="4,2"
+        <TextBox x:Name="HwVendorFanOther" Visibility="Collapsed" Margin="0,3,0,0" Height="30" Padding="7,3"
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"/>
 
-        <TextBlock x:Name="HwGfxQ" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-        <ComboBox x:Name="HwGfx" Style="{StaticResource Select}" HorizontalAlignment="Stretch"
+        <TextBlock x:Name="HwGfxQ" FontWeight="SemiBold" Foreground="{DynamicResource TxtBrush}" FontSize="13" Style="{StaticResource SetDesc}" TextWrapping="Wrap" Margin="0,9,0,0"/>
+        <ComboBox x:Name="HwGfx" Style="{StaticResource Select}" Tag="Survey" MinHeight="32" HorizontalAlignment="Stretch"
                   Margin="0,3,0,0" SelectionChanged="HwChoice_Changed"/>
-        <TextBox x:Name="HwGfxOther" Visibility="Collapsed" Margin="0,3,0,0" Height="24" Padding="4,2"
+        <TextBox x:Name="HwGfxOther" Visibility="Collapsed" Margin="0,3,0,0" Height="30" Padding="7,3"
                  Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TxtBrush}"
                  BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"/>
 
-        <Button x:Name="HardwareSubmit" Content="{loc:T X0025}" Style="{StaticResource MiniButtonAccent}"
+        <Button x:Name="HardwareSubmit" Content="{loc:T X0025}" Style="{StaticResource MiniButtonAccent}" Template="{StaticResource ConsolePrimary}" MinHeight="32"
                 Click="HardwareSubmit_Click" Margin="0,8,0,0"
                 ToolTip="{loc:T X0024}"/>
       </StackPanel>
 
     </StackPanel>
+    </ScrollViewer>
   </Border>
 </Window>

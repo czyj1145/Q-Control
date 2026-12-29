@@ -35,7 +35,6 @@ public partial class AboutView
     //     以前它调 save:false 重新采一份，用户拿到的是"和发给我们的不一样"的另一份）。
 
     private bool _adoptBusy;
-    private bool _consoleLayout = false;
     private UiLanguage _captureLanguage = Loc.Current;
     private string _idleCaptureHint = Loc.TKey("X0087");
 
@@ -50,17 +49,15 @@ public partial class AboutView
         _idleCaptureHint = Loc.TKey("X0087");
         if (!_adoptBusy && _adoptText is null)
         {
-            var initial = _consoleLayout ? "待采集" : "还没采集过";
+            var initial = "待采集";
             if (AdoptState.Text == initial || AdoptState.Text == Loc.TranslateIn(UiLanguage.En, initial))
-                AdoptState.Text = _consoleLayout ? Loc.T(initial) : Loc.TKey("X0088");
+                AdoptState.Text = Loc.T(initial);
         }
 
-        if (_consoleLayout)
         {
             AdoptPrivacy.Text = Loc.T("完整采集会短暂切换性能档和背光并恢复。只读采集不写 EC。报告已脱敏。");
             AdoptPrivacy.ToolTip = Loc.TKey("X0078");
         }
-        else AdoptPrivacy.Text = Loc.TKey("X0078");
 
         for (var i = 0; i < _adoptSegs.Length; i++)
             _adoptSegs[i].ToolTip = Loc.TKey($"X{239 + i:D4}");
@@ -672,6 +669,7 @@ public partial class AboutView
         // 进度行只留"3/4 引导原厂"—— 否则同一句倒计时会在两行里各显示一遍。
         var guideStage = _adoptGuideExpected && shownStep == 3;
         var stageGoesToHint = guideStage && stage is { Length: > 0 };
+        AdoptProgressText.Visibility = Visibility.Visible;
         AdoptProgressText.Text = stageGoesToHint
             ? head
             : stage is { Length: > 0 }
@@ -741,7 +739,19 @@ public partial class AboutView
             seg.Opacity = 1;
         }
         _pulseStep = -1;
-        AdoptProgressBox.Visibility = Visibility.Collapsed;
+        {
+            AdoptProgressText.Visibility = Visibility.Collapsed;
+            AdoptSegGrid.ColumnDefinitions.Clear();
+            for (var i = 0; i < _adoptSegs.Length; i++)
+            {
+                AdoptSegGrid.ColumnDefinitions.Add(new ColumnDefinition());
+                var part = _adoptSegs[i];
+                Grid.SetColumn(part,i);
+                part.Margin = new Thickness(0,0,i == _adoptSegs.Length-1 ? 0 : 3,0);
+                part.Visibility = Visibility.Visible;
+                part.SetResourceReference(Border.BackgroundProperty,"LineHoverBrush");
+            }
+        }
         AdoptVendorButton.Visibility = Visibility.Collapsed;
         // 「结束」在操作行里（不在进度区）：进度区一收就得单独把它收掉，
         // 否则采集结束后这儿还留着一颗点了没反应的「结束」。
@@ -826,40 +836,13 @@ public partial class AboutView
         RefreshCaptureLanguage();
         AdoptTagBox.Style = (Style)FindResource(trusted ? "CardTag" : "CardTagWarn");
         AdoptTag.Style = (Style)FindResource(trusted ? "CardTagText" : "CardTagTextWarn");
-
-        if (trusted)
         {
-            AdoptTag.Text = Loc.T("已验证 · 报告可选");
-            AdoptDesc.Text = Loc.T("本机已标定。要回归对照就采一份：报告含 EC 原始应答与写入读回值。")
-                             + Loc.T("只看读数点「只读采集」。");
-            return;
+            ConsoleLayout.SetStatus(AdoptTagBox,AdoptTag,trusted);
+            var unsupported = !trusted && !verified && odm.IsNonQuanta;
+            AdoptTag.Text = trusted ? Loc.T("已验证") : unsupported ? Loc.T("不支持") : Loc.T("未适配");
+            AdoptDesc.Text = trusted ? Loc.T("本机已标定，可采集报告用于对照。")
+                : unsupported ? Loc.T($"{odm.Name} 模具不支持适配，无需采集。EC 已停用。")
+                : Loc.T("EC 已停用。采集后启用本机档案，重启生效。");
         }
-
-        // 综合判定明确不是广达（同方 / 比亚迪 / 蓝天 …）：这台不是广达模具，本程序不支持。
-        // 说清"是什么模具 + 支持范围"，免得用户按广达机的方式反复采集、提交无法适配的包。
-        // 只在"未适配"这一档提示：trusted 已排除；verified 未命中是广达家族内换牌，不适用。
-        if (!verified && odm.IsNonQuanta)
-        {
-            AdoptTag.Text = Loc.T("非广达模具 · 不支持");
-            AdoptDesc.Text = Loc.T("本机识别为") + Loc.T(odm.Name) + Loc.T("模具，不是广达模具。")
-                             + Loc.T("本程序仅支持广达 RW_GMWMI 机型，EC 读写保持关闭；")
-                             + Loc.T("温度与占用取自 CPU / 显卡自身传感器。这类机型无需采集，采集包也无法用于适配。");
-            return;
-        }
-
-        if (verified)
-        {
-            // 档案验过、但本机型号不在它的标定范围内：说"本机已标定"是假的（EC 全停）。
-            AdoptTag.Text = Loc.T("档案已验证 · 本机未命中");
-            AdoptDesc.Text = Loc.T("本机型号未落在该档案的标定范围内，EC 读写已停用，")
-                             + Loc.T("温度与占用取自 CPU / 显卡自身的传感器。")
-                             + Loc.T("点「一键采集」按本机实测生成档案，采完点「启用本机」重启生效。");
-            return;
-        }
-
-        AdoptTag.Text = Loc.T("未适配 · 需要这份报告");
-        AdoptDesc.Text = Loc.T("本机还没适配：温度取自 CPU 内部传感器，EC 写入关闭。点「一键采集」，")
-                         + Loc.T("照小窗在原厂里做几步，能确认的能力才打开，没证据的如实关掉。")
-                         + Loc.T("采完点「启用本机」重启生效。");
     }
 }

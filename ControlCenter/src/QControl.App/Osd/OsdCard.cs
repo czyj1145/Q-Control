@@ -46,11 +46,11 @@ internal static class OsdCard
     private const int CardMinW = 250;
     private const int CardPadX = 18;
     private const int BarW = 4;
-    private const int BarInset = 14;
+    private const int BarInset = 0;
     private const int Gap = 13;
     private const int Badge = 40;
-    private const int BadgeR = 11;
-    private const int CardR = 16;
+    private const int BadgeR = 0;
+    private const int CardR = 0;
     private const float TitleSz = 21f;
     private const float SubSz = 13.5f;
 
@@ -69,7 +69,7 @@ internal static class OsdCard
 
         var badge = Badge * s;
         var px = CardPadX * s;
-        var stripeX = px;
+        var stripeX = 0f;
         var badgeX = stripeX + BarW * s + Gap * s;
         var textX = badgeX + badge + Gap * s;
 
@@ -107,7 +107,7 @@ internal static class OsdCard
         c.FillRounded((int)MathF.Round(stripeX), (int)MathF.Round(barInset),
                       Math.Max(1, (int)MathF.Round(BarW * s)),
                       Math.Max(1, (int)MathF.Round(h - 2 * barInset)),
-                      BarW * s / 2f, accent.R, accent.G, accent.B, 255);
+                      0f, accent.R, accent.G, accent.B, 255);
 
         // ---- 图标徽章 ----
         var badgeBox = new RectangleF(badgeX, (h - badge) / 2f, badge, badge);
@@ -140,9 +140,19 @@ internal static class OsdCard
             DrawText(c, sub, SubSz * s, textX, h * 0.5f + 13.5f * s, sh, fg2);
 
         // ---- 1px 内描边（暗色是极淡的高光，浅色是界面那条分割线）----
-        c.StrokeRounded(0, 0, w, h, MathF.Max(1f, CardR * s - 1),
+        c.StrokeRounded(0, 0, w, h, 0f,
                         pal.Edge.R, pal.Edge.G, pal.Edge.B, pal.EdgeAlpha);
 
+        for (int i = 0; i < 5; i++)
+        {
+            float x = w - (8 + 5*i)*s;
+            c.StrokeLine(new PointF(x,5*s),new PointF(x-3*s,10*s),
+                         2*s,accent.R,accent.G,accent.B,220);
+        }
+        c.StrokeLine(new PointF(w-22*s,h-2*s),new PointF(w-2*s,h-2*s),
+                     2*s,accent.R,accent.G,accent.B,255);
+        c.StrokeLine(new PointF(w-2*s,h-12*s),new PointF(w-2*s,h-2*s),
+                     2*s,accent.R,accent.G,accent.B,255);
         return new CardBitmap(w, h, c.Buffer);
     }
 
@@ -375,42 +385,31 @@ internal static class OsdCard
             case "fnlock":      // 闭合的锁（Fn 锁开着）
             case "fnlock_off":  // 开口的锁（多媒体键优先）
             {
-                // 锁体
-                var body = new RectangleF(cx - h * 0.78f, cy - h * 0.05f, h * 1.56f, h * 1.15f);
-                StrokeRounded(c, body, 2.4f * s, stroke, accent, badgeBg);
-                // 锁梁：闭合时两端都落在锁体上，开口时右侧抬高并断开
-                var open = kind == "fnlock_off";
-                var arcCy = cy - h * 0.5f;
-                var arcW = h * 0.9f;
-                c.FillRounded((int)MathF.Round(cx - arcW / 2f), (int)MathF.Round(arcCy - h * 0.55f),
-                              Math.Max(2, (int)MathF.Round(arcW)),
-                              Math.Max(2, (int)MathF.Round(h * 0.6f)),
-                              arcW / 2f, r, g, b, 255);
-                c.FillRounded((int)MathF.Round(cx - arcW / 2f + stroke),
-                              (int)MathF.Round(arcCy - h * 0.55f + stroke),
-                              Math.Max(1, (int)MathF.Round(arcW - stroke * 2)),
-                              Math.Max(1, (int)MathF.Round(h * 0.6f)),
-                              arcW / 2f, badgeBg.R, badgeBg.G, badgeBg.B, 255);
-                if (open)
+                // 按 24 单位网格绘制，与总览的 Fn 字标共用比例。
+                PointF At(float x,float y) => new(cx+(x-12)*h/10,cy+(y-12)*h/10);
+                void Line(float x,float y,float endX,float endY,float width) =>
+                    c.StrokeLine(At(x,y),At(endX,endY),width,r,g,b,255);
+
+                var topLeft = At(3,10);
+                StrokeRounded(c,new RectangleF(topLeft.X,topLeft.Y,1.8f*h,1.2f*h),
+                              2*s,stroke,accent,badgeBg);
+                Line(7,10,7,7,stroke);
+                for (int i=0;i<16;i++)
                 {
-                    // 把弧的右腿切掉一截 = 开口
-                    c.FillRounded((int)MathF.Round(cx + arcW * 0.06f), (int)MathF.Round(arcCy - h * 0.6f),
-                                  Math.Max(2, (int)MathF.Round(arcW * 0.6f)),
-                                  Math.Max(1, (int)MathF.Round(h * 0.34f)),
-                                  0.6f, badgeBg.R, badgeBg.G, badgeBg.B, 255);
+                    float start = MathF.PI*i/16;
+                    float end = MathF.PI*(i+1)/16;
+                    Line(12-5*MathF.Cos(start),7-5*MathF.Sin(start),
+                         12-5*MathF.Cos(end),7-5*MathF.Sin(end),stroke);
                 }
-                else
-                {
-                    // 闭合：两条腿落到锁体上
-                    c.FillRounded((int)MathF.Round(cx - arcW / 2f + stroke), (int)MathF.Round(arcCy),
-                                  Math.Max(1, (int)MathF.Round(stroke)), Math.Max(1, (int)MathF.Round(h * 0.42f)),
-                                  0.4f, r, g, b, 255);
-                    c.FillRounded((int)MathF.Round(cx + arcW / 2f - stroke * 2), (int)MathF.Round(arcCy),
-                                  Math.Max(1, (int)MathF.Round(stroke)), Math.Max(1, (int)MathF.Round(h * 0.42f)),
-                                  0.4f, r, g, b, 255);
-                }
-                // 钥匙孔
-                c.FillEllipse(new PointF(cx, cy + h * 0.5f), h * 0.13f, r, g, b, 255);
+                if (kind == "fnlock") Line(17,7,17,10,stroke);
+                float ink = 1.35f*s;
+                Line(7.5f,19,7.5f,13,ink);
+                Line(7.5f,13,11,13,ink);
+                Line(7.5f,16,10.5f,16,ink);
+                Line(13,19,13,15,ink);
+                Line(13,16,15,15,ink);
+                Line(15,15,17,16,ink);
+                Line(17,16,17,19,ink);
                 break;
             }
             case "camera":      // 机身 + 镜头 + 顶部小凸起

@@ -28,13 +28,6 @@ internal sealed class UiPalette
     public required Color Acc2 { get; init; }
     public required Color Ok { get; init; }
 
-    /// <summary>
-    /// 「第二个绿」—— 历史曲线里 GPU 风扇那条线的颜色（CPU 风扇走 <see cref="Ok"/>）。
-    ///
-    /// 为什么不是纯绿：两个风扇的转速常年只差几十 RPM，两条线几乎重合；同色系里再挑一个
-    /// 偏向青的（暗 #2dd4bf / 亮 #0f8f86），配合**虚线**（HistoryChart 的 Dash）才分得开。
-    /// ⚠️ 与 HistoryChart.SeriesList 是同一个色号，改一处要改两处。
-    /// </summary>
     public required Color Ok2 { get; init; }
 
     public required Color Warn { get; init; }
@@ -42,14 +35,6 @@ internal sealed class UiPalette
     public required Color Rail { get; init; }
     public required Color Topbar { get; init; }
     public required Color RingTrack { get; init; }
-
-    /// <summary>
-    /// 环形仪表的内盘色（RingGauge.CoreBrush）—— 必须和 <see cref="RingTrack"/> 拉开明确色差，
-    /// 否则甜甜圈会糊成一个实心圆饼。
-    /// 深色取 Panel（比轨道暗 ⇒ 凹盘），浅色取 Panel2（比轨道亮 ⇒ 浅碟）。
-    /// ⚠️ 两端都写 Panel 会翻车：浅色下 Panel 是纯白、卡片也是白，环内看不出边界。
-    /// </summary>
-    public required Color RingCore { get; init; }
 
     /// <summary>卡片悬停时的描边（CSS: .card:hover border-color #2f3949 / #b7c4da）。</summary>
     public required Color LineHover { get; init; }
@@ -81,30 +66,6 @@ internal sealed class UiPalette
     /// <summary>选中态按钮上的文字色（暗色近黑 / 浅色纯白，见 <see cref="AccGradStart"/> 的注释）。</summary>
     public required Color OnAccText { get; init; }
 
-    /// <summary>背景流光（背景里那两团 radial-gradient，暗色 20%/16%、浅色 13%/16%）。</summary>
-    public required Color GlowPrimary { get; init; }
-    public required Color GlowSecondary { get; init; }
-
-    // ---------------------------------------------------------------- 背光页键位图
-    // KbDeck / KbKey 是三层里的外层两层；浅色下键区底要压深一档（#cbd6e8），
-    // 白键帽落在浅灰底上才读得出来（浅色直接用 Panel 当键区底，整块键盘会"浮在白纸上"）。
-
-    /// <summary>机身底盘（比卡片底更暗/更灰一档，三层里最里面那层）。</summary>
-    public required Color KbDeck { get; init; }
-
-    /// <summary>键帽填充（暗色 #1c2434 / 浅色纯白）。</summary>
-    public required Color KbKey { get; init; }
-
-    /// <summary>键盘底座（键帽所在的那块板）。</summary>
-    public required Color KbPad { get; init; }
-
-    /// <summary>
-    /// 键帽上字母的颜色。null = **跟着本区灯色走**（暗色）；浅色下必须钉成深色 ——
-    /// 键帽是白的，灯设成白色时就是"白底白字"，一个字母都看不见
-    /// （CSS: html[data-theme="light"] .kb-keytxt text{fill:#2b3448}）。
-    /// </summary>
-    public Color? KbKeyText { get; init; }
-
     public static readonly UiPalette Dark = new()
     {
         Bg = C("#0b0d12"),
@@ -115,7 +76,7 @@ internal sealed class UiPalette
         CardBottom = C(ThemeHex.DarkCardBottom),
         Line = C(ThemeHex.DarkLine),
         Txt = C(ThemeHex.DarkTxt),
-        Dim = C("#8b97ad"),
+        Dim = C("#afbbcf"),
         Acc = C(ThemeHex.DarkAcc),
         Acc2 = C("#7c5cff"),
         Ok = C("#39d98a"),
@@ -126,18 +87,12 @@ internal sealed class UiPalette
         Topbar = C("#0f121a"),
         RingTrack = C("#222a38"),
         SliderTrack = C("#2f3949"),
-        RingCore = C("#141821"),
         LineHover = C("#2f3949"),
         NavOnFill = A(77, 214, 255, 0x1a),
         NavOnBorder = A(77, 214, 255, 0x38),
         AccGradStart = C("#4dd6ff"),
         AccGradEnd = C("#7c5cff"),
         OnAccText = C("#0b0d12"),
-        GlowPrimary = A(124, 92, 255, 0x33),
-        GlowSecondary = A(77, 214, 255, 0x29),
-        KbDeck = C("#0d1016"),
-        KbKey = C("#1c2434"),
-        KbPad = C("#141821"),
     };
 
     public static readonly UiPalette Light = new()
@@ -170,19 +125,12 @@ internal sealed class UiPalette
         // ⚠️ 2026-11-28 再压一档：底色从 #eef2f9 降到 Panel #f4f7fc / Panel2 #e3e9f3 之后，
         //    原来的 #cbd5e5 空轨几乎和面板糊在一起（截图上只剩一颗孤立圆点），改 #b8c3d5。
         SliderTrack = C("#b8c3d5"),
-        RingCore = C("#e3e9f3"),
         LineHover = C("#a6b4c9"),
         NavOnFill = A(15, 134, 204, 0x1f),
         NavOnBorder = A(15, 134, 204, 0x4d),
         AccGradStart = C("#0c74b2"),
         AccGradEnd = C("#5c36e2"),
         OnAccText = C("#ffffff"),
-        GlowPrimary = A(124, 92, 255, 0x21),
-        GlowSecondary = A(77, 214, 255, 0x29),
-        KbDeck = C("#c2cde0"),
-        KbKey = C("#ffffff"),
-        KbPad = C("#cbd6e8"),
-        KbKeyText = C("#2b3448"),
     };
 
     /// <summary>
@@ -203,6 +151,19 @@ internal sealed class UiPalette
         res["DimBrush"] = Solid(Dim);
         res["AccBrush"] = Solid(Acc);
         res["Acc2Brush"] = Solid(Acc2);
+        // 新版按 HTML 的 color-mix 配比强调紫色读数和图表标记。
+        static Color Mix(Color a, Color b, double weight)
+        {
+            byte Blend(byte x,byte y) => (byte)Math.Round(x*(1-weight) + y*weight);
+            return Color.FromRgb(Blend(a.R,b.R),Blend(a.G,b.G),Blend(a.B,b.B));
+        }
+        var violet = this == Dark ? Mix(Acc2,Txt,.27) : Acc2;
+        res["ConsoleViolet"] = Solid(violet);
+        res["ConsoleVioletSoftBrush"] = Solid(WithAlpha(violet, 0x1e));
+        res["Ok2SoftBrush"] = Solid(WithAlpha(Ok2, 0x1e));
+        res["ConsoleSky"] = Solid(Mix(Acc,violet,.30));
+        res["ConsoleRose"] = Solid(Mix(Hot,violet,.26));
+        res["ConsoleTrack"] = Solid(this == Dark ? C("#39465c") : SliderTrack);
         res["OkBrush"] = Solid(Ok);
         res["Ok2Brush"] = Solid(Ok2);
         // 成功态徽章的淡底（更新完成卡片）：跟 WarnSoftBrush 同一个透明度口径。
@@ -216,24 +177,15 @@ internal sealed class UiPalette
         res["TopbarBrush"] = Solid(Topbar);
         res["RingTrackBrush"] = Solid(RingTrack);
         res["SliderTrackBrush"] = Solid(SliderTrack);
-        res["RingCoreBrush"] = Solid(RingCore);
         res["NavOnFillBrush"] = Solid(NavOnFill);
         res["NavOnBorderBrush"] = Solid(NavOnBorder);
         res["NavHoverBrush"] = Solid(Blend(Txt, Bg, 0.045));
-        res["LogoBrush"] = new LinearGradientBrush(Acc, Acc2, 45);
-        res["GlowPrimaryBrush"] = Radial(GlowPrimary);
-        res["GlowSecondaryBrush"] = Radial(GlowSecondary);
         res["AccSoftBrush"] = Solid(WithAlpha(Acc, 0x1a));
         // 紫调淡底：散热页「编辑中」那一档的底（CSS: rgba(124,92,255,.11)）
         res["Acc2SoftBrush"] = Solid(WithAlpha(Acc2, 0x1c));
         res["HotSoftBrush"] = Solid(WithAlpha(Hot, 0x24));
         res["AccGradBrush"] = new LinearGradientBrush(AccGradStart, AccGradEnd, 45);   // 135deg
         res["OnAccFgBrush"] = Solid(OnAccText);
-
-        // 背光页键位图的三层底色（键帽描边/文字由 KeyboardView 按各区灯色现画）
-        res["KbDeckBrush"] = Solid(KbDeck);
-        res["KbKeyBrush"] = Solid(KbKey);
-        res["KbPadBrush"] = Solid(KbPad);
 
         // 少数地方要的是 **Color** 不是 Brush（渐变 Stop、圆角条的描边）。
         // XAML 里 Color 属性的默认值类型是 Color，喂 Brush 会当场类型转换失败。
@@ -265,16 +217,6 @@ internal sealed class UiPalette
     private static SolidColorBrush Solid(Color c)
     {
         var b = new SolidColorBrush(c);
-        b.Freeze();
-        return b;
-    }
-
-    private static RadialGradientBrush Radial(Color c)
-    {
-        var b = new RadialGradientBrush(c, Color.FromArgb(0, c.R, c.G, c.B))
-        {
-            MappingMode = BrushMappingMode.RelativeToBoundingBox,
-        };
         b.Freeze();
         return b;
     }

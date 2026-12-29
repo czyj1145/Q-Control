@@ -29,10 +29,10 @@ internal static class UiBridgeCheck
                 != new string('x', id == 0 ? 70000 : id)) return 17;
         }
         var api = new LocalApi(null);
-        var sample = new LocalApi.HistoryPacket(3, 1, [new() { T = 3.5, CpuT = 60 }]);
+        var sample = new LocalApi.HistoryPacket(3, 1, [new() { T = 3.5, CpuT = 60, CpuUsage = 22.5, GpuUsage = 0 }]);
         var data = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(sample, UiBridge.Options);
         var history = System.Text.Json.JsonSerializer.Deserialize<LocalApi.HistoryPacket>(data, UiBridge.Options);
-        if (history is not { Version: 3, Keep: 1, Added: [{ T: 3.5, CpuT: 60, Fan: null }] }) return 12;
+        if (history is not { Version: 3, Keep: 1, Added: [{ T: 3.5, CpuT: 60, CpuUsage: 22.5, GpuUsage: 0, Fan: null }] }) return 12;
         var status = System.Text.Json.JsonSerializer.Deserialize(
             """{"Version":4,"Partial":false,"Frame":{"cpu":{"usage":32.5}}}""", UiSnapshotJson.Default.StatusPacket);
         if (status is not { Version: 4, Frame.Cpu.Usage: 32.5 }) return 13;
@@ -49,6 +49,8 @@ internal static class UiBridgeCheck
         node["fan_rpm_scale"] = 5500;
         node["ec_available"] = true;
         node["memory"] = new System.Text.Json.Nodes.JsonObject { ["percent"] = 42 };
+        node["network"] = System.Text.Json.Nodes.JsonNode.Parse("""{"recv_rate":500,"sent_rate":200}""");
+        node["disk_info"] = System.Text.Json.Nodes.JsonNode.Parse("""[{"used_bytes":45,"volume_bytes":200,"serial":"fixture"}]""");
         var cache = new LocalApi(null);
         var compact = cache.EncodeStatus(node, 0, true);
         if (cache.EncodeStatus(node, compact.Version, true).Frame != null) return 19;
@@ -57,8 +59,9 @@ internal static class UiBridgeCheck
         static LocalApi.StatusPacket? Decode(LocalApi.OutgoingStatus packet) =>
             System.Text.Json.JsonSerializer.Deserialize<LocalApi.StatusPacket>(
                 System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(packet, UiBridge.Options), UiBridge.Options);
-        if (Decode(compact)?.Frame is not { Cpu.Usage: 32.5, FanRpmScale: 5500, EcAvailable: true, Memory: null }
-            || Decode(full)?.Frame?.Memory?.Percent != 42) return 21;
+        if (Decode(compact)?.Frame is not { Cpu.Usage: 32.5, FanRpmScale: 5500, EcAvailable: true, Memory.Percent: 42,
+                Network: { RecvRate: 500, SentRate: 200 }, DiskInfo: [{ UsedBytes: 45, VolumeBytes: 200, Serial: null }] }
+            || Decode(full)?.Frame is not { Memory.Percent: 42, DiskInfo: [{ Serial: "fixture" }] }) return 21;
         if (UiBridge.InitialPreferences == null) return 9;
         api.PrepareWindow(null);
         if (UiBridge.InitialPreferences != null) return 10;
@@ -71,6 +74,11 @@ internal static class UiBridgeCheck
             if (frame.Status != null || frame.History != null || frame.ShowGuide ||
                 frame.Freshness != api.SnapshotFreshness || frame.Seconds != api.HistoryWindowSec || frame.HealNote != api.SelfHealNote) return 15;
         }
+        if (api.ReadProfileIdentity() != new LocalApi.ProfileIdentity(null,null,null)) return 23;
+        var lights = api.Lighting(null);
+        if (!lights.Zones.SequenceEqual(api.KbZoneAddrs) || lights.Preset.Zones.Length != lights.Zones.Length ||
+            api.Lighting("game").Editing != "game" || lights.Writable != api.BacklightWritable) return 22;
+        if (api.ShortcutState().FnLocked != null || api.CameraEnabled != null) return 17;
         if (api.HasState || api.Status(true) != null || api.History() != null) return 3;
         if (api.Post("/api/app/quit").Ok) return 4;
         try { UiBridge.Call<bool>("UnknownOperation"); return 5; }

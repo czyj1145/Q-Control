@@ -643,6 +643,11 @@ internal sealed partial class LocalApi
     /// 本机综合模具厂判定（整机厂 + 显卡 ODM）。**不触发八组硬件档案预热**，关于页用。
     /// 读不到给 Unknown，不抛给界面。
     /// </summary>
+    internal sealed record ProfileIdentity(string? Vendor,string? Product,string? Mold);
+    internal ProfileIdentity ReadProfileIdentity() => UiBridge.Connected
+        ? UiBridge.Call<ProfileIdentity>(nameof(ReadProfileIdentity))
+        : new(_state?.SystemVendor,_state?.SystemProduct,_state?.Current.Mold);
+
     public QControl.Core.Devices.MachineOdmInfo Odm()
         => UiBridge.Connected ? UiBridge.Call<QControl.Core.Devices.MachineOdmInfo>(nameof(Odm)) :
            _state?.CachedOdm() ?? new QControl.Core.Devices.MachineOdmInfo(null, QControl.Core.Devices.OdmVerdict.Unknown);
@@ -908,6 +913,25 @@ internal sealed partial class LocalApi
                                    syncLights, syncAll, power);
     }
 
+    // 页面创建、重载或切换档案时一次取齐。预览和鼠标移动只用本地数据。
+    internal sealed record LightingSnapshot(int[] Zones, IReadOnlyDictionary<string,int> Extras,
+        IReadOnlyList<int> Effects, bool BrightnessOnly, bool Writable, bool Trusted, bool HasModes,
+        bool Custom, string? Current, string Editing, BacklightPreset Preset,
+        bool OwnTimer, int Minutes, bool OnLock);
+
+    internal LightingSnapshot Lighting(string? editing)
+    {
+        if (UiBridge.Connected) return UiBridge.Call<LightingSnapshot>(nameof(Lighting), editing);
+        var custom = BacklightCustomOverride;
+        var current = PerfModeKey;
+        var key = BacklightModes.Key(editing) ??
+            (custom ? "custom" : BacklightModes.Key(current) ?? BacklightModes.Keys[0]);
+        var timer = ModeAutoOff(key);
+        return new(KbZoneAddrs,ExtraLightAddrs,EffectCodes,BacklightBrightnessOnly,BacklightWritable,
+            MachineTrusted,HasPerfModes,custom,current,key,SavedModeProfile(key) ?? SavedBacklight(),
+            timer.Own,timer.Minutes,timer.OnLock);
+    }
+
     /// <summary>
     /// 当前系统模式键（`office` / `game` / `beast`，读不到为 null）。
     /// 背光页据此标出"现在系统在哪一档"，与 <see cref="SavedModeProfile"/> 配合。
@@ -1130,6 +1154,34 @@ internal sealed partial class LocalApi
     public bool WinKeyLocked
         => UiBridge.Connected ? UiBridge.Call<bool>(nameof(WinKeyLocked)) :
            _state?.WinKeyLocked ?? false;
+
+    // 与摄像头写操作共用后端进程和设备枚举权限。未发现设备时不能显示为已关闭。
+    internal bool? CameraEnabled
+    {
+        get
+        {
+            if (UiBridge.Connected) return UiBridge.Call<bool?>(nameof(CameraEnabled));
+            if (_state is null) return null;
+            var camera = QControl.Hal.Sys.CameraSwitch.State();
+            return camera["ok"]?.GetValue<bool>() == true && camera["found"]?.GetValue<int>() > 0
+                ? camera["on"]?.GetValue<bool>() : null;
+        }
+    }
+
+    internal sealed record ShortcutSnapshot(bool WinLocked, bool? FnLocked, int CameraRevision);
+
+    // 纯内存，一次调用拿到按键状态。设备枚举仅在相机变更或低频校准时进行。
+    internal ShortcutSnapshot ShortcutState() => UiBridge.Connected
+        ? UiBridge.Call<ShortcutSnapshot>(nameof(ShortcutState))
+        : new(WinKeyLocked, _state?.FnLocked, QControl.Hal.Sys.CameraSwitch.Revision);
+
+    internal ActResult ToggleCamera()
+    {
+        if (UiBridge.Connected) return UiBridge.Call<ActResult>(nameof(ToggleCamera));
+        if (_state == null) return ActResult.Fail(Loc.T("后端未连接"));
+        var result = QControl.Hal.Sys.CameraSwitch.Toggle();
+        return new(result["ok"]?.GetValue<bool>() == true, result["error"]?.GetValue<string>(), result);
+    }
 
     /// <summary>
     /// model.json 解析失败的原因（null = 正常）。失败时后端保住上一份配置、拒绝写盘，

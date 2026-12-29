@@ -39,6 +39,8 @@
   },
   "network": {
     "rate": 123462.0,
+    "recv_rate": 106062.0,
+    "sent_rate": 17400.0,
     "recv_mb": 2163.7,
     "sent_mb": 532.1
   },
@@ -51,7 +53,8 @@
     },
     "vmem": {
       "percent": 63.8,
-      "used_gb": 20.1
+      "used_gb": 20.1,
+      "limit_gb": 31.5
     }
   },
   "ec_available": true,
@@ -96,6 +99,8 @@
       "bus": "NVMe",
       "media": "SSD",
       "size_gb": 954,
+      "used_bytes": 447750340608,
+      "volume_bytes": 1023275958272,
       "health": "健康",
       "firmware": "YM11D343",
       "serial": "EXAMPLE-DISK-SERIAL",

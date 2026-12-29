@@ -22,6 +22,7 @@
        UiTheme 只重灌 PaletteRes 那一份，所有引用者一起变。见 Ui/PaletteDictionary.cs。 -->
   <ResourceDictionary.MergedDictionaries>
     <ui:PaletteDictionary/>
+    <ResourceDictionary Source="Console.xaml"/>
   </ResourceDictionary.MergedDictionaries>
 
   <!-- ===================== 字体族（全站只在这里定义） =====================
@@ -36,43 +37,6 @@
   <FontFamily x:Key="UiFont">Microsoft YaHei UI, Segoe UI</FontFamily>
   <FontFamily x:Key="NumFont">Segoe UI, Microsoft YaHei UI</FontFamily>
   <FontFamily x:Key="MonoFont">Consolas, Microsoft YaHei UI</FontFamily>
-
-  <!-- ===================== 卡片 ===================== -->
-  <Style x:Key="CardBox" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource CardBrush}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
-    <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="14"/>
-    <!-- ⚠️ 13 是卡片内边距在 1050 宽下的实测值（12.6）。
-         写 16 会让卡内容整体窄 7px、卡头低 5px —— 卡面会显得局促。 -->
-    <Setter Property="Padding" Value="13"/>
-    <Style.Triggers>
-      <!-- 与 .card:hover 同一个观感：描边提亮一档。幅度刻意压小 —— 满屏都是可点的东西，
-           "跳起来"那种位移在控制面板里很吵。 -->
-      <Trigger Property="IsMouseOver" Value="True">
-        <Setter Property="BorderBrush" Value="{DynamicResource LineHoverBrush}"/>
-      </Trigger>
-    </Style.Triggers>
-  </Style>
-
-  <Style x:Key="CardHeader" TargetType="Grid">
-    <!-- 卡头高 25 + margin-bottom 9（实测） -->
-    <Setter Property="Margin" Value="0,0,0,9"/>
-  </Style>
-
-  <!-- 卡片标题图标：24x24 的图标几何缩进 16x16，描边 1.7（与 .card-h h2 .ico 同规格） -->
-  <Style x:Key="CardIcon" TargetType="Path">
-    <Setter Property="Width" Value="16"/>
-    <Setter Property="Height" Value="16"/>
-    <Setter Property="Stretch" Value="Uniform"/>
-    <Setter Property="Fill" Value="{x:Null}"/>
-    <Setter Property="Stroke" Value="{DynamicResource AccBrush}"/>
-    <Setter Property="StrokeThickness" Value="1.7"/>
-    <Setter Property="StrokeStartLineCap" Value="Round"/>
-    <Setter Property="StrokeEndLineCap" Value="Round"/>
-    <Setter Property="StrokeLineJoin" Value="Round"/>
-    <Setter Property="VerticalAlignment" Value="Center"/>
-  </Style>
 
   <Style x:Key="CardTitle" TargetType="TextBlock">
     <Setter Property="FontSize" Value="14"/>
@@ -92,6 +56,16 @@
     <Setter Property="HorizontalAlignment" Value="Right"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="MaxWidth" Value="320"/>
+  <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Background" Value="{DynamicResource AccSoftBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource AccBrush}"/>
+        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="BorderThickness" Value="3,0,0,0"/>
+        <Setter Property="Padding" Value="7,1"/>
+        <Setter Property="MinHeight" Value="24"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <Style x:Key="CardTagText" TargetType="TextBlock">
@@ -99,6 +73,13 @@
     <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
     <Setter Property="TextWrapping" Value="Wrap"/>
     <Setter Property="TextAlignment" Value="Right"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="HorizontalAlignment" Value="Center"/>
+        <Setter Property="TextAlignment" Value="Center"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- ===================== 键值行（.kv > div） ===================== -->
@@ -115,6 +96,13 @@
       <Trigger Property="IsMouseOver" Value="True">
         <Setter Property="BorderBrush" Value="{DynamicResource LineHoverBrush}"/>
       </Trigger>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+        <Setter Property="Padding" Value="4,5"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Margin" Value="0"/>
+      </DataTrigger>
     </Style.Triggers>
   </Style>
 
@@ -137,109 +125,13 @@
     <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
-  </Style>
-
-  <!-- ===================== 顶栏状态胶囊（.chip） =====================
-       ⚠️ 底色 Panel2 而不是 Panel：浅色主题的顶栏本身就是 #ffffff，Panel 也是纯白
-          ⇒ 五颗胶囊全变成"只有描边的空框"（2026-10-22 实测截图）。 -->
-  <Style x:Key="Chip" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
-    <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="20"/>
-    <Setter Property="Padding" Value="13,6"/>
-    <Setter Property="Margin" Value="8,0,0,0"/>
-    <Setter Property="VerticalAlignment" Value="Center"/>
-  </Style>
-
-  <Style x:Key="ChipLabel" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="12"/>
-    <Setter Property="FontWeight" Value="Medium"/>
-    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-    <Setter Property="VerticalAlignment" Value="Center"/>
-    <Setter Property="Margin" Value="0,0,8,0"/>
-  </Style>
-
-  <!-- 顶栏胶囊的值：与读数行的值**完全同规格**（14 / Tabular），所以直接 BasedOn。
-       ⚠️ 别再单独写一份字号：两处一旦各自漂移，顶栏和卡片里的数字就不是一个大小了。 -->
-  <Style x:Key="ChipValue" TargetType="TextBlock" BasedOn="{StaticResource KvValue}"/>
-
-  <!-- 警告态胶囊（需管理员 / 机型未适配）：红色描边 + 红字 -->
-  <Style x:Key="ChipWarn" TargetType="Border" BasedOn="{StaticResource Chip}">
-    <Setter Property="BorderBrush" Value="{DynamicResource HotBrush}"/>
-    <Setter Property="Background" Value="{DynamicResource HotSoftBrush}"/>
-  </Style>
-
-  <Style x:Key="ChipWarnText" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="11.5"/>
-    <Setter Property="Foreground" Value="{DynamicResource HotBrush}"/>
-    <Setter Property="VerticalAlignment" Value="Center"/>
-  </Style>
-
-  <!-- ===================== 侧栏导航项 ===================== -->
-  <!--
-    结构对齐 .nav-i：图标在上、文字在下，圆角 10，选中态 = 淡蓝底 + 蓝字 + 左边缘渐变竖条。
-    ⚠️ 悬停底色单独一层（Hover），不跟选中态抢 Background —— 两个 Trigger 写同一个
-       属性时，后触发的那个赢，鼠标移开就会把选中态擦掉（同名触发器互踩过）。
-  -->
-  <Style x:Key="NavItem" TargetType="ToggleButton">
-    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-    <Setter Property="Background" Value="Transparent"/>
-    <Setter Property="BorderBrush" Value="Transparent"/>
-    <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="Focusable" Value="False"/>
-    <!--
-      高度**不写死**，只给下限：内容本身就是 图标 21 + 间距 7 + 12px 文字 16 + 上下内边距 18 ≈ 62。
-      以前写 Height=58 比内容矮 2px，标签底部笔画贴着胶囊下沿（2026-10-22 用户报「字体被挡」）。
-      ⚠️ 想让胶囊变高就改这个下限或模板里的 ContentPresenter Margin，**别**再回到固定 Height：
-         字号/字体回退一变，固定值就又短了，而短了是静默裁字、看不出来。
-    -->
-    <Setter Property="MinHeight" Value="62"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="ToggleButton">
-          <Grid>
-            <!-- 选中态的淡蓝底单独一层（On），**放在 Bg 下面**：Bg 只有 1px 描边，
-             叠在上面会把描边盖掉。做成"层 + 透明度"而不是直接改 Background，
-             是为了能给它加过渡 —— 直接改 Background 会撞上 TemplateBinding
-             传进来的冻结画笔（冻结对象不能动画，一跑就抛）。 -->
-            <Border x:Name="On" CornerRadius="10" Opacity="0"
-                    Background="{DynamicResource NavOnFillBrush}"/>
-            <Border x:Name="Bg" CornerRadius="10" BorderThickness="1"
-                    Background="{TemplateBinding Background}"
-                    BorderBrush="{TemplateBinding BorderBrush}"/>
-            <Border x:Name="Hover" CornerRadius="10" Opacity="0"
-                    Background="{DynamicResource NavHoverBrush}"/>
-            <Border x:Name="Bar" Width="3" Height="24" Opacity="0" Margin="-10,0,0,0"
-                    HorizontalAlignment="Left" CornerRadius="0,3,3,0">
-              <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                  <GradientStop Color="{DynamicResource AccColor}" Offset="0"/>
-                  <GradientStop Color="{DynamicResource Acc2Color}" Offset="1"/>
-                </LinearGradientBrush>
-              </Border.Background>
-            </Border>
-            <ContentPresenter Margin="2,9" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-          </Grid>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
-              <Setter TargetName="Hover" Property="Opacity" Value="1"/>
-            </Trigger>
-            <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Bg" Property="BorderBrush" Value="{DynamicResource NavOnBorderBrush}"/>
-              <Setter TargetName="Bar" Property="Opacity" Value="1"/>
-              <Setter Property="Foreground" Value="{DynamicResource AccBrush}"/>
-              <!-- 只有 Setter、没有 Storyboard（2026-10-28 用户要求删掉全部装饰过渡）：
-                   选中底色 / 左侧竖条都是**瞬时**到位。以前这里还有一条 150ms 淡入，
-                   作用是"从别的项切过来时看得见"；动效删了之后靠顶栏与内容瞬时切换，
-                   不再需要它 —— 别再往这里加动画。 -->
-              <Setter TargetName="On" Property="Opacity" Value="1"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="FontFamily" Value="Bahnschrift, Microsoft YaHei UI"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontSize" Value="13"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- 侧栏底部那颗「白天/黑夜」：跟导航项同一个长相，但**不是** ToggleButton
@@ -262,7 +154,7 @@
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
+              <Setter Property="Foreground" Value="{DynamicResource OnAccFgBrush}"/>
               <Setter TargetName="Hover" Property="Opacity" Value="1"/>
             </Trigger>
           </ControlTemplate.Triggers>
@@ -288,12 +180,12 @@
             <Border Background="{TemplateBinding Background}"/>
             <!-- 悬停底色单独一层：直接改 Background 会撞上 TemplateBinding 传进来的
                  冻结画笔（冻结对象不能动画），所以做成"层 + 透明度过渡"。 -->
-            <Border x:Name="Hover" Opacity="0" Background="{DynamicResource NavHoverBrush}"/>
+            <Border x:Name="Hover" Opacity="0" Background="{DynamicResource AccBrush}"/>
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
+              <Setter Property="Foreground" Value="{DynamicResource OnAccFgBrush}"/>
               <Setter TargetName="Hover" Property="Opacity" Value="1"/>
             </Trigger>
           </ControlTemplate.Triggers>
@@ -321,23 +213,6 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
-  </Style>
-
-  <!-- ===================== 图例 ===================== -->
-  <Style x:Key="LegendBar" TargetType="Border">
-    <Setter Property="Width" Value="12"/>
-    <Setter Property="Height" Value="3"/>
-    <Setter Property="CornerRadius" Value="2"/>
-    <Setter Property="VerticalAlignment" Value="Center"/>
-    <Setter Property="Margin" Value="0,0,6,0"/>
-  </Style>
-
-  <Style x:Key="LegendText" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="11"/>
-    <Setter Property="FontWeight" Value="Medium"/>
-    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-    <Setter Property="VerticalAlignment" Value="Center"/>
-    <Setter Property="Margin" Value="0,0,14,0"/>
   </Style>
 
   <!-- ======================================================================
@@ -399,35 +274,24 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+  <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Template" Value="{StaticResource ConsoleChoice}"/>
+        <Setter Property="Padding" Value="6,5"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- 显卡模式那排：图标更大、内边距更松（.gfx3 button） -->
   <Style x:Key="GfxCard" TargetType="ctrl:CardButton" BasedOn="{StaticResource ModeCard}">
     <!-- 显卡按钮实测：138×74、padding 11px 10px -->
     <Setter Property="Padding" Value="10,11"/>
-  </Style>
-
-  <!-- 按钮里那行说明小字：**跟着按钮前景走**（选中时按钮转深/白字，小字自动跟上）。
-       ⚠️ 说明小字绑 Foreground：深浅主题只写一套，别再按主题各写一条硬编码颜色。 -->
-  <Style x:Key="CardButtonSub" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="10.5"/>
-    <!-- 取 0.82：浅色下 Txt(近黑)×0.72 只有 #4d5462，比 Dim 还淡，成了全页最弱的
-         一档小字；0.82 落在 Dim 同一段，暗色下也不刺眼。 -->
-    <Setter Property="Opacity" Value="0.82"/>
-    <Setter Property="TextAlignment" Value="Center"/>
-    <Setter Property="TextWrapping" Value="Wrap"/>
-    <Setter Property="Margin" Value="0,2,0,0"/>
-    <Setter Property="Foreground"
-            Value="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType=Button}}"/>
-  </Style>
-
-  <Style x:Key="CardButtonName" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="13"/>
-    <Setter Property="FontWeight" Value="SemiBold"/>
-    <Setter Property="TextAlignment" Value="Center"/>
-    <Setter Property="Margin" Value="0,3,0,0"/>
-    <Setter Property="Foreground"
-            Value="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType=Button}}"/>
+  <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Template" Value="{StaticResource ConsoleChoice}"/>
+        <Setter Property="Padding" Value="6,5"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <Style x:Key="HintText" TargetType="TextBlock">
@@ -491,6 +355,11 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Template" Value="{StaticResource ConsoleButton}"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- 当前电源计划：描边与淡底都走强调色（.plan.on） -->
@@ -535,6 +404,18 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+  <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Padding" Value="10,3"/>
+        <Setter Property="MinHeight" Value="28"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="FontFamily" Value="Microsoft YaHei UI, Segoe UI"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="Template" Value="{StaticResource ConsoleButton}"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- 「复位」这类：悬停转红（button.danger） -->
@@ -558,6 +439,12 @@
     <Setter Property="Background" Value="{DynamicResource AccGradBrush}"/>
     <Setter Property="Foreground" Value="{DynamicResource OnAccFgBrush}"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Template" Value="{StaticResource ConsolePrimary}"/>
+        <Setter Property="Background" Value="{DynamicResource AccBrush}"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- 确认框里的主操作（button.on 同款渐变，但可点：这是"选它"而不是"已选中"） -->
@@ -587,6 +474,12 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Template" Value="{StaticResource ConsolePrimary}"/>
+        <Setter Property="Background" Value="{DynamicResource AccBrush}"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <Style x:Key="DialogGhostButton" TargetType="Button" BasedOn="{StaticResource MiniButton}">
@@ -656,6 +549,11 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Template" Value="{StaticResource ConsoleRange}"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- ===================== 提示条（toast） ===================== -->
@@ -666,6 +564,11 @@
     <Setter Property="CornerRadius" Value="20"/>
     <Setter Property="Padding" Value="16,8"/>
     <Setter Property="MaxWidth" Value="620"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="CornerRadius" Value="0"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- ===================== 模态确认框 =====================
@@ -683,6 +586,11 @@
     <Setter Property="MinWidth" Value="300"/>
     <Setter Property="HorizontalAlignment" Value="Center"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="CornerRadius" Value="0"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <Style x:Key="DialogTitle" TargetType="TextBlock">
@@ -704,6 +612,7 @@
        WPF 自带 CheckBox 在深色底下是系统画的白框，跟这套界面不是一路货，整块换掉：
        15px 圆角方框 + 主色渐变填充 + 对勾。⚠️ 勾与框都要 IsHitTestVisible=False，
        否则点在勾上不触发勾选（点的是 Path 不是 CheckBox）。 -->
+  <CornerRadius x:Key="DialogCheckRadius">4</CornerRadius>
   <Style x:Key="DialogCheck" TargetType="CheckBox">
     <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
     <Setter Property="Cursor" Value="Hand"/>
@@ -716,7 +625,7 @@
               <ColumnDefinition Width="Auto"/>
               <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <Border x:Name="Box" Width="16" Height="16" CornerRadius="4"
+            <Border x:Name="Box" Width="16" Height="16" CornerRadius="{DynamicResource DialogCheckRadius}"
                     BorderThickness="1" VerticalAlignment="Top" Margin="0,2,0,0"
                     Background="{DynamicResource Panel2Brush}"
                     BorderBrush="{DynamicResource DimBrush}"
@@ -730,6 +639,9 @@
             <ContentPresenter Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center"/>
           </Grid>
           <ControlTemplate.Triggers>
+            <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+              <Setter TargetName="Box" Property="CornerRadius" Value="0"/>
+            </DataTrigger>
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccGradBrush}"/>
               <Setter TargetName="Box" Property="BorderBrush" Value="Transparent"/>
@@ -751,12 +663,30 @@
   <!-- 状态标签的三种语气（.tag.warn / .tag.ok / .tag.hot）：只换描边与字色 -->
   <Style x:Key="CardTagWarn" TargetType="Border" BasedOn="{StaticResource CardTag}">
     <Setter Property="BorderBrush" Value="{DynamicResource WarnBrush}"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="BorderBrush" Value="{DynamicResource WarnBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource WarnSoftBrush}"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
   <Style x:Key="CardTagOk" TargetType="Border" BasedOn="{StaticResource CardTag}">
     <Setter Property="BorderBrush" Value="{DynamicResource OkBrush}"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="BorderBrush" Value="{DynamicResource OkBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource OkSoftBrush}"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
   <Style x:Key="CardTagHot" TargetType="Border" BasedOn="{StaticResource CardTag}">
     <Setter Property="BorderBrush" Value="{DynamicResource HotBrush}"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="BorderBrush" Value="{DynamicResource HotBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource HotSoftBrush}"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
   <Style x:Key="CardTagTextWarn" TargetType="TextBlock" BasedOn="{StaticResource CardTagText}">
     <Setter Property="Foreground" Value="{DynamicResource WarnBrush}"/>
@@ -797,6 +727,13 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Width" Value="35"/>
+        <Setter Property="Height" Value="20"/>
+        <Setter Property="Template" Value="{StaticResource ConsoleSwitch}"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- 「手动风扇控制」那块：虚线圆角框（CSS: .lock）。
@@ -865,6 +802,12 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+  <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Template" Value="{StaticResource ConsoleChoice}"/>
+        <Setter Property="Padding" Value="6,5"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- 温度保护横幅（.alarm）：红字 + 红框 + 淡红底 -->
@@ -875,6 +818,11 @@
     <Setter Property="CornerRadius" Value="10"/>
     <Setter Property="Padding" Value="12,8"/>
     <Setter Property="Margin" Value="0,10,0,0"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="CornerRadius" Value="0"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <Style x:Key="AlarmText" TargetType="TextBlock">
@@ -896,6 +844,9 @@
       <Trigger Property="IsMouseOver" Value="True">
         <Setter Property="BorderBrush" Value="{DynamicResource LineHoverBrush}"/>
       </Trigger>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="CornerRadius" Value="0"/>
+      </DataTrigger>
     </Style.Triggers>
   </Style>
 
@@ -935,6 +886,11 @@
     <Setter Property="Margin" Value="0,0,6,0"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="Background" Value="{DynamicResource AccSoftBrush}"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="CornerRadius" Value="0"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <Style x:Key="SlotFlagEdit" TargetType="Border" BasedOn="{StaticResource SlotFlag}">
@@ -974,6 +930,13 @@
       <Trigger Property="IsMouseOver" Value="True">
         <Setter Property="BorderBrush" Value="{DynamicResource LineHoverBrush}"/>
       </Trigger>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+        <Setter Property="Padding" Value="4,5"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Margin" Value="0"/>
+      </DataTrigger>
     </Style.Triggers>
   </Style>
 
@@ -982,6 +945,11 @@
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="FontSize" Value="13"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <Style x:Key="SetDesc" TargetType="TextBlock">
@@ -991,21 +959,11 @@
     <Setter Property="Margin" Value="0,3,0,0"/>
     <Setter Property="TextWrapping" Value="Wrap"/>
     <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-  </Style>
-
-  <!-- 分段选择（.seg）：两个互斥选项装在一个小胶囊里。
-       外层是描边容器，内部按钮用 SegButton（CardButton 子类，选中态走 IsOn）。
-
-       ⚠️ 底色是 Panel2（与 KvRow / CapBox / CfgSliderBox 同一个）。原来用 Panel：
-          深色下 Panel #141821 与 Panel2 #1b2130 只差一点点，看不出来；浅色下
-          Panel 是**纯白**，落在白卡上就是"白上白" ⇒ 只剩一根 1px 描边，同一个页面里
-          有的盒子是实心灰、有的像空框（2026-10-22 用户说的"浅色细节对比弱"就是这个）。 -->
-  <Style x:Key="SegBox" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
-    <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="10"/>
-    <Setter Property="Padding" Value="2"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="FontSize" Value="12"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <Style x:Key="SegButton" TargetType="ctrl:CardButton">
@@ -1050,6 +1008,12 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+  <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Template" Value="{StaticResource ConsoleChoice}"/>
+        <Setter Property="Padding" Value="6,5"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- ======================================================================
@@ -1059,6 +1023,7 @@
        放一起很扎眼，所以整块换模板：一个圆角框 + 右侧箭头 + Popup 里自绘列表。
        ⚠️ 轨道上的 ToggleButton 必须是**透明覆盖层**：它负责开合下拉，
           视觉全交给下面那个 Border（否则两套边框会互相透出来）。 -->
+  <CornerRadius x:Key="SelectItemRadius">7</CornerRadius>
   <Style x:Key="SelectItem" TargetType="ComboBoxItem">
     <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
     <Setter Property="FontSize" Value="11.5"/>
@@ -1067,7 +1032,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="ComboBoxItem">
-          <Border x:Name="Bg" CornerRadius="7" Background="Transparent"
+          <Border x:Name="Bg" CornerRadius="{DynamicResource SelectItemRadius}" Background="Transparent"
                   Padding="{TemplateBinding Padding}">
             <ContentPresenter/>
           </Border>
@@ -1116,7 +1081,7 @@
                   VerticalAlignment="Center" Margin="0,0,11,0" IsHitTestVisible="False"/>
             <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Bottom"
                    IsOpen="{TemplateBinding IsDropDownOpen}" StaysOpen="False">
-              <Border Background="{DynamicResource PanelBrush}"
+              <Border x:Name="Menu" Background="{DynamicResource PanelBrush}"
                       BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
                       CornerRadius="10" Padding="4" Margin="0,4,0,0"
                       MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
@@ -1127,6 +1092,15 @@
             </Popup>
           </Grid>
           <ControlTemplate.Triggers>
+            <Trigger Property="Tag" Value="Survey">
+              <Setter TargetName="Frame" Property="CornerRadius" Value="0"/>
+              <Setter TargetName="Menu" Property="CornerRadius" Value="0"/>
+            </Trigger>
+            <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+              <Setter TargetName="Frame" Property="CornerRadius" Value="0"/>
+              <Setter TargetName="Menu" Property="CornerRadius" Value="0"/>
+              <Setter TargetName="Menu" Property="Padding" Value="2"/>
+            </DataTrigger>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource AccBrush}"/>
             </Trigger>
@@ -1137,17 +1111,12 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
-  </Style>
-
-  <!-- 曲线点位小盒子（.fcp）：≥[40]°C → [30]% × -->
-  <Style x:Key="PointBox" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
-    <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="8"/>
-    <!-- 实测 .fcp：padding 4px 8px / 高 33 / 宽 182 -->
-    <Setter Property="Padding" Value="8,4"/>
-    <Setter Property="Margin" Value="0,0,6,6"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Height" Value="31"/>
+        <Setter Property="FontSize" Value="13"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <Style x:Key="PointLabel" TargetType="TextBlock">
@@ -1172,13 +1141,16 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="TextBox">
-          <Border CornerRadius="5" BorderThickness="{TemplateBinding BorderThickness}"
+          <Border x:Name="Input" CornerRadius="5" BorderThickness="{TemplateBinding BorderThickness}"
                   Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}">
             <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
                           VerticalAlignment="Center"/>
           </Border>
           <ControlTemplate.Triggers>
+            <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+              <Setter TargetName="Input" Property="CornerRadius" Value="0"/>
+            </DataTrigger>
             <Trigger Property="IsFocused" Value="True">
               <Setter Property="BorderBrush" Value="{DynamicResource AccBrush}"/>
             </Trigger>
@@ -1236,6 +1208,12 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+  <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Template" Value="{StaticResource ConsoleChoice}"/>
+        <Setter Property="Padding" Value="6,5"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- 灯效按钮（.kb-eff）：竖排「图标 + 名称」。
@@ -1284,6 +1262,12 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+  <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="Template" Value="{StaticResource ConsoleChoice}"/>
+        <Setter Property="Padding" Value="6,5"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- 灯效按钮里的图标与文字（颜色跟着按钮 Foreground 走，选中自动转 OnAcc 字） -->
@@ -1309,82 +1293,6 @@
             Value="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType=Button}}"/>
   </Style>
 
-  <!-- 预设纯色圆点（.kb-pure：24 圆、选中外圈两道） -->
-  <Style x:Key="KbPure" TargetType="ctrl:CardButton">
-    <Setter Property="Width" Value="24"/>
-    <Setter Property="Height" Value="24"/>
-    <Setter Property="Margin" Value="0,0,8,8"/>
-    <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="Focusable" Value="False"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="ctrl:CardButton">
-          <Grid>
-            <Ellipse x:Name="Ring" StrokeThickness="2" Stroke="Transparent" Margin="-3"/>
-            <Ellipse x:Name="Dot" StrokeThickness="1"
-                     Stroke="{DynamicResource LineBrush}"
-                     Fill="{TemplateBinding Background}"/>
-            <Ellipse x:Name="Press" StrokeThickness="0" Opacity="0" IsHitTestVisible="False"
-                     Fill="{DynamicResource TxtBrush}"/>
-          </Grid>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Dot" Property="Stroke" Value="{DynamicResource TxtBrush}"/>
-            </Trigger>
-            <!-- 选中：外圈一道强调色（与圆心之间靠 Margin 留出底色缝） -->
-            <Trigger Property="IsOn" Value="True">
-              <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource AccBrush}"/>
-            </Trigger>
-            <Trigger Property="IsPressed" Value="True">
-              <Setter TargetName="Press" Property="Opacity" Value="0.16"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <!-- 背光页顶部三格里的图标按钮（「恢复默认」）：无底框、只有图标，
-       与旁边两颗开关同一套"控件在上、文字在下"的排法（文字由 KbCellText 出）。
-       别给它加边框：三格里只有它有框的话，一眼看过去像"三格里有一格坏了"。 -->
-  <Style x:Key="KbGhost" TargetType="ctrl:CardButton">
-    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-    <Setter Property="Background" Value="Transparent"/>
-    <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="Focusable" Value="False"/>
-    <Setter Property="Width" Value="34"/>
-    <Setter Property="Height" Value="24"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="ctrl:CardButton">
-          <Border x:Name="Bg" CornerRadius="7" Background="{TemplateBinding Background}">
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Bg" Property="Background" Value="{DynamicResource Panel2Brush}"/>
-              <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
-            </Trigger>
-            <Trigger Property="IsPressed" Value="True">
-              <Setter TargetName="Bg" Property="Background" Value="{DynamicResource Panel2Brush}"/>
-            </Trigger>
-            <Trigger Property="IsEnabled" Value="False">
-              <Setter Property="Opacity" Value="0.45"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <!-- 三格下方的说明文字（灯光 / 神光同步 / 恢复默认） -->
-  <Style x:Key="KbCellText" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="11"/>
-    <Setter Property="HorizontalAlignment" Value="Center"/>
-    <Setter Property="Margin" Value="0,7,0,0"/>
-    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-  </Style>
-
   <!-- 模式按钮（左栏底部那排）里的名字与状态行：颜色都跟着按钮 Foreground 走，
        选中时自动转成 OnAcc 字（与 KbEffText 同一条规矩）。 -->
   <Style x:Key="KbModeText" TargetType="TextBlock">
@@ -1404,70 +1312,6 @@
             Value="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType=Button}}"/>
   </Style>
 
-  <!-- 色盘外壳（.kb-view 那种"描边 + 淡底"的容器，色盘与纯色板都装在里面） -->
-  <Style x:Key="KbBoard" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
-    <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="12"/>
-    <!-- 键盘区 padding 实测：856 高下 10.3（clamp(6px,1.2vh,16px)） -->
-    <Setter Property="Padding" Value="10"/>
-  </Style>
-
-  <!-- ======================================================================
-     系统页
-     ====================================================================== -->
-
-  <!-- 存储卡里每块盘（.drive）：panel2 盒 + 头一行（型号/容量）+ 若干暗字行 -->
-  <Style x:Key="DriveBox" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
-    <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="9"/>
-    <!-- 实测 .drive：padding 8px 11px -->
-    <Setter Property="Padding" Value="11,8"/>
-    <Setter Property="Margin" Value="0,0,0,6"/>
-    <Style.Triggers>
-      <Trigger Property="IsMouseOver" Value="True">
-        <Setter Property="BorderBrush" Value="{DynamicResource LineHoverBrush}"/>
-      </Trigger>
-    </Style.Triggers>
-  </Style>
-
-  <Style x:Key="DriveHead" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="11.5"/>
-    <Setter Property="FontWeight" Value="Medium"/>
-    <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
-    <Setter Property="VerticalAlignment" Value="Center"/>
-    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
-  </Style>
-
-  <Style x:Key="DriveSize" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="11.5"/>
-    <Setter Property="FontWeight" Value="Medium"/>
-    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-    <Setter Property="VerticalAlignment" Value="Center"/>
-    <Setter Property="Margin" Value="10,0,0,0"/>
-  </Style>
-
-  <!-- 盘上的暗字行（.dm：10.5px / 行高 15；值比标签亮，用 Run 拼） -->
-  <Style x:Key="DriveMeta" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="10.5"/>
-    <Setter Property="LineHeight" Value="15"/>
-    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-    <Setter Property="TextWrapping" Value="Wrap"/>
-    <Setter Property="Margin" Value="0,4,0,0"/>
-  </Style>
-
-  <!-- 机型配置：「可写」徽章（.mcol em.rw）；原「运行配置」小标题已并入卡头单行 -->
-  <Style x:Key="RwTag" TargetType="Border">
-    <Setter Property="BorderBrush" Value="{DynamicResource AccBrush}"/>
-    <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="5"/>
-    <Setter Property="Padding" Value="6,1"/>
-    <Setter Property="VerticalAlignment" Value="Center"/>
-  </Style>
-
   <!-- 可写/只写徽章的字（10 / Acc）：与风扇曲线槽位的「编辑」徽章同一规格。 -->
   <Style x:Key="RwTagText" TargetType="TextBlock" BasedOn="{StaticResource SlotFlagText}"/>
 
@@ -1483,26 +1327,10 @@
       <Trigger Property="IsMouseOver" Value="True">
         <Setter Property="BorderBrush" Value="{DynamicResource LineHoverBrush}"/>
       </Trigger>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="CornerRadius" Value="0"/>
+      </DataTrigger>
     </Style.Triggers>
-  </Style>
-
-  <Style x:Key="CfgSliderLabel" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="11.5"/>
-    <Setter Property="FontWeight" Value="Medium"/>
-    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-    <Setter Property="Margin" Value="0,0,0,7"/>
-  </Style>
-
-  <!-- ======================================================================
-     硬件页 —— 扁平规格表，一组一行
-     ====================================================================== -->
-
-  <!-- 顶部系统横幅里的系统全名（.hw-os>b：clamp(16,1.45vw,19) ≈ 17 @1050） -->
-  <Style x:Key="HwOsTitle" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="17"/>
-    <Setter Property="FontWeight" Value="SemiBold"/>
-    <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
-    <Setter Property="TextWrapping" Value="Wrap"/>
   </Style>
 
   <!-- 这一组的主型号（.hw-hero：15px / 500 字重 / 最亮） -->
@@ -1547,125 +1375,6 @@
     <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
   </Style>
 
-  <!-- 分组徽标里的图标：**白色**（暗色主题下徽标是实心彩块）。
-       浅色主题在 code-behind 里换成深色（.hw-badge 的白天补丁）。 -->
-  <Style x:Key="HwBadgeIcon" TargetType="Path">
-    <Setter Property="Width" Value="19"/>
-    <Setter Property="Height" Value="19"/>
-    <Setter Property="Stretch" Value="Uniform"/>
-    <Setter Property="StrokeThickness" Value="1.8"/>
-    <Setter Property="Stroke" Value="#FFFFFF"/>
-    <Setter Property="StrokeLineJoin" Value="Round"/>
-    <Setter Property="StrokeStartLineCap" Value="Round"/>
-    <Setter Property="StrokeEndLineCap" Value="Round"/>
-    <Setter Property="HorizontalAlignment" Value="Center"/>
-    <Setter Property="VerticalAlignment" Value="Center"/>
-  </Style>
-
-  <!-- 右上「本机档案」统计盒（.hw-stat） -->
-  <Style x:Key="HwStatBox" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
-    <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="11"/>
-    <Setter Property="Padding" Value="13,10"/>
-    <Setter Property="MinWidth" Value="180"/>
-    <Setter Property="HorizontalAlignment" Value="Right"/>
-    <Setter Property="VerticalAlignment" Value="Top"/>
-  </Style>
-
-  <Style x:Key="HwStatLabel" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="12"/>
-    <Setter Property="FontWeight" Value="Medium"/>
-    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-  </Style>
-
-  <Style x:Key="HwStatValue" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="14.5"/>
-    <Setter Property="FontWeight" Value="SemiBold"/>
-    <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
-    <Setter Property="Margin" Value="0,2,0,0"/>
-  </Style>
-
-  <Style x:Key="HwStatSub" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="11"/>
-    <Setter Property="FontWeight" Value="Medium"/>
-    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-    <Setter Property="Margin" Value="0,1,0,0"/>
-  </Style>
-
-  <!-- ======================================================================
-     关于页
-     ====================================================================== -->
-
-  <!-- 作者头像（.author-logo：46×46 渐变圆角方 + 深字） -->
-  <!-- ⚠️ AuthorLogo 里现在放的是应用标志位图（Assets/qcontrol-mark.png），
-       原来那个「星」字的 AuthorLogoText 样式随 2026-11-17 的改动一起删掉了。 -->
-  <Style x:Key="AuthorLogo" TargetType="Border">
-    <Setter Property="Width" Value="46"/>
-    <Setter Property="Height" Value="46"/>
-    <Setter Property="CornerRadius" Value="13"/>
-    <Setter Property="Background" Value="{DynamicResource LogoBrush}"/>
-  </Style>
-
-  <!-- 作者卡头像右边的大字行（「Q-Control」）。比正文大一档、SemiBold，
-       和「应用信息」卡的版本号（15 / SemiBold）一个量级，但这里是品牌名所以再大 1。 -->
-  <Style x:Key="AuthorTitle" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="16"/>
-    <Setter Property="FontWeight" Value="SemiBold"/>
-    <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
-  </Style>
-
-  <!-- AuthorName（署名那行 14.5 / SemiBold）随「去掉隐星署名」一起删了（2026-11-17）。 -->
-  <Style x:Key="AuthorDesc" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="11.5"/>
-    <Setter Property="FontWeight" Value="Medium"/>
-    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-    <Setter Property="Margin" Value="0,4,0,0"/>
-    <Setter Property="TextWrapping" Value="Wrap"/>
-  </Style>
-
-  <!-- 主页按钮（.lnkbtn）：是链接不是普通按钮，禁用态（地址待补充）单独降透明度 -->
-  <Style x:Key="LinkButton" TargetType="Button">
-    <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
-    <Setter Property="FontWeight" Value="Medium"/>
-    <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
-    <Setter Property="BorderThickness" Value="1"/>
-    <!-- ⚠️ Button 自己没有 CornerRadius（那是 Border 的属性），圆角写在模板里 -->
-    <Setter Property="Padding" Value="12,7"/>
-    <Setter Property="FontSize" Value="12"/>
-    <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="Focusable" Value="False"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="Button">
-          <Border x:Name="Bg" Background="{TemplateBinding Background}"
-                  BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="{TemplateBinding BorderThickness}"
-                  CornerRadius="9"
-                  Padding="{TemplateBinding Padding}">
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Bg" Property="BorderBrush" Value="{DynamicResource AccBrush}"/>
-              <Setter Property="Foreground" Value="{DynamicResource AccBrush}"/>
-            </Trigger>
-            <!-- 待补充：看着就不可点（.lnkbtn.off opacity .55），且悬停不变化 -->
-            <Trigger Property="IsEnabled" Value="False">
-              <Setter Property="Opacity" Value="0.55"/>
-              <Setter Property="Cursor" Value="No"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <!-- 关于页作者卡里那句说明：全站说明文字只有 HintText 一档（11 / 行高 16），直接 BasedOn。 -->
-  <Style x:Key="AboutNote" TargetType="TextBlock" BasedOn="{StaticResource HintText}"/>
-
   <!-- ⚠️ 关于页的「应用信息」也用 KvRow / KvLabel / KvValue（12.5 / 14），
        别另起一套 11.5 / 12 —— 同一语义两套字号，那一页就会小一号。 -->
 
@@ -1677,6 +1386,11 @@
     <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="CornerRadius" Value="11"/>
     <Setter Property="Padding" Value="11,10"/>
+  <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="CornerRadius" Value="0"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <!-- 「区间记录 / 自动记录」的状态字：与设置页行标题同一档（12.5 SemiBold / Txt）。 -->
@@ -1699,6 +1413,11 @@
     <Setter Property="CornerRadius" Value="9"/>
     <Setter Property="Padding" Value="9,6"/>
     <Setter Property="Margin" Value="0,8,0,0"/>
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+        <Setter Property="CornerRadius" Value="0"/>
+      </DataTrigger>
+    </Style.Triggers>
   </Style>
 
   <Style x:Key="CapLastText" TargetType="TextBlock">
@@ -1707,29 +1426,6 @@
     <Setter Property="LineHeight" Value="16"/>
     <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
     <Setter Property="TextWrapping" Value="Wrap"/>
-  </Style>
-
-  <!-- 最近日志尾巴（.log-tail：等宽、行高固定 18px）。底色同 CapLast，理由见上。 -->
-  <Style x:Key="LogTailBox" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
-    <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="9"/>
-    <Setter Property="Padding" Value="9,7"/>
-  </Style>
-
-  <Style x:Key="LogTailText" TargetType="TextBlock">
-    <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
-    <Setter Property="FontSize" Value="10.5"/>
-    <Setter Property="LineHeight" Value="18"/>
-    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-    <Setter Property="TextWrapping" Value="Wrap"/>
-  </Style>
-
-  <Style x:Key="LogTailHead" TargetType="TextBlock">
-    <Setter Property="FontSize" Value="11"/>
-    <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-    <Setter Property="VerticalAlignment" Value="Center"/>
   </Style>
 
   <!-- ===================== 滚动条（细条 · 半透明 · 悬停加深） =====================
@@ -1760,6 +1456,9 @@
           <Border x:Name="Bd" CornerRadius="3" Opacity="0.34"
                   Background="{DynamicResource DimBrush}"/>
           <ControlTemplate.Triggers>
+            <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
+              <Setter TargetName="Bd" Property="CornerRadius" Value="0"/>
+            </DataTrigger>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Bd" Property="Opacity" Value="0.8"/>
             </Trigger>

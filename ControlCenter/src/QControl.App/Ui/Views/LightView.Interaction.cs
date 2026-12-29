@@ -24,7 +24,7 @@ public partial class LightView
             _activeExtra = name;
             // 灯效行跟着这颗灯**自己**的灯效走（流光溢彩对灯珠不生效，这里只摆三颗）
             RenderZones();
-            RenderEffectTag();
+            SyncPreview();
             RenderEffectSelection();
             RenderExtras();
             return;
@@ -35,7 +35,7 @@ public partial class LightView
 
     /// <summary>
     /// 切"色盘接下来改哪一区"。**只改界面状态，不写 EC** —— 真正调色才写（见 <see cref="SetZoneColor"/>）。
-    /// 两个入口共用：上方分区 tab、键盘示意图上点击分区（<see cref="KeyboardView.ZoneClicked"/>）。
+    /// 两个入口共用：上方分区 tab、键盘示意图上点击分区。
     /// 顺带把色盘从独立灯珠（Logo / 尾灯）切回键盘分区 —— 用户点了键盘，意图已经很明显了。
     /// </summary>
     private void SelectZone(int index)
@@ -47,7 +47,7 @@ public partial class LightView
         _active = index;
         _activeExtra = null;
         RenderZones();
-        RenderEffectTag();
+        SyncPreview();
         RenderEffectSelection();
         RenderExtras();
     }
@@ -58,7 +58,7 @@ public partial class LightView
         if (sender is not Button { Tag: string name } || !_extraColors.ContainsKey(name)) return;
         _activeExtra = name;
         RenderZones();
-        RenderEffectTag();
+        SyncPreview();
         RenderEffectSelection();
         RenderExtras();
     }
@@ -73,7 +73,7 @@ public partial class LightView
         if (_activeExtra is { } extra)
         {
             _extraEffects[extra] = code;
-            RenderEffectTag();
+            SyncPreview();
             RenderEffectSelection();
             RenderExtras();
             var label = extra == "logo" ? Loc.T("Logo 灯") : Loc.T("尾灯");
@@ -83,7 +83,7 @@ public partial class LightView
         }
 
         _effect = code;
-        RenderEffectTag();
+        SyncPreview();
         RenderEffectSelection();
         _ = ApplyAsync(Loc.T($"灯效「{_effects.FirstOrDefault(x => x.Code == code).Name}」已下发"), force: true);
     }
@@ -98,6 +98,19 @@ public partial class LightView
 
     private void OnWheelPicked(int r, int g, int b, bool commit)
         => SetZoneColor([r, g, b], commit);
+
+    private void PreviewColor(int[] rgb,bool commit)
+    {
+        if (commit)
+        {
+            RenderZones();
+            RenderExtras();
+            return;
+        }
+        _lightingSurface.Sync();
+        _colorSample!.Background = Frozen(Color.FromRgb((byte)rgb[0],(byte)rgb[1],(byte)rgb[2]));
+        HexText.Text = $"#{rgb[0]:X2}{rgb[1]:X2}{rgb[2]:X2}";
+    }
 
     /// <summary>改「当前区」的颜色。commit=false 只改本地预览（拖动中），true 才写 EC。</summary>
     private void SetZoneColor(int[] rgb, bool commit)
@@ -121,8 +134,7 @@ public partial class LightView
                 }
             if (_syncAll)
                 for (var i = 0; i < _zones.Length; i++) _zones[i] = [rgb[0], rgb[1], rgb[2]];
-            RenderZones();
-            RenderExtras();
+            PreviewColor(rgb,commit);
             if (!commit || _busy) return;
             // 用户亲手给这一路选过色 ⇒ 从此它就是"我们知道的那个颜色"，
             // 后面的亮度 / 灯效批量下发可以带着它一起走（见 _extraKnown）。
@@ -158,8 +170,7 @@ public partial class LightView
             _zones[_active] = [rgb[0], rgb[1], rgb[2]];
         }
 
-        RenderZones();
-        RenderExtras();
+        PreviewColor(rgb,commit);
         if (!commit || _busy) return;
         // 联动关着时这是"只改一个区"—— EC 层会按颜色 diff 只发那一条，原厂就是这样直接变；
         // 联动开着时三个区都变了，一次三区连发。
@@ -202,8 +213,6 @@ public partial class LightView
 
         _editMode = key;
         LoadFromPresets();
-        RenderZones();
-        RenderModes();
 
         Toast(key == _lastCurMode
                 ? Loc.T($"正在编辑「{BacklightModes.Label(key)}」档（当前档）：改动会直接下发到键盘")
@@ -245,12 +254,8 @@ public partial class LightView
                           || !av.TryGetValue<bool>(out var ap) || ap;
 
             _customOverride = want;
-            _editMode = want
-                ? "custom"
-                : (editAfter ?? BacklightModes.Key(_api.PerfModeKey) ?? _editMode);
+            _editMode = want ? "custom" : editAfter;
             LoadFromPresets();
-            RenderZones();
-            RenderModes();
 
             if (!applied)
             {
@@ -337,6 +342,7 @@ public partial class LightView
     {
         if (_suppress) return;
         _level = (int)Math.Round(BrightSlider.Value);
+        _lightingSurface.Sync();
         BrightValue.Text = _level switch { 0 => Loc.T("关闭"), 1 => "50%", _ => "100%" };
         if (EditingLive && _level > 0) _lastLevel = _level;
 
@@ -569,7 +575,7 @@ public partial class LightView
             RenderZones();
             RenderExtras();
             RenderEffectSelection();
-            RenderEffectTag();
+            SyncPreview();
             LayoutEffects();
             RenderSync();
             RenderPower();
@@ -651,7 +657,7 @@ public partial class LightView
         RenderZones();
         RenderExtras();
         RenderLevel(_level);
-        RenderEffectTag();
+        SyncPreview();
         _ = ApplyAsync(Loc.T($"已恢复默认（{_zones.Length} 个分区白色")
                        + (_extraColors.Count > 0 ? Loc.T(" + 独立灯珠白") : "") + Loc.T(" · 常亮 · 100%）"), force: true);
     }

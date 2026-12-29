@@ -32,11 +32,11 @@ internal sealed record OsdPalette(
 {
     /// <summary>暗色：沿用 OSD 原来的深色卡片（黑底白字 + 亮蓝强调）。</summary>
     public static readonly OsdPalette Dark = new(
-        BgTop: Rgb.Hex("#202430"),
-        BgBottom: Rgb.Hex("#11131a"),
-        Bar: Rgb.Hex("#60a5fa"),
+        BgTop: Rgb.Hex("#191f2c"),
+        BgBottom: Rgb.Hex("#151a24"),
+        Bar: Rgb.Hex("#45d5ff"),
         Fg: Rgb.Hex("#ffffff"),
-        Fg2: Rgb.Hex("#98a2ba"),
+        Fg2: Rgb.Hex("#c1cce0"),
         Edge: Rgb.Hex("#ffffff"),
         EdgeAlpha: 26,
         BadgeAlpha: 46,
@@ -47,7 +47,7 @@ internal sealed record OsdPalette(
 
     /// <summary>
     /// 浅色：#f4f7fc 卡片 → <see cref="ThemeHex.LightCardBottom"/>，文字用界面主字色，
-    /// 描边直接用界面那条分割线。强调色在 #60a5fa → #2f7fd6 压深一档，
+    /// 描边直接用界面那条分割线。强调色在 #45d5ff → #2f7fd6 压深一档，
     /// 否则白底上（尤其徽章底色只有 38/255）几乎看不见。
     /// </summary>
     public static readonly OsdPalette Light = new(

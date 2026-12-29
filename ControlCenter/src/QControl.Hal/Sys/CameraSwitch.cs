@@ -89,6 +89,38 @@ public static class CameraSwitch
     /// </summary>
     public static JsonObject Set(bool on)
     {
+        lock (ChangeGate) return Change(on);
+    }
+
+    private static readonly object ChangeGate = new();
+    private static int _revision;
+    public static int Revision => Volatile.Read(ref _revision);
+
+    // Fn 按键与界面共用同一把锁。固件的相机位只用于识别按键，
+    // 用户在 Windows 中禁用设备并不会改变那个位。
+    public static JsonObject Toggle()
+    {
+        lock (ChangeGate)
+        {
+            var before = State();
+            if (before["ok"]?.GetValue<bool>() != true || before["found"]?.GetValue<int>() is not > 0)
+            {
+                before["ok"] = false;
+                before["error"] ??= "未检测到摄像头";
+                return before;
+            }
+            return Change(!before["on"]!.GetValue<bool>());
+        }
+    }
+
+    private static JsonObject Change(bool on)
+    {
+        try { return SetCore(on); }
+        finally { Interlocked.Increment(ref _revision); }
+    }
+
+    private static JsonObject SetCore(bool on)
+    {
         var changed = 0;
         var failed = new List<string>();
 

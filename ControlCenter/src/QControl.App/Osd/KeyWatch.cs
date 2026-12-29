@@ -146,7 +146,7 @@ internal sealed class KeyWatch
     /// 触控板开关。Windows 的精准触控板状态存在这里，FN 键切换时系统会同步改写。
     /// 读不到（老式触控板 / 没这个键）返回 null —— 那就永远不弹，别猜。
     /// </summary>
-    private static bool? TouchpadEnabled()
+    internal static bool? TouchpadEnabled()
     {
         try
         {
@@ -208,7 +208,32 @@ internal static class MicProbe
     private static readonly Guid ClsidMmDeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
     private static readonly Guid IidAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
 
-    public static bool? GetMute()
+    public static bool? GetMute() => WithEndpoint<bool>(ECapture,
+        volume => volume.GetMute(out var mute) == 0 ? mute : null);
+
+    internal static float? OutputLevel(float? level = null)
+    {
+        const int render = 0;
+        try
+        {
+            return WithEndpoint<float>(render, volume =>
+            {
+                var context = Guid.Empty;
+                if (level.HasValue)
+                {
+                    if (volume.SetMasterVolumeLevelScalar(Math.Clamp(level.Value, 0, 1), ref context) != 0)
+                        return null;
+                    if (level > 0 && volume.GetMute(out var muted) == 0 && muted && volume.SetMute(false, ref context) != 0)
+                        return null;
+                }
+                else if (volume.GetMute(out var muted) == 0 && muted) return 0;
+                return volume.GetMasterVolumeLevelScalar(out var current) == 0 ? current : null;
+            });
+        }
+        catch (COMException) { return null; }
+    }
+
+    private static T? WithEndpoint<T>(int flow, Func<IAudioEndpointVolume, T?> action) where T : struct
     {
         object? enumerator = null;
         IMMDevice? device = null;
@@ -217,7 +242,7 @@ internal static class MicProbe
         {
             enumerator = Activator.CreateInstance(Type.GetTypeFromCLSID(ClsidMmDeviceEnumerator)!);
             if (enumerator is not IMMDeviceEnumerator en) return null;
-            if (en.GetDefaultAudioEndpoint(ECapture, EConsole, out device) != 0 || device is null)
+            if (en.GetDefaultAudioEndpoint(flow, EConsole, out device) != 0 || device is null)
                 return null;
 
             var iid = IidAudioEndpointVolume;
@@ -228,8 +253,7 @@ internal static class MicProbe
             try
             {
                 volume = (IAudioEndpointVolume)Marshal.GetObjectForIUnknown(epv);
-                var hr = volume.GetMute(out var mute);
-                return hr == 0 ? mute : null;
+                return action(volume);
             }
             finally
             {

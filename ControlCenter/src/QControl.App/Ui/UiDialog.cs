@@ -224,7 +224,7 @@ internal static class UiDialog
         {
             Width = 42,
             Height = 42,
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(0),
             Background = (Brush)window.FindResource(ok ? "OkSoftBrush" : "HotSoftBrush"),
             Child = new ShapePath
             {
@@ -268,7 +268,7 @@ internal static class UiDialog
                     Background = (Brush)window.FindResource("Panel2Brush"),
                     BorderBrush = (Brush)window.FindResource(ok ? "OkBrush" : "HotBrush"),
                     BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(6),
+                    CornerRadius = new CornerRadius(0),
                     Padding = new Thickness(7, 2, 7, 3),
                     Child = new TextBlock
                     {
@@ -463,7 +463,7 @@ internal static class UiDialog
         var bar = new Border
         {
             Width = 3,
-            CornerRadius = new CornerRadius(2),
+            CornerRadius = new CornerRadius(0),
             Background = (Brush)window.FindResource("WarnBrush"),
             VerticalAlignment = VerticalAlignment.Stretch,
         };
@@ -480,7 +480,7 @@ internal static class UiDialog
         stack.Children.Add(new Border
         {
             Background = (Brush)window.FindResource("WarnSoftBrush"),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(0),
             Padding = new Thickness(12, 10, 13, 11),
             Margin = new Thickness(0, 12, 0, bottomMargin),
             Child = grid,

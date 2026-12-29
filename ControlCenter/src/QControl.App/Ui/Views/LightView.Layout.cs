@@ -16,54 +16,24 @@ public partial class LightView
 {
     // ================================================================ 构建
 
-    /// <summary>
-    /// 色盘边长跟着右栏可用宽度走（8px 一档的离散步进）。
-    ///
-    /// 为什么不是连续值：<see cref="ColorWheel"/> 的位图按像素尺寸重建，拖窗口时每变一像素
-    /// 都要重算一次整张 HSV 位图；8px 一档既能把右栏填满，又只在跨档时重建。
-    /// 为什么还要看高度：窄窗口（980×640）只按宽度算会得到一个 296 的色盘，
-    /// 整页立刻多滚 132px；<see cref="RestHeight"/> 是色盘以外那几段的近似总高，
-    /// 让色盘只吃"剩下的高度"。
-    /// </summary>
-    private void FitWheel()
-    {
-        var availW = Panel.ActualWidth - Panel.Padding.Left - Panel.Padding.Right - 10;
-        if (availW <= 0) return;
-
-        var availH = Panel.ActualHeight - Panel.Padding.Top - Panel.Padding.Bottom - RestHeight;
-        var side = Math.Floor(Math.Clamp(Math.Min(availW, Math.Max(availH, 0)), 180, 400) / 8) * 8;
-        if (Math.Abs(Wheel.Width - side) < 0.5) return;
-
-        Wheel.Width = side;
-        Wheel.Height = side;
-    }
-
-    /// <summary>
-    /// 右栏里"除了色盘以外"那几段的近似总高：三格 56 + 灯效 80 + 纯色 38 + 亮度 76 + 底行 36 +
-    /// 段间距 ~50。只用于给色盘留出空间，**估大一点**没关系（顶多色盘小一档），
-    /// 估小了色盘会顶破面板、整页多出一条滚动条。
-    ///
-    /// 注：无分区机型（只有亮度 + Logo/尾灯 tab）的右栏与三区机型**行数一样**
-    /// （灯珠改用 tab 选、不再占两行色块），所以这里不用分档。
-    /// </summary>
-    private const double RestHeight = 340;
 
     private void BuildTabs()
     {
         // 键盘没有分区的机型：tab 就是那两颗灯（选谁左边看谁 —— 见 LightPreview）
-        if (_api.BacklightBrightnessOnly)
+        if (_lighting.BrightnessOnly)
         {
             AddExtraLightTabs();
             return;
         }
 
-        var addrs = _api.KbZoneAddrs;
+        var addrs = _lighting.Zones;
         var names = ZoneNames(addrs.Length);
         for (var i = 0; i < addrs.Length; i++)
         {
             var tab = new CardButton
             {
-                Content = names[i],
+                Content = names.Length == 3
+                    ? Loc.T(new[] { "左区","中区","右区" }[i]) : names[i],
                 Style = (Style)FindResource("KbTab"),
                 // EC 地址写进提示：排障时一眼能对上抓包。
                 // 非三区时再补一句"位置是示意"—— 原厂只给了地址，没给物理位置，
@@ -87,7 +57,7 @@ public partial class LightView
     /// </summary>
     private void AddExtraLightTabs()
     {
-        foreach (var (name, addr) in _api.ExtraLightAddrs.OrderBy(kv => kv.Key == "logo" ? 0 : 1))
+        foreach (var (name, addr) in _lighting.Extras.OrderBy(kv => kv.Key == "logo" ? 0 : 1))
         {
             var tab = new CardButton
             {
@@ -99,6 +69,21 @@ public partial class LightView
             tab.Click += Tab_Click;
             _extraTabs[name] = tab;
             TabsHost.Children.Add(tab);
+        }
+        {
+            foreach (var tab in TabsHost.Children.OfType<CardButton>())
+            {
+                tab.HorizontalContentAlignment = HorizontalAlignment.Center;
+                tab.MinWidth = 68;
+                tab.Height = 36;
+                tab.FontSize = 14;
+                tab.Padding = new Thickness(10,4,10,4);
+                tab.Margin = new Thickness(0,0,7,0);
+                var mark = new System.Windows.Shapes.Rectangle { Width=7,Height=7,Margin=new Thickness(0,0,6,0) };
+                mark.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,
+                    tab.Tag is int n ? n switch { 0=>"AccBrush",1=>"ConsoleSky",_=>"ConsoleViolet" } : "AccBrush");
+                tab.Content = ConsoleLayout.Inline(mark,new TextBlock { Text=tab.Content?.ToString() });
+            }
         }
     }
 
@@ -121,9 +106,19 @@ public partial class LightView
         // 用 12 列、每颗占 3 列、起点 0 / 4 / 8 ⇒ 每颗仍是整行的 1/4（与四码时一样宽），
         // 左右间隔也均等。四码时退回原来的 4 列各占 1 列。
         EffHost.ColumnDefinitions.Clear();
-        for (var i = 0; i < 24; i++)
+        for (var i = 0; i < (4); i++)
             EffHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
+        {
+            // 用星号列随面板缩放，按语言给较长的灯效名称留出空间。
+            EffHost.MaxWidth = 404;
+            EffHost.HorizontalAlignment = HorizontalAlignment.Left;
+            EffHost.SetBinding(WidthProperty,new System.Windows.Data.Binding("ActualWidth")
+                { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor,typeof(StackPanel),1) });
+            int[] widths = Loc.IsEnglish ? [93,115,106,90] : [87,87,115,115];
+            for (int i=0;i<widths.Length;i++)
+                EffHost.ColumnDefinitions[i].Width = new GridLength(widths[i],GridUnitType.Star);
+        }
         for (var index = 0; index < _effects.Length; index++)
         {
             var (code, name, icon) = _effects[index];
@@ -139,6 +134,12 @@ public partial class LightView
                 Style = (Style)FindResource("KbEffText"),
             });
 
+            {
+                stack.Orientation = Orientation.Horizontal;
+                var glyph = (ShapePath)stack.Children[0];
+                glyph.Width = glyph.Height = 17;
+                ((TextBlock)stack.Children[1]).Margin = new Thickness(5,1,0,1);
+            }
             var button = new CardButton
             {
                 Content = stack,
@@ -146,6 +147,7 @@ public partial class LightView
                 ToolTip = $"{name}（EC {code}）",
                 Tag = code,
             };
+            button.MinHeight = 36;
             button.Click += Effect_Click;
             _effButtons[code] = button;
             EffHost.Children.Add(button);
@@ -163,9 +165,12 @@ public partial class LightView
     /// 用 12 列固定网格：四颗各占 3 列（0/3/6/9），三颗各占 3 列（0/4/8）——
     /// 按钮宽度始终是整行的 1/4；三颗的中心落在 1/6 / 1/2 / 5/6（三个等分的正中）。
     /// </summary>
+    private bool? _lastShowFlow;
     private void LayoutEffects()
     {
         var showFlow = _activeExtra is null && !_syncAll;
+        if (_lastShowFlow == showFlow) return;
+        _lastShowFlow = showFlow;
         var visible = _effects.Where(e => showFlow || e.Code != BacklightModes.EffectAmbilight).ToArray();
 
         foreach (var (code, _, _) in _effects)
@@ -175,15 +180,14 @@ public partial class LightView
             button.Visibility = slot < 0 ? Visibility.Collapsed : Visibility.Visible;
             if (slot < 0) continue;
 
-            // 24 列：按钮固定占 6 列（整行 1/4，宽度不随数量变）。
-            // 三颗各占一个等分（中心 1/6、1/2、5/6）：起点 1 / 9 / 17 列；
-            // 四颗放 0 / 6 / 12 / 18（中心 1/8、3/8、5/8、7/8），和老版 UniformGrid 一样。
-            var starts = (int[])[0, 6, 12, 18];
-            var at = visible.Length == 3 ? (int[])[1, 9, 17] : starts;
-            Grid.SetColumn(button, at[Math.Min(slot, at.Length - 1)]);
-            Grid.SetColumnSpan(button, 6);
-            // 左右各留 4px（而不是只有右边留 8px）⇒ 按钮在格子里居中，中心线才真的对齐
-            button.Margin = new Thickness(4, 0, 4, 0);
+            {
+                Grid.SetColumn(button,slot);
+                button.Margin = new Thickness(0,0,slot == visible.Length-1 ? 0 : 7,0);
+                button.HorizontalContentAlignment = HorizontalAlignment.Center;
+                button.Padding = new Thickness(7,4,7,4);
+                if (button.Content is StackPanel stack && stack.Children[1] is TextBlock title)
+                    title.FontSize = Loc.IsEnglish ? 13 : 14;
+            }
         }
 
     }
@@ -206,13 +210,13 @@ public partial class LightView
         {
             var button = new CardButton
             {
-                Style = (Style)FindResource("KbPure"),
+                Style = (Style)FindResource("ConsoleSwatch"),
                 Background = Frozen(Color.FromRgb((byte)rgb[0], (byte)rgb[1], (byte)rgb[2])),
                 ToolTip = name,
             };
             button.Click += Pure_Click;
             _pures.Add((button, rgb));
-            PuresHost.Children.Add(button);
+            _swatchRow.Children.Add(button);
         }
     }
 
@@ -254,20 +258,18 @@ public partial class LightView
     /// </summary>
     private void RenderSyncLayout()
     {
-        var zones = _api.KbZoneAddrs.Length;
-        var lights = _api.ExtraLightAddrs.Count;
+        var zones = _lighting.Zones.Length;
+        var lights = _lighting.Extras.Count;
         var target = BacklightLink.VisibleSwitch(_activeExtra, zones, lights);
         var showKb = target == LinkTarget.Keyboard;
         var showLight = target == LinkTarget.ExtraLights;
         // 全同步只在同时声明且可调色的 Logo 灯 + 尾灯都在时提供（缺一颗不摆）
-        var showAll = BacklightLink.ShowSyncAll(_api.ExtraLightAddrs.ContainsKey("logo"),
-                                                _api.ExtraLightAddrs.ContainsKey("tail"));
+        var showAll = BacklightLink.ShowSyncAll(_lighting.Extras.ContainsKey("logo"),
+                                                _lighting.Extras.ContainsKey("tail"));
 
         SecSync.Visibility = showKb ? Visibility.Visible : Visibility.Collapsed;
         SecLightSync.Visibility = showLight ? Visibility.Visible : Visibility.Collapsed;
         SecAllSync.Visibility = showAll ? Visibility.Visible : Visibility.Collapsed;
-        // UniformGrid 会留空位 ⇒ 列数必须跟着实际摆出来的格子数改（灯光 + 恢复默认 + 两路联动）
-        TopGrid.Columns = 2 + (showKb || showLight ? 1 : 0) + (showAll ? 1 : 0);
     }
 
     /// <summary>
@@ -282,7 +284,7 @@ public partial class LightView
     /// </summary>
     private void BuildExtraLights()
     {
-        var addrs = _api.ExtraLightAddrs;
+        var addrs = _lighting.Extras;
         _extraSig = SigOfExtraLights(addrs);
         _extraButtons.Clear();
 
@@ -302,7 +304,7 @@ public partial class LightView
         // 否则整页的色盘 / 纯色板点了都没反应（它们都要求先有一个目标）。
         // ⚠️ 必须带 `BacklightBrightnessOnly`：构造时 `_zones` 还没读配置（LoadFromPresets
         //    在后面），光看 `_zones.Length == 0` 会给三区机型的色盘也指到 Logo 上。
-        if (_api.BacklightBrightnessOnly && _zones.Length == 0 && _activeExtra is null && addrs.Count > 0)
+        if (_lighting.BrightnessOnly && _zones.Length == 0 && _activeExtra is null && addrs.Count > 0)
             _activeExtra = addrs.ContainsKey("logo") ? "logo" : "tail";
     }
 
@@ -317,23 +319,18 @@ public partial class LightView
     /// </summary>
     private void ApplyBrightnessOnlyLayout()
     {
-        if (!_api.BacklightBrightnessOnly) return;
+        if (!_lighting.BrightnessOnly) return;
 
-        Keyboard.Visibility = Visibility.Collapsed;
-
-        if (_api.ExtraLightAddrs.Count == 0)
+        if (_lighting.Extras.Count == 0)
         {
             // 连独立灯珠都没有的机器就只剩亮度：没有可选的灯 ⇒ tab / 示意图一起收掉，
             // 只留一句话（否则左边空着一大片，像页面加载失败）。
             TabsHost.Visibility = Visibility.Collapsed;
-            Preview.Visibility = Visibility.Collapsed;
             Wheel.Visibility = Visibility.Collapsed;
-            PuresHost.Visibility = Visibility.Collapsed;
+            _swatchRow.Visibility = Visibility.Collapsed;
             if (_effects.Length > 0) EffHost.Visibility = Visibility.Collapsed;
             return;
         }
-
-        Preview.Visibility = Visibility.Visible;
         // 色块行在 BuildExtraLights 里统一收掉（tab 已经是入口）
     }
 
@@ -353,36 +350,12 @@ public partial class LightView
         // 而 BuildEffects 时的 null 只是初始状态，后面再也没有机会重摆。
         LayoutEffects();
 
-        // 只有亮度的机型没有键盘分区，左栏固定是灯珠示意图（ApplyBrightnessOnlyLayout 定的）
-        if (_api.BacklightBrightnessOnly) return;
-
-        var light = _activeExtra is not null;
-        Keyboard.Visibility = light ? Visibility.Collapsed : Visibility.Visible;
-        Preview.Visibility = light ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void RenderPreview(int[] rgb)
-    {
-        if (_activeExtra is null) return;
-
-        var kind = _activeExtra == "tail" ? LightPreview.Kind.Tail : LightPreview.Kind.Logo;
-        Preview.Show(kind, rgb);
-
-    }
 
     /// <summary>灯珠集合的指纹：只用来判断"要不要重建"，顺序无关。</summary>
     private static string SigOfExtraLights(IReadOnlyDictionary<string, int> addrs)
         => string.Join("|", addrs.Keys.OrderBy(k => k, StringComparer.Ordinal));
-
-    /// <summary>
-    /// 灯珠集合只在换机 / 识别结果变化时才会变（没有用户开关）。
-    /// 每次刷新比一次指纹，变了才重建 —— 无条件重建会丢当前选中的那一路。
-    /// </summary>
-    private void RefreshExtraLights()
-    {
-        if (SigOfExtraLights(_api.ExtraLightAddrs) == _extraSig) return;
-        BuildExtraLights();
-    }
 
     /// <summary>
     /// 左栏底部那四颗模式按钮（办公 / 游戏 / 狂暴 / 自定义）：图标在上、名字在下，
@@ -393,11 +366,11 @@ public partial class LightView
     /// （比如想在插电时先配好办公档的配色）。chip 把"编辑目标"和"系统当前档"分开了，
     /// 前者是用户的选择，后者用 ● 标出来，两个都不会骗人。
     /// </summary>
-    private void BuildModes()
+    private void BuildModes(bool? supported = null)
     {
         // 本机连系统性能档都没有（ZERO NLZE 那种原厂只给背光的机器）⇒ 整排收掉。
         // 那四颗是"每档各一套配色"的编辑目标，机器没有档位时它们纯属虚构。
-        if (!_api.HasPerfModes)
+        if (!(supported ?? _lighting.HasModes))
         {
             ModeHost.Visibility = Visibility.Collapsed;
             return;
@@ -415,32 +388,28 @@ public partial class LightView
                 Style = (Style)FindResource("KbModeState"),
             };
 
-            var stack = new StackPanel { Orientation = Orientation.Vertical };
-            stack.Children.Add(new ShapePath
+            FrameworkElement content = name;
             {
-                Data = key switch
-                {
-                    "office" => Icons.ModeOffice,
-                    "game" => Icons.ModeGame,
-                    "beast" => Icons.ModeBeast,
-                    _ => Icons.Gear,
-                },
-                Style = (Style)FindResource("KbEffIcon"),
-                Width = 26,
-                Height = 26,
-            });
-            stack.Children.Add(name);
-            stack.Children.Add(state);
+                name.Margin = new Thickness(2,0,2,0);
+                name.FontSize = 14;
+            }
 
             var chip = new CardButton
             {
-                Content = stack,
+                Content = content,
                 // 与灯效按钮同一套外观（选中 = 渐变底 + OnAcc 字），只是被 UniformGrid 拉成等分格。
                 Style = (Style)FindResource("KbEff"),
-                Padding = new Thickness(6, 10, 6, 8),
+                Padding = new Thickness(9,5,9,5),
                 Margin = new Thickness(0, 0, 8, 0),
                 Tag = key,
             };
+            {
+                chip.HorizontalContentAlignment = HorizontalAlignment.Center;
+                chip.Height = 36;
+                chip.MinWidth = 76;
+                chip.Style = (Style)FindResource("KbTab");
+                chip.Margin = new Thickness(0,0,7,0);
+            }
             chip.Click += ModeChip_Click;
             _modeChips[key] = new ModeChip(chip, name, state);
             ModeHost.Children.Add(chip);

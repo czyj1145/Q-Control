@@ -81,6 +81,7 @@ public partial class LightView : UserControl
     private const int SettleMs = 5000;
 
     private readonly LocalApi _api;
+    private LocalApi.LightingSnapshot _lighting;
 
     /// <summary>最近一份快照 —— 刷新时用它重推档位，不必等下一次 tick。</summary>
     private StatusDto? _status;
@@ -154,7 +155,7 @@ public partial class LightView : UserControl
     /// </summary>
     private readonly HashSet<string> _extraKnown = new(StringComparer.Ordinal);
     private string? _activeExtra;   // null = 色盘正在改键盘分区；否则是 Logo / 尾灯
-    /// <summary>上一次摆出来的灯珠集合指纹（见 <see cref="RefreshExtraLights"/>）。</summary>
+    /// <summary>上一次摆出来的灯珠集合指纹（见 <see cref="LoadFromPresets"/>）。</summary>
     private string _extraSig = "";
 
     /// <summary>原厂第四套的「自定义接管」（`presets.backlight.custom_override`）。</summary>
@@ -189,10 +190,11 @@ public partial class LightView : UserControl
     internal LightView(LocalApi api)
     {
         _api = api;
-        InitializeComponent();
+        _lighting = api.Lighting(null);
+        InitializeConsole(new ConsoleLayout(this));
 
         // 本机没有的灯效一颗都不摆（清单来自机型档案）
-        var allowed = api.EffectCodes;
+        var allowed = _lighting.Effects;
         _effects = AllEffects.Where(e => allowed.Contains((int)e.Code)).ToArray();
 
         BuildTabs();
@@ -209,25 +211,14 @@ public partial class LightView : UserControl
         BrightSlider.ValueChanged += Bright_ValueChanged;
         BrightSlider.IsMoveToPointEnabled = true;   // 点轨道直接跳
 
-        // 点键盘示意图上的分区 = 点上方那颗同名 tab（同一件事，见 SelectZone）
-        Keyboard.ZoneClicked += (_, index) => SelectZone(index);
-
-        UiKit.FillViewport(Scroll, Root);
-        // 右栏是"从上到下固定分组"的面板（照原厂排法），不做 space-evenly：
-        // 均分会把「开关 / 灯效 / 色盘 / 亮度」拆得看不出分组。
-
-        // 色盘跟着右栏宽度长：窗口拉宽/全屏时，色盘固定 264 会在一列里留出两大条空边。
-        Body.SizeChanged += (_, _) => FitWheel();
-        Panel.SizeChanged += (_, _) => FitWheel();
-
         // 主题变化由 MainWindow 统一转发（ApplyTheme）—— 页面自己不订全局事件，
-        // 原因见 DashView.ApplyTheme 的注释（关窗 Unloaded 不触发 ⇒ 订阅泄漏 ⇒
+        // 原因见 MainWindow.OnThemeChanged 的注释（关窗 Unloaded 不触发 ⇒ 订阅泄漏 ⇒
         // 下一个窗口切主题时调到死线程上的控件 ⇒ 闪退）。
 
         // 颜色/灯效是**配置**（presets.backlight，纯内存读，不碰 EC），构造时就能取；
         // 档位是真状态，得等快照 —— 那个在 Update 里。先读配置也是为了别让首帧
         // 显示白色的假数据（用户在这 1 秒内点颜色会拿白色覆盖自己的配置）。
-        LoadFromPresets();
+        LoadFromPresets(_lighting);
 
         // 截图专用：读完配置（`_extraColors` 这时才有内容）再落到指定那颗灯珠上
         // （`--ui-shot-target logo|tail`）。只改渲染状态，截图实例的写入口本来就是关的。
@@ -237,7 +228,7 @@ public partial class LightView : UserControl
             RenderZones();
             // 灯效按钮/标签也是按当前编辑目标算的：这段跑在 LoadFromPresets 之后，
             // 不补这两句就会把键盘那一档的选中态画到灯珠页上（键盘流光溢彩时一颗都不亮）。
-            RenderEffectTag();
+            SyncPreview();
             RenderEffectSelection();
             RenderExtras();
             // 只服务这一张截图；同进程再开一页不该继续停在这颗灯珠上。
@@ -287,15 +278,21 @@ public partial class LightView : UserControl
             // 颜色丢掉（以前固定发三个，1/2 区机型的地址会越界）。
             // 没有分区的机型（只有亮度 + Logo/尾灯）一个都不发 —— 后端按"无 zones"走独立灯珠支路。
             var zones = new JsonArray();
+            var addrs = _lighting.Zones;
+            if (addrs.Length != _zones.Length)
+            {
+                _levelWant = null;
+                Toast(Loc.T("键盘分区已变化，请重新加载背光页"),false);
+                return false;
+            }
             if (_zones.Length > 0)
             {
-                var addrs = _api.KbZoneAddrs;
                 for (var i = 0; i < _zones.Length; i++)
                 {
                     var rgb = _zones[i];
                     zones.Add(new JsonObject
                     {
-                        ["addr"] = i < addrs.Length ? addrs[i] : addrs[^1],
+                        ["addr"] = addrs[i],
                         ["rgb"] = new JsonArray(rgb[0], rgb[1], rgb[2]),
                     });
                 }
@@ -331,7 +328,10 @@ public partial class LightView : UserControl
             if (!EditingLive) body["level_explicit"] = true;
             if (force) body["force"] = true;
 
-            var result = await Task.Run(() => _api.Post("/api/ec/backlight", body));
+            // 预览用已加载的分区。提交时在后台核对当前地址，机型档案变化时停止下发。
+            var result = await Task.Run(() => addrs.SequenceEqual(_api.KbZoneAddrs)
+                ? _api.Post("/api/ec/backlight", body)
+                : ActResult.Fail(Loc.T("键盘分区已变化，请重新加载背光页")));
 
             // 下发回到界面线程收尾（Toast / 重画标签 / 复位按钮）：卡在这里同样会冻住整个界面
             UiHeartbeat.Step(Loc.T("背光:下发收尾"));
@@ -347,14 +347,14 @@ public partial class LightView : UserControl
                         ? sk : _editMode;
                     if (okMessage is not null) Toast(Loc.T($"{okMessage} · 已记进「{BacklightModes.Label(stored)}」档")
                           + Loc.T("（切到该档才生效，键盘现在不变）"), true);
-                    RenderEffectTag();
+                    SyncPreview();
                     return true;
                 }
 
                 // 回包里确实有 dt3d，但那是 EC 那一字节的原始十六进制（effect<<4|level），
                 // 拖一次亮度就弹一次机器码不是回执；要看它去 --probe-backlight（EcProbe 会打）。
                 if (okMessage is not null) Toast(okMessage, true);
-                RenderEffectTag();
+                SyncPreview();
                 return true;
             }
 

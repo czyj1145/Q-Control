@@ -73,32 +73,10 @@ public partial class PerfView : UserControl
     private string? _perfWant;
     private long _perfWantAt;
 
-    /// <summary>界面当前按哪一档渲染（`null` = 还没读到档位）。用来判断"档位真的变了"。</summary>
-    private string? _shownMode;
-
     /// <summary>上一次渲染 CPU 块时的输入签名（诊断用，见 <see cref="RenderCpuPower"/>）。</summary>
     private string? _cpuSig;
 
-    /// <summary>上一次渲染完之后的界面文字签名（诊断用，见 <see cref="LogCpuUi"/>）。</summary>
-    private string? _cpuUiSig;
-
-    /// <summary>
-    /// CPU 调校面板开着时，上一拍看到的 TS 状态（null = 面板没开）。
-    /// TS 起来 / 退出要**当场**反映到面板上：它自己只在"变成可见"时拉一次，
-    /// 不跟着刷的话，"开着面板去开 TS"会一直停在能拖的样子（2026-11-29）。
-    /// </summary>
-    private bool? _panelTsOn;
-
-    /// <summary>
-    /// 上一次读到的 CPU 厂商（`intel` / `amd` / `other` / null）。
-    /// 写入回包不带你厂商字段（见 <see cref="ApplyPowerResult"/>），靠它兜住 ——
-    /// 否则点一次「应用」失败，标签就从「不支持 AMD」被打回「通道不可用」。
-    /// </summary>
     private string? _cpuVendor;
-    /// <summary>AMD 平台能力与 SMU 读回值：回包不带这两项，沿用上一次读状态拿到的值。</summary>
-    private bool _amdSupported;
-    private JsonObject? _amdLive;
-
     private StatusDto? _status;
     private GpuOcStateDto? _oc;
     private GpuOcStateStatusDto? _ocNvml;
@@ -153,110 +131,6 @@ public partial class PerfView : UserControl
 
     /// <summary>亮度的外读节拍（每 10 秒一次）：FN 键 / Windows 设置也会改亮度，得跟上。</summary>
     private int _brightTick;
-
-    // ---- 真功耗墙 PL1 / PL2（MSR 0x610，经 PawnIO 的 IntelMSR 模块）----
-    private int? _pl1;
-    private int? _pl2;
-
-    /// <summary>
-    /// 本档 **BIOS/DPTF 动态维护的 PL1**（W，机型档案实测，null = 没记）。
-    /// 原厂切模式改的是这一份、不写 MSR；CPU 取它与 MSR 更严的一个。
-    /// 只在它比 MSR 值低时标一句"实际 XX W"，见 <see cref="PlText"/>。
-    /// </summary>
-    private int? _dptfPl1;
-
-    /// <summary>
-    /// 当前选中的那套 CPU 配置（c1/c2/c3）。2026-11-29 起与系统模式无关：
-    /// 「应用」存进这套、切套在二级窗口里点。null = 还没读到状态。
-    /// </summary>
-    private string _activeConfig = "c1";
-
-    /// <summary>CPU 配置总开关的界面缓存（写入回包没带这个字段时兜底）。</summary>
-    private bool _cpuEnabled = true;
-
-    /// <summary>CPU 配置开关偏好缓存（AMD 供电暂停时 Enabled=false 但 Requested=true，用于区分状态标签）。</summary>
-    private bool _cpuRequested;
-
-    /// <summary>系统模式卡里那三行"CPU 配置"（与电源计划同款长条）。</summary>
-    private readonly Dictionary<string, Button> _cfgRows = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TextBlock> _cfgNames = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TextBox> _cfgEdits = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TextBlock> _cfgVals = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, TextBlock> _cfgPencils = new(StringComparer.Ordinal);
-
-    /// <summary>正在改名的那一套（null = 不在改名）。与详情面板同一个规矩，别拿 TextBox.Visibility 判。</summary>
-    private string? _cfgRenaming;
-
-    /// <summary>这一拍鼠标按在 ✎ 上（隧道事件先置位，LostFocus 据此拒绝提交）。</summary>
-    private bool _cfgPencilDown;
-
-    /// <summary>这一拍点击只用来关改名框，不当"切配置"（切配置要写 MSR）。</summary>
-    private bool _swallowCfgRowClick;
-
-    /// <summary>已挂上窗口级"点别处就保存"的窗口（Loaded 里挂一次）。</summary>
-    private Window? _cfgClickHost;
-
-    /// <summary>
-    /// 本档的默认值（本档固件上限；读不到 MMIO 的机器是机器级固件墙）。
-    /// 「恢复默认」写它 —— 别再用机器级那一对 110/157 把每档的差异盖掉。
-    /// </summary>
-    private int? _defPl1;
-    private int? _defPl2;
-
-    /// <summary>三档一览（每档 pl1_w / pl2_w / saved），只在 PL1 的悬停里展示。</summary>
-    private JsonObject? _configs;
-
-    // 使能位（bit15 / bit47）为 false = 这条墙固件没启用，读数后面加个「未启用」。
-    // 只在明确的 false 时置真：null（没读到）不能当成"未启用"，那是把读不到说成故障。
-    private bool _pl1Off;
-    private bool _pl2Off;
-    private bool _plSyncing;
-    private bool _plBusy;
-
-    /// <summary>
-    /// CPU 调校这一块**当前是不是真能操作**（通道不可用 / ThrottleStop 接管 ⇒ false）。
-    /// 由 <c>RenderCpuPower</c> 每渲染一次盖一次章，按钮的使能只读它 ——
-    /// 否则「应用 / 复位」的 <c>finally</c> 只能盲写 <c>IsEnabled = true</c>，
-    /// 把刚被置灰的按钮又点亮（2026-12-10 审查）。
-    /// </summary>
-    private bool _cpuTunable;
-
-    /// <summary>外面三行配置正在切套：POST 走 Task.Run，不挡住 UI ⇒ 自己加锁防连点。</summary>
-    private bool _cfgSwitching;
-
-    /// <summary>
-    /// 下一次渲染 PL 时**强制回填**（不看"有没有未应用的改动"）。
-    /// 应用 / 复位 / 切档之后置位：那些时刻滑块上的值已经写进硬件或已经属于别的档，
-    /// 再拿它当真值会把界面钉在旧位置。
-    /// </summary>
-    private bool _plForceSync;
-
-    // ---- 电压偏移（MSR 0x150 的 FIVR 六个平面，mV，≤0）----
-    // 本页高度只够**一份**滑块，所以是"选平面 + 一条滑块"，不是六条并排。
-    // ⚠️ 顺序按 ThrottleStop 的 FIVR 窗口排（Core / P Cache / E Cache / GT / GT Unslice / SA），
-    //    键名与 `/api/power/cpu-limit` 的字段前缀一一对应。
-    // ⚠️ 标签直接用 ThrottleStop FIVR 窗口的叫法（2026-11-28 用户："对齐 TS 的叫法"），
-    //    不再自造「缓存 / E缓 / 显媒」这类简称。六段胶囊 + 滑块 + 读数仍在一行；
-    //    宽度不够时**收紧按钮内边距**，别再改名字（用途解释在悬停里）。
-    private static (string Plane, string Label, string Tooltip)[] VoltPlanes =>
-    [
-        ("core", "Core", Loc.T("ThrottleStop 的 Core 平面：CPU 核心。主力欠压项，掉压先表现为算错/蓝屏")),
-        ("cache", "P Cache", Loc.T("ThrottleStop 的 P Cache 平面：P 核缓存 / Ring（对应 MSR 0x150 的 Cache 域）。掉压往往先从这里崩")),
-        ("e_cache", "E Cache", Loc.T("ThrottleStop 的 E Cache 平面：E 核 L2 缓存（Atom L2 平面）")),
-        ("gt", "GT", Loc.T("ThrottleStop 的 GT 平面：核显 slice，独显直连下基本不影响")),
-        ("gt_unslice", "GT Unslice", Loc.T("ThrottleStop 的 GT Unslice 平面：核显未切片域 / 媒体引擎，编解码与显示用")),
-        ("sa", "SA", Loc.T("ThrottleStop 的 SA 平面：System Agent（内存控制器 / PCIe），压太狠先表现为内存不稳")),
-    ];
-
-    private readonly Dictionary<string, int> _voltMv = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, CardButton> _voltSeg = new(StringComparer.Ordinal);
-
-    /// <summary>拖了但还没点「应用」的电压偏移（plane → mV）。切胶囊不会丢，应用成功后清空。</summary>
-    private readonly Dictionary<string, int> _voltPending = new(StringComparer.Ordinal);
-
-    private string _voltPlane = "core";
-    private bool _voltSyncing;
-
     /// <summary>
     /// 上次看到的盖子状态（null = 这台机器不报这个事件 ⇒ 永远不置灰）。
     /// 每秒在 <see cref="Update"/> 里比对一次就够：盖子一合，内建屏本来就已经黑了。
@@ -267,19 +141,14 @@ public partial class PerfView : UserControl
     internal PerfView(LocalApi api)
     {
         _api = api;
-        InitializeComponent();
+        InitializeConsole(new ConsoleLayout(this));
 
-        // ⚠️ 必须在 InitializeComponent 之后：CpuPanel 是 XAML 里造出来的，
-        //    之前调用拿到的是 null（2026-11-29 踩过，PerfView 构造直接 NRE）。
         CpuPanel.Attach(api);
-        CpuPanel.ConfigRenamed += OnCpuConfigRenamed;
         CpuPanel.Notice += (text, ok) => Toast(text, ok);
-        BuildCfgRows();
 
         BuildModes();
         BuildAutoRow();
         BuildGfx(Array.Empty<long>(), verified: true, [], []);   // 档位要等第一份快照，见 ApplyCaps
-        BuildOcLive();
 
         RebootCancel.Click += (_, _) => _ = OnRebootCancel();
 
@@ -304,44 +173,10 @@ public partial class PerfView : UserControl
                 _ = OnBrightCommit();
             }));
 
-        // 电压偏移：四个平面做成 SegBox，下面**只有一条滑块**（同一套节奏：
-        // 拖动中只改数字、松手提交；键盘/点轨道走 200ms 防抖）
-        var segs = new List<CardButton>();
-        foreach (var (plane, label, _) in VoltPlanes)
-        {
-            var seg = UiKit.SegButton(this, label);
-            seg.Click += (_, _) => SelectVoltPlane(plane);
-            _voltSeg[plane] = seg;
-            segs.Add(seg);
-        }
-        VoltTabs.Children.Add(UiKit.SegBox(this, segs.ToArray()));
-        _voltSeg["core"].IsOn = true;
-
-        VoltSlider.ValueChanged += Volt_ValueChanged;
-        // 范围只有一处真源（Core 的 Min / Max）：写死在 XAML 里早晚会和钳制对不上，
-        // 滑块拖到 -200 却被写入侧收成 -125，读数就跟手指位置不一致了。
-        VoltSlider.Minimum = CpuVoltageLimit.Min;
-        VoltSlider.Maximum = CpuVoltageLimit.Max;
-        VoltSlider.IsMoveToPointEnabled = true;
-
-        // 真功耗墙：与电压同一套记账方式（拖动只改数字，点「应用」才写）
-        Pl1Slider.ValueChanged += Pl_ValueChanged;
-        Pl2Slider.ValueChanged += Pl_ValueChanged;
-        Pl1Slider.IsMoveToPointEnabled = true;
-        Pl2Slider.IsMoveToPointEnabled = true;
-
-        // ⚠️ Root 要撑满视口，卡片组才有"上下居中"可言 ——
-        //    FillViewport **只钉 Root 的 MinHeight**，卡片高度仍由内容决定
-        //    （别让卡片跟着 Root 拉伸：拉到 708 高时卡内全是空档，居中≠拉伸）。
-        //    内容超过一屏时 Root 被顶到内容高，Center 自动退化成顶对齐，照常滚动。
-        UiKit.FillViewport(Scroll, Root);
-        UiKit.ApplyCardGap(CardGrid);
-
         // ⚠️ 慢读放在 Loaded 之后：构造函数可能在 Dispatcher 消息循环起来之前就跑
         //    （--page perf 的截图路径），那时没有同步上下文，await 会回到线程池线程上碰 UI。
         Loaded += (_, _) =>
         {
-            HookCfgClickHost();   // 改名时"点输入框外 = 保存"，见下面的窗口级监听
 
             // 先只读 PL 那两行（几毫秒：MSR 两条 + 一次进程快照），再拉电源计划那一堆
             // （解析 `powercfg /list` + 每条计划八个值，几百毫秒）。顺序反过来的话，
@@ -364,6 +199,7 @@ public partial class PerfView : UserControl
     /// </summary>
     public void Refresh()
     {
+        RefreshCpuPower();
         RefreshPlans();
         RefreshOc();
         SyncAutoRow();
@@ -415,7 +251,10 @@ public partial class PerfView : UserControl
 
         // 原厂占用 EC：三档按钮（写 0x0300）整块置灰 + 一句说明。
         // ⚠️ 只动 ModesHost：CPU 调校走 MSR、电源计划走 powercfg，跟 EC 通道无关，原厂在跑也能用。
-        EcBlockUi.Apply(status?.Ec?.Contended == true, EcBlockNote, ModesHost);
+        var blockedByVendor = status?.Ec?.Contended == true;
+        EcBlockUi.Apply(blockedByVendor, EcBlockNote, ModesHost);
+        // 显卡选项的模板已有禁用透明度，避免父容器重复变暗。
+        GfxBlock.IsEnabled = !blockedByVendor;
 
         // 有没有电池只在**变化时**动一次（这段每秒都跑，每次改 Visibility 会连带重排）
         if (status?.Battery?.Present is { } present && present != _battPresent)
@@ -447,6 +286,7 @@ public partial class PerfView : UserControl
         if (mode is null && !_hasPerf)
         {
             PerfState.Text = Loc.T("不支持");
+            PerfState.Visibility = Visibility.Visible;
             foreach (var button in _modeButtons.Values) button.IsOn = false;
             return;
         }
@@ -454,30 +294,14 @@ public partial class PerfView : UserControl
         if (mode is not null)
         {
             PerfState.Text = ModeLabel(mode);
+            PerfState.Visibility = Visibility.Collapsed;
             foreach (var (key, button) in _modeButtons) button.IsOn = key == mode;
-
-            // 档位真的变了（点卡 / FN / 拔电自动 / 原厂侧自己换都可能）：
-            // · 没应用的改动属于**旧档**，留着会把"游戏档 -100"带进办公档 ⇒ 作废并说明；
-            // · 滑块回到新档的真值（后端在采样那一拍会把该档配置重放进 MSR，最多晚一拍）。
-            if (mode != _shownMode)
-            {
-                // ⚠️ 判据用 HasPendingChanges()，别只看 _voltPending：只拖了功耗墙、没动电压
-                //    同样是"上一档的改动"，以前那种情况连一句说明都没有（2026-11-28 修）。
-                if (_shownMode is not null && HasPendingChanges())
-                {
-                    _voltPending.Clear();
-                    Toast(Loc.T("模式已切换：上一档没应用的改动已作废"), false);
-                }
-                _shownMode = mode;
-                _plForceSync = true;          // 换了档：滑块该显示新档的值，旧改动一律作废
-                RenderVolt();
-                SyncApplyState();
-            }
         }
         else if (perf?.Apmd is not null && _perfWant is null)
         {
             // EC 读到了一个不认识的 APMD 码：如实说"未知档位"，别假装在某个模式上
             PerfState.Text = Loc.T("未知档位");
+            PerfState.Visibility = Visibility.Visible;
             foreach (var button in _modeButtons.Values) button.IsOn = false;
         }
     }
@@ -504,7 +328,8 @@ public partial class PerfView : UserControl
         var caps = status?.Device?.Caps;
         if (caps is null) return;
 
-        var hasPerf = caps.PerfModes is { Count: > 0 };
+        var modes = caps.PerfModes;
+        var hasPerf = modes is { Count: > 0 };
 
         // 显卡模式：摆哪几档由 `GfxModePolicy` 一处判定（2026-12-01 改）。
         //   · 已验证机型 = 档案声明过的档位（作者在原厂控制台看过，就是证据）；
@@ -526,12 +351,24 @@ public partial class PerfView : UserControl
 
         var hasGfx = gfxCodes.Count > 0;
         // 签名里带上"哪些档位算已验证"：备忘或档案一变，卡片角标要跟着重画
-        var sig = hasPerf + "|" + string.Join(",", gfxCodes)
+        var sig = string.Join(",",modes ?? []) + "|" + string.Join(",", gfxCodes)
                   + "|" + (verified ? "v" : "u")
                   + "|" + string.Join(",", verified ? declared : accepted ?? []);
         if (sig == _capsSig) return;
         _capsSig = sig;
 
+        if (_outputColumn != null)
+        {
+            _outputColumn.Width = new GridLength(hasGfx ? 1 : 0,GridUnitType.Star);
+            foreach (var (key,button) in _modeButtons)
+            {
+                var cell = (Grid)button.Parent;
+                var supported = modes?.Contains(key) == true;
+                cell.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
+                ModesHost.ColumnDefinitions[Grid.GetColumn(cell)].Width =
+                    new GridLength(supported ? 1 : 0,GridUnitType.Star);
+            }
+        }
         _hasPerf = hasPerf;
         ModesHost.Visibility = hasPerf ? Visibility.Visible : Visibility.Collapsed;
         ModesNote.Visibility = hasPerf ? Visibility.Collapsed : Visibility.Visible;
@@ -591,7 +428,7 @@ public partial class PerfView : UserControl
 
         // 三个请求串成一条（arm → 写 EC → 切计划），中间夹着 EC 通道 0.45s 节流，
         // 所以整段丢后台，UI 上只留"按钮禁用"这一个反馈。
-        var (ecHit, error, plan) = await Task.Run(() => SwitchMode(number, want));
+        var (ecHit, error, plan) = await Task.Run(() => SwitchMode(_api, number, want));
 
         if (!ecHit)
         {
@@ -603,6 +440,7 @@ public partial class PerfView : UserControl
         _perfWant = key;
         _perfWantAt = Environment.TickCount64;
         PerfState.Text = ModeLabel(key);
+        PerfState.Visibility = Visibility.Collapsed;
         foreach (var (name, button) in _modeButtons) button.IsOn = name == key;
 
         Toast(Loc.T($"{ModeLabel(key)}：EC 已下发 · {PlanNote(plan)}"), true);
@@ -626,8 +464,6 @@ public partial class PerfView : UserControl
         // 切完**当场**把 PL 两行对一次表：固件改墙比改 APMD 慢，而按档重放（WatchCpuProfile）
         // 本身也要等采样下一拍 —— 以前这里什么都不做，界面就要干等到 5 秒那一拍，
         // 用户看到的就是"切了档、功耗墙还是上一档的数"（2026-11-28 晚）。
-        // 强制回填 + 立刻重读；剩下的差由每秒那一拍自然收敛。
-        _plForceSync = true;
         RefreshCpuPower();
 
         RefreshPlans();       // 当前计划可能变了
@@ -640,7 +476,7 @@ public partial class PerfView : UserControl
     /// ⚠️ 电源计划只在 **EC 确实切成功** 后才跟：让两边保持在同一个状态上，
     ///    而不是"计划是新档、EC 还是旧档"。
     /// </summary>
-    private (bool EcHit, string? Error, PlanOutcome Plan) SwitchMode(int number, string want)
+    private static (bool EcHit, string? Error, PlanOutcome Plan) SwitchMode(LocalApi _api, int number, string want)
     {
         // 0x0300 属高危命令（无条件写 APMD）：先 arm 授权，再下发。
         // 「已经在位的档位再点一次 = 强制重写」是刻意保留的语义（固件把功耗墙调走后
@@ -876,9 +712,6 @@ public partial class PerfView : UserControl
     /// </summary>
     private void RefreshCpuPower() => Offload(() => _api.CpuPower(), p =>
     {
-        // 正在写（应用 / 复位 / 切档）时丢掉这一拍：它是写之前发出去的，
-        // 落地时会把刚写完的结果盖回旧值，看着就像"点了应用没生效"。
-        if (_plBusy) return;
         RenderCpuPower(p);
     });
 
@@ -892,15 +725,12 @@ public partial class PerfView : UserControl
     /// </summary>
     internal void ApplyModelReset()
     {
-        _voltPending.Clear();
         _ocCorePending = null;     // 超频那两条"待应用"的值同样作废
         _ocMemPending = null;
-        _plForceSync = true;
-        SyncApplyState();
+        CpuPanel.Refresh();
 
         // 一次把这页所有"从配置读出来"的东西重拉：电源计划列表、超频能力、自动切档开关、亮度。
         Refresh();
-        RefreshCpuPower();         // PL 两行 + 六路电压（含强制回填），别等 5 秒那一拍
     }
 
     /// <summary>上一次渲染电源计划用的数据（null = 还没读到）。换主题时拿它原地重画。</summary>
@@ -910,7 +740,7 @@ public partial class PerfView : UserControl
 
     /// <summary>
     /// 主题变了（由 <see cref="MainWindow"/> 统一转发，页面自己不订 <see cref="UiTheme.Changed"/>，
-    /// 原因见 <see cref="DashView.ApplyTheme"/> 的注释）。
+    /// 原因见 <see cref="MainWindow.OnThemeChanged"/> 的注释）。
     ///
     /// 为什么必须重画：电源计划那几行里的「当前 / 亮度 / CPU 区间」是 code-behind 现建的
     /// TextBlock，颜色抓的是 <see cref="UiTheme.PaletteBrush"/> 返回的**画笔实例**
@@ -970,6 +800,11 @@ public partial class PerfView : UserControl
             .Select(g => g.Key)
             .ToHashSet(StringComparer.Ordinal);
 
+        Panel rows = PlansHost;
+        {
+            rows = new UniformGrid { Columns = 2, Margin = new Thickness(-3,0,-3,0) };
+            PlansHost.Children.Add(rows);
+        }
         foreach (var plan in list)
         {
             var active = plan.Guid == plans.Active;
@@ -1067,8 +902,14 @@ public partial class PerfView : UserControl
                 // 悬停给完整数值与（同名时）完整 GUID：这两样都是列表里放不下的
                 ToolTip = PlanTip(plan, v, dupNames.Contains((plan.Name ?? "").Trim())),
             };
+            {
+                button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                button.MinHeight = 36;
+                button.Margin = new Thickness(3);
+                button.Padding = new Thickness(8,4,8,4);
+            }
             button.Click += (_, _) => OnPlanClick(plan.Guid);
-            PlansHost.Children.Add(button);
+            rows.Children.Add(button);
         }
     }
 
@@ -1119,39 +960,6 @@ public partial class PerfView : UserControl
             Console.WriteLine("[cpu] " + sig);
         }
         var isAmd = string.Equals(p.Vendor ?? _cpuVendor, "amd", StringComparison.OrdinalIgnoreCase);
-        _amdSupported = p.AmdSupported;
-        _amdLive = p.AmdLive;
-
-        // ⚠️ 必须在**覆盖 _pl1/_pl2 之前**判"用户有没有拖过没应用的墙"：
-        //    这里比的是"滑块上的值 vs 上一次真值"。若先赋值再比，等于拿新真值和还没回填的
-        //    滑块比（首次渲染滑块还停在 Minimum=15）⇒ 永远判成"改过"⇒ 永远不回填，
-        //    界面就一直卡在"读取中…"（2026-11-28 就是这么来的，电压没事因为那条路没有这个判据）。
-        //    `_plForceSync` = 应用 / 复位 / 切档之后的一次强制回填（那时"未应用的改动"已经不成立）。
-        var force = _plForceSync;
-        _plForceSync = false;
-        var pl1Dirty = !force && _pl1 is { } a0 && CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), a0) != a0;
-        var pl2Dirty = !force && _pl2 is { } b0 && CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), b0) != b0;
-
-        _pl1 = p.Pl1;
-        _pl2 = p.Pl2;
-        _dptfPl1 = p.DptfPl1;
-        _cpuEnabled = p.CpuEnabled;
-        _cpuRequested = p.CpuRequested;
-        _defPl1 = p.DefaultPl1;
-        _defPl2 = p.DefaultPl2;
-        if (p.ActiveConfig is { Length: > 0 } activeKey)
-        {
-            _activeConfig = activeKey;
-            CpuConfigTag.Text = Loc.T("CPU 调校 · 当前「") + Loc.T(AppState.CpuConfigLabel(activeKey)) + (Loc.IsEnglish ? "\"" : "」");
-        }
-        if (p.Configs is { } cfgs) _configs = cfgs;
-
-        // 滑块量程跟着真值放大（**只放大不缩小**）：有些机型的原厂 PL2 就比本机的 175 W 高
-        // （见 CpuPowerLimit 的注释）。不放大时那台机器一进页就显示一个拖不回原值的位置。
-        // 不缩小的理由：用户已经拖到的位置不该因为我们换了个读数就够不着。
-        if (p.Pl1 is { } raw1 && raw1 > Pl1Slider.Maximum) Pl1Slider.Maximum = raw1;
-        if (p.Pl2 is { } raw2 && raw2 > Pl2Slider.Maximum) Pl2Slider.Maximum = raw2;
-        // 写入回包不带厂商（那是静态事实，不是每拍读出来的）：null 时沿用上次，别把标签打回去
         if (p.Vendor is { Length: > 0 }) _cpuVendor = p.Vendor;
 
         SyncCpuState(p);
@@ -1161,7 +969,12 @@ public partial class PerfView : UserControl
         var tagOn = p.TsRunning || p.XtuRunning;
         var tsTag = tagOn ? Visibility.Visible : Visibility.Collapsed;
         if (TsTag.Visibility != tsTag) TsTag.Visibility = tsTag;
-        if (tagOn)
+        if (!tagOn)
+        {
+            TsTagText.Text = "";
+            TsTag.ToolTip = null;
+        }
+        else
         {
             TsTagText.Text = p.TsRunning ? Loc.T("TS 接管") : Loc.T("XTU 接管");
             TsTag.ToolTip = p.TsRunning
@@ -1174,19 +987,11 @@ public partial class PerfView : UserControl
         // ⚠️ 只同步启用态 / 提示行，别用 Refresh()（= 全量 Reload）：那会把用户拖了
         //    但还没点「应用」的滑块冲回已存值（2026-11-29）。
         // ⚠️ 判据是"有没有被接管"（TS 或 XTU），不是只看 TS：XTU 起来时面板同样要立刻置灰。
-        var driveTaken = p.TsRunning || p.XtuRunning;
-        if (CpuPanel.Visibility == Visibility.Visible)
-        {
-            if (isAmd || _panelTsOn != driveTaken)
-            {
-                _panelTsOn = driveTaken;
-                CpuPanel.RefreshTsState(p);
-            }
-        }
-        else
-        {
-            _panelTsOn = null;
-        }
+        // 面板自身也会异步重载，和实际已呈现的状态比较，避免旧回包让提示一直停留。
+        CpuPanel.SyncConfig(p);
+        if (CpuPanel.Visibility == Visibility.Visible &&
+            (isAmd || CpuPanel.DisplayedOwner != (p.TsRunning,p.XtuRunning)))
+            CpuPanel.RefreshTsState(p);
 
         var hasPl = p.PlAvailable && p.Pl1 is not null && p.Pl2 is not null;
         // 六路电压：六路全读到才摆 —— 缺一路就不知道自己写的是哪一路的值
@@ -1194,10 +999,6 @@ public partial class PerfView : UserControl
                       && p.GtMv is not null && p.GtUnsliceMv is not null
                       && p.SaMv is not null && p.ECacheMv is not null;
         var hasAmd = isAmd && p.AmdSupported;
-
-        // 2026-11-29：CPU 调校整块搬进了 CpuTuningPanel（进入后替换整张卡），这张卡不再直接调 CPU，
-        // 只摆一行入口（有通道才摆 —— 没有可调的东西就不给入口；AMD 已适配机型同样给入口）。
-        CpuTuningBlock.Visibility = Visibility.Collapsed;
         CpuEntry.Visibility = hasPl || hasVolt || hasAmd ? Visibility.Visible : Visibility.Collapsed;
         CpuCfgSwitch.IsOn = p.CpuEnabled;
         // 「这块现在不能用」= 总开关关掉 **或 ThrottleStop 在跑** ⇒ 整块变灰（含总开关）。
@@ -1209,7 +1010,7 @@ public partial class PerfView : UserControl
         // ⚠️ Intel XTU 与 TS 是同一类"另一个主人"：它运行期间按自己的设定改写功耗墙与偏移，
         //    界面上看不见窗口，但每次它应用配置 / 系统恢复都会把我们的写入改回去。
         var xtuOn = p.XtuRunning;
-        var locked = driveTaken;
+        var locked = p.TsRunning || p.XtuRunning;
         // ⚠️ TS / XTU 在跑 ⇒ 连「详细 ›」也不让点（2026-11-29 21:34 用户：「改成详细也不能点」，
         //    推翻当天早些时候"别拦门、进去看看"的那条）：进去看到的每个控件都是灰的，
         //    放人进去只是白跑一趟。总开关关掉同款处理。XTU 与 TS 口径一致。
@@ -1217,10 +1018,8 @@ public partial class PerfView : UserControl
         // 未适配机型没有供电暂停策略：不要把电池供电的 BlockReason 当成适配失败的原因或提示。
         var powerReason = isAmd && p.AmdSupported ? p.CpuPowerReason : null;
         var cpuLocked = !canEditCpu || locked || (isAmd && !p.AmdSupported);
-        CpuDetailLink.IsHitTestVisible = !cpuLocked;
-        CpuDetailLink.Opacity = cpuLocked ? 0.4 : 1.0;
+        CpuPanel.IsEnabled = !cpuLocked && (hasPl || hasVolt || hasAmd);
         // 三行的灰来自 PlanRow 模板的禁用触发器（IsEnabled=false 时整行 0.45），
-        // 这里**只管标题**那一行 —— 别再给 CfgRows 叠一层 opacity，叠加会暗到看不见字。
         CpuEntryLabel.Opacity = cpuLocked ? 0.45 : 1.0;
         CpuCfgSwitch.IsEnabled = !locked && (!isAmd || p.AmdSupported) && powerReason is null;
         CpuCfgSwitch.ToolTip = powerReason ?? (tsOn
@@ -1232,690 +1031,6 @@ public partial class PerfView : UserControl
                     : isAmd
                         ? Loc.T("CPU 配置总开关（AMD 实验性功能，仅已标定机型可写）：关闭后交回固件默认，不再按配置写 CPU")
                         : Loc.T("CPU 配置总开关：关闭后交回固件功耗墙，不再按配置写 CPU"));
-        CpuDetailLink.ToolTip = powerReason ?? (tsOn
-            ? Loc.T("ThrottleStop 正在运行：CPU 配置整块只读（连这里也进不去），请先退出")
-            : xtuOn
-                ? Loc.T("Intel XTU 正在运行：CPU 配置整块只读（连这里也进不去），请先退出 XTU")
-                : isAmd && !p.AmdSupported
-                    ? Loc.T("当前 AMD 机型尚未完成适配：CPU 功耗配置暂不可用")
-                    : !p.CpuEnabled
-                        ? Loc.T("CPU 配置总开关已关闭：请先打开开关")
-                        : Loc.T("进入 CPU 调校（整张卡换成三套配置的完整编辑器）"));
-        // 外面这张卡能"看 + 切"三套配置（但不能调数值，调数值要进详细视图）。
-        if (p.Configs is { } cfgAll)
-        {
-            foreach (var key in AppState.CpuConfigKeys)
-            {
-                if (!_cfgRows.TryGetValue(key, out var btn) || cfgAll[key] is not JsonObject c) continue;
-
-                var name = Str(c, "name") ?? AppState.CpuConfigLabel(key);
-                _cfgNames[key].Text = Loc.T(name);
-                if (_cfgEdits[key].Visibility != Visibility.Visible) _cfgEdits[key].Text = name;
-                if (isAmd)
-                {
-                    var a1 = Int(c, "spl_w");
-                    var a2 = Int(c, "sppt_w");
-                    var a3 = Int(c, "fppt_w");
-                    _cfgVals[key].Text = a1 is { } x1
-                        ? x1 + (a2 is { } x2 ? " / " + x2 : "") + (a3 is { } x3 ? " / " + x3 : "") + " W"
-                        : Loc.T("固件默认");
-                }
-                else
-                {
-                    var p1 = Int(c, "pl1_w");
-                    var p2 = Int(c, "pl2_w");
-                    _cfgVals[key].Text = p1 is { } w1 ? w1 + (p2 is { } w2 ? " / " + w2 : "") + " W" : "—";
-                }
-                btn.Style = (Style)FindResource(key == _activeConfig ? "PlanRowOn" : "PlanRow");
-                btn.IsEnabled = canEditCpu && !locked && (!isAmd || p.AmdSupported);
-            }
-        }
-
-        // 通道不可用（没提权 / AMD / 驱动没装）：**不收起**，整块照常摆在页面上但全部置灰
-        // （2026-11-28 用户要求：不支持的不隐藏，改成滑块和按钮变灰、不可点击不可拖动）。
-        // 原因只写在卡头那个状态标签上（<see cref="SyncCpuState"/>）+ 它的悬停说明，
-        // 这里不再重复一行橙字 —— 同一件事说两遍反而让人以为出了两个问题。
-        // AMD 已适配机型走 EC 通道，不参与下面这段 Intel MSR 的"不可用"分支。
-        if (!hasPl && !hasVolt && !hasAmd)
-        {
-            TsInfo.Visibility = Visibility.Collapsed;   // 通道都读不到 ⇒ 没有"接管中的值"可摆
-            CpuTuningBlock.Visibility = Visibility.Visible;
-            PlBlock.Visibility = Visibility.Visible;
-            PlSliders.Visibility = Visibility.Visible;
-            VoltBlock.Visibility = Visibility.Visible;
-            PlHint.Visibility = Visibility.Collapsed;
-
-            Pl1Slider.IsEnabled = false;
-            Pl2Slider.IsEnabled = false;
-            VoltSlider.IsEnabled = false;
-            // 胶囊只切显示，但点了也没东西可显示；CardButton 的模板没有禁用态视觉
-            // （滑块那 0.45 的透明度是模板里写的），所以在这里手动压暗，免得紫底看着还能点。
-            foreach (var (_, seg) in _voltSeg) seg.IsEnabled = false;
-            VoltTabs.Opacity = 0.45;
-            CpuApplyButton.IsEnabled = false;
-            CpuResetButton.IsEnabled = false;
-            _cpuTunable = false;
-
-            // 数值位置不摆一个"看起来能调"的瓦数 / mV（与亮度合盖时写"已合盖"同一口径）
-            Pl1Value.Text = Loc.T("不可用");
-            Pl2Value.Text = Loc.T("不可用");
-            VoltValue.Text = Loc.T("不可用");
-            LogCpuUi();
-            return;
-        }
-
-        // ThrottleStop 在跑：它守着 MSR，我们写进去几秒后就被它改回（实测写 70/70 W、读回 80/80 W）。
-        // 按"不留拖了没反应的控件"：滑块整块收起，只留一行说明 + 一份只读快照。
-        // ⚠️ 这是**同时运行的兼容**（它跑着就让路），不是依赖：退出后不做任何"替它收尾"的动作。
-        if (p.TsRunning)
-        {
-            PlBlock.Visibility = Visibility.Visible;
-            PlSliders.Visibility = Visibility.Collapsed;
-            PlHint.Text = Loc.T("ThrottleStop 正在运行：功耗墙与电压由它接管，退出后才能在这里调整。");
-            PlHint.Visibility = Visibility.Visible;
-
-            // 滑块虽然收起，两个按钮仍要一起灰掉：点下去后端也是拒绝（TS 守着 MSR）
-            Pl1Slider.IsEnabled = false;
-            Pl2Slider.IsEnabled = false;
-            VoltSlider.IsEnabled = false;
-            CpuApplyButton.IsEnabled = false;
-            CpuResetButton.IsEnabled = false;
-            _cpuTunable = false;
-
-            // 只读快照：它此刻把值定在哪里。纯文字、没有可点的东西 —— 既填住了
-            // 滑块撤走后的空缺，也让"被接管"这件事有据可查。读不到的那行不摆。
-            TsInfo.Visibility = Visibility.Visible;
-
-            if (p.Pl1 is { } pl1 && p.Pl2 is { } pl2)
-            {
-                TsPl.Text = Loc.T($"PL1 {pl1} W · PL2 {pl2} W（ThrottleStop 的设定）");
-                TsPl.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                TsPl.Visibility = Visibility.Collapsed;
-            }
-
-            // 两个读数不能停在"读取中…"：滑块虽然收起，TS 一退出这两个值就要原样露出来
-            if (p.Pl1 is { } a) Pl1Value.Text = CpuPowerLimit.Label(a);
-            if (p.Pl2 is { } b) Pl2Value.Text = CpuPowerLimit.Label(b);
-
-            // TS 退出那一拍强制回填滑块：滑块一直停在 Minimum(15)，不 force 就会被
-            // "用户改过没应用"那条判据挡住（15 ≠ 真值 ⇒ 判成 dirty ⇒ 永远不回填），
-            // 界面上就成了"退了 TS 还是旧值 / 一直读取中"。
-            _plForceSync = true;
-
-            var volts = new List<string>(6);
-            if (p.CoreMv is { } core) volts.Add("Core " + CpuVoltageLimit.Label(core));
-            if (p.CacheMv is { } cache) volts.Add("P Cache " + CpuVoltageLimit.Label(cache));
-            if (p.ECacheMv is { } ecache) volts.Add("E Cache " + CpuVoltageLimit.Label(ecache));
-            if (p.GtMv is { } gt) volts.Add("GT " + CpuVoltageLimit.Label(gt));
-            if (p.GtUnsliceMv is { } gu) volts.Add("GT Unslice " + CpuVoltageLimit.Label(gu));
-            if (p.SaMv is { } sa) volts.Add("SA " + CpuVoltageLimit.Label(sa));
-
-            TsVolt.Text = volts.Count > 0 ? string.Join(" · ", volts) : "";
-            TsVolt.Visibility = volts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            LogCpuUi();
-            return;
-        }
-
-        TsInfo.Visibility = Visibility.Collapsed;
-
-        // 回到可用：把上面两处（通道不可用 / TS 接管）留下的灰全部拆掉
-        Pl1Slider.IsEnabled = hasPl;
-        Pl2Slider.IsEnabled = hasPl;
-        VoltSlider.IsEnabled = hasVolt;
-        foreach (var (_, seg) in _voltSeg) seg.IsEnabled = true;
-        VoltTabs.Opacity = 1;
-        CpuResetButton.IsEnabled = !_plBusy;
-        _cpuTunable = true;
-
-        PlBlock.Visibility = hasPl ? Visibility.Visible : Visibility.Collapsed;
-        VoltBlock.Visibility = hasVolt ? Visibility.Visible : Visibility.Collapsed;
-
-        // 使能位（2026-11-29）：固件把某条墙关着（bit15 / bit47 = 0）时，瓦数字段里仍留着旧值 ——
-        // 不标注的话界面就成了"写着 110 W、CPU 根本不按它限"。只对**明确的 false** 提示，
-        // null（这一拍没读到 / 旧后端）什么都不说。
-        // ⚠️ 提示挂在**读数文字后面**（"110 W · 未启用"），不额外占一行：
-        //    性能页常态 794/800，只余 6 px，多一行橙字就可能溢出（2026-11-29 改）。
-        _pl1Off = hasPl && p.Pl1Enabled == false;
-        _pl2Off = hasPl && p.Pl2Enabled == false;
-        var tip = _pl1Off
-            ? Loc.T("固件没有启用这条墙（使能位 bit15=0）：数值可以调，但 CPU 不会按它限功率")
-            : _dptfPl1 is { } cap1 && (_pl1 ?? 0) > cap1
-                ? Loc.T($"BIOS/DPTF 按当前系统模式维护的 PL1 是 {cap1} W（原厂切档只改它、不写 MSR）。")
-                  + Loc.T($"CPU 取它与 MSR 中更严的一份：这里设得再高，长时功耗也只有 {cap1} W。")
-                : null;
-        var overview = ConfigsText(_configs, isAmd);
-        Pl1Value.ToolTip = tip is null ? overview
-                         : overview is null ? tip
-                         : tip + "\n" + overview;
-        Pl2Value.ToolTip = _pl2Off
-            ? Loc.T("固件没有启用这条墙（使能位 bit47=0）：数值可以调，但 CPU 不会按它限功率")
-            : Pl2BelowPl1Now()
-                ? Loc.T("PL2 低于 PL1 时 Intel 会按 PL1 跑，这条形同摆设")
-                : null;
-
-        PlHint.Visibility = Visibility.Collapsed;   // 常态不留提示行（只给 TS 接管 / 通道不可用用）
-        PlSliders.Visibility = Visibility.Visible;
-
-        if (hasVolt)
-        {
-            _voltMv["core"] = p.CoreMv!.Value;
-            _voltMv["cache"] = p.CacheMv!.Value;
-            _voltMv["e_cache"] = p.ECacheMv!.Value;
-            _voltMv["gt"] = p.GtMv!.Value;
-            _voltMv["gt_unslice"] = p.GtUnsliceMv!.Value;
-            _voltMv["sa"] = p.SaMv!.Value;
-            RenderVolt();
-        }
-
-        if (!hasPl)
-        {
-            // 只剩电压可调：按钮亮灭照样要跟着"现在还有没有要写的"重判一次
-            SyncApplyState();
-            LogCpuUi();
-            return;
-        }
-
-        // 用户拖过但没点「应用」的滑块别被真值盖回去（那就是"跟人抢手柄"）。
-        // pl1Dirty / pl2Dirty 在函数开头就算好了（那时 _pl1/_pl2 还是上一次真值）。
-        // ⚠️ **不要用 `_plBusy` 挡回填**（2026-11-28 修「没应用时点复位，滑块不回原值」）：
-        //    应用 / 复位这两条路自己是 `_plBusy = true` 里调进来的，一挡就等于"写完了却不刷新"
-        //    —— 偏偏那时 force 标记已经被消费掉，之后再也不会强制回填，滑块就永久停在拖出来的值上。
-        //    回填只是改控件 + `_plSyncing` 闸门，不写硬件，没理由受它限制。
-        if ((force || !pl1Dirty) && !Pl1Slider.IsMouseCaptureWithin)
-            RenderPlValue(true, p.Pl1!.Value);
-        if ((force || !pl2Dirty) && !Pl2Slider.IsMouseCaptureWithin)
-            RenderPlValue(false, p.Pl2!.Value);
-
-        // ⚠️ 「应用」的亮灭要**跟着真值重判一次**（2026-11-28 修）：以前它只在拖动事件里算，
-        //    于是"切档把旧改动作废 → 滑块被强制回填到新档真值"之后，按钮还亮着，而
-        //    HasPendingChanges() 已经是 false ⇒ 点下去 body 为空、静默 return，看着像按钮坏了。
-        //    放在回填**之后**算，才对得上"现在还有没有要写的"。
-        SyncApplyState();
-        LogCpuUi();
-    }
-
-    /// <summary>
-    /// 按**界面上正显示的两个值**判 PL2 是否低于 PL1（拖动时也要跟着变，所以读滑块而不是读回包）。
-    /// 两个值都过一遍带当前值的钳制，免得滑块还停在初始 Minimum 时误报。
-    /// </summary>
-    private bool Pl2BelowPl1Now()
-    {
-        var pl1 = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), _pl1 ?? 0);
-        var pl2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), _pl2 ?? 0);
-        return CpuPowerLimit.Pl2BelowPl1(pl1, pl2);
-    }
-
-    /// <summary>
-    /// 诊断：把这一块**渲染完之后**的实际文字打进日志（变化才打）。
-    /// 2026-11-28 排「PL1/PL2 一直显示读取中」时用的 —— 有它就不用靠截图猜界面到底显示了什么。
-    /// </summary>
-    private void LogCpuUi()
-    {
-        var s = $"pl1='{Pl1Value.Text}' pl2='{Pl2Value.Text}' volt='{VoltValue.Text}'"
-                + $" state='{CpuState.Text}' sliders={PlSliders.Visibility} hint={PlHint.Visibility}";
-        if (s == _cpuUiSig) return;
-        _cpuUiSig = s;
-        Console.WriteLine("[cpu-ui] " + s);
-    }
-
-    // ---------------------------------------------------------------- 电压偏移（FIVR 六路）
-
-    /// <summary>切换"当前在调哪一路"。**只换显示，不写硬件**；未应用的改动按路记着，切回来还在。</summary>
-    private void SelectVoltPlane(string plane)
-    {
-        _voltPlane = plane;
-        foreach (var (key, seg) in _voltSeg) seg.IsOn = key == plane;
-        RenderVolt();
-    }
-
-    /// <summary>
-    /// 把当前平面该显示的值渲染到滑块上。显示优先级：**未应用的改动 &gt; MSR 真值**
-    /// （切胶囊时没点应用的那一路不能被真值悄悄抹掉，否则用户以为自己改了）。
-    /// 用户正握着滑块 / 正在提交时不回写（与亮度同一条规矩）。
-    /// </summary>
-    private void RenderVolt()
-    {
-        var spec = VoltPlanes.FirstOrDefault(p => p.Plane == _voltPlane);
-        VoltSlider.ToolTip = (spec.Label ?? _voltPlane) + "：" + (spec.Tooltip ?? "") + Loc.T("。负值＝欠压；起点是 CPU 里读回的真值。")
-                             + Loc.T("再往下压取决于芯片体质，容易掉盘/蓝屏；稳不住就往回调。睡眠唤醒后自动重放");
-
-        int? shown = _voltPending.TryGetValue(_voltPlane, out var pending) ? pending
-                   : _voltMv.TryGetValue(_voltPlane, out var mv) ? mv
-                   : null;
-
-        if (shown is not { } value)
-        {
-            VoltValue.Text = "—";
-            return;
-        }
-
-        VoltValue.Text = CpuVoltageLimit.Label(value);
-        if (_voltSyncing || VoltSlider.IsMouseCaptureWithin) return;
-
-        _voltSyncing = true;
-        VoltSlider.Value = value;
-        _voltSyncing = false;
-    }
-
-    private void Volt_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        var v = CpuVoltageLimit.Clamp((int)Math.Round(e.NewValue));
-        VoltValue.Text = CpuVoltageLimit.Label(v);
-
-        if (_voltSyncing) return;      // 回填，不是用户操作
-
-        // 只记账、不写硬件：等「应用」一次提交（与显卡超频同一套操作方式）
-        if (_voltMv.TryGetValue(_voltPlane, out var now) && v == now) _voltPending.Remove(_voltPlane);
-        else _voltPending[_voltPlane] = v;
-
-        SyncApplyState();
-    }
-
-
-    private void RenderPlValue(bool isPl1, int watts)
-    {
-        _plSyncing = true;
-        if (isPl1) Pl1Slider.Value = watts;
-        else Pl2Slider.Value = watts;
-        _plSyncing = false;
-
-        if (isPl1) Pl1Value.Text = PlText(true, watts);
-        else Pl2Value.Text = PlText(false, watts);
-    }
-
-    /// <summary>
-    /// 三套 CPU 配置一览（"配置 1 35 / 157 · 配置 2 55 / 157 · 配置 3 110 / 157 W"）——
-    /// 挂在 PL1 读数的悬停里，不占布局，也不用切过去看。
-    /// `saved:false` 的套后面标"（初始值）"：还没落盘的默认值。
-    /// </summary>
-    private static string? ConfigsText(JsonObject? configs, bool amd = false)
-    {
-        if (configs is null) return null;
-
-        var parts = new List<string>(3);
-        foreach (var key in AppState.CpuConfigKeys)
-        {
-            if (configs[key] is not JsonObject m) continue;
-            int? W(string k) => m[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
-            var saved = m["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var b) && b;
-            var name = Loc.T(Str(m, "name") ?? AppState.CpuConfigLabel(key));
-            if (amd)
-            {
-                if (W("spl_w") is not { } s1) continue;
-                var s2 = W("sppt_w");
-                var s3 = W("fppt_w");
-                parts.Add($"{name} {s1}"
-                          + (s2 is { } q1 ? $" / {q1}" : "") + (s3 is { } q2 ? $" / {q2}" : "")
-                          + " W" + (saved ? "" : Loc.T("（固件默认）")));
-                continue;
-            }
-            if (W("pl1_w") is not { } p1) continue;
-            var p2 = W("pl2_w");
-            parts.Add($"{name} {p1}"
-                      + (p2 is { } q ? $" / {q}" : "") + " W" + (saved ? "" : Loc.T("（初始值）")));
-        }
-
-        return parts.Count == 0 ? null : Loc.T("三套配置：") + string.Join(" · ", parts);
-    }
-
-    /// <summary>
-    /// 读数文字 = "110 W" + 必要时一句后缀。**不额外占行**（性能页只剩 6 px 余量）：
-    ///   · 固件没启用这条墙（使能位 = 0）⇒ "110 W · 未启用"（详细原因在悬停里）；
-    ///   · 固件（BIOS/DPTF）按档压的 PL1 更低 ⇒ "110 W · 实际 35 W"（调高不会生效）；
-    ///   · PL2 低于 PL1 ⇒ "60 W · 低于 PL1"。
-    /// </summary>
-    private string PlText(bool isPl1, int watts)
-    {
-        var text = CpuPowerLimit.Label(watts);
-        if (isPl1 ? _pl1Off : _pl2Off) return text + Loc.T(" · 未启用");
-        // 这一份（BIOS/DPTF 动态 PL1）比 MSR 更严时，CPU 实际按它跑。
-        // 不标出来，办公档把墙拖到 110 就成了"写着 110、实际只有 35"的假状态（2026-11-29 实测）。
-        if (isPl1 && _dptfPl1 is { } cap && watts > cap) return text + Loc.T($" · 实际 {cap} W");
-        if (!isPl1 && Pl2BelowPl1Now()) return text + Loc.T(" · 低于 PL1");
-        return text;
-    }
-
-    private void Pl_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        var isPl1 = ReferenceEquals(sender, Pl1Slider);
-        // 当前值参与钳制：读到的值超过默认量程时，滑块能拖到它（别的机型 PL2 可能就是 200 W）
-        var w = isPl1
-            ? CpuPowerLimit.ClampPl1((int)Math.Round(e.NewValue), _pl1 ?? 0)
-            : CpuPowerLimit.ClampPl2((int)Math.Round(e.NewValue), _pl2 ?? 0);
-
-        if (isPl1) Pl1Value.Text = PlText(true, w);
-        else Pl2Value.Text = PlText(false, w);
-
-        // 拖 PL1 会把"PL2 是否低于 PL1"改掉 ⇒ PL2 那行后缀要跟着重算
-        if (isPl1 && _pl2 is { } shown2) Pl2Value.Text = PlText(false, shown2);
-
-        if (_plSyncing) return;     // 回填，不是用户操作
-
-        // 只改数字（与电压同一条规矩）：点「应用」才写进 MSR
-        SyncApplyState();
-    }
-
-    // ---------------------------------------------------------------- 应用 / 恢复默认
-
-    /// <summary>界面上有没有**没点应用**的改动（功耗墙两条 + 六路电压任一）。</summary>
-    private bool HasPendingChanges()
-    {
-        if (_pl1 is { } a && CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), a) != a) return true;
-        if (_pl2 is { } b && CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), b) != b) return true;
-        return _voltPending.Count > 0;
-    }
-
-    /// <summary>「应用」按钮只在真有改动时点亮 —— 灰着就是"没有要写的东西"，不用点。</summary>
-    private void SyncApplyState()
-        => CpuApplyButton.IsEnabled = _cpuTunable && !_plBusy && HasPendingChanges();
-
-    /// <summary>
-    /// 「应用」：把滑块上的功耗墙 + 六路欠压写进 MSR，并存进**当前这套** CPU 配置
-    /// （`presets.cpu.profiles[active]`；2026-11-29 起 CPU 调校与系统模式脱钩）。
-    ///
-    /// 一次请求完成两件事：后端先写硬件、成功才存，存的是**写完读回**的值
-    /// （固件可能把墙改小、电压按芯片体质夹过）。
-    /// </summary>
-    private async void CpuApply_Click(object sender, RoutedEventArgs e)
-    {
-        if (_plBusy) return;
-
-        var key = _activeConfig;
-        var body = new JsonObject { ["key"] = key };
-
-        var pl1 = CpuPowerLimit.ClampPl1((int)Math.Round(Pl1Slider.Value), _pl1 ?? 0);
-        var pl2 = CpuPowerLimit.ClampPl2((int)Math.Round(Pl2Slider.Value), _pl2 ?? 0);
-
-        // `_pl1` 为 null = 这一拍没读到墙（滑块是灰的、拖不动）：绝不能把 Minimum(15 W)
-        // 当"用户改的值"发出去，后端会当真写进 MSR、还会记进配置。
-        if (_pl1 is not null) body["pl1_w"] = pl1;
-        if (_pl2 is not null) body["pl2_w"] = pl2;
-        foreach (var (plane, mv) in _voltPending) body[plane + "_mv"] = mv;
-        if (body.Count == 1) return;          // 只有 key，没有任何要写的东西
-
-        _plBusy = true;
-        CpuApplyButton.IsEnabled = false;
-        try
-        {
-            var result = await Task.Run(() => _api.Post("/api/power/cpu-config", body));
-
-            // 先作废未应用的改动，再按读回值渲染（固件夹过的值要立刻显示出来）。
-            if (result.Ok) _voltPending.Clear();
-            _plForceSync = true;
-            ApplyPowerResult(result.Raw);
-
-            if (!result.Ok)
-            {
-                Toast(result.Why(Loc.T("应用失败")), false);
-                RenderVolt();
-                return;
-            }
-
-            var saved = result.Raw?["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
-            var warn = result.Raw?["warning"] is JsonValue wv && wv.TryGetValue<string>(out var ws) ? ws : null;
-            Toast((saved
-                    ? Loc.T($"已应用并记入「{CfgName(key)}」")
-                    : Loc.T("已生效，但没能存进配置（下次切到这套会回到旧值）"))
-                  + (warn is null ? "" : "；" + warn),
-                saved && warn is null);
-            Console.WriteLine($"[cpu-apply] key={key} saved={saved} "
-                              + $"pl1={result.Raw?["pl1_w"]} pl2={result.Raw?["pl2_w"]}");
-        }
-        finally
-        {
-            _plBusy = false;
-            SyncApplyState();
-        }
-    }
-
-    // ---------------- 系统模式卡那三行的改名：点输入框外 = 保存 ----------------
-
-    /// <summary>窗口级点击监听（Loaded 挂一次）。不能只靠 LostFocus：点在空白 / TextBlock 上焦点不走。</summary>
-    private void HookCfgClickHost()
-    {
-        var w = Window.GetWindow(this);
-        if (w is null || ReferenceEquals(w, _cfgClickHost)) return;
-        if (_cfgClickHost is not null)
-        {
-            _cfgClickHost.PreviewMouseDown -= OnAnywhereCfgMouseDown;
-            _cfgClickHost.Deactivated -= OnCfgHostDeactivated;
-        }
-        _cfgClickHost = w;
-        w.PreviewMouseDown += OnAnywhereCfgMouseDown;
-        w.Deactivated += OnCfgHostDeactivated;   // 切到别的程序时窗口收不到鼠标事件
-    }
-
-    private void OnCfgHostDeactivated(object? sender, EventArgs e)
-    {
-        if (_cfgRenaming is { } key) CommitCfgRename(key);
-    }
-
-    private void OnAnywhereCfgMouseDown(object sender, MouseButtonEventArgs e)
-    {
-        _swallowCfgRowClick = false;             // 每次按下重算，不漏上一拍
-        if (_cfgRenaming is not { } key) return;
-        if (!_cfgEdits.TryGetValue(key, out var edit)) return;
-
-        var src = e.OriginalSource as DependencyObject;
-        if (IsCfgInside(src, edit)) return;                                  // 点输入框自己
-        if (_cfgPencils.TryGetValue(key, out var pencil) && IsCfgInside(src, pencil)) return;  // 本行 ✎ = 放弃退出
-
-        // 点到配置行：这一拍只关输入框，不切配置
-        if (_cfgRows.Values.Any(b => IsCfgInside(src, b))) _swallowCfgRowClick = true;
-
-        CommitCfgRename(key);
-    }
-
-    private static bool IsCfgInside(DependencyObject? node, DependencyObject host)
-    {
-        for (var n = node; n is not null; n = ParentOf(n))
-            if (ReferenceEquals(n, host)) return true;
-        return false;
-
-        static DependencyObject? ParentOf(DependencyObject d)
-            => d is Visual or System.Windows.Media.Media3D.Visual3D
-                ? VisualTreeHelper.GetParent(d)
-                : LogicalTreeHelper.GetParent(d);
-    }
-
-    /// <summary>
-    /// 三行 CPU 配置：和电源计划完全同款（PlanRow / PlanRowOn 长条，上下排列），
-    /// 行尾 ✎ 是显式改名入口 —— 双击太隐蔽，用户看不出来能改。
-    /// </summary>
-    private void BuildCfgRows()
-    {
-        foreach (var key in AppState.CpuConfigKeys)
-        {
-            var row = new DockPanel();
-
-            var pencil = new TextBlock
-            {
-                Text = "✎",
-                FontSize = 13,
-                Cursor = Cursors.Hand,
-                Margin = new Thickness(12, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = Loc.T("改这套的名字"),
-            };
-            pencil.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
-            // 再点一次 ✎ = **只退出、不保存**：Preview（隧道）先记下"这次按在 ✎ 上"，
-            // 那一拍里输入框的 LostFocus 就不许提交（与 CpuTuningPanel 同一条规矩）。
-            // "点别处 = 保存"由窗口级 OnAnywhereCfgMouseDown 保证，**别只靠 LostFocus**。
-            pencil.PreviewMouseLeftButtonDown += (_, _) => _cfgPencilDown = true;
-            pencil.MouseLeftButtonDown += (_, e) =>
-            {
-                e.Handled = true;
-                if (_cfgRenaming == key) CancelCfgRename(key);
-                else BeginCfgRename(key);
-                _cfgPencilDown = false;
-            };
-            pencil.MouseLeftButtonUp += (_, e) => { e.Handled = true; _cfgPencilDown = false; };
-            DockPanel.SetDock(pencil, Dock.Right);
-            row.Children.Add(pencil);
-
-            var val = new TextBlock { Text = "—", FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
-            val.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
-            DockPanel.SetDock(val, Dock.Right);
-            row.Children.Add(val);
-
-            var host = new Grid();
-            var name = new TextBlock
-            {
-                Text = Loc.T(AppState.CpuConfigLabel(key)),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            var edit = new TextBox
-            {
-                Visibility = Visibility.Collapsed,
-                FontSize = 12,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            edit.SetResourceReference(TextBox.BackgroundProperty, "Panel2Brush");
-            edit.SetResourceReference(TextBox.ForegroundProperty, "TxtBrush");
-            edit.MouseLeftButtonDown += (_, e) => e.Handled = true;
-            edit.MouseLeftButtonUp += (_, e) => e.Handled = true;
-            edit.LostFocus += (_, _) => { if (!_cfgPencilDown) CommitCfgRename(key); };
-            edit.KeyDown += (_, e) =>
-            {
-                if (e.Key == Key.Enter) CommitCfgRename(key);
-                if (e.Key == Key.Escape) CancelCfgRename(key);
-            };
-            host.Children.Add(name);
-            host.Children.Add(edit);
-            row.Children.Add(host);
-
-            var btn = new Button
-            {
-                Content = row,
-                Tag = key,
-                Style = (Style)FindResource("PlanRow"),
-                Height = 41,   // 与电源计划行同高；定死后 TextBox 进出不会撑高这一行
-                ToolTip = Loc.T("点这一行切到这套 CPU 配置（立即写进 CPU）"),
-            };
-            btn.Click += (_, _) =>
-            {
-                // 这一拍是"点空白处关掉改名框" → 只保存名字，不切配置
-                if (_swallowCfgRowClick) { _swallowCfgRowClick = false; return; }
-                _ = SwitchCfg(key);
-            };
-
-            CfgRows.Children.Add(btn);
-            _cfgRows[key] = btn;
-            _cfgNames[key] = name;
-            _cfgEdits[key] = edit;
-            _cfgPencils[key] = pencil;
-            _cfgVals[key] = val;
-        }
-    }
-
-    private static int? Int(JsonObject o, string key)
-        => o[key] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
-
-    private static string? Str(JsonObject o, string key)
-        => o[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-
-    /// <summary>配置当前显示名（用户改过的优先）。改名只影响显示，但所有提示都得跟着改。</summary>
-    private string CfgName(string key)
-        => _cfgNames.TryGetValue(key, out var t) && !string.IsNullOrWhiteSpace(t.Text)
-            ? t.Text
-            : AppState.CpuConfigLabel(key);
-
-    /// <summary>
-    /// 详情面板里改完名：外面这三行 + 悬停那一览**立刻**跟着改，不等下一秒那拍轮询
-    /// （2026-11-29 用户报「配置改名在 CPU 配置详情里面不能实时看到修改」）。
-    /// 面板自己那行由它自己刷；这里补的是退出视图后才会看见的另一份显示。
-    /// </summary>
-    private void OnCpuConfigRenamed(string key, string name)
-    {
-        if (_cfgNames.TryGetValue(key, out var label)) label.Text = name;
-        if (_cfgEdits.TryGetValue(key, out var edit) && edit.Visibility != Visibility.Visible)
-            edit.Text = name;
-        if (_configs?[key] is JsonObject c) c["name"] = name;
-    }
-
-    private void BeginCfgRename(string key)
-    {
-        var edit = _cfgEdits[key];
-        if (_cfgRenaming == key) { CancelCfgRename(key); return; }
-        edit.Text = _cfgNames[key].Text;
-        _cfgNames[key].Visibility = Visibility.Collapsed;
-        edit.Visibility = Visibility.Visible;
-        _cfgRenaming = key;
-        edit.Focus();
-        edit.SelectAll();
-    }
-
-    /// <summary>
-    /// 退出改名但**不保存**：清状态 + 还原文字。
-    /// 两个动作都要做 —— 清状态挡住之后的 LostFocus 提交，还原文字让"已经发生的提交"命中
-    /// "名字没变"早退（与 CpuTuningPanel.CancelRename 同一条规矩，2026-11-29 用户两次报：
-    /// 「点第二次重命名按钮是保存并退出，不是单独退出」）。
-    /// </summary>
-    private void CancelCfgRename(string key)
-    {
-        _cfgRenaming = null;
-        if (_cfgNames.TryGetValue(key, out var label) && _cfgEdits.TryGetValue(key, out var edit))
-            edit.Text = label.Text;
-        if (_cfgEdits.TryGetValue(key, out var e2)) e2.Visibility = Visibility.Collapsed;
-        if (_cfgNames.TryGetValue(key, out var l2)) l2.Visibility = Visibility.Visible;
-    }
-
-    // ⚠️ 异步（2026-12-10 审查）：这个 POST 会同步落盘 model.json。原来直接在 UI 线程上
-    //    `_api.Post(...)`，磁盘一慢整窗就冻 —— 本文件其余写操作（切配置、改名之外的那些）
-    //    一律 `await Task.Run(...)`，只有这里漏了。
-    private async void CommitCfgRename(string key)
-    {
-        if (_cfgRenaming != key) return;      // 不在改名（或已取消）⇒ 一个字都不写
-        _cfgRenaming = null;
-        var edit = _cfgEdits[key];
-        var label = _cfgNames[key];
-
-        var name = edit.Text.Trim();
-        edit.Visibility = Visibility.Collapsed;
-        label.Visibility = Visibility.Visible;
-        if (name.Length is 0 or > 16)
-        {
-            Toast(Loc.T("名字要 1~16 个字"), false);
-            return;
-        }
-        if (name == label.Text) return;
-
-        var r = await Task.Run(() => _api.Post("/api/power/cpu-config/name",
-            new JsonObject { ["key"] = key, ["name"] = name }));
-        if (r.Ok)
-        {
-            label.Text = name;
-            if (_configs?[key] is JsonObject c) c["name"] = name;   // 悬停那一览也立刻跟上
-        }
-        Toast(r.Ok ? Loc.T($"已改名为「{name}」") : r.Why(Loc.T("改名失败")), r.Ok);
-    }
-
-    /// <summary>点外面那行 = 切到这一套（不用进详细视图）。</summary>
-    private async Task SwitchCfg(string key)
-    {
-        if (_cfgSwitching || key == _activeConfig) return;
-        _cfgSwitching = true;
-        try
-        {
-            var r = await Task.Run(() => _api.Post("/api/power/cpu-config", new JsonObject { ["active"] = key }));
-            if (!r.Ok)
-            {
-                // 没切成：后端那一套没动，别强制回填 —— 用户拖了没应用的滑块要留着。
-                Toast(r.Why(Loc.T("切换失败")), false);
-                return;
-            }
-            _plForceSync = true;
-            RefreshCpuPower();
-            CpuPanel.Refresh();     // 详细视图下次进来也是新的
-        }
-        finally
-        {
-            _cfgSwitching = false;
-        }
     }
 
     /// <summary>总开关：关 = 交回固件墙并停止重放；开 = 立刻套用当前那套。</summary>
@@ -1924,52 +1039,9 @@ public partial class PerfView : UserControl
         var want = !CpuCfgSwitch.IsOn;
         var r = await Task.Run(() => _api.Post("/api/power/cpu-config", new JsonObject { ["enabled"] = want }));
         if (!r.Ok) Toast(r.Why(Loc.T("切换失败")), false);
-        _plForceSync = true;
         RefreshCpuPower();
         CpuPanel.Refresh();
     }
-
-    /// <summary>
-    /// 进入 CPU 调校：**整张左卡换成 CpuTuningPanel**（用户要求"进入后直接替换系统模式卡"），
-    /// 面板自带"返回"，回来时把系统模式视图换回来并对齐一次状态。
-    /// </summary>
-    private void CpuEntry_Click(object sender, MouseButtonEventArgs e)
-    {
-        // ⚠️ 异步（同本文件其余读）：CpuPower() 要开句柄读 MSR + 拍一次进程快照，
-        //    原来同步点在鼠标事件里，通道退避那几十秒一点就卡整窗。
-        //    lane 显式给名：工作表达式和 RefreshCpuPower 写成一样会共用去重槽，
-        //    轮询先发后到时这次点击的判定会被自己丢掉（= 点了没反应）。
-        Offload(() => _api.CpuPower(), st =>
-        {
-            var isAmd = string.Equals(st.Vendor, "amd", StringComparison.OrdinalIgnoreCase);
-            if (isAmd && !st.AmdSupported)
-            {
-                Toast(Loc.T("当前 AMD 机型尚未完成适配：CPU 功耗配置暂不可用"), false);
-                return;
-            }
-            if (!st.CpuEnabled && !(isAmd && st.CpuCanEdit))
-            {
-                Toast(Loc.T("CPU 配置总开关已关闭：先打开开关"), false);
-                return;
-            }
-            // ⚠️ TS / XTU 在跑 ⇒ 都不让进（2026-11-29 21:34 用户：「改成详细也不能点」；2026-12-13
-            //    用户更正 XTU 与 TS 完全一致）：里面每个控件都是灰的，进去只能白跑。
-            //    IsHitTestVisible 已挡住鼠标，这里再兜一次键盘 / 代码路径。
-            if (st.TsRunning)
-            {
-                Toast(Loc.T("ThrottleStop 正在运行：请先退出，再进入 CPU 调校"), false);
-                return;
-            }
-            if (st.XtuRunning)
-            {
-                Toast(Loc.T("Intel XTU 正在运行：请先退出，再进入 CPU 调校"), false);
-                return;
-            }
-            SysModeView.Visibility = Visibility.Collapsed;
-            CpuPanel.Visibility = Visibility.Visible;   // IsVisibleChanged 里会拉一次真值
-        }, lane: "cpu-entry");
-    }
-
     /// <summary>
     /// 截图用（`--ui-cpu-tuning`）：直接进 CPU 调校详情，**不走点击那条路**。
     /// 那条路会先看总开关 / ThrottleStop，截图机不一定开着 —— 而版式回归恰恰需要拍到它。
@@ -1977,127 +1049,9 @@ public partial class PerfView : UserControl
     /// </summary>
     internal void OpenCpuTuningForShot()
     {
-        SysModeView.Visibility = Visibility.Collapsed;
         CpuPanel.Visibility = Visibility.Visible;
         CpuPanel.Refresh();
     }
-
-    private void CpuPanel_Back(object? sender, EventArgs e)
-    {
-        CpuPanel.Visibility = Visibility.Collapsed;
-        SysModeView.Visibility = Visibility.Visible;
-        _plForceSync = true;
-        RefreshCpuPower();      // 回来时把入口那行"当前配置"和状态标签对齐
-    }
-    /// <summary>
-    /// 「复位」：六路欠压回 0 mV，功耗墙回到**这套配置的初始值**
-    /// （配置 1/2/3 = 档案里的 35 / 55 / 110 W），并把这份值记进这套配置。
-    ///
-    /// ⚠️ 一次请求发完：六路电压走同一个 MSR 通道，拆成六次点只会制造中间态。
-    /// </summary>
-    private async void CpuReset_Click(object sender, RoutedEventArgs e)
-    {
-        if (_plBusy) return;
-
-        var key = _activeConfig;
-        var d1 = _defPl1;
-        var d2 = _defPl2;
-
-        var body = new JsonObject
-        {
-            ["key"] = key,
-            // 显式复位：这里的 0 mV 要真写进 MSR，普通「应用」里的 0 才是「不偏移、不写」。
-            ["action"] = "reset",
-            ["core_mv"] = 0,
-            ["cache_mv"] = 0,
-            ["e_cache_mv"] = 0,
-            ["gt_mv"] = 0,
-            ["gt_unslice_mv"] = 0,
-            ["sa_mv"] = 0,
-        };
-        if (d1 is { } p1 && d2 is { } p2)
-        {
-            body["pl1_w"] = p1;
-            body["pl2_w"] = p2;
-        }
-
-        _plBusy = true;
-        CpuResetButton.IsEnabled = false;
-        try
-        {
-            var result = await Task.Run(() => _api.Post("/api/power/cpu-config", body));
-            // 复位已把硬件归零：页面上拖过但没应用的电压草稿一并作废，否则 RenderVolt 会继续
-            // 显示 `_voltPending` 里的旧值（看起来像"点了复位没恢复"）。
-            if (result.Ok) _voltPending.Clear();
-            _plForceSync = true;
-            ApplyPowerResult(result.Raw);
-
-            if (!result.Ok)
-            {
-                Toast(result.Why(Loc.T("恢复默认失败")), false);
-                return;
-            }
-
-            var saved = result.Raw?["saved"] is JsonValue sv && sv.TryGetValue<bool>(out var sb) && sb;
-            var warn = result.Raw?["warning"] is JsonValue wv && wv.TryGetValue<string>(out var ws) ? ws : null;
-            Toast((d1 is { } q1 && d2 is { } q2
-                    ? Loc.T($"「{CfgName(key)}」已回到初始值：六路偏移已写回 0 mV，功耗墙 {q1} / {q2} W")
-                      + (saved ? Loc.T("（已记进这套配置）") : Loc.T("；配置没存上"))
-                    : Loc.T("六路偏移已写回 0 mV（这套没有初始功耗墙，功耗没动）"))
-                  + (warn is null ? "" : "；" + warn),
-                saved && warn is null);
-            Console.WriteLine($"[cpu-reset] key={key} ok={result.Ok} "
-                              + $"pl1={result.Raw?["pl1_w"]} pl2={result.Raw?["pl2_w"]}");
-        }
-        finally
-        {
-            _plBusy = false;
-            // ⚠️ 不写死 <c>IsEnabled = true</c>（2026-12-10 审查）：这一次请求很可能正是在
-            //    "通道不可用 / ThrottleStop 接管"那两种状态下发的（后端照样回一个拒绝），
-            //    写死 true 会把刚置灰的按钮又点亮，而且要等下一拍渲染（5 秒）才灰回去。
-            //    真源只有一个：这一块的渲染路径盖的 <see cref="_cpuTunable"/>。
-            CpuResetButton.IsEnabled = _cpuTunable;
-            SyncApplyState();
-        }
-    }
-
-    /// <summary>
-    /// 用回包里的读回值渲染（Hal 的 `CpuLimitState` / `SetCpuLimit` 都是同一套字段）。
-    /// 缺字段就沿用上一次真值，而不是显示一个假状态。
-    /// </summary>
-    private void ApplyPowerResult(JsonObject? raw)
-    {
-        bool? B(string k) => raw?[k] is JsonValue v && v.TryGetValue<bool>(out var x) ? x : null;
-        int? I(string k) => raw?[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
-
-        RenderCpuPower(new LocalApi.CpuPowerInfo(
-            B("pl_available") ?? (_pl1 is not null),
-            I("pl1_w") ?? _pl1,
-            I("pl2_w") ?? _pl2,
-            B("locked") ?? false,
-            B("volt_available") ?? false,
-            I("core_offset_mv") ?? LastVolt("core"),
-            I("cache_offset_mv") ?? LastVolt("cache"),
-            I("gt_offset_mv") ?? LastVolt("gt"),
-            I("gt_unslice_offset_mv") ?? LastVolt("gt_unslice"),
-            I("sa_offset_mv") ?? LastVolt("sa"),
-            I("e_cache_offset_mv") ?? LastVolt("e_cache"),
-            null,        // 写入回包不带 tune_reason：不可用的说明只由读状态那条路给
-            B("ts_running") == true,
-            _cpuVendor,  // 厂商是静态事实：回包没有就沿用上次读到的
-            B("pl1_enabled"), B("pl2_enabled"),
-            I("dptf_pl1_w") ?? _dptfPl1,
-            I("default_pl1_w") ?? _defPl1, I("default_pl2_w") ?? _defPl2,
-            _activeConfig, _configs, B("cpu_enabled") ?? _cpuEnabled,
-            AmdSupported: _amdSupported, AmdLive: _amdLive,
-            CpuPowerReason: raw?["cpu_power_reason"] is JsonValue pr && pr.TryGetValue<string>(out var reason) ? reason : null,
-            CpuCanEdit: B("cpu_can_edit") == true,
-            CpuRequested: B("cpu_requested") ?? _cpuRequested));
-    }
-
-    /// <summary>回包没带这一路时用它兜底（回包本应带全，缺了就别把界面刷成"读取中…"）。</summary>
-    private int? LastVolt(string plane)
-        => _voltMv.TryGetValue(plane, out var mv) ? mv : null;
 
     /// <summary>
     /// 卡头那个 CPU 状态标签（2026-11-28 用户：「显卡超频有就绪，CPU也加入」）。
@@ -2174,6 +1128,7 @@ public partial class PerfView : UserControl
         }
 
         if (CpuState.Text != text) CpuState.Text = text;
+        ConsoleLayout.SetStatus(CpuStateBox,CpuState,text == Loc.T("就绪"));
         if ((string?)CpuStateBox.ToolTip != tip) CpuStateBox.ToolTip = tip;
     }
 
@@ -2485,6 +1440,7 @@ public partial class PerfView : UserControl
 
         // 每秒都会走一趟：内容没变就别赋（赋 Text 会连带重排这一行）
         if (OcState.Text != text) OcState.Text = text;
+        ConsoleLayout.SetStatus(OcStateBox,OcState,text == Loc.T("就绪"));
         // ⚠️ 字符串要比**值**：OcOffReason 每次都新建一个内容相同的串，
         //    用 ReferenceEquals 永远判不等 ⇒ 每秒白赋一次（这段注释原本就是这个意思）
         if ((string?)OcStateBox.ToolTip != tip) OcStateBox.ToolTip = tip;
@@ -2546,31 +1502,7 @@ public partial class PerfView : UserControl
         SyncOcEnabled();                   // 刷新就绪提示（「应用」现在恒亮，不再看有没有待提交值）
     }
 
-    private void BuildOcLive()
-    {
-        // 行序（2026-11-29 用户指定）：温度 → 功耗 → 核心频率 → 显存频率 → 电源状态 → PCIe。
-        // 温度/功耗压最上（一眼看负载与散热），PCIe 带宽压最底 —— 它说的是链路状态，
-        // 和上面几行"这块卡现在多忙多热"不是一类，放最下当脚注看。
-        _ocRows["temp"] = UiKit.MakeKv(OcLive, Loc.T("温度"));
-        _ocRows["power"] = UiKit.MakeKv(OcLive, Loc.T("功耗"));
-        _ocRows["clock"] = UiKit.MakeKv(OcLive, Loc.T("核心频率"));
-        _ocRows["mem"] = UiKit.MakeKv(OcLive, Loc.T("显存频率"));
-        _ocRows["ps"] = UiKit.MakeKv(OcLive, Loc.T("电源状态"));
-        _ocRows["pcie"] = UiKit.MakeKv(OcLive, "PCIe");
 
-        // 数据来源描述：悬停整行即见，统一「来源 · 简短补充」格式。
-        _ocRows["temp"].Root.ToolTip = Loc.T("NVML 核心 · 显卡热点");
-        _ocRows["power"].Root.ToolTip = "NVML";
-        _ocRows["clock"].Root.ToolTip = "NVML";
-        _ocRows["mem"].Root.ToolTip = "NVML";
-        _ocRows["ps"].Root.ToolTip = Loc.T("NVML · P0 最高性能档");
-        _ocRows["pcie"].Root.ToolTip = Loc.T("NVML · 当前协商链路");
-
-        // 六行在卡里均匀铺开（要 align-content:space-evenly 的效果；
-        // StackPanel 只会挤在一起，卡片一高就差得很明显）。
-        // ⚠️ 显卡电压那一行不显示：没有可用的原生来源。
-        UiKit.EnableSpaceEvenly(OcLive);
-    }
 
     private void UpdateOcLive()
     {
@@ -2583,13 +1515,15 @@ public partial class PerfView : UserControl
         //    "正处在最高性能档"这条最该看到的信息吞掉。
         _ocRows["ps"].Set(nv?.Pstate is { } ps ? "P" + ps.ToString(CultureInfo.InvariantCulture) : null);
         _ocRows["temp"].Set(gpu?.Temp is { } temp ? Fmt(temp) + " °C" : null);
+        _hotspot?.Set(gpu?.Hotspot is { } hot ? Fmt(hot,1) + " °C" : null);
         _ocRows["power"].Set(gpu?.Power is { } power ? Fmt(power, 1) + " W" : null);
         // 当前链路（不是上限）：读不到就整行隐藏，与其余行同一规矩。
         // 文案在 Core/Display/PcieLink，带宽按每 lane 有效速率算。
         _ocRows["pcie"].Set(PcieLink.Describe(gpu?.PcieGen, gpu?.PcieWidth));
 
         // 全缺就整块收起（项目规矩：不留「--」、不补 0、不拿旧值凑数）
-        OcLive.Visibility = _ocRows.Values.Any(r => r.Root.Visibility == Visibility.Visible)
+        OcLive.Visibility = _hotspot?.Root.Visibility == Visibility.Visible ||
+            _ocRows.Values.Any(r => r.Root.Visibility == Visibility.Visible)
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
@@ -2702,27 +1636,39 @@ public partial class PerfView : UserControl
         {
             var spec = Modes[i];
 
-            var content = new StackPanel { Orientation = Orientation.Vertical };
-            content.Children.Add(UiKit.Icon(spec.Icon, 22, 1.6));
-            content.Children.Add(new TextBlock
-            {
-                Text = spec.Name,
-                Style = (Style)FindResource("CardButtonName"),
-            });
-            content.Children.Add(new TextBlock
-            {
-                Text = spec.Desc,
-                Style = (Style)FindResource("CardButtonSub"),
-            });
-
             var button = new CardButton
             {
-                Content = content,
                 Style = (Style)FindResource("ModeCard"),
                 Margin = new Thickness(0),
                 // 开关开着时切档会一并切到该档对应的电源计划（开关关掉即隔离），文案别写成无条件
                 ToolTip = Loc.T("往 EC 的 APMD 下发该档位；开关开着时一并切到该档对应的电源计划"),
             };
+            {
+                button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                button.MinHeight = 69;
+                button.Padding = new Thickness(9,7,9,7);
+                var mark = UiKit.Icon(spec.Icon,18);
+                mark.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,i switch
+                    { 0 => "Ok2Brush",1 => "AccBrush",_ => "WarnBrush" });
+                var modeName = ConsoleLayout.Value(spec.Name);
+                modeName.FontSize = 14;
+                var title = ConsoleLayout.Inline(mark,modeName);
+                var check = UiKit.Icon(Icons.Check,15);
+                check.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,"AccBrush");
+                check.SetBinding(VisibilityProperty,new System.Windows.Data.Binding("IsOn")
+                    { Source=button,Converter=new BooleanToVisibilityConverter() });
+                var modeHeading = ConsoleLayout.Pair(title,check);
+                modeHeading.MinHeight = 21;
+                var details = ConsoleLayout.Note(spec.Desc);
+                button.SizeChanged += (_,e) =>
+                {
+                    if (!e.WidthChanged) return;
+                    var narrow = e.NewSize.Width < 157;
+                    details.FontSize = narrow ? 12 : 13;
+                    button.Padding = narrow ? new Thickness(6,7,6,7) : new Thickness(9,7,9,7);
+                };
+                button.Content = ConsoleLayout.Column(modeHeading,details);
+            }
             var number = spec.Number;
             button.Click += (_, _) => OnModeClick(spec.Key, number);
             _modeButtons[spec.Key] = button;
@@ -2733,7 +1679,7 @@ public partial class PerfView : UserControl
             // ⚠️ 必须是 Grid 不是 StackPanel：StackPanel 按内容高度排按钮，
             // 说明文字多一行的那档会比其余两档高；Grid 会把按钮拉到整行高度，
             // 配合 ModesHost/GfxHost 的共享行高，三档与显卡三档一起等高。
-            var box = new Grid { Margin = new Thickness(0, 0, i == Modes.Length - 1 ? 0 : 8, 0) };
+            var box = new Grid { Margin = new Thickness(i * 2.5, 0, (Modes.Length - i - 1) * 2.5, 0) };
             box.Children.Add(button);
 
             Grid.SetColumn(box, i);
@@ -2790,6 +1736,10 @@ public partial class PerfView : UserControl
             ToolTip = tip,
         };
 
+        {
+            label.TextWrapping = TextWrapping.Wrap;
+            label.Margin = new Thickness(0,0,ConsoleLayout.ActionGap,0);
+        }
         // 一行：标签占满余量、开关钉在右
         var line = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(sw, Dock.Right);
@@ -2895,14 +1845,10 @@ public partial class PerfView : UserControl
                           IReadOnlyList<int> declared, IReadOnlyList<int> accepted)
     {
         GfxHost.Children.Clear();
+        GfxHost.RowDefinitions.Clear();
         _gfxButtons.Clear();
 
         var n = codes.Count;
-        for (var i = 0; i < GfxHost.ColumnDefinitions.Count; i++)
-            GfxHost.ColumnDefinitions[i].Width = i < n
-                ? new GridLength(1, GridUnitType.Star)
-                : new GridLength(0);
-
         for (var i = 0; i < n; i++)
         {
             var (code, name, desc, icon) = Array.Find(GfxModes, g => g.Code == codes[i]);
@@ -2911,47 +1857,8 @@ public partial class PerfView : UserControl
 
             var proven = GfxModePolicy.IsProven(declared, verified, (int)code, accepted);
 
-            // StackPanel 给孩子的是无限宽，Wrap 永远不生效；用 Stretch 的 Grid 接住
-            // 按钮内容盒（按钮宽 - padding），卡名才按**当前可用宽度**换行：窗口变宽就少折一行。
-            var content = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
-            content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            if (!proven) content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            var iconShape = UiKit.Icon(icon, 28, 1.6);
-            Grid.SetRow(iconShape, 0);
-            content.Children.Add(iconShape);
-
-            var label = new TextBlock
-            {
-                Text = name,
-                Style = (Style)FindResource("CardButtonName"),
-                FontSize = 12.5,
-                TextWrapping = TextWrapping.Wrap,
-                LineHeight = 15,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            };
-            Grid.SetRow(label, 1);
-            content.Children.Add(label);
-
-            if (!proven)
-            {
-                var badge = new TextBlock
-                {
-                    Text = Loc.T("未验证"),
-                    FontSize = 9.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Margin = new Thickness(0, 3, 0, 0),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Foreground = (Brush)FindResource("WarnBrush"),
-                };
-                Grid.SetRow(badge, 2);
-                content.Children.Add(badge);
-            }
-
             var button = new CardButton
             {
-                Content = content,
                 Style = (Style)FindResource("GfxCard"),
                 Margin = new Thickness(0, 0, i == n - 1 ? 0 : 8, 0),
                 // 说明只进 tooltip（卡上不放那行小字）
@@ -2962,7 +1869,32 @@ public partial class PerfView : UserControl
             button.Click += (_, _) => OnGfxClick(value);
             _gfxButtons[code] = button;
 
-            Grid.SetColumn(button, i);
+            {
+                var badge = UiKit.Icon(icon,18);
+                badge.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, GfxHost.Children.Count switch
+                    { 0 => "Ok2Brush",1 => "AccBrush",_ => "WarnBrush" });
+                var labelRow = ConsoleLayout.Inline(badge,ConsoleLayout.Value(name));
+                if (!proven) labelRow.Children.Add(ConsoleLayout.Note(Loc.T("未验证")));
+                var hint = ConsoleLayout.Note(code switch
+                {
+                    1 => Loc.T("核显输出，独显按需渲染"),
+                    2 => Loc.T("独显输出，核显停用"),
+                    3 => Loc.T("核显输出，独显停用"),
+                    _ => desc
+                });
+                hint.Margin = new Thickness(10,0,0,0);
+                hint.FontSize = 12;
+                hint.VerticalAlignment = VerticalAlignment.Center;
+                hint.TextAlignment = TextAlignment.Right;
+                var line = new DockPanel { Children = { labelRow,hint } };
+                button.Content = line;
+                button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                button.Margin = new Thickness(0,0,0,5);
+                button.Padding = new Thickness(10,4,10,4);
+                button.MinHeight = 36;
+                Grid.SetRow(button,GfxHost.RowDefinitions.Count);
+                GfxHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            }
             GfxHost.Children.Add(button);
         }
     }

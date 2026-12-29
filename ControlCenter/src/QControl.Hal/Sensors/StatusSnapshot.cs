@@ -158,8 +158,73 @@ public sealed class StatusSnapshot : IDisposable
     public JsonArray DiskInfo()
     {
         var arr = new JsonArray();
-        foreach (var d in _disk.Info()) arr.Add(d);
+        var usage = VolumeUsage();
+        var disks = _disk.Info();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var shared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var disk in disks)
+            if (disk["volumes"] is JsonArray names)
+                foreach (var name in names)
+                    if (name?.ToString() is {} key && !seen.Add(key)) shared.Add(key);
+        foreach (var disk in disks)
+        {
+            arr.Add(disk);
+            if (disk["volumes"] is not JsonArray volumes) continue;
+            long used = 0, capacity = 0;
+            foreach (var volume in volumes)
+            {
+                // 跨盘卷无法可靠归到某一块物理盘，避免重复计入。
+                if (volume?.ToString() is not {} name || shared.Contains(name) || !usage.TryGetValue(name, out var size))
+                {
+                    capacity = 0;
+                    break;
+                }
+                used += size.Used;
+                capacity += size.Capacity;
+            }
+            if (capacity <= 0) continue;
+            disk["used_bytes"] = used;
+            disk["volume_bytes"] = capacity;
+        }
         return arr;
+    }
+
+    private readonly object _volumeLock = new();
+    private Dictionary<string,(long Used,long Capacity)> _volumeSizes = new();
+    private Task? _volumeRead;
+    private long _nextVolumeRead;
+
+    // 容量查询可能等待休眠中的磁盘。展示帧只读缓存，不在采样线程上等待。
+    private Dictionary<string,(long Used,long Capacity)> VolumeUsage()
+    {
+        lock (_volumeLock)
+        {
+            if (_volumeRead is { IsCompleted:false } || Environment.TickCount64 < _nextVolumeRead)
+                return _volumeSizes;
+            _nextVolumeRead = Environment.TickCount64 + 10000;
+            _volumeRead = Task.Run(() =>
+            {
+                var sizes = new Dictionary<string,(long,long)>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    foreach (var drive in DriveInfo.GetDrives())
+                    {
+                        try
+                        {
+                            if (drive.DriveType != DriveType.Fixed || !drive.IsReady) continue;
+                            var total = drive.TotalSize;
+                            var free = drive.TotalFreeSpace;
+                            if (total > 0 && free >= 0 && free <= total)
+                                sizes[drive.Name[..2]] = (total-free,total);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                lock (_volumeLock) _volumeSizes = sizes;
+            });
+            return _volumeSizes;
+        }
     }
 
     /// <summary>诊断：CPU 功耗计数器到底连上没有（`null` = RAPL 不可用）。</summary>

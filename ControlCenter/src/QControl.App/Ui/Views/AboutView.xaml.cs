@@ -92,12 +92,12 @@ public partial class AboutView : UserControl
     /// <summary>拖滑块时的防抖：停手 350ms 才写一次（每格都发会把 presets.log 写爆）。</summary>
     private DispatcherTimer? _autoTempTimer;
 
-    internal AboutView(LocalApi api)
+    internal AboutView(LocalApi api, bool aboutOnly = false)
     {
         _api = api;
-        InitializeComponent();
-        UiKit.ApplyCardGap(CardGrid);
+        InitializeConsole(new ConsoleLayout(this), aboutOnly);
         _adoptSegs = [AdoptSeg1, AdoptSeg2, AdoptSeg3, AdoptSeg4];
+        HideAdoptProgress();
 
         // 最近日志那块是个内层 ScrollViewer，滚轮会被它吃掉 —— 鼠标停在日志上就滚不动整页。
         // 用户要的是滚轮一律滚整页：把 PreviewMouseWheel 转给外层页面 Scroll，并拦下原事件。
@@ -113,14 +113,10 @@ public partial class AboutView : UserControl
             e.Handled = true;
         };
 
-        _devValue = MakeInfoRow(Loc.T("机型"));
+        _devValue = new TextBlock();
         _portValue = MakeInfoRow(Loc.T("监听端口"));
         _startedValue = MakeInfoRow(Loc.T("启动时间"));
         _uptimeValue = MakeInfoRow(Loc.T("已运行"));
-
-        // 五行在卡里铺开（与总览的两张读数卡、系统页的电池/运行状态卡同一套分布规则）。
-        // 不加就是"五行挤在上半截、下面空一大块"，留白节奏不统一。
-        UiKit.EnableSpaceEvenly(InfoKv, minGap: 8, maxGap: 26);
 
         // 硬件防护三行：能力检测 / 活动告警 / 最近一条（数据来自 GET /api/guard）
         _guardCapValue = MakeInfoRow(Loc.T("防护能力"), GuardKv);
@@ -129,31 +125,36 @@ public partial class AboutView : UserControl
         // 「程序在等什么、还剩多久」必须写出来：MSR 写入后要稳定 60 秒才确认，
         // 这段时间里崩溃会自动回退 —— 用户得看得见这个窗口。
         _guardWriteValue = MakeInfoRow(Loc.T("写入确认"), GuardKv);
-        UiKit.EnableSpaceEvenly(GuardKv, minGap: 8, maxGap: 26);
 
         // 区间计时：记录中每秒刷一次「正在记录 mm:ss」
         _capTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _capTimer.Tick += (_, _) => RenderCapStateText();
 
-        // 记录状态对时（手动 / 自动两格）：2 秒一次，后台优先级，只改几行字
-        _pollTimer = new DispatcherTimer(DispatcherPriority.Background)
+        // 记录状态对时（手动 / 自动两格）：2 秒一次；采集进度有常驻脉动动画，
+        // 刷新时钟必须留住 Normal 优先级（Background 会被动画时钟饿死）。
+        _pollTimer = new DispatcherTimer(DispatcherPriority.Normal)
         {
             Interval = TimeSpan.FromSeconds(2),
         };
         _pollTimer.Tick += (_, _) => SyncCapture();
 
         // 「已运行」的秒表（与上面那个分开：区间计时只在记录中跑，这个要一直跑）
-        _uptimeTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
+        _uptimeTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromSeconds(1) };
         _uptimeTimer.Tick += (_, _) => RenderUptime();
 
         // 触发温度滑块：点轨道直接跳
         AutoTempSlider.IsMoveToPointEnabled = true;
         AutoTempSlider.ValueChanged += AutoTemp_Changed;
 
-        RenderAuthorLinks();
+        RenderAuthorLinks(true);
 
         Loaded += (_, _) =>
         {
+            if (aboutOnly)
+            {
+                RenderUpdate(_api.Update());
+                return;
+            }
             LoadAbout();                 // 记录中时会把 _capTimer 接回来
             LoadUsage();
             LoadGuard();
@@ -208,17 +209,23 @@ public partial class AboutView : UserControl
         };
         Grid.SetColumn(value, 1);
         grid.Children.Add(value);
+        if (_diagnosticRows != null || _profileName != null)
+        {
+            line.Padding = new Thickness(0,3,0,3);
+            line.MinHeight = 24;
+            value.FontWeight = FontWeights.Bold;
+        }
         line.Child = grid;
         (host ?? InfoKv).Children.Add(line);
         return value;
     }
 
     /// <summary>三颗外链按钮：地址空/不合法 ⇒ 降透明度 + 「待补充」徽章（.lnkbtn.off 的语义）。</summary>
-    private void RenderAuthorLinks()
+    private void RenderAuthorLinks(bool compact)
     {
-        SetupLink(GithubButton, Loc.T("GitHub 仓库"), AuthorLinks["github"]);
-        SetupLink(GiteeButton, Loc.T("Gitee 仓库"), AuthorLinks["gitee"]);
-        SetupLink(BiliButton, Loc.T("B 站主页"), AuthorLinks["bilibili"]);
+        SetupLink(GithubButton, compact ? "GitHub" : Loc.T("GitHub 仓库"), AuthorLinks["github"]);
+        SetupLink(GiteeButton, compact ? "Gitee" : Loc.T("Gitee 仓库"), AuthorLinks["gitee"]);
+        SetupLink(BiliButton, compact ? Loc.T("哔哩哔哩") : Loc.T("B 站主页"), AuthorLinks["bilibili"]);
     }
 
     private void SetupLink(Button button, string label, string url)
@@ -483,6 +490,17 @@ public partial class AboutView : UserControl
 
         // ---------------- 应用信息 ----------------
         RuntimeTag.Text = v.Runtime ?? "--";
+        if (_product != null && _profileInfo != null)
+        {
+            var identity = _api.ReadProfileIdentity();
+            _product.Text = identity.Product ?? "";
+            _product.ToolTip = identity.Product;
+            ((FrameworkElement)_product.Parent).Parent.SetValue(VisibilityProperty,string.IsNullOrWhiteSpace(identity.Product) ? Visibility.Collapsed : Visibility.Visible);
+            _profileInfo.Text = string.Join(" · ",new[] { identity.Vendor,identity.Mold?.Split('（')[0] }
+                .Where(x => !string.IsNullOrWhiteSpace(x)));
+            _profileInfo.ToolTip = identity.Mold;
+            _profileInfo.Visibility = _profileInfo.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
         // 综合模具厂只用于提示：明确不是广达时在机型栏点出本机模具，与采集卡保持一致。
         // 识别不出（Unknown）就当无事发生 —— 不误报、不把广达机说成别的模具。
         var odm = _api.Odm();

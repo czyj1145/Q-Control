@@ -63,6 +63,7 @@ internal partial class CpuTuningPanel : UserControl
     /// <summary>当前渲染的是不是 AMD 平台（按 CPU 厂商自动切换：Intel 显示 PL1/PL2+六路欠压，AMD 显示 SPL/sPPT/fPPT）。</summary>
     private bool _amd;
     private bool _hasRendered;
+    internal (bool Ts,bool Xtu)? DisplayedOwner { get; private set; }
     private LocalApi.CpuPowerInfo? _latestPower;
     private int? _spl, _sppt, _fppt;
     private int? _baseSpl, _baseSppt, _baseFppt;
@@ -83,21 +84,12 @@ internal partial class CpuTuningPanel : UserControl
     /// <summary>已挂上窗口级「点别处就保存」的窗口（只在 Loaded 里挂一次）。</summary>
     private Window? _clickHost;
 
-    /// <summary>点「返回」：托管方（性能页）负责把"系统模式"视图换回来。</summary>
-    public event EventHandler? BackRequested;
-
-    /// <summary>
-    /// 改装配置名成功（key, 新名字）：托管方（性能页）那三行是**另一份显示**，
-    /// 得立刻一起改 —— 不然退出详情后看到的还是旧名字（2026-11-29 用户报"改完看不到"）。
-    /// </summary>
-    public event Action<string, string>? ConfigRenamed;
-
     /// <summary>一条要给用户看见的短消息（改名成功 / 失败）：面板自己没有提示条，交给托管方弹。</summary>
     public event Action<string, bool>? Notice;
 
-    public CpuTuningPanel()
+    internal CpuTuningPanel()
     {
-        InitializeComponent();
+        InitializeConsole(new Views.ConsoleLayout(this));
         BuildConfigRows();
         BuildVoltRows();
 
@@ -353,7 +345,19 @@ internal partial class CpuTuningPanel : UserControl
                 SwitchTo(key);
             };
 
-            ConfigRows.Children.Add(button);
+            {
+                val.Visibility = Visibility.Collapsed;
+                button.Height = 35;
+                button.Padding = new Thickness(5,2,5,2);
+                button.Margin = new Thickness(2,0,2,0);
+                pencil.Margin = new Thickness(2,0,0,0);
+                pencil.Padding = new Thickness(3,5,3,5);
+                label.FontSize = 13;
+                label.HorizontalAlignment = HorizontalAlignment.Stretch;
+                label.SetBinding(ToolTipProperty,new System.Windows.Data.Binding("Text") { Source=label });
+                edit.MaxLength = 16;
+            }
+            _profiles.Children.Add(button);
             _rows[key] = button;
             _nameLabels[key] = label;
             _nameEdits[key] = edit;
@@ -405,7 +409,21 @@ internal partial class CpuTuningPanel : UserControl
 
             row.Children.Add(head);
             row.Children.Add(slider);
-            VoltRows.Children.Add(row);
+            {
+                row.Margin = new Thickness(0,3,0,3);
+                row.MinHeight = 44;
+                name.FontSize = val.FontSize = 12;
+                head.Children.Remove(name);
+                head.Children.Remove(val);
+                row.Children.Clear();
+                row.Children.Add(name);
+                val.Width = 48;
+                val.Margin = new Thickness(6,0,0,0);
+                var line = Views.ConsoleLayout.Pair(slider,val);
+                line.MinHeight = 24;
+                row.Children.Add(line);
+                _voltages.Children.Add(Views.ConsoleLayout.Well(row));
+            }
             _voltSliders[plane] = slider;
             _voltValues[plane] = val;
         }
@@ -467,6 +485,7 @@ internal partial class CpuTuningPanel : UserControl
     private void Render(LocalApi.CpuPowerInfo p)
     {
         _active = p.ActiveConfig ?? "c1";
+        _displayedEnabled = p.CpuEnabled;
 
         // 按 CPU 厂商自动切换：AMD 机型（已标定 R16 Pro）显示 SPL/sPPT/fPPT，其余仍是 Intel 的 PL1/PL2+六路欠压。
         var isAmd = string.Equals(p.Vendor, "amd", StringComparison.OrdinalIgnoreCase);
@@ -583,6 +602,7 @@ internal partial class CpuTuningPanel : UserControl
     /// </summary>
     private void ApplyLockState(LocalApi.CpuPowerInfo p)
     {
+        DisplayedOwner = (p.TsRunning,p.XtuRunning);
         var tsOn = p.TsRunning;
         var xtuOn = p.XtuRunning;
         var locked = tsOn || xtuOn;      // 两个工具写的是同一批 MSR，任一个在跑都得让路
@@ -761,7 +781,6 @@ internal partial class CpuTuningPanel : UserControl
                     return;
                 }
                 label.Text = name;
-                ConfigRenamed?.Invoke(key, name);
                 Notice?.Invoke(Loc.T($"已改名为「{name}」"), true);
             },
             () => Notice?.Invoke(Loc.T("改名失败：没写进去。"), false));
@@ -797,6 +816,18 @@ internal partial class CpuTuningPanel : UserControl
     }
 
     /// <summary>点行 = 切到那一套（立即写 MSR）。</summary>
+    internal string DisplayedConfig => _active;
+    private bool _displayedEnabled;
+
+    internal void SyncConfig(LocalApi.CpuPowerInfo power)
+    {
+        if (_busy || power.ActiveConfig is not { Length: > 0 } key) return;
+        if (_hasRendered && key == _active && _displayedEnabled == power.CpuEnabled) return;
+        _reloadSeq++;
+        _latestPower = null;
+        Render(power);
+    }
+
     private void SwitchTo(string key)
     {
         if (_busy || _api is null || key == _active) return;
@@ -1014,6 +1045,11 @@ internal partial class CpuTuningPanel : UserControl
 
             // 和电源计划同一套选中态（描边 + 淡底），不用额外的"当前"字样
             btn.Style = (Style)FindResource(key == _active ? "PlanRowOn" : "PlanRow");
+            {
+                btn.BorderThickness = new Thickness(1,1,1,key == _active ? 3 : 1);
+                _nameLabels[key].SetResourceReference(TextBlock.ForegroundProperty,
+                    key == _active ? "AccBrush" : "TxtBrush");
+            }
             // Intel：TS 在跑也不能切（切套要写 MSR，会被它改回）；AMD：只有已适配机型可切。
             btn.IsEnabled = (p.CpuEnabled || (_amd && p.CpuCanEdit)) && !_busy && (_amd ? p.AmdSupported : !tsOn);
         }
@@ -1235,5 +1271,4 @@ internal partial class CpuTuningPanel : UserControl
         });
     }
 
-    private void Back_Click(object sender, MouseButtonEventArgs e) => BackRequested?.Invoke(this, EventArgs.Empty);
 }
