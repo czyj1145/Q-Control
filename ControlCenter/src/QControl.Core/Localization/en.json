@@ -2103,6 +2103,8 @@
     "[cpu] 当前配置没存过 ⇒ 记为「{0}」": "[cpu] current profile was never saved ⇒ recorded as \"{0}\"",
     "[cpu] 补齐「{0}」的初始配置：{1}": "[cpu] filled initial profile for \"{0}\": {1}",
     "[cpu] 本次补齐 {0} 套；当前选「{1}」": "filled {0} profiles this time; current selection \"{1}\"",
+    "[cpu] 补齐 {0} 套配置缺失的功耗墙（已存的 PL1 与电压保持不变）": "[cpu] backfilled missing power limits for {0} profiles (saved PL1 and voltages unchanged)",
+    "[cpu] 补齐缺失的功耗墙失败：": "[cpu] failed to backfill missing power limits: ",
     "[cpu] 「{0}」还没配过 ⇒ 功耗墙与六路欠压保持当前值（不猜）": "[cpu] \"{0}\" has not been configured yet ⇒ power limits and six offsets stay at current values (no guessing)",
     "[cpu] 「{0}」的六路偏移均为「不偏移」，不执行写入；": "[cpu] all six offsets for \"{0}\" are \"No offset\"; not writing;",
     "功耗墙仅存单侧，维持当前值（本次未写入任何 MSR）": "power limits only have one side stored; keeping current values (no MSR written this time)",

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using QControl.Core.Model;
 
 namespace QControl.Core.Power;
 
@@ -93,6 +94,46 @@ public static class CpuConfigMigration
         cpu["layout_rev"] = 1;
         return new CpuMigrationResult(Changed: true, Swapped: true);
     }
+
+    /// <summary>
+    /// 补齐已存配置里缺的那一头功耗墙（两头都缺或已经成对都不动）。
+    /// 2026-12-30：启动时 MCHBAR 的 PL2 还没读进缓存，补齐三套时存成了只有 PL1 的半套墙；
+    /// 而套用计划要求墙成对，切到那几套就一个字节都不发、报「没有可写入的项」。
+    /// 已存的 PL1 与六路电压一个字不改，只把缺的那头按调用方给的初值补上。
+    /// </summary>
+    public static CpuMigrationResult BackfillMissingWalls(
+        JsonObject presets, Func<string, (int? Pl1, int? Pl2)> initial)
+    {
+        var cpu = presets["cpu"] as JsonObject;
+        var profiles = cpu is null ? null : Node(cpu, "profiles") as JsonObject;
+        if (profiles is null) return default;
+
+        var filled = 0;
+        foreach (var (key, _) in Pairs)
+        {
+            if (profiles[key] is not JsonObject profile) continue;
+            var pl1 = Int(profile["pl1_w"]);
+            var pl2 = Int(profile["pl2_w"]);
+            if (pl1 is null == (pl2 is null)) continue;   // 两头都缺（跟随固件）或已经成对都不动
+
+            var init = initial(key);
+            if (pl1 is null && init.Pl1 is { } wantPl1)
+            {
+                profile["pl1_w"] = wantPl1;
+                filled++;
+            }
+            else if (pl2 is null && init.Pl2 is { } wantPl2)
+            {
+                profile["pl2_w"] = wantPl2;
+                filled++;
+            }
+        }
+
+        return filled > 0 ? new CpuMigrationResult(Changed: true, Moved: filled) : default;
+    }
+
+    private static int? Int(JsonNode? node)
+        => Bounds.TryToDouble(node, out var v) ? (int)Math.Round(v) : null;
 
     private static JsonNode? Node(JsonObject root, params string[] path)
     {
