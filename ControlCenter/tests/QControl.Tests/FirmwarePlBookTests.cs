@@ -85,6 +85,74 @@ public class FirmwarePlBookTests
         Assert.Null(FirmwarePlBook.Get(over, "dev-a"));
     }
 
+    // ---- 只有 PL2 的观测（MCHBAR 固件副本，全机型通用兜底）----
+
+    [Fact]
+    public void 只记PL2也能读回来_且不冒充完整固件墙()
+    {
+        var book = Book;
+        Assert.True(FirmwarePlBook.PutPl2Only(book, "dev-a", 157, "mchbar", "2026-12-30 11:00:00"));
+
+        var e = FirmwarePlBook.Pl2Only(book, "dev-a");
+        Assert.NotNull(e);
+        Assert.Equal(157, e!.Value.Pl2);
+        Assert.Equal("mchbar", e.Value.Source);
+        Assert.Equal(1, e.Value.Samples);
+        Assert.Null(FirmwarePlBook.Get(book, "dev-a"));
+    }
+
+    [Fact]
+    public void 只记PL2同值加次数_异值留prev()
+    {
+        var book = Book;
+        FirmwarePlBook.PutPl2Only(book, "dev-a", 157, "mchbar", "2026-12-30 11:00:00");
+        FirmwarePlBook.PutPl2Only(book, "dev-a", 157, "mchbar", "2026-12-30 12:00:00");
+        var same = FirmwarePlBook.Pl2Only(book, "dev-a")!.Value;
+        Assert.Equal(2, same.Samples);
+        Assert.Equal("2026-12-30 11:00:00", same.At);
+
+        FirmwarePlBook.PutPl2Only(book, "dev-a", 200, "mchbar", "2026-12-30 13:00:00");
+        var changed = FirmwarePlBook.Pl2Only(book, "dev-a")!.Value;
+        Assert.Equal(200, changed.Pl2);
+        Assert.Equal(1, changed.Samples);
+        Assert.Equal(157, book["devices"]!["dev-a"]!["pl2_only"]!["prev"]!["pl2"]!.GetValue<int>());
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(10)]
+    [InlineData(500)]
+    public void 只记PL2越界一律不记(int pl2)
+    {
+        var book = Book;
+        Assert.False(FirmwarePlBook.PutPl2Only(book, "dev-a", pl2, "mchbar", "2026-12-30 11:00:00"));
+        Assert.Null(FirmwarePlBook.Pl2Only(book, "dev-a"));
+    }
+
+    [Fact]
+    public void 完整观测与PL2观测各存各的_设备之间不串()
+    {
+        var book = Book;
+        FirmwarePlBook.Put(book, "dev-a", 110, 157, "boot", "2026-11-29 13:00:00");
+        FirmwarePlBook.PutPl2Only(book, "dev-b", 200, "mchbar", "2026-12-30 11:00:00");
+
+        Assert.Equal((110, 157), (FirmwarePlBook.Get(book, "dev-a")!.Value.Pl1,
+                                  FirmwarePlBook.Get(book, "dev-a")!.Value.Pl2));
+        Assert.Null(FirmwarePlBook.Pl2Only(book, "dev-a"));
+        Assert.Null(FirmwarePlBook.Get(book, "dev-b"));
+        Assert.Equal(200, FirmwarePlBook.Pl2Only(book, "dev-b")!.Value.Pl2);
+    }
+
+    [Fact]
+    public void 手改坏的PL2观测当没记过()
+    {
+        var bad = JsonNode.Parse("""{"devices":{"dev-a":{"pl2_only":{"pl2":"abc"}}}}""")!.AsObject();
+        Assert.Null(FirmwarePlBook.Pl2Only(bad, "dev-a"));
+
+        var over = JsonNode.Parse("""{"devices":{"dev-a":{"pl2_only":{"pl2":500}}}}""")!.AsObject();
+        Assert.Null(FirmwarePlBook.Pl2Only(over, "dev-a"));
+    }
+
     // ---- 「这次开机是不是第一次启动」----
 
     [Theory]

@@ -131,9 +131,12 @@ public sealed partial class AppState
             // 不会把机器写崩 ⇒ 不落"待确认"日志（否则关个总开关也留一个 pending，
             // 60 秒内重启又被当成崩溃）。
             var fw = FirmwarePl();
+            // 没有完整一对时，至少把固件侧的 PL2（MCHBAR 固件副本）交回去；PL1 不猜，
+            // 由 SetCpuLimit 用当前 MSR 的 PL1 补齐并做配对校验。两边都没有才一个字节都不写墙。
+            var pl2 = fw?.Pl2 ?? FirmwarePl2();
             var r = fw is { } w
                 ? PowerPlans.SetCpuLimit(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0, recordWrites: false)
-                : PowerPlans.SetCpuLimit(null, null, 0, 0, 0, 0, 0, 0, recordWrites: false);
+                : PowerPlans.SetCpuLimit(null, pl2, 0, 0, 0, 0, 0, 0, recordWrites: false);
             var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
             // 那几路是「不偏移」⇒ 本来就没有写入（不是失败）。
             var voltKept = !(r["volt_written"] is JsonValue vw && vw.TryGetValue<bool>(out var w2) && w2);
@@ -146,7 +149,9 @@ public sealed partial class AppState
             if (ok)
                 Console.WriteLine((fw is { } done
                     ? Loc.T($"[cpu] 总开关已关闭：交回固件功耗墙 {done.Pl1} / {done.Pl2} W；偏移电压不写入（「不偏移」表示不干预）")
-                    : Loc.T("[cpu] 总开关已关闭：偏移电压不写入（无固件功耗墙记录，功耗墙维持当前值）"))
+                    : pl2 is { } onlyPl2
+                        ? Loc.T($"[cpu] 总开关已关闭：无完整固件墙记录，交回 MCHBAR 固件 PL2 {onlyPl2} W，PL1 维持当前值；偏移电压不写入")
+                        : Loc.T("[cpu] 总开关已关闭：偏移电压不写入（无固件功耗墙记录，功耗墙维持当前值）"))
                     + (voltKept ? Loc.T("；硬件维持当前偏移") : ""));
             else
                 Console.Error.WriteLine(Loc.T("[cpu] 总开关已关闭，交回固件失败：")
@@ -545,6 +550,7 @@ public sealed partial class AppState
         {
             _s.CaptureBootAmdBaseline();
             _s.CaptureBootStockPl();
+            if (!_s.IsAmdPlatform) _s.CaptureMchBarPl2();
             QControl.Hal.Msr.CpuPowerBoot.CaptureFirmwareOffsets();
         }
 

@@ -87,6 +87,39 @@ public sealed partial class AppState
     /// <summary>这个值是不是"本机观测"来的（界面对用户要把来源说清）。</summary>
     public bool FirmwarePlIsObserved() => _device.FirmwarePl() is null && ObservedFirmwarePl() is not null;
 
+    /// <summary>
+    /// 固件侧的 PL2（W）：档案 / 开机完整一对 → MCHBAR 观测 → MCHBAR 实时副本。
+    /// MCHBAR `0x59A0` 是 BIOS/DPTF 维护的固件副本，TS/XTU 不改、本程序也不写，
+    /// 所以长期不重启、TS 常驻的机器也能拿到这一头；PL1 不猜，完整一对仍以
+    /// <see cref="CaptureBootStockPl"/> 为准。null = 真读不到。
+    /// </summary>
+    public int? FirmwarePl2()
+    {
+        if (FirmwarePl() is { } full) return full.Pl2;
+        if (FirmwarePlBook.Pl2Only(Book, _device.Id) is { } seen) return seen.Pl2;
+        if (QControl.Hal.Msr.MchBarPowerLimit.Read() is { Pl2Watts: > 0 and var live }
+            && CpuFirmwarePl.IsPlausible(live, live)) return live;
+        return null;
+    }
+
+    /// <summary>采一次 MCHBAR 固件 PL2 并记进 stock-pl.json（只记观测，不写硬件）。</summary>
+    public void CaptureMchBarPl2()
+    {
+        try
+        {
+            if (QControl.Hal.Msr.MchBarPowerLimit.Read() is not { Pl2Watts: > 0 and var pl2 }) return;
+            if (!CpuFirmwarePl.IsPlausible(pl2, pl2)) return;
+            var at = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+            if (!FirmwarePlBook.PutPl2Only(Book, _device.Id, pl2, "mchbar", at)) return;
+            SaveBook();
+            Console.WriteLine(Loc.T($"[perf] 记下本机 MCHBAR 固件 PL2：{pl2} W（仅作 PL2 兜底，完整固件墙仍需开机观测）"));
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine(Loc.T($"[perf] MCHBAR PL2 观测失败（不影响运行）：{e.Message}"));
+        }
+    }
+
     /// <summary>给采集包用：观测值 + 次数 + 首次观测时间。</summary>
     public (int Pl1, int Pl2, int Samples, string At)? ObservedFirmwarePlInfo()
         => FirmwarePlBook.Get(Book, _device.Id) is { } e ? (e.Pl1, e.Pl2, e.Samples, e.At) : null;
