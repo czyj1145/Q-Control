@@ -203,6 +203,10 @@ public sealed partial class AppState
             : PowerPlans.SetCpuLimit(null, pl2, 0, 0, 0, 0, 0, 0,
                 recordWrites: false, clearVoltages: clearVoltages);
         var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+        // 清零请求里电压被固件拒收时 SetCpuLimit 仍会交回功耗墙（ok 按墙是否写成回报），
+        // 欠压未清零的原因单独带出，日志不能写成「已清零」。
+        var voltFailed = Truthy(r["volt_failed"]);
+        var voltErr = r["volt_error"] is JsonValue vev && vev.TryGetValue<string>(out var ves) ? ves : null;
         // 那几路是「不偏移」⇒ 本来就没有写入（不是失败）。
         var voltKept = !(r["volt_written"] is JsonValue vw && vw.TryGetValue<bool>(out var wrote) && wrote);
 
@@ -225,7 +229,10 @@ public sealed partial class AppState
                 Console.WriteLine(Loc.T("[cpu] 外部接管已解除，已补交固件功耗墙：")
                                   + (done is { } d ? $"{d.Pl1} / {d.Pl2} W" : Loc.T("功耗墙维持当前值"))
                                   + (clearVoltages
-                                      ? Loc.T("；六路偏移电压已清零")
+                                      ? voltFailed
+                                          ? Loc.T("；六路偏移电压未能清零：")
+                                            + (voltErr ?? Loc.T("固件拒绝写入"))
+                                          : Loc.T("；六路偏移电压已清零")
                                       : Loc.T("；偏移电压不写入") + (voltKept ? Loc.T("；硬件维持当前偏移") : "")));
             else if (restore is { } target)
             {

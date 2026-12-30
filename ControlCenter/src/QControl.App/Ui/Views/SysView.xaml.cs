@@ -417,21 +417,28 @@ public partial class SysView : UserControl
             var cpuOk = cpu?["ok"]?.GetValue<bool>() == true;
             var amdCpu = cpu?["amd"]?.GetValue<bool>() == true;
             var wallWritten = cpu?["wall_written"]?.GetValue<bool>() == true;
+            var voltFailed = cpu?["volt_failed"]?.GetValue<bool>() == true;
+            var voltErr = cpu?["volt_error"]?.GetValue<string>() ?? Loc.T("固件拒绝写入");
             // AMD 交回的是 EC 覆盖，不是六路 MSR 欠压/固件墙；Intel 才按 wall_written 区分墙是否写回。
+            // 欠压清零被固件拒收时功耗墙仍已交回：按部分完成提示，不能说成"欠压已归零"。
             var cpuNote = cpu is null
                 ? ""
                 : !cpuOk
                     ? Loc.T("；但 CPU 调校没复位（") + (cpu["error"]?.GetValue<string>() ?? Loc.T("通道不可用")) + "）"
                     : amdCpu
                         ? Loc.T("；AMD CPU 配置覆盖已交回固件默认")
-                        : wallWritten
-                            ? Loc.T("；六路欠压已归零，功耗墙已按固件值写回")
-                            : Loc.T("；六路欠压已归零（功耗墙没动：没有可信的原厂值，重启后固件会自己写回）");
+                        : voltFailed
+                            ? wallWritten
+                                ? Loc.T("；功耗墙已按固件值写回，六路欠压未能清零：") + voltErr
+                                : Loc.T("；六路欠压未能清零：") + voltErr
+                            : wallWritten
+                                ? Loc.T("；六路欠压已归零，功耗墙已按固件值写回")
+                                : Loc.T("；六路欠压已归零（功耗墙没动：没有可信的原厂值，重启后固件会自己写回）");
 
             Toast((oem?["ok"]?.GetValue<bool>() == true
                     ? Loc.T($"已恢复出厂配置，风扇三档曲线按原厂导入 {n} 档")
                     : Loc.T("已恢复出厂配置（风扇三档曲线未能从原厂读取）")) + cpuNote,
-                cpuOk);
+                cpuOk && !voltFailed);
 
             // 性能页那边可能还挂着"拖了没点应用"的功耗墙/欠压 —— 配置与硬件都回出厂了，
             // 那些待应用值必须一起作废，否则滑块会停在旧位置（2026-11-28 用户报障）。

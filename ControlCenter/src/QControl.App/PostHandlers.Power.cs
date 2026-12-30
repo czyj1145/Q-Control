@@ -129,10 +129,17 @@ internal static partial class PostHandlers
         //    与 CpuLimitState 的 dptf_pl1_w 用同一口径，别让回执和界面一个说有限制、一个说没有。
         var mmioCap = QControl.Core.Power.PkgPowerLimitBits.EffectivePl1Watts(
             QControl.Hal.Msr.MchBarPowerLimit.Read());
+        // 复位时欠压清零被固件拒收：功耗墙仍已按请求复位，把原因作为警告带回界面。
+        var voltFailNote = OkOf(res) && Flag(res, "volt_failed")
+            ? Loc.T("六路偏移电压未能清零：") + (Str(res["volt_error"]) ?? Loc.T("固件拒绝写入"))
+            : null;
         if (p.Pl1 is { } askedPl1 && mmioCap is { } cap && askedPl1 > cap)
             res["warning"] = $"MSR 已写入 {askedPl1} W，但固件（DPTF）按当前系统模式把 PL1 限制在 "
                              + $"{cap} W，CPU 实际按 {cap} W 跑。"
-                             + "这一份固件墙本程序只能读、不能写；要放开请切到上限更高的系统模式或在原厂软件里调整。";
+                             + "这一份固件墙本程序只能读、不能写；要放开请切到上限更高的系统模式或在原厂软件里调整。"
+                             + (voltFailNote is null ? "" : "；" + voltFailNote);
+        else if (voltFailNote is not null)
+            res["warning"] = voltFailNote;
 
         // 复位是降风险动作（把偏移交回 0），不该在日志里留一个 60 秒"待确认"窗口：
         // 那窗口里进程重启会被判成崩溃回退，把刚清掉的旧偏移又写回去并关掉总开关。

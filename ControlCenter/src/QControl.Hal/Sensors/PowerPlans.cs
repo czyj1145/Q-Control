@@ -534,9 +534,10 @@ public static partial class PowerPlans
             QControl.Hal.Msr.CpuPowerBoot.SaveVoltages(
                 wroteCore, wroteCache, wroteGt, wroteGtUnslice, wroteSa, wroteECache);
 
+        string? voltApplied = null;
+        var undervoltBlocked = false;
         if (voltFailed)
         {
-            // 如实回报：哪几路已经在硬件里生效（值一并带回），哪一路失败。
             var done = new List<string>();
             if (wroteCore is { } v1) done.Add($"core {v1}");
             if (wroteCache is { } v2) done.Add($"cache {v2}");
@@ -544,37 +545,52 @@ public static partial class PowerPlans
             if (wroteGtUnslice is { } v4) done.Add($"gt_unslice {v4}");
             if (wroteSa is { } v5) done.Add($"sa {v5}");
             if (wroteECache is { } v6) done.Add($"e_cache {v6}");
+            var applied = done.Count > 0 ? string.Join(" / ", done) : null;
+            var blocked = voltError?.Contains(
+                QControl.Hal.Msr.FivrOffset.ProtectionErrorTag, StringComparison.OrdinalIgnoreCase) == true;
 
-            return new JsonObject
+            // 普通「应用」请求失败即止步，不动功耗墙；
+            // 显式清零请求（复位 / 恢复出厂 / 关总开关补交）要继续走到功耗墙：见 ContinueWallAfterVoltFailure。
+            if (!ContinueWallAfterVoltFailure(clearVoltages))
             {
-                ["ok"] = false,
-                ["pl_available"] = cur is not null,
-                ["source"] = "pawnio",
-                ["volt_available"] = voltNow?.Complete ?? false,
-                // 这几路**已经写进硬件了**（不会因为整体报错而回滚），界面必须知道
-                ["volt_written"] = wroteAnyVolt,
-                ["volt_applied"] = done.Count > 0 ? string.Join(" / ", done) : null,
-                ["undervolt_blocked"] = voltError?.Contains(
-                    QControl.Hal.Msr.FivrOffset.ProtectionErrorTag, StringComparison.OrdinalIgnoreCase) == true,
-                ["error"] = (wroteAnyVolt ? Loc.T($"部分电压已生效（{string.Join(" / ", done)}），") : "")
-                            + voltError,
-            };
+                // 如实回报：哪几路已经在硬件里生效（值一并带回），哪一路失败。
+                return new JsonObject
+                {
+                    ["ok"] = false,
+                    ["pl_available"] = cur is not null,
+                    ["source"] = "pawnio",
+                    ["volt_available"] = voltNow?.Complete ?? false,
+                    ["volt_written"] = wroteAnyVolt,
+                    ["volt_applied"] = applied,
+                    ["volt_failed"] = true,
+                    ["undervolt_blocked"] = blocked,
+                    ["error"] = (wroteAnyVolt ? Loc.T($"部分电压已生效（{string.Join(" / ", done)}），") : "")
+                                + voltError,
+                };
+            }
+
+            voltApplied = applied;
+            undervoltBlocked = blocked;
         }
+
         // 「不偏移」那几路一个字节都没写 —— 这是**正常结果**（用户要的就是"不干预"），
         // 不能报成失败：否则界面上点「应用」会得到一句错，采样线程也会每 30 秒重试一次。
         var zeroOnly = !wroteAnyVolt && zeroSkipped.Count > 0;
 
         // ---- 2. PL1 / PL2 ----
         JsonObject result;
+        var wallApplied = false;
+        string? wallError = null;
         if (cur is not { } now)
         {
+            wallError = Loc.T("读不到 MSR 0x610");
             result = new JsonObject
             {
                 ["ok"] = wroteAnyVolt || zeroOnly,
                 ["pl_available"] = false,
                 ["source"] = "pawnio",
             };
-            if (!wroteAnyVolt && !zeroOnly) result["error"] = Loc.T("读不到 MSR 0x610");
+            if (!wroteAnyVolt && !zeroOnly) result["error"] = wallError;
         }
         else if (pl1Watts is null && pl2Watts is null)
         {
@@ -599,6 +615,7 @@ public static partial class PowerPlans
         }
         else if (now.Locked)
         {
+            wallError = Loc.T("MSR 0x610 被固件锁定");
             result = new JsonObject
             {
                 ["ok"] = false,
@@ -607,7 +624,7 @@ public static partial class PowerPlans
                 ["pl2_w"] = now.Pl2Watts,
                 ["locked"] = true,
                 ["source"] = "pawnio",
-                ["error"] = Loc.T("MSR 0x610 被固件锁定"),
+                ["error"] = wallError,
             };
         }
         else
@@ -619,6 +636,8 @@ public static partial class PowerPlans
 
             var (ok, after, error) = QControl.Hal.Msr.PkgPowerLimitMsr.Write(pl1, pl2, enableWalls);
             if (ok) QControl.Hal.Msr.CpuPowerBoot.Save(pl1, pl2);
+            wallApplied = ok;
+            if (!ok) wallError = error ?? Loc.T("写 MSR 0x610 失败");
 
             result = new JsonObject
             {
@@ -663,6 +682,54 @@ public static partial class PowerPlans
         if (zeroSkipped.Count > 0)
             result["volt_zero_skipped"] = new JsonArray(
                 zeroSkipped.Select(p => (JsonNode?)JsonValue.Create(p)).ToArray());
+        if (voltFailed)
+        {
+            // 显式清零请求里电压被固件拒收（如 Undervolt Protection）：0x150 与 0x610 是两组
+            // 独立寄存器，功耗墙已按请求交回；按部分完成回报并保留欠压未清零的原因。
+            ApplyVoltFailureOutcome(result,
+                wallRequested: pl1Watts is not null || pl2Watts is not null,
+                wallApplied: wallApplied,
+                wallError: wallError,
+                voltError: voltError,
+                undervoltBlocked: undervoltBlocked,
+                voltApplied: voltApplied);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// 电压写入失败后是否仍继续交回功耗墙。
+    /// 普通「应用」请求失败即止步、不动墙（避免把半截请求当成功）；
+    /// 显式清零请求（「复位」/ 恢复出厂 / 关总开关补交）必须继续：0x150 与 0x610 是两组独立寄存器，
+    /// 固件拒收欠压清零（如 Undervolt Protection）不应连累功耗墙交回固件。
+    /// </summary>
+    public static bool ContinueWallAfterVoltFailure(bool clearVoltages) => clearVoltages;
+
+    /// <summary>
+    /// 显式清零请求里电压写入失败时的回包收尾：功耗墙写成按完成回报（ok=true），
+    /// 保留 volt_failed / volt_error / undervolt_blocked 说明欠压未清零；
+    /// 墙也没写成时 ok=false，错误说明同时带上电压与功耗墙两头的原因。
+    /// </summary>
+    public static JsonObject ApplyVoltFailureOutcome(
+        JsonObject result, bool wallRequested, bool wallApplied, string? wallError,
+        string? voltError, bool undervoltBlocked, string? voltApplied)
+    {
+        var wallOk = wallRequested && wallApplied;
+        var reason = voltError ?? "设置电压失败";
+        result["ok"] = wallOk;
+        result["wall_written"] = wallOk;
+        result["volt_failed"] = true;
+        result["volt_error"] = reason;
+        result["undervolt_blocked"] = undervoltBlocked;
+        if (voltApplied is not null) result["volt_applied"] = voltApplied;
+        if (wallOk)
+        {
+            result.Remove("error");
+        }
+        else
+        {
+            result["error"] = wallRequested && wallError is not null ? reason + "；" + wallError : reason;
+        }
         return result;
     }
 

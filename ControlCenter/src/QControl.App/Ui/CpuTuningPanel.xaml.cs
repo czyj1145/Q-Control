@@ -983,8 +983,13 @@ internal partial class CpuTuningPanel : UserControl
             body["sa_mv"] = 0;
 
             var r = api.Post("/api/power/cpu-config", body);
+            if (r.Raw?["undervolt_blocked"] is JsonValue bv && bv.TryGetValue<bool>(out var blocked) && blocked)
+                _undervoltBlocked = true;
+            var voltFailed = r.Raw?["volt_failed"] is JsonValue fv && fv.TryGetValue<bool>(out var vf) && vf;
             var okNote = writeWalls
-                ? Loc.T($"「{name}」已恢复初始值 {d1} / {d2} W；六路偏移电压已写回 0 mV。")
+                ? voltFailed
+                    ? Loc.T($"「{name}」已恢复初始值 {d1} / {d2} W")
+                    : Loc.T($"「{name}」已恢复初始值 {d1} / {d2} W；六路偏移电压已写回 0 mV。")
                 : defaultPairError is not null
                     ? Loc.T($"「{name}」六路偏移电压已写回 0 mV（初始值 PL2 低于 PL1，功耗墙维持当前值）。")
                     : Loc.T($"「{name}」六路偏移电压已写回 0 mV（本机无初始功耗墙记录，功耗墙维持当前值）。");
