@@ -348,15 +348,16 @@ public sealed class CpuTuningSequenceTests
     }
 
     [Fact]
-    public async Task 关总开关的固件交回与套用共用一把串行锁()
+    public async Task 关总开关与恢复出厂的固件交回都和套用共用一把串行锁()
     {
-        // 交回固件与采样拍 / 切套写的是同一批 MSR，必须串行，
-        // 否则刚交回的固件墙会被并发的套用覆盖，或反过来。
+        // 三条路径写的是同一批 MSR，必须串行，
+        // 否则刚交回的固件墙 / 清零的偏移会被并发的套用覆盖，或反过来。
         var host = new FakeHost { Intel = new CpuProfile(110, 157, -50), BlockWrite = true };
         var seq = New(host);
         Assert.True(seq.Prepare());
 
         using var entered = new ManualResetEventSlim();
+        using var factoryEntered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         var restore = Task.Run(() => seq.RunSerialized(() =>
         {
@@ -365,12 +366,15 @@ public sealed class CpuTuningSequenceTests
         }));
         Assert.True(entered.Wait(5000));
 
+        var factory = Task.Run(() => seq.RunSerialized(() => factoryEntered.Set()));
         var apply = Task.Run(() => seq.Apply(CpuTuningTrigger.Wake));
         Thread.Sleep(60);
+        Assert.False(factoryEntered.IsSet);
         Assert.DoesNotContain(host.Calls, c => c == "write");
         release.Set();
-        await Task.WhenAll(restore, apply);
+        await Task.WhenAll(restore, factory, apply);
 
+        Assert.True(factoryEntered.IsSet);
         Assert.Equal(1, host.MaxConcurrent);
         Assert.Equal(1, host.Calls.Count(c => c == "write"));
     }
