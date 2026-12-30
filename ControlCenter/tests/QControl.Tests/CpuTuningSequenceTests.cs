@@ -346,4 +346,32 @@ public sealed class CpuTuningSequenceTests
         Assert.Equal(8, host.Calls.Count(c => c == "write"));
         Assert.Equal(1, host.Calls.Count(c => c == "baseline"));
     }
+
+    [Fact]
+    public async Task 关总开关的固件交回与套用共用一把串行锁()
+    {
+        // 交回固件与采样拍 / 切套写的是同一批 MSR，必须串行，
+        // 否则刚交回的固件墙会被并发的套用覆盖，或反过来。
+        var host = new FakeHost { Intel = new CpuProfile(110, 157, -50), BlockWrite = true };
+        var seq = New(host);
+        Assert.True(seq.Prepare());
+
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var restore = Task.Run(() => seq.RunSerialized(() =>
+        {
+            entered.Set();
+            Assert.True(release.Wait(5000));
+        }));
+        Assert.True(entered.Wait(5000));
+
+        var apply = Task.Run(() => seq.Apply(CpuTuningTrigger.Wake));
+        Thread.Sleep(60);
+        Assert.DoesNotContain(host.Calls, c => c == "write");
+        release.Set();
+        await Task.WhenAll(restore, apply);
+
+        Assert.Equal(1, host.MaxConcurrent);
+        Assert.Equal(1, host.Calls.Count(c => c == "write"));
+    }
 }

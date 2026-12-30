@@ -97,6 +97,15 @@ public sealed class CpuTuningSequence
         }
     }
 
+    /// <summary>
+    /// 在套用配置的同一把串行锁内执行关总开关的固件交回，避免与采样拍 / 切套同时写 MSR。
+    /// </summary>
+    public void RunSerialized(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        lock (_gate) action();
+    }
+
     /// <summary>按触发源套用当前所选配置。所有入口共用这一把锁。</summary>
     public CpuTuningResult Apply(CpuTuningTrigger trigger)
     {
