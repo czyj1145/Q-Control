@@ -54,6 +54,36 @@ public sealed partial class AppState
         get { lock (_automationGate) return _automationActiveRule is not null || _automation.ActiveRuleId is not null; }
     }
 
+    /// <summary>
+    /// 生效中的自动化规则指定的性能档（未生效 / 不切档 / 认不出给 null）。
+    /// 开机恢复只在规则会切档时让位 —— 只调亮度 / CPU / 电源计划的规则不抢档位，
+    /// 否则开机不重放 0x0300，固件按档给的显卡功耗墙会停在默认约 90 W。
+    /// </summary>
+    private string? ActiveAutomationMode
+    {
+        get
+        {
+            AutomationRule? rule;
+            string? id;
+            lock (_automationGate)
+            {
+                rule = _automationActiveRule;
+                id = _automation.ActiveRuleId;
+            }
+            if (rule is null && id is not null)
+                rule = ReadAutomationConfig().Rules.FirstOrDefault(
+                    r => string.Equals(r.Id, id, StringComparison.Ordinal));
+            return (rule?.Mode is QControl.Core.Power.PowerModePolicy.Office
+                    or QControl.Core.Power.PowerModePolicy.Game
+                    or QControl.Core.Power.PowerModePolicy.Beast)
+                ? rule!.Mode
+                : null;
+        }
+    }
+
+    /// <summary>生效中的规则是否会切性能模式（见 <see cref="ActiveAutomationMode"/>）。</summary>
+    private bool ActiveAutomationSwitchesMode => ActiveAutomationMode is not null;
+
     public JsonObject AutomationState()
     {
         var cfg = ReadAutomationConfig();

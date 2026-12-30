@@ -511,6 +511,34 @@ public sealed partial class AppState
     private long _bootRestoreRetryAt;
 
     /// <summary>
+    /// 开机恢复窗口的起点（`TickCount64`；0 = 还没被原厂占用推迟过）。
+    /// 原厂控制中心占用 EC 时读不到档位 / 写不了档是预期中的等待，不是故障：
+    /// 这段时间窗口不计时，从原厂退出那一刻起重新给 65 秒，免得原厂开机自启跑几分钟、
+    /// 退出时窗口早已过期，显卡功耗墙永远得不到重放。
+    /// </summary>
+    private long _bootRestoreWindowMark;
+
+    // ---------------------------------------------------------------- 睡眠唤醒后重放档位
+
+    /// <summary>唤醒后等 EC / 显示栈就绪再重放（与背光唤醒补写的 3 秒错开）。</summary>
+    private const int ResumePerfReplayDelayMs = 4_000;
+
+    /// <summary>唤醒重放的等待窗口：EC 在这段时间里一直读不到档位 / 写不进去就放弃。</summary>
+    private const int ResumePerfReplayWindowMs = 65_000;
+
+    /// <summary>唤醒重放待办时刻（`TickCount64`；0 = 无待办）。</summary>
+    private long _resumePerfReplayAt;
+
+    /// <summary>唤醒重放窗口起点（`TickCount64`；0 = 还没开始计时）。</summary>
+    private long _resumePerfWindowStart;
+
+    /// <summary>本次唤醒已经尝试过几次（日志与退避用）。</summary>
+    private int _resumePerfAttempts;
+
+    /// <summary>下一次允许重试的时刻（`TickCount64`）。</summary>
+    private long _resumePerfRetryAt;
+
+    /// <summary>
     /// 允许在采样线程里动手（只有常驻服务实例才置 true，见 Program）。
     /// 截图 / 自检实例与常驻实例同进程共存，让它们也写就是把同一条命令来回发。
     /// </summary>
@@ -552,16 +580,25 @@ public sealed partial class AppState
     private void RestoreLastModeOnBoot(string? currentMode, bool? plugged, bool autoWroteThisTick)
     {
         if (_bootModeDone || !BootModeRestoreAllowed) return;
-        // 自定义自动化已生效 ⇒ 不再用通用的「上次选的档位」覆盖规则选的档位；
+        // 自定义自动化已生效、且规则本身会切档 ⇒ 不再用通用的「上次选的档位」覆盖规则选的档位；
         // 否则开机 65 秒窗口里的重试会把规则档位抢回去，而规则仍显示「生效中」。
-        if (HasActiveAutomationRule)
+        // 只调亮度 / CPU / 电源计划的规则不抢档位，开机重放照常做（否则档位派生的显卡墙会掉回默认）。
+        if (HasActiveAutomationRule && ActiveAutomationSwitchesMode)
         {
             _bootModeDone = true;
             Console.WriteLine(Loc.T("[perf] 开机恢复档位：自定义自动化已生效，按规则走，不再重放 last_mode"));
             return;
         }
 
-        if (Environment.TickCount64 - _startedTick > BootModeRestoreWindowMs)
+        // 原厂控制中心占用 EC ⇒ 读不到档位 / 写不了档是预期中的等待，窗口暂停计时；
+        // 原厂退出后从那一刻重新给满 65 秒（见 _bootRestoreWindowMark）。
+        if (_ecBlock is not null)
+        {
+            _bootRestoreWindowMark = Environment.TickCount64;
+            return;
+        }
+        var windowStart = Math.Max(_startedTick, _bootRestoreWindowMark);
+        if (Environment.TickCount64 - windowStart > BootModeRestoreWindowMs)
         {
             _bootModeDone = true;
             if (_bootRestoreAttempts > 0)
@@ -578,11 +615,9 @@ public sealed partial class AppState
 
         var last = Str(_model.Get("perf", "last_mode"));
         // 原厂控制中心把最后在插电时选的档记在注册表 ModeBeforeDC，重启后按它重放 0x0300
-        // （不靠 EC 跨重启保持）。本程序还没有档位记忆（刚换用 / 恢复出厂清掉）时沿用原厂记录。
-        string? oemLast = null;
-        if (last is not (PowerModePolicy.Office or PowerModePolicy.Game or PowerModePolicy.Beast)
-            && _ec.ReadOemPerfApmd() is { } oemApmd)
-            oemLast = _ec.PerfModeKey(oemApmd).Key;
+        // （不靠 EC 跨重启保持）。本程序还没有档位记忆（刚换用 / 恢复出厂清掉）时沿用原厂记录；
+        // 两边记忆不一致时由 BootRestoreTarget 按 EC 当前读回裁决（原厂后来切过档就 EC=原厂那份）。
+        var oemLast = _ec.ReadOemPerfApmd() is { } oemApmd ? _ec.PerfModeKey(oemApmd).Key : null;
         var want = PowerModePolicy.BootRestoreTarget(last, currentMode, oemLast);
         if (want is null)
         {
@@ -615,12 +650,14 @@ public sealed partial class AppState
         {
             // 同档也要重放：热重启后 EC 的 APMD 保留、界面读回已是这一档，但显卡 TGP 墙
             // 仍是固件默认（见 PowerModePolicy.BootRestoreTarget）。日志要写清为什么还写一次。
-            if (last == currentMode)
+            var usedLast = string.Equals(want, last, StringComparison.Ordinal);
+            var usedOem = !usedLast && string.Equals(want, oemLast, StringComparison.Ordinal);
+            if (usedLast && last == currentMode)
                 Console.WriteLine(Loc.T($"[perf] 开机恢复档位：EC 读回已是 {ModeLabelOf(want)}，仍重放一次 0x0300")
                                   + Loc.T("（固件按写档重设显卡功耗墙）"));
-            else if (last is PowerModePolicy.Office or PowerModePolicy.Game or PowerModePolicy.Beast)
+            else if (usedLast)
                 Console.WriteLine(Loc.T($"[perf] 开机恢复档位：{currentMode} → {ModeLabelOf(want)}（上次选的档位）"));
-            else if (oemLast is not null)
+            else if (usedOem)
                 Console.WriteLine(Loc.T($"[perf] 开机恢复档位：沿用原厂记录的 {ModeLabelOf(want)}，重放一次 0x0300")
                                   + Loc.T("（固件按写档重设显卡功耗墙）"));
             else
@@ -631,12 +668,103 @@ public sealed partial class AppState
             Console.WriteLine(Loc.T($"[perf] 开机恢复档位：重试第 {_bootRestoreAttempts + 1} 次：")
                               + $"{currentMode} → {ModeLabelOf(want)}");
         _bootRestoreAttempts++;
-        var outcome = SwitchModeForAuto(want, "开机恢复上次选定的性能档位", "restore", bootReplay: true);
+        // 有生效中的规则（它不切档、但可能设了电源计划）时只重放 EC 档位，不跟电源计划 ——
+        // 否则 SyncPlanFor 会把规则刚设定的计划覆盖成档位默认那条。
+        var outcome = SwitchModeForAuto(want, "开机恢复上次选定的性能档位", "restore",
+                                        bootReplay: true, syncPlan: !HasActiveAutomationRule);
         if (outcome == AutoWrite.Done) { _bootModeDone = true; return; }
         if (outcome == AutoWrite.GaveUp) { _bootModeDone = true; return; }   // 静态闸门，重试无意义
 
         // 瞬时失败：退避后再试（1 / 2 / 4 / 4 … 秒），总时长仍受上面的开机窗口限制。
         _bootRestoreRetryAt = now + (_bootRestoreAttempts switch { 1 => 1000, 2 => 2000, _ => 4000 });
+    }
+
+    // ================================================================ 睡眠唤醒后重放档位
+
+    /// <summary>
+    /// 睡眠 / 休眠唤醒（<see cref="DetectResume"/> 判定到墙钟跳变）时调用：挂一个待办，
+    /// 交给采样线程在 EC / 显示栈就绪后按用户记忆重放一次 0x0300。
+    ///
+    /// S3 醒来时 EC 会重新初始化（灯效回上电默认、0x0205/0x0206 被清），性能档与固件
+    /// 按档给的显卡 TGP 墙同样可能被复位 —— 不补这一枪，显卡会掉回默认约 90 W。
+    /// 这里只记时刻、不碰硬件（<see cref="DetectResume"/> 跑在计时器线程，写 EC 留在采样线程）。
+    /// </summary>
+    private void MarkResumePerfReplay()
+    {
+        if (!BootModeRestoreAllowed) return;
+        if (Interlocked.Read(ref _resumePerfReplayAt) != 0) return;   // 一次唤醒可能连发几次跳变
+        Interlocked.Exchange(ref _resumePerfReplayAt,
+                             Environment.TickCount64 + ResumePerfReplayDelayMs);
+    }
+
+    /// <summary>
+    /// 采样拍里的唤醒重放（由 <see cref="MarkResumePerfReplay"/> 挂起）。四道门 / arm / 读回全走
+    /// <see cref="SwitchModeForAuto"/>，只插电时做（电池上不替用户拉功耗），不碰电源计划
+    /// （醒来后用户或规则可能刚设过计划）。规则切过档时按规则档重放 —— 规则不会因为
+    /// 唤醒而重新下发，这里不能像开机那样让位。
+    /// </summary>
+    private void ReplayPerfAfterResume(string? currentMode, bool? plugged)
+    {
+        var at = Interlocked.Read(ref _resumePerfReplayAt);
+        if (at == 0 || !BootModeRestoreAllowed) return;
+        var now = Environment.TickCount64;
+        if (now < at) return;
+
+        // 原厂占用 EC：等它退出再开始计时（与开机恢复同一口径），否则窗口会在占用期间耗尽。
+        if (_ecBlock is not null)
+        {
+            _resumePerfWindowStart = now;
+            return;
+        }
+        if (_resumePerfWindowStart == 0) _resumePerfWindowStart = now;
+        if (now - _resumePerfWindowStart > ResumePerfReplayWindowMs)
+        {
+            Console.WriteLine(Loc.T($"[perf] 睡眠唤醒恢复档位：{ResumePerfReplayWindowMs / 1000} 秒内未成功，不再重试"));
+            ClearResumePerfReplay();
+            return;
+        }
+        if (currentMode is null) return;            // EC 还没就绪，下一拍再看
+
+        var last = Str(_model.Get("perf", "last_mode"));
+        var oemLast = _ec.ReadOemPerfApmd() is { } oemApmd ? _ec.PerfModeKey(oemApmd).Key : null;
+        var ruleMode = HasActiveAutomationRule ? ActiveAutomationMode : null;
+        var want = ruleMode ?? PowerModePolicy.BootRestoreTarget(last, currentMode, oemLast);
+        if (want is null)
+        {
+            ClearResumePerfReplay();
+            return;
+        }
+
+        switch (PowerModePolicy.BootPower(plugged))
+        {
+            case PowerModePolicy.BootPowerVerdict.Wait:
+                return;                             // 供电形态还没确认，下一拍再看
+            case PowerModePolicy.BootPowerVerdict.SkipBattery:
+                Console.WriteLine(Loc.T("[perf] 睡眠唤醒恢复档位：当前用电池，跳过（不替你拉功耗）"));
+                ClearResumePerfReplay();
+                return;
+        }
+
+        if (now < _resumePerfRetryAt) return;
+        if (_resumePerfAttempts == 0)
+            Console.WriteLine(Loc.T($"[perf] 睡眠唤醒：按 {ModeLabelOf(want)} 重放一次 0x0300")
+                              + Loc.T("（固件按写档重设显卡功耗墙）"));
+        else
+            Console.WriteLine(Loc.T($"[perf] 睡眠唤醒恢复档位：重试第 {_resumePerfAttempts + 1} 次：")
+                              + $"{currentMode} → {ModeLabelOf(want)}");
+        _resumePerfAttempts++;
+        var outcome = SwitchModeForAuto(want, "睡眠唤醒恢复性能档位", "restore",
+                                        bootReplay: true, syncPlan: false);
+        if (outcome is AutoWrite.Done or AutoWrite.GaveUp) { ClearResumePerfReplay(); return; }
+        _resumePerfRetryAt = now + (_resumePerfAttempts switch { 1 => 1000, 2 => 2000, _ => 4000 });
+    }
+
+    private void ClearResumePerfReplay()
+    {
+        Interlocked.Exchange(ref _resumePerfReplayAt, 0);
+        _resumePerfWindowStart = 0;
+        _resumePerfAttempts = 0;
+        _resumePerfRetryAt = 0;
     }
 
     /// <summary>

@@ -66,6 +66,10 @@ public static class PowerModePolicy
     ///    `0x0300`（不靠 EC 跨重启保持，APMD 不跨重启）。用户从原厂换用本控制中心、
     ///    `last_mode` 还没写过时，沿用原厂记录才是「用户最后选的那一档」；
     ///    这一步只读原厂键，不需要原厂在运行，非 NL5 机型没有该键自然跳过。
+    /// ⚠️ 两份记忆都有且不一致：只有 EC 当前读回正好等于原厂那份时，才说明原厂后来切过档
+    ///    （热重启 APMD 保留最后实际档，而本程序的切档会同步原厂键，不一致只可能来自原厂
+    ///    或别的工具刚改过 EC）；此时跟原厂，其余仍以本程序记忆为准，避免把用户在本程序
+    ///    选过的档覆盖掉。
     /// ⚠️ 两处记忆都没有时：EC 若停在默认最低档（<see cref="Office"/>）则一律返回 null ——
     ///    从没选过档的机器，开机**一个字节都不写**，守住"默认态不能被读成默认动硬件"那条线；
     ///    但 EC 当前读回是游戏 / 狂暴这类非默认档时，必须按当前档同档重放一次 0x0300。
@@ -77,8 +81,16 @@ public static class PowerModePolicy
                                             string? oemLastMode = null)
     {
         if (currentMode is not (Office or Game or Beast)) return null;
-        if (lastMode is (Office or Game or Beast)) return lastMode;
-        if (oemLastMode is (Office or Game or Beast)) return oemLastMode;
+        var lastKnown = lastMode is (Office or Game or Beast);
+        var oemKnown = oemLastMode is (Office or Game or Beast);
+        if (lastKnown && oemKnown && !string.Equals(lastMode, oemLastMode, System.StringComparison.Ordinal))
+        {
+            if (string.Equals(currentMode, oemLastMode, System.StringComparison.Ordinal))
+                return oemLastMode;
+            return lastMode;
+        }
+        if (lastKnown) return lastMode;
+        if (oemKnown) return oemLastMode;
         return currentMode is Game or Beast ? currentMode : null;
     }
 

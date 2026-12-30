@@ -568,6 +568,9 @@ public sealed partial class AppState
         // 显卡超频：NVML 的时钟偏移是驱动运行时状态，S3 醒来大概率也归零。
         // 只有用户显式开了「重启后自动应用」才写（见 AppState.GpuOc.cs 的铁律①）。
         ScheduleResumeGpuOcReplay();
+        // 性能档 / 固件按档给的显卡 TGP 墙在 S3 重初始化后也可能被复位：挂待办，
+        // 由采样线程在 EC 就绪后按用户记忆补一次 0x0300（这里不碰硬件）。
+        MarkResumePerfReplay();
         MarkResumeReplayPending();
 
         _ = Task.Run(async () =>
