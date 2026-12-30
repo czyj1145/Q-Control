@@ -23,6 +23,9 @@ public static class FirmwarePlBook
     /// <summary>一条观测：值 + 来源 + 首次观测时间 + 累计次数。</summary>
     public readonly record struct Entry(int Pl1, int Pl2, string Source, string At, int Samples);
 
+    /// <summary>只有 PL2 的那条观测（MCHBAR 0x59A0 的固件副本；PL1 不猜）。</summary>
+    public readonly record struct Pl2Entry(int Pl2, string Source, string At, int Samples);
+
     /// <summary>新书（空的）。</summary>
     public static JsonObject NewBook() => new() { ["devices"] = new JsonObject() };
 
@@ -109,6 +112,67 @@ public static class FirmwarePlBook
         };
         if (prev is not null) next["prev"] = prev;
         dev["firmware"] = next;
+        return true;
+    }
+
+    /// <summary>
+    /// 取这台机器只记了 PL2 的那条观测（MCHBAR 固件副本）。
+    /// 与 <see cref="Get"/> 完整一对分开放，避免把半套观测当成可写回的固件墙。
+    /// </summary>
+    public static Pl2Entry? Pl2Only(JsonObject? book, string? deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return null;
+        if (book?["devices"] is not JsonObject devices) return null;
+        if (devices[deviceId] is not JsonObject dev) return null;
+        if (dev["pl2_only"] is not JsonObject o) return null;
+
+        var pl2 = IntOf(o["pl2"]);
+        if (pl2 is not { } p || !CpuFirmwarePl.IsPlausible(p, p)) return null;
+
+        return new Pl2Entry(p,
+            StrOf(o["source"]) ?? "unknown",
+            StrOf(o["at"]) ?? "",
+            IntOf(o["samples"]) ?? 1);
+    }
+
+    /// <summary>记一条只有 PL2 的观测（同值累加次数，异值覆盖并留 prev）。</summary>
+    public static bool PutPl2Only(JsonObject book, string? deviceId,
+                                  int pl2, string source, string at)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return false;
+        if (!CpuFirmwarePl.IsPlausible(pl2, pl2)) return false;
+
+        if (book["devices"] is not JsonObject devices)
+        {
+            devices = new JsonObject();
+            book["devices"] = devices;
+        }
+        if (devices[deviceId] is not JsonObject dev)
+        {
+            dev = new JsonObject();
+            devices[deviceId] = dev;
+        }
+
+        JsonObject? prev = null;
+        if (dev["pl2_only"] is JsonObject cur)
+        {
+            if (IntOf(cur["pl2"]) == pl2)
+            {
+                cur["samples"] = (IntOf(cur["samples"]) ?? 1) + 1;
+                return true;
+            }
+            prev = new JsonObject { ["pl2"] = IntOf(cur["pl2"]) };
+        }
+
+        var next = new JsonObject
+        {
+            ["pl2"] = pl2,
+            ["source"] = source,
+            ["at"] = at,
+            ["samples"] = 1,
+        };
+        if (prev is not null) next["prev"] = prev;
+        dev["pl2_only"] = next;
         return true;
     }
 
