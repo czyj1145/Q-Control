@@ -1,3 +1,5 @@
+using QControl.Core.Localization;
+
 namespace QControl.Core.Power;
 
 /// <summary>
@@ -125,6 +127,8 @@ public sealed class CpuTuningSequence
             // 会一直短路，对方留在 MSR 里的值再也回不到我们选中的那套配置。
             if (!_host.WriteAllowed)
             {
+                if (!_wasBlocked)
+                    Console.WriteLine(Loc.T("[cpu] 外部接管中（ThrottleStop / XTU / 供电暂停），CPU 配置暂停写入；解除后自动恢复"));
                 _wasBlocked = true;
                 _retryAt = 0;
                 return CpuTuningResult.Conflict;
@@ -134,6 +138,7 @@ public sealed class CpuTuningSequence
                 _wasBlocked = false;
                 _retryAt = 0;
                 _host.MarkApplied(string.Empty);
+                Console.WriteLine(Loc.T("[cpu] 外部接管已解除，重新核对并套用当前 CPU 配置"));
             }
 
             var key = _host.ActiveKey;
