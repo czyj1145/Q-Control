@@ -194,7 +194,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 当前**正在显示**的页。刷新只认这一个 —— 见 <see cref="Push"/> 的注释。
+    /// 当前**正在显示**的页。刷新只认这一个 —— 见 <see cref="ApplyFrame"/> 的注释。
     /// </summary>
     private string? _current;
 
@@ -653,12 +653,7 @@ public partial class MainWindow : Window
         try
         {
             // 管道往返和反序列化不占用输入线程。增量历史每次只允许一个读取者。
-            (LocalApi.WindowFrame, FanCurveStateDto?) ReadFrame()
-            {
-                var next = _api.RefreshWindow(page == "dash");
-                return (next, ReadFan(page,next.Status));
-            }
-            (frame,fan) = UiBridge.Connected ? await Task.Run(ReadFrame) : ReadFrame();
+            (frame, fan) = UiBridge.Connected ? await Task.Run(() => ReadFrame(page)) : ReadFrame(page);
         }
         catch (Exception ex)
         {
@@ -686,8 +681,8 @@ public partial class MainWindow : Window
         _initialDashboard = null;
         if (_current != "dash" || initial is not { } first ||
             !ReferenceEquals(first.Status, status) || !ReferenceEquals(first.History, frame.History) ||
-            first.Seconds != frame.Seconds)
-            ApplyFrame(status, frame.History, frame.Seconds, fan);
+            first.Seconds != frame.Seconds || first.Fans != frame.Fans)
+            ApplyFrame(status, frame.History, fan);
 
         // 拿到第一帧真数据 ⇒ 回到 1 秒一拍（之前是 150ms 的"等首帧"节奏，见 WarmUp）
         // ⚠️ 没有数据源（截图 / 自检 / 初始化失败）时也要收住节奏，否则它一直 150ms 空转。
@@ -805,14 +800,22 @@ public partial class MainWindow : Window
             else OnTick(null,EventArgs.Empty);
             return;
         }
-        var frame = _api.RefreshWindow(_current == "dash");
+        var (frame, fan) = ReadFrame(_current);
         if (!IsLoaded && _current == "dash" && UiBridge.Connected)
         {
             // 让顶栏与总览一起参与首次布局。Loaded 仍读取最新快照，未变化时复用已填充的页面。
             _initialDashboard = frame;
         }
-        Push(frame.Status, frame.History, frame.Seconds);
+        ApplyFrame(frame.Status, frame.History, fan);
     }
+
+    private (LocalApi.WindowFrame, FanCurveStateDto?) ReadFrame(string? page)
+    {
+        var frame = _api.RefreshWindow(page);
+        return (frame, page == "cool" ? _api.FanState() : frame.DisplayFans());
+    }
+
+    private (bool Trusted,bool Writable)? _headerColors;
 
     /// <summary>
     /// 把这一秒的快照交给**当前页**，其它页一律不碰。
@@ -823,25 +826,8 @@ public partial class MainWindow : Window
     /// tick 里要做 6 份完整的渲染工作，而屏幕上只显示其中一份。
     /// 界面只显示一页，那就只刷一页；切回来时 <see cref="RefreshCurrent"/> 会给它
     /// 补一帧新的，显示效果完全一样。
-    ///
-    /// ⚠️ 「系统」「硬件」「关于」三页不在 switch 里：它们不吃每秒快照
-    ///    （硬件/关于是切进来时自己拉一次的，见 <see cref="SysView"/> 那两页的 Refresh）。
     /// </summary>
-    private void Push(StatusDto? status, HistoryDto? history, int seconds)
-    {
-        ApplyFrame(status,history,seconds,ReadFan(_current,status));
-    }
-
-    private FanCurveStateDto? ReadFan(string? page,StatusDto? status)
-    {
-        if (page == "cool") return _api.FanState();
-        return (page is "dash" or "sys") &&
-            status?.Device is { MachineTrusted:true, Caps.EcRead:true } ? _api.FanState() : null;
-    }
-
-    private (bool Trusted,bool Writable)? _headerColors;
-
-    private void ApplyFrame(StatusDto? status, HistoryDto? history, int seconds,FanCurveStateDto? fan)
+    private void ApplyFrame(StatusDto? status, HistoryDto? history, FanCurveStateDto? fan)
     {
         MachineLabel.Text = Loc.T(status?.Device?.Name);
         TrustLabel.Text = status?.Device is { } device

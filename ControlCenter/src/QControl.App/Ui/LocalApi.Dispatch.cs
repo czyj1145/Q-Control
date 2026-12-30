@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using QControl.App.Http.Contract;
+using QControl.Core.FanCurve;
 
 namespace QControl.App.Ui;
 
@@ -100,9 +101,9 @@ internal sealed partial class LocalApi
         _startup = UiBridge.InitialPreferences;
         UiBridge.InitialPreferences = null; // 切换语言重建窗口时必须重新读取设置
         if (!HasState) return;
-        bool dash = (requestedPage ?? _startup?.Page ?? "dash") == "dash";
+        var page = requestedPage ?? _startup?.Page ?? "dash";
         // 与首屏构造并行填充各自的缓存。首次使用时仍检查版本、失败标记和精简帧资格。
-        _warmup = Task.Run(() => { ReadWindow(dash); });
+        _warmup = Task.Run(() => { ReadWindow(page); });
     }
 
     internal (string Theme, string? Page) WindowPreferences(string? themeOverride = null)
@@ -168,19 +169,34 @@ internal sealed partial class LocalApi
         }
     }
 
-    internal readonly record struct WindowRequest(bool Dash, long StatusVersion, long HistoryVersion);
+    internal readonly record struct WindowRequest(bool Dash, long StatusVersion, long HistoryVersion, bool SystemPage);
 
     internal OutgoingWindow WindowReply(WindowRequest request)
     {
         var freshness = SnapshotFreshness;
-        return new(StatusReply(request.Dash, request.StatusVersion, dashboard: request.Dash),
+        var status = StatusReply(request.Dash, request.StatusVersion, dashboard: request.Dash);
+        // 同版回包会省略 Frame，用本会话刚校验过的节点判断资格。失败帧不能沿用上次的读数。
+        var fans = WantsFanReadings(request, status, _lastStatusNode) ? ReadFanReadings() : null;
+        return new(status,
             request.Dash ? HistoryReply(request.HistoryVersion) : null, HistoryWindowSec,
             GuideVisible(), CrashDemoteNote, SelfHealNote, freshness?.AgeMs, freshness?.Failed ?? false,
-            Updates.UpdateChecker.Instance.HasUpdate);
+            Updates.UpdateChecker.Instance.HasUpdate, fans);
+    }
+
+    internal static bool WantsFanReadings(WindowRequest request, OutgoingStatus status, JsonObject? node) =>
+        (request.Dash || request.SystemPage) && status.Version != 0 &&
+        node?["device"] is JsonObject device && device["machine_trusted"]?.GetValueKind() == JsonValueKind.True &&
+        device["caps"] is JsonObject caps && caps["ec_read"]?.GetValueKind() == JsonValueKind.True;
+
+    private FanReadings? ReadFanReadings()
+    {
+        try { return _state?.Fan.Readings(); }
+        catch { return null; } // 和 FanState 一样，局部缺测不应丢掉整帧。
     }
 
     internal sealed record OutgoingWindow(OutgoingStatus Status, HistoryPacket? History, int Seconds,
-        bool ShowGuide, string? CrashNote, string HealNote, long? AgeMs, bool Failed, bool HasUpdate = false);
+        bool ShowGuide, string? CrashNote, string HealNote, long? AgeMs, bool Failed, bool HasUpdate = false,
+        FanReadings? Fans = null);
 
     private bool _dashboardFrame;
 
@@ -209,7 +225,8 @@ internal sealed partial class LocalApi
         UiBridge.Connected ? UiBridge.Call<double>(nameof(BackendPrivateWorkingSet)) : -1;
 
     internal sealed record WindowPacket(StatusPacket Status, HistoryPacket? History, int Seconds,
-        bool ShowGuide, string? CrashNote, string HealNote, long? AgeMs, bool Failed, bool HasUpdate = false);
+        bool ShowGuide, string? CrashNote, string HealNote, long? AgeMs, bool Failed, bool HasUpdate = false,
+        FanReadings? Fans = null);
 
     internal bool GuideVisible()
     {
@@ -220,32 +237,61 @@ internal sealed partial class LocalApi
 
     // 常规刷新只往返一次，图表沿用增量协议。最小化时不调用，避免续订全量采样。
     internal readonly record struct WindowFrame(StatusDto? Status, HistoryDto? History, int Seconds,
-        bool ShowGuide, string? CrashNote, string HealNote, (long AgeMs, bool Failed)? Freshness, bool HasUpdate = false);
-
-    internal WindowFrame RefreshWindow(bool dash)
+        bool ShowGuide, string? CrashNote, string HealNote, (long AgeMs, bool Failed)? Freshness, bool HasUpdate = false,
+        FanReadings? Fans = null)
     {
-        if (!UiBridge.Connected)
-            return new(Status(dash), dash ? History() : null, HistoryWindowSec, GuideVisible(), CrashDemoteNote, SelfHealNote, SnapshotFreshness, Updates.UpdateChecker.Instance.HasUpdate);
-
-        FinishWarmup();
-        return ReadWindow(dash);
+        // 沿用页面已有的显示逻辑，曲线编辑器和按钮操作仍单独查询完整状态。
+        internal FanCurveStateDto? DisplayFans() => Fans is { } fan ? new FanCurveStateDto
+        {
+            Running = fan.Running, Enabled = fan.Enabled, Mode = fan.Mode, EcHurricane = fan.EcHurricane,
+            AppliedDutyCpu = fan.AppliedDutyCpu, AppliedDutyGpu = fan.AppliedDutyGpu, AppliedDutySys = fan.AppliedDutySys,
+            Protecting = fan.Protecting, MinDuty = fan.MinDuty, Hysteresis = fan.Hysteresis,
+            TempWall = fan.TempWall, MinInterval = fan.MinInterval
+        } : null;
     }
 
-    private WindowFrame ReadWindow(bool dash)
+    private static bool ShowsFanReadings(string? page, StatusDto? status) =>
+        (page is "dash" or "sys") && status?.Device is { MachineTrusted: true, Caps.EcRead: true };
+
+    internal WindowFrame RefreshWindow(string? page)
     {
+        if (!UiBridge.Connected)
+        {
+            bool dash = page == "dash";
+            var status = Status(dash);
+            var fans = ShowsFanReadings(page, status) ? ReadFanReadings() : null;
+            return new(status, dash ? History() : null, HistoryWindowSec, GuideVisible(), CrashDemoteNote,
+                SelfHealNote, SnapshotFreshness, Updates.UpdateChecker.Instance.HasUpdate, fans);
+        }
+
+        FinishWarmup();
+        return ReadWindow(page);
+    }
+
+    private WindowFrame ReadWindow(string? page)
+    {
+        bool dash = page == "dash";
         WindowPacket packet;
         try
         {
             packet = UiBridge.Request<WindowPacket>(nameof(RefreshWindow),
-                new WindowRequest(dash, _statusVersion, dash ? _lastHistVersion : -1L));
+                new WindowRequest(dash, _statusVersion, dash ? _lastHistVersion : -1L, page == "sys"));
         }
         catch (JsonException)
         {
             LastWasPartial = false;
             return new(null, null, HistoryWindowSec, GuideVisible(), CrashDemoteNote, SelfHealNote, SnapshotFreshness);
         }
-        return new(ApplyStatus(packet.Status), dash ? ApplyHistory(packet.History) : null,
-            packet.Seconds, packet.ShowGuide, packet.CrashNote, packet.HealNote, packet.AgeMs is long age ? (age, packet.Failed) : null, packet.HasUpdate);
+        return ApplyWindow(page, packet);
+    }
+
+    internal WindowFrame ApplyWindow(string? page, WindowPacket packet)
+    {
+        var status = ApplyStatus(packet.Status);
+        return new(status, page == "dash" ? ApplyHistory(packet.History) : null,
+            packet.Seconds, packet.ShowGuide, packet.CrashNote, packet.HealNote,
+            packet.AgeMs is long age ? (age, packet.Failed) : null, packet.HasUpdate,
+            ShowsFanReadings(page, status) ? packet.Fans : null);
     }
 
     private StatusDto? RemoteStatus(bool allowPartial)

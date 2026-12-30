@@ -94,6 +94,36 @@ internal static class UiRefreshSelfTest
             CheckConsoleEdges(VisualTreeHelper.GetChild(node,i), page);
     }
 
+    private static void CheckTrendWindow(TrendSurface trend)
+    {
+        byte[] Render()
+        {
+            trend.UpdateLayout();
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(800,300,96,96,PixelFormats.Pbgra32);
+            bitmap.Render(trend);
+            var pixels = new byte[800 * 300 * 4];
+            bitmap.CopyPixels(pixels, 800 * 4, 0);
+            return pixels;
+        }
+
+        List<HistoryPointsItemDto> points =
+        [
+            new() { T = 0, CpuT = 99 }, new() { T = 1, CpuT = 42, GpuP = 21 },
+            new() { T = 33, CpuT = null, GpuP = double.NaN }, new() { T = 61, CpuT = 50, GpuP = 17 }
+        ];
+        trend.SetPeriod(60);
+        trend.Update(new HistoryDto { Points = points });
+        var clipped = Render();
+        trend.ResetPlot();
+        trend.Update(new HistoryDto { Points = points.GetRange(1, points.Count - 1) });
+        if (!clipped.AsSpan().SequenceEqual(Render()))
+            throw new InvalidOperationException("趋势图裁剪后与仅显示可见采样点的结果不一致");
+        trend.SetPeriod(150);
+        trend.Update(new HistoryDto { Points = points });
+        if (clipped.AsSpan().SequenceEqual(Render()))
+            throw new InvalidOperationException("趋势图扩大时间窗后没有重新显示较早的采样点");
+    }
+
     // 只推送内存样本，不触发设备操作。首帧到达前 LocalApi 没有机型配置。
     private static void CheckConsoleReadings(MainWindow window)
     {
@@ -140,10 +170,12 @@ internal static class UiRefreshSelfTest
                 Require("30%","70%","50%","54%","Fn + Esc");
                 var controls = PageControls(page).ToArray();
                 var trend = controls.OfType<TrendSurface>().Single();
+                CheckTrendWindow(trend);
                 foreach (int count in new[] { 65, 1, 0, 33 })
                 {
                     trend.Update(new HistoryDto { Points = Enumerable.Range(0,count)
                         .Select(i => new HistoryPointsItemDto { T = i, CpuT = 50+i }).ToList() });
+                    trend.UpdateLayout();
                     var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(800,300,96,96,PixelFormats.Pbgra32);
                     bitmap.Render(trend);
                 }

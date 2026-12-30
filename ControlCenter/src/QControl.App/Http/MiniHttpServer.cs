@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using System.Text.Json;
 
 namespace QControl.App.Http;
 
@@ -273,11 +272,7 @@ internal sealed class MiniHttpServer
 
         // ⚠️ 用序列化器拼，别手插字符串：ex.Message 里的引号 / 反斜杠 / 换行
         //    会把 JSON 拼坏，客户端拿到的是解析失败而不是一条能读的错误。
-        return ApiResponse.Json(
-            JsonSerializer.Serialize(
-                new { ok = false, error = "内部错误：" + ex.GetType().Name + ": " + ex.Message },
-                ApiResponse.JsonOptions),
-            500);
+        return ApiResponse.Error(500, "内部错误：" + ex.GetType().Name + ": " + ex.Message);
     }
 
     // ---------------------------------------------------------------- 读请求

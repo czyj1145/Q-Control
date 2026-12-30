@@ -112,6 +112,18 @@ public class ApiAuthTests
 public class RouterContractTests
 {
     [Fact]
+    public void 对象响应直接输出原契约的UTF8字节()
+    {
+        var body = new JsonObject { ["中文"] = "引号\"、换行\n和反斜杠\\", ["缺失"] = null, ["值"] = 1.25 };
+        var expected = System.Text.Json.JsonSerializer.Serialize(body, ApiResponse.JsonOptions);
+        var response = ApiResponse.Json(body, 409);
+        Assert.Equal(409, response.Status);
+        Assert.Equal(ApiResponse.JsonContentType, response.ContentType);
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes(expected), response.Body);
+        Assert.Equal(response.Body, ApiResponse.Json(expected).Body);
+    }
+
+    [Fact]
     public void 自动化端点已注册且方法唯一()
     {
         var endpoints = Router.AllEndpoints.ToList();
