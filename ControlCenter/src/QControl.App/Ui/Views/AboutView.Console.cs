@@ -431,22 +431,36 @@ public partial class AboutView
             processTab.Style = layout.Style(show ? "MiniButtonAccent" : "MiniButton");
         }
         ShowProcess(false);
-        var readout = Well(Column(environment,memory));
-        // 两个选项卡预留相同高度，切换时下方操作按钮保持原位。
-        readout.MinHeight = memory.Children.Count * 36 + readout.Padding.Top + readout.Padding.Bottom;
-        readout.Margin = new Thickness(0,5,0,6);
+        // 各区按左右实际内容中较高的一侧排版，隐藏的指标不占位。
+        Grid DiagnosticBody(FrameworkElement intro, FrameworkElement rows, FrameworkElement actions)
+        {
+            var body = new Grid();
+            var panel = Well(rows);
+            panel.Margin = new Thickness(0,5,0,8);
+            intro.VerticalAlignment = VerticalAlignment.Center;
+            Add("Intro",intro);
+            Add("Readings",panel);
+            Add("Actions",actions);
+            return body;
+
+            void Add(string group, FrameworkElement element)
+            {
+                Grid.SetRow(element,body.RowDefinitions.Count);
+                body.RowDefinitions.Add(new RowDefinition { Height=GridLength.Auto, SharedSizeGroup=group });
+                body.Children.Add(element);
+            }
+        }
         var diagnostics = layout.Section(Loc.T("只读诊断"),Icons.Sys,sample,
-            new WrapPanel { Children = { runtimeTab,processTab } },readout,
-            new WrapPanel { Children = { refresh,CopyResults(environment,memory) } });
-        var monitor = Well(channel);
-        monitor.Margin = new Thickness(0,5,0,6);
-        monitor.MinHeight = 156;
+            DiagnosticBody(new WrapPanel { Children = { runtimeTab,processTab } },
+                new Grid { Children = { environment,memory } },
+                new WrapPanel { Children = { refresh,CopyResults(environment,memory) } }));
         var info = Note(Loc.T("写入总闸仅表示配置，实际写入还受权限与通道状态限制。"));
         info.VerticalAlignment = VerticalAlignment.Center;
         info.Margin = new Thickness(0);
         var connection = layout.Section(Loc.T("EC 通信诊断"),Icons.Ec,null,
-            new Grid { MinHeight=ActionHeight, Children={ info } },monitor,Inline(CopyResults(channel)));
-        layout.Mount(Column(Row((1.45,runtime),(1,guard)),adoption,logs,
-            Row((1,diagnostics),(1,connection))));
+            DiagnosticBody(info,channel,Inline(CopyResults(channel))));
+        var cards = Row((1,diagnostics),(1,connection));
+        Grid.SetIsSharedSizeScope(cards,true);
+        layout.Mount(Column(Row((1.45,runtime),(1,guard)),adoption,logs,cards));
     }
 }
