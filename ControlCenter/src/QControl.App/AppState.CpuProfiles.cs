@@ -129,49 +129,194 @@ public sealed partial class AppState
 
         if (enabled)
         {
+            lock (_cpuGate)
+            {
+                _cpuRestorePending = false;
+                _cpuRestoreClearVoltages = false;
+                _cpuRestoreRetryAt = 0;
+                _cpuRestoreLastError = null;
+            }
             _cpuTuning.Apply(CpuTuningTrigger.Enable);
         }
         else
         {
-            // 交回固件：机器级墙来自档案或开机观测；没有就只把电压交回固件，不猜墙。
-            // ⚠️ 这里的 0 是「不偏移」= **不写电压**（2026-12-13 用户定）：以前发 0 会把
-            //    BIOS / XTU / TS 设的偏移抹掉，而 BIOS 里的设置本身还在 —— 于是每次开机
-            //    都清一遍。现在一个字节都不发，用户要清偏移只能去 BIOS 里清。
-            // 不会把机器写崩 ⇒ 不落"待确认"日志（否则关个总开关也留一个 pending，
-            // 60 秒内重启又被当成崩溃）。
-            var fw = FirmwarePl();
-            // 完整固件墙优先；没有就用当刻 MCHBAR 动态一对交回（不写进 stock-pl.json），
-            // 让实际限制立刻回到 DPTF 手里。动态墙也读不到时至少交回 MCHBAR PL2、不猜 PL1。
-            var restore = FirmwareRestorePair();
-            var pl2 = fw?.Pl2 ?? FirmwarePl2();
-            var r = restore is { } w
-                ? PowerPlans.SetCpuLimit(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0, recordWrites: false)
-                : PowerPlans.SetCpuLimit(null, pl2, 0, 0, 0, 0, 0, 0, recordWrites: false);
-            var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
-            // 那几路是「不偏移」⇒ 本来就没有写入（不是失败）。
-            var voltKept = !(r["volt_written"] is JsonValue vw && vw.TryGetValue<bool>(out var w2) && w2);
+            RestoreFirmwareOnDisable(retry: false);
+        }
+        return CpuLimitState();
+    }
+
+    /// <summary>关总开关 / 恢复出厂时因 TS / XTU 接管没交回成功 ⇒ 等它们退出后自动补交（安全动作，不重放配置）。</summary>
+    private bool _cpuRestorePending;
+
+    /// <summary>待补交的那次是否是「恢复出厂」（要连同六路偏移一起清零）。</summary>
+    private bool _cpuRestoreClearVoltages;
+
+    private long _cpuRestoreRetryAt;
+    private string? _cpuRestoreLastError;
+
+    /// <summary>关总开关后补交的检查间隔：外部接管期间只查进程，不打硬件。</summary>
+    private const long CpuRestoreRetryMs = 5_000;
+
+    /// <summary>
+    /// 把硬件交回固件侧（Intel 关闭配置 / 恢复出厂 / 被 TS·XTU 挡住后的补交）。
+    ///
+    /// <para>
+    /// 交回目标 = 完整固件墙 + 当刻 MCHBAR 动态墙 + 当前 MSR 取上包（<see cref="FirmwareRestorePair"/>）；
+    /// 动态墙读不到时退回只交回 MCHBAR 固件 PL2、不猜 PL1。普通关总开关不写电压
+    /// （0 = 不偏移 = 不干预），只有恢复出厂（<paramref name="clearVoltages"/>）才真的把六路清成 0 mV。
+    /// </para>
+    /// <para>
+    /// ⚠️ TS / XTU 在场时 SetCpuLimit 会拒绝写入：不能只报一句失败就完 —— 用户已经关了总开关 /
+    ///    点了恢复出厂，对方退出后硬件还留着它的值。记下待办，采样拍在对方退出后自动补交；
+    ///    期间不会重放 CPU 配置。其他失败（无 MSR 通道 / 配对非法 / 被固件锁）如实报错即止。
+    /// </para>
+    /// </summary>
+    private void RestoreFirmwareOnDisable(bool retry, bool clearVoltages = false)
+    {
+        // 交回固件：机器级墙来自档案或开机观测；没有就用当刻 MCHBAR 动态一对，再没有只交回 PL2。
+        // ⚠️ 这里的 0 是「不偏移」= **不写电压**（2026-12-13 用户定）：以前发 0 会把
+        //    BIOS / XTU / TS 设的偏移抹掉，而 BIOS 里的设置本身还在 —— 于是每次开机
+        //    都清一遍。现在一个字节都不发，用户要清偏移只能去 BIOS 里清（恢复出厂除外）。
+        // 不会把机器写崩 ⇒ 不落"待确认"日志（否则关个总开关也留一个 pending，
+        // 60 秒内重启又被当成崩溃）。
+        var fw = FirmwarePl();
+        var restore = FirmwareRestorePair();
+        var pl2 = fw?.Pl2 ?? FirmwarePl2();
+        var r = restore is { } w
+            ? PowerPlans.SetCpuLimit(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0,
+                recordWrites: false, clearVoltages: clearVoltages)
+            : PowerPlans.SetCpuLimit(null, pl2, 0, 0, 0, 0, 0, 0,
+                recordWrites: false, clearVoltages: clearVoltages);
+        var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+        // 那几路是「不偏移」⇒ 本来就没有写入（不是失败）。
+        var voltKept = !(r["volt_written"] is JsonValue vw && vw.TryGetValue<bool>(out var wrote) && wrote);
+
+        if (ok)
+        {
+            // 记实际写进去的一对（回包是钳制 / 补齐后的真值），别拿旧固件墙或动态读数去猜日志。
+            var done = WrittenWallPair(r) ?? restore;
             lock (_cpuGate)
             {
                 _cpuApplied = null;      // 下次再开时强制重放
                 _cpuLastError = null;
+                _cpuRestorePending = false;
+                _cpuRestoreClearVoltages = false;
+                _cpuRestoreRetryAt = 0;
+                _cpuRestoreLastError = null;
             }
-            // 写不进去就如实说：总开关已经关了（配置不再重放），但硬件这一刻还是旧值。
-            if (ok)
-                Console.WriteLine((fw is { } done
-                    ? Loc.T($"[cpu] 总开关已关闭：交回固件功耗墙 {done.Pl1} / {done.Pl2} W；偏移电压不写入（「不偏移」表示不干预）")
-                    : restore is { } dyn
-                        ? Loc.T($"[cpu] 总开关已关闭：无完整固件墙记录，交回当前档位 MCHBAR 动态功耗墙 {dyn.Pl1} / {dyn.Pl2} W；偏移电压不写入")
-                        : pl2 is { } onlyPl2
-                        ? Loc.T($"[cpu] 总开关已关闭：无完整固件墙记录，交回 MCHBAR 固件 PL2 {onlyPl2} W，PL1 维持当前值；偏移电压不写入")
-                        : Loc.T("[cpu] 总开关已关闭：偏移电压不写入（无固件功耗墙记录，功耗墙维持当前值）"))
+            if (retry && clearVoltages)
+                QControl.Hal.Msr.CpuPowerBoot.CommitNow("[cpu] 恢复出厂：提交电压清零与固件墙");
+            if (retry)
+                Console.WriteLine(Loc.T("[cpu] 外部接管已解除，已补交固件功耗墙：")
+                                  + (done is { } d ? $"{d.Pl1} / {d.Pl2} W" : Loc.T("功耗墙维持当前值"))
+                                  + (clearVoltages
+                                      ? Loc.T("；六路偏移电压已清零")
+                                      : Loc.T("；偏移电压不写入") + (voltKept ? Loc.T("；硬件维持当前偏移") : "")));
+            else if (restore is { } target)
+            {
+                var shown = done ?? target;
+                Console.WriteLine((fw is not null
+                        ? Loc.T($"[cpu] 总开关已关闭：交回固件功耗墙 {shown.Pl1} / {shown.Pl2} W；偏移电压不写入（「不偏移」表示不干预）")
+                        : Loc.T($"[cpu] 总开关已关闭：无完整固件墙记录，交回当前档位 MCHBAR 动态功耗墙 {shown.Pl1} / {shown.Pl2} W；偏移电压不写入"))
                     + (voltKept ? Loc.T("；硬件维持当前偏移") : ""));
+            }
+            else if (pl2 is { } onlyPl2)
+                Console.WriteLine(Loc.T($"[cpu] 总开关已关闭：无完整固件墙记录，交回 MCHBAR 固件 PL2 {onlyPl2} W，PL1 维持当前值；偏移电压不写入")
+                                  + (voltKept ? Loc.T("；硬件维持当前偏移") : ""));
             else
-                Console.Error.WriteLine(Loc.T("[cpu] 总开关已关闭，交回固件失败：")
-                    + (r["error"] is JsonValue ev && ev.TryGetValue<string>(out var s)
-                        ? s : r.ToJsonString())
-                    + Loc.T("（硬件维持当前值；总开关关闭期间不会重放）"));
+                Console.WriteLine(Loc.T("[cpu] 总开关已关闭：偏移电压不写入（无固件功耗墙记录，功耗墙维持当前值）")
+                                  + (voltKept ? Loc.T("；硬件维持当前偏移") : ""));
+            return;
         }
-        return CpuLimitState();
+
+        var err = r["error"] is JsonValue ev && ev.TryGetValue<string>(out var s) ? s : r.ToJsonString();
+        // 只有「TS / XTU 接管」值得等对方退出后自动重试；其余失败如实报错即止。
+        var conflict = Truthy(r["ts_running"]) || Truthy(r["xtu_running"]);
+        string? toLog = null;
+        lock (_cpuGate)
+        {
+            _cpuApplied = null;
+            _cpuLastError = null;
+            _cpuRestorePending = conflict;
+            _cpuRestoreClearVoltages = conflict && clearVoltages;
+            _cpuRestoreRetryAt = conflict ? Environment.TickCount64 + CpuRestoreRetryMs : 0;
+            if (_cpuRestoreLastError != err)
+            {
+                _cpuRestoreLastError = err;
+                toLog = err;
+            }
+        }
+        if (toLog is null) return;
+        Console.Error.WriteLine(Loc.T("[cpu] 总开关已关闭，交回固件失败：") + toLog
+            + (conflict
+                ? Loc.T("（外部接管解除后自动重试，期间不重放配置）")
+                : Loc.T("（硬件维持当前值；总开关关闭期间不会重放）")));
+    }
+
+    /// <summary>从 SetCpuLimit 回包取实际写进 0x610 的一对；只改电压没动墙（walls_untouched）时返回 null。</summary>
+    private static (int Pl1, int Pl2)? WrittenWallPair(JsonObject r)
+    {
+        if (Truthy(r["walls_untouched"])) return null;
+        if (r["pl1_w"] is JsonValue a && a.TryGetValue<int>(out var p1)
+            && r["pl2_w"] is JsonValue b && b.TryGetValue<int>(out var p2))
+            return (p1, p2);
+        return null;
+    }
+
+    /// <summary>总开关关着时采样拍调用：补交被 TS / XTU 挡住的固件墙（外部接管期间只查进程不碰硬件）。</summary>
+    private void RetryIntelRestoreIfPending()
+    {
+        bool clear;
+        lock (_cpuGate)
+        {
+            if (!_cpuRestorePending) return;
+            if (Environment.TickCount64 < _cpuRestoreRetryAt) return;
+            clear = _cpuRestoreClearVoltages;
+            _cpuRestoreRetryAt = Environment.TickCount64 + CpuRestoreRetryMs;
+        }
+        if (QControl.Hal.Msr.ThrottleStopGuard.IsRunning() || QControl.Hal.Msr.XtuGuard.IsRunning())
+            return;
+        RestoreFirmwareOnDisable(retry: true, clearVoltages: clear);
+    }
+
+    /// <summary>
+    /// 恢复出厂时把 CPU 调校交回固件（Intel）：六路偏移清零 + 交回固件墙。
+    /// 被 TS / XTU 挡住时留下待办，对方退出后由采样拍自动补做（连同清零偏移）。
+    /// </summary>
+    public JsonObject RestoreCpuOnFactoryReset()
+    {
+        var fw = FirmwarePl();
+        // 功耗墙交回顺序：完整固件墙（档案 / 开机观测，机器级一对）→ 当刻 MCHBAR 动态一对
+        // → 只有 MCHBAR 固件 PL2（PL1 维持当前值、不猜）。动态值不作固件墙观测存档，
+        // 只在这交回那一刻用，让实际限制立刻回到 DPTF 手里，不必等一次干净开机。
+        var restore = FirmwareRestorePair();
+        var pl2 = fw?.Pl2 ?? FirmwarePl2();
+        // 恢复出厂是用户显式要回到默认：六路 0 mV 必须真的写进 MSR（clearVoltages），
+        // 不能走普通应用的「0 = 不偏移 = 不写」——否则界面说已归零、寄存器里还是旧欠压。
+        var cpu = PowerPlans.SetCpuLimit(
+            restore?.Pl1, restore?.Pl2 ?? pl2, 0, 0, 0, 0, 0, 0, clearVoltages: true);
+        var cpuOk = cpu["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+        cpu["wall_written"] = cpuOk && (restore is not null || pl2 is not null);
+        cpu["wall_partial"] = cpuOk && restore is null && pl2 is not null;
+        if (cpuOk)
+            QControl.Hal.Msr.CpuPowerBoot.CommitNow("[cpu] 恢复出厂：提交电压清零与固件墙");
+        if (restore is null)
+            cpu["wall_reason"] = pl2 is not null
+                ? "本机还没有完整的固件功耗墙记录，也读不到 MCHBAR 动态墙：只交回 MCHBAR 固件 PL2，PL1 维持当前值"
+                : "本机还没有固件墙的记录（档案没记、也没观测到，MCHBAR 动态墙也不可用）："
+                  + "功耗墙保持当前值，重启一次会自动采集";
+
+        var conflict = !cpuOk && (Truthy(cpu["ts_running"]) || Truthy(cpu["xtu_running"]));
+        lock (_cpuGate)
+        {
+            _cpuApplied = null;
+            _cpuLastError = null;
+            _cpuRestorePending = conflict;
+            _cpuRestoreClearVoltages = conflict;
+            _cpuRestoreRetryAt = conflict ? Environment.TickCount64 + CpuRestoreRetryMs : 0;
+            _cpuRestoreLastError = conflict ? Str(cpu["error"]) : null;
+        }
+        return cpu;
     }
 
     /// <summary>当前选中的配置键（配置树里没有 / 写坏 ⇒ 退回 c1）。</summary>
@@ -622,7 +767,11 @@ public sealed partial class AppState
             QControl.Hal.Msr.MchBarPowerLimit.Reset();
         }
 
-        public void OnDisabledTick() => _s.RetryAmdReleaseIfPending();
+        public void OnDisabledTick()
+        {
+            if (_s.IsAmdPlatform) _s.RetryAmdReleaseIfPending();
+            else _s.RetryIntelRestoreIfPending();
+        }
 
         public bool Write(CpuTuningPlan plan)
             => IsAmd ? _s.WriteAmdPlan(plan) : _s.WriteIntelPlan(plan);

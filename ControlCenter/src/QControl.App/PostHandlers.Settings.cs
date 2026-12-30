@@ -182,26 +182,8 @@ internal static partial class PostHandlers
             }
             else try
             {
-                // 功耗墙交回顺序：完整固件墙（档案 / 开机观测，机器级一对）→ 当刻 MCHBAR 动态一对
-                // → 只有 MCHBAR 固件 PL2（PL1 维持当前值、不猜）。动态值不作固件墙观测存档，
-                // 只在这交回那一刻用，让实际限制立刻回到 DPTF 手里，不必等一次干净开机。
-                var restore = st.FirmwareRestorePair();
-                var pl2 = st.FirmwarePl2();
-                // 恢复出厂是用户显式要回到默认：六路 0 mV 必须真的写进 MSR（clearVoltages），
-                // 不能走普通应用的「0 = 不偏移 = 不写」——否则界面说已归零、寄存器里还是旧欠压。
-                var cpu = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
-                    restore?.Pl1, restore?.Pl2 ?? pl2, 0, 0, 0, 0, 0, 0, clearVoltages: true);
-                var cpuOk = OkOf(cpu);
-                cpu["wall_written"] = cpuOk && (restore is not null || pl2 is not null);
-                cpu["wall_partial"] = cpuOk && restore is null && pl2 is not null;
-                if (cpuOk)
-                    QControl.Hal.Msr.CpuPowerBoot.CommitNow("[cpu] 恢复出厂：提交电压清零与固件墙");
-                if (restore is null)
-                    cpu["wall_reason"] = pl2 is not null
-                        ? "本机还没有完整的固件功耗墙记录，也读不到 MCHBAR 动态墙：只交回 MCHBAR 固件 PL2，PL1 维持当前值"
-                        : "本机还没有固件墙的记录（档案没记、也没观测到，MCHBAR 动态墙也不可用）："
-                          + "功耗墙保持当前值，重启一次会自动采集";
-                r["cpu_tuning"] = cpu.DeepClone();
+                // 交回固件墙 + 六路偏移清零；被 TS / XTU 挡住时 AppState 会留下待办，对方退出后自动补做。
+                r["cpu_tuning"] = st.RestoreCpuOnFactoryReset().DeepClone();
             }
             catch (Exception e)
             {
