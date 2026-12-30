@@ -3581,6 +3581,8 @@
     "前台专用内存": "UI private bytes",
     "前台托管堆": "UI managed heap",
     "前台线程数": "UI threads",
+    "前台句柄数": "UI handles",
+    "界面进程当前打开的系统对象句柄数量，包括文件、事件等。": "Number of open handles in the UI process, including handles to files and events.",
     "后台私有工作集": "Backend private WS",
     "后台主进程和运行中的风扇恢复进程的私有工作集之和。": "Combined private working sets of the backend and its fan recovery helper when running.",
     "前后台合计": "UI + backend total",

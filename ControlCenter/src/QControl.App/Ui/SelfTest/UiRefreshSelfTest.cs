@@ -286,7 +286,7 @@ internal static class UiRefreshSelfTest
                 PageControls(page).OfType<Button>().Single(b => Equals(b.Content, Loc.T("刷新诊断")))
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 window.UpdateLayout();
-                foreach (var label in new[] { "前台私有工作集", "前台工作集", "前台专用内存", "前台托管堆", "前台线程数" })
+                foreach (var label in new[] { "前台私有工作集", "前台工作集", "前台专用内存", "前台托管堆", "前台线程数", "前台句柄数" })
                 {
                     if (label == "前台私有工作集" && AppState.PrivateWorkingSetMb() <= 0) continue;
                     var metric = PageControls(page).OfType<Border>().Any(row => row.IsVisible &&
