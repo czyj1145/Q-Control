@@ -813,7 +813,7 @@ public sealed partial class AppState
         o["dptf_source"] = liveOn is not null ? "mmio" : null;
         o["cpu_enabled"] = CpuConfigEnabled;
         // TS 在跑 ⇒ 界面把 CPU 配置那几块置灰（只读不写；进程检测只用于显示，不参与写入判定）
-        o["ts_running"] = TsRunning;
+        o["ts_running"] = QControl.Hal.Msr.ThrottleStopGuard.RefreshRunning();
         // XTU 同理（只看它的程序进程，常驻服务不算）
         o["xtu_running"] = XtuRunning;
         o["dptf_pl1_ref_w"] = mode is null ? null : Current.DptfPl1For(mode);

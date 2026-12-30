@@ -122,6 +122,23 @@ internal static class UiRefreshSelfTest
         trend.Update(new HistoryDto { Points = points });
         if (clipped.AsSpan().SequenceEqual(Render()))
             throw new InvalidOperationException("趋势图扩大时间窗后没有重新显示较早的采样点");
+
+        HistoryDto Samples(double at, double? power) => new() { Points = [
+            new() { T = 0, CpuP = 40, GpuT = 31 }, new() { T = 5, CpuP = 40, GpuT = 31 },
+            new() { T = at, CpuP = power, GpuT = 31 }, new() { T = 20, CpuP = 40, GpuT = 31 }
+        ] };
+        trend.Update(Samples(10, 40));
+        var flat = Render();
+        trend.Update(Samples(10, 90));
+        var peak = Render();
+        trend.Update(Samples(15, 90));
+        var shifted = Render();
+        trend.Update(Samples(10, null));
+        var gap = Render();
+        trend.Update(Samples(10, 40));
+        if (flat.AsSpan().SequenceEqual(peak) || peak.AsSpan().SequenceEqual(shifted) ||
+            flat.AsSpan().SequenceEqual(gap) || !flat.AsSpan().SequenceEqual(Render()))
+            throw new InvalidOperationException("趋势图未更新水平段、峰值、时间位置或缺测断点");
     }
 
     // 只推送内存样本，不触发设备操作。首帧到达前 LocalApi 没有机型配置。
@@ -348,6 +365,16 @@ internal static class UiRefreshSelfTest
     {
         {
             var editor = new CurveEditor();
+            byte[] Draw(double temperature, int floor = 30, int wall = 90, bool protecting = false)
+            {
+                editor.SetData([new(40, 35), new(90, 95)], temperature, 55, true, floor, wall, protecting);
+                editor.UpdateLayout();
+                var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(516,284,96,96,PixelFormats.Pbgra32);
+                bitmap.Render(editor);
+                var pixels = new byte[516 * 284 * 4];
+                bitmap.CopyPixels(pixels, 516 * 4, 0);
+                return pixels;
+            }
             foreach (var width in new[] { 355,516 })
             {
                 var size = new Size(width,284);
@@ -360,6 +387,11 @@ internal static class UiRefreshSelfTest
                     editor.FromCanvas(new Point(width,0),40,80) != new CurvePt(80,100))
                     throw new InvalidOperationException("拖动曲线越过了相邻点或转速下限");
             }
+            var first = Draw(52);
+            if (first.AsSpan().SequenceEqual(Draw(63)) || first.AsSpan().SequenceEqual(Draw(52, floor: 45)) ||
+                first.AsSpan().SequenceEqual(Draw(52, wall: 80)) || first.AsSpan().SequenceEqual(Draw(52, protecting: true)) ||
+                !first.AsSpan().SequenceEqual(Draw(52)))
+                throw new InvalidOperationException("曲线实时温度、转速下限或温度保护墙刷新错误");
         }
     }
 

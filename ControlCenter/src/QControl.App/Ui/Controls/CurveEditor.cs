@@ -21,7 +21,7 @@ internal readonly record struct CurvePt(double T, int D);
 ///
 /// ⚠️ 必须自己画一块背景矩形：FrameworkElement 没有背景就不收鼠标事件。
 /// ⚠️ 配色不在这里硬编码：全部读 <see cref="UiTheme.Palette"/>，换主题由宿主调
-///    <see cref="RefreshTheme"/> 触发重绘（画刷在 OnRender 里现造并 Freeze，不缓存也能过）。
+///    <see cref="RefreshTheme"/> 丢弃网格与保护墙的缓存并触发重绘。
 /// </summary>
 internal sealed class CurveEditor : FrameworkElement
 {
@@ -44,6 +44,8 @@ internal sealed class CurveEditor : FrameworkElement
     private bool _protecting;
     private int? _drag;
     private int? _selected;
+    private DrawingGroup? _backdrop;
+    private (Plot Axes, double Dpi, UiPalette Palette, int Floor, double? Wall, bool Protecting) _backdropKey;
 
     public CurveEditor()
     {
@@ -79,7 +81,17 @@ internal sealed class CurveEditor : FrameworkElement
         InvalidateVisual();
     }
 
-    public void RefreshTheme() => InvalidateVisual();
+    public void RefreshTheme()
+    {
+        _backdrop = null;
+        InvalidateVisual();
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        InvalidateVisual();
+    }
 
     /// <summary>
     /// ⚠️ 自定义 OnRender 的元素**不会**因为尺寸变化自动重画：WPF 只在属性/数据变化时
@@ -137,29 +149,21 @@ internal sealed class CurveEditor : FrameworkElement
 
     // ---------------------------------------------------------------- 绘制
 
-    protected override void OnRender(DrawingContext dc)
+    // 温度和占空比频繁变化，网格刻度与保护墙只依赖布局、主题和阈值。
+    private DrawingGroup BuildBackdrop(Plot a, UiPalette p, double dpi)
     {
-        if (_drawnPoints.Length != _points.Count) _drawnPoints = new CurvePt[_points.Count];
-        for (int i=0;i<_points.Count;i++) _drawnPoints[i] = _points[i];
-        var a = Axes();
-        var p = UiTheme.Palette;
+        var drawing = new DrawingGroup();
+        using var dc = drawing.Open();
         var light = ReferenceEquals(p, UiPalette.Light);
-        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-
         var grid = Frozen(p.Line);
         var label = Frozen(p.Dim);
-        var line = Frozen(p.Acc);
-        var point = line;
-        var dragColor = Frozen(p.Warn);
-        var temp = Frozen(p.Warn);
         var floorBrush = Frozen(p.Ok);
         var wallBrush = Frozen(p.Hot);
 
         // 背景：既是视觉底（CSS canvas 的 #0d1119 / 近白），也是鼠标事件的命中区
         var bg = Frozen(light ? Color.FromRgb(0xf7, 0xf9, 0xfd) : Color.FromRgb(0x0d, 0x11, 0x19));
-        var border = Frozen(p.Line);
         var frame = new Rect(0.5, 0.5, Math.Max(0, a.W - 1), Math.Max(0, a.H - 1));
-        dc.DrawRectangle(bg, new Pen(border, 1), frame);
+        dc.DrawRectangle(bg, new Pen(grid, 1), frame);
 
         // ---- 网格 ----
         var gridPen = new Pen(grid, 1);
@@ -205,10 +209,33 @@ internal sealed class CurveEditor : FrameworkElement
             var caption = Text(text + "C", 11, wallBrush, dpi);
             dc.DrawText(caption, new Point(a.X1 - caption.Width,10));
         }
+        return drawing;
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        if (_drawnPoints.Length != _points.Count) _drawnPoints = new CurvePt[_points.Count];
+        for (int i=0;i<_points.Count;i++) _drawnPoints[i] = _points[i];
+        var a = Axes();
+        var p = UiTheme.Palette;
+        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var key = (a, dpi, p, _floor, _wall, _protecting);
+        if (_backdrop == null || _backdropKey != key)
+        {
+            _backdrop = BuildBackdrop(a, p, dpi);
+            _backdrop.Freeze();
+            _backdropKey = key;
+        }
+        dc.DrawDrawing(_backdrop);
+        var light = ReferenceEquals(p, UiPalette.Light);
+        var line = Frozen(p.Acc);
+        var point = line;
+        var temp = Frozen(p.Warn);
+        var dragColor = temp;
 
         if (Comparisons.Count > 0)
         {
-            var reference = new Pen(label,1.25) { DashStyle = new DashStyle([4,4],0) };
+            var reference = new Pen(Frozen(p.Dim),1.25) { DashStyle = new DashStyle([4,4],0) };
             dc.PushOpacity(.65);
             foreach (var curve in Comparisons)
                 for (var i=1; i<curve.Count; i++)

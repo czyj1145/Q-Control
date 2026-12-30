@@ -375,7 +375,7 @@ public sealed partial class AppState
             // 按**时间**裁，不是按点数 —— 卡片写「最近 N 秒」，缓冲区就必须真的是 N 秒。
             // 用最新点的时间戳当基准（而不是 DateTime.Now）：墙钟被回拨时阈值跟着走，
             // 不会把整段历史误判成"过期"。
-            // 时间窗每次现读配置（默认 150 秒，可在系统页机型配置里调大/调小）：
+            // 时间窗每次现读配置（总览可选 60 或 150 秒）：
             // 调大后从此刻起逐步填满新范围，调小则下一拍立刻裁掉超出部分。
             var windowSec = HistoryWindowSec;
             var cut = _history[^1].T - windowSec;
@@ -384,10 +384,8 @@ public sealed partial class AppState
             if (drop > 0) _history.RemoveRange(0, drop);
 
             // 安全阀：时间裁剪失效（墙钟被往回调、T 不再单调）时兜底，别让缓冲无限长。
-            // 上限随窗口放大（0.5 秒一拍约 2 点/秒，留一倍余量）。
-            var maxPoints = HistoryWindow.MaxPoints(windowSec);
-            if (_history.Count > maxPoints)
-                _history.RemoveRange(0, _history.Count - maxPoints);
+            if (_history.Count > HistoryWindow.MaxPoints)
+                _history.RemoveRange(0, _history.Count - HistoryWindow.MaxPoints);
             Interlocked.Increment(ref _histVersion);
         }
 

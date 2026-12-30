@@ -14,9 +14,10 @@ public partial class SysView
     internal TextBlock ModelTag = null!;
     internal Grid SliderGrid = null!;
 
-    internal void UpdateProtection(StatusDto? status)
+    internal void UpdateProtection(StatusDto? status, FanCurveStateDto? fan)
     {
-        if (++_tick % 5 == 0) LoadFanConfig();
+        // 优先复用散热页刚取过的完整配置，缺测时仍走原来的读取路径。
+        if (++_tick % 5 == 0) LoadFanConfig(fan);
         SliderGrid.IsEnabled = status != null;
         if (status != null) RenderWritable(status);
     }

@@ -1166,7 +1166,9 @@ public partial class CoolView : UserControl
     /// </summary>
     private void RenderPoints(bool skipIfSame)
     {
-        if (skipIfSame && _shownPoints != null && _shownPoints.SequenceEqual(_curve ?? []) && PointsHost.Children.Count > 0)
+        // SYS 没有曲线时点位区本来就为空，添加按钮和保存提示也应复用。
+        if (skipIfSame && _shownPoints != null && PointsHost.Children.Count == _shownPoints.Length &&
+            _shownPoints.SequenceEqual(_curve ?? []))
         {
             RenderSaveState();
             return;

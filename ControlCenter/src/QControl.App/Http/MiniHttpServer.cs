@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -161,13 +162,13 @@ internal sealed class MiniHttpServer
     /// 请求形状不合法（头超长 / 体过大 / 头不完整）。与 <see cref="IOException"/> 分开：
     /// 前者要回 400，后者才是"客户端真的断了、什么都不用回"。
     /// </summary>
-    private sealed class BadRequestException(string message) : Exception(message);
+    internal sealed class BadRequestException(string message) : Exception(message);
 
     /// <summary>
     /// 请求**来源**不可信（跨站 Origin / 可疑 Host / 非 JSON 的 POST）。回 403。
     /// 与 400 分开是为了让"被拒的调用方是谁"一眼能看出来（浏览器页面 vs 写错脚本）。
     /// </summary>
-    private sealed class ForbiddenException(string message) : Exception(message);
+    internal sealed class ForbiddenException(string message) : Exception(message);
 
     private async Task HandleAsync(TcpClient client)
     {
@@ -277,54 +278,75 @@ internal sealed class MiniHttpServer
 
     // ---------------------------------------------------------------- 读请求
 
-    private async Task<ApiRequest?> ReadRequestAsync(NetworkStream stream)
+    internal async Task<ApiRequest?> ReadRequestAsync(Stream stream)
     {
-        var headBuf = new MemoryStream();
-        var one = new byte[1];
-        var matched = 0;
-        // 逐字节找 \r\n\r\n。慢，但只在请求头阶段（<1KB），换来零状态机的简单。
-        while (headBuf.Length < MaxHeaderBytes)
+        var buffer = ArrayPool<byte>.Shared.Rent(MaxHeaderBytes);
+        try
         {
-            var n = await stream.ReadAsync(one).ConfigureAwait(false);
-            if (n == 0) return headBuf.Length == 0 ? null : throw new BadRequestException("请求头不完整");
-            headBuf.WriteByte(one[0]);
-            // 标准 KMP 的四个状态：0 = 什么都没匹配上，1 = 见到 \r，2 = \r\n，3 = \r\n\r。
-            // ⚠️ 状态 1 / 3 再遇到 \r 必须**留在 1**（新的 \r 自己又是一个开头），
-            //    落回 0 的话 `\r\r\n\r\n` 这种（多打一个回车）就永远匹配不上，被误判 400。
-            matched = one[0] switch
+            int used = 0;
+            while (used < MaxHeaderBytes)
             {
-                (byte)'\r' when matched is 0 or 2 => matched + 1,
-                (byte)'\r' when matched is 1 or 3 => 1,
-                (byte)'\n' when matched is 1 => 2,
-                (byte)'\n' when matched is 3 => 4,
-                _ => 0,
-            };
-            if (matched == 4) break;
-        }
-        if (matched != 4) throw new BadRequestException("请求头超长或格式错误");
+                int n = await stream.ReadAsync(buffer.AsMemory(used, MaxHeaderBytes - used)).ConfigureAwait(false);
+                if (n == 0) return used == 0 ? null : throw new BadRequestException("请求头不完整");
+                // 分隔符可能横跨两次读取，最多只需回看三个字节。
+                int start = Math.Max(0, used - 3);
+                used += n;
+                int match = buffer.AsSpan(start, used - start).IndexOf("\r\n\r\n"u8);
+                if (match < 0) continue;
+                int headerLength = start + match + 4;
+                var (method, path, query, length) = ParseHeader(buffer.AsSpan(0, headerLength));
+                // 每条连接只处理一次。即使读到了后续数据，也只解码声明长度内的正文。
+                int read = Math.Min(length, used - headerLength);
+                if (read == length)
+                    return new(method, path, query, Encoding.UTF8.GetString(buffer, headerLength, length));
 
-        var head = Encoding.Latin1.GetString(headBuf.GetBuffer(), 0, (int)headBuf.Length);
-        var lines = head.Split("\r\n", StringSplitOptions.None);
-        var parts = lines[0].Split(' ');
+                var body = length <= buffer.Length ? buffer : new byte[length];
+                buffer.AsSpan(headerLength, read).CopyTo(body);
+                while (read < length)
+                {
+                    n = await stream.ReadAsync(body.AsMemory(read, length - read)).ConfigureAwait(false);
+                    if (n == 0) throw new BadRequestException($"请求体不完整（收到 {read} / {length} 字节）");
+                    read += n;
+                }
+                return new(method, path, query, Encoding.UTF8.GetString(body, 0, length));
+            }
+            throw new BadRequestException("请求头超长或格式错误");
+        }
+        finally
+        {
+            // 头部可能包含认证信息，异常、断线时也应清零。
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
+    private (string Method, string Path, string Query, int Length) ParseHeader(ReadOnlySpan<byte> bytes)
+    {
+        var head = Encoding.Latin1.GetString(bytes).AsSpan();
+        int end = head.IndexOf("\r\n");
+        var first = head[..end];
+        int space = first.IndexOf(' ');
         // 请求行不合法（连"方法 路径"两段都没有）也要回 400：以前这里 `return null`，
         // 调用方直接关 socket，客户端拿到的是 `curl: (52) Empty reply` —— 而这个文件
         // 92-93 行的注释明确说了"必须回 400，不能让连接裸关"（2026-11-23 审查）。
-        if (parts.Length < 2) throw new BadRequestException("请求行不合法");
-
-        var method = parts[0].ToUpperInvariant();
-        var target = parts[1];
+        if (space < 0) throw new BadRequestException("请求行不合法");
+        var method = first[..space].ToString().ToUpperInvariant();
+        var target = first[(space + 1)..];
+        int version = target.IndexOf(' ');
+        if (version >= 0) target = target[..version];
         var q = target.IndexOf('?');
-        var path = q < 0 ? target : target[..q];
-        var query = q < 0 ? "" : target[(q + 1)..];
+        var path = (q < 0 ? target : target[..q]).ToString();
+        var query = q < 0 ? "" : target[(q + 1)..].ToString();
 
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var line in lines.Skip(1))
+        var rest = head[(end + 2)..];
+        foreach (var range in rest.Split("\r\n"))
         {
+            var line = rest[range];
             var c = line.IndexOf(':');
             if (c <= 0) continue;
             // 同名头只留第一份：我们只用 Content-Length / Origin 这类单值头，
             // 重复出现（请求走私的手法之一）没有合法用途。
-            headers.TryAdd(line[..c].Trim(), line[(c + 1)..].Trim());
+            headers.TryAdd(line[..c].Trim().ToString(), line[(c + 1)..].Trim().ToString());
         }
 
         var contentLength = 0;
@@ -344,26 +366,8 @@ internal sealed class MiniHttpServer
         GuardSource(headers, method, path, contentLength);
         GuardAuth(headers, method, path);
 
-        var body = "";
-        if (contentLength > 0)
-        {
-            if (contentLength > MaxBodyBytes) throw new BadRequestException("请求体过大（上限 4 MiB）");
-            var buf = new byte[contentLength];
-            var read = 0;
-            while (read < contentLength)
-            {
-                var n = await stream.ReadAsync(buf.AsMemory(read)).ConfigureAwait(false);
-                if (n == 0) break;
-                read += n;
-            }
-            // 半截 body 绝不能交给 handler：缺的字段会被当成"没传"，
-            // 而这里的调用方（写 EC / 改配置）全都会按缺失值动手（2026-12-06 审查 B9）。
-            if (read < contentLength)
-                throw new BadRequestException($"请求体不完整（收到 {read} / {contentLength} 字节）");
-            body = Encoding.UTF8.GetString(buf, 0, read);
-        }
-
-        return new ApiRequest(method, path, query, body);
+        if (contentLength > MaxBodyBytes) throw new BadRequestException("请求体过大（上限 4 MiB）");
+        return (method, path, query, contentLength);
     }
 
     /// <summary>

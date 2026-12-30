@@ -129,8 +129,20 @@ internal static partial class PostHandlers
         }
 
         var probe = Flag(body, "probe");
-        var seconds = (int)Math.Round(Num(body["seconds"]) ?? MachineAdopt.DefaultSeconds);
-        var observe = (int)Math.Round(Num(body["observe"]) ?? 0);
+        var seconds = MachineAdopt.DefaultSeconds;
+        if (body["seconds"] is not null)
+        {
+            if (OptRoundInt(body["seconds"]) is not { } parsedSeconds)
+                return BadRequest("seconds 必须是合理的采集秒数");
+            seconds = parsedSeconds;
+        }
+        var observe = 0;
+        if (body["observe"] is not null)
+        {
+            if (OptRoundInt(body["observe"]) is not { } parsedObserve)
+                return BadRequest("observe 必须是合理的观察秒数");
+            observe = parsedObserve;
+        }
 
         // 同一时刻只允许一轮采集：整条链的状态（引导会话、写窗口、风扇曲线、负载线程）
         // 都是进程级单例，重叠会互相踩 —— 详见 AppState.Adopting 的注释。

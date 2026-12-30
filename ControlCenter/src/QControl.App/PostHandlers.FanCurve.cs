@@ -132,12 +132,12 @@ internal static partial class PostHandlers
 
         foreach (var it in arr)
         {
-            if (it is not JsonObject o || Num(o["t"]) is not { } t || Num(o["d"]) is not { } d)
+            if (it is not JsonObject o || Num(o["t"]) is not { } t || OptRoundInt(o["d"]) is not { } d)
             {
                 error = "曲线点必须是 {t, d} 对象";
                 return false;
             }
-            pts.Add(new CurvePoint(t, (int)Math.Round(d, MidpointRounding.ToEven)));
+            pts.Add(new CurvePoint(t, d));
         }
         return true;
     }

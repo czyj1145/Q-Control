@@ -7,6 +7,19 @@ namespace QControl.App.Tests;
 
 public class WindowRefreshTests
 {
+    [Fact]
+    public void 总览只在当前名称不可用时枚举电源计划()
+    {
+        Assert.Equal("平衡", LocalApi.ResolvePlanName("平衡", () => throw new InvalidOperationException()));
+        Assert.Equal("自定义", LocalApi.ResolvePlanName(null, () => new()
+        {
+            Active = "b",
+            Plans = [new() { Guid = "a", Name = "平衡" }, new() { Guid = "b", Name = "自定义" }]
+        }));
+        Assert.Null(LocalApi.ResolvePlanName(" ", () => null));
+        Assert.Null(LocalApi.ResolvePlanName(null, () => new() { Active = "a", Plans = [] }));
+    }
+
     private static readonly FanReadings Sample = new(true, true, "auto", false,
         53, 48, null, true, 32, 2.5, 92, 4.5);
 

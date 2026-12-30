@@ -13,6 +13,10 @@ internal static class UiHost
 
     internal static int RunSession(string? page)
     {
+        // 仅作用于独立窗口。省去图形驱动的进程内资源会增加部分机器的 CPU 绘制开销。
+        if (string.Equals(Environment.GetEnvironmentVariable("CC_UI_RENDER"), "software", StringComparison.OrdinalIgnoreCase))
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+
         // 界面和托盘各有自己的静态状态。建页后的堆回收检查依赖此标记。
         Mem.MemTrim.NoteUiOpen();
 

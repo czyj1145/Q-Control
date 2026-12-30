@@ -341,12 +341,16 @@ internal sealed partial class LocalApi
 
     /// <summary>
     /// `GET /api/fancurve` 的进程内等价物（<c>FanCurveEngine.State()</c>）。
-    /// 与 <see cref="Status"/> 不同，这个**不是**每秒缓存快照 —— 它由曲线引擎当场拼一个
-    /// JsonObject（不读 EC、不动硬件，纯内存），所以散热页每秒调一次也不会卡界面。
+    /// 每次从曲线引擎读取内存状态。跨进程时直接传输已解析的点列，只在窗口构造 DTO。
     /// </summary>
     public FanCurveStateDto? FanState()
     {
-        if (UiBridge.Connected) return UiBridge.Call<FanCurveStateDto?>(nameof(FanState));
+        if (UiBridge.Connected)
+        {
+            try { return UiBridge.Call<FanCurveStateDto?>(nameof(FanState)); }
+            // 传输端序列化失败或接收端字段无效时，与本地读取一样仅让风扇数据缺测。
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return null; }
+        }
         if (_state is null) return null;
         try
         {
@@ -370,6 +374,16 @@ internal sealed partial class LocalApi
     public PowerPlansDto? Plans()
         => UiBridge.Connected ? UiBridge.Call<PowerPlansDto?>(nameof(Plans)) :
            FakePlans ?? Read<PowerPlansDto>(() => QControl.Hal.Sensors.PowerPlans.List());
+
+    // 总览只显示当前名称。直接读 Windows 已解析的本地化名称，失败时才让后端枚举计划。
+    internal string? ActivePlanName() => FakePlans is { } sample ? SelectedPlan(sample)
+        : ResolvePlanName(QControl.Hal.Sensors.PowerPlans.ActiveSchemeName(), Plans);
+
+    internal static string? ResolvePlanName(string? name, Func<PowerPlansDto?> fallback)
+        => string.IsNullOrWhiteSpace(name) ? SelectedPlan(fallback()) : name;
+
+    private static string? SelectedPlan(PowerPlansDto? plans)
+        => plans?.Plans?.FirstOrDefault(p => p.Guid == plans.Active)?.Name;
 
     /// <summary>
     /// 内建屏亮度（0~100）—— **没有对应的 HTTP GET**，读只走这里；

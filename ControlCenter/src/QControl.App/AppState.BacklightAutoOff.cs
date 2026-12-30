@@ -500,8 +500,14 @@ public sealed partial class AppState
     /// </summary>
     internal string? SetBacklightPower(bool on, int level)
     {
-        var saved = _model.Set(["backlight", "enabled"], JsonValue.Create(on));
-        if (!saved.Ok) return saved.Error;
+        // 亮度从 50% 调到 100% 时总开关没变，失败也不能反转开关。
+        var previous = _model.Get("backlight", "enabled") is not JsonValue previousValue ||
+                       !previousValue.TryGetValue<bool>(out var enabled) || enabled;
+        if (previous != on)
+        {
+            var saved = _model.Set(["backlight", "enabled"], JsonValue.Create(on));
+            if (!saved.Ok) return saved.Error;
+        }
         try
         {
             NotifyBacklightUserWrite();
@@ -516,7 +522,7 @@ public sealed partial class AppState
             }
             if (err is not null)
             {
-                _model.Set(["backlight", "enabled"], JsonValue.Create(!on));
+                if (previous != on) _model.Set(["backlight", "enabled"], JsonValue.Create(previous));
                 return err;
             }
             NoteBacklightUserLevel(lv);
@@ -524,7 +530,7 @@ public sealed partial class AppState
         }
         catch (Exception e)
         {
-            _model.Set(["backlight", "enabled"], JsonValue.Create(!on));
+            if (previous != on) _model.Set(["backlight", "enabled"], JsonValue.Create(previous));
             return "切换灯光总开关失败：" + e.Message;
         }
     }

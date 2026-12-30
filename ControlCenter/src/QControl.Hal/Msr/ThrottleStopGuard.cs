@@ -33,12 +33,17 @@ public static class ThrottleStopGuard
     private static long _at = long.MinValue / 2;   // 第一次一定真查
 
     /// <summary>ThrottleStop 主程序是否在跑（含汉化版）。</summary>
-    public static bool IsRunning()
+    public static bool IsRunning() => ReadRunning(false);
+
+    // 状态页的一次主动采样也更新共享缓存，退出后不再重放上一秒的接管标志。
+    public static bool RefreshRunning() => ReadRunning(true);
+
+    private static bool ReadRunning(bool refresh)
     {
         lock (Gate)
         {
             var now = Environment.TickCount64;
-            if (now - _at < CacheMs) return _last;
+            if (!refresh && now - _at < CacheMs) return _last;
 
             _at = now;
             _last = Probe();

@@ -806,9 +806,8 @@ internal sealed class ConsoleOverview : UserControl
             _nextPlanRead = Environment.TickCount64 + 10000;
             try
             {
-                var plans = await Task.Run(_api.Plans);
+                var plan = await Task.Run(_api.ActivePlanName);
                 if (generation != _pollGeneration) return;
-                var plan = plans?.Plans?.FirstOrDefault(p=>p.Guid == plans.Active)?.Name;
                 _plan.Text = plan == null ? "" : Loc.T("电源计划") + " · " + Loc.T(plan);
             }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }

@@ -260,7 +260,7 @@ public partial class CoolView
 
         }
     }
-    internal void UpdatePolicy(StatusDto? status) => _policyView?.UpdateProtection(status);
+    internal void UpdatePolicy(StatusDto? status) => _policyView?.UpdateProtection(status, _fan);
 
     private void InitializeConsole(ConsoleLayout layout)
     {

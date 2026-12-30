@@ -18,7 +18,7 @@ public sealed partial class FanCurveEngine
     /// </para>
     /// <para>
     /// 在原锁内读取标量或生成独立结果，禁止返回配置树里的活节点。
-    /// 对外输出整份状态时仍深拷贝，避免并发编辑或 JSON 父节点冲突。
+    /// 输出状态时只取标量与解析后的独立点列，避免并发编辑或 JSON 父节点冲突。
     /// </para>
     /// </summary>
     private T ReadCfg<T>(Func<JsonObject, T> read)
@@ -35,8 +35,6 @@ public sealed partial class FanCurveEngine
             return read(fan);
         }
     }
-
-    private JsonObject Cfg => ReadCfg(static fan => (JsonObject)fan.DeepClone());
 
     /// <summary>
     /// 单曲线 → CPU/GPU 双曲线的一次性迁移（幂等）。

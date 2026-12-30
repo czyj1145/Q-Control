@@ -9,6 +9,12 @@ public sealed record FanReadings(bool Running, bool Enabled, string Mode, bool E
     int? AppliedDutyCpu, int? AppliedDutyGpu, int? AppliedDutySys, bool Protecting,
     int MinDuty, double Hysteresis, int TempWall, double MinInterval);
 
+/// <summary>独立的只读用途快照。点列已经过配置解析与排序，不持有模型树的引用。</summary>
+public sealed record FanCurveSnapshot(JsonObject Fields,
+    List<CurvePoint> Cpu, List<CurvePoint> Gpu, List<CurvePoint> Sys,
+    Dictionary<string, List<CurvePoint>> ModesCpu, Dictionary<string, List<CurvePoint>> ModesGpu,
+    Dictionary<string, List<CurvePoint>> ModesSys);
+
 /// <summary>
 /// 自动风扇曲线引擎：按曲线算占空比、带迟滞与最小写入间隔。
 ///
@@ -214,18 +220,33 @@ public sealed partial class FanCurveEngine : IDisposable
     /// </summary>
     public JsonObject State()
     {
-        var cfg = Cfg;
+        static JsonObject Modes(Dictionary<string, List<CurvePoint>> modes)
+        {
+            var result = new JsonObject();
+            foreach (var (key, points) in modes) result[key] = CurveToJson(points);
+            return result;
+        }
 
-        var mc = new JsonObject();
-        foreach (var (k, v) in ModeCurvesCpu()) mc[k] = CurveToJson(v);
-        var mcCpu = new JsonObject();
-        foreach (var (k, v) in ModeCurvesCpu()) mcCpu[k] = CurveToJson(v);
-        var mcGpu = new JsonObject();
-        foreach (var (k, v) in ModeCurvesGpu()) mcGpu[k] = CurveToJson(v);
-        var mcSys = new JsonObject();
-        foreach (var (k, v) in ModeCurvesSys()) mcSys[k] = CurveToJson(v);
+        var snapshot = CaptureState();
+        var state = snapshot.Fields;
+        // 兼容镜像和真源取自同一次读取，仍然返回互不共享父节点的可编辑 JSON。
+        state["curve"] = CurveToJson(snapshot.Cpu);
+        state["curve_cpu"] = CurveToJson(snapshot.Cpu);
+        state["curve_gpu"] = CurveToJson(snapshot.Gpu);
+        state["curve_sys"] = CurveToJson(snapshot.Sys);
+        state["mode_curves"] = Modes(snapshot.ModesCpu);
+        state["mode_curves_cpu"] = Modes(snapshot.ModesCpu);
+        state["mode_curves_gpu"] = Modes(snapshot.ModesGpu);
+        state["mode_curves_sys"] = Modes(snapshot.ModesSys);
+        return state;
+    }
 
-        return new JsonObject
+    /// <summary>只取一次各路点列。界面可以直接写入管道，避免逐点构造 JSON 树。</summary>
+    public FanCurveSnapshot CaptureState()
+    {
+        var cfg = ReadCfg(static fan => (Debug: Truthy(fan["debug_sys_curve"]),
+            Mode: Str(fan, "mode") ?? "auto", Bind: Truthy(fan["bind_mode"]), Fixed: Str(fan, "fixed_mode")));
+        var fields = new JsonObject
         {
             ["running"] = Running,
             // 软件曲线总开关（= `presets.fan.curve_enabled`）。false = 风扇由 EC 固件调速，
@@ -237,17 +258,12 @@ public sealed partial class FanCurveEngine : IDisposable
             // true = 已真正把 UFA 交回 EC，FN+1 期间固件一键强冷曲线在生效（曲线线程停写）
             ["ec_hurricane"] = _ecHurricane,
             // 调试开关：两风扇机型也能编辑 SYS 曲线（只保存，不下发 EC 的第三路）
-            ["debug_sys_curve"] = Truthy(cfg["debug_sys_curve"]),
-            ["mode"] = Str(cfg, "mode") ?? "auto",
+            ["debug_sys_curve"] = cfg.Debug,
+            ["mode"] = cfg.Mode,
             // 非 null = 曲线没在跑、但 EC 里还钉着我们写过的转速（EC 不会接管）。
             ["stuck_duty"] = Running ? null : _hw.DutyApplied,
             // 兼容字段：原厂没有"只听一边"，这个值从此不参与控制
             ["source"] = Source,
-            ["curve"] = CurveToJson(CurveCpu),
-            ["curve_cpu"] = CurveToJson(CurveCpu),
-            ["curve_gpu"] = CurveToJson(CurveGpu),
-            // 空数组 = 第三路不由曲线控制（三风扇机型改跟 max(cpu,gpu)，两风扇写 255）
-            ["curve_sys"] = CurveToJson(CurveSys),
             ["duty"] = LastDuty,
             ["duty_cpu"] = LastDuty,
             ["duty_gpu"] = LastDutyGpu,
@@ -280,16 +296,13 @@ public sealed partial class FanCurveEngine : IDisposable
             ["temp_wall"] = (double)Wall,
             ["protecting"] = Protecting,
             ["protect_temp"] = ProtectTemp,
-            ["bind_mode"] = Truthy(cfg["bind_mode"]),
+            ["bind_mode"] = cfg.Bind,
             ["perf_mode"] = _perfKey,
-            ["fixed_mode"] = Str(cfg, "fixed_mode"),
+            ["fixed_mode"] = cfg.Fixed,
             ["active_mode"] = ActiveMode,
-            ["mode_curves"] = mc,
-            ["mode_curves_cpu"] = mcCpu,
-            ["mode_curves_gpu"] = mcGpu,
-            ["mode_curves_sys"] = mcSys,
             ["switch"] = _switch?.DeepClone(),
         };
+        return new(fields, CurveCpu, CurveGpu, CurveSys, ModeCurvesCpu(), ModeCurvesGpu(), ModeCurvesSys());
     }
 
     public void Dispose()
