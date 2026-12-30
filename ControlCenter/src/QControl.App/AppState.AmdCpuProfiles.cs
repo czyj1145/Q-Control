@@ -3,6 +3,7 @@ using QControl.Core.Power;
 using QControl.Hal.Msr;
 using QControl.Hal.PawnIo;
 using QControl.Hal.Sensors;
+using QControl.Hal.Sys;
 
 namespace QControl.App;
 
@@ -30,6 +31,12 @@ public sealed partial class AppState
     private readonly object _amdLiveGate = new();
     private long _amdLiveAt;
     private JsonObject? _amdLiveCache;
+
+    // 「已套用的配置现在还在不在」的节流核对：每 30 秒最多读一次 EC + SMU，
+    // 避免采样线程每拍都撞 SMU 通道。读失败按"没有证据证明被改过"处理。
+    private long _amdVerifyAt = long.MinValue / 2;
+    private bool _amdVerified = true;
+    private const long AmdVerifyIntervalMs = 30_000;
 
     private CpuConfigPowerPolicy AmdCpuPowerState()
         => new(CpuConfigRequested, SystemSensors.AcPlugged());
@@ -99,6 +106,19 @@ public sealed partial class AppState
             var now = Environment.TickCount64;
             if (_amdLiveCache is not null && now - _amdLiveAt < 2000)
                 return (JsonObject)_amdLiveCache.DeepClone();
+            if (_ecBlock is not null || VendorEcAlive)
+            {
+                // 原厂占用 EC 时也不发 SMU 命令：EC 固件自己会下发限值，
+                // 此时抢 SMU 通道没有意义，还会和原厂/固件的模式切换互相干扰。
+                var blocked = new JsonObject
+                {
+                    ["ok"] = false,
+                    ["error"] = Loc.T("原厂控制中心正在运行：已暂停 SMU 读取，退出后自动恢复。"),
+                };
+                _amdLiveCache = blocked;
+                _amdLiveAt = now;
+                return (JsonObject)blocked.DeepClone();
+            }
             var r = AmdDragonRangePower.ReadLimits(AmdPptProfile);
             var o = new JsonObject
             {
@@ -118,7 +138,54 @@ public sealed partial class AppState
         }
     }
 
-    private void InvalidateAmdLive() { lock (_amdLiveGate) _amdLiveAt = 0; }
+    private void InvalidateAmdLive()
+    {
+        lock (_amdLiveGate)
+        {
+            _amdLiveAt = 0;
+            // 刚写入 / 刚释放 / 用户点了重读：下一次核对从当前时刻重新计时。
+            _amdVerifyAt = Environment.TickCount64;
+            _amdVerified = true;
+        }
+    }
+
+    /// <summary>
+    /// 当前选中的 AMD 配置是否仍生效（核对 EC 三个覆盖字段）。与 Intel 的 <c>StillApplied</c> 同职责：
+    /// 被其他软件或固件改写后返回 false，采样拍会重放；读不到硬件时返回 true，不反复撞硬件。
+    /// SMU 直写类工具由 <see cref="AmdTuningGuard"/> 在写入侧让路，这里不额外每 30 秒撞 SMU 通道。
+    /// </summary>
+    private bool AmdStillApplied(string key)
+    {
+        if (!AmdPptSupported) return true;
+        if (AmdCpuConfigFor(key) is not { } want) return true;
+
+        var now = Environment.TickCount64;
+        lock (_amdLiveGate)
+        {
+            if (now - _amdVerifyAt < AmdVerifyIntervalMs) return _amdVerified;
+        }
+
+        var ok = true;
+        try
+        {
+            var ec = EcRamPort.ReadDp118Power(AmdPptProfile);
+            if (ec.Apmd <= 2 && (ec.Nspl != want.SplW || ec.Nspt != want.SpptW || ec.Nfpt != want.FpptW))
+                ok = false;
+        }
+        catch
+        {
+            ok = true;
+        }
+
+        lock (_amdLiveGate)
+        {
+            _amdVerifyAt = now;
+            _amdVerified = ok;
+        }
+        if (!ok)
+            Console.WriteLine(Loc.T("[cpu] AMD EC 覆盖与所选配置不一致：可能有其他控制源改写，准备重新套用"));
+        return ok;
+    }
 
     /// <summary>界面「重读通道」：丢掉 SMU 读回缓存，下一次立即重读。</summary>
     internal void ResetAmdLiveCache() => InvalidateAmdLive();
@@ -144,6 +211,12 @@ public sealed partial class AppState
         if (!Current.WritesAllowed) return "EC 写入未开启（机型不允许写，或设置页「EC 控制」已关闭）。";
         if (!_ec.IsAdmin()) return "需要管理员权限（EC 端口写入要管理员令牌）。";
         if (VendorEcAlive) return "原厂控制中心正在运行：暂停 EC 写入，退出原厂软件后自动恢复。";
+        // _ecBlock 还含原厂 FanControlStatus=1 的辅助占用证据（进程名单不在时也会拦）；
+        // 正常 EC 通道按它停全部通信，AMD 直写 EC 必须走同一道闸。
+        if (_ecBlock is not null) return _ecBlock;
+        if (AmdTuningGuard.RunningTool() is { } tool)
+            return Loc.T("检测到外部 CPU 调校工具正在运行（") + tool
+                   + Loc.T("）：它可能同时改写 CPU 功耗限值，已暂停写入；退出后自动恢复。");
         if (FanGuardState()["stuck"] is JsonValue st && st.TryGetValue<bool>(out var stuck) && stuck)
             return "风扇保护告警中，已暂停写入。";
         return null;

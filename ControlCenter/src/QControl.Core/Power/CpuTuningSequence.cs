@@ -128,7 +128,9 @@ public sealed class CpuTuningSequence
             if (!_host.WriteAllowed)
             {
                 if (!_wasBlocked)
-                    Console.WriteLine(Loc.T("[cpu] 外部接管中（ThrottleStop / XTU / 供电暂停），CPU 配置暂停写入；解除后自动恢复"));
+                    Console.WriteLine(Loc.T(_host.IsAmd
+                        ? "[cpu] 外部占用或供电暂停：AMD CPU 配置暂停写入；解除后自动恢复"
+                        : "[cpu] 外部接管中（ThrottleStop / XTU / 供电暂停），CPU 配置暂停写入；解除后自动恢复"));
                 _wasBlocked = true;
                 _retryAt = 0;
                 return CpuTuningResult.Conflict;

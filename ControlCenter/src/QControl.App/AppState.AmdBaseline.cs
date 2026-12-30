@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using QControl.Core.Power;
 using QControl.Hal.PawnIo;
+using QControl.Hal.Sys;
 
 namespace QControl.App;
 
@@ -115,6 +116,11 @@ public sealed partial class AppState
             if (VendorEcAlive)
             {
                 Console.WriteLine(Loc.T("[cpu] AMD 基线跳过：原厂控制中心正在运行"));
+                return;
+            }
+            if (AmdTuningGuard.RunningTool() is { } tool)
+            {
+                Console.WriteLine(Loc.T("[cpu] AMD 基线跳过：外部调校工具正在运行（") + tool + "）");
                 return;
             }
 
