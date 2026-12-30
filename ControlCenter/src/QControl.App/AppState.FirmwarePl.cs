@@ -186,6 +186,30 @@ public sealed partial class AppState
         }
     }
 
+    /// <summary>
+    /// 本机观测到的某档 BIOS/DPTF 动态 PL1（W）。机型档案有实测值时优先用档案，
+    /// 这里只给没有 `power.dptf_pl1_by_mode` 的机器补初始 / 复位默认值。
+    /// </summary>
+    public int? ObservedDptfPl1(string? mode)
+    {
+        if (Current.DptfPl1For(mode) is not null) return null;
+        lock (_firmwareBookGate)
+            return FirmwarePlBook.DptfOf(Book, _device.Id, mode);
+    }
+
+    /// <summary>记一条按档动态 PL1 观测并落盘（只在数值抬高过已有观测时写盘）。</summary>
+    public void ObserveDptfPl1(string? mode, int pl1)
+    {
+        if (Current.DptfPl1For(mode) is not null) return;
+        lock (_firmwareBookGate)
+        {
+            var at = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+            if (!FirmwarePlBook.PutDptf(Book, _device.Id, mode, pl1, "mchbar", at)) return;
+            SaveBook();
+            Console.WriteLine(Loc.T($"[perf] 记下本机按档 DPTF PL1 观测：{mode} = {pl1} W（仅作复位默认，不写硬件）"));
+        }
+    }
+
     /// <summary>给采集包用：观测值 + 次数 + 首次观测时间。</summary>
     public (int Pl1, int Pl2, int Samples, string At)? ObservedFirmwarePlInfo()
     {

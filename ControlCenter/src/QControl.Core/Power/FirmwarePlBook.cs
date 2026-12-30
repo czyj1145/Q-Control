@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
 
 namespace QControl.Core.Power;
@@ -175,6 +176,64 @@ public static class FirmwarePlBook
         dev["pl2_only"] = next;
         return true;
     }
+
+    /// <summary>
+    /// 按系统模式观测到的 BIOS/DPTF 动态 PL1（W）。只给机型档案没记
+    /// `power.dptf_pl1_by_mode` 的机器当初始 / 复位默认值用；null = 没观测过。
+    /// </summary>
+    public static int? DptfOf(JsonObject? book, string? deviceId, string? mode)
+    {
+        if (!ValidKey(deviceId) || !ValidKey(mode)) return null;
+        if (book?["devices"] is not JsonObject devices) return null;
+        if (devices[deviceId] is not JsonObject dev) return null;
+        if (dev["dptf_by_mode"] is not JsonObject byMode) return null;
+
+        var pl1 = byMode[mode] is JsonObject o ? IntOf(o["pl1"]) : null;
+        return pl1 is { } p && CpuFirmwarePl.IsPlausible(p, p) ? p : null;
+    }
+
+    /// <summary>
+    /// 记一条按档动态 PL1 观测。只保留见过的**最大值**：DPTF 会随温度临时压低 PL1，
+    /// 拿瞬态低值当复位默认会凭空造出一道新瓶颈。返回 true = 书变了（调用方负责落盘）。
+    /// </summary>
+    public static bool PutDptf(JsonObject book, string? deviceId, string? mode,
+                               int pl1, string source, string at)
+    {
+        if (!ValidKey(deviceId) || !ValidKey(mode)) return false;
+        if (!CpuFirmwarePl.IsPlausible(pl1, pl1)) return false;
+
+        if (book["devices"] is not JsonObject devices)
+        {
+            devices = new JsonObject();
+            book["devices"] = devices;
+        }
+        if (devices[deviceId] is not JsonObject dev)
+        {
+            dev = new JsonObject();
+            devices[deviceId] = dev;
+        }
+        if (dev["dptf_by_mode"] is not JsonObject byMode)
+        {
+            byMode = new JsonObject();
+            dev["dptf_by_mode"] = byMode;
+        }
+
+        var prev = byMode[mode] is JsonObject cur ? IntOf(cur["pl1"]) : null;
+        if (prev >= pl1) return false;
+
+        var next = new JsonObject
+        {
+            ["pl1"] = pl1,
+            ["source"] = source,
+            ["at"] = at,
+        };
+        if (prev is not null) next["prev"] = prev;
+        byMode[mode] = next;
+        return true;
+    }
+
+    private static bool ValidKey([NotNullWhen(true)] string? s)
+        => !string.IsNullOrWhiteSpace(s) && s.Length <= 32;
 
     private static int? IntOf(JsonNode? n)
         => n is JsonValue v && v.TryGetValue<int>(out var i) ? i : null;

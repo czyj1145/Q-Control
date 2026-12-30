@@ -153,6 +153,60 @@ public class FirmwarePlBookTests
         Assert.Null(FirmwarePlBook.Pl2Only(over, "dev-a"));
     }
 
+    // ---- 按档动态 PL1 的本机观测（档案缺 power.dptf_pl1_by_mode 时的复位默认值）----
+
+    [Fact]
+    public void 按档PL1观测记下来能按档读回()
+    {
+        var book = Book;
+        Assert.True(FirmwarePlBook.PutDptf(book, "dev-a", "game", 55, "mchbar", "2026-12-30 21:00:00"));
+        Assert.True(FirmwarePlBook.PutDptf(book, "dev-a", "office", 35, "mchbar", "2026-12-30 21:10:00"));
+
+        Assert.Equal(55, FirmwarePlBook.DptfOf(book, "dev-a", "game"));
+        Assert.Equal(35, FirmwarePlBook.DptfOf(book, "dev-a", "office"));
+        Assert.Null(FirmwarePlBook.DptfOf(book, "dev-a", "beast"));
+    }
+
+    [Fact]
+    public void 按档PL1只抬不降_避免温控瞬态压成复位默认()
+    {
+        var book = Book;
+        Assert.True(FirmwarePlBook.PutDptf(book, "dev-a", "game", 40, "mchbar", "2026-12-30 21:00:00"));
+        Assert.False(FirmwarePlBook.PutDptf(book, "dev-a", "game", 30, "mchbar", "2026-12-30 21:01:00"));
+        Assert.False(FirmwarePlBook.PutDptf(book, "dev-a", "game", 40, "mchbar", "2026-12-30 21:02:00"));
+        Assert.Equal(40, FirmwarePlBook.DptfOf(book, "dev-a", "game"));
+
+        Assert.True(FirmwarePlBook.PutDptf(book, "dev-a", "game", 55, "mchbar", "2026-12-30 21:10:00"));
+        Assert.Equal(55, FirmwarePlBook.DptfOf(book, "dev-a", "game"));
+        Assert.Equal(40, book["devices"]!["dev-a"]!["dptf_by_mode"]!["game"]!["prev"]!.GetValue<int>());
+        Assert.Null(FirmwarePlBook.Get(book, "dev-a"));   // 不冒充完整固件墙
+    }
+
+    [Theory]
+    [InlineData(0, "game")]
+    [InlineData(10, "game")]
+    [InlineData(500, "game")]
+    [InlineData(55, "")]
+    public void 按档PL1非法观测不记(int pl1, string mode)
+    {
+        var book = Book;
+        Assert.False(FirmwarePlBook.PutDptf(book, "dev-a", mode, pl1, "mchbar", "2026-12-30 21:00:00"));
+        Assert.Null(FirmwarePlBook.DptfOf(book, "dev-a", "game"));
+    }
+
+    [Fact]
+    public void 按档PL1设备之间不串_手改坏了当没记过()
+    {
+        var book = Book;
+        FirmwarePlBook.PutDptf(book, "dev-a", "game", 55, "mchbar", "2026-12-30 21:00:00");
+        FirmwarePlBook.PutDptf(book, "dev-b", "game", 80, "mchbar", "2026-12-30 21:00:00");
+        Assert.Equal(55, FirmwarePlBook.DptfOf(book, "dev-a", "game"));
+        Assert.Equal(80, FirmwarePlBook.DptfOf(book, "dev-b", "game"));
+
+        var bad = JsonNode.Parse("""{"devices":{"dev-a":{"dptf_by_mode":{"game":"abc"}}}}""")!.AsObject();
+        Assert.Null(FirmwarePlBook.DptfOf(bad, "dev-a", "game"));
+    }
+
     // ---- 「这次开机是不是第一次启动」----
 
     [Theory]

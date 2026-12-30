@@ -401,7 +401,12 @@ public sealed partial class AppState
         // 两边都没有才是 null（这时"恢复默认"只归零欠压，不猜墙）。
         var pl2 = fw?.Pl2 ?? MmioPl2Fallback();
 
-        if (mode is not null && Current.DptfPl1For(mode) is { } pl1)
+        // 按档 PL1 顺序：档案实测 → 本机按档观测（MCHBAR）→ 机器级固件墙。
+        // 没有前两项时三套会退回同一个固件墙，游戏档「复位」就会写入高于 DPTF 上限的值。
+        var dptfPl1 = mode is not null
+            ? Current.DptfPl1For(mode) ?? ObservedDptfPl1(mode)
+            : null;
+        if (dptfPl1 is { } pl1)
             return new CpuProfile(pl1, pl2, 0, 0, 0, 0, 0, 0);
         return fw is { } w ? new CpuProfile(w.Pl1, pl2, 0, 0, 0, 0, 0, 0) : null;
     }
@@ -997,6 +1002,15 @@ public sealed partial class AppState
         o["ts_running"] = QControl.Hal.Msr.ThrottleStopGuard.RefreshRunning();
         // XTU 同理（只看它的程序进程，常驻服务不算）
         o["xtu_running"] = XtuRunning;
+        // 档案没记按档 DPTF 时，从 MCHBAR 实时副本观测当前档的动态 PL1（只留最大值），
+        // 供「复位」与补齐空配置作本档默认值；外部工具在跑 / 电池供电时不记，
+        // 免得把别人的设定或电池策略当成原厂按档上限。
+        if (mode is not null && liveOn is { Pl1Watts: > 0 and var dptfNow }
+            && Current.DptfPl1For(mode) is null
+            && !Truthy(o["ts_running"]) && !XtuRunning
+            && QControl.Hal.Sensors.SystemSensors.AcPlugged() != false
+            && CpuFirmwarePl.IsPlausible(dptfNow, dptfNow))
+            ObserveDptfPl1(mode, dptfNow);
         o["dptf_pl1_ref_w"] = mode is null ? null : Current.DptfPl1For(mode);
         o["mmio_pl2_w"] = live?.Pl2Watts;
 
