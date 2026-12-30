@@ -102,6 +102,32 @@ public class PowerModePolicyTests
         => Assert.Equal("beast", PowerModePolicy.BootRestoreTarget("custom", "beast"));
 
     [Theory]
+    [InlineData("beast")]
+    [InlineData("game")]
+    public void 没有本程序记忆时沿用原厂记录的档位(string oem)
+    {
+        // 原厂控制中心把最后选的档记在注册表 ModeBeforeDC，重启后按它重放 0x0300；
+        // 换用本控制中心或恢复出厂清掉 last_mode 后，应沿用原厂这份记忆。
+        Assert.Equal(oem, PowerModePolicy.BootRestoreTarget(null, "office", oem));
+        Assert.Equal(oem, PowerModePolicy.BootRestoreTarget("custom", "office", oem));
+    }
+
+    [Fact]
+    public void 原厂记录办公档时按办公档重放()
+        => Assert.Equal("office", PowerModePolicy.BootRestoreTarget(null, "office", "office"));
+
+    [Fact]
+    public void 原厂记录认不出时退回当前非默认档()
+    {
+        Assert.Equal("beast", PowerModePolicy.BootRestoreTarget(null, "beast", "custom"));
+        Assert.Null(PowerModePolicy.BootRestoreTarget(null, "office", "custom"));
+    }
+
+    [Fact]
+    public void 本程序记忆优先于原厂记录()
+        => Assert.Equal("game", PowerModePolicy.BootRestoreTarget("game", "office", "beast"));
+
+    [Theory]
     [InlineData("office")]
     [InlineData("game")]
     [InlineData("beast")]
