@@ -131,10 +131,11 @@ public sealed partial class AppState
             // 不会把机器写崩 ⇒ 不落"待确认"日志（否则关个总开关也留一个 pending，
             // 60 秒内重启又被当成崩溃）。
             var fw = FirmwarePl();
-            // 没有完整一对时，至少把固件侧的 PL2（MCHBAR 固件副本）交回去；PL1 不猜，
-            // 由 SetCpuLimit 用当前 MSR 的 PL1 补齐并做配对校验。两边都没有才一个字节都不写墙。
+            // 完整固件墙优先；没有就用当刻 MCHBAR 动态一对交回（不写进 stock-pl.json），
+            // 让实际限制立刻回到 DPTF 手里。动态墙也读不到时至少交回 MCHBAR PL2、不猜 PL1。
+            var restore = FirmwareRestorePair();
             var pl2 = fw?.Pl2 ?? FirmwarePl2();
-            var r = fw is { } w
+            var r = restore is { } w
                 ? PowerPlans.SetCpuLimit(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0, recordWrites: false)
                 : PowerPlans.SetCpuLimit(null, pl2, 0, 0, 0, 0, 0, 0, recordWrites: false);
             var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
@@ -149,7 +150,9 @@ public sealed partial class AppState
             if (ok)
                 Console.WriteLine((fw is { } done
                     ? Loc.T($"[cpu] 总开关已关闭：交回固件功耗墙 {done.Pl1} / {done.Pl2} W；偏移电压不写入（「不偏移」表示不干预）")
-                    : pl2 is { } onlyPl2
+                    : restore is { } dyn
+                        ? Loc.T($"[cpu] 总开关已关闭：无完整固件墙记录，交回当前档位 MCHBAR 动态功耗墙 {dyn.Pl1} / {dyn.Pl2} W；偏移电压不写入")
+                        : pl2 is { } onlyPl2
                         ? Loc.T($"[cpu] 总开关已关闭：无完整固件墙记录，交回 MCHBAR 固件 PL2 {onlyPl2} W，PL1 维持当前值；偏移电压不写入")
                         : Loc.T("[cpu] 总开关已关闭：偏移电压不写入（无固件功耗墙记录，功耗墙维持当前值）"))
                     + (voltKept ? Loc.T("；硬件维持当前偏移") : ""));

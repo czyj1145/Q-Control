@@ -113,4 +113,28 @@ public class CpuFirmwarePlTests
                 Assert.Null(dev.DptfPl1For(mode));
         }
     }
+
+    // ---------------- 动态墙作「交回目标」（关闭配置 / 恢复出厂）----------------
+
+    [Fact]
+    public void 动态墙交回时抬高MSR但不低于当前值()
+    {
+        // 当前是配置 3（35/157），狂暴档动态 110/157 ⇒ 交回 110/157
+        Assert.Equal((110, 157), CpuFirmwarePl.RestorePair((110, 157), (35, 157)));
+        // TS 留的 80/80 ⇒ 同样交回 110/157
+        Assert.Equal((110, 157), CpuFirmwarePl.RestorePair((110, 157), (80, 80)));
+        // 正在低档位（动态 35/110）、而 MSR 是 110/157 ⇒ 不把 MSR 钉低，仍交回 110/157
+        Assert.Equal((110, 157), CpuFirmwarePl.RestorePair((35, 110), (110, 157)));
+        // 读不到当前 MSR 时按动态值交回
+        Assert.Equal((110, 157), CpuFirmwarePl.RestorePair((110, 157), null));
+    }
+
+    [Fact]
+    public void 动态墙或当前MSR不合理时不给交回目标()
+    {
+        Assert.Null(CpuFirmwarePl.RestorePair((10, 157), (110, 157)));
+        Assert.Null(CpuFirmwarePl.RestorePair((160, 120), (110, 157)));
+        Assert.Null(CpuFirmwarePl.RestorePair((110, 500), (110, 157)));
+        Assert.Null(CpuFirmwarePl.RestorePair((110, 157), (110, 500)));
+    }
 }
