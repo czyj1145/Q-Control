@@ -24,6 +24,8 @@ public sealed class CpuTuningSequenceTests
         public CpuTuningPlan? LastPlan { get; private set; }
         public bool WriteOk { get; set; } = true;
         public bool BlockWrite { get; set; }
+        public bool StillAppliedOk { get; set; } = true;
+        public int StillAppliedCalls { get; private set; }
         public int MaxConcurrent { get; private set; }
         private int _concurrent;
         private string? _applied;
@@ -31,6 +33,7 @@ public sealed class CpuTuningSequenceTests
         public CpuProfile? IntelProfile(string key) { Calls.Add("intel-plan"); return Intel; }
         public AmdCpuProfile? AmdProfile(string key) { Calls.Add("amd-plan"); return Amd; }
         public bool AlreadyApplied(string key) => _applied == key;
+        public bool StillApplied(string key) { StillAppliedCalls++; return StillAppliedOk; }
 
         public void MarkApplied(string key)
         {
@@ -197,6 +200,113 @@ public sealed class CpuTuningSequenceTests
         host.Amd = null;
         Assert.Equal(CpuTuningResult.Applied, seq.Apply(CpuTuningTrigger.Wake));
         Assert.True(host.LastPlan!.ReleaseAmdOverrides);
+    }
+
+    [Fact]
+    public void TS或XTU在场又退出后_立刻重放当前配置不受退避挡住()
+    {
+        var host = new FakeHost { Intel = new CpuProfile(110, 157, -50) };
+        var t = 0L;
+        var seq = new CpuTuningSequence(host, () => t);
+        Assert.True(seq.Prepare());
+
+        Assert.Equal(CpuTuningResult.Applied, seq.Apply(CpuTuningTrigger.Boot));
+        var writesBefore = host.Calls.Count(c => c == "write");
+
+        // TS 进来改写 MSR；这一拍被挡住，不写硬件
+        host.WriteAllowed = false;
+        Assert.Equal(CpuTuningResult.Conflict, seq.Apply(CpuTuningTrigger.Tick));
+        Assert.Equal(writesBefore, host.Calls.Count(c => c == "write"));
+
+        // TS 退出：下一拍立刻重放，即使距上次失败不足 30 秒
+        t = 1_000;
+        host.WriteAllowed = true;
+        Assert.Equal(CpuTuningResult.Applied, seq.Apply(CpuTuningTrigger.Tick));
+        Assert.Equal(writesBefore + 1, host.Calls.Count(c => c == "write"));
+        Assert.Equal(110, host.LastPlan!.Pl1W);
+        Assert.Equal(-50, host.LastPlan.Mv(CpuVoltagePlane.Core));
+
+        // 重放成功后回归安静，不每拍重写
+        Assert.Equal(CpuTuningResult.NoChange, seq.Apply(CpuTuningTrigger.Tick));
+        Assert.Equal(writesBefore + 1, host.Calls.Count(c => c == "write"));
+    }
+
+    [Fact]
+    public void 冲突期间总开关关着_恢复后不重放_再次打开才套用()
+    {
+        var host = new FakeHost { Intel = new CpuProfile(110, 157, -50) };
+        var seq = New(host);
+        Assert.True(seq.Prepare());
+        Assert.Equal(CpuTuningResult.Applied, seq.Apply(CpuTuningTrigger.Boot));
+
+        host.WriteAllowed = false;
+        Assert.Equal(CpuTuningResult.Conflict, seq.Apply(CpuTuningTrigger.Tick));
+        host.Enabled = false;
+        Assert.Equal(CpuTuningResult.Disabled, seq.Apply(CpuTuningTrigger.Tick));
+        host.Enabled = true;
+        host.WriteAllowed = true;
+        // 关开关期间已经清掉 _wasBlocked ⇒ TS 退出不会偷偷把配置写回去
+        Assert.Equal(CpuTuningResult.NoChange, seq.Apply(CpuTuningTrigger.Tick));
+        Assert.Equal(1, host.Calls.Count(c => c == "write"));
+
+        Assert.Equal(CpuTuningResult.Applied, seq.Apply(CpuTuningTrigger.Enable));
+        Assert.Equal(2, host.Calls.Count(c => c == "write"));
+    }
+
+    [Fact]
+    public void 唤醒时TS在场_退出后下一拍自动重放当前配置()
+    {
+        var host = new FakeHost { Intel = new CpuProfile(110, 157, -50), WriteAllowed = false };
+        var seq = New(host);
+        Assert.True(seq.Prepare());
+
+        Assert.Equal(CpuTuningResult.Conflict, seq.Apply(CpuTuningTrigger.Wake));
+        Assert.DoesNotContain(host.Calls, c => c == "write");
+
+        host.WriteAllowed = true;
+        Assert.Equal(CpuTuningResult.Applied, seq.Apply(CpuTuningTrigger.Tick));
+        Assert.Equal(1, host.Calls.Count(c => c == "write"));
+    }
+
+    [Fact]
+    public void 冲突期间切套_对方退出后重放的是新选中的那套()
+    {
+        var host = new FakeHost { Intel = new CpuProfile(110, 157, -50) };
+        var seq = New(host);
+        Assert.True(seq.Prepare());
+        Assert.Equal(CpuTuningResult.Applied, seq.Apply(CpuTuningTrigger.Boot));
+
+        host.WriteAllowed = false;
+        host.ActiveKey = "c2";
+        host.Intel = new CpuProfile(55, 157, -80);
+        Assert.Equal(CpuTuningResult.Conflict, seq.Apply(CpuTuningTrigger.Switch));
+        Assert.Equal(1, host.Calls.Count(c => c == "write"));
+
+        host.WriteAllowed = true;
+        Assert.Equal(CpuTuningResult.Applied, seq.Apply(CpuTuningTrigger.Tick));
+        Assert.Equal(2, host.Calls.Count(c => c == "write"));
+        Assert.Equal(55, host.LastPlan!.Pl1W);
+        Assert.Equal(-80, host.LastPlan.Mv(CpuVoltagePlane.Core));
+    }
+
+    [Fact]
+    public void 外部改写硬件后_采样拍自动纠正且恢复后不再重复写()
+    {
+        var host = new FakeHost { Intel = new CpuProfile(110, 157, -50) };
+        var seq = New(host);
+        Assert.True(seq.Prepare());
+        Assert.Equal(CpuTuningResult.Applied, seq.Apply(CpuTuningTrigger.Boot));
+        Assert.Equal(CpuTuningResult.NoChange, seq.Apply(CpuTuningTrigger.Tick));
+        var writesBefore = host.Calls.Count(c => c == "write");
+
+        // 别的程序（或睡眠后固件）改了 MSR：StillApplied=false ⇒ 重放
+        host.StillAppliedOk = false;
+        Assert.Equal(CpuTuningResult.Applied, seq.Apply(CpuTuningTrigger.Tick));
+        Assert.Equal(writesBefore + 1, host.Calls.Count(c => c == "write"));
+
+        host.StillAppliedOk = true;
+        Assert.Equal(CpuTuningResult.NoChange, seq.Apply(CpuTuningTrigger.Tick));
+        Assert.Equal(writesBefore + 1, host.Calls.Count(c => c == "write"));
     }
 
     [Fact]
