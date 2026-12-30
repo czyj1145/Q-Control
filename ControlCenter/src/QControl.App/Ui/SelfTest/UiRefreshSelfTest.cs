@@ -280,20 +280,32 @@ internal static class UiRefreshSelfTest
                 window.UpdateLayout();
                 if (!performance.TsTag.IsVisible) throw new InvalidOperationException("未显示 TS 接管");
                 if (!EcBlockUi.GetShaded(panel) || !EcBlockUi.GetShaded(performance.CpuEntry) ||
-                    !EcBlockUi.GetShaded(performance.CpuStateBox))
+                    !EcBlockUi.GetShaded(performance.CpuStateBox) || !EcBlockUi.GetShaded(performance.CpuRisk))
                     throw new InvalidOperationException("TS 接管后 CPU 配置未整卡置灰");
                 if (!panel.StateLine.IsVisible ||
                     panel.StateLine.TranslatePoint(new Point(),panel).Y -
                     panel.ResetButton.TranslatePoint(new Point(0,panel.ResetButton.ActualHeight),panel).Y < 9)
                     throw new InvalidOperationException("TS 接管说明与复位按钮间距不足");
+                renderPower.Invoke(performance,[power with { TsRunning=false,XtuRunning=true }]);
+                window.UpdateLayout();
+                if (!EcBlockUi.GetShaded(panel) || !EcBlockUi.GetShaded(performance.CpuEntry) ||
+                    !EcBlockUi.GetShaded(performance.CpuStateBox) || !EcBlockUi.GetShaded(performance.CpuRisk) ||
+                    !performance.TsTag.IsVisible || performance.TsTagText.Text != Loc.T("XTU 接管"))
+                    throw new InvalidOperationException("XTU 接管后 CPU 配置未整卡置灰");
                 renderPower.Invoke(performance,[power with { TsRunning=false }]);
                 window.UpdateLayout();
                 if (performance.TsTag.IsVisible || performance.TsTagText.Text.Length != 0 || !performance.CpuStateBox.IsVisible)
                     throw new InvalidOperationException("TS 退出后仍显示接管");
+                if (!EcBlockUi.GetShaded(panel) || !EcBlockUi.GetShaded(performance.CpuRisk) ||
+                    EcBlockUi.GetShaded(performance.CpuEntry) || EcBlockUi.GetShaded(performance.CpuStateBox) ||
+                    !performance.CpuCfgSwitch.IsEnabled)
+                    throw new InvalidOperationException("关闭总开关时仅横线下方区域置灰，开关栏保持正常");
                 foreach (var key in new[] { "c2", "c3", "c1" })
                 {
                     renderPower.Invoke(performance,[power with { TsRunning=false,CpuEnabled=true,ActiveConfig=key }]);
-                    if (performance.CpuPanel.DisplayedConfig != key || !performance.CpuPanel.IsEnabled || EcBlockUi.GetShaded(panel))
+                    if (performance.CpuPanel.DisplayedConfig != key || !performance.CpuPanel.IsEnabled || EcBlockUi.GetShaded(panel) ||
+                        EcBlockUi.GetShaded(performance.CpuRisk) || EcBlockUi.GetShaded(performance.CpuEntry) ||
+                        !performance.CpuCfgSwitch.IsEnabled)
                         throw new InvalidOperationException("CPU 配置未同步到 " + key);
                 }
                 break;

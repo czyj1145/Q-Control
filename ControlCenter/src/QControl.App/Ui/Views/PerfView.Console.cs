@@ -23,6 +23,7 @@ public partial class PerfView
     internal StackPanel CpuEntry = null!;
     internal TextBlock CpuEntryLabel = null!;
     internal Controls.SwitchButton CpuCfgSwitch = null!;
+    internal TextBlock CpuRisk = null!;
     internal DockPanel FollowPlanRow = null!;
     internal Controls.SwitchButton FollowPlanSwitch = null!;
     internal StackPanel PlansHost = null!;
@@ -157,11 +158,12 @@ public partial class PerfView
         CpuPanel.IsEnabled = false;
         var risk = Note(Loc.T("功耗与电压调整有风险：PL1/PL2 设得过高或欠压过多可能导致死机、重启或数据丢失。滑块上限是寄存器允许值，不等于本机能长期稳定 —— 小步试探，异常立刻复位，风险自担。"));
         risk.SetResourceReference(TextBlock.ForegroundProperty,"WarnBrush");
+        CpuRisk = risk;
         CpuState.Margin = TsTagText.Margin = new Thickness(0);
         CpuState.FontSize = TsTagText.FontSize = 12;
         var cpu = layout.Section(Loc.T("CPU 功耗与欠压"),Icons.Cpu,
-            Inline(CpuStateBox,TsTag,CpuEntry),CpuPanel,risk);
-        EcBlockUi.ShadeCard(cpu,CpuPanel);
+            Inline(CpuStateBox,TsTag,CpuEntry),EcBlockUi.Shade(Column(CpuPanel,CpuRisk),CpuPanel));
+        EcBlockUi.ShadeCard(cpu,CpuEntry);
 
         // 读数直接更新新版单元格。未提供的指标整格折叠。
         var snapshot = new UniformGrid { Columns = 3, Margin = new Thickness(0,0,0,6) };

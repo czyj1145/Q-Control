@@ -997,7 +997,8 @@ public partial class PerfView : UserControl
         var hasAmd = isAmd && p.AmdSupported;
         CpuEntry.Visibility = hasPl || hasVolt || hasAmd ? Visibility.Visible : Visibility.Collapsed;
         CpuCfgSwitch.IsOn = p.CpuEnabled;
-        // 「这块现在不能用」= 总开关关掉 **或 ThrottleStop 在跑** ⇒ 整块变灰（含总开关）。
+        // 「这块现在不能用」= 总开关关掉或 ThrottleStop / XTU 在跑 ⇒ 调校区变灰；
+        // 整卡（含总开关）只在外部工具接管时置灰。
         // ⚠️ 2026-11-29 用户两次要求过这一条（「TS 接管时 CPU 配置怎么没变灰」）：
         //    TS 守着同一批 MSR，开着的时候这里能点、能切、改完几秒被它打回去 ——
         //    "看着能操作、其实一定失败"比一片灰更误导。卡头那颗红色「TS 接管」标签照旧
@@ -1007,6 +1008,8 @@ public partial class PerfView : UserControl
         //    界面上看不见窗口，但每次它应用配置 / 系统恢复都会把我们的写入改回去。
         var xtuOn = p.XtuRunning;
         var locked = p.TsRunning || p.XtuRunning;
+        // 只有外部工具接管时才整卡置灰（含标题栏与开关）；仅总开关关闭时只灰下面的调校区，开关那栏保持可点。
+        CpuEntry.IsEnabled = !locked;
         // ⚠️ TS / XTU 在跑 ⇒ 连「详细 ›」也不让点（2026-11-29 21:34 用户：「改成详细也不能点」，
         //    推翻当天早些时候"别拦门、进去看看"的那条）：进去看到的每个控件都是灰的，
         //    放人进去只是白跑一趟。总开关关掉同款处理。XTU 与 TS 口径一致。
