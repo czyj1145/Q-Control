@@ -77,6 +77,13 @@ public partial class AboutView
     private TextBlock? _profileName, _profileInfo, _profileId, _product, _verification;
     private KvRow[]? _diagnosticRows;
 
+    private static void TintReading(KvRow row, string brush)
+    {
+        if (Equals(row.Value.Tag,brush)) return;
+        row.Value.Tag = brush;
+        row.Value.SetResourceReference(TextBlock.ForegroundProperty,brush);
+    }
+
     internal void UpdateProfile(StatusDto? status)
     {
         if (_profileName == null || _profileInfo == null) return;
@@ -109,6 +116,13 @@ public partial class AboutView
             {
                 true => Loc.T("已开启"), false => Loc.T("已关闭"), _ => null
             });
+            TintReading(rows[3],status?.Gpu?.Available == true ? "OkBrush" : "DimBrush");
+            TintReading(rows[4],yielded || device?.MachineTrusted != true || device.Caps?.EcRead != true
+                ? "WarnBrush" : ec?.LinkState == "open" ? "HotBrush"
+                : ec?.LinkState == "ok" && !unavailable ? "OkBrush" : "WarnBrush");
+            TintReading(rows[5],ec?.LinkFails > 0 ? "WarnBrush" : "OkBrush");
+            TintReading(rows[8],yielded ? "WarnBrush" : unavailable ? "HotBrush" : "OkBrush");
+            TintReading(rows[9],status?.EcWrites == true ? "AccBrush" : "DimBrush");
         }
         _profileId!.Text = device?.Id;
         _profileId.ToolTip = device?.Id;
@@ -371,7 +385,13 @@ public partial class AboutView
             "界面进程中 .NET 对象占用的估算内存，可能包含尚未回收的对象。不含原生资源。");
         var threads = Diagnostic(memory,"前台线程数",
             "界面进程当前拥有的线程数量，包括正在运行和等待的线程。");
-        combined.Value.SetResourceReference(TextBlock.ForegroundProperty,"AccBrush");
+        var handles = Diagnostic(memory,"前台句柄数",
+            "界面进程当前打开的系统对象句柄数量，包括文件、事件等。");
+        TintReading(_diagnosticRows[6],"WarnBrush");
+        TintReading(_diagnosticRows[7],"HotBrush");
+        TintReading(combined,"OkBrush");
+        TintReading(privateWorking,"AccBrush");
+        TintReading(backendWorking,"Acc2Brush");
         combined.Value.FontSize = 16;
         var sample = Note("");
         sample.ToolTip = Loc.T("界面进程 ID 和本次采样时间。点击刷新诊断可重新读取。");
@@ -396,6 +416,7 @@ public partial class AboutView
             privateBytes.Set($"{process.PrivateMemorySize64 / 1048576.0:F1} MiB");
             heap.Set($"{GC.GetTotalMemory(false) / 1048576.0:F1} MiB");
             threads.Set(process.Threads.Count.ToString());
+            handles.Set(process.HandleCount.ToString());
             sample.Text = $"PID {process.Id}  ·  {DateTime.Now:HH:mm:ss}";
         }
         Button Command(string name,RoutedEventHandler? click=null)
