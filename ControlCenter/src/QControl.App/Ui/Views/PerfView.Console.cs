@@ -87,8 +87,9 @@ public partial class PerfView
     {
         CpuStateBox = new() { Style = layout.Style("CardTag") };
         CpuState = Note(Loc.TKey("X0011"));
-        TsTag = new() { Style = layout.Style("CardTag"), ToolTip = Loc.TKey("X0201"), Visibility = Visibility.Collapsed };
+        TsTag = new() { Style = layout.Style("CardTagHot"), ToolTip = Loc.TKey("X0201"), Visibility = Visibility.Collapsed };
         TsTagText = Note("");
+        TsTagText.SetResourceReference(TextBlock.ForegroundProperty, "HotBrush");
         PerfState = Note(Loc.TKey("X0011"));
         EcBlockNote = Note("");
         EcBlockNote.Visibility = Visibility.Collapsed;
@@ -154,7 +155,7 @@ public partial class PerfView
         var plans = layout.Section(Loc.T("Windows 电源计划"),Icons.Power,FollowPlanRow,PlansHost);
         CpuEntry.Children.Add(Inline(CpuEntryLabel,CpuCfgSwitch));
         CpuPanel.IsEnabled = false;
-        var risk = Note(Loc.T("功耗和电压调整可能导致死机、重启或数据丢失。请小幅调整并验证稳定性。"));
+        var risk = Note(Loc.T("功耗与电压调整有风险：PL1/PL2 设得过高或欠压过多可能导致死机、重启或数据丢失。滑块上限是寄存器允许值，不等于本机能长期稳定 —— 小步试探，异常立刻复位，风险自担。"));
         risk.SetResourceReference(TextBlock.ForegroundProperty,"WarnBrush");
         CpuState.Margin = TsTagText.Margin = new Thickness(0);
         CpuState.FontSize = TsTagText.FontSize = 12;

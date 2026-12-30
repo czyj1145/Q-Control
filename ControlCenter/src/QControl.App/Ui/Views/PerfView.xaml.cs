@@ -960,7 +960,7 @@ public partial class PerfView : UserControl
 
         SyncCpuState(p);
 
-        // 卡片右上角那个橙色「TS / XTU 接管」标签：只要对方在跑就点亮（哪怕 MSR 也读不到，
+        // 卡片右上角那个红色「TS / XTU 接管」标签：只要对方在跑就点亮（哪怕 MSR 也读不到，
         // 那更该让人知道页面上少的那两块是被谁拿走的）。同时运行的兼容，不是依赖。
         var tagOn = p.TsRunning || p.XtuRunning;
         var tsTag = tagOn ? Visibility.Visible : Visibility.Collapsed;
@@ -1000,7 +1000,7 @@ public partial class PerfView : UserControl
         // 「这块现在不能用」= 总开关关掉 **或 ThrottleStop 在跑** ⇒ 整块变灰（含总开关）。
         // ⚠️ 2026-11-29 用户两次要求过这一条（「TS 接管时 CPU 配置怎么没变灰」）：
         //    TS 守着同一批 MSR，开着的时候这里能点、能切、改完几秒被它打回去 ——
-        //    "看着能操作、其实一定失败"比一片灰更误导。卡头那颗橙色「TS 接管」标签照旧
+        //    "看着能操作、其实一定失败"比一片灰更误导。卡头那颗红色「TS 接管」标签照旧
         //    说明原因，灰只表示"现在改不了"，不表示这块废了。
         var tsOn = p.TsRunning;
         // ⚠️ Intel XTU 与 TS 是同一类"另一个主人"：它运行期间按自己的设定改写功耗墙与偏移，
