@@ -13,6 +13,8 @@ public interface ICpuTuningHost
     CpuProfile? IntelProfile(string key);
     AmdCpuProfile? AmdProfile(string key);
     bool AlreadyApplied(string key);
+    /// <summary>硬件此刻是否仍符合这套配置（外部程序改写 / 睡眠后固件重写 ⇒ false）。</summary>
+    bool StillApplied(string key);
     void MarkApplied(string key);
     void MarkFailed(string error);
     void CaptureFirmwareBaseline();
@@ -56,6 +58,8 @@ public sealed class CpuTuningSequence
     private readonly long _retryMs;
     private bool _prepared;
     private long _retryAt;
+    /// <summary>上一拍因 TS / XTU / 供电暂停等外部占用而被挡住 —— 恢复后必须重新核对硬件。</summary>
+    private bool _wasBlocked;
 
     public CpuTuningSequence(ICpuTuningHost host, Func<long>? now = null, long retryMs = 30_000)
     {
@@ -112,15 +116,32 @@ public sealed class CpuTuningSequence
             {
                 // AMD 关总开关期间仍要把残留 EC 覆盖交回固件，这是安全动作，不是配置重放。
                 if (trigger == CpuTuningTrigger.Tick) _host.OnDisabledTick();
+                _wasBlocked = false;
                 return CpuTuningResult.Disabled;
             }
 
-            if (!_host.WriteAllowed) return CpuTuningResult.Conflict;
+            // TS / XTU 在场（或 AMD 供电暂停）时一个字节都不写；它们退出 / 恢复后
+            // 立刻清掉「已套用」与退避，让下一拍重新核对硬件 —— 否则 AlreadyApplied
+            // 会一直短路，对方留在 MSR 里的值再也回不到我们选中的那套配置。
+            if (!_host.WriteAllowed)
+            {
+                _wasBlocked = true;
+                _retryAt = 0;
+                return CpuTuningResult.Conflict;
+            }
+            if (_wasBlocked)
+            {
+                _wasBlocked = false;
+                _retryAt = 0;
+                _host.MarkApplied(string.Empty);
+            }
 
             var key = _host.ActiveKey;
             if (trigger == CpuTuningTrigger.Tick)
             {
-                if (_host.AlreadyApplied(key)) return CpuTuningResult.NoChange;
+                // 不只是 TS/XTU：任何外部程序（BIOS/DPTF、其它调校工具）改过 MSR，
+                // 或睡眠后固件重写过，只要硬件不再符合这一套就在退避允许时重放。
+                if (_host.AlreadyApplied(key) && _host.StillApplied(key)) return CpuTuningResult.NoChange;
                 if (_now() < _retryAt) return CpuTuningResult.NoChange;
             }
 

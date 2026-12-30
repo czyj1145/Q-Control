@@ -527,6 +527,49 @@ public sealed partial class AppState
 
         public bool AlreadyApplied(string key) => _s._cpuApplied == key;
 
+        /// <summary>
+        /// 硬件此刻是否仍符合这套配置（TS/XTU 改写、别的程序接管、睡眠后固件重写都会让它变 false）。
+        /// 墙与电压都用写入侧同一套位级判据；读不到通道时当"没证据证明被改过"，不反复撞硬件。
+        /// AMD 的覆盖核对由 AmdBaseline / OnDisabledTick 自己的链路负责，不在这里重复读 EC/SMU。
+        /// </summary>
+        public bool StillApplied(string key)
+        {
+            if (_s.IsAmdPlatform) return true;
+            var plan = CpuTuningPlan.Build(_s.CpuConfigFor(key), null, false, enabled: true);
+            if (!plan.NeedsMsrWrite) return true;
+
+            var wall = QControl.Hal.Msr.PkgPowerLimitMsr.Read();
+            var volt = QControl.Hal.Msr.FivrOffset.ReadAll();
+            if (wall is null && volt is null) return true;
+
+            if (plan.Pl1W is { } p1 && plan.Pl2W is { } p2 && wall is { Locked: false } open)
+            {
+                var w1 = QControl.Core.Power.CpuPowerLimit.ClampPl1(p1, open.Pl1Watts);
+                var w2 = QControl.Core.Power.CpuPowerLimit.ClampPl2(p2, open.Pl2Watts);
+                if (QControl.Hal.Msr.PkgPowerLimitMsr.NeedsWrite(open, w1, w2)) return false;
+            }
+
+            if (volt is { } nowV)
+            {
+                foreach (var w in plan.Voltages)
+                {
+                    var plane = w.Plane switch
+                    {
+                        CpuVoltagePlane.Core => QControl.Hal.Msr.FivrPlane.Core,
+                        CpuVoltagePlane.Cache => QControl.Hal.Msr.FivrPlane.Cache,
+                        CpuVoltagePlane.Gt => QControl.Hal.Msr.FivrPlane.Gt,
+                        CpuVoltagePlane.GtUnslice => QControl.Hal.Msr.FivrPlane.GtUnslice,
+                        CpuVoltagePlane.Sa => QControl.Hal.Msr.FivrPlane.Sa,
+                        CpuVoltagePlane.ECache => QControl.Hal.Msr.FivrPlane.ECache,
+                        _ => throw new ArgumentOutOfRangeException(nameof(w.Plane)),
+                    };
+                    if (!QControl.Core.Power.CpuVoltageLimit.AlreadyAt(nowV.Of(plane), w.MilliVolts))
+                        return false;
+                }
+            }
+            return true;
+        }
+
         public void MarkApplied(string key)
         {
             lock (_s._cpuGate)
@@ -597,7 +640,22 @@ public sealed partial class AppState
         }
 
         // 不持 _cpuGate 调串行入口：入口内部会拿这把锁，持锁进去会形成反向等待。
-        _cpuTuning.Apply(CpuTuningTrigger.Switch);
+        var applyResult = _cpuTuning.Apply(CpuTuningTrigger.Switch);
+        if (applyResult == CpuTuningResult.Conflict)
+        {
+            // TS / XTU 在场（或 AMD 供电暂停）期间：保留新选择，对方退出后由采样拍自动重放。
+            // 不能回滚、也不能报「硬件未确认生效」—— 那会丢掉用户的选择，还把接管误说成切换失败。
+            var pending = CpuLimitState();
+            pending["pending"] = true;
+            pending["pending_reason"] = Truthy(pending["ts_running"])
+                ? Loc.T("ThrottleStop 正在运行：它按自己的设定持续守着功耗墙与偏移电压，本页这两项暂时改不了。退出 ThrottleStop 后自动恢复。")
+                : Truthy(pending["xtu_running"])
+                    ? Loc.T("Intel XTU 正在运行：它会在应用配置或系统恢复时改写功耗墙与偏移电压，")
+                      + Loc.T("本页这两项暂时改不了。退出 XTU 后自动恢复。")
+                    : Loc.T("当前供电条件暂停 CPU 写入，恢复后自动套用所选配置");
+            Console.WriteLine(Loc.T("[cpu] 已记住所选配置，外部接管解除后自动套用：") + Str(pending["pending_reason"]));
+            return pending;
+        }
 
         lock (_cpuGate)
         {

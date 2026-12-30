@@ -2498,6 +2498,8 @@
     "照常保留 {0}，开机继续重放": "keeping {0} as usual and continuing replay at boot",
     "[cpu] 重放跳过：ThrottleStop 正在运行（功耗墙与电压由它接管，我们一个字节都不写）": "[cpu] replay skipped: ThrottleStop is running (it controls power limits and voltage; we write nothing)",
     "[cpu] 重放跳过：Intel XTU 正在运行（功耗墙与偏移电压由它接管，我们一个字节都不写）": "[cpu] replay skipped: Intel XTU is running (it controls power limits and voltage offsets; we write nothing)",
+    "[cpu] 已记住所选配置，外部接管解除后自动套用：": "[cpu] selected profile saved; it will be applied automatically once external control ends: ",
+    "当前供电条件暂停 CPU 写入，恢复后自动套用所选配置": "CPU writes are paused by the current power condition; the selected profile will be applied automatically when it recovers",
     "[pawnio] 设备节点不在，且没有驱动包可重建：": "[pawnio] device node absent and no driver package to rebuild:",
     "[pawnio] 驱动已就位（Root\\PawnIO），重试打开设备": "[pawnio] driver present (Root\\PawnIO); retrying device open",
     "[pawnio] 驱动仍不可用（装不上只是少几项读数）": "[pawnio] driver still unavailable (failure to install only hides a few readings)",
