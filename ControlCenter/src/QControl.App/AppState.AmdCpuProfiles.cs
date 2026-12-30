@@ -179,6 +179,9 @@ public sealed partial class AppState
 
         lock (_amdLiveGate)
         {
+            // 读硬件期间若有写入 / 用户点重读调用了 InvalidateAmdLive，别用旧时间戳
+            // 把它的重置覆盖掉（否则刚写入后的 30 秒静默期会被这次并发核对缩短）。
+            if (_amdVerifyAt > now) return true;
             _amdVerifyAt = now;
             _amdVerified = ok;
         }
@@ -222,8 +225,11 @@ public sealed partial class AppState
         return null;
     }
 
-    /// <summary>切总开关：开 = 立刻套用当前那套；关 = 把 EC 覆盖交回固件默认（失败会持续重试）。</summary>
-    private void SetAmdCpuConfigEnabled(bool enabled)
+    /// <summary>
+    /// 切总开关：开 = 立刻套用当前那套；关 = 把 EC 覆盖交回固件默认（失败会持续重试）。
+    /// 返回非 null 表示这次显式套用的结果（仅 enabled=true 时），供界面说明为何暂时未生效。
+    /// </summary>
+    private CpuTuningResult? SetAmdCpuConfigEnabled(bool enabled)
     {
         if (enabled)
         {
@@ -236,8 +242,7 @@ public sealed partial class AppState
                 _amdOffChecked = false;
             }
             // 与切套 / 开机 / 唤醒共用同一条串行入口，不持 _cpuGate 进去。
-            _cpuTuning.Apply(CpuTuningTrigger.Enable);
-            return;
+            return _cpuTuning.Apply(CpuTuningTrigger.Enable);
         }
 
         lock (_cpuGate)
@@ -249,7 +254,7 @@ public sealed partial class AppState
             if (!AmdPptSupported)
             {
                 _amdReleasePending = false;
-                return;
+                return null;
             }
             try
             {
@@ -259,7 +264,7 @@ public sealed partial class AppState
                     _amdReleaseRetryAt = Environment.TickCount64 + AmdReleaseRetryMs;
                     Console.Error.WriteLine(Loc.T("[cpu] 总开关已关闭，但未释放 AMD EC 覆盖：") + blocked
                                             + Loc.T("（之后自动重试，期间不重放配置）"));
-                    return;
+                    return null;
                 }
                 if (!ReleaseAmdOverrides(out var apmd))
                 {
@@ -267,7 +272,7 @@ public sealed partial class AppState
                     _amdReleaseRetryAt = Environment.TickCount64 + AmdReleaseRetryMs;
                     Console.Error.WriteLine(Loc.T("[cpu] 总开关已关闭，但 AMD EC 覆盖未完全交回")
                                             + Loc.T("（之后自动重试，期间不重放配置）"));
-                    return;
+                    return null;
                 }
                 _amdReleasePending = false;
                 CpuPowerBoot.SaveAmd(null, null, null);
@@ -284,6 +289,7 @@ public sealed partial class AppState
                 Console.Error.WriteLine(Loc.T("[cpu] 总开关已关闭，交回固件失败：") + e.Message
                                         + Loc.T("（之后自动重试，期间不重放配置）"));
             }
+            return null;
         }
     }
 
@@ -396,6 +402,10 @@ public sealed partial class AppState
         for (var i = 0; i < 40; i++)
         {
             if (AmdCpuPowerState().BlockReason is { } powerBlocked) return (false, powerBlocked);
+            // 回读期间原厂或外部调校工具可能启动：每 0.5 秒复查一次闸门，命中立即让路。
+            // ReadLimits 等 Global\Access_PCI 最多 2 秒，40 次不复查最坏会卡住采样线程 80 秒，
+            // 还会把"让路"误报成"SMU 未在 2 秒内确认本套配置"。
+            if (i % 10 == 0 && AmdWriteBlockedReason() is { } blockedNow) return (false, blockedNow);
             if (AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } x)
             {
                 samples.Add(x);
@@ -484,6 +494,9 @@ public sealed partial class AppState
             for (var i = 0; i < 40; i++)
             {
                 if (AmdCpuPowerState().BlockReason is { } powerBlocked) throw new IOException(powerBlocked);
+                // 释放途中原厂或外部工具接管时立即中止，交给调用方的 pending 重试，
+                // 避免与对方争抢 SMU 通道直到 40 次等待全部超时。
+                if (i % 10 == 0 && AmdWriteBlockedReason() is { } laterBlocked) throw new IOException(laterBlocked);
                 Thread.Sleep(50);
                 if (AmdDragonRangePower.ReadLimits(AmdPptProfile).Limits is { } x && ok(x)) return;
             }

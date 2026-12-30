@@ -114,8 +114,17 @@ public sealed partial class AppState
 
         if (IsAmdPlatform)
         {
-            SetAmdCpuConfigEnabled(enabled);
-            return CpuLimitState();
+            var applied = SetAmdCpuConfigEnabled(enabled);
+            var state = CpuLimitState();
+            // 开关打开却被原厂 / 外部调校工具 / 供电挡住时，明确回报"已记住、解除后自动套用"，
+            // 避免界面显示开关已开、硬件却一直没生效且没有任何原因。
+            if (enabled && applied == CpuTuningResult.Conflict
+                && AmdWriteBlockedReason() is { } blocked)
+            {
+                state["pending"] = true;
+                state["pending_reason"] = blocked;
+            }
+            return state;
         }
 
         if (enabled)
