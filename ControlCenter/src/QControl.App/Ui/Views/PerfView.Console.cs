@@ -80,7 +80,7 @@ public partial class PerfView
         DockPanel.SetDock(controls,Dock.Right);
         row.Children.Add(controls);
         row.Children.Add(Row((1.37,Note(Loc.T(label))),(1,slider)));
-        return row;
+        return EcBlockUi.Shade(row,slider);
     }
 
     private void InitializeConsole(ConsoleLayout layout)
@@ -142,7 +142,7 @@ public partial class PerfView
         AutoHost.Margin = new Thickness(0,0,6,0);
         BrightBlock.Margin = new Thickness(18,0,0,0);
         var mode = layout.Section(Loc.T("系统性能模式"),Icons.Perf,PerfState,EcBlockNote,
-            EcBlockUi.Shade(ModesHost,ModesHost),ModesNote,Row((1,AutoHost),(1,BrightBlock)));
+            EcBlockUi.Shade(ModesHost,ModesHost),ModesNote,Row((1,AutoHost),(1,EcBlockUi.Shade(BrightBlock,BrightSlider))));
         RebootRow.Child = Pair(RebootText,RebootCancel);
         GfxBlock.Children.Add(GfxHost);
         GfxBlock.Children.Add(RebootRow);
@@ -159,7 +159,8 @@ public partial class PerfView
         risk.SetResourceReference(TextBlock.ForegroundProperty,"WarnBrush");
         CpuState.Margin = TsTagText.Margin = new Thickness(0);
         CpuState.FontSize = TsTagText.FontSize = 12;
-        var cpu = layout.Section(Loc.T("CPU 功耗与欠压"),Icons.Cpu,Inline(CpuStateBox,TsTag,CpuEntry),CpuPanel,risk);
+        var cpu = layout.Section(Loc.T("CPU 功耗与欠压"),Icons.Cpu,
+            Inline(CpuStateBox,TsTag,EcBlockUi.Shade(CpuEntry,CpuCfgSwitch)),EcBlockUi.Shade(CpuPanel,CpuPanel),risk);
 
         // 读数直接更新新版单元格。未提供的指标整格折叠。
         var snapshot = new UniformGrid { Columns = 3, Margin = new Thickness(0,0,0,6) };
@@ -222,7 +223,7 @@ public partial class PerfView
         OcNow.TextAlignment = TextAlignment.Right;
         var oc = layout.Section(Loc.T("显卡超频与实时状态"),Icons.Oc,Inline(OcStateBox,OcNameBox),
             OcLive,OffsetRow("核心偏移",OcCoreSlider,OcCoreValue),OffsetRow("显存偏移",OcMemSlider,OcMemValue),
-            OcNow,actions,automatic,disclaimer);
+            OcNow,EcBlockUi.Shade(Column(actions,automatic),OcAutoSwitch),disclaimer);
         CpuPanel.Margin = new Thickness(0,8,0,6);
         OcLive.Margin = new Thickness(0,8,0,8);
         OcCoreValue.FontWeight = OcMemValue.FontWeight = FontWeights.SemiBold;

@@ -88,10 +88,11 @@ internal partial class CpuTuningPanel
         Limit(Pl1Panel,"PL1 持续功耗",Pl1Slider,Pl1Value);
         Limit(Pl2Panel,"PL2 短时功耗",Pl2Slider,Pl2Value);
         Pl2Panel.Children.Add(Pl2Warn);
-        var limits = Row((1,Well(Pl1Panel)),(1,Well(Pl2Panel)));
-        AmdBlock.Children.Add(Row((1,Well(Column(Pair(Note("SPL"),SplValue),SplSlider))),
-            (1,Well(Column(Pair(Note("SPPT"),SpptValue),SpptSlider))),
-            (1,Well(Column(Pair(Note("FPPT"),FpptValue),FpptSlider)))));
+        var limits = Row((1,EcBlockUi.Shade(Well(Pl1Panel),Pl1Slider)),(1,EcBlockUi.Shade(Well(Pl2Panel),Pl2Slider)));
+        FrameworkElement AmdLimit(string name,TextBlock value,Slider slider) =>
+            EcBlockUi.Shade(Well(Column(Pair(Note(name),value),slider)),slider);
+        AmdBlock.Children.Add(Row((1,AmdLimit("SPL",SplValue,SplSlider)),
+            (1,AmdLimit("SPPT",SpptValue,SpptSlider)),(1,AmdLimit("FPPT",FpptValue,FpptSlider))));
         AmdBlock.Children.Add(AmdWarn);
         VoltSection.Children.Add(BiosLine);
         var range = Pair(Note(Loc.T("电压偏移范围")),Value($"{CpuVoltageLimit.Min} – {CpuVoltageLimit.Max} mV"));
@@ -104,7 +105,7 @@ internal partial class CpuTuningPanel
         EditBlock.Children.Add(VoltSection);
         EditBlock.Children.Add(Inline(RetryButton,ApplyButton,ResetButton));
         layout.Scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
-        layout.Scroll.Content = Column(_profiles,EditBlock,StateLine);
+        layout.Scroll.Content = Column(_profiles,EcBlockUi.Shade(EditBlock,EditBlock),StateLine);
     }
 
     private static TextBlock Warning(double gap) => new()

@@ -116,6 +116,7 @@ public partial class SettingsView : UserControl
             Loc.T("风扇、性能模式、键盘背光、显卡模式都靠 EC 命令下发；关掉后只读不写"), _ecSwitch);
         _ecDesc = ecRow.Desc;
         EcRows.Children.Add(ecRow.Root);
+        EcBlockUi.ShadeCard(ecRow.Root,_ecSwitch);
 
         // ---------------- 独立灯珠（Logo / 尾灯）**没有设置项** ----------------
         // 2026-11-18 用户要求撤掉，"自动 / 强制开 / 关"三态已删除：

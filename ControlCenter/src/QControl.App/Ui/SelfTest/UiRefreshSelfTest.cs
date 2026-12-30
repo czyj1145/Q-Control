@@ -186,6 +186,19 @@ internal static class UiRefreshSelfTest
                 window.UpdateLayout();
                 Require("30%","70%","50%","54%","Fn + Esc");
                 var controls = PageControls(page).ToArray();
+                var shortcuts = controls.OfType<Button>().Where(b => b.Template?.FindName("Veil",b) is Border).ToArray();
+                if (shortcuts.Length != 6) throw new InvalidOperationException("快捷控制遮罩缺失");
+                foreach (var button in shortcuts)
+                {
+                    var enabled = button.IsEnabled;
+                    button.IsEnabled = false;
+                    window.UpdateLayout();
+                    var veil = (Border)button.Template.FindName("Veil",button);
+                    if (!veil.IsVisible || veil.RenderSize != button.RenderSize ||
+                        veil.TranslatePoint(new Point(),button) != new Point())
+                        throw new InvalidOperationException("快捷控制遮罩未对齐");
+                    button.IsEnabled = enabled;
+                }
                 var trend = controls.OfType<TrendSurface>().Single();
                 CheckTrendWindow(trend);
                 foreach (int count in new[] { 65, 1, 0, 33 })
@@ -262,6 +275,8 @@ internal static class UiRefreshSelfTest
                 renderPower.Invoke(performance,[power]);
                 window.UpdateLayout();
                 if (!performance.TsTag.IsVisible) throw new InvalidOperationException("未显示 TS 接管");
+                if (!EcBlockUi.GetShaded(panel) || !EcBlockUi.GetShaded(performance.CpuEntry))
+                    throw new InvalidOperationException("TS 接管后 CPU 配置区域未置灰");
                 if (!panel.StateLine.IsVisible ||
                     panel.StateLine.TranslatePoint(new Point(),panel).Y -
                     panel.ResetButton.TranslatePoint(new Point(0,panel.ResetButton.ActualHeight),panel).Y < 9)
@@ -273,7 +288,7 @@ internal static class UiRefreshSelfTest
                 foreach (var key in new[] { "c2", "c3", "c1" })
                 {
                     renderPower.Invoke(performance,[power with { TsRunning=false,CpuEnabled=true,ActiveConfig=key }]);
-                    if (performance.CpuPanel.DisplayedConfig != key || !performance.CpuPanel.IsEnabled)
+                    if (performance.CpuPanel.DisplayedConfig != key || !performance.CpuPanel.IsEnabled || EcBlockUi.GetShaded(panel))
                         throw new InvalidOperationException("CPU 配置未同步到 " + key);
                 }
                 break;

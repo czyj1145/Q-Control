@@ -176,11 +176,12 @@ public partial class SysView : UserControl
 
             var row = i / 2;
             var col = i % 2;
-            Grid.SetRow(box, row);
-            Grid.SetColumn(box, col);
+            var region = EcBlockUi.Shade(box,box);
+            Grid.SetRow(region, row);
+            Grid.SetColumn(region, col);
             var bottom = row < rows - 1 ? 12 : 0;
             box.Margin = col == 0 ? new Thickness(0, 0, 6, bottom) : new Thickness(6, 0, 0, bottom);
-            SliderGrid.Children.Add(box);
+            SliderGrid.Children.Add(region);
             _cfgSliders.Add((box, value, slider, spec));
 
             // 悬停说明：Hint 非空才挂。
