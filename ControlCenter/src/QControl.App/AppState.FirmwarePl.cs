@@ -103,22 +103,38 @@ public sealed partial class AppState
     }
 
     /// <summary>
-    /// 关闭 CPU 配置 / 恢复出厂时交回固件侧的一对墙：
-    /// 完整固件墙（档案 / 开机观测）优先；没有就用**当刻 MCHBAR 动态 PL1/PL2** 折算的交回目标。
+    /// 关闭 CPU 配置 / 恢复出厂时交回固件侧的一对墙：从完整固件墙、当刻 MCHBAR 动态墙、
+    /// 当前 MSR 三者逐项取上包（见 <see cref="CpuFirmwarePl.RestorePair"/>）。
     ///
+    /// <para>
+    /// 为什么取上包而不是简单写回开机快照：本机 BIOS 开机写进 `0x610` 的值与档位无关，
+    /// 但别的机型可能按开机档位写 —— 若开机正好在办公档，快照就是低档值，直接写回会把
+    /// MSR 钉成切到高档位后的新瓶颈。取三者上包后，MSR 永远不低于固件基线与当刻 DPTF 上限，
+    /// 实际限制始终由固件/DPTF 中更严的一方决定，不必等一次干净开机。
+    /// </para>
+    /// <para>
     /// ⚠️ 动态值只作这一刻的交回目标，**不写进 stock-pl.json 冒充固件墙观测** ——
     ///    它随系统档位漂移（本机 35 / 55 / 110 + 157），不是与档位无关的静态基线。
-    ///    交回后 MSR 不低于当刻动态上限，实际限制立刻由 DPTF 决定，不必等一次干净开机。
-    ///    动态墙未启用 / 读不到 ⇒ null，调用方退回只交回 MCHBAR PL2、不猜 PL1。
+    ///    静态基线与动态墙都读不到 ⇒ null，调用方退回只交回 MCHBAR PL2、不猜 PL1。
+    /// </para>
     /// </summary>
     public (int Pl1, int Pl2)? FirmwareRestorePair()
     {
-        if (FirmwarePl() is { } full) return full;
-        if (QControl.Hal.Msr.MchBarPowerLimit.Read() is not { Pl1Enabled: true, Pl2Enabled: true } live)
-            return null;
+        var full = FirmwarePl();
+        var live = QControl.Hal.Msr.MchBarPowerLimit.Read();
+        var dyn = live is { Pl1Enabled: true, Pl2Enabled: true } l
+                  && CpuFirmwarePl.IsPlausible(l.Pl1Watts, l.Pl2Watts)
+            ? (l.Pl1Watts, l.Pl2Watts)
+            : ((int Pl1, int Pl2)?)null;
+        var basePair = full ?? dyn;
+        if (basePair is null) return null;
+
         var now = QControl.Hal.Msr.PkgPowerLimitMsr.Read();
-        return CpuFirmwarePl.RestorePair((live.Pl1Watts, live.Pl2Watts),
-            now is { } m ? (m.Pl1Watts, m.Pl2Watts) : null);
+        var nowPair = now is { } m ? (m.Pl1Watts, m.Pl2Watts) : ((int Pl1, int Pl2)?)null;
+        var raised = dyn is { } d
+            ? CpuFirmwarePl.RestorePair(basePair.Value, d)
+            : basePair;
+        return raised is { } r ? CpuFirmwarePl.RestorePair(r, nowPair) : null;
     }
 
     /// <summary>采一次 MCHBAR 固件 PL2 并记进 stock-pl.json（只记观测，不写硬件）。</summary>
