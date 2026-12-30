@@ -554,6 +554,8 @@ public static partial class PowerPlans
                 // 这几路**已经写进硬件了**（不会因为整体报错而回滚），界面必须知道
                 ["volt_written"] = wroteAnyVolt,
                 ["volt_applied"] = done.Count > 0 ? string.Join(" / ", done) : null,
+                ["undervolt_blocked"] = voltError?.Contains(
+                    QControl.Hal.Msr.FivrOffset.ProtectionErrorTag, StringComparison.OrdinalIgnoreCase) == true,
                 ["error"] = (wroteAnyVolt ? Loc.T($"部分电压已生效（{string.Join(" / ", done)}），") : "")
                             + voltError,
             };

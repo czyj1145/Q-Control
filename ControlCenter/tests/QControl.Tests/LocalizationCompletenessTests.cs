@@ -57,6 +57,18 @@ public class LocalizationCompletenessTests
         Assert.True(missing.Count == 0, "en.json keys 缺少：" + string.Join(", ", missing));
     }
 
+    [Fact]
+    public void 欠压被拒的提示在英文里保留可识别的保护标记()
+    {
+        const string zh = "写后读回不一致（写 {0} mV，读回 {1} mV）：CPU 未接受电压偏移，"
+                          + "可能被 BIOS 的 Undervolt Protection 或 Windows 内存完整性 / Hyper-V 阻止；"
+                          + "功耗墙调整不受影响。";
+        var en = Loc.TranslateIn(UiLanguage.En,
+            string.Format(System.Globalization.CultureInfo.InvariantCulture, zh, -10, 0));
+        Assert.Contains("Undervolt Protection", en, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("写后读回", en);
+    }
+
     private static JsonDocument LoadEn()
         => JsonDocument.Parse(File.ReadAllText(
             RepoPaths.In("ControlCenter", "src", "QControl.Core", "Localization", "en.json")));

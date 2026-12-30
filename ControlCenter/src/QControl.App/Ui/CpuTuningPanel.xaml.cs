@@ -50,6 +50,9 @@ internal partial class CpuTuningPanel : UserControl
     /// <summary>当前这组控件能不能改（总开关 / TS / 通道状态），由 ApplyLockState 维护。</summary>
     private bool _canEdit;
 
+    /// <summary>本次运行已确认 CPU 拒收 FIVR 欠压写入（固件欠压保护 / Windows 虚拟化）：停用六路偏移，功耗墙仍可调。</summary>
+    private bool _undervoltBlocked;
+
     /// <summary>
     /// 上一次回填到滑块上的值（= 这一拍的基线）。「应用」只提交**偏离基线**的字段，
     /// 免得"只改 PL1、顺手把当前 MSR 里的六路欠压一起写成我们的配置"
@@ -625,23 +628,27 @@ internal partial class CpuTuningPanel : UserControl
         var wallSaved = _pl1 is not null && _pl2 is not null;   // 只影响下面那句文案
         Pl1Slider.IsEnabled = _canEdit && hasWallBase;
         Pl2Slider.IsEnabled = _canEdit && hasWallBase;
+        foreach (var (plane, _, _) in VoltPlanes)
+            if (_voltSliders.TryGetValue(plane, out var slider))
+                slider.IsEnabled = _canEdit && !_undervoltBlocked;
 
         EditBlock.IsEnabled = _canEdit;
         ResetButton.IsEnabled = _canEdit && !_busy;
 
-        // 通道完全可读（MSR 有值 + MCHBAR 的 PL2 也读到）时不显示重试；否则给一个手动入口。
+        // 通道完全可读（MSR 有值 + MCHBAR 的 PL2 也读到）时不显示重试；
+        // 欠压被拒时例外：留一个手动入口供解除限制后重新检测。
         var msrOk = p.PlAvailable || p.VoltAvailable;
         var channelReadable = msrOk && p.MmioPl2 is not null;
-        RetryButton.Visibility = channelReadable ? Visibility.Collapsed : Visibility.Visible;
+        RetryButton.Visibility = channelReadable && !_undervoltBlocked ? Visibility.Collapsed : Visibility.Visible;
         RetryButton.IsEnabled = !_busy;
 
         // 常态不占地方；只有"这条通道现在不按你的安排走"时才占一行说明
         // 配置没存过墙不再占这一行：数值旁已经标了「固件」，那是一句信息、不是故障。
-        // 只有"现在这条通道不按你的安排走"（TS 接管 / 总开关关 / 读不到）才露脸。
+        // 只有"现在这条通道不按你的安排走"（TS 接管 / 总开关关 / 读不到 / 欠压被禁）才露脸。
         // 固件（DPTF）上限低于这套设的 PL1 时，这一行必须露脸：否则界面写着 110 W、
         // CPU 实际只跑 55 W，用户只会得出「PL1 设了不生效」的结论（2026-12-18 反馈）。
         var capped = p.DptfPl1 is { } capNow && _basePl1 is { } setPl1 && setPl1 > capNow;
-        StateLine.Visibility = locked || !p.CpuEnabled || !hasWallBase || !msrOk || capped
+        StateLine.Visibility = locked || !p.CpuEnabled || !hasWallBase || !msrOk || capped || _undervoltBlocked
             ? Visibility.Visible : Visibility.Collapsed;
         if (tsOn)
             StateLine.Text = Loc.T("ThrottleStop 正在运行：功耗墙与偏移电压由它接管 —— 下面显示的是你这一套配置自己存的值，")
@@ -652,6 +659,9 @@ internal partial class CpuTuningPanel : UserControl
                              + Loc.T("想在这里调，先退出 XTU。");
         else if (!p.CpuEnabled)
             StateLine.Text = Loc.T("CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。");
+        else if (_undervoltBlocked)
+            StateLine.Text = Loc.T("当前设备禁止 FIVR 欠压写入（BIOS 的 Undervolt Protection 或 Windows 内存完整性 / Hyper-V）。")
+                             + Loc.T("六路偏移已停用，功耗墙仍可调整；解除限制后点「重读通道」恢复。");
         else if (!msrOk)
             StateLine.Text = Loc.T($"当前在用「{name2}」。MSR 通道现在不可用")
                              + (p.TuneReason is { Length: > 0 } why ? $"（{why}）" : "")
@@ -794,6 +804,7 @@ internal partial class CpuTuningPanel : UserControl
     {
         if (_api is null || _busy) return;
         var api = _api;
+        _undervoltBlocked = false;      // 手动重读 = 重新检测欠压写入权限
         RetryButton.IsEnabled = false;
         if (_amd)
         {
@@ -923,6 +934,8 @@ internal partial class CpuTuningPanel : UserControl
                 //    写进去等于"点了没反应"。操作回执一律走 Notice（托管方弹提示条）。
                 // ⚠️ 后端可能同时带回固件侧上限告警（MSR 写了但 DPTF 更严）：必须原样说出来，
                 //    不能只写"已生效"——那正是用户报「PL1 设了没用」时最误导的一句。
+                if (res.Raw?["undervolt_blocked"] is JsonValue bv && bv.TryGetValue<bool>(out var blocked) && blocked)
+                    _undervoltBlocked = true;   // Finish() 随后 Reload() → Render() 会按这个状态锁住六路偏移
                 var warn = res.Raw?["warning"] is JsonValue wv && wv.TryGetValue<string>(out var ws) ? ws : null;
                 Notice?.Invoke(res.Ok ? Loc.T($"已写进「{name}」。") + (warn ?? "") : res.Why(Loc.T("应用失败")),
                                res.Ok && warn is null);
@@ -1010,7 +1023,7 @@ internal partial class CpuTuningPanel : UserControl
             : Loc.T("恢复本套的初始值（配置 1 / 2 / 3 分别为 110 / 55 / 35 W）；偏移电压保持不变（「不偏移」不执行写入）");
         RetryButton.ToolTip = _amd
             ? Loc.T("重新读取 SMU 当前限值")
-            : Loc.T("重新打开 MSR / MCHBAR 通道（驱动重装、睡眠唤醒后读不到时用）");
+            : Loc.T("重新打开 MSR / MCHBAR 通道，并重新检测欠压写入权限");
     }
 
     private void RenderConfigRows(LocalApi.CpuPowerInfo p)

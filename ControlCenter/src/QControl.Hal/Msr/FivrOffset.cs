@@ -1,3 +1,5 @@
+using QControl.Core.Localization;
+
 namespace QControl.Hal.Msr;
 
 /// <summary>
@@ -74,6 +76,9 @@ public static class FivrOffset
 
     /// <summary>允许的最浅值 = 不偏移。加压一律不给（同类调校工具同一口径）。</summary>
     public const int MaxOffsetMv = 0;
+
+    /// <summary>写后读回被拒时用于向上层标记「欠压写入受固件 / 系统策略限制」的关键字。</summary>
+    public const string ProtectionErrorTag = "Undervolt Protection";
 
     private const int PlaneShift = 40;
     private const int WriteBit = 32;
@@ -213,7 +218,9 @@ public static class FivrOffset
 
             // 1/1024 V 的量化：-125 会读回 -125；允许 1 mV 的量化误差
             if (Math.Abs(got - milliVolts) > 1)
-                return (false, got, $"写后读回不一致（写 {milliVolts} mV，读回 {got} mV）—— 固件多半开了 Undervolt Protection");
+                return (false, got, Loc.T($"写后读回不一致（写 {milliVolts} mV，读回 {got} mV）："
+                    + "CPU 未接受电压偏移，可能被 BIOS 的 Undervolt Protection 或 Windows 内存完整性 / Hyper-V 阻止；"
+                    + "功耗墙调整不受影响。"));
 
             return (true, got, null);
         }
