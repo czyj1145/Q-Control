@@ -283,19 +283,29 @@ public partial class MainWindow : Window
         // 独立前台不运行 AppState 的内存巡检。等待交互结束，在空闲优先级检查堆增长。
         if (UiBridge.Connected)
         {
-            long idleAfter = 0;
-            void Active(object? sender, InputEventArgs e) => idleAfter = _openClock.ElapsedMilliseconds + 3000;
+            long lastInput = 0;
+            void Active(object? sender, InputEventArgs e) => lastInput = _openClock.ElapsedMilliseconds;
             PreviewMouseMove += Active;
             PreviewMouseDown += Active;
             PreviewMouseWheel += Active;
             PreviewKeyDown += Active;
             var review = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(5) };
-            review.Tick += (_, _) =>
+            bool Interacting() => Mouse.Captured != null || PageHost.Parent is ResizeViewport { Previewing: true };
+            review.Tick += async (_, _) =>
             {
                 long elapsed = _openClock.ElapsedMilliseconds;
-                bool busy = elapsed < idleAfter || Mouse.Captured != null || PageHost.Parent is ResizeViewport { Previewing: true };
-                // 系统已经收回驻留页时跳过，避免压缩反而把冷页读回前台。
-                if (_pageMemory.ReviewDue(elapsed, busy) && AppState.PrivateWorkingSetMb() > 30)
+                long idle = elapsed - lastInput;
+                bool busy = Interacting() || !IsVisible || WindowState == WindowState.Minimized;
+                if (_pageMemory.TakeStartupReview(elapsed, busy || idle < 5000 || _readingFrame) &&
+                    AppState.PrivateWorkingSetMb() > 30)
+                {
+                    if (!await Mem.MemTrim.ReleaseStartupPagesAsync()) return;
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    if (lastInput <= elapsed && IsVisible && WindowState != WindowState.Minimized && !Interacting())
+                        UiTheme.PreparePageStyles();
+                }
+                // 工作集回填到常用规模后继续检查堆增长，否则即使提交量上涨也会一直跳过。
+                else if (_pageMemory.ReviewDue(elapsed, busy || idle < 3000) && AppState.PrivateWorkingSetMb() > 20)
                     Mem.GcWatchdog.Check(checkFull: true, lean: false, idleWindow: true);
             };
             review.Start();

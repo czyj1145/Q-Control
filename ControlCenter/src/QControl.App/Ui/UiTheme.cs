@@ -51,6 +51,15 @@ internal static class UiTheme
         Source = new Uri("/QControl;component/Ui/Theme.xaml", UriKind.Relative),
     };
 
+    // 工作集回收后在 UI 线程空闲时解析跨页复用的样式，避免首次切页集中回填。
+    // 颜色仍通过 DynamicResource 更新，不提前构造页面或加载设备数据。
+    internal static void PreparePageStyles()
+    {
+        foreach (var key in new[] { "SwitchButton", "MiniButton", "MiniButtonDanger", "CardTag",
+                                    "RangeSlider", "MiniCard", "PageScroll", "ConsolePanel", "CardTagText" })
+            if (Styles[key] is Style style) style.Seal();
+    }
+
     /// <summary>
     /// 丢掉旧的调色板字典 —— **UI 会话开始时（造窗口之前）和结束时各调一次**。
     ///

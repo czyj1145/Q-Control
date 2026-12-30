@@ -387,6 +387,9 @@ internal static class UiRefreshSelfTest
                     Top = -20000,
                 };
                 window.Show();
+                UiTheme.PreparePageStyles();
+                if (UiTheme.Styles["MiniCard"] is not Style { IsSealed: true })
+                    throw new InvalidOperationException("首次切页前未准备共享样式");
 
                 foreach (var key in Pages)
                 {

@@ -27,11 +27,8 @@ namespace QControl.App.Mem;
 ///    200 ms 左右的全进程停顿（三轮阻塞 GC + 修剪）。
 ///    所以：**判据应该看提交，不该看工作集**。`Run` 现在两个都量、都记日志，
 ///    就是为了让这件事在日志里能自己说话，而不是靠人回忆。
-/// ⚠️ 只在界面关闭时做**仍然成立**：窗口开着时 trim 会让下一次重建 UI 卡一下，
-///    而用户正盯着界面 —— 那是"慢"换"数字"，不值。判据由
-///    <see cref="NoteUiOpen"/> / <see cref="NoteUiClosed"/> 维护，
-///    **故意不接受外部传参**：否则每次调用点都要自己判断窗口状态，
-///    早晚有一处判断写反。
+/// 托盘的周期回收仍只在关窗后运行。独立窗口仅在启动后空闲时调用一次
+/// <see cref="ReleaseStartupPagesAsync"/>，不触发阻塞 GC，不设置工作集上限。
 /// ⚠️ 调用方**不要同步等**：一次 trim 含三轮阻塞 GC（几十~几百毫秒 STW），
 ///    采样线程上直接调会让那一拍明显拖长。一律走 <see cref="TrimAsync"/>。
 /// </summary>
@@ -87,6 +84,26 @@ internal static class MemTrim
 
     /// <summary>有没有一轮 trim 正在跑（给 <see cref="GcWatchdog"/> 互斥用）。</summary>
     public static bool Busy { get { lock (Gate) return _running; } }
+
+    // 仅独立前台使用。语言切换会重建窗口，整个进程也只请求一次。
+    // 系统会移出包括热页在内的驻留页，后续按需回填，提交量不变。
+    private static int _startupReleased;
+
+    public static Task<bool> ReleaseStartupPagesAsync()
+    {
+        if (!UiOpen || Interlocked.Exchange(ref _startupReleased, 1) != 0) return Task.FromResult(false);
+        long queued = Environment.TickCount64;
+        return Task.Run(() =>
+        {
+            // 线程池繁忙时放弃，避免在用户已经恢复操作后执行。
+            if (Environment.TickCount64 - queued > 100 || !MaintenanceGate.Shared.TryEnter()) return false;
+            try
+            {
+                return UiOpen && SetProcessWorkingSetSize(GetCurrentProcess(), -1, -1);
+            }
+            finally { MaintenanceGate.Shared.Exit(); }
+        });
+    }
 
     public static void NoteUiOpen() { lock (Gate) { _uiOpen = true; _session++; } }
 
