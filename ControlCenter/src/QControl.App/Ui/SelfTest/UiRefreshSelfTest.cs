@@ -265,8 +265,12 @@ internal static class UiRefreshSelfTest
                 system.Update(status,fan);
                 break;
             case PerfView performance:
+                var modeCells = performance.ModesHost.Children.OfType<Grid>().ToArray();
+                if (modeCells.Length != 3 || modeCells.Any(cell => cell.Children.Count != 2 ||
+                    cell.Children[0] is not CardButton || cell.Children[1] is not Border))
+                    throw new InvalidOperationException("性能模式应逐个按钮遮罩");
                 CheckBlocked(performance.EcBlockNote,[performance.ModesHost,performance.GfxBlock],
-                    performance.ModesHost,performance.GfxBlock);
+                    [performance.GfxBlock,..modeCells.Select(cell => (CardButton)cell.Children[0])]);
                 var renderPower = typeof(PerfView).GetMethod("RenderCpuPower", BindingFlags.Instance|BindingFlags.NonPublic)!;
                 var power = new LocalApi.CpuPowerInfo(true,45,80,false,false,null,null,null,null,null,null,null,true,"intel");
                 var panel = performance.CpuPanel;
@@ -275,8 +279,9 @@ internal static class UiRefreshSelfTest
                 renderPower.Invoke(performance,[power]);
                 window.UpdateLayout();
                 if (!performance.TsTag.IsVisible) throw new InvalidOperationException("未显示 TS 接管");
-                if (!EcBlockUi.GetShaded(panel) || !EcBlockUi.GetShaded(performance.CpuEntry))
-                    throw new InvalidOperationException("TS 接管后 CPU 配置区域未置灰");
+                if (!EcBlockUi.GetShaded(panel) || !EcBlockUi.GetShaded(performance.CpuEntry) ||
+                    !EcBlockUi.GetShaded(performance.CpuStateBox))
+                    throw new InvalidOperationException("TS 接管后 CPU 配置未整卡置灰");
                 if (!panel.StateLine.IsVisible ||
                     panel.StateLine.TranslatePoint(new Point(),panel).Y -
                     panel.ResetButton.TranslatePoint(new Point(0,panel.ResetButton.ActualHeight),panel).Y < 9)

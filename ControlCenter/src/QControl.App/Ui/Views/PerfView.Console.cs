@@ -142,7 +142,7 @@ public partial class PerfView
         AutoHost.Margin = new Thickness(0,0,6,0);
         BrightBlock.Margin = new Thickness(18,0,0,0);
         var mode = layout.Section(Loc.T("系统性能模式"),Icons.Perf,PerfState,EcBlockNote,
-            EcBlockUi.Shade(ModesHost,ModesHost),ModesNote,Row((1,AutoHost),(1,EcBlockUi.Shade(BrightBlock,BrightSlider))));
+            ModesHost,ModesNote,Row((1,AutoHost),(1,EcBlockUi.Shade(BrightBlock,BrightSlider))));
         RebootRow.Child = Pair(RebootText,RebootCancel);
         GfxBlock.Children.Add(GfxHost);
         GfxBlock.Children.Add(RebootRow);
@@ -160,7 +160,8 @@ public partial class PerfView
         CpuState.Margin = TsTagText.Margin = new Thickness(0);
         CpuState.FontSize = TsTagText.FontSize = 12;
         var cpu = layout.Section(Loc.T("CPU 功耗与欠压"),Icons.Cpu,
-            Inline(CpuStateBox,TsTag,EcBlockUi.Shade(CpuEntry,CpuCfgSwitch)),EcBlockUi.Shade(CpuPanel,CpuPanel),risk);
+            Inline(CpuStateBox,TsTag,CpuEntry),CpuPanel,risk);
+        EcBlockUi.ShadeCard(cpu,CpuPanel);
 
         // 读数直接更新新版单元格。未提供的指标整格折叠。
         var snapshot = new UniformGrid { Columns = 3, Margin = new Thickness(0,0,0,6) };
