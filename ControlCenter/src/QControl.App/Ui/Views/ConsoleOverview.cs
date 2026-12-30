@@ -432,7 +432,8 @@ internal sealed class ConsoleOverview : UserControl
             _lock.IsEnabled = false;
             var lightLevel = Level(Loc.T("屏幕亮度"),_brightness);
             var volumeLevel = Level(Loc.T("系统音量"),_volume);
-            var quick = layout.Section(Loc.T("快捷控制"),Icons.Sliders,null,EcBlockUi.Shade(_switches,_switches),lightLevel,volumeLevel);
+            var quick = layout.Section(Loc.T("快捷控制"),Icons.Sliders,null,_switches,
+                EcBlockUi.Shade(lightLevel,_brightness),EcBlockUi.Shade(volumeLevel,_volume));
             Trends = new TrendSurface();
             // 矮窗口优先保留读数高度，压缩图表和快捷区的纵向间隔。
             owner.SizeChanged += (_,e) =>

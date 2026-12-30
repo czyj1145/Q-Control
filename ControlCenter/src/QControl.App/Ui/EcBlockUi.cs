@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 
 namespace QControl.App.Ui;
 
@@ -33,16 +34,31 @@ internal static class EcBlockUi
     public static bool GetShaded(DependencyObject element) => (bool)element.GetValue(ShadedProperty);
 
     // 只在不透明底板上方绘制一层灰色。避免降低整个容器的 Opacity，露出窗口的点阵背景。
-    internal static Grid Shade(FrameworkElement content, UIElement source)
+    private sealed class Veil : Border
     {
-        var veil = new Border { IsHitTestVisible = false };
+        protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+        {
+            base.OnPropertyChanged(e);
+            // 外层已遮住整卡时，内层不再叠色。
+            if (e.Property == ShadedProperty) Opacity = (bool)e.NewValue ? 0 : 1;
+        }
+    }
+
+    internal static Grid Shade(FrameworkElement content, UIElement source, bool fullCard = false)
+    {
+        var veil = new Veil { IsHitTestVisible = false };
         veil.SetResourceReference(Border.BackgroundProperty, "DisabledVeilBrush");
         var region = new Grid { Children = { content, veil } };
+        if (!fullCard)
+        {
+            veil.SetBinding(FrameworkElement.MarginProperty,new Binding(nameof(content.Margin)) { Source=content });
+            region.SetBinding(UIElement.VisibilityProperty,new Binding(nameof(content.Visibility)) { Source=content });
+        }
         void Update()
         {
             veil.Visibility = source.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
-            if (source.IsEnabled) region.ClearValue(ShadedProperty);
-            else region.SetValue(ShadedProperty, true);
+            if (source.IsEnabled) content.ClearValue(ShadedProperty);
+            else content.SetValue(ShadedProperty, true);
         }
         source.IsEnabledChanged += (_, _) => Update();
         Update();
@@ -53,7 +69,7 @@ internal static class EcBlockUi
     {
         var body = (FrameworkElement)card.Child;
         card.Child = null;
-        card.Child = Shade(body, source);
+        card.Child = Shade(body, source, fullCard:true);
     }
 
     /// <summary>

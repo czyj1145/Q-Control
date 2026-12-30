@@ -87,11 +87,29 @@
     </ControlTemplate.Triggers>
   </ControlTemplate>
 
+  <Style x:Key="ShortcutVeil" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource DisabledVeilBrush}"/>
+    <Setter Property="IsHitTestVisible" Value="False"/>
+    <Setter Property="Visibility" Value="Collapsed"/>
+    <Style.Triggers>
+      <MultiTrigger>
+        <MultiTrigger.Conditions>
+          <Condition Property="IsEnabled" Value="False"/>
+          <Condition Property="ui:EcBlockUi.Shaded" Value="False"/>
+        </MultiTrigger.Conditions>
+        <Setter Property="Visibility" Value="Visible"/>
+      </MultiTrigger>
+    </Style.Triggers>
+  </Style>
+
   <ControlTemplate x:Key="ConsoleStatusPreview" TargetType="Button">
-    <Border Background="{DynamicResource Panel2Brush}" BorderBrush="{DynamicResource LineBrush}"
-            BorderThickness="1" Padding="{TemplateBinding Padding}">
-      <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Left"/>
-    </Border>
+    <Grid>
+      <Border Background="{DynamicResource Panel2Brush}" BorderBrush="{DynamicResource LineBrush}"
+              BorderThickness="1" Padding="{TemplateBinding Padding}">
+        <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Left"/>
+      </Border>
+      <Border x:Name="Veil" Style="{StaticResource ShortcutVeil}"/>
+    </Grid>
   </ControlTemplate>
 
   <ControlTemplate x:Key="ConsoleShortcut" TargetType="Button">
@@ -106,6 +124,7 @@
           <Rectangle.RenderTransform><RotateTransform Angle="45" CenterX="3" CenterY="3"/></Rectangle.RenderTransform>
         </Rectangle>
         <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Left" Margin="{TemplateBinding Padding}"/>
+        <Border x:Name="Veil" Style="{StaticResource ShortcutVeil}"/>
       </Grid>
     </ctrl:CutCornerBorder>
     <ControlTemplate.Triggers>
@@ -121,17 +140,6 @@
         <Setter TargetName="Tint" Property="Opacity" Value=".14"/>
       </Trigger>
       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Tint" Property="Opacity" Value=".24"/></Trigger>
-      <MultiTrigger>
-        <MultiTrigger.Conditions>
-          <Condition Property="IsEnabled" Value="False"/>
-          <Condition Property="ui:EcBlockUi.Shaded" Value="False"/>
-        </MultiTrigger.Conditions>
-        <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
-        <Setter TargetName="Stripe" Property="Background" Value="{DynamicResource DimBrush}"/>
-        <Setter TargetName="Marker" Property="Fill" Value="{DynamicResource DimBrush}"/>
-        <Setter TargetName="Keyline" Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
-        <Setter TargetName="Tint" Property="Opacity" Value="0"/>
-      </MultiTrigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
 

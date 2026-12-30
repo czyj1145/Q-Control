@@ -297,7 +297,8 @@ internal sealed class ConsoleLayout
     internal static FrameworkElement Ec(FrameworkElement element, bool trusted)
     {
         if (trusted) return element;
-        return new Grid { IsEnabled = false, Children = { element } };
+        var blocked = new Grid { IsEnabled = false, Children = { element } };
+        return EcBlockUi.Shade(blocked,blocked);
     }
 }
 
