@@ -33,7 +33,10 @@ internal sealed partial class LocalApi
             case nameof(SnapshotFreshness): return SnapshotFreshness;
             case nameof(Status): return StatusReply(Arg<bool>(0), Arg<long>(1));
             case nameof(History): return HistoryReply(Arg<long>(0));
-            case nameof(FanState): return FanState();
+            case nameof(FanState):
+                // 窗口端才需要 DTO。让点列直接进管道，保留独立调用，单次读取失败不影响状态帧。
+                try { return _state?.Fan.CaptureState(); }
+                catch { return null; }
             case nameof(Plans): return Plans();
             case nameof(Brightness): return Brightness();
             case nameof(PlanValues): return PlanValues(Arg<IEnumerable<string?>?>(0));

@@ -4,6 +4,8 @@
 
 后台独占硬件和 8765 端口。[UiProcess](../ControlCenter/src/QControl.App/Ui/UiProcess.cs) 按需启动 WPF 子进程，关窗后子进程退出。[UiBridge](../ControlCenter/src/QControl.App/Ui/UiBridge.cs) 使用当前用户专属管道并核验双方进程 ID，调用范围由[分发表](../ControlCenter/src/QControl.App/Ui/LocalApi.Dispatch.cs)限定。可运行 `--ui-bridge-selftest` 在不启动硬件服务的情况下验证通信。排查读数问题时先区分三个环节：设备是否允许访问、最近一次采样是否成功、界面是否拿到了新快照。
 
+窗口默认沿用 WPF 硬件加速策略。需要降低窗口进程的私有提交内存时，可在启动后台前设置环境变量 `CC_UI_RENDER=software`，让子进程使用软件渲染。总览曲线刷新时 CPU 用量可能增加。删除变量并重新启动后台即可恢复默认策略。此选项不改变采样频率和硬件控制。
+
 ## 从硬件到界面
 
 1. **识别设备。** [DeviceProfile](../ControlCenter/src/QControl.Core/Devices/DeviceProfile.cs) 合并内置与本机档案，[DeviceResolver](../ControlCenter/src/QControl.Core/Devices/DeviceResolver.cs) 匹配身份。[Device](../ControlCenter/src/QControl.Core/Devices/Device.cs) 给出本机信任状态和 SYS 通道条件。命中型号不代表允许写入。

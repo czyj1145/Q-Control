@@ -138,12 +138,8 @@ public sealed partial class AppState : IDisposable
     ///    150 个点的时间跨度天然大于 150 秒。实测：150 点 / 152.077 秒 / 27 拍超时。
     ///    限秒之后点数会浮动（约 145~152），文案和悬停数字才对得上。
     ///
-    /// 2026-12-17 起可在系统页「机型配置」里调（`presets.ui.history_window_s`），
-    /// 这里**每次现读**（与其它热读配置同规矩）：记事本改 model.json 保存即生效。
-    /// 合法范围 / 刻度 / 点数安全阀统一由 <see cref="HistoryWindow"/> 定。
+    /// 总览可选 60 或 150 秒，历史配置中的其它时长按默认档处理。
     /// </summary>
-    // 2026-11-15 注：插电采样提到 0.5 秒后默认 150 秒窗口里约 300 点（电池上仍约 75 点），
-    // 安全阀按窗口动态放大（见 HistoryWindow.MaxPoints），不再是写死的 600。
     public int HistoryWindowSec
         => HistoryWindow.From(_model.Get(HistoryWindow.ConfigSection, HistoryWindow.ConfigKey));
 

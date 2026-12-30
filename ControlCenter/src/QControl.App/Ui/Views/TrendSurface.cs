@@ -15,6 +15,7 @@ internal sealed class TrendSurface : FrameworkElement
     private static readonly string[] ColorKeys = ["ConsoleRose", "ConsoleSky", "WarnBrush", "ConsoleViolet", "OkBrush", "AccBrush"];
     private readonly Pen[] _lines = new Pen[6];
     private readonly Brush[] _fills = new Brush[6];
+    private readonly StreamGeometry?[] _paths = new StreamGeometry?[6];
     private Pen? _separator;
     private DrawingGroup? _grid;
     // 历史快照发布后不再修改。只保存可见区起点，绘图和悬停都读取同一份原始数据。
@@ -63,14 +64,15 @@ internal sealed class TrendSurface : FrameworkElement
         _period = seconds;
         _locked = false;
         _cursor = null;
-        Rebuild();
+        Rebuild(default);
     }
 
     internal void Update(HistoryDto? history)
     {
         if (ReferenceEquals(_points,history?.Points)) return;
+        var previous = VisiblePoints;
         _points = history?.Points;
-        Rebuild();
+        Rebuild(previous);
     }
 
     private static double? Read(HistoryPointsItemDto point,int series) => series switch
@@ -79,7 +81,7 @@ internal sealed class TrendSurface : FrameworkElement
         4 => point.CpuUsage, _ => point.GpuUsage
     };
 
-    private void Rebuild()
+    private void Rebuild(ReadOnlySpan<HistoryPointsItemDto> previous)
     {
         // 插电和电池供电的采样间隔不同，按时间戳裁剪和定位。
         ReadOnlySpan<HistoryPointsItemDto> points = CollectionsMarshal.AsSpan(_points);
@@ -95,23 +97,34 @@ internal sealed class TrendSurface : FrameworkElement
         for (int i = 1; timed && i < count - 1; i++)
             timed = points[i].T.HasValue;
         _duration = timed ? span.GetValueOrDefault() : Math.Max(0,count-1);
+        // 新增采样不一定改变每条曲线。只在所有横坐标相同时逐路比较，复用已有的冻结路径。
+        bool samePositions = count > 0 && previous.Length == count;
         if (_positions.Length < count)
             _positions = new double[(count + 31) & ~31];
         for (int i=0;i<count;i++)
-            _positions[i] = timed ? Math.Clamp((points[i].T - first).GetValueOrDefault() / _duration,0,1)
+        {
+            var x = timed ? Math.Clamp((points[i].T - first).GetValueOrDefault() / _duration,0,1)
                 : (double)i/Math.Max(1,count-1);
+            if (_positions[i] != x) samePositions = false;
+            _positions[i] = x;
+        }
         for (var series=0;series<6;series++)
         {
+            bool unchanged = samePositions && _paths[series] != null;
             double min = double.PositiveInfinity, max = double.NegativeInfinity, sum = 0;
             int n = 0;
             for (int i=0;i<count;i++)
             {
-                if (Read(points[i],series) is not double v || !double.IsFinite(v)) continue;
+                var sample = Read(points[i],series);
+                if (unchanged && sample != Read(previous[i],series)) unchanged = false;
+                if (sample is not double v || !double.IsFinite(v)) continue;
                 min = Math.Min(min,v);
                 max = Math.Max(max,v);
                 sum += v;
                 n++;
             }
+            if (unchanged) continue;
+            _paths[series] = null;
             _stats[series,0] = Reading(min,series);
             _stats[series,1] = Reading(n == 0 ? null : sum/n,series);
             _stats[series,2] = Reading(max,series);
@@ -167,7 +180,7 @@ internal sealed class TrendSurface : FrameworkElement
     }
 
     // 填充和描边共用一条路径。每段单独回到基线，避免跨过缺失读数连线。
-    private void DrawSeries(DrawingContext layer, int series, double width, double y, double height)
+    private StreamGeometry BuildPath(int series, double width, double y, double height)
     {
         var points = VisiblePoints;
         var left = Left;
@@ -187,13 +200,29 @@ internal sealed class TrendSurface : FrameworkElement
                 }
                 var x = left + width * _positions[i];
                 if (!lastX.HasValue) pen.BeginFigure(new Point(x, baseline), true, false);
-                var p = new Point(x, baseline - (height - 10) * Math.Clamp(value / limit, 0, 1));
-                pen.LineTo(p, lastX.HasValue, false);
+                double py = baseline - (height - 10) * Math.Clamp(value / limit, 0, 1);
+                pen.LineTo(new Point(x, py), lastX.HasValue, false);
+
+                // 水平连续段只送首尾两个顶点。统计和悬停仍使用完整采样，缺测或时间倒退即断开合并。
+                int start = i;
+                while (i + 1 < points.Length && _positions[i + 1] >= _positions[i] &&
+                    Read(points[i + 1], series) == value) i++;
+                if (i != start)
+                {
+                    x = left + width * _positions[i];
+                    pen.LineTo(new Point(x, py), true, false);
+                }
                 lastX = x;
             }
             if (lastX.HasValue) pen.LineTo(new Point(lastX.Value, baseline), false, false);
         }
         path.Freeze();
+        return path;
+    }
+
+    private void DrawSeries(DrawingContext layer, int series, double width, double y, double height)
+    {
+        var path = _paths[series] ??= BuildPath(series, width, y, height);
         layer.DrawGeometry(_fills[series], null, path);
         if (_separator != null && series % 2 == 1)
         {
@@ -217,6 +246,7 @@ internal sealed class TrendSurface : FrameworkElement
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         if (_plotSize != RenderSize || _plotDpi != dpi)
         {
+            Array.Clear(_paths);
             _labels.Clear();
             _grid = _plot = null;
             _plotSize = RenderSize;

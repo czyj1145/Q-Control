@@ -59,26 +59,17 @@ internal static partial class PostHandlers
         if (SwitchPathError(path, body["value"]) is { } switchErr)
             return BadRequest(switchErr);
 
-        // 历史曲线时间窗是数值设置：按 HistoryWindow 归一到合法刻度再落盘（单键写与
-        // ui 节合并两条路都要过），避免写成字符串 / 越界值后界面滑块与缓冲裁剪各算各的。
+        // 单键、整节和嵌套路径均不允许写入其它时长。
         var value = body["value"];
         if (path[0] == HistoryWindow.ConfigSection)
         {
-            if (path.Count == 2 && path[1] == HistoryWindow.ConfigKey)
-            {
-                if (Num(value) is not { } raw)
-                    return BadRequest("历史曲线时间必须是数字（秒）");
-                value = JsonValue.Create(HistoryWindow.Normalize(raw));
-            }
-            else if (path.Count == 1 && value is JsonObject uiPatch
-                     && uiPatch.ContainsKey(HistoryWindow.ConfigKey))
-            {
-                if (Num(uiPatch[HistoryWindow.ConfigKey]) is not { } rawMerge)
-                    return BadRequest("历史曲线时间必须是数字（秒）");
-                var normalized = (JsonObject)uiPatch.DeepClone();
-                normalized[HistoryWindow.ConfigKey] = JsonValue.Create(HistoryWindow.Normalize(rawMerge));
-                value = normalized;
-            }
+            if (path.Count > 1 && path[1] == HistoryWindow.ConfigKey &&
+                (path.Count != 2 || !HistoryWindow.IsSupported(JsonNumbers.Of(value))))
+                return BadRequest("历史趋势仅支持 60 或 150 秒");
+            if (path.Count == 1 && value is JsonObject uiPatch &&
+                uiPatch.TryGetPropertyValue(HistoryWindow.ConfigKey, out var seconds) &&
+                !HistoryWindow.IsSupported(JsonNumbers.Of(seconds)))
+                return BadRequest("历史趋势仅支持 60 或 150 秒");
         }
 
         var r = path.Count == 2 && path[0] == "backlight" && (path[1] is "sync" or "sync_lights")
@@ -252,8 +243,8 @@ internal static partial class PostHandlers
         var title = Cut(Str(body["title"]), 32);
         var subtitle = Cut(Str(body["subtitle"]), 32);
         var tone = Str(body["tone"]) is { } t && t is "ok" or "warn" or "off" ? t : null;
-        var level = Num(body["level"]) is { } lv ? (int)Math.Round(lv) : (int?)null;
-        var steps = Num(body["steps"]) is { } st2 ? (int)Math.Round(st2) : (int?)null;
+        var level = OptRoundInt(body["level"]);
+        var steps = OptRoundInt(body["steps"]);
 
         return Ok(new JsonObject { ["ok"] = st.ShowOsd(kind, title, subtitle, tone, level, steps) });
     }

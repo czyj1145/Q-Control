@@ -261,7 +261,7 @@ public partial class SysView : UserControl
         }
     }
 
-    private void LoadFanConfig()
+    private void LoadFanConfig(FanCurveStateDto? snapshot = null)
     {
         if (_cfgBusy) return;
 
@@ -272,7 +272,7 @@ public partial class SysView : UserControl
         //    队列一清（防抖那一批写完）就会在 finally 里重新对齐，所以这里跳过不会留下脏显示。
         if (_cfgPending.Count > 0) return;
 
-        var fan = _api.FanState();
+        var fan = snapshot ?? _api.FanState();
         if (!_cfgLoaded) _cfgLoaded = true;
 
         // ⚠️ 回写期间必须挂起 ValueChanged（见 _cfgSyncing 的说明）：
