@@ -7,6 +7,16 @@ public sealed class HeapPolicyTests
     private const long MiB = 1024 * 1024;
 
     [Fact]
+    public void IdleWindowRequiresGrowthAboveLiveHeapAndCooldown()
+    {
+        Assert.False(HeapPolicy.CompactIdleWindow(59_999, 12 * MiB, 5 * MiB));
+        Assert.False(HeapPolicy.CompactIdleWindow(60_000, 8 * MiB - 1, 4 * MiB));
+        Assert.True(HeapPolicy.CompactIdleWindow(60_000, 8 * MiB, 5 * MiB));
+        Assert.False(HeapPolicy.CompactIdleWindow(90_000, 12 * MiB, 10 * MiB));
+        Assert.True(HeapPolicy.CompactIdleWindow(90_000, 13 * MiB, 10 * MiB));
+    }
+
+    [Fact]
     public void YoungCollectionRequiresBackgroundGrowthAndCooldown()
     {
         Assert.False(HeapPolicy.CollectYoung(true, 10 * MiB, 60_000));

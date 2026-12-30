@@ -972,42 +972,57 @@ internal sealed class ConsoleOverview : UserControl
 
         private sealed class UsageDial : FrameworkElement
         {
+            private static readonly Geometry Ticks = CreateTicks();
             internal string ColorKey { get; set; } = "AccBrush";
-            private double _value;
+            private int _value;
             internal double Value
             {
                 set
                 {
-                    var next = Math.Clamp(value,0,100);
+                    // 圆弧按整百分比绘制，小数变化只刷新中心读数。
+                    var next = (int)Math.Clamp(value,0,100);
                     if (_value == next) return;
                     _value = next;
                     InvalidateVisual();
                 }
             }
 
+            private static Point Polar(double n,double r)
+            {
+                var a = Math.PI * (n / 50 - .5);
+                return new Point(56+r*Math.Cos(a),56+r*Math.Sin(a));
+            }
+
+            private static Geometry CreateTicks()
+            {
+                var ticks = new StreamGeometry();
+                using (var path = ticks.Open())
+                {
+                    for (var i=0;i<60;i++)
+                    {
+                        var n = i * 100d / 60;
+                        path.BeginFigure(Polar(n,51),false,false);
+                        path.LineTo(Polar(n,i%5 == 0 ? 56 : 53),true,false);
+                    }
+                }
+                ticks.Freeze();
+                return ticks;
+            }
+
             protected override void OnRender(DrawingContext dc)
             {
                 var active = (Brush)FindResource(ColorKey);
                 var track = (Brush)FindResource("ConsoleTrack");
-                var center = new Point(56,56);
-                dc.DrawEllipse(null,new Pen(track,7),center,45,45);
-                Point Polar(double n,double r)
-                {
-                    var a = Math.PI * (n / 50 - .5);
-                    return new Point(56+r*Math.Cos(a),56+r*Math.Sin(a));
-                }
-                var tick = new Pen(active,1.3);
-                for (var i=0;i<60;i++)
-                {
-                    var n = i * 100d / 60;
-                    dc.DrawLine(tick,Polar(n,51),Polar(n,i%5 == 0 ? 56 : 53));
-                }
+                dc.DrawEllipse(null,new Pen(track,7),new Point(56,56),45,45);
+                dc.DrawGeometry(null,new Pen(active,1.3),Ticks);
+                if (_value == 0) return;
                 var arc = new StreamGeometry();
                 using (var path = arc.Open())
                 {
                     path.BeginFigure(Polar(0,45),false,false);
                     for (var i=1;i<=_value;i++) path.LineTo(Polar(i,45),true,true);
                 }
+                arc.Freeze();
                 dc.DrawGeometry(null,new Pen(active,7),arc);
             }
         }
@@ -1015,6 +1030,7 @@ internal sealed class ConsoleOverview : UserControl
         private sealed class SegmentBar : FrameworkElement
         {
             private double _value;
+            private int _lit = -1;
             internal bool HighContrast { get; set; }
             internal string ColorKey { get; set; } = "AccBrush";
             internal double Value
@@ -1024,16 +1040,19 @@ internal sealed class ConsoleOverview : UserControl
                     var next = Math.Clamp(value,0,100);
                     if (_value == next) return;
                     _value = next;
-                    InvalidateVisual();
+                    if (_lit != LitCount) InvalidateVisual();
                 }
             }
+
+            private int LitCount => (int)Math.Ceiling(ActualWidth * _value / 100 / 8);
 
             protected override void OnRender(DrawingContext dc)
             {
                 var on = (Brush)FindResource(ColorKey);
                 var off = (Brush)FindResource(HighContrast ? "ConsoleTrack" : "RingTrackBrush");
+                _lit = LitCount;
                 for (var x = 0; x < ActualWidth; x += 8)
-                    dc.DrawRectangle(x < ActualWidth * _value / 100 ? on : off, null,
+                    dc.DrawRectangle(x < _lit * 8 ? on : off, null,
                         new Rect(x,0,Math.Min(6,ActualWidth-x),ActualHeight));
             }
         }

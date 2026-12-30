@@ -65,18 +65,23 @@ internal static class GcWatchdog
     /// <summary>最近一次的结果（`/api/debug/mem` 里给出）。</summary>
     public static JsonObject Last { get { lock (Gate) return (JsonObject)_last.DeepClone(); } }
 
-    public static void Check(bool checkFull, bool lean)
+    public static void Check(bool checkFull, bool lean, bool idleWindow = false)
     {
         if (MemTrim.Busy || Busy) return;
         var open = MemTrim.UiOpen;
         long last;
         lock (Gate) last = _lastTick;
         var elapsed = last == 0 ? long.MaxValue : Environment.TickCount64 - last;
-        if (checkFull && HeapPolicy.Compact(open, Slack(), elapsed,
-            GC.GetGCMemoryInfo().TotalCommittedBytes, Interlocked.Read(ref _afterCompact)))
+        if (checkFull)
         {
-            CollectAsync("空闲");
-            return;
+            var committed = GC.GetGCMemoryInfo().TotalCommittedBytes;
+            var baseline = Interlocked.Read(ref _afterCompact);
+            if ((idleWindow && open && HeapPolicy.CompactIdleWindow(elapsed, committed, baseline)) ||
+                HeapPolicy.Compact(open, Slack(), elapsed, committed, baseline))
+            {
+                CollectAsync("空闲");
+                return;
+            }
         }
         if (!lean || open || elapsed < 20_000 || !YoungDue()) return;
         ThreadPool.QueueUserWorkItem(static _ =>
