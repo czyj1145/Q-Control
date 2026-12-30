@@ -17,7 +17,9 @@ namespace QControl.App;
 ///      这样才能覆盖"开机后过一会儿才登录"的人）；
 ///   ② 这一拍没有别的程序在写它 —— ThrottleStop 在跑就跳过（它守着同一批 MSR，
 ///      开机那一刻寄存器里是它的 profile，抄下来就成了"我们的固件墙"）；
-///   ③ 机型档案里**没有** `power.firmware_pl` —— 作者实测值永远优先。
+///   ③ 机型档案里**没有** `power.firmware_pl` —— 作者实测值永远优先；
+///   ④ 交流供电（明确电池供电时跳过：固件可能按电池策略压低墙，不能记成机器级基线；
+///      供电状态读不出来不挡）。
 /// ⚠️ 观测只是记录，不会自动写硬件；只有用户点「恢复默认 / 恢复出厂」或切到没配过的档才用得上。
 /// </summary>
 public sealed partial class AppState
@@ -142,6 +144,8 @@ public sealed partial class AppState
     {
         try
         {
+            // 电池开机时固件可能按电池策略压低 PL，不记成机器级固件 PL2（未知供电不挡）
+            if (QControl.Hal.Sensors.SystemSensors.AcPlugged() == false) return;
             if (QControl.Hal.Msr.MchBarPowerLimit.Read() is not { Pl2Watts: > 0 and var pl2 }) return;
             if (!CpuFirmwarePl.IsPlausible(pl2, pl2)) return;
             var at = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
@@ -180,6 +184,14 @@ public sealed partial class AppState
             {
                 Console.WriteLine(Loc.T($"[perf] 开机快照跳过：本次开机已经跑过一次（系统已运行 {upSec / 60} 分钟），")
                                   + Loc.T("现在读到的可能是我们自己上次写进去的值"));
+                return;
+            }
+
+            // 电池开机时固件可能按电池策略压低 0x610，不能记成机器级固件墙；
+            // 供电状态读不出来（null，如部分台式机）不挡，等下次接通交流电的开机再采。
+            if (QControl.Hal.Sensors.SystemSensors.AcPlugged() == false)
+            {
+                Console.WriteLine(Loc.T("[perf] 开机快照跳过：当前电池供电，等接通交流电开机再采固件墙"));
                 return;
             }
 
