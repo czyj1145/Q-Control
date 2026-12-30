@@ -4,6 +4,11 @@ using QControl.Core.Localization;
 
 namespace QControl.Core.FanCurve;
 
+/// <summary>总览和系统页的即时读数，不携带曲线、档位表或配置节点。</summary>
+public sealed record FanReadings(bool Running, bool Enabled, string Mode, bool EcHurricane,
+    int? AppliedDutyCpu, int? AppliedDutyGpu, int? AppliedDutySys, bool Protecting,
+    int MinDuty, double Hysteresis, int TempWall, double MinInterval);
+
 /// <summary>
 /// 自动风扇曲线引擎：按曲线算占空比、带迟滞与最小写入间隔。
 ///
@@ -192,6 +197,15 @@ public sealed partial class FanCurveEngine : IDisposable
     private JsonObject? _switch;              // 待播报的「切模式换曲线」事件
 
     // ================================================================ 快照
+
+    /// <summary>只取配置标量与内存中最后写入的目标值。即使采样帧未换，手动档和强冷也可能已变。</summary>
+    public FanReadings Readings()
+    {
+        var (enabled, mode) = ReadCfg(static fan => (Truthy(fan["curve_enabled"]), Str(fan, "mode") ?? "auto"));
+        return new(Running, enabled, mode, EcHurricane,
+            _hw.AppliedDutyAt(0), _hw.AppliedDutyAt(1), _hw.AppliedDutyAt(2), Protecting,
+            MinDuty, Hysteresis, Wall, MinInterval);
+    }
 
     /// <summary>
     /// `GET /api/fancurve` 的响应体。

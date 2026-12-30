@@ -139,6 +139,44 @@ public sealed class FanCurveEngineTests
         return (engine, hw, now);
     }
 
+    [Theory]
+    [InlineData(true, "manual", 100, 98, 72)]
+    [InlineData(true, null, 45, 60, null)]
+    [InlineData(false, "auto", null, null, null)]
+    public void 窗口读数与完整状态一致且不下发命令(bool enabled, string? mode, int? cpu, int? gpu, int? sys)
+    {
+        var (engine, hw, _) = Make(tweak: fan =>
+        {
+            fan["curve_enabled"] = enabled;
+            fan["mode"] = mode;
+            fan["min_duty"] = 5;
+            fan["temp_wall"] = 150;
+            fan["min_interval"] = 2.5;
+            fan["hysteresis"] = 1.5;
+        });
+        hw.SetManual(cpu, gpu, sys);
+        if (!enabled) engine.ApplyHwMax(true);
+        var readings = engine.Readings();
+        var full = engine.State();
+        Assert.Equal(full["running"]!.GetValue<bool>(), readings.Running);
+        Assert.Equal(full["enabled"]!.GetValue<bool>(), readings.Enabled);
+        Assert.Equal(full["mode"]!.GetValue<string>(), readings.Mode);
+        Assert.Equal(full["ec_hurricane"]!.GetValue<bool>(), readings.EcHurricane);
+        Assert.Equal(full["applied_duty_cpu"]?.GetValue<int>(), readings.AppliedDutyCpu);
+        Assert.Equal(full["applied_duty_gpu"]?.GetValue<int>(), readings.AppliedDutyGpu);
+        Assert.Equal(full["applied_duty_sys"]?.GetValue<int>(), readings.AppliedDutySys);
+        Assert.Equal(full["protecting"]!.GetValue<bool>(), readings.Protecting);
+        Assert.Equal(full["min_duty"]!.GetValue<int>(), readings.MinDuty);
+        Assert.Equal(full["hysteresis"]!.GetValue<double>(), readings.Hysteresis);
+        Assert.Equal(full["temp_wall"]!.GetValue<double>(), readings.TempWall);
+        Assert.Equal(full["min_interval"]!.GetValue<double>(), readings.MinInterval);
+        hw.SetManual(74, 83, null);
+        Assert.Equal(74, engine.Readings().AppliedDutyCpu);
+        Assert.Equal(cpu, readings.AppliedDutyCpu);
+        Assert.Empty(hw.Calls);
+        Assert.Equal(0, hw.Releases);
+    }
+
     // ================================================================ 基本写入
 
     [Fact]

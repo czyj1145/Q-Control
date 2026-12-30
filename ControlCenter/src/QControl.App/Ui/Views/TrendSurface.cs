@@ -1,6 +1,6 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using QControl.App.Http.Contract;
@@ -12,14 +12,19 @@ internal sealed class TrendSurface : FrameworkElement
     private static readonly string[] Units = ["°C", "W", "%"];
     private readonly string[] _names = [Loc.IsEnglish ? "Temp" : Loc.T("温度"),Loc.T("功耗"),Loc.T("占用")];
     private readonly string[] _columns = [Loc.T("当前"),Loc.T("最低"),Loc.T("均值"),Loc.T("峰值")];
-    private readonly Brush[] _colors = new Brush[6];
-    private IReadOnlyList<HistoryPointsItemDto> _points = [];
-    private readonly double?[][] _samples = new double?[6][];
+    private static readonly string[] ColorKeys = ["ConsoleRose", "ConsoleSky", "WarnBrush", "ConsoleViolet", "OkBrush", "AccBrush"];
+    private readonly Pen[] _lines = new Pen[6];
+    private readonly Brush[] _fills = new Brush[6];
+    private Pen? _separator;
+    private DrawingGroup? _grid;
+    // 历史快照发布后不再修改。只保存可见区起点，绘图和悬停都读取同一份原始数据。
+    private List<HistoryPointsItemDto>? _points;
+    private int _start;
+    private ReadOnlySpan<HistoryPointsItemDto> VisiblePoints => CollectionsMarshal.AsSpan(_points)[_start..];
     private readonly double[] _limits = [100,180,100];
     private readonly string[,] _stats = new string[6,3];
     private int _period = QControl.Core.History.HistoryWindow.DefaultSec;
     private double[] _positions = [];
-    private int _count;
     // 每个文字位置最多保留一份绘制结果，动态读数变化时替换。
     private readonly Dictionary<Point,(string Text, Brush Brush, DrawingGroup Drawing)> _labels = new();
     private double _duration;
@@ -36,6 +41,7 @@ internal sealed class TrendSurface : FrameworkElement
     internal void ResetPlot()
     {
         _labels.Clear();
+        _grid = null;
         InvalidatePlot();
     }
 
@@ -63,7 +69,7 @@ internal sealed class TrendSurface : FrameworkElement
     internal void Update(HistoryDto? history)
     {
         if (ReferenceEquals(_points,history?.Points)) return;
-        _points = history?.Points ?? [];
+        _points = history?.Points;
         Rebuild();
     }
 
@@ -76,34 +82,31 @@ internal sealed class TrendSurface : FrameworkElement
     private void Rebuild()
     {
         // 插电和电池供电的采样间隔不同，按时间戳裁剪和定位。
-        int start = 0;
-        var end = _points.LastOrDefault()?.T;
+        ReadOnlySpan<HistoryPointsItemDto> points = CollectionsMarshal.AsSpan(_points);
+        _start = 0;
+        var end = points.IsEmpty ? null : points[^1].T;
         if (end is double last)
-            while (start < _points.Count && _points[start].T < last - _period) start++;
-        int count = _points.Count - start;
-        var first = count > 0 ? _points[start].T : null;
+            while (_start < points.Length && points[_start].T < last - _period) _start++;
+        points = points[_start..];
+        int count = points.Length;
+        var first = points.IsEmpty ? null : points[0].T;
         var span = end - first;
-        var timed = span > 0 && _points.Skip(start).All(p => p.T.HasValue);
+        bool timed = span > 0;
+        for (int i = 1; timed && i < count - 1; i++)
+            timed = points[i].T.HasValue;
         _duration = timed ? span.GetValueOrDefault() : Math.Max(0,count-1);
-        _count = count;
         if (_positions.Length < count)
-        {
-            int capacity = (count + 31) & ~31;
-            _positions = new double[capacity];
-            for (int i=0;i<_samples.Length;i++) _samples[i] = new double?[capacity];
-        }
+            _positions = new double[(count + 31) & ~31];
         for (int i=0;i<count;i++)
-            _positions[i] = timed ? Math.Clamp((_points[start+i].T - first).GetValueOrDefault() / _duration,0,1)
+            _positions[i] = timed ? Math.Clamp((points[i].T - first).GetValueOrDefault() / _duration,0,1)
                 : (double)i/Math.Max(1,count-1);
         for (var series=0;series<6;series++)
         {
-            var values = _samples[series];
             double min = double.PositiveInfinity, max = double.NegativeInfinity, sum = 0;
             int n = 0;
             for (int i=0;i<count;i++)
             {
-                values[i] = Read(_points[start+i],series);
-                if (values[i] is not double v || !double.IsFinite(v)) continue;
+                if (Read(points[i],series) is not double v || !double.IsFinite(v)) continue;
                 min = Math.Min(min,v);
                 max = Math.Max(max,v);
                 sum += v;
@@ -117,16 +120,17 @@ internal sealed class TrendSurface : FrameworkElement
     }
 
     internal static string Reading(double? value,int series) =>
-        value is double v && double.IsFinite(v) ? v.ToString("0",CultureInfo.CurrentCulture) + Units[series/2] : "";
+        value is double v && double.IsFinite(v) ? $"{v:0}{Units[series/2]}" : "";
     private double PlotRight => ActualWidth - Math.Clamp(ActualWidth*.32,244,260);
     private double Left => ActualWidth < 640 ? 39 : 48;
     private const double Top = 25;
 
     private int SelectedIndex()
     {
-        int selected = _count-1;
+        int count = VisiblePoints.Length;
+        int selected = count-1;
         if (_cursor is double cursor && selected > 0)
-            for (int i=0;i<_count;i++)
+            for (int i=0;i<count;i++)
                 if (Math.Abs(_positions[i]-cursor) < Math.Abs(_positions[selected]-cursor)) selected = i;
         return selected;
     }
@@ -162,6 +166,44 @@ internal sealed class TrendSurface : FrameworkElement
         InvalidateVisual();
     }
 
+    // 填充和描边共用一条路径。每段单独回到基线，避免跨过缺失读数连线。
+    private void DrawSeries(DrawingContext layer, int series, double width, double y, double height)
+    {
+        var points = VisiblePoints;
+        var left = Left;
+        var baseline = y + height - 5;
+        var limit = _limits[series / 2];
+        var path = new StreamGeometry();
+        using (var pen = path.Open())
+        {
+            double? lastX = null;
+            for (int i = 0; i < points.Length; i++)
+            {
+                if (Read(points[i], series) is not double value || !double.IsFinite(value))
+                {
+                    if (lastX.HasValue) pen.LineTo(new Point(lastX.Value, baseline), false, false);
+                    lastX = null;
+                    continue;
+                }
+                var x = left + width * _positions[i];
+                if (!lastX.HasValue) pen.BeginFigure(new Point(x, baseline), true, false);
+                var p = new Point(x, baseline - (height - 10) * Math.Clamp(value / limit, 0, 1));
+                pen.LineTo(p, lastX.HasValue, false);
+                lastX = x;
+            }
+            if (lastX.HasValue) pen.LineTo(new Point(lastX.Value, baseline), false, false);
+        }
+        path.Freeze();
+        layer.DrawGeometry(_fills[series], null, path);
+        if (_separator != null && series % 2 == 1)
+        {
+            layer.PushOpacity(.45);
+            layer.DrawGeometry(null, _separator, path);
+            layer.Pop();
+        }
+        layer.DrawGeometry(null, _lines[series], path);
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         var right = PlotRight;
@@ -173,7 +215,13 @@ internal sealed class TrendSurface : FrameworkElement
         var ink = (Brush)FindResource("TxtBrush");
 
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        if (_plotSize != RenderSize || _plotDpi != dpi) _labels.Clear();
+        if (_plotSize != RenderSize || _plotDpi != dpi)
+        {
+            _labels.Clear();
+            _grid = _plot = null;
+            _plotSize = RenderSize;
+            _plotDpi = dpi;
+        }
         dc.DrawRectangle(Brushes.Transparent,null,new Rect(RenderSize));
         void Text(DrawingContext target,string value, double x,double y,Brush brush,bool alignRight=false,bool bold=false,bool center=false)
         {
@@ -195,25 +243,23 @@ internal sealed class TrendSurface : FrameworkElement
         double Col(int col) => right + 52 + columnWidth*(col+.5);
         void Cell(DrawingContext target,string text,int col,double y,Brush brush,bool bold=false)
             => Text(target,text,Col(col),y,brush,bold:bold,center:true);
-        var length = (int)Math.Round(_duration);
-        var selected = _drawnIndex = SelectedIndex();
-        // 鼠标移动只重画读数和游标。采样、主题、尺寸和通道变化时重建底图。
-        if (_plot == null || _plotSize != RenderSize || _plotDpi != dpi)
+        // 网格、图例和笔刷只依赖布局、DPI 和主题。时间范围及统计值随采样更新。
+        if (_grid == null)
         {
             var grid = new Pen((Brush)FindResource("LineBrush"),1);
-            // Each band stores CPU first, GPU second. Resolve again when the theme changes.
-            _colors[0] = (Brush)FindResource("ConsoleRose");
-            _colors[1] = (Brush)FindResource("ConsoleSky");
-            _colors[2] = (Brush)FindResource("WarnBrush");
-            _colors[3] = (Brush)FindResource("ConsoleViolet");
-            _colors[4] = (Brush)FindResource("OkBrush");
-            _colors[5] = (Brush)FindResource("AccBrush");
             var compact = h < 80 || width < 360;
-            var separator = compact ? new Pen((Brush)FindResource("PanelBrush"),2.8) : null;
-            var plot = new DrawingGroup();
-            using var layer = plot.Open();
-            Text(layer,$"−{length}s",Left,0,muted);
-            Text(layer,$"−{length/2}s",Left+width/2,0,muted);
+            _separator = compact ? new Pen((Brush)FindResource("PanelBrush"),2.8) : null;
+            for (int series = 0; series < ColorKeys.Length; series++)
+            {
+                var color = (SolidColorBrush)FindResource(ColorKeys[series]);
+                _lines[series] = new Pen(color,compact ? 1.5 : 1.7) { LineJoin = PenLineJoin.Round };
+                var tint = color.Color;
+                _fills[series] = new LinearGradientBrush(Color.FromArgb(compact ? (byte)25 : (byte)58,tint.R,tint.G,tint.B),
+                    Color.FromArgb(0,tint.R,tint.G,tint.B),90);
+                _fills[series].Freeze();
+            }
+            var background = new DrawingGroup();
+            using var layer = background.Open();
             Text(layer,Loc.T("现在"),right,0,muted,true);
             for (int col=1;col<4;col++)
             {
@@ -225,7 +271,7 @@ internal sealed class TrendSurface : FrameworkElement
             {
                 var y = Top+h*band;
                 layer.DrawLine(grid,new Point(0,y),new Point(ActualWidth,y));
-                Text(layer,_names[band],1,y+h/2-7,_colors[band*2],false,true);
+                Text(layer,_names[band],1,y+h/2-7,_lines[band*2].Brush,false,true);
                 if (compact) layer.PushOpacity(.55);
                 for (int step=0;step<5;step++)
                     layer.DrawLine(grid,new Point(Left+width*step/5,y),new Point(Left+width*step/5,y+h));
@@ -236,69 +282,48 @@ internal sealed class TrendSurface : FrameworkElement
                 for (int channel=0;channel<2;channel++)
                 {
                     var series = band*2+channel;
-                    var color = _colors[series];
-                    var values = _samples[series] ?? [];
                     var cy = y+h*(.35+.30*channel);
-                    layer.DrawEllipse(color,null,new Point(right+12,cy),4,4);
+                    layer.DrawEllipse(_lines[series].Brush,null,new Point(right+12,cy),4,4);
                     Text(layer,channel==0?"CPU":"GPU",right+24,cy-7,ink,false,true);
-                    if (_count == 0) continue;
+                }
+            }
+            _grid = background;
+        }
+        dc.DrawDrawing(_grid);
+        var points = VisiblePoints;
+        if (_plot == null)
+        {
+            var plot = new DrawingGroup();
+            using var layer = plot.Open();
+            var length = (int)Math.Round(_duration);
+            Text(layer,$"−{length}s",Left,0,muted);
+            Text(layer,$"−{length/2}s",Left+width/2,0,muted);
+            for (int band=0;band<3 && !points.IsEmpty;band++)
+            {
+                var y = Top+h*band;
+                for (int channel=0;channel<2;channel++)
+                {
+                    var series = band*2+channel;
+                    var cy = y+h*(.35+.30*channel);
                     for (int col=1;col<4;col++)
                         Cell(layer,_stats[series,col-1],col,cy-7,muted);
-                    // 共用一条路径，基线两端只参与填充，断点处另起一段。
-                    var path = new StreamGeometry();
-                    using (var pen = path.Open())
-                    {
-                        bool started = false;
-                        double last = Left;
-                        void EndRun()
-                        {
-                            if (started) pen.LineTo(new Point(last,y+h-5),false,false);
-                            started = false;
-                        }
-                        for (int i=0;i<_count;i++)
-                        {
-                            if (values[i] is not double value || !double.IsFinite(value)) { EndRun(); continue; }
-                            var p = new Point(Left+width*_positions[i],
-                                y+h-5-(h-10)*Math.Clamp(value/_limits[band],0,1));
-                            if (started) pen.LineTo(p,true,false);
-                            else
-                            {
-                                pen.BeginFigure(new Point(p.X,y+h-5),true,false);
-                                pen.LineTo(p,false,false);
-                            }
-                            last = p.X;
-                            started = true;
-                        }
-                        EndRun();
-                    }
-                    path.Freeze();
-                    var tint = ((SolidColorBrush)color).Color;
-                    layer.DrawGeometry(new LinearGradientBrush(Color.FromArgb(compact ? (byte)25 : (byte)58,tint.R,tint.G,tint.B),
-                        Color.FromArgb(0,tint.R,tint.G,tint.B),90),null,path);
-                    if (separator != null && channel == 1)
-                    {
-                        layer.PushOpacity(.45);
-                        layer.DrawGeometry(null,separator,path);
-                        layer.Pop();
-                    }
-                    layer.DrawGeometry(null,new Pen(color,compact ? 1.5 : 1.7) { LineJoin = PenLineJoin.Round },path);
+                    DrawSeries(layer, series, width, y, h);
                 }
             }
             _plot = plot;
-            _plotSize = RenderSize;
-            _plotDpi = dpi;
         }
         dc.DrawDrawing(_plot);
+        var selected = _drawnIndex = SelectedIndex();
         Cell(dc,_cursor.HasValue ? Loc.T("选中") : _columns[0],0,0,muted);
         for (int series=0; selected >= 0 && series<6; series++)
         {
-            if (_samples[series][selected] is not double value || !double.IsFinite(value)) continue;
+            if (Read(points[selected],series) is not double value || !double.IsFinite(value)) continue;
             int band = series/2, channel = series%2;
             double y = Top+h*band;
             var reading = Reading(value,series);
             Cell(dc,reading,0,y+h*(.35+.30*channel)-7,ink,true);
             var point = new Point(Left+width*_positions[selected],y+h-5-(h-10)*Math.Clamp(value/_limits[band],0,1));
-            dc.DrawEllipse(_colors[series],null,point,2.6,2.6);
+            dc.DrawEllipse(_lines[series].Brush,null,point,2.6,2.6);
         }
         if (_cursor is { } position)
         {

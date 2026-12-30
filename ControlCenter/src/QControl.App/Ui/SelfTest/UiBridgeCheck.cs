@@ -68,10 +68,10 @@ internal static class UiBridgeCheck
         var (theme, page) = api.WindowPreferences();
         if (theme != api.SavedTheme || page != api.SavedStartPage) return 8;
         if (api.WindowPreferences("light").Theme != "light") return 11;
-        foreach (bool dash in new[] { true, false })
+        foreach (string key in new[] { "dash", "sys", "cool" })
         {
-            var frame = api.RefreshWindow(dash);
-            if (frame.Status != null || frame.History != null || frame.ShowGuide ||
+            var frame = api.RefreshWindow(key);
+            if (frame.Status != null || frame.History != null || frame.Fans != null || frame.ShowGuide ||
                 frame.Freshness != api.SnapshotFreshness || frame.Seconds != api.HistoryWindowSec || frame.HealNote != api.SelfHealNote) return 15;
         }
         if (api.ReadProfileIdentity() != new LocalApi.ProfileIdentity(null,null,null)) return 23;

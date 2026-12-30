@@ -45,7 +45,7 @@ internal sealed record ApiResponse(int Status, string ContentType, byte[] Body, 
         => new(status, JsonContentType, Encoding.UTF8.GetBytes(json));
 
     public static ApiResponse Json<T>(T value, int status = 200)
-        => Json(JsonSerializer.Serialize(value, JsonOptions), status);
+        => new(status, JsonContentType, JsonSerializer.SerializeToUtf8Bytes(value, JsonOptions));
 
     /// <summary>
     /// 「这个端点存在，但还没接上实现」。
@@ -56,11 +56,7 @@ internal sealed record ApiResponse(int Status, string ContentType, byte[] Body, 
     ///   501 + 明确文案，谁看都不会误会。
     /// </summary>
     public static ApiResponse Unimplemented(string method, string path)
-        => Json(JsonSerializer.Serialize(new
-        {
-            ok = false,
-            error = $"{method} {path} 尚未实现（端点已冻结，但没有接上实现）",
-        }, JsonOptions), 501);
+        => Error(501, $"{method} {path} 尚未实现（端点已冻结，但没有接上实现）");
 
     /// <summary>
     /// POST 未知接口的 404。
