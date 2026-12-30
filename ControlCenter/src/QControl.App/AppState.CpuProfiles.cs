@@ -300,6 +300,14 @@ public sealed partial class AppState
     /// </summary>
     public JsonObject RestoreCpuOnFactoryReset()
     {
+        // 恢复出厂写同一批 MSR（墙 + 六路偏移清零），与采样拍套用 / 交回补做共用一把串行锁。
+        JsonObject cpu = null!;
+        _cpuTuning.RunSerialized(() => cpu = RestoreCpuOnFactoryResetLocked());
+        return cpu;
+    }
+
+    private JsonObject RestoreCpuOnFactoryResetLocked()
+    {
         var fw = FirmwarePl();
         // 功耗墙交回顺序：完整固件墙（档案 / 开机观测，机器级一对）→ 当刻 MCHBAR 动态一对
         // → 只有 MCHBAR 固件 PL2（PL1 维持当前值、不猜）。动态值不作固件墙观测存档，
