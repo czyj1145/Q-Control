@@ -102,6 +102,25 @@ public sealed partial class AppState
         return null;
     }
 
+    /// <summary>
+    /// 关闭 CPU 配置 / 恢复出厂时交回固件侧的一对墙：
+    /// 完整固件墙（档案 / 开机观测）优先；没有就用**当刻 MCHBAR 动态 PL1/PL2** 折算的交回目标。
+    ///
+    /// ⚠️ 动态值只作这一刻的交回目标，**不写进 stock-pl.json 冒充固件墙观测** ——
+    ///    它随系统档位漂移（本机 35 / 55 / 110 + 157），不是与档位无关的静态基线。
+    ///    交回后 MSR 不低于当刻动态上限，实际限制立刻由 DPTF 决定，不必等一次干净开机。
+    ///    动态墙未启用 / 读不到 ⇒ null，调用方退回只交回 MCHBAR PL2、不猜 PL1。
+    /// </summary>
+    public (int Pl1, int Pl2)? FirmwareRestorePair()
+    {
+        if (FirmwarePl() is { } full) return full;
+        if (QControl.Hal.Msr.MchBarPowerLimit.Read() is not { Pl1Enabled: true, Pl2Enabled: true } live)
+            return null;
+        var now = QControl.Hal.Msr.PkgPowerLimitMsr.Read();
+        return CpuFirmwarePl.RestorePair((live.Pl1Watts, live.Pl2Watts),
+            now is { } m ? (m.Pl1Watts, m.Pl2Watts) : null);
+    }
+
     /// <summary>采一次 MCHBAR 固件 PL2 并记进 stock-pl.json（只记观测，不写硬件）。</summary>
     public void CaptureMchBarPl2()
     {

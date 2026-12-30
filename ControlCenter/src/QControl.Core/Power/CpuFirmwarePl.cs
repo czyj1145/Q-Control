@@ -62,6 +62,24 @@ public static class CpuFirmwarePl
            && pl2 is >= CpuPowerLimit.Pl2Min and <= CpuPowerLimit.HardMax
            && pl2 >= pl1;
 
+    /// <summary>
+    /// 把 MCHBAR 动态一对折算成「关闭配置 / 恢复出厂的交回目标」：不低于当前 MSR 的值。
+    ///
+    /// <para>
+    /// 动态 PL1 随系统档位漂移，而只读通道拿不到"最高档的上限"。若正在低档位时把 MSR 直接
+    /// 写成这一档的动态值，切到更高档位后 MSR 就会变成新的瓶颈。取 max 可保证这次交回
+    /// 不会比之前更严；本机狂暴档动态值恰是 110/157，与静态基线一致，其余档也只会交回 110/157。
+    /// </para>
+    /// </summary>
+    public static (int Pl1, int Pl2)? RestorePair((int Pl1, int Pl2) dynamic,
+                                                  (int Pl1, int Pl2)? currentMsr)
+    {
+        if (!IsPlausible(dynamic.Pl1, dynamic.Pl2)) return null;
+        var pl1 = Math.Max(dynamic.Pl1, currentMsr?.Pl1 ?? 0);
+        var pl2 = Math.Max(Math.Max(dynamic.Pl2, currentMsr?.Pl2 ?? 0), pl1);
+        return IsPlausible(pl1, pl2) ? (pl1, pl2) : null;
+    }
+
     private static bool TryInt(JsonNode? node, out int value)
     {
         value = 0;

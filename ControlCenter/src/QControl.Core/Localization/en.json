@@ -2096,6 +2096,7 @@
     "（本次没能下发，见上一条日志）": " (not sent this time; see previous log line)",
     "[guard] 上次运行期间显卡驱动被重置过 1 次（TDR 4101，{0}）：只提示，不关任何开关": "[guard] GPU driver was reset once during the previous run (TDR 4101, {0}): notice only, no switches changed",
     "[cpu] 总开关已关闭：交回固件功耗墙 {0} / {1} W；偏移电压不写入（「不偏移」表示不干预）": "[cpu] master switch is off: returned firmware power limits {0} / {1} W; voltage offsets not written (\"No offset\" means no intervention)",
+    "[cpu] 总开关已关闭：无完整固件墙记录，交回当前档位 MCHBAR 动态功耗墙 {0} / {1} W；偏移电压不写入": "[cpu] master switch is off: no full firmware-limit record; returned current-mode MCHBAR dynamic power limits {0} / {1} W; voltage offsets not written",
     "[cpu] 总开关已关闭：无完整固件墙记录，交回 MCHBAR 固件 PL2 {0} W，PL1 维持当前值；偏移电压不写入": "[cpu] master switch is off: no full firmware-limit record; returned MCHBAR firmware PL2 {0} W, PL1 kept at current value; voltage offsets not written",
     "[cpu] 总开关已关闭：偏移电压不写入（无固件功耗墙记录，功耗墙维持当前值）": "[cpu] master switch is off: voltage offsets not written (no firmware power-limit record; limits stay at current values)",
     "；硬件维持当前偏移": "; hardware keeps current offsets",
