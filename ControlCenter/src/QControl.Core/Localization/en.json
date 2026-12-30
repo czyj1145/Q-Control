@@ -3696,7 +3696,7 @@
     "显卡输出": "GPU output",
     "跟随性能模式": "Follow performance mode",
     "Windows 电源计划": "Windows power plan",
-    "功耗和电压调整可能导致死机、重启或数据丢失。请小幅调整并验证稳定性。": "Changing power or voltage may cause crashes, restarts or data loss. Make small adjustments and test stability.",
+    "功耗与电压调整有风险：PL1/PL2 设得过高或欠压过多可能导致死机、重启或数据丢失。滑块上限是寄存器允许值，不等于本机能长期稳定 —— 小步试探，异常立刻复位，风险自担。": "Changing power limits and voltage offsets is risky: overly high PL1/PL2 or excessive undervolting can cause freezes, restarts or data loss. Slider limits are register-allowed values, not guaranteed stable on this machine — test in small steps, reset immediately on instability, at your own risk.",
     "CPU 功耗与欠压": "CPU power & undervolting",
     "实时功耗": "Live power",
     "PCIe 链路": "PCIe link",
