@@ -1673,8 +1673,8 @@ public partial class PerfView : UserControl
             // ⚠️ 必须是 Grid 不是 StackPanel：StackPanel 按内容高度排按钮，
             // 说明文字多一行的那档会比其余两档高；Grid 会把按钮拉到整行高度，
             // 配合 ModesHost/GfxHost 的共享行高，三档与显卡三档一起等高。
-            var box = new Grid { Margin = new Thickness(i * 2.5, 0, (Modes.Length - i - 1) * 2.5, 0) };
-            box.Children.Add(button);
+            var box = EcBlockUi.Shade(button,button,fullCard:true);
+            box.Margin = new Thickness(i * 2.5, 0, (Modes.Length - i - 1) * 2.5, 0);
 
             Grid.SetColumn(box, i);
             ModesHost.Children.Add(box);
