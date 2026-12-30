@@ -400,8 +400,7 @@ public sealed partial class AppState
     {
         // AMD 平台走自己的初始值来源（AmdCpuProfile / 固件默认），不套 Intel 的 DPTF / 固件墙。
         if (IsAmdPlatform) return null;
-        var index = Array.IndexOf(CpuConfigKeys, key);
-        var mode = index switch { 0 => "beast", 1 => "game", 2 => "office", _ => null };
+        var mode = CpuConfigModeKey(key);
         var fw = FirmwarePl();
 
         // PL2 兜底：档案/开机观测 → MCHBAR 那份（BIOS/DPTF 的固件副本，TS 不改它）。
@@ -416,6 +415,18 @@ public sealed partial class AppState
         if (dptfPl1 is { } pl1)
             return new CpuProfile(pl1, pl2, 0, 0, 0, 0, 0, 0);
         return fw is { } w ? new CpuProfile(w.Pl1, pl2, 0, 0, 0, 0, 0, 0) : null;
+    }
+
+    /// <summary>配置键 → 对应的系统模式键（配置 1/2/3 = 狂暴 / 游戏 / 办公）。</summary>
+    private static string? CpuConfigModeKey(string key)
+        => Array.IndexOf(CpuConfigKeys, key) switch { 0 => "beast", 1 => "game", 2 => "office", _ => null };
+
+    /// <summary>这套配置对应的档位是否有明确依据的 DPTF PL1 默认值（档案实测或本机按档观测）。</summary>
+    private bool HasMeasuredDptfPl1(string key)
+    {
+        var mode = CpuConfigModeKey(key);
+        return mode is not null
+               && (Current.DptfPl1For(mode) is not null || ObservedDptfPl1(mode) is not null);
     }
 
     /// <summary>
@@ -1009,15 +1020,12 @@ public sealed partial class AppState
         o["ts_running"] = QControl.Hal.Msr.ThrottleStopGuard.RefreshRunning();
         // XTU 同理（只看它的程序进程，常驻服务不算）
         o["xtu_running"] = XtuRunning;
-        // 档案没记按档 DPTF 时，从 MCHBAR 实时副本观测当前档的动态 PL1（只留最大值），
-        // 供「复位」与补齐空配置作本档默认值；外部工具在跑 / 电池供电时不记，
-        // 免得把别人的设定或电池策略当成原厂按档上限。
+        // 档案没记按档 DPTF 时，从 MCHBAR 实时副本观测当前档的动态 PL1，供「复位」与补齐空配置
+        // 作本档默认值；外部工具在跑 / 电池供电时不记，免得把别人的设定或电池策略当成原厂按档上限。
+        // 观测内部会现读 EC 确认档位并等档位稳定，避免把切档瞬间的高值记到旧档头上（见 TryObserveDptfPl1）。
         if (mode is not null && liveOn is { Pl1Watts: > 0 and var dptfNow }
-            && Current.DptfPl1For(mode) is null
-            && !Truthy(o["ts_running"]) && !XtuRunning
-            && QControl.Hal.Sensors.SystemSensors.AcPlugged() != false
-            && CpuFirmwarePl.IsPlausible(dptfNow, dptfNow))
-            ObserveDptfPl1(mode, dptfNow);
+            && QControl.Hal.Sensors.SystemSensors.AcPlugged() != false)
+            TryObserveDptfPl1(mode, dptfNow, Truthy(o["ts_running"]) || XtuRunning);
         o["dptf_pl1_ref_w"] = mode is null ? null : Current.DptfPl1For(mode);
         o["mmio_pl2_w"] = live?.Pl2Watts;
 
@@ -1051,8 +1059,13 @@ public sealed partial class AppState
         o["configs"] = cfgs;
 
         // 「恢复默认」用：这一套的初始值（c1/c2/c3 = 档案里的 35/55/110）。
+        // 该档没有档案实测也没有本机按档观测时，初始值只是机器级固件墙（最高档的墙）；
+        // 此时复位不得把已存值往上抬，否则低档 DPTF 上限下的 55 W 配置会复位成 110 W。
         var init = InitialCpuConfig(active);
-        o["default_pl1_w"] = init?.Pl1W;
+        var defPl1 = init?.Pl1W;
+        if (defPl1 is { } wallPl1 && !HasMeasuredDptfPl1(active))
+            defPl1 = CpuFirmwarePl.GuardResetDefault(wallPl1, CpuConfigFor(active)?.Pl1W);
+        o["default_pl1_w"] = defPl1;
         o["default_pl2_w"] = init?.Pl2W;
         return o;
     }

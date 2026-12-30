@@ -30,6 +30,9 @@ public sealed partial class AppState
     /// <summary>观测书的读写锁：采集、落盘与其他读路径可能来自不同线程。</summary>
     private readonly object _firmwareBookGate = new();
 
+    /// <summary>按档 DPTF 观测的档位稳定闸（见 <see cref="DptfObserveGate"/>）。</summary>
+    private readonly DptfObserveGate _dptfObserveGate = new();
+
     private string FirmwareBookPath
         => _firmwareBookPath ??= Path.GetDirectoryName(_model.Path) is { Length: > 0 } dir
             ? Path.Combine(dir, FirmwarePlBook.FileName)
@@ -208,6 +211,40 @@ public sealed partial class AppState
             SaveBook();
             Console.WriteLine(Loc.T($"[perf] 记下本机按档 DPTF PL1 观测：{mode} = {pl1} W（仅作复位默认，不写硬件）"));
         }
+    }
+
+    /// <summary>
+    /// 按档 DPTF PL1 的观测入口（<see cref="CpuLimitState"/> 每拍调用）。
+    ///
+    /// <para>
+    /// 不直接用状态快照里的档位当键：快照可能还在复用切档前的旧档位（≤1.2 s），
+    /// 而 MCHBAR 已是新档的值 —— 拿旧档位当键会把高档读数记到低档头上（观测只抬不降，记错就一直错）。
+    /// 只有在这次读数会抬高已记值（或该档首次记录）时才现读 EC 确认档位，并要求档位稳定一小段时间；
+    /// 稳态下每秒的刷新走快路径，不额外读 EC。
+    /// </para>
+    /// </summary>
+    public void TryObserveDptfPl1(string? cachedMode, int pl1, bool toolBusy)
+    {
+        if (toolBusy || string.IsNullOrEmpty(cachedMode)) return;
+        if (Current.DptfPl1For(cachedMode) is not null) return;
+        if (!CpuFirmwarePl.IsPlausible(pl1, pl1)) return;
+        // 快路径：快照档位已有不低于这次的观测 ⇒ 不可能是新纪录，也不碰 EC。
+        if (ObservedDptfPl1(cachedMode) is { } known && known >= pl1) return;
+
+        string? fresh;
+        try
+        {
+            // 原厂占用 / EC 暂不可用时跳过这一拍，下一拍再试（观测不是必须成功的动作）。
+            if (_ecBlock is not null) return;
+            fresh = _ec.PerfModeKey(_ec.ReadPerfApmd()).Key;
+        }
+        catch (Exception)
+        {
+            return;
+        }
+        if (fresh is null || Current.DptfPl1For(fresh) is not null) return;
+        if (!_dptfObserveGate.Allow(fresh, Environment.TickCount64)) return;
+        ObserveDptfPl1(fresh, pl1);
     }
 
     /// <summary>给采集包用：观测值 + 次数 + 首次观测时间。</summary>

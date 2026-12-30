@@ -137,4 +137,18 @@ public class CpuFirmwarePlTests
         Assert.Null(CpuFirmwarePl.RestorePair((110, 500), (110, 157)));
         Assert.Null(CpuFirmwarePl.RestorePair((110, 157), (110, 500)));
     }
+
+    // ---------------- 复位默认值不得把低档配置抬高 ----------------
+
+    [Fact]
+    public void 无按档实测时复位不得把已存低值抬到固件墙()
+    {
+        // 配置 2 存着 55 W，只有 110 W 机器级墙可依据 ⇒ 复位仍按 55 W，不变成 110 W
+        Assert.Equal(55, CpuFirmwarePl.GuardResetDefault(110, 55));
+        // 已存值高于固件墙（例如旧版本误抬过）⇒ 复位回到固件墙
+        Assert.Equal(110, CpuFirmwarePl.GuardResetDefault(110, 150));
+        // 没有已存值 / 已存相等 ⇒ 直接用固件墙
+        Assert.Equal(110, CpuFirmwarePl.GuardResetDefault(110, null));
+        Assert.Equal(110, CpuFirmwarePl.GuardResetDefault(110, 110));
+    }
 }

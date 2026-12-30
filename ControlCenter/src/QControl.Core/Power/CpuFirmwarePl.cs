@@ -80,6 +80,14 @@ public static class CpuFirmwarePl
         return IsPlausible(pl1, pl2) ? (pl1, pl2) : null;
     }
 
+    /// <summary>
+    /// 本套配置复位默认 PL1 的兜底限制：只有机器级固件墙可依据（档案缺少该档实测、
+    /// 本机也还没观测到该档）时，不得把已经设得更低的配置反向抬到最高档的墙。
+    /// 否则低档位（游戏 / 办公）的 DPTF 上限低于固件墙时，用户设的 55 W 点「复位」会变成 110 W。
+    /// </summary>
+    public static int GuardResetDefault(int wallPl1, int? savedPl1)
+        => savedPl1 is { } saved && saved < wallPl1 ? saved : wallPl1;
+
     private static bool TryInt(JsonNode? node, out int value)
     {
         value = 0;
