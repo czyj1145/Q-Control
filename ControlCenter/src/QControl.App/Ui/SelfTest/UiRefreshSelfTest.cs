@@ -283,7 +283,7 @@ internal static class UiRefreshSelfTest
                 Require("Test Model","test-id",Loc.T("已验证"));
                 if (!diagnostics.AdoptProgressBox.IsVisible || diagnostics.AdoptSegGrid.ColumnDefinitions.Count != 4)
                     throw new InvalidOperationException("采集进度条待机时不可见");
-                PageControls(page).OfType<Button>().Single(b => Equals(b.Content, Loc.T("进程内存")))
+                PageControls(page).OfType<Button>().Single(b => Equals(b.Content, Loc.T("刷新诊断")))
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 window.UpdateLayout();
                 foreach (var label in new[] { "前台私有工作集", "前台工作集", "前台专用内存", "前台托管堆", "前台线程数" })
@@ -297,9 +297,9 @@ internal static class UiRefreshSelfTest
                 var sample = PageControls(page).OfType<TextBlock>()
                     .Single(t => t.Text.StartsWith($"PID {Environment.ProcessId}  ·  ", StringComparison.Ordinal));
                 if (!sample.IsVisible) throw new InvalidOperationException("内存采样时间不可见");
-                PageControls(page).OfType<Button>().Single(b => Equals(b.Content, Loc.T("运行环境")))
-                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                if (sample.IsVisible) throw new InvalidOperationException("切回运行环境后仍显示内存采样时间");
+                foreach (var title in new[] { Loc.T("运行环境") + " · " + Loc.T("EC 通信诊断"), Loc.T("进程内存") })
+                    if (!PageControls(page).OfType<TextBlock>().Any(t => t.IsVisible && t.Text == title))
+                        throw new InvalidOperationException($"诊断卡片不可见 {title}");
                 break;
             case LightView lighting:
                 CheckBlocked(lighting.EcBlockNote,[lighting.Ctl],

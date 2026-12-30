@@ -319,8 +319,7 @@ public partial class AboutView
             Row((1,Well(CapBox)),(1,Well(AutoBox))),CapLast,directories,LogPath,tail,cleanup);
         // 使用已有状态快照，不因打开诊断页向硬件发送额外命令。
         var environment = new StackPanel();
-        var channel = new StackPanel();
-        var memory = new StackPanel { Visibility=Visibility.Collapsed };
+        var memory = new StackPanel();
         var reportRows = new List<(StackPanel Section,string Label,KvRow Row)>();
         KvRow Diagnostic(StackPanel parent,string label,string? hint = null)
         {
@@ -355,9 +354,9 @@ public partial class AboutView
         }
         _diagnosticRows = [Diagnostic(environment,"通信方式"),Diagnostic(environment,"管理员权限"),
             Diagnostic(environment,"处理器温度来源"),Diagnostic(environment,"显卡监测"),
-            Diagnostic(channel,"链路状态"),Diagnostic(channel,"连续失败次数"),
-            Diagnostic(channel,"下次探测"),Diagnostic(channel,"最近错误"),
-            Diagnostic(channel,"通信通道"),Diagnostic(channel,"写入总闸")];
+            Diagnostic(environment,"链路状态"),Diagnostic(environment,"连续失败次数"),
+            Diagnostic(environment,"下次探测"),Diagnostic(environment,"最近错误"),
+            Diagnostic(environment,"通信通道"),Diagnostic(environment,"写入总闸")];
         var combined = Diagnostic(memory,"前后台合计",
             "界面、后台及运行中的风扇恢复进程的私有工作集之和，接近任务管理器中 Q-Control 进程组的内存。采样时刻不同，数值可能略有差异。");
         var privateWorking = Diagnostic(memory,"前台私有工作集",
@@ -406,9 +405,9 @@ public partial class AboutView
             if (click != null) button.Click += click;
             return button;
         }
-        Button CopyResults(params StackPanel[] sections) => Command("复制结果",(_,_) =>
+        Button CopyResults(StackPanel section) => Command("复制结果",(_,_) =>
         {
-            var lines = reportRows.Where(item => sections.Contains(item.Section) && item.Row.Root.IsVisible)
+            var lines = reportRows.Where(item => item.Section == section && item.Row.Root.IsVisible)
                 .Select(item => item.Label + "　" + item.Row.Value.Text);
             var report = string.Join(Environment.NewLine,lines);
             if (report.Length == 0) { Toast(Loc.T("暂无诊断结果"),false); return; }
@@ -416,21 +415,7 @@ public partial class AboutView
             catch (Exception ex) { Toast(Loc.T("复制失败：") + ex.Message,false); }
         });
         var refresh = Command("刷新诊断",(_,_) => ReadProcess());
-        var runtimeTab = Command("运行环境");
-        var processTab = Command("进程内存");
-        runtimeTab.Click += (_,_) => ShowProcess(false);
-        processTab.Click += (_,_) => ShowProcess(true);
-        void ShowProcess(bool show)
-        {
-            if (show) ReadProcess();
-            sample.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            refresh.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            environment.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
-            memory.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            runtimeTab.Style = layout.Style(show ? "MiniButton" : "MiniButtonAccent");
-            processTab.Style = layout.Style(show ? "MiniButtonAccent" : "MiniButton");
-        }
-        ShowProcess(false);
+        memory.IsVisibleChanged += (_,_) => { if (memory.IsVisible) ReadProcess(); };
         // 各区按左右实际内容中较高的一侧排版，隐藏的指标不占位。
         Grid DiagnosticBody(FrameworkElement intro, FrameworkElement rows, FrameworkElement actions)
         {
@@ -450,16 +435,15 @@ public partial class AboutView
                 body.Children.Add(element);
             }
         }
-        var diagnostics = layout.Section(Loc.T("只读诊断"),Icons.Sys,sample,
-            DiagnosticBody(new WrapPanel { Children = { runtimeTab,processTab } },
-                new Grid { Children = { environment,memory } },
-                new WrapPanel { Children = { refresh,CopyResults(environment,memory) } }));
         var info = Note(Loc.T("写入总闸仅表示配置，实际写入还受权限与通道状态限制。"));
         info.VerticalAlignment = VerticalAlignment.Center;
         info.Margin = new Thickness(0);
-        var connection = layout.Section(Loc.T("EC 通信诊断"),Icons.Ec,null,
-            DiagnosticBody(info,channel,Inline(CopyResults(channel))));
-        var cards = Row((1,diagnostics),(1,connection));
+        var connection = layout.Section(Loc.T("运行环境") + " · " + Loc.T("EC 通信诊断"),Icons.Ec,null,
+            DiagnosticBody(info,environment,Inline(CopyResults(environment))));
+        sample.Margin = new Thickness(0);
+        var processCard = layout.Section(Loc.T("进程内存"),Icons.Ram,null,
+            DiagnosticBody(sample,memory,new WrapPanel { Children = { refresh,CopyResults(memory) } }));
+        var cards = Row((1,connection),(1,processCard));
         Grid.SetIsSharedSizeScope(cards,true);
         layout.Mount(Column(Row((1.45,runtime),(1,guard)),adoption,logs,cards));
     }
