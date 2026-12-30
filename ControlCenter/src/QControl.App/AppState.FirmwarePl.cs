@@ -27,6 +27,9 @@ public sealed partial class AppState
     private JsonObject? _firmwareBook;
     private string? _firmwareBookPath;
 
+    /// <summary>观测书的读写锁：采集、落盘与其他读路径可能来自不同线程。</summary>
+    private readonly object _firmwareBookGate = new();
+
     private string FirmwareBookPath
         => _firmwareBookPath ??= Path.GetDirectoryName(_model.Path) is { Length: > 0 } dir
             ? Path.Combine(dir, FirmwarePlBook.FileName)
@@ -37,39 +40,51 @@ public sealed partial class AppState
     {
         get
         {
-            if (_firmwareBook is not null) return _firmwareBook;
-            try
+            lock (_firmwareBookGate)
             {
-                if (File.Exists(FirmwareBookPath)
-                    && JsonNode.Parse(File.ReadAllText(FirmwareBookPath)) is JsonObject o)
+                if (_firmwareBook is not null) return _firmwareBook;
+                try
                 {
-                    _firmwareBook = o;
-                    return _firmwareBook;
+                    if (File.Exists(FirmwareBookPath)
+                        && JsonNode.Parse(File.ReadAllText(FirmwareBookPath)) is JsonObject o)
+                    {
+                        _firmwareBook = o;
+                        return _firmwareBook;
+                    }
                 }
+                catch (Exception e)
+                {
+                    Console.Error.WriteLine(Loc.T($"[perf] 读不了 stock-pl.json（{e.Message}）：开机观测先只放内存里"));
+                }
+                return _firmwareBook ??= FirmwarePlBook.NewBook();
             }
-            catch (Exception e)
-            {
-                Console.Error.WriteLine(Loc.T($"[perf] 读不了 stock-pl.json（{e.Message}）：开机观测先只放内存里"));
-            }
-            return _firmwareBook ??= FirmwarePlBook.NewBook();
         }
     }
 
-    /// <summary>落盘（失败只记一行：这不影响运行，下次开机还会再观测一次）。</summary>
+    /// <summary>
+    /// 落盘（失败只记一行：这不影响运行，下次开机还会再观测一次）。
+    /// 先写临时文件再原子替换：写到一半崩溃 / 断电不会留下半截 JSON 把旧观测一起弄丢。
+    /// </summary>
     private void SaveBook()
     {
-        try
+        lock (_firmwareBookGate)
         {
-            if (Path.GetDirectoryName(FirmwareBookPath) is { Length: > 0 } dir && !Directory.Exists(dir))
-                Directory.CreateDirectory(dir);
-            File.WriteAllText(FirmwareBookPath, Book.ToJsonString(new System.Text.Json.JsonSerializerOptions
+            var tmp = FirmwareBookPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
             {
-                WriteIndented = true,
-            }));
-        }
-        catch (Exception e)
-        {
-            Console.Error.WriteLine(Loc.T($"[perf] 写不了 stock-pl.json（{e.Message}）：本次观测没留下"));
+                if (Path.GetDirectoryName(FirmwareBookPath) is { Length: > 0 } dir && !Directory.Exists(dir))
+                    Directory.CreateDirectory(dir);
+                File.WriteAllText(tmp, Book.ToJsonString(new System.Text.Json.JsonSerializerOptions
+                {
+                    WriteIndented = true,
+                }));
+                File.Move(tmp, FirmwareBookPath, overwrite: true);
+            }
+            catch (Exception e)
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* 清临时文件失败不掩盖原错 */ }
+                Console.Error.WriteLine(Loc.T($"[perf] 写不了 stock-pl.json（{e.Message}）：本次观测没留下"));
+            }
         }
     }
 
@@ -84,7 +99,10 @@ public sealed partial class AppState
 
     /// <summary>本机观测到的那一对（null = 没观测过）。</summary>
     private (int Pl1, int Pl2)? ObservedFirmwarePl()
-        => FirmwarePlBook.Get(Book, _device.Id) is { } e ? (e.Pl1, e.Pl2) : null;
+    {
+        lock (_firmwareBookGate)
+            return FirmwarePlBook.Get(Book, _device.Id) is { } e ? (e.Pl1, e.Pl2) : null;
+    }
 
     /// <summary>这个值是不是"本机观测"来的（界面对用户要把来源说清）。</summary>
     public bool FirmwarePlIsObserved() => _device.FirmwarePl() is null && ObservedFirmwarePl() is not null;
@@ -98,10 +116,15 @@ public sealed partial class AppState
     public int? FirmwarePl2()
     {
         if (FirmwarePl() is { } full) return full.Pl2;
-        if (FirmwarePlBook.Pl2Only(Book, _device.Id) is { } seen) return seen.Pl2;
-        if (QControl.Hal.Msr.MchBarPowerLimit.Read() is { Pl2Watts: > 0 and var live }
-            && CpuFirmwarePl.IsPlausible(live, live)) return live;
-        return null;
+        int? seen;
+        lock (_firmwareBookGate)
+            seen = FirmwarePlBook.Pl2Only(Book, _device.Id)?.Pl2;
+        var live = QControl.Hal.Msr.MchBarPowerLimit.Read() is { Pl2Watts: > 0 and var p }
+                   && CpuFirmwarePl.IsPlausible(p, p)
+            ? p
+            : (int?)null;
+        // 取见过的较高值：旧观测可能来自低档 / 电池状态，别让它把当前 PL2 拉低成新瓶颈。
+        return seen is { } a && live is { } b ? Math.Max(a, b) : seen ?? live;
     }
 
     /// <summary>
@@ -132,7 +155,10 @@ public sealed partial class AppState
         if (basePair is null) return null;
 
         var now = QControl.Hal.Msr.PkgPowerLimitMsr.Read();
-        var nowPair = now is { } m ? (m.Pl1Watts, m.Pl2Watts) : ((int Pl1, int Pl2)?)null;
+        // 当前 MSR 读坏 / 不合理时不要连累交回目标：忽略它，用固件基线 / 动态墙交回。
+        var nowPair = now is { } m && CpuFirmwarePl.IsPlausible(m.Pl1Watts, m.Pl2Watts)
+            ? (m.Pl1Watts, m.Pl2Watts)
+            : ((int Pl1, int Pl2)?)null;
         var raised = dyn is { } d
             ? CpuFirmwarePl.RestorePair(basePair.Value, d)
             : basePair;
@@ -142,6 +168,7 @@ public sealed partial class AppState
     /// <summary>采一次 MCHBAR 固件 PL2 并记进 stock-pl.json（只记观测，不写硬件）。</summary>
     public void CaptureMchBarPl2()
     {
+        lock (_firmwareBookGate)
         try
         {
             // 电池开机时固件可能按电池策略压低 PL，不记成机器级固件 PL2（未知供电不挡）
@@ -161,7 +188,10 @@ public sealed partial class AppState
 
     /// <summary>给采集包用：观测值 + 次数 + 首次观测时间。</summary>
     public (int Pl1, int Pl2, int Samples, string At)? ObservedFirmwarePlInfo()
-        => FirmwarePlBook.Get(Book, _device.Id) is { } e ? (e.Pl1, e.Pl2, e.Samples, e.At) : null;
+    {
+        lock (_firmwareBookGate)
+            return FirmwarePlBook.Get(Book, _device.Id) is { } e ? (e.Pl1, e.Pl2, e.Samples, e.At) : null;
+    }
 
     /// <summary>
     /// 启动时先抓一次开机快照。**必须在 `CpuPowerBoot.ApplySaved` 之前**调用
@@ -169,6 +199,7 @@ public sealed partial class AppState
     /// </summary>
     public void CaptureBootStockPl()
     {
+        lock (_firmwareBookGate)
         try
         {
             // ① 先判断"这次开机我们是不是还没跑过"（判据与理由见 BootSession 的注释）

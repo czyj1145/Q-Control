@@ -310,6 +310,25 @@ public sealed class CpuTuningSequenceTests
     }
 
     [Fact]
+    public void 总开关关闭时采样拍仍触发交回重试_其他入口不触发()
+    {
+        // 关闭配置时若被 TS / XTU 挡住，交回固件墙要靠关闭状态下的采样拍补做；
+        // 开机 / 唤醒 / 切套不能触发，否则会绕过总开关。
+        var host = new FakeHost { Intel = new CpuProfile(110, 157, -50), Enabled = false };
+        var seq = New(host);
+        Assert.True(seq.Prepare());
+
+        Assert.Equal(CpuTuningResult.Disabled, seq.Apply(CpuTuningTrigger.Boot));
+        Assert.Equal(CpuTuningResult.Disabled, seq.Apply(CpuTuningTrigger.Wake));
+        Assert.Equal(CpuTuningResult.Disabled, seq.Apply(CpuTuningTrigger.Switch));
+        Assert.Equal(0, host.Calls.Count(c => c == "disabled-tick"));
+
+        Assert.Equal(CpuTuningResult.Disabled, seq.Apply(CpuTuningTrigger.Tick));
+        Assert.Equal(1, host.Calls.Count(c => c == "disabled-tick"));
+        Assert.DoesNotContain(host.Calls, c => c == "write");
+    }
+
+    [Fact]
     public async Task 开机唤醒切套与采样兜底共用一把串行锁()
     {
         var host = new FakeHost { Intel = new CpuProfile(110, 157, -50), BlockWrite = true };
