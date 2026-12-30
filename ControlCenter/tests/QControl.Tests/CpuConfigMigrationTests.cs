@@ -142,6 +142,93 @@ public sealed class CpuConfigMigrationTests
         finally { Cleanup(path); }
     }
 
+    [Fact]
+    public void 缺PL2的半套墙按初值补回_已存PL1与电压不变且幂等()
+    {
+        var path = TempPath();
+        try
+        {
+            const string before = """
+            {
+              "cpu": {
+                "profiles": {
+                  "c1": {"pl1_w": 110, "core_mv": -50},
+                  "c2": {"pl1_w": 55, "core_mv": 0},
+                  "c3": {"pl1_w": 35, "core_mv": 0},
+                  "active": "c3"
+                }
+              }
+            }
+            """;
+            var m = Store(path, before);
+            var diskBefore = File.ReadAllText(path);
+
+            (int? Pl1, int? Pl2) Initial(string key) => key switch
+            {
+                "c1" => (110, 157),
+                "c2" => (55, 157),
+                _ => (35, 157),
+            };
+
+            // 写盘失败时配置原样可读，可重试。
+            m.SaveProbe = _ => false;
+            Assert.False(m.UpdateAtomic(p => CpuConfigMigration.BackfillMissingWalls(p, Initial).Changed).Ok);
+            Assert.Null(I(m, "cpu", "profiles", "c2", "pl2_w"));
+            Assert.Equal(diskBefore, File.ReadAllText(path));
+
+            m.SaveProbe = null;
+            Assert.True(m.UpdateAtomic(p =>
+            {
+                var r = CpuConfigMigration.BackfillMissingWalls(p, Initial);
+                Assert.Equal(3, r.Moved);
+                return r.Changed;
+            }).Ok);
+            Assert.Equal(110, I(m, "cpu", "profiles", "c1", "pl1_w"));
+            Assert.Equal(157, I(m, "cpu", "profiles", "c1", "pl2_w"));
+            Assert.Equal(-50, I(m, "cpu", "profiles", "c1", "core_mv"));
+            Assert.Equal(55, I(m, "cpu", "profiles", "c2", "pl1_w"));
+            Assert.Equal(157, I(m, "cpu", "profiles", "c2", "pl2_w"));
+            Assert.Equal(35, I(m, "cpu", "profiles", "c3", "pl1_w"));
+            Assert.Equal(157, I(m, "cpu", "profiles", "c3", "pl2_w"));
+
+            // 再次迁移：幂等，不再重写磁盘。
+            var after = File.ReadAllText(path);
+            Assert.True(m.UpdateAtomic(p => CpuConfigMigration.BackfillMissingWalls(p, Initial).Changed).Ok);
+            Assert.Equal(after, File.ReadAllText(path));
+        }
+        finally { Cleanup(path); }
+    }
+
+    [Fact]
+    public void 两头都缺或初值没有时不补墙()
+    {
+        var presets = JsonNode.Parse("""
+            {
+              "cpu": {
+                "profiles": {
+                  "c1": {"core_mv": -50},
+                  "c2": {"pl1_w": 55, "pl2_w": 115},
+                  "c3": {"pl2_w": 157}
+                }
+              }
+            }
+            """)!.AsObject();
+
+        var r = CpuConfigMigration.BackfillMissingWalls(
+            presets, key => key == "c3" ? (null, null) : (110, 157));
+        Assert.False(r.Changed);
+        Assert.Null(presets["cpu"]!["profiles"]!["c1"]!["pl1_w"]);
+        Assert.Null(presets["cpu"]!["profiles"]!["c1"]!["pl2_w"]);
+        Assert.Equal(55, presets["cpu"]!["profiles"]!["c2"]!["pl1_w"]!.GetValue<int>());
+        Assert.Equal(115, presets["cpu"]!["profiles"]!["c2"]!["pl2_w"]!.GetValue<int>());
+        Assert.Null(presets["cpu"]!["profiles"]!["c3"]!["pl1_w"]);
+
+        // 有初值时，只缺 PL1 的那套也能补回。
+        Assert.True(CpuConfigMigration.BackfillMissingWalls(
+            presets, _ => (35, 157)).Changed);
+        Assert.Equal(35, presets["cpu"]!["profiles"]!["c3"]!["pl1_w"]!.GetValue<int>());
+    }
+
     private static void Cleanup(string path)
     {
         try { if (File.Exists(path)) File.Delete(path); } catch { }

@@ -214,11 +214,27 @@ public sealed partial class AppState
 
         // PL2 兜底：档案/开机观测 → MCHBAR 那份（BIOS/DPTF 的固件副本，TS 不改它）。
         // 两边都没有才是 null（这时"恢复默认"只归零欠压，不猜墙）。
-        var pl2 = fw?.Pl2 ?? (_mmioPl2 > 0 ? _mmioPl2 : null);
+        var pl2 = fw?.Pl2 ?? MmioPl2Fallback();
 
         if (mode is not null && Current.DptfPl1For(mode) is { } pl1)
             return new CpuProfile(pl1, pl2, 0, 0, 0, 0, 0, 0);
         return fw is { } w ? new CpuProfile(w.Pl1, pl2, 0, 0, 0, 0, 0, 0) : null;
+    }
+
+    /// <summary>
+    /// 直接读 MCHBAR 的固件 PL2，不依赖 <see cref="CpuLimitState"/> 先跑过一拍。
+    /// 启动阶段补齐三套配置走的是 Prepare → EnsureCpuConfigs，那时缓存还是 0；
+    /// 以前只认缓存，开机观测又缺失，补齐出来的三套就只有 PL1，切套全部报「没有可写入的项」。
+    /// </summary>
+    private int? MmioPl2Fallback()
+    {
+        if (_mmioPl2 > 0) return _mmioPl2;
+        if (QControl.Hal.Msr.MchBarPowerLimit.Read()?.Pl2Watts is > 0 and var mmioP2)
+        {
+            _mmioPl2 = mmioP2;
+            return mmioP2;
+        }
+        return null;
     }
 
     /// <summary>
@@ -348,7 +364,28 @@ public sealed partial class AppState
                        && lv.TryGetValue<string>(out var lm) ? lm : null;
         MigrateLegacyCpuProfiles(lastMode);
         NormalizeCpuConfigOrder();
+        BackfillMissingCpuWalls();
         EnsureCpuConfigs();
+    }
+
+    /// <summary>给只有一头墙的旧存档补回另一头（初值与 <see cref="InitialCpuConfig"/> 同源）。</summary>
+    private void BackfillMissingCpuWalls()
+    {
+        CpuMigrationResult result = default;
+        var saved = _model.UpdateAtomic(p =>
+        {
+            result = CpuConfigMigration.BackfillMissingWalls(p, key =>
+            {
+                var init = InitialCpuConfig(key);
+                return (init?.Pl1W, init?.Pl2W);
+            });
+            return result.Changed;
+        });
+        if (result.Changed)
+            Console.WriteLine(saved.Ok
+                ? Loc.T($"[cpu] 补齐 {result.Moved} 套配置缺失的功耗墙（已存的 PL1 与电压保持不变）")
+                : Loc.T("[cpu] 补齐缺失的功耗墙失败：")
+                  + (saved.Error ?? "配置我没能写进去"));
     }
 
     /// <summary>
