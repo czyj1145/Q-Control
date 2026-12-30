@@ -8,14 +8,14 @@ public class PageMemoryPolicyTests
     public void LongSessionChecksWaitForIdleAndPageBuild()
     {
         var policy = new PageMemoryPolicy();
-        Assert.False(policy.ReviewDue(119999, false));
-        Assert.False(policy.ReviewDue(120000, true));
-        policy.Building(121000, 0);
-        Assert.False(policy.ReviewDue(121500, false));
-        policy.Take(123000, 0);
-        Assert.True(policy.ReviewDue(123000, false));
-        Assert.False(policy.ReviewDue(137999, false));
-        Assert.True(policy.ReviewDue(138000, false));
+        Assert.False(policy.ReviewDue(44999, false));
+        Assert.False(policy.ReviewDue(45000, true));
+        policy.Building(46000, 0);
+        Assert.False(policy.ReviewDue(46500, false));
+        policy.Take(48000, 0);
+        Assert.True(policy.ReviewDue(48000, false));
+        Assert.False(policy.ReviewDue(62999, false));
+        Assert.True(policy.ReviewDue(63000, false));
     }
 
     private const long MiB = 1024 * 1024;

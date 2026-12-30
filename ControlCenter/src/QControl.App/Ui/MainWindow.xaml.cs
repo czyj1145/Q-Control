@@ -296,7 +296,7 @@ public partial class MainWindow : Window
                 bool busy = elapsed < idleAfter || Mouse.Captured != null || PageHost.Parent is ResizeViewport { Previewing: true };
                 // 系统已经收回驻留页时跳过，避免压缩反而把冷页读回前台。
                 if (_pageMemory.ReviewDue(elapsed, busy) && AppState.PrivateWorkingSetMb() > 30)
-                    Mem.GcWatchdog.Check(checkFull: true, lean: false);
+                    Mem.GcWatchdog.Check(checkFull: true, lean: false, idleWindow: true);
             };
             review.Start();
             Closed += (_, _) => review.Stop();

@@ -7,7 +7,7 @@ public sealed class PageMemoryPolicy
     private long _nextAllowed;
     private long _baseline;
     private int _builds;
-    private long _nextReview = 120_000;
+    private long _nextReview = 45_000;
 
     // 由前台窗口的启动秒表计时。只安排检查，是否压缩仍由堆增长量和冷却时间决定。
     public bool ReviewDue(long elapsedMs, bool busy)
