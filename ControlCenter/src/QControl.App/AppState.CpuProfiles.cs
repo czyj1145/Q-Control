@@ -395,6 +395,17 @@ public sealed partial class AppState
     private bool WriteIntelPlan(CpuTuningPlan plan)
     {
         var key = ActiveCpuConfig;
+        if (!plan.NeedsMsrWrite)
+        {
+            // 六路全「不偏移」且没有墙：本来就一个字节都不发。以前仍把 null×8 送进
+            // SetCpuLimit，回一句「没有可写入的项」⇒ 切套失败、每 30 秒重试，
+            // RecordReplay 也跑不到（旧欠压留在 cpu-power.json，重放路径可能写回来）。
+            QControl.Hal.Msr.CpuPowerBoot.RecordReplay(plan);
+            Console.WriteLine(Loc.T($"[cpu] 「{CpuConfigLabel(key)}」的六路偏移均为「不偏移」，不执行写入；")
+                              + Loc.T("功耗墙维持当前值（本次未写入任何 MSR）"));
+            return true;
+        }
+
         var r = PowerPlans.SetCpuLimit(
             plan.Pl1W, plan.Pl2W,
             plan.Mv(CpuVoltagePlane.Core), plan.Mv(CpuVoltagePlane.Cache),

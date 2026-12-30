@@ -141,6 +141,23 @@ public sealed class CpuTuningSequenceTests
     }
 
     [Fact]
+    public void 全不偏移且无墙的配置不写MSR但仍同步旧日志并标记已套用()
+    {
+        var host = new FakeHost { Intel = new CpuProfile(null, null, 0, 0, 0, 0, 0, 0) };
+        var seq = New(host);
+        Assert.True(seq.Prepare());
+
+        var plan = CpuTuningPlan.Build(host.Intel, null, false, enabled: true);
+        Assert.False(plan.NeedsMsrWrite);
+        Assert.Equal(6, plan.ZeroPlanes.Count);
+        Assert.Equal(0, plan.RecordMv(CpuVoltagePlane.Core));
+
+        Assert.Equal(CpuTuningResult.Applied, seq.Apply(CpuTuningTrigger.Switch));
+        Assert.Equal(1, host.Calls.Count(c => c == "write"));   // 走 RecordReplay 同步旧日志
+        Assert.Equal("mark", host.Calls[^1]);
+    }
+
+    [Fact]
     public void 旧日志只在这套配置没存过时兜底()
     {
         var legacy = new CpuPowerValues(110, 157, -100, null, null, null, null, null);

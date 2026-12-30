@@ -59,6 +59,12 @@ public sealed record CpuTuningPlan(
            || (Pl1W is not null && Pl2W is not null)
            || Voltages.Count > 0;
 
+    /// <summary>
+    /// 是否要调用写入通道。false 时一个字节都不该发，但仍要走 <c>RecordReplay</c>
+    /// 把「不偏移」的域同步回旧日志，否则老重放路径会把旧欠压写回来（也不该报「没有可写入的项」）。
+    /// </summary>
+    public bool NeedsMsrWrite => HasWrites;
+
     /// <summary>实际写进某一路的 mV；「不偏移」/ 没配过都返回 null（调用方跳过）。</summary>
     public int? Mv(CpuVoltagePlane plane)
     {
