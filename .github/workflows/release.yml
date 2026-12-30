@@ -15,12 +15,37 @@ name: release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  check-release-state:
+    name: 检查 Release 状态
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.state.outputs.skip }}
+    steps:
+      - name: 已发布时跳过重复构建
+        id: state
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${{ github.ref_name }}"
+          if gh release view "$tag" --json isDraft > release-state.json 2>/dev/null && [ "$(jq -r .isDraft release-state.json)" = "false" ]; then
+            echo "Release $tag 已发布，跳过重复构建与附件覆盖"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
   release:
+    needs: check-release-state
+    if: needs.check-release-state.outputs.skip != 'true'
     name: 构建并生成 GitHub Release 草稿
     runs-on: windows-latest
     timeout-minutes: 40
