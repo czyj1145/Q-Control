@@ -1137,6 +1137,13 @@ public sealed class EcHal : IDisposable
     public uint ReadPerfApmd(double? gap = null)
         => Exchange(EcCommand.Read(Sub("perf")), gap).U32(EcFrame.Dat2);
 
+    /// <summary>
+    /// 原厂控制中心记录的「插电时最后选的档」（注册表 `ModeBeforeDC`，值同 APMD 0/1/2）。
+    /// 本程序 `last_mode` 为空时用来沿用原厂最后档；键/值缺失（非 NL5 或没装原厂）返回 null。
+    /// 只读注册表，不碰 EC，不需要原厂在运行。
+    /// </summary>
+    public uint? ReadOemPerfApmd() => OemModeRegistry.Read();
+
     /// <summary>把当前 APMD 翻成 presets.perf.modes 的键名（认不出返回 null）。</summary>
     public (string? Key, uint Apmd) PerfModeKey(uint apmd)
     {

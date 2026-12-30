@@ -61,18 +61,24 @@ public static class PowerModePolicy
     ///
     /// ⚠️ 当前档认不出（<paramref name="currentMode"/> 为 null）⇒ 也返回 null：
     ///    这一拍 EC 没读到档位，交给上层等下一拍，不拿未知状态做判断。
-    /// ⚠️ <paramref name="lastMode"/> 为 null / 认不出时：EC 若停在默认最低档
-    ///    （<see cref="Office"/>）则一律返回 null —— 从没在这个程序里选过档的机器，
-    ///    开机**一个字节都不写**，守住"默认态不能被读成默认动硬件"那条线；
+    /// ⚠️ <paramref name="lastMode"/> 为 null / 认不出时，先看 <paramref name="oemLastMode"/>：
+    ///    原厂控制中心把用户最后在插电时选的档记在注册表 `ModeBeforeDC` 里，开机按它重放
+    ///    `0x0300`（不靠 EC 跨重启保持，APMD 不跨重启）。用户从原厂换用本控制中心、
+    ///    `last_mode` 还没写过时，沿用原厂记录才是「用户最后选的那一档」；
+    ///    这一步只读原厂键，不需要原厂在运行，非 NL5 机型没有该键自然跳过。
+    /// ⚠️ 两处记忆都没有时：EC 若停在默认最低档（<see cref="Office"/>）则一律返回 null ——
+    ///    从没选过档的机器，开机**一个字节都不写**，守住"默认态不能被读成默认动硬件"那条线；
     ///    但 EC 当前读回是游戏 / 狂暴这类非默认档时，必须按当前档同档重放一次 0x0300。
     ///    `last_mode` 可能因为「恢复出厂」、手改配置或只按过 FN 而缺失，此时显卡 TGP 墙
     ///    仍被固件按档给（狂暴 140 W）；不重写同一帧，开机就停在默认约 90 W，
     ///    用户得手动再点一次同档才恢复。同档重放不改用户可见档位，通用且不写死任何机型数值。
     /// </summary>
-    public static string? BootRestoreTarget(string? lastMode, string? currentMode)
+    public static string? BootRestoreTarget(string? lastMode, string? currentMode,
+                                            string? oemLastMode = null)
     {
         if (currentMode is not (Office or Game or Beast)) return null;
         if (lastMode is (Office or Game or Beast)) return lastMode;
+        if (oemLastMode is (Office or Game or Beast)) return oemLastMode;
         return currentMode is Game or Beast ? currentMode : null;
     }
 

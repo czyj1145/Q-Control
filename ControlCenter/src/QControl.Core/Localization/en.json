@@ -2221,6 +2221,7 @@
     "[perf] 开机恢复档位：当前用电池，跳过（不替你拉功耗）": "[perf] boot mode restore: on battery; skipped (will not force power use)",
     "[perf] 开机恢复档位：EC 读回已是 {0}，仍重放一次 0x0300": "[perf] boot mode restore: EC already reads {0}; still replaying 0x0300 once",
     "[perf] 开机恢复档位：没有档位记忆，按 EC 当前档位 {0} 重放一次 0x0300": "[perf] boot mode restore: no saved mode; replaying 0x0300 once for current EC mode {0}",
+    "[perf] 开机恢复档位：沿用原厂记录的 {0}，重放一次 0x0300": "[perf] boot mode restore: using vendor-recorded {0}; replaying 0x0300 once",
     "（固件按写档重设显卡功耗墙）": " (firmware resets GPU power limits from the written mode)",
     "[perf] 开机恢复档位：{0} → {1}（上次选的档位）": "[perf] boot mode restore: {0} → {1} (last selected mode)",
     "[perf] 开机恢复档位：重试第 {0} 次：": "[perf] boot mode restore: retry #{0}: ",

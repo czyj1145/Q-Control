@@ -530,10 +530,12 @@ public sealed partial class AppState
     /// （<see cref="PowerModePolicy.BootRestoreTarget"/>）—— 原厂控制中心也是开机无条件重放。
     ///
     /// **固定行为，没有开关**：开机就该是用户上次选的那一档。`last_mode` 缺失时
-    /// （「恢复出厂」会把它清掉），若 EC 当前读回是游戏 / 狂暴这类非默认档，则按当前档
-    /// 同档重放一次 0x0300，把固件按档给的显卡功耗墙重设到位 —— 不改用户可见档位。
-    /// 「开机一个字节都不写」仍管**没有 `last_mode` 且 EC 停在默认办公档**的机器：
-    /// 从没在这个程序里选过档（或选了但没写成），开机仍然零写入。
+    /// （「恢复出厂」会把它清掉），先沿用原厂控制中心记在注册表 `ModeBeforeDC` 里的最后档
+    /// （原厂重启后也是按它重放 0x0300，不靠 EC 跨重启保持）；原厂也没有记录时，若 EC
+    /// 当前读回是游戏 / 狂暴这类非默认档，则按当前档同档重放一次 0x0300，把固件按档给的
+    /// 显卡功耗墙重设到位 —— 不改用户可见档位。
+    /// 「开机一个字节都不写」仍管**两处都没有记忆、且 EC 停在默认办公档**的机器：
+    /// 从没选过档，开机仍然零写入。
     ///
     /// 边界：
     ///   · **只认已确认的供电形态**：`ACLineStatus` 偶发拿电池 1~2 秒，刚开机电池驱动也可能
@@ -575,7 +577,13 @@ public sealed partial class AppState
         if (autoWroteThisTick) return;          // 本拍刚写过，下一拍按新值判断
 
         var last = Str(_model.Get("perf", "last_mode"));
-        var want = PowerModePolicy.BootRestoreTarget(last, currentMode);
+        // 原厂控制中心把最后在插电时选的档记在注册表 ModeBeforeDC，重启后按它重放 0x0300
+        // （不靠 EC 跨重启保持）。本程序还没有档位记忆（刚换用 / 恢复出厂清掉）时沿用原厂记录。
+        string? oemLast = null;
+        if (last is not (PowerModePolicy.Office or PowerModePolicy.Game or PowerModePolicy.Beast)
+            && _ec.ReadOemPerfApmd() is { } oemApmd)
+            oemLast = _ec.PerfModeKey(oemApmd).Key;
+        var want = PowerModePolicy.BootRestoreTarget(last, currentMode, oemLast);
         if (want is null)
         {
             _bootModeDone = true;
@@ -607,13 +615,17 @@ public sealed partial class AppState
         {
             // 同档也要重放：热重启后 EC 的 APMD 保留、界面读回已是这一档，但显卡 TGP 墙
             // 仍是固件默认（见 PowerModePolicy.BootRestoreTarget）。日志要写清为什么还写一次。
-            Console.WriteLine(last == currentMode
-                ? Loc.T($"[perf] 开机恢复档位：EC 读回已是 {ModeLabelOf(want)}，仍重放一次 0x0300")
-                  + Loc.T("（固件按写档重设显卡功耗墙）")
-                : last is null
-                    ? Loc.T($"[perf] 开机恢复档位：没有档位记忆，按 EC 当前档位 {ModeLabelOf(want)} 重放一次 0x0300")
-                      + Loc.T("（固件按写档重设显卡功耗墙）")
-                    : Loc.T($"[perf] 开机恢复档位：{currentMode} → {ModeLabelOf(want)}（上次选的档位）"));
+            if (last == currentMode)
+                Console.WriteLine(Loc.T($"[perf] 开机恢复档位：EC 读回已是 {ModeLabelOf(want)}，仍重放一次 0x0300")
+                                  + Loc.T("（固件按写档重设显卡功耗墙）"));
+            else if (last is PowerModePolicy.Office or PowerModePolicy.Game or PowerModePolicy.Beast)
+                Console.WriteLine(Loc.T($"[perf] 开机恢复档位：{currentMode} → {ModeLabelOf(want)}（上次选的档位）"));
+            else if (oemLast is not null)
+                Console.WriteLine(Loc.T($"[perf] 开机恢复档位：沿用原厂记录的 {ModeLabelOf(want)}，重放一次 0x0300")
+                                  + Loc.T("（固件按写档重设显卡功耗墙）"));
+            else
+                Console.WriteLine(Loc.T($"[perf] 开机恢复档位：没有档位记忆，按 EC 当前档位 {ModeLabelOf(want)} 重放一次 0x0300")
+                                  + Loc.T("（固件按写档重设显卡功耗墙）"));
         }
         else
             Console.WriteLine(Loc.T($"[perf] 开机恢复档位：重试第 {_bootRestoreAttempts + 1} 次：")
