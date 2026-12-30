@@ -529,9 +529,11 @@ public sealed partial class AppState
     /// **只要插着电且 last_mode 有效就重放一次**，与 EC 当前读回是否已经相同无关
     /// （<see cref="PowerModePolicy.BootRestoreTarget"/>）—— 原厂控制中心也是开机无条件重放。
     ///
-    /// **固定行为，没有开关**：开机就该是用户上次选的那一档。与「开机一个字节都不写」
-    /// 的关系没变 —— 那条仍然管**没有 `last_mode` 的机器**：从没在这个程序里选过档
-    /// （或选了但没写成），开机仍然零写入；用户表达过偏好之后才回放。
+    /// **固定行为，没有开关**：开机就该是用户上次选的那一档。`last_mode` 缺失时
+    /// （「恢复出厂」会把它清掉），若 EC 当前读回是游戏 / 狂暴这类非默认档，则按当前档
+    /// 同档重放一次 0x0300，把固件按档给的显卡功耗墙重设到位 —— 不改用户可见档位。
+    /// 「开机一个字节都不写」仍管**没有 `last_mode` 且 EC 停在默认办公档**的机器：
+    /// 从没在这个程序里选过档（或选了但没写成），开机仍然零写入。
     ///
     /// 边界：
     ///   · **只认已确认的供电形态**：`ACLineStatus` 偶发拿电池 1~2 秒，刚开机电池驱动也可能
@@ -608,7 +610,10 @@ public sealed partial class AppState
             Console.WriteLine(last == currentMode
                 ? Loc.T($"[perf] 开机恢复档位：EC 读回已是 {ModeLabelOf(want)}，仍重放一次 0x0300")
                   + Loc.T("（固件按写档重设显卡功耗墙）")
-                : Loc.T($"[perf] 开机恢复档位：{currentMode} → {ModeLabelOf(want)}（上次选的档位）"));
+                : last is null
+                    ? Loc.T($"[perf] 开机恢复档位：没有档位记忆，按 EC 当前档位 {ModeLabelOf(want)} 重放一次 0x0300")
+                      + Loc.T("（固件按写档重设显卡功耗墙）")
+                    : Loc.T($"[perf] 开机恢复档位：{currentMode} → {ModeLabelOf(want)}（上次选的档位）"));
         }
         else
             Console.WriteLine(Loc.T($"[perf] 开机恢复档位：重试第 {_bootRestoreAttempts + 1} 次：")

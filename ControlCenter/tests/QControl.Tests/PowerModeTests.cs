@@ -83,9 +83,23 @@ public class PowerModePolicyTests
     public void 从没选过档位就什么都不写()
         => Assert.Null(PowerModePolicy.BootRestoreTarget(null, "office"));
 
+    [Theory]
+    [InlineData("beast")]
+    [InlineData("game")]
+    public void 档位记忆丢失但当前停在非默认档时按当前档重放(string current)
+    {
+        // 恢复出厂 / 手改配置会抹掉 last_mode，而 EC 的 APMD 还在狂暴 / 游戏档：
+        // 不重写同一帧 0x0300，固件按档给的显卡功耗墙就停在默认约 90 W。
+        Assert.Equal(current, PowerModePolicy.BootRestoreTarget(null, current));
+    }
+
     [Fact]
     public void 上次档位认不出就什么都不写()
         => Assert.Null(PowerModePolicy.BootRestoreTarget("custom", "office"));
+
+    [Fact]
+    public void 上次档位认不出但当前停在非默认档时按当前档重放()
+        => Assert.Equal("beast", PowerModePolicy.BootRestoreTarget("custom", "beast"));
 
     [Theory]
     [InlineData("office")]
