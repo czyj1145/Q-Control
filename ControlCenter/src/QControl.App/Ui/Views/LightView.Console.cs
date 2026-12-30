@@ -121,10 +121,12 @@ public partial class LightView
         _swatchRow = swatches;
         ResetButton.Margin = new Thickness(8,4,0,0);
         BrightSlider.Margin = new Thickness(10,11,10,0);
-        Wheel.Width = Wheel.Height = 145;
+        // 无额外灯珠时，避免由色轮撑高两侧卡片。联动选项仍按实际内容展开。
+        var wheelLimit = _lighting.Extras.Count == 0 ? 128 : 145;
+        Wheel.Width = Wheel.Height = wheelLimit;
         Wheel.HorizontalAlignment = HorizontalAlignment.Left;
         Wheel.VerticalAlignment = VerticalAlignment.Top;
-        Wheel.Margin = new Thickness(0,10,20,10);
+        Wheel.Margin = new Thickness(0,6,20,4);
         _zoneName = Note("");
         _colorSample = new Border { Width=56,Height=24,Margin=new Thickness(0,0,6,0) };
         HexText.SetResourceReference(TextBlock.ForegroundProperty,"TxtBrush");
@@ -149,12 +151,12 @@ public partial class LightView
         };
         var sample = Pair(_zoneName,picker);
         sample.SetBinding(IsEnabledProperty,new System.Windows.Data.Binding("IsEnabled") { Source=Wheel });
-        SecSync.Margin = SecLightSync.Margin = SecAllSync.Margin = new Thickness(0,5,0,5);
+        SecSync.Margin = SecLightSync.Margin = SecAllSync.Margin = new Thickness(0,3,0,3);
         var colors = layout.Section(Loc.T("颜色与联动"),Icons.EffWave,null,
             new DockPanel { Children = { Wheel,Column(sample,swatches,SecExtraLights,SecSync,SecLightSync) } },SecAllSync);
         colors.SizeChanged += (_,e) =>
         {
-            if (e.WidthChanged) Wheel.Width = Wheel.Height = Math.Clamp(e.NewSize.Width - 286,105,145);
+            if (e.WidthChanged) Wheel.Width = Wheel.Height = Math.Clamp(e.NewSize.Width - 286,105,wheelLimit);
         };
         EcBlockUi.ShadeCard(preview,Ctl);
         EcBlockUi.ShadeCard(effects,BrightSlider);
