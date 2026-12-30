@@ -5,6 +5,30 @@ namespace QControl.Tests;
 public class PageMemoryPolicyTests
 {
     [Fact]
+    public void StartupReviewWaitsForIdleAndDoesNotRepeat()
+    {
+        var policy = new PageMemoryPolicy();
+        Assert.False(policy.TakeStartupReview(14_999, false));
+        Assert.False(policy.TakeStartupReview(15_000, true));
+        policy.Building(16_000, 0);
+        Assert.False(policy.TakeStartupReview(17_000, false));
+        policy.Take(18_000, 0);
+        Assert.True(policy.TakeStartupReview(20_000, false));
+        Assert.False(policy.TakeStartupReview(25_000, false));
+        Assert.True(policy.ReviewDue(45_000, false));
+        Assert.False(policy.TakeStartupReview(60_000, false));
+    }
+
+    [Fact]
+    public void StartupReviewExpiresDuringSustainedInteraction()
+    {
+        var policy = new PageMemoryPolicy();
+        Assert.False(policy.TakeStartupReview(60_000, true));
+        Assert.False(policy.TakeStartupReview(60_001, false));
+        Assert.True(policy.ReviewDue(60_001, false));
+    }
+
+    [Fact]
     public void LongSessionChecksWaitForIdleAndPageBuild()
     {
         var policy = new PageMemoryPolicy();

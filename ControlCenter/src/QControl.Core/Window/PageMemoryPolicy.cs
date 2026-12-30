@@ -1,6 +1,6 @@
 namespace QControl.Core.Window;
 
-/// <summary>合并连续建页。只有新建页面才会启动一轮检查，常规刷新不会反复触发。</summary>
+/// <summary>合并连续建页，分开安排启动后的单次检查和长会话的堆检查。</summary>
 public sealed class PageMemoryPolicy
 {
     private long _due;
@@ -8,6 +8,15 @@ public sealed class PageMemoryPolicy
     private long _baseline;
     private int _builds;
     private long _nextReview = 45_000;
+    private bool _startupReviewed;
+
+    // 启动热身结束后只检查一次。用户一直在操作时让本次机会过期。
+    public bool TakeStartupReview(long elapsedMs, bool busy)
+    {
+        if (_startupReviewed || elapsedMs < 15_000 || busy || _builds != 0) return false;
+        _startupReviewed = true;
+        return elapsedMs <= 60_000;
+    }
 
     // 由前台窗口的启动秒表计时。只安排检查，是否压缩仍由堆增长量和冷却时间决定。
     public bool ReviewDue(long elapsedMs, bool busy)
