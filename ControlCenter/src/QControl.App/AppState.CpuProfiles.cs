@@ -140,7 +140,7 @@ public sealed partial class AppState
         }
         else
         {
-            RestoreFirmwareOnDisable(retry: false);
+            _cpuTuning.RunSerialized(() => RestoreFirmwareOnDisable(retry: false));
         }
         return CpuLimitState();
     }
@@ -173,6 +173,21 @@ public sealed partial class AppState
     /// </summary>
     private void RestoreFirmwareOnDisable(bool retry, bool clearVoltages = false)
     {
+        if (retry)
+        {
+            // 补交排到采样拍与总开关切换之间，实际写 MSR 前必须复核：
+            // 用户已重新开启总开关时不能再写固件墙，否则会覆盖刚套用的配置。
+            lock (_cpuGate)
+            {
+                if (!_cpuRestorePending || CpuConfigRequested)
+                {
+                    _cpuRestorePending = false;
+                    _cpuRestoreClearVoltages = false;
+                    _cpuRestoreRetryAt = 0;
+                    return;
+                }
+            }
+        }
         // 交回固件：机器级墙来自档案或开机观测；没有就用当刻 MCHBAR 动态一对，再没有只交回 PL2。
         // ⚠️ 这里的 0 是「不偏移」= **不写电压**（2026-12-13 用户定）：以前发 0 会把
         //    BIOS / XTU / TS 设的偏移抹掉，而 BIOS 里的设置本身还在 —— 于是每次开机
