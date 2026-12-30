@@ -127,6 +127,22 @@ public class PowerModePolicyTests
     public void 本程序记忆优先于原厂记录()
         => Assert.Equal("game", PowerModePolicy.BootRestoreTarget("game", "office", "beast"));
 
+    [Fact]
+    public void 原厂记录认不出时退回本程序记忆()
+        => Assert.Equal("game", PowerModePolicy.BootRestoreTarget("game", "office", "custom"));
+
+    [Fact]
+    public void 两边记忆不一致且EC读回等于原厂那份时跟原厂()
+    {
+        // 本程序选过 game，之后原厂切到 beast 只更新 ModeBeforeDC（不更新 last_mode）：
+        // 热重启 EC 保留 beast，读回正好等于原厂那份 ⇒ 原厂后来切过档，跟原厂。
+        Assert.Equal("beast", PowerModePolicy.BootRestoreTarget("game", "beast", "beast"));
+    }
+
+    [Fact]
+    public void 两边记忆不一致且EC读回不是原厂那份时仍按本程序记忆()
+        => Assert.Equal("game", PowerModePolicy.BootRestoreTarget("game", "office", "beast"));
+
     [Theory]
     [InlineData("office")]
     [InlineData("game")]

@@ -183,8 +183,10 @@ public sealed partial class AppState
     /// 四道门 → arm → 写 → 读回 APMD → 记账。
     /// </summary>
     /// <param name="bootReplay">开机重放：静默恢复，不弹 OSD（用户没做任何操作，弹出来像 bug）。</param>
+    /// <param name="syncPlan">是否跟性能模式联动 Windows 电源计划；开机/唤醒恢复在有规则生效或
+    /// 只补 EC 档位时不跟，免得覆盖用户/规则刚设的计划。</param>
     private AutoWrite SwitchModeForAuto(string target, string why, string reason, string? prev = null,
-                                        bool bootReplay = false)
+                                        bool bootReplay = false, bool syncPlan = true)
     {
         var dev = Current;
         if (!dev.WritesAllowed) return AutoFail(why, "EC 写入未开启（机型未适配，或「EC 控制」被关掉）", retry: false);
@@ -214,7 +216,7 @@ public sealed partial class AppState
             // "还档"本身不该再记一笔（记了会留下一条 reason=restore 的残账，开机时白清一次）；
             // 自动化规则自己管理还档，不写共用状态文件，避免和拔电切档互相覆盖。
             if (reason is not ("restore" or "automation")) SaveAutoState(reason, target, prev);
-            SyncPlanFor(target);
+            if (syncPlan) SyncPlanFor(target);
             if (PowerModePolicy.AutoSwitchShowsOsd(bootReplay))
                 _hotkey.ShowOsd("perf", "性能模式", ModeLabelOf(target), null,
                                 HotKey.HotkeyService.PerfLevel(target), 3);

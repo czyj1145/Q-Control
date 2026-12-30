@@ -1282,6 +1282,10 @@ public sealed partial class AppState : IDisposable
                 try { RestoreLastModeOnBoot(perfMode, bootPlugged, autoWrote); }
                 catch { /* 开机恢复不许影响采样 */ }
 
+                // 睡眠 / 休眠唤醒后同样补一次档位重放（S3 会重初始化 EC，显卡墙可能复位）。
+                try { ReplayPerfAfterResume(perfMode, bootPlugged); }
+                catch { /* 唤醒恢复不许影响采样 */ }
+
                 // 按**所选 CPU 配置**套用功耗墙 + 六路欠压（2026-11-29 起与系统模式脱钩）：
                 // 采样线程只看 `presets.cpu.active`，切系统模式不会碰 MSR。
                 try { WatchCpuConfig(); } catch { /* 套用不许影响采样 */ }
