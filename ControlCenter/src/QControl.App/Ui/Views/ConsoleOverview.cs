@@ -241,14 +241,13 @@ internal sealed class ConsoleOverview : UserControl
             void Fan(int slot,string name,long? rpm,long? duty)
             {
                 var applied = duty is >= 0 and <= 100;
-                double? relative = status?.FanRpmScale is > 0 && rpm.HasValue
-                    ? Math.Clamp(rpm.Value * 100d / status.FanRpmScale.Value,0,100) : null;
-                _metrics[slot].Show(name,rpm?.ToString(),applied ? duty : relative,
-                    Loc.T("转速比"));
+                _metrics[slot].Show(name,rpm?.ToString(),applied ? duty : null,
+                    Loc.T("占空比"));
             }
             var duties = CoolView.AppliedDuties(fans);
-            Fan(0,"CPU",ec?.Fan1Rpm,duties.Cpu);
-            Fan(1,"GPU",ec?.Fan2Rpm,duties.Gpu);
+            // 与散热页一致：优先 EC RAM 直读的实际占空（GFA），读不到回落曲线引擎的目标占空。
+            Fan(0,"CPU",ec?.Fan1Rpm,ec?.Fan1Duty ?? duties.Cpu);
+            Fan(1,"GPU",ec?.Fan2Rpm,ec?.Fan2Duty ?? duties.Gpu);
             Fan(2,"SYS",status?.Device?.Caps?.FanCount == 3 &&
                 ec?.Fan3Rpm is { ValueKind:System.Text.Json.JsonValueKind.Number } fan &&
                 fan.TryGetInt32(out var third) ? third : null,duties.Sys);
@@ -256,8 +255,6 @@ internal sealed class ConsoleOverview : UserControl
                 { true => Loc.T("自定义风扇"), false => Loc.T("固件控制"), _ => "" };
             var mem = status?.Memory;
             var vmem = status?.Hwmon?.Vmem;
-            _fanSource.ToolTip = ec != null && duties.Cpu == null && duties.Gpu == null && status?.FanRpmScale is > 0
-                ? Loc.T("转速占比") : null;
             var ram = mem?.Percent ?? (mem?.Total > 0 ? mem.Used * 100d / mem.Total : null);
             var vm = vmem?.Percent ?? (vmem?.LimitGb > 0 ? vmem.UsedGb * 100 / vmem.LimitGb : null);
             _metrics[3].Show(Loc.T("物理内存"),mem is { Used:{} used, Total:>0 }

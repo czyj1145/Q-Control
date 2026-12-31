@@ -264,8 +264,8 @@ public partial class CoolView
             _temperature.Text = temp.HasValue ? $"{temp:F0} °C" : "";
             var percent = duty ?? SpeedPercent(rpm,scale);
             _wheel.Display(rpm,percent);
-            _duty.Visibility = percent.HasValue ? Visibility.Visible : Visibility.Collapsed;
-            _duty.Text = Loc.T("转速比") + $"  {percent}%";
+            _duty.Visibility = duty.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            if (duty.HasValue) _duty.Text = Loc.T("占空比") + $"  {duty}%";
 
         }
     }

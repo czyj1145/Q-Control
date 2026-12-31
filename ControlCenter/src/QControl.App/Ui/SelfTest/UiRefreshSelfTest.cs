@@ -208,6 +208,26 @@ internal static class UiRefreshSelfTest
                 dashboard.Update(status,null,fan);
                 window.UpdateLayout();
                 Require("30%","70%","50%","54%","Fn + Esc");
+                // EC RAM 直读占空优先于曲线目标占空，且没有占空来源时不拿转速比冒充。
+                dashboard.Update(new StatusDto
+                {
+                    Device = status.Device, Perf = status.Perf,
+                    Ec = new() { Fan1Rpm=2710,Fan2Rpm=2300,Fan1Duty=61,Fan2Duty=47 }
+                },null,fan);
+                window.UpdateLayout();
+                Require("61%","47%");
+                if (PageControls(page).OfType<TextBlock>().Any(t=>t.IsVisible && t.Text=="54%"))
+                    throw new InvalidOperationException("总览未优先使用 EC RAM 直读占空比");
+                dashboard.Update(new StatusDto
+                {
+                    Device = status.Device, Perf = status.Perf,
+                    Ec = new() { Fan1Rpm=2000,Fan2Rpm=1800 }
+                },null,null);
+                window.UpdateLayout();
+                if (PageControls(page).OfType<TextBlock>().Any(t=>t.IsVisible && t.Text=="40%"))
+                    throw new InvalidOperationException("无占空来源时总览显示了转速比");
+                dashboard.Update(status,null,fan);
+                window.UpdateLayout();
                 var controls = PageControls(page).ToArray();
                 var shortcuts = controls.OfType<Button>().Where(b => b.Template?.FindName("Veil",b) is Border).ToArray();
                 if (shortcuts.Length != 6) throw new InvalidOperationException("快捷控制遮罩缺失");
