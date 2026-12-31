@@ -1,14 +1,10 @@
 # ═══════════════════════════════════════════════════════════════
-#  发布工作流：推送 v* tag 时构建并生成 GitHub Release 草稿
+#  发布校验工作流：推送 v* tag 时核对 tag 并编译、测试
 #  - 核对 tag 与 ControlCenter/VERSION 一致
-#  - 构建、测试、无签名打包（安装版 + 绿色版）、安装器自检
-#  - 为两个产物生成 GitHub Artifact Attestation（SLSA 构建来源证明）
-#  - 把 PDB 归档为工作流 artifact（不随分发包，保留 400 天）
-#  - 创建/更新 **草稿** Release：维护者核对更新说明后手动发布
-#  分发渠道仍只有 GitHub Releases 与 Gitee Releases；Gitee 附件由维护者手动上传。
-#  签名：配置仓库 Secrets `QCONTROL_PFX_BASE64`（可选 `QCONTROL_PFX_PASSWORD`）后，
-#  CI 用同一张自签名证书签名；未配置时产出无签名包并给出警告。
-#  第三方信任仍以 SHA256 + attestation 为准，详见 SECURITY.md。
+#  - 编译整个解决方案并运行核心测试、应用层测试
+#  发布包不在此构建：由维护者在干净提交上本地运行 pack-release.ps1 打包，
+#  同一份安装版、绿色版与 SHA256.txt 上传到 GitHub Releases 与 Gitee Releases，
+#  两个站点附件字节一致、哈希相同。第三方信任以 SHA256.txt 为准，详见 SECURITY.md。
 # ═══════════════════════════════════════════════════════════════
 name: release
 
@@ -21,38 +17,10 @@ permissions:
   contents: read
 
 jobs:
-  check-release-state:
-    name: 检查 Release 状态
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      skip: ${{ steps.state.outputs.skip }}
-    steps:
-      - name: 已发布时跳过重复构建
-        id: state
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          tag="${{ github.ref_name }}"
-          if gh release view "$tag" --json isDraft > release-state.json 2>/dev/null && [ "$(jq -r .isDraft release-state.json)" = "false" ]; then
-            echo "Release $tag 已发布，跳过重复构建与附件覆盖"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
-
-  release:
-    needs: check-release-state
-    if: needs.check-release-state.outputs.skip != 'true'
-    name: 构建并生成 GitHub Release 草稿
+  verify:
+    name: 核对 tag 并编译测试
     runs-on: windows-latest
     timeout-minutes: 40
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,95 +49,3 @@ jobs:
 
       - name: 应用层单元测试
         run: dotnet test ControlCenter/tests/QControl.App.Tests/QControl.App.Tests.csproj -c Release -p:SignBinaries=false --logger "console;verbosity=normal"
-
-      - name: 准备签名证书（可选）
-        shell: pwsh
-        env:
-          PFX_B64: ${{ secrets.QCONTROL_PFX_BASE64 }}
-          PFX_PASSWORD: ${{ secrets.QCONTROL_PFX_PASSWORD }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ([string]::IsNullOrWhiteSpace($env:PFX_B64)) {
-            Write-Host '::warning::未配置 QCONTROL_PFX_BASE64，本次产物以无签名方式构建'
-            exit 0
-          }
-          [IO.File]::WriteAllBytes('ControlCenter/scripts/qcontrol.pfx', [Convert]::FromBase64String($env:PFX_B64))
-          if (-not [string]::IsNullOrWhiteSpace($env:PFX_PASSWORD)) {
-            Set-Content -LiteralPath 'ControlCenter/scripts/pfx-password.txt' -Value $env:PFX_PASSWORD -NoNewline -Encoding ascii
-          }
-          Write-Host '签名证书已就位（仅在 runner 临时目录使用）'
-
-      - name: 打包并归档符号
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $args = @(
-            '-NoProfile', '-ExecutionPolicy', 'Bypass',
-            '-File', 'ControlCenter/scripts/pack-release.ps1',
-            '-SymbolsDir', 'ControlCenter/dist/symbols'
-          )
-          if (-not (Test-Path 'ControlCenter/scripts/qcontrol.pfx')) { $args += '-SkipSign' }
-          & powershell @args
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: 安装器自检（/selftest）
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $ver = $env:VERSION
-          $setup = (Resolve-Path "ControlCenter/dist/$ver/QControl-$ver-setup-win-x64.exe").Path
-          $psi = [System.Diagnostics.ProcessStartInfo]::new($setup)
-          $psi.Arguments = '/selftest'
-          $psi.WorkingDirectory = Split-Path -Parent $setup
-          $psi.UseShellExecute = $false
-          $psi.CreateNoWindow = $true
-          $p = [System.Diagnostics.Process]::Start($psi)
-          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw '安装器自检超时' }
-          if ($p.ExitCode -ne 0) { throw "安装器自检失败（退出码 $($p.ExitCode)）" }
-          Write-Host '安装器自检通过'
-
-      - name: 生成构建来源证明（GitHub Artifact Attestations）
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: |
-            ControlCenter/dist/${{ env.VERSION }}/QControl-${{ env.VERSION }}-setup-win-x64.exe
-            ControlCenter/dist/${{ env.VERSION }}/QControl-${{ env.VERSION }}-portable-win-x64.zip
-
-      - name: 归档符号文件（PDB 不随分发包）
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: symbols-${{ env.VERSION }}
-          path: ControlCenter/dist/symbols/*.pdb
-          retention-days: 400
-          if-no-files-found: error
-
-      - name: 创建或更新 GitHub Release 草稿
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $tag = "${{ github.ref_name }}"
-          $ver = $env:VERSION
-          $dir = "ControlCenter/dist/$ver"
-          $assets = @(
-            "$dir/QControl-$ver-setup-win-x64.exe",
-            "$dir/QControl-$ver-portable-win-x64.zip",
-            "$dir/SHA256.txt"
-          )
-          foreach ($a in $assets) {
-            if (-not (Test-Path -LiteralPath $a)) { throw "缺少产物：$a" }
-          }
-
-          $view = gh release view $tag --json isDraft,url 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            $info = $view | ConvertFrom-Json
-            if (-not $info.isDraft) { throw "Release $tag 已发布，拒绝覆盖附件" }
-            gh release upload $tag @assets --clobber
-            if ($LASTEXITCODE -ne 0) { throw '上传附件失败' }
-            Write-Host "已更新草稿 Release：$($info.url)"
-          } else {
-            gh release create $tag @assets --draft --title "Q-Control $tag" --generate-notes
-            if ($LASTEXITCODE -ne 0) { throw '创建 Release 草稿失败' }
-            Write-Host "已创建草稿 Release：$tag"
-          }

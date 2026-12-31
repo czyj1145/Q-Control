@@ -45,9 +45,11 @@ python .github/scripts/check_coverage.py ControlCenter/TestResults
 ## 发布流程
 
 1. 按版本约定更新 `ControlCenter/VERSION` 与 `README.md` 徽章并提交，然后推送 `vX.Y.Z` tag。
-2. `release` 工作流核对 tag 与 `VERSION` 一致后，构建、测试、打包（含安装器自检），
-   为安装版与绿色版生成 Artifact Attestation，把 PDB 归档为工作流 artifact，并创建或更新
-   **GitHub Release 草稿**（附 `SHA256.txt`）。
-3. 维护者在 GitHub 上核对更新说明与产物后手动发布；Gitee Releases 仍由维护者手动同步附件。
-4. 可选：在仓库 Secrets 配置 `QCONTROL_PFX_BASE64`（与可选的 `QCONTROL_PFX_PASSWORD`），
-   CI 会用同一张自签名证书签名；未配置时产物为无签名构建并在日志中警告。
+2. `release` 工作流核对 tag 与 `VERSION` 一致后编译整个解决方案并运行核心测试与应用层测试；
+   工作流不生成发布附件。
+3. 维护者在干净提交上本地运行 `ControlCenter/scripts/pack-release.ps1` 打包（含主程序与安装器
+   自检），产物位于 `ControlCenter/dist/X.Y.Z/`，含安装版、绿色版与 `SHA256.txt`。
+4. 用同一份本地产物创建或更新 GitHub Releases 与 Gitee Releases，上传三个附件；两端正文一致
+   （仅域名不同），附件字节与哈希相同。
+5. 可选：本机放置 `ControlCenter/scripts/qcontrol.pfx`（与可选的 `pfx-password.txt`）后，
+   本地打包会用同一张自签名证书签名；未放置时产物为无签名构建并在日志中警告。

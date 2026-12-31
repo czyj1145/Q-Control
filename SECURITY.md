@@ -47,16 +47,15 @@ Q-Control 以管理员权限运行、直接写入 EC，并在本机监听 HTTP �
 
 ## 发布物校验与供应链
 
-- 发布包由 [`.github/workflows/release.yml`](.github/workflows/release.yml) 从 tag 构建
-  （构建 → 测试 → 打包 → 安装器自检 → 生成证明），并同时提供 `SHA256.txt` 与
-  GitHub Artifact Attestation（SLSA 构建来源证明）。
-- 可核对来源：`gh attestation verify <文件> --repo czyj1145/Q-Control`；或对照发布页
-  `SHA256.txt`（PowerShell `Get-FileHash -Algorithm SHA256 -LiteralPath <文件路径>`）。
+- 发布包由维护者在干净提交上本地运行 `ControlCenter/scripts/pack-release.ps1` 构建
+  （构建 → 测试 → 打包 → 安装器自检），同一份安装版、绿色版与 `SHA256.txt` 上传到
+  GitHub Releases 与 Gitee Releases，两个站点的附件字节一致、哈希相同。
+- 推送 tag 触发的 [`.github/workflows/release.yml`](.github/workflows/release.yml)
+  只做核对与验证（tag 与 `VERSION` 一致、编译、单元测试），不生成发布附件。
+- 可核对下载文件：对照发布页 `SHA256.txt`（PowerShell `Get-FileHash -Algorithm SHA256 -LiteralPath <文件路径>`）。
 - 自签名 Authenticode 证书只消除「未知发布者」提示，**不构成第三方信任**；不要把签名者
-  名称当作真实性依据，以 `SHA256.txt` 与 attestation 为准。Gitee Releases 附件由维护者
-  另行上传，同样附 `SHA256.txt`，但 attestation 仅在 GitHub 发布页提供。
-- 发布包不携带 PDB；符号文件由发布工作流单独归档（工作流 artifact，保留 400 天），
-  配合 SourceLink 可把崩溃栈定位到具体提交与行号。
+  名称当作真实性依据，以 `SHA256.txt` 为准。
+- 发布包不携带 PDB；符号文件保留在构建机本地，不随发布物分发。
 - 依赖更新由 Dependabot 提 PR，代码扫描由 CodeQL 定期运行；GitHub Actions 一律固定到
   完整 commit SHA（`check_repo.py` 会检查）。
 
