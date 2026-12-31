@@ -3831,7 +3831,7 @@
     "执行动作": "Actions",
     "至少设置一项；条件不再满足时按「退出时恢复」还回": "Set at least one action; changes are restored on exit when \"Restore on exit\" is enabled",
     "风扇曲线": "Fan curve",
-    "套用散热页对应性能档保存的曲线，或交回 EC 固件自动调速（手动转速下不套用预设）": "Apply the curve saved for the corresponding performance profile on the Cooling page, or release fans to EC firmware control (presets are not applied while manual fan speed is active)",
+    "套用散热页对应性能档保存的曲线，或交回 EC 固件自动调速（手动转速下不执行风扇动作）": "Apply the curve saved for the corresponding performance profile on the Cooling page, or release fans to EC firmware control (fan actions are skipped while manual fan speed is active)",
     "退出行为": "Exit behavior",
     "请输入有效整数": "Enter a valid integer",
     "请输入有效数字": "Enter a valid number",

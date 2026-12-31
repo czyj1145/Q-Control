@@ -660,7 +660,7 @@ internal sealed class AutomationDialog
         var fanCombo = Combo(fanItems, draft.FanProfile ?? "");
         System.Windows.Automation.AutomationProperties.SetName(fanCombo, Loc.T("风扇曲线"));
         Row(UiKit.MakeSetRow(_window, Icons.Fan, Loc.T("风扇曲线"),
-            Loc.T("套用散热页对应性能档保存的曲线，或交回 EC 固件自动调速（手动转速下不套用预设）"),
+            Loc.T("套用散热页对应性能档保存的曲线，或交回 EC 固件自动调速（手动转速下不执行风扇动作）"),
             fanCombo).Root);
 
         // ---- 退出行为 ----
@@ -701,22 +701,24 @@ internal sealed class AutomationDialog
             draft.FanProfile = (fanCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } f ? f : null;
 
             double? bmin = null, bmax = null, cto = null, gto = null, ths = null;
-            string? numErr = null;
-            if (!TryNum(batteryMinBox.Text, true, out bmin, out numErr)
-                || !TryNum(batteryMaxBox.Text, true, out bmax, out numErr)
-                || !TryNum(cpuTempBox.Text, false, out cto, out numErr)
-                || !TryNum(gpuTempBox.Text, false, out gto, out numErr)
-                || !TryNum(holdBox.Text, true, out ths, out numErr))
+            string? errMin = null, errMax = null, errCpu = null, errGpu = null, errHold = null;
+            var okMin = TryNum(batteryMinBox.Text, true, out bmin, out errMin);
+            var okMax = TryNum(batteryMaxBox.Text, true, out bmax, out errMax);
+            var okCpu = TryNum(cpuTempBox.Text, false, out cto, out errCpu);
+            var okGpu = TryNum(gpuTempBox.Text, false, out gto, out errGpu);
+            var okHold = TryNum(holdBox.Text, true, out ths, out errHold);
+            // 合法项先写回草稿：某一项格式不对重画表单时，其它已填的数值不会一起被清掉
+            if (okMin) draft.BatteryMin = bmin is { } bmn ? (int)Math.Round(bmn) : null;
+            if (okMax) draft.BatteryMax = bmax is { } bmx ? (int)Math.Round(bmx) : null;
+            if (okCpu) draft.CpuTempOver = cto is { } ct ? Math.Round(ct, 1) : null;
+            if (okGpu) draft.GpuTempOver = gto is { } gt ? Math.Round(gt, 1) : null;
+            if (okHold) draft.TempHoldS = ths is { } th ? (int)Math.Round(th) : null;
+            if (!okMin || !okMax || !okCpu || !okGpu || !okHold)
             {
-                _error = numErr;
+                _error = errMin ?? errMax ?? errCpu ?? errGpu ?? errHold;
                 Render();
                 return;
             }
-            draft.BatteryMin = bmin is { } bmn ? (int)Math.Round(bmn) : null;
-            draft.BatteryMax = bmax is { } bmx ? (int)Math.Round(bmx) : null;
-            draft.CpuTempOver = cto is { } ct ? Math.Round(ct, 1) : null;
-            draft.GpuTempOver = gto is { } gt ? Math.Round(gt, 1) : null;
-            draft.TempHoldS = ths is { } th ? (int)Math.Round(th) : null;
             draft.Restore = restoreSwitch.IsOn;
 
             if (draft.Validate() is { } invalid)

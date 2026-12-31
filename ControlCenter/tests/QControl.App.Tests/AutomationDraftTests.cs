@@ -329,4 +329,69 @@ public class AutomationDraftTests
         var draft = AutomationDraft.From(dto);
         Assert.Null(draft.FanProfile);
     }
+
+    [Fact]
+    public void 非法电量温度与持续秒数在读取时回落()
+    {
+        var dto = new AutomationRuleDto
+        {
+            When = new AutomationRuleWhenDto
+            {
+                BatteryMin = 120,
+                BatteryMax = 80,
+                CpuTempOver = 150,
+                GpuTempOver = 20,
+                TempHoldS = 90,
+            },
+        };
+        var draft = AutomationDraft.From(dto);
+        Assert.Null(draft.BatteryMin);
+        Assert.Equal(80, draft.BatteryMax);
+        Assert.Null(draft.CpuTempOver);
+        Assert.Null(draft.GpuTempOver);
+        Assert.Null(draft.TempHoldS);
+    }
+
+    [Fact]
+    public void 读取时下限高于上限丢弃上限且没有温度阈值时清空持续秒数()
+    {
+        var dto = new AutomationRuleDto
+        {
+            When = new AutomationRuleWhenDto
+            {
+                BatteryMin = 80,
+                BatteryMax = 20,
+                TempHoldS = 15,
+            },
+        };
+        var draft = AutomationDraft.From(dto);
+        Assert.Equal(80, draft.BatteryMin);
+        Assert.Null(draft.BatteryMax);
+        Assert.Null(draft.TempHoldS);
+    }
+
+    [Fact]
+    public void 读取时有限温度值保留一位小数且非有限值回退()
+    {
+        var valid = AutomationDraft.From(new AutomationRuleDto
+        {
+            When = new AutomationRuleWhenDto { CpuTempOver = 82.54, TempHoldS = 15 },
+        });
+        Assert.Equal(82.5, valid.CpuTempOver);
+        Assert.Equal(15, valid.TempHoldS);
+
+        var nan = AutomationDraft.From(new AutomationRuleDto
+        {
+            When = new AutomationRuleWhenDto { CpuTempOver = double.NaN, GpuTempOver = double.PositiveInfinity },
+        });
+        Assert.Null(nan.CpuTempOver);
+        Assert.Null(nan.GpuTempOver);
+    }
+
+    [Fact]
+    public void 非有限温度阈值校验不通过()
+    {
+        var draft = new AutomationDraft { Name = "规则", CpuTempOver = double.NaN, FanProfile = "game" };
+        Assert.NotNull(draft.Validate());
+    }
 }

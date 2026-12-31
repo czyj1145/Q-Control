@@ -48,30 +48,44 @@ internal sealed class AutomationDraft
     public static string? NormalizeGuid(string? raw)
         => raw is not null && Guid.TryParse(raw.Trim(), out var g) ? g.ToString("D") : null;
 
-    public static AutomationDraft From(AutomationRuleDto dto) => new()
+    public static AutomationDraft From(AutomationRuleDto dto)
     {
-        Id = dto.Id ?? "",
-        Name = dto.Name ?? "",
-        Enabled = dto.Enabled ?? true,
-        Ac = dto.When?.Ac is "plugged" or "unplugged" ? dto.When.Ac : "any",
-        Processes = dto.When?.Processes?
-            .Select(p => p?.Trim() ?? "")
-            .Where(p => p.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList() ?? [],
-        Mode = dto.Then?.Mode is { } m && AutomationConfig.ModeNames.Contains(m) ? m : null,
-        Brightness = dto.Then?.Brightness is { } b && b is >= 0 and <= 100 ? b : null,
-        CpuConfig = dto.Then?.CpuConfig is { } c && AutomationConfig.CpuConfigNames.Contains(c) ? c : null,
-        PowerPlan = NormalizeGuid(dto.Then?.PowerPlan),
-        BatteryMin = dto.When?.BatteryMin,
-        BatteryMax = dto.When?.BatteryMax,
-        CpuTempOver = dto.When?.CpuTempOver,
-        GpuTempOver = dto.When?.GpuTempOver,
-        TempHoldS = dto.When?.TempHoldS,
-        FanProfile = dto.Then?.FanProfile is { } f && AutomationConfig.FanProfileNames.Contains(f.Trim().ToLowerInvariant())
-            ? f.Trim().ToLowerInvariant() : null,
-        Restore = dto.Restore ?? true,
-    };
+        var batteryMin = dto.When?.BatteryMin is { } mn && mn is >= 0 and <= 100 ? mn : (int?)null;
+        var batteryMax = dto.When?.BatteryMax is { } mx && mx is >= 0 and <= 100 ? mx : (int?)null;
+        // 与 AutomationConfig.Parse 同口径：下限高于上限时丢弃上限
+        if (batteryMin is not null && batteryMax is not null && batteryMin > batteryMax) batteryMax = null;
+        var cpuTempOver = dto.When?.CpuTempOver is { } ct && double.IsFinite(ct) && ct is >= 30 and <= 110
+            ? Math.Round(ct, 1) : (double?)null;
+        var gpuTempOver = dto.When?.GpuTempOver is { } gt && double.IsFinite(gt) && gt is >= 30 and <= 110
+            ? Math.Round(gt, 1) : (double?)null;
+        var tempHoldS = dto.When?.TempHoldS is { } th && th is >= 1 and <= 60 ? th : (int?)null;
+        if (cpuTempOver is null && gpuTempOver is null) tempHoldS = null;
+
+        return new AutomationDraft
+        {
+            Id = dto.Id ?? "",
+            Name = dto.Name ?? "",
+            Enabled = dto.Enabled ?? true,
+            Ac = dto.When?.Ac is "plugged" or "unplugged" ? dto.When.Ac : "any",
+            Processes = dto.When?.Processes?
+                .Select(p => p?.Trim() ?? "")
+                .Where(p => p.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList() ?? [],
+            Mode = dto.Then?.Mode is { } m && AutomationConfig.ModeNames.Contains(m) ? m : null,
+            Brightness = dto.Then?.Brightness is { } b && b is >= 0 and <= 100 ? b : null,
+            CpuConfig = dto.Then?.CpuConfig is { } c && AutomationConfig.CpuConfigNames.Contains(c) ? c : null,
+            PowerPlan = NormalizeGuid(dto.Then?.PowerPlan),
+            BatteryMin = batteryMin,
+            BatteryMax = batteryMax,
+            CpuTempOver = cpuTempOver,
+            GpuTempOver = gpuTempOver,
+            TempHoldS = tempHoldS,
+            FanProfile = dto.Then?.FanProfile is { } f && AutomationConfig.FanProfileNames.Contains(f.Trim().ToLowerInvariant())
+                ? f.Trim().ToLowerInvariant() : null,
+            Restore = dto.Restore ?? true,
+        };
+    }
 
     public AutomationDraft Clone() => new()
     {
@@ -213,9 +227,9 @@ internal sealed class AutomationDraft
             return Loc.T("电量范围必须在 0 到 100 之间");
         if (BatteryMin is { } mn && BatteryMax is { } mx && mn > mx)
             return Loc.T("电量下限不能高于上限");
-        if (CpuTempOver is { } ct && ct is < 30 or > 110)
+        if (CpuTempOver is { } ct && (!double.IsFinite(ct) || ct is < 30 or > 110))
             return Loc.T("温度阈值必须在 30 到 110 ℃ 之间");
-        if (GpuTempOver is { } gt && gt is < 30 or > 110)
+        if (GpuTempOver is { } gt && (!double.IsFinite(gt) || gt is < 30 or > 110))
             return Loc.T("温度阈值必须在 30 到 110 ℃ 之间");
         if (TempHoldS is { } hs && hs is < 1 or > 60)
             return Loc.T("温度持续时间必须在 1 到 60 秒之间");
