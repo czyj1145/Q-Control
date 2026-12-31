@@ -26,6 +26,8 @@ internal partial class CpuTuningPanel
     internal TextBlock FpptValue = null!;
     internal Slider FpptSlider = null!;
     internal TextBlock AmdWarn = null!;
+    // Intel PL1/PL2 那一行的外层容器：AMD 平台连同内容一起收起（只收 Pl1Panel/Pl2Panel 会留下两个空 Well）。
+    internal FrameworkElement IntelLimitsRow = null!;
     internal StackPanel VoltSection = null!;
     internal TextBlock BiosLine = null!;
     internal Button RetryButton = null!;
@@ -88,7 +90,7 @@ internal partial class CpuTuningPanel
         Limit(Pl1Panel,"PL1 持续功耗",Pl1Slider,Pl1Value);
         Limit(Pl2Panel,"PL2 短时功耗",Pl2Slider,Pl2Value);
         Pl2Panel.Children.Add(Pl2Warn);
-        var limits = Row((1,EcBlockUi.Shade(Well(Pl1Panel),Pl1Slider)),(1,EcBlockUi.Shade(Well(Pl2Panel),Pl2Slider)));
+        IntelLimitsRow = Row((1,EcBlockUi.Shade(Well(Pl1Panel),Pl1Slider)),(1,EcBlockUi.Shade(Well(Pl2Panel),Pl2Slider)));
         FrameworkElement AmdLimit(string name,TextBlock value,Slider slider) =>
             EcBlockUi.Shade(Well(Column(Pair(Note(name),value),slider)),slider);
         AmdBlock.Children.Add(Row((1,AmdLimit("SPL",SplValue,SplSlider)),
@@ -100,7 +102,7 @@ internal partial class CpuTuningPanel
         range.MinHeight = 34;
         VoltSection.Children.Add(range);
         VoltSection.Children.Add(_voltages);
-        EditBlock.Children.Add(limits);
+        EditBlock.Children.Add(IntelLimitsRow);
         EditBlock.Children.Add(AmdBlock);
         EditBlock.Children.Add(VoltSection);
         EditBlock.Children.Add(Inline(RetryButton,ApplyButton,ResetButton));

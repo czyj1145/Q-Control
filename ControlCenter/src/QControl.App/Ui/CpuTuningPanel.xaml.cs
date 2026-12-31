@@ -1017,6 +1017,8 @@ internal partial class CpuTuningPanel : UserControl
     {
         Pl1Panel.Visibility = _amd ? Visibility.Collapsed : Visibility.Visible;
         Pl2Panel.Visibility = _amd ? Visibility.Collapsed : Visibility.Visible;
+        // Intel 滑块行的外层 Well 容器：内容收起后它会以空底色块的形式残留，一并收起。
+        IntelLimitsRow.Visibility = _amd ? Visibility.Collapsed : Visibility.Visible;
         VoltSection.Visibility = _amd ? Visibility.Collapsed : Visibility.Visible;
         AmdBlock.Visibility = _amd ? Visibility.Visible : Visibility.Collapsed;
 
