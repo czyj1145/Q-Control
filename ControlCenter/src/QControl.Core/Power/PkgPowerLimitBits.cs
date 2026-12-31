@@ -121,6 +121,23 @@ public static class PkgPowerLimitBits
         => WithWatts(raw, pl1Watts, pl2Watts, unitDivisor, enableWall) != raw;
 
     /// <summary>
+    /// MCHBAR `0x59A0` 那份 PL 的合理性判据：每一头各自在合理范围（PL2 允许 0 = 未设），
+    /// **只有两头都使能时**才要求 PL2 ≥ PL1。
+    ///
+    /// 使能位为 0 时寄存器里留着上一次的陈旧瓦数，它并不生效；拿它参与配对会把当前有效的
+    /// 动态墙整条误杀（例如 PL1 未使能留着 110、PL2 使能 35 ⇒ 原本判成"读不到"）。
+    /// </summary>
+    public static bool IsPlausibleMmio(PkgPowerLimitState st)
+    {
+        var okPl1 = st.Pl1Watts is >= CpuPowerLimit.Pl1Min and <= CpuPowerLimit.HardMax;
+        var okPl2 = st.Pl2Watts == 0
+                    || st.Pl2Watts is >= CpuPowerLimit.Pl2Min and <= CpuPowerLimit.HardMax;
+        if (!okPl1 || !okPl2) return false;
+        return !st.Pl1Enabled || !st.Pl2Enabled || st.Pl2Watts == 0
+               || st.Pl2Watts >= st.Pl1Watts;
+    }
+
+    /// <summary>
     /// 写后读回时核对使能位：显式请求过启用 / 关闭，固件却把 bit15 / bit47 改回原样 ⇒ 算写失败。
     /// <paramref name="enableWall"/> 为 null 表示"不动使能位"，不核对。
     /// </summary>

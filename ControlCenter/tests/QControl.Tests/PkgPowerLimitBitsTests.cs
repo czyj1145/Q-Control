@@ -177,4 +177,30 @@ public class PkgPowerLimitBitsTests
         // 分母异常时按 8 兜底，与 WithWatts / Decode 同一口径
         Assert.True(PkgPowerLimitBits.FitsField(110, 157, 0));
     }
+
+    [Fact]
+    public void MCHBAR未使能那一头的陈旧瓦数不参与配对校验()
+    {
+        // PL1 未启用但寄存器留着 110 W，当前有效的是 PL2 35 W：
+        // 不能因为 35 < 110 就把整条动态墙当成读不到。
+        var stalePl1 = PkgPowerLimitBits.Decode(Raw(110, 35, pl1On: false), 8);
+        Assert.True(PkgPowerLimitBits.IsPlausibleMmio(stalePl1));
+
+        var stalePl2 = PkgPowerLimitBits.Decode(Raw(35, 157, pl2On: false), 8);
+        Assert.True(PkgPowerLimitBits.IsPlausibleMmio(stalePl2));
+
+        // 两头都启用时仍要求 PL2 >= PL1
+        Assert.False(PkgPowerLimitBits.IsPlausibleMmio(
+            PkgPowerLimitBits.Decode(Raw(110, 35), 8)));
+        Assert.True(PkgPowerLimitBits.IsPlausibleMmio(
+            PkgPowerLimitBits.Decode(Raw(35, 157), 8)));
+
+        // 数值越界照旧拒绝，PL2 为 0 视作未设
+        Assert.False(PkgPowerLimitBits.IsPlausibleMmio(
+            PkgPowerLimitBits.Decode(Raw(9, 157, pl1On: false), 8)));
+        Assert.False(PkgPowerLimitBits.IsPlausibleMmio(
+            PkgPowerLimitBits.Decode(Raw(110, 999, pl1On: false), 8)));
+        Assert.True(PkgPowerLimitBits.IsPlausibleMmio(
+            PkgPowerLimitBits.Decode(Raw(110, 0, pl1On: false), 8)));
+    }
 }

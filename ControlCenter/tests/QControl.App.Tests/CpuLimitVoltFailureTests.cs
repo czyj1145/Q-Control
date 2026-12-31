@@ -87,4 +87,35 @@ public class CpuLimitVoltFailureTests
         Assert.Equal("bios", UndervoltBlockProbe.Wire(UndervoltBlockProbe.Source.Bios));
         Assert.Equal("unknown", UndervoltBlockProbe.Wire(UndervoltBlockProbe.Source.Unknown));
     }
+
+    [Fact]
+    public void DeviceGuard的SecurityServicesRunning数组按包含2判定()
+    {
+        // WMI 返回的是 uint16 数组，含 2 = HVCI（内存完整性）正在运行
+        Assert.True(UndervoltBlockProbe.Contains(new ushort[] { 0, 2 }, 2));
+        Assert.False(UndervoltBlockProbe.Contains(new ushort[] { 0 }, 2));
+        Assert.True(UndervoltBlockProbe.Contains(2, 2));
+        Assert.False(UndervoltBlockProbe.Contains(0, 2));
+        Assert.True(UndervoltBlockProbe.Contains("2", 2));
+        // 解析不出来时返回 null，不谎称"已确认关闭"
+        Assert.Null(UndervoltBlockProbe.Contains("System.UInt16[]", 2));
+        Assert.Null(UndervoltBlockProbe.Contains(null, 2));
+    }
+
+    [Fact]
+    public void 拦截来源判定只在证据充分时点名BIOS()
+    {
+        // 注册表尚未同步、但 WMI 报 HVCI 在跑 ⇒ 点名内存完整性
+        Assert.Equal(UndervoltBlockProbe.Source.MemoryIntegrity,
+            UndervoltBlockProbe.Classify(false, false, true, 0, false));
+        // 内存完整性没开、hypervisor 在跑 ⇒ 点名虚拟化
+        Assert.Equal(UndervoltBlockProbe.Source.Virtualization,
+            UndervoltBlockProbe.Classify(false, false, false, 2, true));
+        // 明确确认 Windows 侧没有任何虚拟化在跑，才点名 BIOS
+        Assert.Equal(UndervoltBlockProbe.Source.Bios,
+            UndervoltBlockProbe.Classify(false, false, false, 0, false));
+        // WMI 读不到（hypervisor 为 null）时不猜
+        Assert.Equal(UndervoltBlockProbe.Source.Unknown,
+            UndervoltBlockProbe.Classify(false, false, null, null, null));
+    }
 }

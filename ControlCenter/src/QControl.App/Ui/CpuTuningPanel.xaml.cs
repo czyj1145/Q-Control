@@ -809,21 +809,34 @@ internal partial class CpuTuningPanel : UserControl
             () => Notice?.Invoke(Loc.T("改名失败：没写进去。"), false));
     }
 
-    /// <summary>后端报告 CPU 拒收电压偏移时，记下锁定状态、实测证据与拦截来源。</summary>
+    /// <summary>后端报告 CPU 拒收电压偏移时，记下锁定状态、实测证据与拦截来源；写入成功则解除锁定。</summary>
     private void RememberUndervoltBlocked(JsonObject? raw)
     {
-        if (raw?["undervolt_blocked"] is not JsonValue bv || !bv.TryGetValue<bool>(out var blocked) || !blocked)
+        if (raw is null) return;
+        if (raw["undervolt_blocked"] is JsonValue bv && bv.TryGetValue<bool>(out var blocked) && blocked)
+        {
+            _undervoltBlocked = true;
+            string? S(string k) => raw[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+            int? I(string k) => raw[k] is JsonValue v && v.TryGetValue<int>(out var i) ? i : null;
+            var plane = S("undervolt_failed_plane");
+            var want = I("undervolt_wanted_mv");
+            var got = I("undervolt_readback_mv");
+            _undervoltEvidence = plane is { Length: > 0 } p && want is not null && got is not null
+                ? $"{p}：{want} → {got} mV"
+                : null;
+            _undervoltBlockSource = S("undervolt_block_source");
             return;
-        _undervoltBlocked = true;
-        string? S(string k) => raw[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-        int? I(string k) => raw[k] is JsonValue v && v.TryGetValue<int>(out var i) ? i : null;
-        var plane = S("undervolt_failed_plane");
-        var want = I("undervolt_wanted_mv");
-        var got = I("undervolt_readback_mv");
-        _undervoltEvidence = plane is { Length: > 0 } p && want is not null && got is not null
-            ? $"{p}：{want} → {got} mV"
-            : null;
-        _undervoltBlockSource = S("undervolt_block_source");
+        }
+        // 限制解除后用户可能直接点「复位」清零（复位按钮不受 _undervoltBlocked 限制）：
+        // 电压写成功就同步解锁，别让滑块与状态行继续停在"未生效"。
+        if (raw["volt_failed"] is JsonValue fv && fv.TryGetValue<bool>(out var voltFailed) && voltFailed)
+            return;
+        if (raw["volt_written"] is JsonValue wv && wv.TryGetValue<bool>(out var wrote) && wrote)
+        {
+            _undervoltBlocked = false;
+            _undervoltEvidence = null;
+            _undervoltBlockSource = null;
+        }
     }
 
     /// <summary>

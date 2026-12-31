@@ -27,28 +27,59 @@ public static class UndervoltBlockProbe
             @"SYSTEM\CurrentControlSet\Control\DeviceGuard",
             "EnableVirtualizationBasedSecurity") == 1;
 
-        var guard = First("SELECT SecurityServicesRunning, VirtualizationBasedSecurityStatus FROM Win32_DeviceGuard",
+        // Win32_DeviceGuard 在 DeviceGuard 命名空间，不在 root\cimv2
+        var guard = First(@"root\Microsoft\Windows\DeviceGuard",
+            "SELECT SecurityServicesRunning, VirtualizationBasedSecurityStatus FROM Win32_DeviceGuard",
             "SecurityServicesRunning", "VirtualizationBasedSecurityStatus");
-        var computer = First("SELECT HypervisorPresent FROM Win32_ComputerSystem", "HypervisorPresent");
-        var services = Num(guard.GetValueOrDefault("SecurityServicesRunning"));
+        var computer = First(@"root\cimv2",
+            "SELECT HypervisorPresent FROM Win32_ComputerSystem", "HypervisorPresent");
+        // SecurityServicesRunning 是 uint16 数组，**含 2** 才代表 HVCI（内存完整性）正在运行
+        var hvciRunning = Contains(guard.GetValueOrDefault("SecurityServicesRunning"), 2);
         var vbsStatus = Num(guard.GetValueOrDefault("VirtualizationBasedSecurityStatus"));
         var hypervisor = computer.GetValueOrDefault("HypervisorPresent") is { } hp
             ? (bool?)(hp.ToString() == "True") : null;
+        return Classify(hvciReg, vbsReg, hvciRunning, vbsStatus, hypervisor);
+    }
 
-        // SecurityServicesRunning 的 bit1 = HVCI（内存完整性）正在运行
-        if (hvciReg || services is { } s && (s & 2) != 0)
+    /// <summary>
+    /// 纯判定，便于回归测试：拿不到证据时一律 Unknown；只有确认没有任何 Windows 虚拟化在跑
+    /// 才点名 BIOS 欠压保护。
+    /// </summary>
+    public static Source Classify(bool hvciReg, bool vbsReg, bool? hvciRunning,
+                                  ulong? vbsStatus, bool? hypervisor)
+    {
+        if (hvciReg || hvciRunning == true)
             return Source.MemoryIntegrity;
 
         // Hyper-V / VBS / WSL2 都会让 HypervisorPresent=True
         if (hypervisor == true || vbsReg || vbsStatus is > 0)
             return Source.Virtualization;
 
-        // 只有确认 Windows 侧没有虚拟化在跑，才能点名 BIOS 欠压保护
         // （未启用 VBS 的系统上 Win32_DeviceGuard 类可能不存在，此时 vbsStatus 为 null）
-        if (hypervisor == false && !hvciReg && !vbsReg && vbsStatus is null or 0)
+        if (hypervisor == false && !hvciReg && !vbsReg && hvciRunning == false && vbsStatus is null or 0)
             return Source.Bios;
 
         return Source.Unknown;
+    }
+
+    /// <summary>
+    /// 判断 WMI 返回的数组 / 标量里是否含指定值；解析不了返回 null（不当"已确认没有"）。
+    /// </summary>
+    public static bool? Contains(object? value, ulong want)
+    {
+        if (value is null) return null;
+        if (value is string text) return ulong.TryParse(text, out var n) ? n == want : null;
+        if (value is System.Collections.IEnumerable items)
+        {
+            var found = false;
+            foreach (var item in items)
+            {
+                if (Num(item) is not { } n) return null;
+                if (n == want) found = true;
+            }
+            return found;
+        }
+        return Num(value) is { } single ? single == want : null;
     }
 
     public static string Wire(Source s) => s switch
@@ -61,12 +92,12 @@ public static class UndervoltBlockProbe
 
     private static ulong? Num(object? v) => ulong.TryParse(v?.ToString(), out var n) ? n : null;
 
-    private static Dictionary<string, object?> First(string query, params string[] fields)
+    private static Dictionary<string, object?> First(string scope, string query, params string[] fields)
     {
         try
         {
             using var searcher = new ManagementObjectSearcher(
-                new ManagementScope(@"\\.\root\cimv2"), new ObjectQuery(query));
+                new ManagementScope(@"\\.\" + scope), new ObjectQuery(query));
             using var rows = searcher.Get();
             foreach (ManagementObject mo in rows)
             {

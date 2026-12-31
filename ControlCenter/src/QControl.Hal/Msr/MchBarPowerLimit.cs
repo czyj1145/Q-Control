@@ -103,12 +103,8 @@ public static class MchBarPowerLimit
             // ⚠️ 合理性校验（2026-11-29，为"别的机型"加）：`0x59A0` 只在本机（Raptor Lake）
             //    验过。别的 Intel 平台若偏移不同，解出来的就是完全无意义的数 ——
             //    那种值一旦流到界面就是"实际 37 W"这种假状态，甚至会被当成默认值写进 MSR。
-            //    判据与固件墙同一套：PL1 在 [15, 硬顶]、PL2 要么没设（0）要么 ≥ PL1 且不超硬顶。
-            var okPl1 = st.Pl1Watts is >= CpuPowerLimit.Pl1Min and <= CpuPowerLimit.HardMax;
-            var okPl2 = st.Pl2Watts == 0
-                        || st.Pl2Watts is >= CpuPowerLimit.Pl2Min and <= CpuPowerLimit.HardMax
-                           && st.Pl2Watts >= st.Pl1Watts;
-            return okPl1 && okPl2 ? st : null;
+            //    未使能那一头的瓦数不参与配对（见 PkgPowerLimitBits.IsPlausibleMmio）。
+            return PkgPowerLimitBits.IsPlausibleMmio(st) ? st : null;
         }
     }
 

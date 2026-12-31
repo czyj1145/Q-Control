@@ -111,6 +111,17 @@ public sealed partial class AppState
     public bool FirmwarePlIsObserved() => _device.FirmwarePl() is null && ObservedFirmwarePl() is not null;
 
     /// <summary>
+    /// 实时 MCHBAR 里能当固件证据的 PL2：必须启用、数值合理。
+    /// 未使能时寄存器里留着上一次的瓦数，不能当固件上限 —— 与
+    /// <see cref="PowerPlans.CpuLimitState"/> 的 dptf_pl1_w 同一口径。
+    /// </summary>
+    public static int? PlausibleLiveMmioPl2()
+        => QControl.Hal.Msr.MchBarPowerLimit.Read() is { Pl2Enabled: true, Pl2Watts: > 0 and var p }
+           && CpuFirmwarePl.IsPlausible(p, p)
+            ? p
+            : null;
+
+    /// <summary>
     /// 固件侧的 PL2（W）：档案 / 开机完整一对 → MCHBAR 观测 → MCHBAR 实时副本。
     /// MCHBAR `0x59A0` 是 BIOS/DPTF 维护的固件副本，TS/XTU 不改、本程序也不写，
     /// 所以长期不重启、TS 常驻的机器也能拿到这一头；PL1 不猜，完整一对仍以
@@ -122,10 +133,7 @@ public sealed partial class AppState
         int? seen;
         lock (_firmwareBookGate)
             seen = FirmwarePlBook.Pl2Only(Book, _device.Id)?.Pl2;
-        var live = QControl.Hal.Msr.MchBarPowerLimit.Read() is { Pl2Watts: > 0 and var p }
-                   && CpuFirmwarePl.IsPlausible(p, p)
-            ? p
-            : (int?)null;
+        var live = PlausibleLiveMmioPl2();
         // 取见过的较高值：旧观测可能来自低档 / 电池状态，别让它把当前 PL2 拉低成新瓶颈。
         return seen is { } a && live is { } b ? Math.Max(a, b) : seen ?? live;
     }
@@ -157,7 +165,8 @@ public sealed partial class AppState
         var nowPair = now is { } m && CpuFirmwarePl.IsPlausible(m.Pl1Watts, m.Pl2Watts)
             ? (m.Pl1Watts, m.Pl2Watts)
             : ((int Pl1, int Pl2)?)null;
-        return CpuFirmwarePl.RestoreTarget(full, dyn, nowPair, live?.Pl2Watts);
+        return CpuFirmwarePl.RestoreTarget(full, dyn, nowPair,
+            live is { Pl2Enabled: true, Pl2Watts: > 0 } capState ? capState.Pl2Watts : (int?)null);
     }
 
     /// <summary>采一次 MCHBAR 固件 PL2 并记进 stock-pl.json（只记观测，不写硬件）。</summary>
@@ -168,8 +177,7 @@ public sealed partial class AppState
         {
             // 电池开机时固件可能按电池策略压低 PL，不记成机器级固件 PL2（未知供电不挡）
             if (QControl.Hal.Sensors.SystemSensors.AcPlugged() == false) return;
-            if (QControl.Hal.Msr.MchBarPowerLimit.Read() is not { Pl2Watts: > 0 and var pl2 }) return;
-            if (!CpuFirmwarePl.IsPlausible(pl2, pl2)) return;
+            if (PlausibleLiveMmioPl2() is not { } pl2) return;
             var at = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
             if (!FirmwarePlBook.PutPl2Only(Book, _device.Id, pl2, "mchbar", at)) return;
             SaveBook();

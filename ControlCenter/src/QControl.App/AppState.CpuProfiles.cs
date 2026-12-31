@@ -486,16 +486,14 @@ public sealed partial class AppState
     /// </summary>
     private int? MmioPl2Fallback()
     {
-        if (_mmioPl2 > 0) return _mmioPl2;
-        // 与 FirmwarePl2() 同一条合理性判据：别的机型 MCHBAR 偏移不同时解出的值
-        // 不能当作固件 PL2 固化进三套配置。
-        if (QControl.Hal.Msr.MchBarPowerLimit.Read()?.Pl2Watts is > 0 and var mmioP2
-            && CpuFirmwarePl.IsPlausible(mmioP2, mmioP2))
+        // 与 FirmwarePl2() / CpuLimitState() 同一条判据：别的机型 MCHBAR 偏移不同时解出的值
+        // 不能当作固件 PL2 固化进三套配置；缓存本身也只由这条判据写入。
+        if (PlausibleLiveMmioPl2() is { } mmioP2)
         {
             _mmioPl2 = mmioP2;
             return mmioP2;
         }
-        return null;
+        return _mmioPl2 > 0 ? _mmioPl2 : null;
     }
 
     /// <summary>
@@ -1075,7 +1073,9 @@ public sealed partial class AppState
         PkgPowerLimitState? liveOn = live is { Pl1Enabled: true } l ? l : null;
 
         // 记住固件那份 PL2，给"配置没存墙"时的初始值兜底（见 InitialCpuConfig）。
-        if (live?.Pl2Watts is > 0 and var mmioP2) _mmioPl2 = mmioP2;
+        // 必须与 MmioPl2Fallback() 同口径：未启用 / 不合理的读数不许进缓存，
+        // 否则会绕过它的合理性校验固化进三套配置。
+        if (PlausibleLiveMmioPl2() is { } mmioP2) _mmioPl2 = mmioP2;
 
         o["dptf_pl1_w"] = liveOn?.Pl1Watts;
         o["dptf_source"] = liveOn is not null ? "mmio" : null;
