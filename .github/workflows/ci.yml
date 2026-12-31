@@ -80,14 +80,16 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $exe = 'ControlCenter/src/QControl.App/bin/Release/net10.0-windows/QControl.exe'
           $fixture = 'ControlCenter/tests/fixtures/replay-pack.json'
-          & $exe --replay $fixture --no-log
-          if ($LASTEXITCODE -ne 0) { throw "采集包回放失败（退出码 $($LASTEXITCODE)）" }
+          # 主程序是 GUI 子系统（WinExe）：& 调用不会等它退出、$LASTEXITCODE 也不可靠，
+          # 必须与 ui-selftest 一样用 Start-Process -Wait -PassThru 取 ExitCode。
+          $p = Start-Process -FilePath $exe -ArgumentList @('--replay', $fixture, '--no-log') -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "采集包回放失败（退出码 $($p.ExitCode)）" }
           $tmp = Join-Path $env:RUNNER_TEMP 'replay-tampered.json'
           $json = Get-Content $fixture -Raw -Encoding utf8 | ConvertFrom-Json
           $json.observation.guide[0].frames = 999
           $json | ConvertTo-Json -Depth 100 | Set-Content $tmp -Encoding utf8
-          & $exe --replay $tmp --no-log
-          if ($LASTEXITCODE -ne 1) { throw "改坏结论后应报差异（退出码 1），实际 $($LASTEXITCODE)" }
+          $p2 = Start-Process -FilePath $exe -ArgumentList @('--replay', $tmp, '--no-log') -Wait -PassThru -NoNewWindow
+          if ($p2.ExitCode -ne 1) { throw "改坏结论后应报差异（退出码 1），实际 $($p2.ExitCode)" }
 
       - name: 上传覆盖率报告
         if: always()
