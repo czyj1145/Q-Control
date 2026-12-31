@@ -844,7 +844,15 @@ internal sealed class HotkeyService : IDisposable
 
         // 立刻执行一键强冷：自定义风扇开着就把 UFA 交回 EC，由固件自己的强冷曲线接管
         // （退出时恢复自定义风扇）；没开时固件本来就在调速。幂等，见 FanCurveEngine.ApplyHwMax。
-        try { _fan.ApplyHwMax(max); } catch { }
+        try { _fan.ApplyHwMax(max); }
+        catch (Exception e)
+        {
+            // 写失败不能只吞掉：EC 自己的 FMAX 状态已经跟着按键翻了（镜像保持不动），
+            // 但 OSD 还报「最大（飓风）」等于骗用户没写成功的那一下。
+            Console.WriteLine(Loc.T("[fancurve] FN+1 交回 EC 失败，未能切换到 EC 一键强冷：") + e.Message);
+            ShowOsd("fan", "风扇", Loc.T("写入失败"), "warn");
+            return;
+        }
 
         AddRecent("cbwmi", new Dictionary<string, (object?, object?)>
         {
