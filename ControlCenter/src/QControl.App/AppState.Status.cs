@@ -609,6 +609,8 @@ public sealed partial class AppState
             if (prevKey is not null) _fan.ObservePerfMode(prevKey);
             // 背光跟着模式走：与风扇曲线同一个观测点（外部改档 / Fn 键也生效）
             if (prevKey is not null) ObserveBacklightMode(prevKey, CurrentBacklightLevel(snap));
+            // CPU 配置跟随模式：同一观测点，档位变化才动手（首拍只记基线，见 ObserveCpuMode）
+            if (prevKey is not null) ObserveCpuMode(prevKey);
         }
         else
         {
@@ -624,6 +626,8 @@ public sealed partial class AppState
                 _fan.ObservePerfMode(key);
                 // 同上：背光的档位联动也只认 EC 真值（原厂软件 / Fn 键改的档一样算）
                 ObserveBacklightMode(key, CurrentBacklightLevel(snap));
+                // CPU 配置跟随模式：同一个真值源
+                ObserveCpuMode(key);
                 _perfErrLogged = null;          // 读回来了 ⇒ 下次失败照常报一行
             }
             catch (Exception e)

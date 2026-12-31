@@ -23,6 +23,8 @@ public partial class PerfView
     internal StackPanel CpuEntry = null!;
     internal TextBlock CpuEntryLabel = null!;
     internal Controls.SwitchButton CpuCfgSwitch = null!;
+    internal TextBlock CpuFollowLabel = null!;
+    internal Controls.SwitchButton CpuFollowSwitch = null!;
     internal TextBlock CpuRisk = null!;
     internal DockPanel FollowPlanRow = null!;
     internal Controls.SwitchButton FollowPlanSwitch = null!;
@@ -105,6 +107,8 @@ public partial class PerfView
         CpuEntryLabel = Note(Loc.TKey("X0196"));
         CpuCfgSwitch = new() { Style = layout.Style("SwitchButton"), ToolTip = Loc.TKey("X0193") };
         CpuCfgSwitch.Click += CpuCfgSwitch_Click;
+        CpuFollowSwitch = new() { Style = layout.Style("SwitchButton"), ToolTip = Loc.T("跟随系统模式：开启后切系统模式会同步切到对应的 CPU 配置（狂暴→配置 1、游戏→配置 2、办公→配置 3）；关闭则互不相干") };
+        CpuFollowSwitch.Click += CpuFollowSwitch_Click;
         FollowPlanRow = new();
         FollowPlanSwitch = new() { Style = layout.Style("SwitchButton"), ToolTip = Loc.TKey("X0246") };
         FollowPlanSwitch.Click += FollowPlanSwitch_Click;
@@ -154,14 +158,18 @@ public partial class PerfView
         FollowPlanRow.Children.Add(Inline(Note(Loc.T("跟随性能模式")),FollowPlanSwitch));
         PlansHost.Margin = new Thickness(0,9,0,5);
         var plans = layout.Section(Loc.T("Windows 电源计划"),Icons.Power,FollowPlanRow,PlansHost);
-        CpuEntry.Children.Add(Inline(CpuEntryLabel,CpuCfgSwitch));
+        // 「跟随系统模式」与总开关并排放在卡头（与「CPU 配置」同一行），避免挤进调校区。
+        CpuFollowLabel = Note(Loc.T("跟随系统模式"));
+        CpuFollowLabel.Margin = new Thickness(14,0,0,0);
+        CpuFollowSwitch.Margin = new Thickness(6,0,0,0);
+        CpuEntry.Children.Add(Inline(CpuEntryLabel,CpuCfgSwitch,CpuFollowLabel,CpuFollowSwitch));
         CpuPanel.IsEnabled = false;
         var risk = Note(Loc.T("功耗与电压调整有风险：PL1/PL2 设得过高或欠压过多可能导致死机、重启或数据丢失。滑块上限是寄存器允许值，不等于本机能长期稳定 —— 小步试探，异常立刻复位，风险自担。"));
         risk.SetResourceReference(TextBlock.ForegroundProperty,"WarnBrush");
         CpuRisk = risk;
         CpuState.Margin = TsTagText.Margin = new Thickness(0);
         CpuState.FontSize = TsTagText.FontSize = 12;
-        var cpu = layout.Section(Loc.T("CPU 功耗与欠压"),Icons.Cpu,
+        var cpu = layout.Section(Loc.T("CPU 功耗与电压"),Icons.Cpu,
             Inline(CpuStateBox,TsTag,CpuEntry),EcBlockUi.Shade(Column(CpuPanel,CpuRisk),CpuPanel));
         EcBlockUi.ShadeCard(cpu,CpuEntry);
 

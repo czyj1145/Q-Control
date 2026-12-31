@@ -22,6 +22,17 @@ public static class CpuConfigMigration
         [("c1", "beast"), ("c2", "game"), ("c3", "office")];
 
     /// <summary>
+    /// 系统模式键 → 对应的 CPU 配置键（固定序 配置 1/2/3 = 狂暴/游戏/办公，与迁移同一份配对）。
+    /// 「跟随系统模式」（`presets.perf.follow_cpu_config`）用它决定切到哪一套；认不出的档位返回 null。
+    /// </summary>
+    public static string? ConfigKeyForMode(string? modeKey)
+    {
+        foreach (var (key, mode) in Pairs)
+            if (mode == modeKey) return key;
+        return null;
+    }
+
+    /// <summary>
     /// 把旧的按档配置 `perf.modes.{beast,game,office}.cpu` 搬进 `cpu.profiles`，
     /// 同时定下 active 与「排布已规范化」标记，最后清掉旧键。
     /// 幂等：`cpu` 已经是对象时什么都不做。

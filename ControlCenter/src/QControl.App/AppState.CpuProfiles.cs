@@ -99,6 +99,40 @@ public sealed partial class AppState
     public bool CpuConfigRequested
         => _model.Get("cpu", "enabled") is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
+    /// <summary>
+    /// `presets.perf.follow_cpu_config`：切系统模式时同步切到对应的 CPU 配置（**默认关**）。
+    /// 2026-11-29 起三套配置与档位脱钩；这个键是把联动做成用户可选 —— 映射固定为
+    /// 配置 1/2/3 = 狂暴/游戏/办公（<see cref="CpuConfigMigration.ConfigKeyForMode"/>）。
+    /// 关着时档位与配置互不相干（原行为）。
+    /// </summary>
+    public bool FollowCpuConfig
+        => Truthy(_model.Get(JsonValue.Create(false), "perf", "follow_cpu_config"));
+
+    /// <summary>上次喂进 <see cref="ObserveCpuMode"/> 的档位（只在采样线程访问，不需要锁）。</summary>
+    private string? _cpuFollowMode;
+
+    /// <summary>
+    /// 采样拍喂进来的 EC 档位（与 <see cref="ObserveBacklightMode"/> 同一个观测点：
+    /// 外部改档 / Fn 键 / 原厂软件一样生效）。「跟随系统模式」开着且总开关也开着时，
+    /// 档位变化就切到对应的 CPU 配置 —— 走 <see cref="SetActiveCpuConfig"/>：
+    /// 写盘 + 套用，TS / XTU 在场或供电暂停时它自己记住选择、解除后自动重放。
+    ///
+    /// 首拍只记基线不切：开机按 `perf.last_mode` 重放 0x0300 后采样才第一次读到档位，
+    /// 那时 <see cref="ApplyCpuConfigOnBoot"/> 已按保存的选择套用过，再切一遍是无意义的二次写入。
+    /// 总开关关着同样只记基线 —— 脱钩状态下一个字节都不写。
+    /// </summary>
+    public void ObserveCpuMode(string? modeKey)
+    {
+        if (modeKey is null || modeKey == _cpuFollowMode) return;
+        var first = _cpuFollowMode is null;
+        _cpuFollowMode = modeKey;
+        if (first) return;
+        if (!FollowCpuConfig || !CpuConfigEnabled) return;
+        if (CpuConfigMigration.ConfigKeyForMode(modeKey) is not { } target || target == ActiveCpuConfig) return;
+        Console.WriteLine(Loc.T($"[cpu] 跟随系统模式：{ModeLabelOf(modeKey)} → {CpuConfigLabel(target)}"));
+        SetActiveCpuConfig(target);
+    }
+
     /// <summary>切总开关：开 = 立刻套用当前那套；关 = 交回固件墙，偏移电压不写（「不偏移」= 不干预）。返回最新状态。</summary>
     public JsonObject SetCpuConfigEnabled(bool enabled)
     {
@@ -1043,6 +1077,8 @@ public sealed partial class AppState
         o["dptf_pl1_w"] = liveOn?.Pl1Watts;
         o["dptf_source"] = liveOn is not null ? "mmio" : null;
         o["cpu_enabled"] = CpuConfigEnabled;
+        // 「跟随系统模式」开关的真值，界面卡头那颗开关按它回填
+        o["follow_cpu_config"] = FollowCpuConfig;
         // TS 在跑 ⇒ 界面把 CPU 配置那几块置灰（只读不写；进程检测只用于显示，不参与写入判定）
         o["ts_running"] = QControl.Hal.Msr.ThrottleStopGuard.RefreshRunning();
         // XTU 同理（只看它的程序进程，常驻服务不算）

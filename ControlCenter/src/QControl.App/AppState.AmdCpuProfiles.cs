@@ -852,6 +852,7 @@ public sealed partial class AppState
         };
         var power = AmdCpuPowerState();
         o["cpu_enabled"] = power.Enabled;
+        o["follow_cpu_config"] = FollowCpuConfig;
         o["cpu_can_edit"] = AmdPptSupported && power.CanEdit;
         o["cpu_requested"] = power.Requested;
         o["cpu_power_reason"] = power.BlockReason;

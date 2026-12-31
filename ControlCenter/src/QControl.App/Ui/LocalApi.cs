@@ -490,7 +490,10 @@ internal sealed partial class LocalApi
         bool CpuCanEdit = false,
         // 用户保存的 CPU 配置总开关偏好：AMD 电池供电暂停期间 CpuEnabled=false 但这里仍为 true，
         // 界面据此区分「供电暂停」与「总开关本来就是关的」。
-        bool CpuRequested = false);
+        bool CpuRequested = false,
+        // 「跟随系统模式」（presets.perf.follow_cpu_config）：切档时同步切到对应的 CPU 配置。
+        // 默认关 —— 三套配置自 2026-11-29 起与档位脱钩，这个键是可选的联动。
+        bool CpuFollow = false);
 
     /// <summary>
     /// 这台机器的**固件功耗墙**（机器级一对）。null = 档案没记、也还没观测到。
@@ -537,7 +540,8 @@ internal sealed partial class LocalApi
                 n["amd_live"] as JsonObject,
                 n["cpu_power_reason"] is JsonValue pr && pr.TryGetValue<string>(out var reason) ? reason : null,
                 Bool("cpu_can_edit") == true,
-                Bool("cpu_requested") == true);
+                Bool("cpu_requested") == true,
+                Bool("follow_cpu_config") == true);
 
             if (FakeAmd) return FakeAmdInfo(info);
             if (FakeIntel) return FakeIntelInfo(info);
@@ -826,6 +830,17 @@ internal sealed partial class LocalApi
            _state?.Model.Get("perf", "follow_power_plan") is JsonNode n
             ? QControl.Core.Devices.Device.Truthy(n)
             : true;
+
+    /// <summary>
+    /// 切系统模式时同步切换 CPU 配置（`presets.perf.follow_cpu_config`）。
+    /// **缺省为关** —— 三套配置与档位脱钩是 2026-11-29 定的行为，联动只是可选项；
+    /// 开着时映射为 配置 1/2/3 = 狂暴/游戏/办公。
+    /// </summary>
+    public bool FollowCpuConfig
+        => UiBridge.Connected ? UiBridge.Call<bool>(nameof(FollowCpuConfig)) :
+           _state?.Model.Get("perf", "follow_cpu_config") is JsonNode n
+            ? QControl.Core.Devices.Device.Truthy(n)
+            : false;
 
     /// <summary>
     /// 读一个数字节点。⚠️ 不能靠 `TryGetValue&lt;double&gt;`：配置里的值可能是

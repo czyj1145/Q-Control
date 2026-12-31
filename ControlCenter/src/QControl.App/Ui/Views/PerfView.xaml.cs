@@ -108,6 +108,10 @@ public partial class PerfView : UserControl
     /// <summary>隔离开关正在保存（防连点）。</summary>
     private bool _followPlanBusy;
 
+    // ---- 切模式时同步切换 CPU 配置（presets.perf.follow_cpu_config）----
+    /// <summary>「跟随系统模式」开关正在保存（防连点）。</summary>
+    private bool _cpuFollowBusy;
+
 
     /// <summary>本机有没有电池（null = 还没有快照）：没有就不摆这一行。</summary>
     private bool? _battPresent;
@@ -997,6 +1001,7 @@ public partial class PerfView : UserControl
         var hasAmd = isAmd && p.AmdSupported;
         CpuEntry.Visibility = hasPl || hasVolt || hasAmd ? Visibility.Visible : Visibility.Collapsed;
         CpuCfgSwitch.IsOn = p.CpuEnabled;
+        CpuFollowSwitch.IsOn = p.CpuFollow;
         // 「这块现在不能用」= 总开关关掉或 ThrottleStop / XTU 在跑 ⇒ 调校区变灰；
         // 整卡（含总开关）只在外部工具接管时置灰。
         // ⚠️ 2026-11-29 用户两次要求过这一条（「TS 接管时 CPU 配置怎么没变灰」）：
@@ -1039,6 +1044,40 @@ public partial class PerfView : UserControl
         RefreshCpuPower();
         CpuPanel.Refresh();
     }
+
+    /// <summary>
+    /// 「跟随系统模式」（`presets.perf.follow_cpu_config`）：切档时同步切到对应的 CPU 配置
+    /// （配置 1/2/3 = 狂暴/游戏/办公）。与电源计划那颗隔离开关同款交互：
+    /// 点击不改 IsOn，成败都按配置真值回填；开关只落盘，生效在**下一次**档位变化。
+    /// </summary>
+    private async void CpuFollowSwitch_Click(object sender, RoutedEventArgs e)
+    {
+        if (_cpuFollowBusy) return;
+        var want = !CpuFollowSwitch.IsOn;      // 点击本身不改 IsOn，这里以当前真值取反
+        _cpuFollowBusy = true;
+        CpuFollowSwitch.IsEnabled = false;
+        try
+        {
+            var result = await Task.Run(() => _api.Post("/api/model/preset", new JsonObject
+            {
+                ["path"] = new JsonArray("perf", "follow_cpu_config"),
+                ["value"] = want,
+            }));
+            Toast(result.Ok
+                    ? want
+                        ? Loc.T("已开启：切系统模式时同步切换对应的 CPU 配置")
+                        : Loc.T("已关闭：切系统模式不再改动 CPU 配置")
+                    : result.Why(Loc.T("保存失败")),
+                result.Ok);
+        }
+        finally
+        {
+            _cpuFollowBusy = false;
+            CpuFollowSwitch.IsEnabled = true;
+            CpuFollowSwitch.IsOn = _api.FollowCpuConfig;   // 成败都回到真值
+        }
+    }
+
     /// <summary>
     /// 截图用（`--ui-cpu-tuning`）：直接进 CPU 调校详情，**不走点击那条路**。
     /// 那条路会先看总开关 / ThrottleStop，截图机不一定开着 —— 而版式回归恰恰需要拍到它。

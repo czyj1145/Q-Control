@@ -271,4 +271,18 @@ public sealed class CpuConfigMigrationTests
         try { if (File.Exists(path)) File.Delete(path); } catch { }
         try { if (File.Exists(path + ".broken")) File.Delete(path + ".broken"); } catch { }
     }
+
+    [Theory]
+    [InlineData("beast", "c1")]
+    [InlineData("game", "c2")]
+    [InlineData("office", "c3")]
+    public void 跟随系统模式的档位映射按固定序配置一二三对应狂暴游戏办公(string mode, string expected)
+        => Assert.Equal(expected, CpuConfigMigration.ConfigKeyForMode(mode));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("turbo")]
+    public void 跟随系统模式的档位映射认不出的档位返回null(string? mode)
+        => Assert.Null(CpuConfigMigration.ConfigKeyForMode(mode));
 }

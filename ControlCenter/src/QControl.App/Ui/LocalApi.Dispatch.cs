@@ -64,6 +64,7 @@ internal sealed partial class LocalApi
             case nameof(SavedStartPage): return SavedStartPage;
             case nameof(AutoOfficeOnBattery): return AutoOfficeOnBattery;
             case nameof(FollowPowerPlan): return FollowPowerPlan;
+            case nameof(FollowCpuConfig): return FollowCpuConfig;
             case nameof(HwAdvOpen): return HwAdvOpen;
             case nameof(Lighting): return Lighting(Arg<string?>(0));
             case nameof(SavedBacklight): return SavedBacklight();
