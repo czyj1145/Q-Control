@@ -50,7 +50,7 @@ During normal operation on unadapted models, EC reads and writes are disabled. C
 - **Keyboard backlight**: whole-bar brightness and three-zone colors, auto-off, FN hotkeys with OSD hints.
 - **Camera switch**: one Fn key disables / enables the camera device; when disabled it disappears from Windows and no app can open it; press again to restore.
 - **Tray, autostart, updates**: update check from two sources, in-app download and install (SHA256 verified before launching the installer).
-- **Custom automation**: rules triggered by AC power state / process list switch performance mode or brightness (off by default); manage with `--cli automation` or `POST /api/automation`, see [AUTOMATION.md](docs/AUTOMATION.md).
+- **Custom automation**: rules triggered by AC power state, battery level range, sustained CPU / GPU temperature or process list switch performance mode, brightness, CPU configuration, power plan or fan curve (off by default); manage with `--cli automation` or `POST /api/automation`, see [AUTOMATION.md](docs/AUTOMATION.md).
 - **CLI**: `QControl.exe --cli status|mode|brightness|automation|get|post` operates the running instance; write commands need an elevated terminal.
 
 > Design principle: if data cannot be read, hide the whole row instead of showing placeholders; EC writes require administrator and are explicitly blocked without elevation.

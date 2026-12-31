@@ -31,6 +31,18 @@ internal sealed class AutomationDraft
     public string? CpuConfig { get; set; }
     /// <summary>null = 不改变 Windows 电源计划；值是归一化后的小写 GUID。</summary>
     public string? PowerPlan { get; set; }
+    /// <summary>电池电量下限（含）；null = 不限。</summary>
+    public int? BatteryMin { get; set; }
+    /// <summary>电池电量上限（含）；null = 不限。</summary>
+    public int? BatteryMax { get; set; }
+    /// <summary>CPU 温度持续超过该值（℃）；null = 不限。</summary>
+    public double? CpuTempOver { get; set; }
+    /// <summary>GPU 温度持续超过该值（℃）；null = 不限。</summary>
+    public double? GpuTempOver { get; set; }
+    /// <summary>温度条件需持续满足的秒数；有温度阈值时缺省 10 秒。</summary>
+    public int? TempHoldS { get; set; }
+    /// <summary>null = 不改变风扇；ec = 交回 EC 自动曲线；office/game/beast = 套用该档曲线预设。</summary>
+    public string? FanProfile { get; set; }
     public bool Restore { get; set; } = true;
 
     public static string? NormalizeGuid(string? raw)
@@ -51,6 +63,13 @@ internal sealed class AutomationDraft
         Brightness = dto.Then?.Brightness is { } b && b is >= 0 and <= 100 ? b : null,
         CpuConfig = dto.Then?.CpuConfig is { } c && AutomationConfig.CpuConfigNames.Contains(c) ? c : null,
         PowerPlan = NormalizeGuid(dto.Then?.PowerPlan),
+        BatteryMin = dto.When?.BatteryMin,
+        BatteryMax = dto.When?.BatteryMax,
+        CpuTempOver = dto.When?.CpuTempOver,
+        GpuTempOver = dto.When?.GpuTempOver,
+        TempHoldS = dto.When?.TempHoldS,
+        FanProfile = dto.Then?.FanProfile is { } f && AutomationConfig.FanProfileNames.Contains(f.Trim().ToLowerInvariant())
+            ? f.Trim().ToLowerInvariant() : null,
         Restore = dto.Restore ?? true,
     };
 
@@ -65,6 +84,12 @@ internal sealed class AutomationDraft
         Brightness = Brightness,
         CpuConfig = CpuConfig,
         PowerPlan = PowerPlan,
+        BatteryMin = BatteryMin,
+        BatteryMax = BatteryMax,
+        CpuTempOver = CpuTempOver,
+        GpuTempOver = GpuTempOver,
+        TempHoldS = TempHoldS,
+        FanProfile = FanProfile,
         Restore = Restore,
     };
 
@@ -102,13 +127,23 @@ internal sealed class AutomationDraft
         Id = Id,
         Name = Name,
         Enabled = Enabled,
-        When = new AutomationRuleWhenDto { Ac = Ac, Processes = [.. Processes] },
+        When = new AutomationRuleWhenDto
+        {
+            Ac = Ac,
+            Processes = [.. Processes],
+            BatteryMin = BatteryMin,
+            BatteryMax = BatteryMax,
+            CpuTempOver = CpuTempOver,
+            GpuTempOver = GpuTempOver,
+            TempHoldS = TempHoldS,
+        },
         Then = new AutomationRuleThenDto
         {
             Mode = Mode,
             Brightness = Brightness,
             CpuConfig = CpuConfig,
             PowerPlan = PowerPlan,
+            FanProfile = FanProfile,
         },
         Restore = Restore,
     };
@@ -122,6 +157,11 @@ internal sealed class AutomationDraft
         {
             ["ac"] = Ac,
             ["processes"] = new JsonArray(Processes.Select(p => (JsonNode?)p).ToArray()),
+            ["battery_min"] = BatteryMin,
+            ["battery_max"] = BatteryMax,
+            ["cpu_temp_over"] = CpuTempOver,
+            ["gpu_temp_over"] = GpuTempOver,
+            ["temp_hold_s"] = TempHoldS,
         },
         ["then"] = new JsonObject
         {
@@ -129,6 +169,7 @@ internal sealed class AutomationDraft
             ["brightness"] = Brightness,
             ["cpu_config"] = CpuConfig,
             ["power_plan"] = PowerPlan,
+            ["fan"] = FanProfile,
         },
         ["restore"] = Restore,
     };
@@ -166,8 +207,24 @@ internal sealed class AutomationDraft
             return Loc.T("CPU 配置无效");
         if (PowerPlan is not null && NormalizeGuid(PowerPlan) is null)
             return Loc.T("电源计划无效");
-        if (Mode is null && Brightness is null && CpuConfig is null && PowerPlan is null)
-            return Loc.T("至少要设置一个动作（性能模式、亮度、CPU 配置或电源计划）");
+        if (BatteryMin is { } bmin && bmin is < 0 or > 100)
+            return Loc.T("电量范围必须在 0 到 100 之间");
+        if (BatteryMax is { } bmax && bmax is < 0 or > 100)
+            return Loc.T("电量范围必须在 0 到 100 之间");
+        if (BatteryMin is { } mn && BatteryMax is { } mx && mn > mx)
+            return Loc.T("电量下限不能高于上限");
+        if (CpuTempOver is { } ct && ct is < 30 or > 110)
+            return Loc.T("温度阈值必须在 30 到 110 ℃ 之间");
+        if (GpuTempOver is { } gt && gt is < 30 or > 110)
+            return Loc.T("温度阈值必须在 30 到 110 ℃ 之间");
+        if (TempHoldS is { } hs && hs is < 1 or > 60)
+            return Loc.T("温度持续时间必须在 1 到 60 秒之间");
+        if (TempHoldS is not null && CpuTempOver is null && GpuTempOver is null)
+            return Loc.T("温度持续时间需要填写 CPU 或 GPU 温度阈值");
+        if (FanProfile is not null && !AutomationConfig.FanProfileNames.Contains(FanProfile))
+            return Loc.T("风扇曲线预设无效");
+        if (Mode is null && Brightness is null && CpuConfig is null && PowerPlan is null && FanProfile is null)
+            return Loc.T("至少要设置一个动作（性能模式、亮度、CPU 配置、电源计划或风扇曲线）");
         return null;
     }
 
@@ -185,6 +242,17 @@ internal sealed class AutomationDraft
                 _ => Loc.T("任意电源"),
             },
         };
+        var bmin = BatteryMin;
+        var bmax = BatteryMax;
+        if (bmin is not null || bmax is not null)
+        {
+            when.Add(bmin is { } mn && bmax is { } mx
+                ? Loc.T($"电量 {mn}%~{mx}%")
+                : bmin is { } lo ? Loc.T($"电量不低于 {lo}%") : Loc.T($"电量不高于 {bmax}%"));
+        }
+        var hold = TempHoldS ?? AutomationConfig.DefaultTempHoldS;
+        if (CpuTempOver is { } ct) when.Add(Loc.T($"CPU 超过 {ct:0.#}℃ 持续 {hold} 秒"));
+        if (GpuTempOver is { } gt) when.Add(Loc.T($"GPU 超过 {gt:0.#}℃ 持续 {hold} 秒"));
         if (Processes.Count > 0)
         {
             var head = string.Join(" / ", Processes.Take(3));
@@ -200,9 +268,19 @@ internal sealed class AutomationDraft
             then.Add(Loc.T("CPU：") + (cpuName?.Invoke(cpu) ?? Loc.T(AppState.CpuConfigLabel(cpu))));
         if (PowerPlan is { } plan)
             then.Add(Loc.T("电源计划：") + (planName?.Invoke(plan) ?? plan));
+        if (FanProfile is { } fan) then.Add(Loc.T("风扇：") + FanLabel(fan));
         return string.Join(" + ", when) + " → " + string.Join(" · ", then)
                + (Restore ? Loc.T(" · 退出时恢复") : "");
     }
+
+    public static string FanLabel(string? fan) => fan switch
+    {
+        "ec" => Loc.T("交回 EC 自动曲线"),
+        "office" => Loc.T("办公档曲线"),
+        "game" => Loc.T("游戏档曲线"),
+        "beast" => Loc.T("狂暴档曲线"),
+        _ => "",
+    };
 
     public static string ModeLabel(string? mode) => mode switch
     {

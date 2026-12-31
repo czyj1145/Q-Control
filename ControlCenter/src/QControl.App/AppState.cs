@@ -1291,7 +1291,7 @@ public sealed partial class AppState : IDisposable
                 try { WatchCpuConfig(); } catch { /* 套用不许影响采样 */ }
                 if (++_automationTick % AutomationTickEvery == 0)
                 {
-                    try { WatchAutomation(perfMode); } catch { /* 自动化规则不许影响采样 */ }
+                    try { WatchAutomation(perfMode, snap); } catch { /* 自动化规则不许影响采样 */ }
                 }
 
                 // 键盘背光自动熄灭（presets.light）：闲置 / 锁屏判定挂在这一拍，

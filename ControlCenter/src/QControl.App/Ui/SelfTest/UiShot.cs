@@ -385,13 +385,23 @@ internal static class UiShot
                 Id = "game",
                 Name = "打游戏",
                 Enabled = true,
-                When = new QControl.App.Http.Contract.AutomationRuleWhenDto { Ac = "plugged", Processes = ["Game.exe"] },
+                When = new QControl.App.Http.Contract.AutomationRuleWhenDto
+                {
+                    Ac = "plugged",
+                    Processes = ["Game.exe"],
+                    BatteryMin = 20,
+                    BatteryMax = 90,
+                    CpuTempOver = 80,
+                    GpuTempOver = 75,
+                    TempHoldS = 10,
+                },
                 Then = new QControl.App.Http.Contract.AutomationRuleThenDto
                 {
                     Mode = "game",
                     Brightness = 80,
                     CpuConfig = "c2",
                     PowerPlan = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+                    FanProfile = "game",
                 },
                 Restore = true,
             },
@@ -411,6 +421,7 @@ internal static class UiShot
                     Brightness = 40,
                     CpuConfig = "c1",
                     PowerPlan = "381b4222-f694-41f0-9685-ff5bb260df2e",
+                    FanProfile = "ec",
                 },
                 Restore = true,
             },

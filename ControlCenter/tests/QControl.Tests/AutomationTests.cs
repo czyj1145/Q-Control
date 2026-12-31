@@ -269,6 +269,147 @@ public class AutomationTests
         Assert.Equal(cfg.Rules.Count, cfg.Rules.Select(r => r.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count());
     }
 
+    [Theory]
+    [InlineData("""{"when":{"battery_min":101},"then":{"mode":"game"}}""", "battery_min")]
+    [InlineData("""{"when":{"battery_min":80,"battery_max":20},"then":{"mode":"game"}}""", "不能高于")]
+    [InlineData("""{"when":{"cpu_temp_over":29},"then":{"mode":"game"}}""", "cpu_temp_over")]
+    [InlineData("""{"when":{"gpu_temp_over":111},"then":{"mode":"game"}}""", "gpu_temp_over")]
+    [InlineData("""{"when":{"temp_hold_s":0,"cpu_temp_over":80},"then":{"mode":"game"}}""", "temp_hold_s")]
+    [InlineData("""{"when":{"temp_hold_s":10},"then":{"mode":"game"}}""", "需要 cpu_temp_over")]
+    [InlineData("""{"then":{"fan":"turbo"}}""", "then.fan")]
+    public void 严格校验拒绝非法的电量温度与风扇字段(string rule, string expected)
+    {
+        var cfg = AutomationConfig.ParseStrict(JsonNode.Parse("""{"rules":[""" + rule + """]}"""), out var error);
+        Assert.Null(cfg);
+        Assert.Contains(expected, error);
+    }
+
+    [Fact]
+    public void 电量温度区间与风扇动作严格解析并往返()
+    {
+        var cfg = AutomationConfig.ParseStrict(JsonNode.Parse("""
+            {"enabled":true,"rules":[
+              {"id":"hot","name":"高温降档","when":{"ac":"plugged","battery_min":20,"battery_max":80,
+                "cpu_temp_over":82.5,"gpu_temp_over":76,"temp_hold_s":15},
+               "then":{"fan":"game"},"restore":true}
+            ]}
+            """), out var error);
+        Assert.Null(error);
+        var r = Assert.Single(cfg!.Rules);
+        Assert.Equal(20, r.BatteryMin);
+        Assert.Equal(80, r.BatteryMax);
+        Assert.Equal(82.5, r.CpuTempOver);
+        Assert.Equal(76.0, r.GpuTempOver);
+        Assert.Equal(15, r.TempHoldS);
+        Assert.Equal("game", r.FanProfile);
+        Assert.Null(r.Mode);
+
+        var round = AutomationConfig.ParseStrict(JsonNode.Parse(cfg.ToJson().ToJsonString()), out var err2);
+        Assert.Null(err2);
+        Assert.Equal(cfg.ToJson().ToJsonString(), round!.ToJson().ToJsonString());
+    }
+
+    [Fact]
+    public void 风扇动作可以单独作为唯一动作()
+    {
+        var cfg = AutomationConfig.ParseStrict(JsonNode.Parse("""{"rules":[{"then":{"fan":"ec"}}]}"""), out var error);
+        Assert.Null(error);
+        Assert.Equal("ec", Assert.Single(cfg!.Rules).FanProfile);
+    }
+
+    [Fact]
+    public void 宽容读取丢弃非法的电量温度与风扇字段()
+    {
+        var cfg = Cfg("""
+            {"rules":[{"id":"x","when":{"battery_min":120,"battery_max":30,"cpu_temp_over":5,
+               "gpu_temp_over":200,"temp_hold_s":99},"then":{"mode":"game","fan":"turbo"}}]}
+            """);
+        var r = Assert.Single(cfg.Rules);
+        Assert.Null(r.BatteryMin);
+        Assert.Equal(30, r.BatteryMax);
+        Assert.Null(r.CpuTempOver);
+        Assert.Null(r.GpuTempOver);
+        Assert.Null(r.TempHoldS);
+        Assert.Null(r.FanProfile);
+        Assert.Equal("game", r.Mode);
+    }
+
+    [Fact]
+    public void 温度条件缺省持续10秒且动作变化影响保持判定()
+    {
+        var cfg = Cfg("""{"enabled":true,"rules":[{"id":"r1","when":{"cpu_temp_over":80},"then":{"fan":"office"}}]}""");
+        Assert.Equal(AutomationConfig.DefaultTempHoldS, cfg.Rules[0].TempHoldS);
+        Assert.False(cfg.KeepsActive(new AutomationRule("r1", "x", true, "any", [], null, null, true)));
+        Assert.True(cfg.KeepsActive(new AutomationRule("r1", "x", true, "any", [], null, null, true,
+            FanProfile: "office")));
+        Assert.True(cfg.KeepsActive(new AutomationRule("r1", "x", true, "any", [], null, null, true,
+            BatteryMin: 30, FanProfile: "office")));
+    }
+
+    [Fact]
+    public void 电量区间按边界命中且读不到电量时不命中()
+    {
+        var cfg = Cfg("""{"enabled":true,"rules":[{"id":"batt","when":{"battery_min":20,"battery_max":80},"then":{"mode":"office"}}]}""");
+        var engine = new AutomationEngine();
+        Assert.Null(AutomationEngine.Match(cfg, new AutomationContext(true, [], BatteryPercent: null)));
+        Assert.Null(AutomationEngine.Match(cfg, new AutomationContext(true, [], BatteryPercent: 19)));
+        Assert.Equal("batt", AutomationEngine.Match(cfg, new AutomationContext(true, [], BatteryPercent: 20))?.Id);
+        Assert.Equal("batt", AutomationEngine.Match(cfg, new AutomationContext(true, [], BatteryPercent: 80))?.Id);
+        Assert.Null(AutomationEngine.Match(cfg, new AutomationContext(true, [], BatteryPercent: 81)));
+    }
+
+    [Fact]
+    public void 温度条件需连续达到设定秒数并带退出滞回()
+    {
+        var cfg = Cfg("""
+            {"enabled":true,"rules":[{"id":"hot","when":{"cpu_temp_over":80,"temp_hold_s":5},"then":{"fan":"game"}}]}
+            """);
+        var engine = new AutomationEngine();
+        foreach (var ms in new long[] { 0, 2000, 4000 })
+            Assert.Equal(AutomationDecisionKind.None,
+                engine.Tick(cfg, new AutomationContext(null, [], CpuTempC: 85, NowMs: ms)).Kind);
+
+        Assert.Equal(AutomationDecisionKind.None,
+            engine.Tick(cfg, new AutomationContext(null, [], CpuTempC: 85, NowMs: 6000)).Kind);
+        Assert.Equal(AutomationDecisionKind.Apply,
+            engine.Tick(cfg, new AutomationContext(null, [], CpuTempC: 85, NowMs: 8000)).Kind);
+        Assert.Equal("hot", engine.ActiveRuleId);
+
+        // 79℃ 低于阈值但未跌破 77℃ 释放线：继续保持
+        Assert.Equal(AutomationDecisionKind.None,
+            engine.Tick(cfg, new AutomationContext(null, [], CpuTempC: 79, NowMs: 10000)).Kind);
+        Assert.Equal("hot", engine.ActiveRuleId);
+
+        // 跌破释放线后连续两拍失配才退出
+        Assert.Equal(AutomationDecisionKind.None,
+            engine.Tick(cfg, new AutomationContext(null, [], CpuTempC: 76, NowMs: 12000)).Kind);
+        Assert.Equal(AutomationDecisionKind.Restore,
+            engine.Tick(cfg, new AutomationContext(null, [], CpuTempC: 76, NowMs: 14000)).Kind);
+        Assert.Null(engine.ActiveRuleId);
+    }
+
+    [Fact]
+    public void 温度中断后重新计时且越界读数不参与判定()
+    {
+        var cfg = Cfg("""
+            {"enabled":true,"rules":[{"id":"gpu-hot","when":{"gpu_temp_over":75,"temp_hold_s":5},"then":{"fan":"beast"}}]}
+            """);
+        var engine = new AutomationEngine();
+        Assert.Equal(AutomationDecisionKind.None,
+            engine.Tick(cfg, new AutomationContext(null, [], GpuTempC: 80, NowMs: 0)).Kind);
+        // 越界读数（>= 115）当作未命中并清零计时
+        Assert.Equal(AutomationDecisionKind.None,
+            engine.Tick(cfg, new AutomationContext(null, [], GpuTempC: 200, NowMs: 2000)).Kind);
+        Assert.Equal(AutomationDecisionKind.None,
+            engine.Tick(cfg, new AutomationContext(null, [], GpuTempC: 80, NowMs: 4000)).Kind);
+        Assert.Equal(AutomationDecisionKind.None,
+            engine.Tick(cfg, new AutomationContext(null, [], GpuTempC: 80, NowMs: 6000)).Kind);
+        Assert.Equal(AutomationDecisionKind.None,
+            engine.Tick(cfg, new AutomationContext(null, [], GpuTempC: 80, NowMs: 10000)).Kind);
+        Assert.Equal(AutomationDecisionKind.Apply,
+            engine.Tick(cfg, new AutomationContext(null, [], GpuTempC: 80, NowMs: 12000)).Kind);
+    }
+
     [Fact]
     public void 公共方法收到null参数时明确拒绝()
     {

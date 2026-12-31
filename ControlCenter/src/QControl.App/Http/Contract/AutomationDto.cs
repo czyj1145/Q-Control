@@ -6,6 +6,11 @@ public sealed class AutomationRuleWhenDto
 {
     [JsonPropertyName("ac")] public string? Ac { get; init; }
     [JsonPropertyName("processes")] public List<string>? Processes { get; init; }
+    [JsonPropertyName("battery_min")] public int? BatteryMin { get; init; }
+    [JsonPropertyName("battery_max")] public int? BatteryMax { get; init; }
+    [JsonPropertyName("cpu_temp_over")] public double? CpuTempOver { get; init; }
+    [JsonPropertyName("gpu_temp_over")] public double? GpuTempOver { get; init; }
+    [JsonPropertyName("temp_hold_s")] public int? TempHoldS { get; init; }
 }
 
 public sealed class AutomationRuleThenDto
@@ -14,6 +19,7 @@ public sealed class AutomationRuleThenDto
     [JsonPropertyName("brightness")] public int? Brightness { get; init; }
     [JsonPropertyName("cpu_config")] public string? CpuConfig { get; init; }
     [JsonPropertyName("power_plan")] public string? PowerPlan { get; init; }
+    [JsonPropertyName("fan")] public string? FanProfile { get; init; }
 }
 
 public sealed class AutomationRuleDto

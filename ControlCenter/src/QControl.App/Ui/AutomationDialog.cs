@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
@@ -8,6 +9,7 @@ using QControl.App.Http;
 using QControl.App.Http.Contract;
 using QControl.App.Ui.Controls;
 using QControl.App.Ui.Views;
+using QControl.Core.Automation;
 
 namespace QControl.App.Ui;
 
@@ -244,7 +246,7 @@ internal sealed class AutomationDialog
         {
             Text = editing
                 ? Loc.T("条件同时满足才会触发；动作至少设置一项。")
-                : Loc.T("按电源和进程条件自动切换性能模式、亮度、CPU 配置或电源计划。"),
+                : Loc.T("按电源、电量、温度和进程条件自动切换性能模式、亮度、CPU 配置、电源计划或风扇曲线。"),
             Style = Style("DialogBody"),
             FontSize = 12,
             Margin = new Thickness(0, 6, 0, 0),
@@ -330,6 +332,7 @@ internal sealed class AutomationDialog
                 Margin = new Thickness(0, 4, 0, 4),
                 Child = new StackPanel { Children = { head, hint } },
             };
+            empty.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
             empty.SetResourceReference(Border.BackgroundProperty, "Panel2Brush");
             list.Children.Add(empty);
         }
@@ -423,6 +426,64 @@ internal sealed class AutomationDialog
         return box;
     }
 
+    private TextBox NumberInput(string text, double width)
+    {
+        var box = Input(text, width);
+        box.TextAlignment = TextAlignment.Right;
+        box.MaxLength = 8;
+        return box;
+    }
+
+    private TextBlock SectionTitle(string text)
+    {
+        var block = new TextBlock
+        {
+            Text = Loc.T(text),
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 12, 0, 4),
+        };
+        block.SetResourceReference(TextBlock.ForegroundProperty, "TxtBrush");
+        return block;
+    }
+
+    private TextBlock Hint(string text)
+    {
+        var block = new TextBlock
+        {
+            Text = Loc.T(text),
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 11,
+            Margin = new Thickness(0, 0, 0, 4),
+        };
+        block.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
+        return block;
+    }
+
+    private static TextBlock Unit(string text) => new()
+    {
+        Text = text,
+        FontSize = 12,
+        Margin = new Thickness(2, 0, 4, 0),
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    private static bool TryNum(string raw, bool integer, out double? value, out string? error)
+    {
+        var s = raw.Trim();
+        if (s.Length == 0) { value = null; error = null; return true; }
+        if (!double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
+            || !double.IsFinite(d) || (integer && d != Math.Round(d)))
+        {
+            value = null;
+            error = Loc.T(integer ? "请输入有效整数" : "请输入有效数字");
+            return false;
+        }
+        value = d;
+        error = null;
+        return true;
+    }
+
     private ComboBox Combo(IReadOnlyList<(string Key, string Label)> items, string selected)
     {
         var combo = new ComboBox { Style = Style("Select"), MinWidth = 132 };
@@ -457,6 +518,10 @@ internal sealed class AutomationDialog
         Row(UiKit.MakeSetRow(_window, Icons.Sliders, Loc.T("名称"),
             Loc.T("给这条规则起个名字"), nameBox).Root);
 
+        // ---- 触发条件 ----
+        Row(SectionTitle("触发条件"));
+        Row(Hint("以下条件同时满足才会触发；留空表示不限"));
+
         // ---- 电源条件 ----
         var acCombo = Combo(
         [
@@ -468,6 +533,30 @@ internal sealed class AutomationDialog
         Row(UiKit.MakeSetRow(_window, Icons.Power, Loc.T("电源条件"),
             Loc.T("插电 / 电池决定这条规则什么时候适用"), acCombo).Root);
 
+        // ---- 电池电量区间 ----
+        var batteryMinBox = NumberInput(draft.BatteryMin?.ToString(CultureInfo.InvariantCulture) ?? "", 56);
+        var batteryMaxBox = NumberInput(draft.BatteryMax?.ToString(CultureInfo.InvariantCulture) ?? "", 56);
+        System.Windows.Automation.AutomationProperties.SetName(batteryMinBox, Loc.T("电量下限"));
+        System.Windows.Automation.AutomationProperties.SetName(batteryMaxBox, Loc.T("电量上限"));
+        Row(UiKit.MakeSetRow(_window, Icons.Battery, Loc.T("电池电量区间"),
+            Loc.T("例如 20 ~ 80，含端点；留空不限，读不到电量时不触发"),
+            ConsoleLayout.Inline(batteryMinBox, Unit(" ~ "), batteryMaxBox, Unit("%"))).Root);
+
+        // ---- 温度持续超阈值 ----
+        var cpuTempBox = NumberInput(draft.CpuTempOver?.ToString("0.#", CultureInfo.InvariantCulture) ?? "", 64);
+        var gpuTempBox = NumberInput(draft.GpuTempOver?.ToString("0.#", CultureInfo.InvariantCulture) ?? "", 64);
+        var holdBox = NumberInput(draft.TempHoldS?.ToString(CultureInfo.InvariantCulture) ?? "", 64);
+        System.Windows.Automation.AutomationProperties.SetName(cpuTempBox, Loc.T("CPU 温度超过"));
+        System.Windows.Automation.AutomationProperties.SetName(gpuTempBox, Loc.T("GPU 温度超过"));
+        System.Windows.Automation.AutomationProperties.SetName(holdBox, Loc.T("温度持续时间"));
+        Row(UiKit.MakeSetRow(_window, Icons.Cpu, Loc.T("CPU 温度超过"),
+            Loc.T("摄氏度，30~110；留空不限"), ConsoleLayout.Inline(cpuTempBox, Unit("℃"))).Root);
+        Row(UiKit.MakeSetRow(_window, Icons.Gpu, Loc.T("GPU 温度超过"),
+            Loc.T("摄氏度，30~110；留空不限"), ConsoleLayout.Inline(gpuTempBox, Unit("℃"))).Root);
+        Row(UiKit.MakeSetRow(_window, Icons.Refresh, Loc.T("温度持续时间"),
+            Loc.T("超过阈值需连续保持这么多秒才触发，缺省 10 秒；退出时低于阈值 3℃ 才恢复"),
+            ConsoleLayout.Inline(holdBox, Unit("秒"))).Root);
+
         // ---- 进程名单 ----
         var procBox = Input(AutomationDraft.JoinProcesses(draft.Processes), 240);
         procBox.AcceptsReturn = true;
@@ -478,6 +567,10 @@ internal sealed class AutomationDialog
         System.Windows.Automation.AutomationProperties.SetName(procBox, Loc.T("进程"));
         Row(UiKit.MakeSetRow(_window, Icons.Window, Loc.T("进程"),
             Loc.T("每行一个进程名（如 Game.exe），留空表示不限进程"), procBox).Root);
+
+        // ---- 执行动作 ----
+        Row(SectionTitle("执行动作"));
+        Row(Hint("至少设置一项；条件不再满足时按「退出时恢复」还回"));
 
         // ---- 性能模式 ----
         var modeCombo = Combo(
@@ -555,6 +648,19 @@ internal sealed class AutomationDialog
         Row(UiKit.MakeSetRow(_window, Icons.Power, Loc.T("电源计划"),
             Loc.T("条件满足时切换的电源计划（跟随模式时以规则为准）"), planCombo).Root);
 
+        // ---- 风扇曲线 ----
+        var fanItems = new List<(string Key, string Label)> { ("", Loc.T("不改变")) };
+        foreach (var key in AutomationConfig.FanProfileNames)
+            fanItems.Add((key, AutomationDraft.FanLabel(key)));
+        var fanCombo = Combo(fanItems, draft.FanProfile ?? "");
+        System.Windows.Automation.AutomationProperties.SetName(fanCombo, Loc.T("风扇曲线"));
+        Row(UiKit.MakeSetRow(_window, Icons.Fan, Loc.T("风扇曲线"),
+            Loc.T("套用散热页对应性能档保存的曲线，或交回 EC 固件自动调速（手动转速下不套用预设）"),
+            fanCombo).Root);
+
+        // ---- 退出行为 ----
+        Row(SectionTitle("退出行为"));
+
         // ---- 退出时恢复 ----
         var restoreSwitch = new SwitchButton { Style = Style("SwitchButton"), IsOn = draft.Restore };
         restoreSwitch.Click += (_, _) => restoreSwitch.IsOn = !restoreSwitch.IsOn;
@@ -587,6 +693,25 @@ internal sealed class AutomationDialog
             draft.CpuConfig = (cpuCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } c ? c : null;
             draft.PowerPlan = (planCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } p
                 ? AutomationDraft.NormalizeGuid(p) : null;
+            draft.FanProfile = (fanCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } f ? f : null;
+
+            double? bmin = null, bmax = null, cto = null, gto = null, ths = null;
+            string? numErr = null;
+            if (!TryNum(batteryMinBox.Text, true, out bmin, out numErr)
+                || !TryNum(batteryMaxBox.Text, true, out bmax, out numErr)
+                || !TryNum(cpuTempBox.Text, false, out cto, out numErr)
+                || !TryNum(gpuTempBox.Text, false, out gto, out numErr)
+                || !TryNum(holdBox.Text, true, out ths, out numErr))
+            {
+                _error = numErr;
+                Render();
+                return;
+            }
+            draft.BatteryMin = bmin is { } bmn ? (int)Math.Round(bmn) : null;
+            draft.BatteryMax = bmax is { } bmx ? (int)Math.Round(bmx) : null;
+            draft.CpuTempOver = cto is { } ct ? Math.Round(ct, 1) : null;
+            draft.GpuTempOver = gto is { } gt ? Math.Round(gt, 1) : null;
+            draft.TempHoldS = ths is { } th ? (int)Math.Round(th) : null;
             draft.Restore = restoreSwitch.IsOn;
 
             if (draft.Validate() is { } invalid)

@@ -8,6 +8,7 @@
 第一条满足条件的生效（越靠上优先级越高）；弹窗里可用每条右侧的 ↑ / ↓ 调整顺序，
 或直接用 `--cli automation set` 调整 JSON 里的数组顺序。采样线程每两拍评估一次，
 条件连续两拍命中才生效、连续两拍失配才退出，避免进程启动器或电源读数抖动导致来回切换。
+温度条件另需连续超阈值达到设定秒数，并带 3 ℃ 退出滞回。
 
 ```json
 {
@@ -17,12 +18,21 @@
       "id": "game-on-ac",
       "name": "插电游戏",
       "enabled": true,
-      "when": { "ac": "plugged", "processes": ["Game.exe"] },
+      "when": {
+        "ac": "plugged",
+        "battery_min": 20,
+        "battery_max": 90,
+        "cpu_temp_over": 82.5,
+        "gpu_temp_over": 78,
+        "temp_hold_s": 10,
+        "processes": ["Game.exe"]
+      },
       "then": {
         "mode": "game",
         "brightness": 80,
         "cpu_config": "c2",
-        "power_plan": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+        "power_plan": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+        "fan": "game"
       },
       "restore": true
     }
@@ -40,21 +50,27 @@
 | `enabled` | 单条规则开关（默认 `true`） |
 | `when.ac` | `any`（默认）/ `plugged` / `unplugged`；与拔电自动切档共用「已确认」的供电形态（2.5 秒确认门，避免偶发假拔电误触发）；读不到供电状态时插电/电池规则都不命中 |
 | `when.processes` | 进程名列表（忽略大小写与 `.exe` 后缀，最多 32 个）；为空表示不限制。多个条件之间是 **AND** |
+| `when.battery_min` / `when.battery_max` | 电池电量区间（`0~100` 整数，含端点）；任一留空表示不限。无电池或读数缺失时，含电量条件的规则不命中 |
+| `when.cpu_temp_over` / `when.gpu_temp_over` | CPU / GPU 温度阈值（`30~110` ℃，可含一位小数）；任一超过即进入持续计时，两路都设时任一命中即可 |
+| `when.temp_hold_s` | 温度需连续超过阈值的秒数（`1~60`，缺省 `10`）；命中后需降到「阈值 − 3 ℃」以下才解除。读数越界（超出 `1~115` ℃）按未命中处理 |
 | `then.mode` | `office` / `game` / `beast`，走与界面相同的四道门 + arm + 写后读回 |
 | `then.brightness` | `0~100` 整数，内建屏亮度（WMI 写入并回读） |
 | `then.cpu_config` | `c1` / `c2` / `c3`，切到对应那套 CPU 配置（总开关关着时只改选择、不写 MSR） |
 | `then.power_plan` | Windows 电源计划 GUID（`powercfg /setactive`，看退出码；大小写不敏感，存盘归一成小写） |
+| `then.fan` | `ec` = 交回 EC 固件自动曲线；`office` / `game` / `beast` = 套用散热页对应性能档保存的曲线预设 |
 | `restore` | 规则退出时是否还回进入前的设置（默认 `true`；只还回**仍是我们改成的那个值**，用户中途手动改过的不抢回） |
 
-每条规则至少要有一个动作（`mode` / `brightness` / `cpu_config` / `power_plan`）。
+每条规则至少要有一个动作（`mode` / `brightness` / `cpu_config` / `power_plan` / `fan`）。
 规则不会直接读写 EC：模式切换复用 `SwitchModeForAuto`（管理员、总闸、机型校验、arm、回读、
 温控保护全部保留），亮度复用 `ScreenBrightness.Set`，CPU 配置复用 `SetActiveCpuConfig`，
-电源计划复用 `PowerPlans.SetActive`；不写 `perf.last_mode`，也不动拔电自动切档的
+电源计划复用 `PowerPlans.SetActive`，风扇动作复用 `FanCurveEngine` 的 `SetEnabled` / `SetBind` /
+`Update` / `Start`；不写 `perf.last_mode`，也不动拔电自动切档的
 `auto-switch.json`。写入失败只记录 `last_error` 与日志，不反复重试。未知字段会被忽略（兼容旧配置与手写 JSON）。
 
-动作按固定顺序执行：**模式 → 电源计划 → 亮度 → CPU 配置**。电源计划必须排在亮度之前：
+动作按固定顺序执行：**模式 → 电源计划 → 亮度 → CPU 配置 → 风扇曲线**。电源计划必须排在亮度之前：
 切换 Windows 电源计划会重放该计划的亮度索引，若先设亮度再切计划，刚设好的亮度会被覆盖
-（规则同时设 `brightness` 与 `power_plan` 时尤其明显）；退出恢复同样按「模式 → 电源计划 → 亮度」的顺序。
+（规则同时设 `brightness` 与 `power_plan` 时尤其明显）；风扇曲线排在最后，避免模式切换按「跟随模式」
+换过的曲线盖掉规则预设。退出恢复同样按这一顺序执行，风扇还档排在模式恢复之后。
 
 > 历史配置里若还留着 `presets.perf.link`（旧版进程联动，无界面、默认关闭），会被直接忽略；
 > 其残留的 `auto-switch.json` 中 `reason="link"` 账目开机时作废。进程类自动切换统一改用本页规则。
@@ -82,6 +98,11 @@
   因此 `restore=false` 的旧规则改过的设置不会被下一条规则的退出还档误还原。
 - **亮度与电源计划**：按既有口径，写内建屏亮度会同时改写「当前电源计划的亮度索引」（每档各自记亮度）。
   规则调亮度或退出还亮度时，当前那条电源计划的亮度索引会跟着变，这是原有亮度机制的语义，不是规则单独覆盖。
+- **风扇曲线动作**：套用预设时先确保「自定义风扇」已开启（走 `SetEnabled(true)` 的管理员、EC 总闸、
+  机型许可、曲线非空等全部闸门），再临时切到固定档并写入对应档位的曲线，退出时按进入前的快照
+  还原 `curve_enabled`、`bind_mode`、`fixed_mode`、`mode` 与全局曲线；进入前交给固件控制的，退出时
+  再次执行 `ReleaseToEc` 交回。手动转速下不套用曲线预设；观察原厂 / 一键采集期间跳过风扇动作与还档
+  并记入 `last_error`。曲线因故障自停时由既有的 `HealFanCurve` 负责恢复，规则不逐拍抢写 EC。
 
 ### 配置被删改、或引用的设置不可用时
 
@@ -101,8 +122,10 @@
 
 - **设置页**：设置 › 自动化 › 管理规则…。弹窗里可以开关总开关、启用/停用单条规则、
   新增 / 编辑 / 删除规则、用 ↑ / ↓ 调整优先级（列表上方有匹配顺序说明，每行带序号），
-  动作可选性能模式、屏幕亮度、CPU 配置、电源计划，并看到当前生效规则、最近事件与上次
-  失败原因。改动都走 `POST /api/automation` 并以后端回包重画，非法输入在表单里直接提示。
+  条件可选电源形态、电池电量区间、CPU / GPU 温度持续阈值与进程名单，动作可选性能模式、
+  屏幕亮度、CPU 配置、电源计划与风扇曲线（含交回 EC 自动曲线），并看到当前生效规则、
+  最近事件与上次失败原因。编辑表单按「触发条件 / 执行动作 / 退出行为」分区展示。
+  改动都走 `POST /api/automation` 并以后端回包重画，非法输入在表单里直接提示。
 
 - **命令行**（操作正在运行的实例，默认 `127.0.0.1:8765`）：
 

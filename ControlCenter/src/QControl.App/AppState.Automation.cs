@@ -9,13 +9,17 @@ namespace QControl.App;
 
 /// <summary>
 /// 自定义自动化：规则存 <c>presets.perf.automation</c>，在采样拍（每两拍）评估一次。
+/// 条件支持电源形态、电池电量区间、CPU/GPU 温度持续超阈值与进程名单。
 /// 动作只复用既有安全通道：
 ///   · 性能模式 → <see cref="SwitchModeForAuto"/>（四道门 + arm + 读回；切模式会按
 ///     「跟随性能模式」联动 Windows 电源计划，所以显式 power_plan 排在它后面覆盖）；
 ///   · 亮度 → <see cref="ScreenBrightness.Set"/>（WMI + 回读）；
 ///   · CPU 配置 → <see cref="SetActiveCpuConfig"/>（总开关关着时只改选择、不写 MSR；
 ///     TS / XTU 接管时由下层拒绝并如实报错）；
-///   · 电源计划 → <c>PowerPlans.SetActive</c>（powercfg /setactive，看退出码）。
+///   · 电源计划 → <c>PowerPlans.SetActive</c>（powercfg /setactive，看退出码）；
+///   · 风扇曲线 → <see cref="QControl.Core.FanCurve.FanCurveEngine"/> 的 SetEnabled /
+///     SetBind / Update / Start（管理员、EC 总闸、机型许可、曲线非空全部保留；
+///     交回 EC 固件走 <c>ReleaseToEc</c>，观察/采集期间不写 EC）。
 /// 自动化不直接碰 EC，也不绕过任何写保护。
 ///
 /// 还档纪律：每个动作只在**自己改成功**且**当前值仍是我们改成的那个值**时才还回进入前的值
@@ -45,6 +49,9 @@ public sealed partial class AppState
     private string? _automationAppliedCpu;
     private string? _automationPrevPlan;
     private string? _automationAppliedPlan;
+    /// <summary>进入规则前的风扇曲线状态（仅在规则设了 fan 动作时记账）。</summary>
+    private FanAutomationBaseline? _automationPrevFan;
+    private string? _automationAppliedFan;
     private volatile string? _automationLastEvent;
     private volatile string? _automationLastError;
 
@@ -161,7 +168,7 @@ public sealed partial class AppState
     }
 
     /// <summary>由采样循环调用（每 <see cref="AutomationTickEvery"/> 拍一次真扫进程表）。</summary>
-    private void WatchAutomation(string? currentMode)
+    private void WatchAutomation(string? currentMode, JsonObject? snap)
     {
         // 配置被关闭 / 删除 / 改动：先按旧规则还档（挂在采样线程里做，和正常退出走同一条通道）。
         AutomationRule? pending;
@@ -189,8 +196,15 @@ public sealed partial class AppState
             ? RunningProcessNames()
             : [];
 
+        var ctx = new AutomationContext(
+            plugged,
+            running,
+            BatteryPercent: BatteryPercent(snap),
+            CpuTempC: ValidTemp(Num(snap?["ec"]?["cpu_temp"])),
+            GpuTempC: ValidTemp(Num(snap?["ec"]?["gpu_temp"]) ?? Num(snap?["gpu"]?["temp"])),
+            NowMs: Environment.TickCount64);
         AutomationDecision d;
-        lock (_automationGate) d = _automation.Tick(cfg, plugged, running);
+        lock (_automationGate) d = _automation.Tick(cfg, ctx);
         if (d.Kind == AutomationDecisionKind.None) return;
 
         if (d.Kind == AutomationDecisionKind.Clear)
@@ -297,6 +311,15 @@ public sealed partial class AppState
             _automationPrevCpu = null;
             _automationAppliedCpu = null;
         }
+
+        // ---- 风扇曲线 ----
+        if (_automationPrevFan is { } prevFan && _automationAppliedFan is { } appliedFan
+            && !(next.FanProfile is { } np && string.Equals(np, appliedFan, StringComparison.Ordinal)))
+        {
+            if (previous.Restore) RestoreFanAutomation(prevFan, errors);
+            _automationPrevFan = null;
+            _automationAppliedFan = null;
+        }
         return errors;
     }
 
@@ -390,6 +413,21 @@ public sealed partial class AppState
             else errors.Add($"切换 CPU 配置到 {cpu} 失败：" + (Str(r["error"]) ?? "未知原因"));
         }
 
+        // ---- 风扇曲线（放在最后：性能模式切换会按「跟随模式」换一次曲线，规则预设须在其后覆盖）----
+        if (rule.FanProfile is { } fanProfile)
+        {
+            var baseline = CaptureFanBaseline();
+            if (baseline is not null)
+            {
+                if (ApplyFanProfile(fanProfile, applied, errors))
+                {
+                    if (rule.Restore) _automationPrevFan ??= baseline;
+                    _automationAppliedFan = fanProfile;
+                }
+            }
+            else errors.Add("套用风扇曲线失败：风扇配置不可读");
+        }
+
         _automationLastError = errors.Count > 0 ? string.Join("；", errors) : null;
         _automationLastEvent = $"{DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture)} apply {rule.Id}";
         Console.WriteLine(Loc.T($"[automation] 规则「{rule.Name}」生效：{string.Join(", ", applied)}"));
@@ -447,6 +485,9 @@ public sealed partial class AppState
                 var r = SetActiveCpuConfig(prevCpu);
                 if (!Truthy(r["ok"])) errors.Add($"恢复 CPU 配置到 {prevCpu} 失败");
             }
+
+            // ---- 风扇曲线（放在模式恢复之后，覆盖模式联动换过的曲线）----
+            if (_automationPrevFan is { } prevFan) RestoreFanAutomation(prevFan, errors);
         }
 
         if (errors.Count > 0) _automationLastError = string.Join("；", errors);
@@ -471,6 +512,8 @@ public sealed partial class AppState
         _automationAppliedCpu = null;
         _automationPrevPlan = null;
         _automationAppliedPlan = null;
+        _automationPrevFan = null;
+        _automationAppliedFan = null;
         lock (_automationGate) _automationActiveRule = null;
     }
 
@@ -485,4 +528,148 @@ public sealed partial class AppState
     /// <summary>当前 Windows 电源计划 GUID（小写 D 格式；读不到给 null）。</summary>
     private static string? CurrentPowerPlan()
         => QControl.Hal.Sensors.PowerPlans.ActiveScheme() is { } g ? g.ToString("D") : null;
+
+    /// <summary>电池电量百分比；无电池或读数缺失时给 null（含电量条件的规则不命中）。</summary>
+    private static int? BatteryPercent(JsonObject? snap)
+    {
+        if (snap?["battery"] is not JsonObject batt) return null;
+        if (batt["present"] is JsonValue pv && pv.TryGetValue<bool>(out var present) && !present) return null;
+        return Num(batt["percent"]) is { } v && v is >= 0 and <= 100 ? (int)Math.Round(v) : null;
+    }
+
+    /// <summary>进入规则前的风扇曲线配置快照；还档时按这份精确还原。</summary>
+    private sealed record FanAutomationBaseline(
+        bool CurveEnabled,
+        bool BindMode,
+        string? FixedMode,
+        string FanMode,
+        JsonNode? CurveCpu,
+        JsonNode? CurveGpu,
+        JsonNode? CurveSys);
+
+    private FanAutomationBaseline? CaptureFanBaseline()
+    {
+        lock (_model.SyncRoot)
+        {
+            if (_model.Presets["fan"] is not JsonObject fan) return null;
+            return new FanAutomationBaseline(
+                Truthy(fan["curve_enabled"]),
+                Truthy(fan["bind_mode"]),
+                fan["fixed_mode"] is JsonValue fv && fv.TryGetValue<string>(out var fm) ? fm : null,
+                fan["mode"] is JsonValue mv && mv.TryGetValue<string>(out var mode) ? mode : "auto",
+                fan["curve_cpu"]?.DeepClone(),
+                fan["curve_gpu"]?.DeepClone(),
+                fan["curve_sys"]?.DeepClone());
+        }
+    }
+
+    /// <summary>
+    /// 套用风扇动作：<c>ec</c> 交回 EC 固件自动曲线；其余为散热页对应性能档保存的曲线预设。
+    /// 全部走 <see cref="FanCurveEngine"/> 的既有闸门，观察/采集期间不写 EC。
+    /// </summary>
+    private bool ApplyFanProfile(string profile, List<string> applied, List<string> errors)
+    {
+        if (Observing || Adopting)
+        {
+            errors.Add("风扇曲线动作已跳过：正在采集或观察硬件");
+            return false;
+        }
+
+        if (profile == "ec")
+        {
+            var r = _fan.SetEnabled(false);
+            if (r["released"] is JsonValue rv && rv.TryGetValue<bool>(out var ok) && !ok)
+                errors.Add("风扇交回 EC 失败：" + (Str(r["note"]) ?? "写入被拒"));
+            else applied.Add("fan=ec");
+            return true;
+        }
+
+        if (_fan.FanMode == "manual")
+        {
+            errors.Add("当前为手动转速，规则不套用风扇曲线预设");
+            return false;
+        }
+
+        var mcCpu = _fan.ModeCurvesCpu();
+        var mcGpu = _fan.ModeCurvesGpu();
+        if (!(mcCpu.TryGetValue(profile, out var cCpu) && cCpu.Count > 0)
+            && !(mcGpu.TryGetValue(profile, out var cGpu) && cGpu.Count > 0))
+        {
+            errors.Add($"「{profile}」档没有保存的风扇曲线");
+            return false;
+        }
+
+        if (!_fan.CurveEnabled)
+        {
+            var on = _fan.SetEnabled(true);
+            if (!Truthy(on["ok"]))
+            {
+                errors.Add("开启软件风扇曲线失败：" + (Str(on["error"]) ?? "未知原因"));
+                return false;
+            }
+        }
+
+        var bind = _fan.SetBind(false);
+        if (!Truthy(bind["ok"]))
+        {
+            errors.Add("切换固定风扇曲线失败：" + (Str(bind["error"]) ?? "未知原因"));
+            return false;
+        }
+        var upd = _fan.Update(fixedMode: profile, applyNow: true);
+        if (!Truthy(upd["ok"]))
+        {
+            errors.Add($"套用「{profile}」档风扇曲线失败：" + (Str(upd["error"]) ?? "未知原因"));
+            return false;
+        }
+        applied.Add("fan=" + profile);
+        return true;
+    }
+
+    /// <summary>按进入前的快照还回风扇状态：原本交给固件就再次交回，原本是软件曲线就还原曲线并接管。</summary>
+    private void RestoreFanAutomation(FanAutomationBaseline prev, List<string> errors)
+    {
+        if (Observing || Adopting)
+        {
+            errors.Add("风扇曲线恢复已跳过：正在采集或观察硬件");
+            return;
+        }
+
+        if (!prev.CurveEnabled)
+        {
+            var r = _fan.SetEnabled(false);
+            if (r["released"] is JsonValue rv && rv.TryGetValue<bool>(out var ok) && !ok)
+                errors.Add("风扇交回 EC 失败：" + (Str(r["note"]) ?? "写入被拒"));
+            return;
+        }
+
+        // SetBind(true) 会按当前模式重写全局曲线，所以必须先调它，再还原全局曲线正文。
+        _fan.SetBind(prev.BindMode);
+        lock (_model.SyncRoot)
+        {
+            if (_model.Presets["fan"] is not JsonObject fan) return;
+            fan["curve_enabled"] = true;
+            fan["enabled"] = true;
+            fan["mode"] = prev.FanMode;
+            if (prev.FixedMode is { } fm) fan["fixed_mode"] = fm;
+            else fan.Remove("fixed_mode");
+            SetOrRemove(fan, "curve_cpu", prev.CurveCpu);
+            SetOrRemove(fan, "curve_gpu", prev.CurveGpu);
+            SetOrRemove(fan, "curve_sys", prev.CurveSys);
+            fan["curve"] = prev.CurveCpu?.DeepClone();
+            _model.Save();
+        }
+
+        if (prev.FanMode != "manual" && !_fan.Running)
+        {
+            var start = _fan.Start();
+            if (!Truthy(start["ok"]))
+                errors.Add("恢复软件风扇曲线失败：" + (Str(start["error"]) ?? "未知原因"));
+        }
+    }
+
+    private static void SetOrRemove(JsonObject obj, string key, JsonNode? value)
+    {
+        if (value is null) obj.Remove(key);
+        else obj[key] = value.DeepClone();
+    }
 }

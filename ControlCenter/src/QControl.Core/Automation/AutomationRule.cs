@@ -1,11 +1,12 @@
 using System.Text.Json.Nodes;
+using QControl.Core.FanCurve;
 using QControl.Core.Power;
 
 namespace QControl.Core.Automation;
 
 /// <summary>
-/// 一条自定义自动化规则：条件满足时执行模式 / 亮度 / CPU 配置 / 电源计划动作。
-/// 新增的两个动作（cpu_config / power_plan）缺省为 null = 不改变。
+/// 一条自定义自动化规则：条件满足时执行模式 / 亮度 / CPU 配置 / 电源计划 / 风扇曲线动作。
+/// 所有可选字段缺省为 null = 不改变或不限制。
 /// </summary>
 public sealed record AutomationRule(
     string Id,
@@ -17,7 +18,13 @@ public sealed record AutomationRule(
     int? Brightness,
     bool Restore,
     string? CpuConfig = null,
-    string? PowerPlan = null)
+    string? PowerPlan = null,
+    int? BatteryMin = null,
+    int? BatteryMax = null,
+    double? CpuTempOver = null,
+    double? GpuTempOver = null,
+    int? TempHoldS = null,
+    string? FanProfile = null)
 {
     /// <summary>
     /// 动作与还档开关是否完全一致（名称、条件、启用状态不参与）。
@@ -30,23 +37,29 @@ public sealed record AutomationRule(
                && Brightness == other.Brightness
                && string.Equals(CpuConfig, other.CpuConfig, StringComparison.Ordinal)
                && string.Equals(PowerPlan, other.PowerPlan, StringComparison.Ordinal)
+               && string.Equals(FanProfile, other.FanProfile, StringComparison.Ordinal)
                && Restore == other.Restore;
     }
 }
 
 /// <summary>
 /// 自动化规则配置（存在 <c>presets.perf.automation</c>）。
-/// 条件之间是 AND：AC 形态（plugged / unplugged / any）+ 进程名单（为空表示不限制）。
+/// 条件之间是 AND：AC 形态、电池电量区间、CPU/GPU 温度持续超阈值、进程名单（为空表示不限制）。
 /// </summary>
 public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule> Rules)
 {
     public const int MaxRules = 32;
     public const int MaxProcesses = 32;
     public const int HoldTicks = 2;
+    public const int DefaultTempHoldS = 10;
+    /// <summary>温度条件退出滞回：低于阈值 3 ℃ 才解除，避免边界来回抖动。</summary>
+    public const double TempReleaseHysteresis = 3.0;
 
     public static readonly string[] ModeNames = ["office", "game", "beast"];
     /// <summary>CPU 配置键（与 AppState.CpuConfigKeys / presets.cpu.profiles 一致）。</summary>
     public static readonly string[] CpuConfigNames = ["c1", "c2", "c3"];
+    /// <summary>风扇动作：交回 EC 固件自动曲线，或套用散热页对应性能档保存的曲线预设。</summary>
+    public static readonly string[] FanProfileNames = ["ec", "office", "game", "beast"];
     private static readonly string[] AcNames = ["any", "plugged", "unplugged"];
 
     /// <summary>电源计划 GUID 归一成小写 D 格式；不是合法 GUID 给 null。</summary>
@@ -103,6 +116,22 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                         var n = Str(p);
                         if (!string.IsNullOrWhiteSpace(n) && processes.Count < MaxProcesses) processes.Add(n.Trim());
                     }
+                int? batteryMin = null, batteryMax = null, tempHoldS = null;
+                double? cpuTempOver = null, gpuTempOver = null;
+                if (Num(when?["battery_min"]) is { } bmin && bmin >= 0 && bmin <= 100)
+                    batteryMin = (int)Math.Round(bmin);
+                if (Num(when?["battery_max"]) is { } bmax && bmax >= 0 && bmax <= 100)
+                    batteryMax = (int)Math.Round(bmax);
+                if (batteryMin is { } mn && batteryMax is { } mx && mn > mx) batteryMax = null;
+                if (Num(when?["cpu_temp_over"]) is { } cto && cto >= 30 && cto <= 110)
+                    cpuTempOver = Math.Round(cto, 1);
+                if (Num(when?["gpu_temp_over"]) is { } gto && gto >= 30 && gto <= 110)
+                    gpuTempOver = Math.Round(gto, 1);
+                if (Num(when?["temp_hold_s"]) is { } ths && ths >= 1 && ths <= 60)
+                    tempHoldS = (int)Math.Round(ths);
+                if (cpuTempOver is null && gpuTempOver is null) tempHoldS = null;
+                else tempHoldS ??= DefaultTempHoldS;
+
                 var then = r["then"] as JsonObject;
                 var mode = Str(then?["mode"])?.ToLowerInvariant();
                 if (mode is not null && !ModeNames.Contains(mode)) mode = null;
@@ -112,8 +141,11 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                 var cpuConfig = Str(then?["cpu_config"])?.Trim().ToLowerInvariant();
                 if (cpuConfig is not null && !CpuConfigNames.Contains(cpuConfig)) cpuConfig = null;
                 var powerPlan = GuidOrNull(Str(then?["power_plan"]));
+                var fanProfile = Str(then?["fan"])?.Trim().ToLowerInvariant();
+                if (fanProfile is not null && !FanProfileNames.Contains(fanProfile)) fanProfile = null;
                 rules.Add(new AutomationRule(id, name.Trim(), Bool(r["enabled"], true), ac, processes,
-                    mode, brightness, Bool(r["restore"], true), cpuConfig, powerPlan));
+                    mode, brightness, Bool(r["restore"], true), cpuConfig, powerPlan,
+                    batteryMin, batteryMax, cpuTempOver, gpuTempOver, tempHoldS, fanProfile));
             }
         }
         return new(enabled, rules);
@@ -159,6 +191,8 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
 
                 var ac = "any";
                 var processes = new List<string>();
+                int? batteryMin = null, batteryMax = null, tempHoldS = null;
+                double? cpuTempOver = null, gpuTempOver = null;
                 if (r.TryGetPropertyValue("when", out var wn) && wn is not null)
                 {
                     if (wn is not JsonObject when) { error = $"{where}.when 必须是对象"; return null; }
@@ -180,12 +214,47 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                             if (!processes.Contains(n, StringComparer.OrdinalIgnoreCase)) processes.Add(n);
                         }
                     }
+                    if (when.TryGetPropertyValue("battery_min", out var bminNode) && bminNode is not null)
+                    {
+                        if (Num(bminNode) is not { } v || v != Math.Round(v) || v is < 0 or > 100)
+                        { error = $"{where}.when.battery_min 只接受 0~100 的整数"; return null; }
+                        batteryMin = (int)v;
+                    }
+                    if (when.TryGetPropertyValue("battery_max", out var bmaxNode) && bmaxNode is not null)
+                    {
+                        if (Num(bmaxNode) is not { } v || v != Math.Round(v) || v is < 0 or > 100)
+                        { error = $"{where}.when.battery_max 只接受 0~100 的整数"; return null; }
+                        batteryMax = (int)v;
+                    }
+                    if (when.TryGetPropertyValue("cpu_temp_over", out var ctoNode) && ctoNode is not null)
+                    {
+                        if (Num(ctoNode) is not { } v || v is < 30 or > 110)
+                        { error = $"{where}.when.cpu_temp_over 只接受 30~110 的数值"; return null; }
+                        cpuTempOver = Math.Round(v, 1);
+                    }
+                    if (when.TryGetPropertyValue("gpu_temp_over", out var gtoNode) && gtoNode is not null)
+                    {
+                        if (Num(gtoNode) is not { } v || v is < 30 or > 110)
+                        { error = $"{where}.when.gpu_temp_over 只接受 30~110 的数值"; return null; }
+                        gpuTempOver = Math.Round(v, 1);
+                    }
+                    if (when.TryGetPropertyValue("temp_hold_s", out var thsNode) && thsNode is not null)
+                    {
+                        if (Num(thsNode) is not { } v || v != Math.Round(v) || v is < 1 or > 60)
+                        { error = $"{where}.when.temp_hold_s 只接受 1~60 的整数"; return null; }
+                        tempHoldS = (int)v;
+                    }
+                    if (batteryMin is { } mn && batteryMax is { } mx && mn > mx)
+                    { error = $"{where}.when.battery_min 不能高于 battery_max"; return null; }
+                    if (tempHoldS is not null && cpuTempOver is null && gpuTempOver is null)
+                    { error = $"{where}.when.temp_hold_s 需要 cpu_temp_over 或 gpu_temp_over"; return null; }
                 }
 
                 string? mode = null;
                 int? brightness = null;
                 string? cpuConfig = null;
                 string? powerPlan = null;
+                string? fanProfile = null;
                 if (r.TryGetPropertyValue("then", out var tn) && tn is not null)
                 {
                     if (tn is not JsonObject then) { error = $"{where}.then 必须是对象"; return null; }
@@ -209,16 +278,23 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                         { error = $"{where}.then.cpu_config 只接受 c1 / c2 / c3"; return null; }
                         cpuConfig = raw;
                     }
-                    if (then.TryGetPropertyValue("power_plan", out var pn) && pn is not null)
+                    if (then.TryGetPropertyValue("power_plan", out var pln) && pln is not null)
                     {
-                        if (GuidOrNull(Str(pn)) is not { } guid)
+                        if (GuidOrNull(Str(pln)) is not { } guid)
                         { error = $"{where}.then.power_plan 必须是电源计划 GUID"; return null; }
                         powerPlan = guid;
                     }
+                    if (then.TryGetPropertyValue("fan", out var fn) && fn is not null)
+                    {
+                        var raw = Str(fn)?.Trim().ToLowerInvariant();
+                        if (raw is null || !FanProfileNames.Contains(raw))
+                        { error = $"{where}.then.fan 只接受 ec / office / game / beast"; return null; }
+                        fanProfile = raw;
+                    }
                     // 未知字段不在这里报错：旧配置/手写 JSON 里的多余键由解析忽略，与 Parse 的宽容口径一致。
                 }
-                if (mode is null && brightness is null && cpuConfig is null && powerPlan is null)
-                { error = $"{where}.then 至少要有一个动作（mode / brightness / cpu_config / power_plan）"; return null; }
+                if (mode is null && brightness is null && cpuConfig is null && powerPlan is null && fanProfile is null)
+                { error = $"{where}.then 至少要有一个动作（mode / brightness / cpu_config / power_plan / fan）"; return null; }
 
                 var restore = true;
                 if (r.TryGetPropertyValue("restore", out var rsn) && rsn is not null)
@@ -227,7 +303,7 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                     { error = $"{where}.restore 必须是 true / false"; return null; }
                 }
                 rules.Add(new AutomationRule(id, name, ruleEnabled, ac, processes, mode, brightness, restore,
-                    cpuConfig, powerPlan));
+                    cpuConfig, powerPlan, batteryMin, batteryMax, cpuTempOver, gpuTempOver, tempHoldS, fanProfile));
             }
         }
         return new AutomationConfig(enabled, rules);
@@ -245,13 +321,23 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                 ["id"] = r.Id,
                 ["name"] = r.Name,
                 ["enabled"] = r.Enabled,
-                ["when"] = new JsonObject { ["ac"] = r.Ac, ["processes"] = procs },
+                ["when"] = new JsonObject
+                {
+                    ["ac"] = r.Ac,
+                    ["processes"] = procs,
+                    ["battery_min"] = r.BatteryMin,
+                    ["battery_max"] = r.BatteryMax,
+                    ["cpu_temp_over"] = r.CpuTempOver,
+                    ["gpu_temp_over"] = r.GpuTempOver,
+                    ["temp_hold_s"] = r.TempHoldS,
+                },
                 ["then"] = new JsonObject
                 {
                     ["mode"] = r.Mode,
                     ["brightness"] = r.Brightness,
                     ["cpu_config"] = r.CpuConfig,
                     ["power_plan"] = r.PowerPlan,
+                    ["fan"] = r.FanProfile,
                 },
                 ["restore"] = r.Restore,
             });
@@ -284,36 +370,116 @@ public enum AutomationDecisionKind { None, Apply, Restore, Clear }
 
 public sealed record AutomationDecision(AutomationDecisionKind Kind, AutomationRule? Rule = null);
 
+/// <summary>评估一条规则时的现场读数；null 表示读不到，对应条件不命中。</summary>
+public sealed record AutomationContext(
+    bool? AcPlugged,
+    IReadOnlyList<string> Running,
+    int? BatteryPercent = null,
+    double? CpuTempC = null,
+    double? GpuTempC = null,
+    long NowMs = 0);
+
 /// <summary>
 /// 纯逻辑状态机：连续 <see cref="AutomationConfig.HoldTicks"/> 拍命中同一条规则才生效，
 /// 失配后连续同样拍数才退出（防止进程启动器/电源读数抖动导致来回切档）。
+/// 温度条件另需连续超过阈值达到 <c>temp_hold_s</c>，并带 3 ℃ 退出滞回。
 /// 规则按列表顺序取第一条匹配的；配置关闭或规则不再匹配时，按规则的 restore 决定是否还档。
 /// </summary>
 public sealed class AutomationEngine
 {
+    private sealed class TempHoldState
+    {
+        public long? SinceMs;
+        public bool Hot;
+    }
+
     private string? _activeId;
     private string? _candidateId;
     private int _candidateTicks;
+    private readonly Dictionary<string, TempHoldState> _tempHolds = new(StringComparer.Ordinal);
 
     public string? ActiveRuleId => _activeId;
 
     public static AutomationRule? Match(AutomationConfig cfg, bool? acPlugged, IReadOnlyList<string> running)
+        => Match(cfg, new AutomationContext(acPlugged, running));
+
+    /// <summary>无状态匹配：温度条件按瞬时阈值判定；持续时长由 <see cref="Tick"/> 的引擎状态把关。</summary>
+    public static AutomationRule? Match(AutomationConfig cfg, AutomationContext ctx)
+        => Match(cfg, ctx, null);
+
+    private static AutomationRule? Match(AutomationConfig cfg, AutomationContext ctx,
+                                         Dictionary<string, TempHoldState>? holds)
     {
         ArgumentNullException.ThrowIfNull(cfg);
+        ArgumentNullException.ThrowIfNull(ctx);
         foreach (var r in cfg.Rules)
         {
             if (!r.Enabled) continue;
-            if (r.Ac == "plugged" && acPlugged != true) continue;
-            if (r.Ac == "unplugged" && acPlugged != false) continue;
-            if (r.Processes.Count > 0 && !ProcessLinkPolicy.Matches(running, r.Processes)) continue;
+            if (r.Ac == "plugged" && ctx.AcPlugged != true) continue;
+            if (r.Ac == "unplugged" && ctx.AcPlugged != false) continue;
+            if (r.BatteryMin is { } bmin && (ctx.BatteryPercent is null || ctx.BatteryPercent < bmin)) continue;
+            if (r.BatteryMax is { } bmax && (ctx.BatteryPercent is null || ctx.BatteryPercent > bmax)) continue;
+            if (r.Processes.Count > 0 && !ProcessLinkPolicy.Matches(ctx.Running, r.Processes)) continue;
+            if (!TempSatisfied(r, ctx, holds)) continue;
             return r;
         }
         return null;
     }
 
+    /// <summary>
+    /// 温度判据：任一已设通道超过阈值并连续保持 <c>temp_hold_s</c> 才命中；
+    /// 命中后要降到「阈值 - 滞回」以下才解除，避免贴着阈值来回切档。
+    /// 读不到温度或读数越界（与 Core/Safety 同源）一律当作未命中。
+    /// <paramref name="holds"/> 为 null 时只做瞬时判定（静态 Match 用）。
+    /// </summary>
+    private static bool TempSatisfied(AutomationRule rule, AutomationContext ctx,
+                                      Dictionary<string, TempHoldState>? holds)
+    {
+        if (rule.CpuTempOver is null && rule.GpuTempOver is null) return true;
+        var cpuValid = ctx.CpuTempC is { } c && ValidTemp(c);
+        var gpuValid = ctx.GpuTempC is { } g && ValidTemp(g);
+        var cpuOver = rule.CpuTempOver is { } ct && cpuValid && ctx.CpuTempC!.Value > ct;
+        var gpuOver = rule.GpuTempOver is { } gt && gpuValid && ctx.GpuTempC!.Value > gt;
+        if (holds is null) return cpuOver || gpuOver;
+
+        var state = holds.TryGetValue(rule.Id, out var s) ? s : holds[rule.Id] = new TempHoldState();
+        if (state.Hot)
+        {
+            // 热态只在两路都回落到各自的滞回线以下时解除
+            var stillHot = rule.CpuTempOver is { } ct2 && cpuValid
+                           && ctx.CpuTempC!.Value > ct2 - AutomationConfig.TempReleaseHysteresis
+                           || rule.GpuTempOver is { } gt2 && gpuValid
+                           && ctx.GpuTempC!.Value > gt2 - AutomationConfig.TempReleaseHysteresis;
+            if (stillHot) return true;
+            state.Hot = false;
+            state.SinceMs = null;
+            return false;
+        }
+
+        if (!cpuOver && !gpuOver)
+        {
+            state.SinceMs = null;
+            return false;
+        }
+
+        state.SinceMs ??= ctx.NowMs;
+        var holdMs = (rule.TempHoldS ?? AutomationConfig.DefaultTempHoldS) * 1000L;
+        if (ctx.NowMs - state.SinceMs.Value < holdMs) return false;
+        state.Hot = true;
+        return true;
+    }
+
+    private static bool ValidTemp(double t)
+        => double.IsFinite(t) && t > FanCurveEngine.TempValidLo && t < FanCurveEngine.TempValidHi;
+
     public AutomationDecision Tick(AutomationConfig cfg, bool? acPlugged, IReadOnlyList<string> running)
+        => Tick(cfg, new AutomationContext(acPlugged, running));
+
+    public AutomationDecision Tick(AutomationConfig cfg, AutomationContext ctx)
     {
         ArgumentNullException.ThrowIfNull(cfg);
+        ArgumentNullException.ThrowIfNull(ctx);
+        PruneTempHolds(cfg);
         if (!cfg.Enabled)
         {
             if (_activeId is null) { Reset(); return new(AutomationDecisionKind.None); }
@@ -324,7 +490,7 @@ public sealed class AutomationEngine
                 : new(AutomationDecisionKind.Clear, active);
         }
 
-        var match = Match(cfg, acPlugged, running);
+        var match = Match(cfg, ctx, _tempHolds);
         var matchId = match?.Id;
         if (matchId != _candidateId)
         {
@@ -350,10 +516,20 @@ public sealed class AutomationEngine
             : new(AutomationDecisionKind.Clear, previousRule);
     }
 
+    /// <summary>规则被删除或不再含温度条件时清掉残留计时，避免字典随编辑次数增长。</summary>
+    private void PruneTempHolds(AutomationConfig cfg)
+    {
+        if (_tempHolds.Count == 0) return;
+        var valid = cfg.Rules.Where(r => r.CpuTempOver is not null || r.GpuTempOver is not null)
+            .Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var key in _tempHolds.Keys.Where(k => !valid.Contains(k)).ToList()) _tempHolds.Remove(key);
+    }
+
     public void Reset()
     {
         _activeId = null;
         _candidateId = null;
         _candidateTicks = 0;
+        _tempHolds.Clear();
     }
 }

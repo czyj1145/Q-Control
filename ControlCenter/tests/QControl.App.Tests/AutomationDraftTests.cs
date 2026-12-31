@@ -225,4 +225,108 @@ public class AutomationDraftTests
             Restore = false,
         }.Describe());
     }
+
+    [Fact]
+    public void 草稿与接口DTO往返保留电量温度与风扇字段()
+    {
+        var dto = new AutomationRuleDto
+        {
+            Id = "thermal",
+            Name = "高温降档",
+            Enabled = true,
+            When = new AutomationRuleWhenDto
+            {
+                Ac = "plugged",
+                BatteryMin = 20,
+                BatteryMax = 80,
+                CpuTempOver = 82.5,
+                GpuTempOver = 76,
+                TempHoldS = 15,
+            },
+            Then = new AutomationRuleThenDto { FanProfile = "game", Mode = "game" },
+            Restore = true,
+        };
+
+        var draft = AutomationDraft.From(dto);
+        Assert.Equal(20, draft.BatteryMin);
+        Assert.Equal(80, draft.BatteryMax);
+        Assert.Equal(82.5, draft.CpuTempOver);
+        Assert.Equal(76, draft.GpuTempOver);
+        Assert.Equal(15, draft.TempHoldS);
+        Assert.Equal("game", draft.FanProfile);
+
+        var back = AutomationDraft.From(draft.ToJson().Deserialize<AutomationRuleDto>(
+            QControl.App.Http.ApiResponse.JsonOptions)!);
+        Assert.Equal(20, back.BatteryMin);
+        Assert.Equal(80, back.BatteryMax);
+        Assert.Equal(82.5, back.CpuTempOver);
+        Assert.Equal(76, back.GpuTempOver);
+        Assert.Equal(15, back.TempHoldS);
+        Assert.Equal("game", back.FanProfile);
+        Assert.Null(draft.Validate());
+    }
+
+    [Theory]
+    [InlineData(20, 80, 80.0, 75.0, 10, "ec", true)]
+    [InlineData(null, null, null, null, null, "office", true)]
+    [InlineData(101, null, null, null, null, "game", false)]
+    [InlineData(80, 20, null, null, null, "game", false)]
+    [InlineData(null, null, 29.0, null, null, "game", false)]
+    [InlineData(null, null, null, 111.0, null, "game", false)]
+    [InlineData(null, null, null, null, 61, "game", false)]
+    [InlineData(null, null, null, null, 10, "game", false)]
+    [InlineData(null, null, null, null, null, "turbo", false)]
+    [InlineData(null, null, 80.0, null, 10, null, false)]
+    public void 新增条件与风扇动作校验(int? min, int? max, double? cpu, double? gpu, int? hold, string? fan, bool ok)
+    {
+        var draft = new AutomationDraft
+        {
+            Name = "规则",
+            BatteryMin = min,
+            BatteryMax = max,
+            CpuTempOver = cpu,
+            GpuTempOver = gpu,
+            TempHoldS = hold,
+            FanProfile = fan,
+        };
+        Assert.Equal(ok, draft.Validate() is null);
+    }
+
+    [Fact]
+    public void 摘要包含电量温度区间与风扇动作()
+    {
+        var draft = new AutomationDraft
+        {
+            Ac = "unplugged",
+            BatteryMin = 20,
+            BatteryMax = 80,
+            CpuTempOver = 82.5,
+            GpuTempOver = 76,
+            TempHoldS = 15,
+            Mode = "office",
+            FanProfile = "ec",
+            Restore = true,
+        };
+
+        var text = draft.Describe();
+
+        Assert.Contains("使用电池时", text);
+        Assert.Contains("电量 20%~80%", text);
+        Assert.Contains("CPU 超过 82.5℃ 持续 15 秒", text);
+        Assert.Contains("GPU 超过 76℃ 持续 15 秒", text);
+        Assert.Contains("办公模式", text);
+        Assert.Contains("风扇：交回 EC 自动曲线", text);
+    }
+
+    [Fact]
+    public void 非法风扇字段在读取时回落为不改变()
+    {
+        var dto = new AutomationRuleDto
+        {
+            When = new AutomationRuleWhenDto { CpuTempOver = 80, TempHoldS = 10 },
+            Then = new AutomationRuleThenDto { FanProfile = "TURBO" },
+        };
+        var draft = AutomationDraft.From(dto);
+        Assert.Null(draft.FanProfile);
+    }
 }

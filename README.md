@@ -50,7 +50,7 @@
 - **键盘背光**：整条亮度加三分区染色，可自动熄灯；FN 热键带 OSD 提示。
 - **摄像头开关**：Fn 键一键禁用 / 启用摄像头设备；禁用后设备从系统里消失，任何程序都打不开，再点一次恢复。
 - **托盘、开机自启、版本更新**：双源检查更新，可在程序内下载安装（校验 SHA256 通过才启动安装向导）。
-- **自定义自动化**：按电源插拔 / 进程名单触发切换性能模式或亮度，默认关闭；用 `--cli automation` 或 `POST /api/automation` 管理，规则格式见 [AUTOMATION.md](docs/AUTOMATION.md)。
+- **自定义自动化**：按电源状态、电池电量区间、CPU / GPU 温度持续阈值或进程名单触发，自动切换性能模式、亮度、CPU 配置、电源计划或风扇曲线，默认关闭；用 `--cli automation` 或 `POST /api/automation` 管理，规则格式见 [AUTOMATION.md](docs/AUTOMATION.md)。
 - **命令行**：`QControl.exe --cli status|mode|brightness|automation|get|post` 操作正在运行的实例，写命令需管理员终端。
 
 > 设计原则：数据取不到即整行隐藏，不显示占位值；EC 写入需管理员，未提权时明确拦截。
