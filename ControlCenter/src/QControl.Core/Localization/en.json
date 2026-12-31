@@ -3856,7 +3856,11 @@
     "退出行为": "Exit behavior",
     "请输入有效整数": "Enter a valid integer",
     "请输入有效数字": "Enter a valid number",
-    "「{0}」已恢复初始值 {1} / {2} W": "\"{0}\" restored to initial values {1} / {2} W"
+    "「{0}」已恢复初始值 {1} / {2} W": "\"{0}\" restored to initial values {1} / {2} W",
+    "[ec] 交回后读接管标志失败（沿用写命令结果）：": "[ec] failed to read the fan control flag after release (using the write result): ",
+    "[ec] 交回后回读接管标志仍立着：EC 未确认交回，保留占用租约待恢复": "[ec] fan control flag is still set after release: EC did not confirm hand-back; keeping the fan lease for recovery",
+    "[fan-agent] 交回后回读未确认接管标志已清零：": "[fan-agent] hand-back did not confirm the control flag was cleared: ",
+    "[fancurve] 残留占用交回后回读未确认，保留租约下次再试": "[fancurve] hand-back of the stale fan lease was not confirmed by read-back; keeping the lease to retry next time"
   },
   "keys": {
     "X0001": [

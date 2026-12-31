@@ -1053,7 +1053,14 @@ public sealed partial class AppState : IDisposable
         Console.WriteLine(Loc.T("[fancurve] 发现上次未交回的风扇占用租约，先交回 EC 固件：") + body);
         try
         {
-            _ec.ReleaseToEc();
+            var r = _ec.ReleaseToEc();
+            if (r.TryGetPropertyValue("release_verified", out var v)
+                && v is System.Text.Json.Nodes.JsonValue jv
+                && jv.TryGetValue<bool>(out var verified) && !verified)
+            {
+                Console.Error.WriteLine(Loc.T("[fancurve] 残留占用交回后回读未确认，保留租约下次再试"));
+                return;
+            }
             Console.WriteLine(Loc.T("[fancurve] 残留占用已交回 EC 固件"));
         }
         catch (Exception e)

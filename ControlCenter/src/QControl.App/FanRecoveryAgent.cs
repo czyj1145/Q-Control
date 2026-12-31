@@ -90,7 +90,15 @@ internal static class FanRecoveryAgent
                 var dev = DeviceResolver.Resolve(MachineIdent.Collect());
                 using var io = new GmWmi(dev.Ec);
                 using var ec = new EcHal(io, () => dev);
-                ec.ReleaseToEc();
+                var r = ec.ReleaseToEc();
+                if (r.TryGetPropertyValue("release_verified", out var v)
+                    && v is System.Text.Json.Nodes.JsonValue jv
+                    && jv.TryGetValue<bool>(out var verified) && !verified)
+                {
+                    Console.Error.WriteLine(Loc.T("[fan-agent] 交回后回读未确认接管标志已清零：") + $"{attempt}/3");
+                    if (attempt < 3) Thread.Sleep(1500);
+                    continue;
+                }
                 try { File.Delete(leasePath); } catch { /* 删不掉会留到下次启动再交回 */ }
                 Console.WriteLine(Loc.T("[fan-agent] 已将残留风扇控制交回 EC 固件并删除租约：") + dev.Id);
                 return 0;

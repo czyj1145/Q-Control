@@ -1469,15 +1469,37 @@ public sealed class EcHal : IDisposable
         var args = FanUfa(0xFF, 0xFF, 0xFF);
         var f = Exchange(EcCommand.Write(fanSub, args), _ec.MinGap, escape: true);
 
+        // 交回后回读接管标志：写命令成功只代表 WMI 收下这一帧，只有明确读到 0 才算固件放手。
+        // 三路 UFA 是只写字段（读侧 a2 是默认曲线编号），能读回的确认证据是 0x0206 的 a2。
+        // 读到非 0 时不删占用租约、不报"已确认"，交给恢复代理或下次启动继续交回。
+        var verify = FanReleaseVerify.Unverifiable;
+        if (_ec.Sub("omcc") >= 0)
+        {
+            try
+            {
+                var flag = ReadFanControlFlag()["flag"] is JsonValue jv && jv.TryGetValue<int>(out var v)
+                    ? v : (int?)null;
+                verify = FanReleaseVerifyPolicy.Evaluate(flag);
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine(Loc.T("[ec] 交回后读接管标志失败（沿用写命令结果）：") + e.Message);
+            }
+        }
+        if (verify == FanReleaseVerify.NotCleared)
+            Console.Error.WriteLine(Loc.T("[ec] 交回后回读接管标志仍立着：EC 未确认交回，保留占用租约待恢复"));
+
         // 交回之后 EC 里不再有"我们钉的值"，对外别再报 DutyApplied
         _duty = [null, null, null];
         OemFanMax = false;
-        AfterFanRelease?.Invoke();
+        if (FanReleaseVerifyPolicy.ReleaseCompleted(verify))
+            AfterFanRelease?.Invoke();
 
         return new JsonObject
         {
             ["ok"] = true,
             ["released"] = true,
+            ["release_verified"] = verify == FanReleaseVerify.Confirmed,
             ["duty"] = 0xFF,
             ["resp"] = f.Hex,
         };
