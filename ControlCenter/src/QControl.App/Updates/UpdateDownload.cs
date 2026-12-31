@@ -204,7 +204,8 @@ internal sealed class UpdateDownload
         var path = Path.Combine(VersionDir(latest.Tag), fileName);
         var (target, portable) = DetectTarget();
         var cts = new CancellationTokenSource();
-        var channels = BuildChannels(latest, asset);
+        var candidates = UpdateChecker.Instance.Candidates;
+        var channels = BuildChannels(latest, asset, candidates, UpdateChecker.SourceOverride is null);
         // 上次取消 / 中断留下的半截文件：首屏就如实显示断点，而不是先摆 0% 再突跳
         var existing = File.Exists(path) ? new FileInfo(path).Length : 0;
         if (asset.Size > 0 && existing >= asset.Size) existing = 0;
@@ -232,7 +233,7 @@ internal sealed class UpdateDownload
         Log($"开始下载 {fileName}（{(asset.Size > 0 ? Mb(asset.Size) : "体积未知")}）" +
             (channels.Count > 1 ? $"，{channels.Count} 条通道待选" : $"，通道 {channels[0].Name}") +
             "：" + string.Join(" → ", channels.Select(c => c.Name)));
-        _ = Task.Run(() => RunAsync(latest, asset, path, channels, cts, cts.Token));
+        _ = Task.Run(() => RunAsync(latest, asset, path, channels, candidates, cts, cts.Token));
         return Reply();
     }
 
@@ -413,6 +414,7 @@ internal sealed class UpdateDownload
 
     private async Task RunAsync(ReleaseInfo latest, ReleaseAsset asset, string path,
                                 IReadOnlyList<DownloadChannel> channels,
+                                IReadOnlyList<(FeedKind Kind, ReleaseInfo Info)> candidates,
                                 CancellationTokenSource owner, CancellationToken ct)
     {
         try
@@ -451,6 +453,8 @@ internal sealed class UpdateDownload
             // 半截文件留着做 Range 续传：换通道、自动重连、甚至重开程序都能从断点接着下。
             Exception? lastError = null;
             var hadProgress = false;
+            DownloadChannel? usedChannel = null;
+            ReleaseAsset usedAsset = asset;
             for (var pass = 0; pass < 2; pass++)
             {
                 if (pass == 1)
@@ -463,12 +467,15 @@ internal sealed class UpdateDownload
                 for (var i = 0; i < ordered.Count; i++)
                 {
                     var ch = ordered[i];
+                    // 体积、校验和都要取**这条通道所属发布源**的附件：GitHub CI 与 Gitee
+                    // 本地构建可能不是同一个产物，拿 A 家的元数据去校验 B 家的包必然失败。
+                    var chAsset = AssetForChannel(asset, ch, candidates);
                     var resumeFrom = File.Exists(path) ? new FileInfo(path).Length : 0;
                     lock (_gate)
                     {
                         _channel = ch.Name;
                         _received = resumeFrom;
-                        _total = asset.Size > 0 ? asset.Size : 0;
+                        _total = chAsset.Size > 0 ? chAsset.Size : 0;
                         _speed = pass == 0 && i == 0 ? seedRate : 0;
                         _eta = _total > _received && _speed > 0
                             ? (long)Math.Ceiling((_total - _received) / _speed) : null;
@@ -477,9 +484,11 @@ internal sealed class UpdateDownload
 
                     try
                     {
-                        await DownloadAsync(ch, asset, path, resumeFrom, ct).ConfigureAwait(false);
+                        await DownloadAsync(ch, chAsset, path, resumeFrom, ct).ConfigureAwait(false);
                         lastError = null;
                         hadProgress = true;
+                        usedChannel = ch;
+                        usedAsset = chAsset;
                         break;
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -501,7 +510,8 @@ internal sealed class UpdateDownload
             if (lastError is not null) throw lastError;
 
             SetState("verifying");
-            var expected = await ExpectedHashAsync(BuildHashUrls(latest), asset.Name, ct).ConfigureAwait(false);
+            var expected = await ExpectedHashAsync(BuildHashUrls(latest, usedChannel, candidates),
+                                                   usedAsset.Name, ct).ConfigureAwait(false);
             lock (_gate) { _expectedSha = expected; }
 
             if (expected is { Length: 64 })
@@ -512,7 +522,8 @@ internal sealed class UpdateDownload
                 {
                     TryDelete(path);
                     throw new InvalidDataException(
-                        "SHA256 对不上：文件与发布公布的校验和不一致（可能下坏了或被改过），已删除");
+                        "SHA256 对不上：文件与发布公布的校验和不一致（可能下坏了或被改过），已删除。"
+                        + "若两家发布是分开构建的，可换一条通道重试或到发布页手动核对");
                 }
                 lock (_gate) { _verified = true; }
             }
@@ -828,11 +839,43 @@ internal sealed class UpdateDownload
         }
     }
 
-    /// <summary>两家的校验和文件都试一遍：某家 CDN 挂了不该让整包变成"未校验"。</summary>
-    private static IReadOnlyList<string> BuildHashUrls(ReleaseInfo latest)
+    /// <summary>通道属于哪家发布源（镜像模板按 URL 归属）。</summary>
+    internal static FeedKind? SourceOf(DownloadChannel channel)
     {
-        var infos = new List<ReleaseInfo> { latest };
-        infos.AddRange(UpdateChecker.Instance.Candidates.Select(c => c.Info));
+        if (channel.Name == "GitHub") return FeedKind.GitHub;
+        if (channel.Name == "Gitee") return FeedKind.Gitee;
+        if (channel.Url.Contains("gitee.com", StringComparison.OrdinalIgnoreCase)) return FeedKind.Gitee;
+        if (channel.Url.Contains("github.com", StringComparison.OrdinalIgnoreCase)) return FeedKind.GitHub;
+        return null;
+    }
+
+    /// <summary>
+    /// 安装包元数据（体积等）必须和最终下载通道同源：GitHub CI 与 Gitee 本地构建可能不是同一个产物。
+    /// </summary>
+    internal static ReleaseAsset AssetForChannel(ReleaseAsset fallback, DownloadChannel channel,
+                                                 IReadOnlyList<(FeedKind Kind, ReleaseInfo Info)> candidates)
+    {
+        var source = SourceOf(channel);
+        var info = source is null ? null : candidates.FirstOrDefault(c => c.Kind == source).Info;
+        return info?.Assets.FirstOrDefault(a =>
+                   string.Equals(a.Name, fallback.Name, StringComparison.OrdinalIgnoreCase))
+               ?? fallback;
+    }
+
+    /// <summary>
+    /// 校验和来源要与下载通道同源优先：两家发布若各构建一次、哈希不同，拿另一家的哈希校验必然失败。
+    /// 同源缺校验和时再试另一家（两边产物一致时仍可通过）。
+    /// </summary>
+    internal static IReadOnlyList<string> BuildHashUrls(
+        ReleaseInfo latest, DownloadChannel? channel,
+        IReadOnlyList<(FeedKind Kind, ReleaseInfo Info)> candidates)
+    {
+        var source = channel is null ? null : SourceOf(channel);
+        var infos = new List<ReleaseInfo>();
+        if (source is not null)
+            infos.AddRange(candidates.Where(c => c.Kind == source).Select(c => c.Info));
+        infos.Add(latest);
+        infos.AddRange(candidates.Select(c => c.Info));
 
         var urls = new List<string>();
         foreach (var info in infos)

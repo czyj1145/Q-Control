@@ -35,8 +35,16 @@ public sealed class UpdateDownloadChannelTests
 
     private static ReleaseAsset Asset(string url) => new(Name, 3_600_000, url);
 
+    private static ReleaseAsset HashAsset(string url) => new("SHA256.txt", 200, url);
+
     private static ReleaseInfo Info(params ReleaseAsset[] assets) =>
         new("v0.5.1", "Q-Control 0.5.1", "notes", "https://example.com/release", "2026-12-31", false, assets);
+
+    private const string GhHashUrl = "https://github.com/czyj1145/Q-Control/releases/download/v0.5.1/SHA256.txt";
+    private const string GiteeHashUrl = "https://gitee.com/czyj1145/Q-Control/releases/download/v0.5.1/SHA256.txt";
+
+    private static (FeedKind, ReleaseInfo)[] BothSources(ReleaseInfo gh, ReleaseInfo gitee) =>
+        [(FeedKind.GitHub, gh), (FeedKind.Gitee, gitee)];
 
     [Fact]
     public void 两家都给地址时GitHub优先_Gitee作回退()
@@ -92,6 +100,38 @@ public sealed class UpdateDownloadChannelTests
 
         Assert.Single(channels);
         Assert.Equal(GhUrl, channels[0].Url);
+    }
+
+    [Fact]
+    public void 校验和来源与下载通道同源优先()
+    {
+        var gh = Info(Asset(GhUrl), HashAsset(GhHashUrl));
+        var gitee = Info(Asset(GiteeUrl), HashAsset(GiteeHashUrl));
+        var candidates = BothSources(gh, gitee);
+        var ghChannel = new DownloadChannel("GitHub", GhUrl, 0);
+        var giteeChannel = new DownloadChannel("Gitee", GiteeUrl, 1);
+
+        Assert.Equal([GiteeHashUrl, GhHashUrl],
+                     UpdateDownload.BuildHashUrls(gh, giteeChannel, candidates));
+        Assert.Equal([GhHashUrl, GiteeHashUrl],
+                     UpdateDownload.BuildHashUrls(gh, ghChannel, candidates));
+    }
+
+    [Fact]
+    public void 通道元数据与校验和都归属同一发布源()
+    {
+        var gh = Info(Asset(GhUrl), HashAsset(GhHashUrl));
+        var gitee = Info(Asset(GiteeUrl), HashAsset(GiteeHashUrl));
+        var candidates = BothSources(gh, gitee);
+        var giteeChannel = new DownloadChannel("Gitee", GiteeUrl, 1);
+        var ghChannel = new DownloadChannel("GitHub", GhUrl, 0);
+        var fallback = Asset(GhUrl);
+
+        Assert.Equal(GiteeUrl, UpdateDownload.AssetForChannel(fallback, giteeChannel, candidates).Url);
+        Assert.Equal(GhUrl, UpdateDownload.AssetForChannel(fallback, ghChannel, candidates).Url);
+        Assert.Equal(FeedKind.Gitee, UpdateDownload.SourceOf(giteeChannel));
+        Assert.Equal(FeedKind.GitHub, UpdateDownload.SourceOf(ghChannel));
+        Assert.Null(UpdateDownload.SourceOf(new DownloadChannel("本地测试源", "https://127.0.0.1/x.exe", 9)));
     }
 }
 
