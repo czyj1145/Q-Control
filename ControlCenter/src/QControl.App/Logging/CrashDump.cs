@@ -49,8 +49,8 @@ internal static class CrashDump
                 sb.AppendLine($"内存     : 工作集 {p.WorkingSet64 / 1024 / 1024} MB");
             }
             catch { /* 拿不到内存信息就略过这一行 */ }
-            sb.AppendLine($"参数     : {string.Join(' ', Environment.GetCommandLineArgs().Skip(1))}");
-            sb.AppendLine($"日志文件 : {FileLog.CurrentPath ?? "（未启用）"}");
+            sb.AppendLine($"参数     : {SafeArguments(Environment.GetCommandLineArgs().Skip(1))}");
+            sb.AppendLine($"日志文件 : {Path.GetFileName(FileLog.CurrentPath) ?? "（未启用）"}");
             sb.AppendLine();
             sb.AppendLine("----- 异常 -----");
             sb.AppendLine(exception is null ? "(null)" : exception.ToString());
@@ -63,7 +63,8 @@ internal static class CrashDump
                 foreach (var line in tail) sb.AppendLine(line);
             }
 
-            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+            // 异常堆栈与旧版日志尾部也可能含有用户目录和请求头。
+            File.WriteAllText(path, LogPrivacy.Redact(sb.ToString()), new UTF8Encoding(false));
             return path;
         }
         catch
@@ -71,6 +72,12 @@ internal static class CrashDump
             return null;
         }
     }
+
+    // 只保留已知启动开关，避免路径、自定义提示文字和未知参数进入报障文件。
+    internal static string SafeArguments(IEnumerable<string> args) =>
+        string.Join(" ", args.Select(arg => arg is "--tray" or "--no-open" or "--no-tray"
+            or "--window" or "--show" or "--takeover" or "--stub" or "--port" or "--page"
+            or "--fixtures" or "--ui-shot" or "--ui-toast" ? arg : "[hidden]"));
 
     /// <summary>程序版本（去掉 SourceLink 的 +hash 后缀，与关于页同一口径）。</summary>
     private static string Version()

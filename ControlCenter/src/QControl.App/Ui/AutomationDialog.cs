@@ -76,6 +76,7 @@ internal sealed class AutomationDialog
         // 点遮罩空白处：列表里 = 关闭；编辑中 = 退回列表（别让一次误点把刚填的表单丢掉）
         _mask.MouseLeftButtonDown += (_, _) =>
         {
+            if (_busy) return;
             if (_editing >= 0) BackToList();
             else Close();
         };
@@ -84,6 +85,7 @@ internal sealed class AutomationDialog
         {
             if (e.Key != Key.Escape) return;
             e.Handled = true;
+            if (_busy) return;
             if (_editing >= 0) BackToList();
             else Close();
         };
@@ -478,7 +480,7 @@ internal sealed class AutomationDialog
         var s = raw.Trim();
         if (s.Length == 0) { value = null; error = null; return true; }
         if (!double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
-            || !double.IsFinite(d) || (integer && d != Math.Round(d)))
+            || !double.IsFinite(d) || (integer && (d != Math.Round(d) || d < int.MinValue || d > int.MaxValue)))
         {
             value = null;
             error = Loc.T(integer ? "请输入有效整数" : "请输入有效数字");
@@ -487,6 +489,25 @@ internal sealed class AutomationDialog
         value = d;
         error = null;
         return true;
+    }
+
+    internal enum NumericField { BatteryMin, BatteryMax, CpuTemp, GpuTemp, Hold }
+
+    // 全部解析成功后才更新草稿。格式错误不能让下一次保存把原条件当作留空。
+    internal static (NumericField Field, string Error)? ReadConditions(AutomationDraft draft,
+        string min, string max, string cpu, string gpu, string hold)
+    {
+        if (!TryNum(min, true, out var bmin, out var error)) return (NumericField.BatteryMin, error!);
+        if (!TryNum(max, true, out var bmax, out error)) return (NumericField.BatteryMax, error!);
+        if (!TryNum(cpu, false, out var cto, out error)) return (NumericField.CpuTemp, error!);
+        if (!TryNum(gpu, false, out var gto, out error)) return (NumericField.GpuTemp, error!);
+        if (!TryNum(hold, true, out var ths, out error)) return (NumericField.Hold, error!);
+        draft.BatteryMin = (int?)bmin;
+        draft.BatteryMax = (int?)bmax;
+        draft.CpuTempOver = cto is { } ct ? Math.Round(ct, 1) : null;
+        draft.GpuTempOver = gto is { } gt ? Math.Round(gt, 1) : null;
+        draft.TempHoldS = (int?)ths;
+        return null;
     }
 
     private ComboBox Combo(IReadOnlyList<(string Key, string Label)> items, string selected)
@@ -696,7 +717,18 @@ internal sealed class AutomationDialog
         };
         _root.Children.Add(formScroll);
 
-        if (_error is { Length: > 0 }) _root.Children.Add(Note(_error, warn: true));
+        var warning = Note("", warn: true);
+        warning.Visibility = Visibility.Collapsed;
+        _root.Children.Add(warning);
+        void ShowError(string message, TextBox? box = null)
+        {
+            warning.Text = message;
+            warning.Visibility = Visibility.Visible;
+            if (box is null) return;
+            box.Focus();
+            box.SelectAll();
+            box.BringIntoView();
+        }
 
         var save = new Button { Content = Loc.T("保存规则"), Style = Style("DialogPrimaryButton"), IsDefault = true };
         save.Click += async (_, _) =>
@@ -712,31 +744,25 @@ internal sealed class AutomationDialog
                 ? AutomationDraft.NormalizeGuid(p) : null;
             draft.FanProfile = (fanCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } f ? f : null;
 
-            double? bmin = null, bmax = null, cto = null, gto = null, ths = null;
-            string? errMin = null, errMax = null, errCpu = null, errGpu = null, errHold = null;
-            var okMin = TryNum(batteryMinBox.Text, true, out bmin, out errMin);
-            var okMax = TryNum(batteryMaxBox.Text, true, out bmax, out errMax);
-            var okCpu = TryNum(cpuTempBox.Text, false, out cto, out errCpu);
-            var okGpu = TryNum(gpuTempBox.Text, false, out gto, out errGpu);
-            var okHold = TryNum(holdBox.Text, true, out ths, out errHold);
-            // 合法项先写回草稿：某一项格式不对重画表单时，其它已填的数值不会一起被清掉
-            if (okMin) draft.BatteryMin = bmin is { } bmn ? (int)Math.Round(bmn) : null;
-            if (okMax) draft.BatteryMax = bmax is { } bmx ? (int)Math.Round(bmx) : null;
-            if (okCpu) draft.CpuTempOver = cto is { } ct ? Math.Round(ct, 1) : null;
-            if (okGpu) draft.GpuTempOver = gto is { } gt ? Math.Round(gt, 1) : null;
-            if (okHold) draft.TempHoldS = ths is { } th ? (int)Math.Round(th) : null;
-            if (!okMin || !okMax || !okCpu || !okGpu || !okHold)
+            if (ReadConditions(draft, batteryMinBox.Text, batteryMaxBox.Text, cpuTempBox.Text,
+                    gpuTempBox.Text, holdBox.Text) is { } failure)
             {
-                _error = errMin ?? errMax ?? errCpu ?? errGpu ?? errHold;
-                Render();
+                var box = failure.Field switch
+                {
+                    NumericField.BatteryMin => batteryMinBox,
+                    NumericField.BatteryMax => batteryMaxBox,
+                    NumericField.CpuTemp => cpuTempBox,
+                    NumericField.GpuTemp => gpuTempBox,
+                    _ => holdBox,
+                };
+                ShowError(System.Windows.Automation.AutomationProperties.GetName(box) + " · " + failure.Error, box);
                 return;
             }
             draft.Restore = restoreSwitch.IsOn;
 
             if (draft.Validate() is { } invalid)
             {
-                _error = invalid;
-                Render();
+                ShowError(invalid, draft.Name.Length == 0 ? nameBox : null);
                 return;
             }
 
@@ -744,13 +770,12 @@ internal sealed class AutomationDialog
             if (_editing < next.Count) next[_editing] = draft.Clone();
             else next.Add(draft.Clone());
 
-            if (await SaveConfigAsync(_state?.Enabled == true, next))
+            if (!await SaveConfigAsync(_state?.Enabled == true, next))
             {
-                _editing = -1;
-                _editingDraft = null;
-                _error = null;
+                ShowError(_error ?? Loc.T("保存失败"));
+                return;
             }
-            Render();
+            BackToList();
         };
         _root.Children.Add(Footer(Button(Loc.T("返回"), "DialogGhostButton", BackToList), save));
     }
@@ -807,6 +832,7 @@ internal sealed class AutomationDialog
     {
         if (_busy) return false;
         _busy = true;
+        _root.IsEnabled = false;
         _error = null;
         try
         {
@@ -839,6 +865,10 @@ internal sealed class AutomationDialog
                 return true;
             });
         }
-        finally { _busy = false; }
+        finally
+        {
+            _root.IsEnabled = true;
+            _busy = false;
+        }
     }
 }

@@ -579,7 +579,7 @@ internal static partial class FileLog
                 EnsureLocked();
                 if (_appender is null) return;
                 var prefix = tag is null ? "" : tag + " ";
-                var text = $"{DateTime.Now:HH:mm:ss.fff} {prefix}{line}";
+                var text = $"{DateTime.Now:HH:mm:ss.fff} {prefix}{LogPrivacy.Redact(line)}";
                 if (!_appender.WriteLine(text))
                 {
                     _dead = true;

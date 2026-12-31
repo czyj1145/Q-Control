@@ -1,11 +1,39 @@
 using System.Text.Json;
 using QControl.App.Http.Contract;
+using QControl.App.Ui;
 
 namespace QControl.App.Tests;
 
 /// <summary>自动化规则弹窗的草稿模型：表单 ↔ JSON 转换、校验与摘要文案。</summary>
 public class AutomationDraftTests
 {
+    [Fact]
+    public void 条件格式错误定位首项并保留原条件直到全部修正()
+    {
+        var draft = new AutomationDraft { BatteryMin = 15, TempHoldS = 10 };
+        var error = AutomationDialog.ReadConditions(draft, "20", "", "NaN", "82.5", "1.5");
+        Assert.Equal(AutomationDialog.NumericField.CpuTemp, error?.Field);
+        Assert.Equal(15, draft.BatteryMin);
+        Assert.Null(draft.GpuTempOver);
+        Assert.Equal(10, draft.TempHoldS);
+
+        error = AutomationDialog.ReadConditions(draft, "20", "", "", "82.5", "1.5");
+        Assert.Equal(AutomationDialog.NumericField.Hold, error?.Field);
+        Assert.Null(AutomationDialog.ReadConditions(draft, "20", "", "", "82.5", "5"));
+        Assert.Equal(20, draft.BatteryMin);
+        Assert.Null(draft.BatteryMax);
+        Assert.Null(draft.CpuTempOver);
+        Assert.Equal(82.5, draft.GpuTempOver);
+        Assert.Equal(5, draft.TempHoldS);
+    }
+
+    [Fact]
+    public void 电量超出整数表示范围不能被转换为合法值()
+    {
+        var error = AutomationDialog.ReadConditions(new AutomationDraft(), "", "1e50", "", "", "");
+        Assert.Equal(AutomationDialog.NumericField.BatteryMax, error?.Field);
+    }
+
     [Fact]
     public void 草稿与接口DTO往返保留全部字段()
     {

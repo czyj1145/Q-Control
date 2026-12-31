@@ -94,6 +94,7 @@ internal sealed class UpdateChecker
         })
         {
             Timeout = TimeSpan.FromSeconds(12),
+            MaxResponseContentBufferSize = 4 * 1024 * 1024,
         };
         // GitHub 的 API **必须**带 User-Agent，否则直接 403
         http.DefaultRequestHeaders.UserAgent.ParseAdd(
