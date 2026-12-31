@@ -293,7 +293,27 @@ internal static partial class PostHandlers
         if (!TryBool(body, "enabled", out var on))
             return BadRequest("缺少 enabled（true / false）");
 
+        // 第一次打开自定义风扇时，若当前还是内置默认曲线，先读原厂三档 UserFan 曲线。
+        // 读不到（没装原厂 / 全 0）不影响开启，沿用当前曲线。
+        JsonObject? oem = null;
+        if (on)
+        {
+            try { oem = FanCurveModePresets.EnsureOemImportedOnEnable(st.Model, st.Fan); }
+            catch (Exception e) { oem = new JsonObject { ["ok"] = false, ["error"] = e.Message }; }
+        }
+
         var r = st.Fan.SetEnabled(on);
+        if (on && oem is not null)
+        {
+            r["oem_curves"] = oem.DeepClone();
+            var imported = oem["ok"]?.GetValue<bool>() == true
+                           && oem["written"] is JsonArray { Count: > 0 };
+            if (imported)
+            {
+                st.Fan.RealignActive();
+                r["note"] = "已开启：已读取原厂三档风扇曲线并按温度调速";
+            }
+        }
         // 「自定义风扇」关掉 = 用户明确把风扇交回固件：卡死自救那条"强制接管"
         // 也必须跟着收（它同样表现为 curve_enabled=false，只能靠这个标记区分，
         // 否则自愈会在 30 秒后把用户刚关掉的曲线又接回来）。

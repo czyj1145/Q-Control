@@ -98,6 +98,8 @@ internal static class FanCurveModePresets
                     ["sys"] = one["sys"] is not null,
                 });
             }
+            if (written.Count > 0 && model.Presets["fan"] is JsonObject fanNode)
+                fanNode["oem_curve_imported"] = true;
             model.Save();
         }
 
@@ -111,6 +113,56 @@ internal static class FanCurveModePresets
             ["realigned"] = realigned,
             ["error"] = written.Count == 0 ? "没有可导入的档位" : null,
         };
+    }
+
+    /// <summary>
+    /// 第一次打开「自定义风扇」时自动读取原厂三档 UserFan 曲线。
+    /// 只在尚未导入过、且当前曲线仍是内置默认值时执行；用户改过的曲线不覆盖。
+    /// 原厂注册表不存在 / 三档全 0 时返回失败对象，调用方照常开启（沿用当前默认曲线）。
+    /// </summary>
+    public static JsonObject EnsureOemImportedOnEnable(ModelStore model, FanCurveEngine fan)
+    {
+        lock (model.SyncRoot)
+        {
+            if (model.Presets["fan"] is JsonObject f
+                && f["oem_curve_imported"] is JsonValue v
+                && v.TryGetValue<bool>(out var done) && done)
+                return new JsonObject { ["ok"] = true, ["skipped"] = true, ["reason"] = "已导入过原厂曲线" };
+            if (!IsUsingFactoryCurves(model))
+                return new JsonObject { ["ok"] = false, ["skipped"] = true, ["reason"] = "当前曲线已被修改，保留用户曲线" };
+        }
+        return ImportOem(model, fan);
+    }
+
+    /// <summary>当前三档曲线与全局曲线是否都还是内置默认值（没有任何自定义改动）。</summary>
+    internal static bool IsUsingFactoryCurves(ModelStore model)
+    {
+        var defaults = PresetDefaults.Defaults;
+        if (model.Presets["fan"] is not JsonObject fan) return false;
+        var defFan = defaults["fan"] as JsonObject;
+        var defCurve = defFan?["curve"];
+        var cpuCurve = fan["curve_cpu"] ?? fan["curve"];
+        if (cpuCurve is not null && !JsonNode.DeepEquals(cpuCurve, defCurve)) return false;
+        if (fan["curve_gpu"] is { } cg && !JsonNode.DeepEquals(cg, defCurve)) return false;
+        if (fan["curve_sys"] is JsonArray { Count: > 0 }) return false;
+
+        var defModes = defaults["perf"]?["modes"] as JsonObject;
+        var modes = model.Presets["perf"]?["modes"] as JsonObject;
+        if (defModes is null || modes is null) return true;
+        foreach (var mode in FanCurveEngine.ModeKeys)
+        {
+            var defOne = defModes[mode]?["fan"] as JsonObject;
+            var curOne = modes[mode]?["fan"] as JsonObject;
+            foreach (var slot in new[] { "cpu", "gpu", "sys" })
+            {
+                var d = defOne?[slot];
+                var c = curOne?[slot];
+                if (c is null) continue;
+                if (slot == "sys" && c is JsonArray { Count: 0 }) continue;
+                if (!JsonNode.DeepEquals(c, d)) return false;
+            }
+        }
+        return true;
     }
 
     /// <summary>解析一档：8 点 CPU + 8 点 GPU + 可选 SYS。全 0 视为原厂没配。</summary>
