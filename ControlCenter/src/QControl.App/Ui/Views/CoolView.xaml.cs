@@ -838,7 +838,7 @@ public partial class CoolView : UserControl
             _fan?.Running == true,
             Floor,
             _fan?.TempWall,
-            _fan?.Protecting == true);
+            _fan?.Protecting == true, _curveKind);
     }
 
     /// <summary>当前编辑的那一路的曲线列表。</summary>
@@ -1013,6 +1013,7 @@ public partial class CoolView : UserControl
                 nums.Text = pts.Count > 0 ? $"{pts.Min(pt=>pt.D)} – {pts.Max(pt=>pt.D)} %" : "";
                 nums.Margin = new Thickness(0,4,0,0);
                 nums.FontSize = 12;
+                row.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
                 row.SetResourceReference(Border.BackgroundProperty,isEdit ? "Acc2SoftBrush" : "Panel2Brush");
                 row.SetResourceReference(Border.BorderBrushProperty,isEdit ? "ConsoleViolet" : hot ? "OkBrush" : "LineBrush");
                 graph.Height = 36;
@@ -1246,6 +1247,7 @@ public partial class CoolView : UserControl
                     point.Children.Add(d);
                     point.Children.Add(slider);
                     var tile = new Border { Child = point, Margin = new Thickness(2) };
+                    tile.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
                     tile.SetResourceReference(BackgroundProperty,"Panel2Brush");
                     PointsHost.Children.Add(tile);
                     _pointInputs.Add((t,d));
@@ -1276,9 +1278,9 @@ public partial class CoolView : UserControl
             add.Content = Loc.T("+ 添加点");
             add.Template = (ControlTemplate)FindResource("ConsoleButton");
             add.HorizontalContentAlignment = HorizontalAlignment.Center;
-            _saveBox.CornerRadius = new CornerRadius(0);
-            _saveBox.BorderThickness = new Thickness(3,0,0,0);
-            _saveBox.Padding = new Thickness(8,0,8,0);
+            _saveBox.SetResourceReference(Border.CornerRadiusProperty,"BadgeRadius");
+            _saveBox.SetResourceReference(Border.BorderThicknessProperty,"BadgeEdge");
+            _saveBox.SetResourceReference(Border.PaddingProperty,"SaveInset");
             _saveBox.Height = 24;
             _saveText.VerticalAlignment = VerticalAlignment.Center;
             add.FontSize = 12;

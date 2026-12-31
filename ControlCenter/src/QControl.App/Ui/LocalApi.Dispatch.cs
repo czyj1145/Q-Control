@@ -84,6 +84,8 @@ internal sealed partial class LocalApi
             case nameof(CameraEnabled): return CameraEnabled;
             case nameof(BackendPrivateWorkingSet): return _state?.BackendWorkingSetMb() ?? AppState.PrivateWorkingSetMb();
             case nameof(ModelLoadError): return ModelLoadError;
+            case nameof(SavedAccent): return SavedAccent;
+            case nameof(SavedRounded): return SavedRounded;
             case nameof(SavedTheme): return SavedTheme;
             case nameof(SaveTheme): SaveTheme(Arg<string>(0)); return true;
             default: throw new ArgumentException("未知界面调用", nameof(method));
@@ -109,6 +111,12 @@ internal sealed partial class LocalApi
         // 与首屏构造并行填充各自的缓存。首次使用时仍检查版本、失败标记和精简帧资格。
         _warmup = Task.Run(() => { ReadWindow(page); });
     }
+
+    internal string SavedAccent => UiBridge.Connected ? UiBridge.Call<string>(nameof(SavedAccent)) :
+        _state?.Model.Get("ui", "accent")?.ToString() ?? "default";
+
+    internal bool SavedRounded => UiBridge.Connected ? UiBridge.Call<bool>(nameof(SavedRounded)) :
+        _state?.Model.Get("ui", "rounded") is JsonValue value && value.TryGetValue<bool>(out var rounded) && rounded;
 
     internal (string Theme, string? Page) WindowPreferences(string? themeOverride = null)
     {

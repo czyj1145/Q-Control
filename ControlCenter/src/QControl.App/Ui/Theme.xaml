@@ -60,9 +60,9 @@
       <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
         <Setter Property="Background" Value="{DynamicResource AccSoftBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource AccBrush}"/>
-        <Setter Property="CornerRadius" Value="0"/>
-        <Setter Property="BorderThickness" Value="3,0,0,0"/>
-        <Setter Property="Padding" Value="7,1"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
+        <Setter Property="BorderThickness" Value="{DynamicResource BadgeEdge}"/>
+        <Setter Property="Padding" Value="{DynamicResource TagInset}"/>
         <Setter Property="MinHeight" Value="24"/>
       </DataTrigger>
     </Style.Triggers>
@@ -147,14 +147,14 @@
       <Setter.Value>
         <ControlTemplate TargetType="Button">
           <Grid>
-            <Border CornerRadius="10" Background="{TemplateBinding Background}"/>
-            <Border x:Name="Hover" CornerRadius="10" Opacity="0"
+            <Border CornerRadius="{DynamicResource CaptionRadius}" Background="{TemplateBinding Background}"/>
+            <Border x:Name="Hover" CornerRadius="{DynamicResource CaptionRadius}" Opacity="0"
                     Background="{DynamicResource NavHoverBrush}"/>
             <ContentPresenter Margin="2,9" HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter Property="Foreground" Value="{DynamicResource OnAccFgBrush}"/>
+              <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
               <Setter TargetName="Hover" Property="Opacity" Value="1"/>
             </Trigger>
           </ControlTemplate.Triggers>
@@ -164,6 +164,21 @@
   </Style>
 
   <!-- ===================== 标题栏按钮 ===================== -->
+  <Style TargetType="ToolTip">
+    <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ToolTip">
+          <Border Padding="10,6" CornerRadius="{DynamicResource ControlRadius}"
+                  Background="{DynamicResource PanelBrush}" BorderThickness="1"
+                  BorderBrush="{DynamicResource LineHoverBrush}">
+            <ContentPresenter/>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <Style x:Key="CaptionButton" TargetType="Button">
     <Setter Property="Width" Value="46"/>
     <Setter Property="Height" Value="56"/>
@@ -173,20 +188,24 @@
     <Setter Property="Cursor" Value="Arrow"/>
     <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
     <Setter Property="FontSize" Value="10"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentFillBrush}"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Grid>
-            <Border Background="{TemplateBinding Background}"/>
-            <!-- 悬停底色单独一层：直接改 Background 会撞上 TemplateBinding 传进来的
-                 冻结画笔（冻结对象不能动画），所以做成"层 + 透明度过渡"。 -->
-            <Border x:Name="Hover" Opacity="0" Background="{DynamicResource AccBrush}"/>
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Grid Background="Transparent">
+            <Border x:Name="CaptionFace"
+                    CornerRadius="{DynamicResource CaptionRadius}" Background="{TemplateBinding Background}"/>
+            <Border x:Name="Hover" Opacity="0"
+                    CornerRadius="{DynamicResource CaptionRadius}" Background="{TemplateBinding BorderBrush}"/>
+            <ContentPresenter x:Name="Glyph" HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter Property="Foreground" Value="{DynamicResource OnAccFgBrush}"/>
               <Setter TargetName="Hover" Property="Opacity" Value="1"/>
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="Hover" Property="Opacity" Value="0.8"/>
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -194,25 +213,13 @@
     </Setter>
   </Style>
 
-  <!-- 关闭按钮：悬停是 Windows 惯例的 #E81123 红底白叉（两套主题都一样） -->
   <Style x:Key="CaptionCloseButton" TargetType="Button" BasedOn="{StaticResource CaptionButton}">
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="Button">
-          <Grid>
-            <Border Background="{TemplateBinding Background}"/>
-            <Border x:Name="Hover" Opacity="0" Background="#E81123"/>
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-          </Grid>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter Property="Foreground" Value="#FFFFFF"/>
-              <Setter TargetName="Hover" Property="Opacity" Value="1"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
+    <Setter Property="BorderBrush" Value="#E81123"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Foreground" Value="White"/>
+      </Trigger>
+    </Style.Triggers>
   </Style>
 
   <!-- ======================================================================
@@ -442,7 +449,7 @@
     <Style.Triggers>
       <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
         <Setter Property="Template" Value="{StaticResource ConsolePrimary}"/>
-        <Setter Property="Background" Value="{DynamicResource AccBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource AccentFillBrush}"/>
       </DataTrigger>
     </Style.Triggers>
   </Style>
@@ -477,7 +484,7 @@
     <Style.Triggers>
       <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
         <Setter Property="Template" Value="{StaticResource ConsolePrimary}"/>
-        <Setter Property="Background" Value="{DynamicResource AccBrush}"/>
+        <Setter Property="Background" Value="{DynamicResource AccentFillBrush}"/>
       </DataTrigger>
     </Style.Triggers>
   </Style>
@@ -566,7 +573,7 @@
     <Setter Property="MaxWidth" Value="620"/>
     <Style.Triggers>
       <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
-        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
       </DataTrigger>
     </Style.Triggers>
   </Style>
@@ -588,7 +595,7 @@
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Style.Triggers>
       <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
-        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource PanelRadius}"/>
       </DataTrigger>
     </Style.Triggers>
   </Style>
@@ -640,7 +647,7 @@
           </Grid>
           <ControlTemplate.Triggers>
             <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
-              <Setter TargetName="Box" Property="CornerRadius" Value="0"/>
+              <Setter TargetName="Box" Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
             </DataTrigger>
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccGradBrush}"/>
@@ -820,7 +827,7 @@
     <Setter Property="Margin" Value="0,10,0,0"/>
     <Style.Triggers>
       <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
-        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
       </DataTrigger>
     </Style.Triggers>
   </Style>
@@ -845,7 +852,7 @@
         <Setter Property="BorderBrush" Value="{DynamicResource LineHoverBrush}"/>
       </Trigger>
       <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
-        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
       </DataTrigger>
     </Style.Triggers>
   </Style>
@@ -888,7 +895,7 @@
     <Setter Property="Background" Value="{DynamicResource AccSoftBrush}"/>
     <Style.Triggers>
       <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
-        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
       </DataTrigger>
     </Style.Triggers>
   </Style>
@@ -1024,6 +1031,20 @@
        ⚠️ 轨道上的 ToggleButton 必须是**透明覆盖层**：它负责开合下拉，
           视觉全交给下面那个 Border（否则两套边框会互相透出来）。 -->
   <CornerRadius x:Key="SelectItemRadius">7</CornerRadius>
+  <DataTemplate x:Key="AccentOptionTemplate">
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+      <Border Width="22" Height="14" CornerRadius="4" Margin="0,0,7,0"
+              BorderThickness="1" BorderBrush="{DynamicResource LineHoverBrush}" Background="{Binding Swatch}"/>
+      <TextBlock x:Name="OptionLabel" Text="{Binding Label}" VerticalAlignment="Center"/>
+    </StackPanel>
+    <DataTemplate.Triggers>
+      <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ComboBoxItem}, FallbackValue={x:Null}}" Value="{x:Null}">
+        <Setter TargetName="OptionLabel" Property="Foreground" Value="{DynamicResource AccBrush}"/>
+        <Setter TargetName="OptionLabel" Property="FontWeight" Value="SemiBold"/>
+      </DataTrigger>
+    </DataTemplate.Triggers>
+  </DataTemplate>
+
   <Style x:Key="SelectItem" TargetType="ComboBoxItem">
     <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
     <Setter Property="FontSize" Value="11.5"/>
@@ -1074,6 +1095,7 @@
               </ToggleButton.Template>
             </ToggleButton>
             <ContentPresenter Content="{TemplateBinding SelectionBoxItem}"
+                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
                               Margin="11,0,26,0" VerticalAlignment="Center"
                               IsHitTestVisible="False"/>
             <Path Data="M 0,0 L 4,4 L 8,0" Stretch="None" StrokeThickness="1.5"
@@ -1093,12 +1115,12 @@
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="Tag" Value="Survey">
-              <Setter TargetName="Frame" Property="CornerRadius" Value="0"/>
-              <Setter TargetName="Menu" Property="CornerRadius" Value="0"/>
+              <Setter TargetName="Frame" Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
+              <Setter TargetName="Menu" Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
             </Trigger>
             <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
-              <Setter TargetName="Frame" Property="CornerRadius" Value="0"/>
-              <Setter TargetName="Menu" Property="CornerRadius" Value="0"/>
+              <Setter TargetName="Frame" Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
+              <Setter TargetName="Menu" Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
               <Setter TargetName="Menu" Property="Padding" Value="2"/>
             </DataTrigger>
             <Trigger Property="IsMouseOver" Value="True">
@@ -1131,6 +1153,23 @@
     <Setter Property="Foreground" Value="{DynamicResource DimBrush}"/>
   </Style>
 
+  <ControlTemplate x:Key="FieldTemplate" TargetType="TextBox">
+    <Border x:Name="Input" CornerRadius="{DynamicResource SmallRadius}" BorderThickness="{TemplateBinding BorderThickness}"
+            Background="{TemplateBinding Background}"
+            BorderBrush="{TemplateBinding BorderBrush}">
+      <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
+                    VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+      <Trigger Property="Height" Value="30">
+        <Setter TargetName="Input" Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
+      </Trigger>
+      <Trigger Property="IsFocused" Value="True">
+        <Setter Property="BorderBrush" Value="{DynamicResource AccBrush}"/>
+      </Trigger>
+    </ControlTemplate.Triggers>
+  </ControlTemplate>
+
   <Style x:Key="PointInput" TargetType="TextBox">
     <!-- 实测 .fcp input：44×23、字号 11 -->
     <Setter Property="Width" Value="44"/>
@@ -1143,26 +1182,7 @@
     <Setter Property="Foreground" Value="{DynamicResource TxtBrush}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
     <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="TextBox">
-          <Border x:Name="Input" CornerRadius="5" BorderThickness="{TemplateBinding BorderThickness}"
-                  Background="{TemplateBinding Background}"
-                  BorderBrush="{TemplateBinding BorderBrush}">
-            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
-                          VerticalAlignment="Center"/>
-          </Border>
-          <ControlTemplate.Triggers>
-            <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
-              <Setter TargetName="Input" Property="CornerRadius" Value="0"/>
-            </DataTrigger>
-            <Trigger Property="IsFocused" Value="True">
-              <Setter Property="BorderBrush" Value="{DynamicResource AccBrush}"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
+    <Setter Property="Template" Value="{StaticResource FieldTemplate}"/>
   </Style>
   <!-- ======================================================================
        背光页（.kb-tab / .kb-eff / .kb-pure）
@@ -1333,7 +1353,7 @@
         <Setter Property="BorderBrush" Value="{DynamicResource LineHoverBrush}"/>
       </Trigger>
       <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
-        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
       </DataTrigger>
     </Style.Triggers>
   </Style>
@@ -1393,7 +1413,7 @@
     <Setter Property="Padding" Value="11,10"/>
   <Style.Triggers>
       <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
-        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
       </DataTrigger>
     </Style.Triggers>
   </Style>
@@ -1420,7 +1440,7 @@
     <Setter Property="Margin" Value="0,8,0,0"/>
     <Style.Triggers>
       <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
-        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
       </DataTrigger>
     </Style.Triggers>
   </Style>
@@ -1462,7 +1482,7 @@
                   Background="{DynamicResource DimBrush}"/>
           <ControlTemplate.Triggers>
             <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
-              <Setter TargetName="Bd" Property="CornerRadius" Value="0"/>
+              <Setter TargetName="Bd" Property="CornerRadius" Value="{DynamicResource ControlRadius}"/>
             </DataTrigger>
             <Trigger Property="IsMouseOver" Value="True">
               <Setter TargetName="Bd" Property="Opacity" Value="0.8"/>

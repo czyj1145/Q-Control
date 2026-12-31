@@ -373,12 +373,16 @@ public partial class HardwareView : UserControl
         StatValue.Margin = StatSub.Margin = new Thickness(0,2,0,2);
         var summary = Well(totals);
         summary.MinWidth = 125;
-        summary.BorderThickness = new Thickness(2,0,0,0);
+        summary.SetResourceReference(Border.PaddingProperty,"SummaryInset");
+        summary.SetResourceReference(Border.BorderThicknessProperty,"SummaryEdge");
         summary.SetResourceReference(Border.BorderBrushProperty,"OkBrush");
         var identity = Pair(Column(OsTitle,OsRows),summary);
         identity.Margin = new Thickness(13,10,13,10);
         identity.MinHeight = 69;
-        var table = new Border { Child = Column(identity,GroupsHost), Margin = new Thickness(4,4,3,4), BorderThickness = new Thickness(1,2,1,1) };
+        var table = new Border { Child = Column(identity,GroupsHost), Margin = new Thickness(4,4,3,4) };
+        table.SetResourceReference(Border.PaddingProperty,"TableInset");
+        table.SetResourceReference(Border.BorderThicknessProperty,"TableEdge");
+        table.SetResourceReference(Border.CornerRadiusProperty,"PanelRadius");
         table.SetResourceReference(Border.BackgroundProperty,"PanelBrush");
         table.SetResourceReference(Border.BorderBrushProperty,"LineBrush");
         layout.Mount(Column(top,table));
@@ -491,11 +495,14 @@ public partial class HardwareView : UserControl
                 var label = (TextBlock)left.Children[1];
                 label.FontWeight = FontWeights.Bold;
                 label.SetResourceReference(TextBlock.ForegroundProperty,"TxtBrush");
+                band.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
                 band.SetResourceReference(Border.BackgroundProperty,
                     GroupsHost.Children.Count % 2 == 0 ? "PanelBrush" : "Panel2Brush");
             }
             GroupsHost.Children.Add(band);
         }
+        if (GroupsHost.Children.Count > 0 && GroupsHost.Children[^1] is Border last)
+            last.SetResourceReference(Border.CornerRadiusProperty,"TableBottomRadius");
     }
 
     /// <summary>
@@ -599,7 +606,7 @@ public partial class HardwareView : UserControl
         }
         {
             badge.Width = badge.Height = 28;
-            badge.CornerRadius = new CornerRadius(0);
+            badge.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
             fg = color == default ? fg : new SolidColorBrush(color);
             bg = new SolidColorBrush(Color.FromArgb(29,color.R,color.G,color.B));
         }

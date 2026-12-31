@@ -28,23 +28,29 @@
     与主窗口一样用 WindowChrome 无边框，不用 AllowsTransparency —— 后者会关掉
     硬件合成，还会带来 DPI 白边（见 MainWindow.xaml 的注释）。
   -->
-  <WindowChrome.WindowChrome>
-    <WindowChrome CaptionHeight="0" ResizeBorderThickness="0" CornerRadius="0"
-                  GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
-  </WindowChrome.WindowChrome>
-
   <Window.Resources>
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries>
         <loc:SessionThemeDictionary/>
       </ResourceDictionary.MergedDictionaries>
-      <CornerRadius x:Key="SelectItemRadius">0</CornerRadius>
-      <CornerRadius x:Key="DialogCheckRadius">0</CornerRadius>
+      <Style TargetType="TextBox">
+        <Setter Property="Template" Value="{StaticResource FieldTemplate}"/>
+      </Style>
     </ResourceDictionary>
   </Window.Resources>
 
-  <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource AccBrush}"
-          BorderThickness="0,3,0,0" Padding="14">
+  <Border x:Name="GuideFrame" Background="{DynamicResource PanelBrush}"
+          CornerRadius="{DynamicResource PanelRadius}" BorderThickness="{DynamicResource GuideEdge}" Padding="{DynamicResource GuideInset}">
+    <Border.Style>
+      <Style TargetType="Border">
+        <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
+        <Style.Triggers>
+          <Trigger Property="CornerRadius" Value="0">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccBrush}"/>
+          </Trigger>
+        </Style.Triggers>
+      </Style>
+    </Border.Style>
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel>
       <Grid x:Name="DragBar" Background="Transparent" Cursor="SizeAll"
@@ -66,15 +72,15 @@
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
-        <Border x:Name="StepSeg1" Grid.Column="0" Margin="0,0,3,0" CornerRadius="0"
+        <Border x:Name="StepSeg1" Grid.Column="0" Margin="0,0,3,0" CornerRadius="{DynamicResource SmallRadius}"
                 Background="{DynamicResource LineBrush}"/>
-        <Border x:Name="StepSeg2" Grid.Column="1" Margin="0,0,3,0" CornerRadius="0"
+        <Border x:Name="StepSeg2" Grid.Column="1" Margin="0,0,3,0" CornerRadius="{DynamicResource SmallRadius}"
                 Background="{DynamicResource LineBrush}"/>
-        <Border x:Name="StepSeg3" Grid.Column="2" Margin="0,0,3,0" CornerRadius="0"
+        <Border x:Name="StepSeg3" Grid.Column="2" Margin="0,0,3,0" CornerRadius="{DynamicResource SmallRadius}"
                 Background="{DynamicResource LineBrush}"/>
-        <Border x:Name="StepSeg4" Grid.Column="3" Margin="0,0,3,0" CornerRadius="0"
+        <Border x:Name="StepSeg4" Grid.Column="3" Margin="0,0,3,0" CornerRadius="{DynamicResource SmallRadius}"
                 Background="{DynamicResource LineBrush}"/>
-        <Border x:Name="StepSeg5" Grid.Column="4" CornerRadius="0"
+        <Border x:Name="StepSeg5" Grid.Column="4" CornerRadius="{DynamicResource SmallRadius}"
                 Background="{DynamicResource LineBrush}"/>
       </Grid>
 

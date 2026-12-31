@@ -50,6 +50,7 @@ internal sealed partial class GuideWindow : Window
     {
         InitializeComponent();
         UiTheme.AttachPalette(this);
+        UiTheme.FrameWindow(this, GuideFrame);
         _view = view;
         _segs = [StepSeg1, StepSeg2, StepSeg3, StepSeg4, StepSeg5];
         FillHardwareChoices();

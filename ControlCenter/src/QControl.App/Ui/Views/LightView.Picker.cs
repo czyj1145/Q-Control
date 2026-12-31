@@ -132,6 +132,17 @@ public partial class LightView
         actions.Margin=new Thickness(0,14,0,0);
         var frame=new Border { Child=Column(title,field,hue,inputs,actions),Padding=new Thickness(16),
             BorderThickness=new Thickness(1),Background=(Brush)FindResource("Panel2Brush"),BorderBrush=(Brush)FindResource("LineBrush") };
+        UiTheme.AttachPalette(dialog);
+        frame.SetResourceReference(Border.CornerRadiusProperty,"PanelRadius");
+        sample.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
+        tick.SetResourceReference(Border.CornerRadiusProperty,"SmallRadius");
+        if (UiTheme.Rounded)
+        {
+            dialog.AllowsTransparency = true;
+            dialog.Background = Brushes.Transparent;
+            field.Clip = new RectangleGeometry(new Rect(0,0,width,height),10,10);
+            hue.Clip = new RectangleGeometry(new Rect(0,0,width,20),6,6);
+        }
         dialog.Content=frame;
         ok.Template=(ControlTemplate)FindResource("ConsolePrimary");
         cancel.Template=(ControlTemplate)FindResource("ConsoleButton");

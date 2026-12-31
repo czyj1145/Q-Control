@@ -46,18 +46,15 @@ internal static class OsdCard
     private const int CardMinW = 250;
     private const int CardPadX = 18;
     private const int BarW = 4;
-    private const int BarInset = 0;
     private const int Gap = 13;
     private const int Badge = 40;
-    private const int BadgeR = 0;
-    private const int CardR = 0;
     private const float TitleSz = 21f;
     private const float SubSz = 13.5f;
 
     /// <summary>底板不透明度。配色在 <see cref="OsdPalette"/>，这里只管"要不要透"。</summary>
     private const byte BgAlpha = 255;
 
-    public static CardBitmap Render(OsdSpec spec, float scale, OsdPalette pal)
+    public static CardBitmap Render(OsdSpec spec, float scale, OsdPalette pal, bool rounded = false)
     {
         var s = scale <= 0 ? 1f : scale;
         var title = spec.Title ?? "";
@@ -100,21 +97,19 @@ internal static class OsdCard
         //    浅色下更脏（风扇/狂暴两张直接变粉红）。类别只由竖条 + 徽章 + 副标题色表达。
         var top = (pal.BgTop.R, pal.BgTop.G, pal.BgTop.B, BgAlpha);
         var bottom = (pal.BgBottom.R, pal.BgBottom.G, pal.BgBottom.B, BgAlpha);
-        c.FillRoundedGradient(0, 0, w, h, CardR * s, top, bottom);
+        var radius = rounded ? 16 * s : 0f;
+        c.FillRoundedGradient(0, 0, w, h, radius, top, bottom);
 
-        // ---- 左侧强调竖条（比卡片矮，读起来像"标记"而不是"边框"）----
-        var barInset = BarInset * s;
-        c.FillRounded((int)MathF.Round(stripeX), (int)MathF.Round(barInset),
-                      Math.Max(1, (int)MathF.Round(BarW * s)),
-                      Math.Max(1, (int)MathF.Round(h - 2 * barInset)),
-                      0f, accent.R, accent.G, accent.B, 255);
+        if (!rounded)
+            c.FillRounded(0, 0, Math.Max(1, (int)MathF.Round(BarW * s)), h,
+                          0f, accent.R, accent.G, accent.B, 255);
 
         // ---- 图标徽章 ----
         var badgeBox = new RectangleF(badgeX, (h - badge) / 2f, badge, badge);
         c.FillRounded((int)MathF.Round(badgeBox.X), (int)MathF.Round(badgeBox.Y),
                       Math.Max(1, (int)MathF.Round(badgeBox.Width)),
                       Math.Max(1, (int)MathF.Round(badgeBox.Height)),
-                      BadgeR * s, accent.R, accent.G, accent.B, pal.BadgeAlpha);
+                      rounded ? 12 * s : 0f, accent.R, accent.G, accent.B, pal.BadgeAlpha);
         DrawIcon(c, spec.Kind, badgeBox, s, accent, badgeSolid, level);
 
         // 麦克风静音 / 摄像头关闭：压一条斜杠 —— 这两个图标的"禁用"含义在系统 UI 里是通用语言，
@@ -140,19 +135,22 @@ internal static class OsdCard
             DrawText(c, sub, SubSz * s, textX, h * 0.5f + 13.5f * s, sh, fg2);
 
         // ---- 1px 内描边（暗色是极淡的高光，浅色是界面那条分割线）----
-        c.StrokeRounded(0, 0, w, h, 0f,
+        c.StrokeRounded(0, 0, w, h, radius,
                         pal.Edge.R, pal.Edge.G, pal.Edge.B, pal.EdgeAlpha);
 
-        for (int i = 0; i < 5; i++)
+        if (!rounded)
         {
-            float x = w - (8 + 5*i)*s;
-            c.StrokeLine(new PointF(x,5*s),new PointF(x-3*s,10*s),
-                         2*s,accent.R,accent.G,accent.B,220);
+            for (int i = 0; i < 5; i++)
+            {
+                float x = w - (8 + 5*i)*s;
+                c.StrokeLine(new PointF(x,5*s),new PointF(x-3*s,10*s),
+                             2*s,accent.R,accent.G,accent.B,220);
+            }
+            c.StrokeLine(new PointF(w-22*s,h-2*s),new PointF(w-2*s,h-2*s),
+                         2*s,accent.R,accent.G,accent.B,255);
+            c.StrokeLine(new PointF(w-2*s,h-12*s),new PointF(w-2*s,h-2*s),
+                         2*s,accent.R,accent.G,accent.B,255);
         }
-        c.StrokeLine(new PointF(w-22*s,h-2*s),new PointF(w-2*s,h-2*s),
-                     2*s,accent.R,accent.G,accent.B,255);
-        c.StrokeLine(new PointF(w-2*s,h-12*s),new PointF(w-2*s,h-2*s),
-                     2*s,accent.R,accent.G,accent.B,255);
         return new CardBitmap(w, h, c.Buffer);
     }
 

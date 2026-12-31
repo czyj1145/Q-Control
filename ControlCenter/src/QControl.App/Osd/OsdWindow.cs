@@ -93,6 +93,8 @@ internal sealed class OsdWindow : IDisposable
     /// 切完主题立刻按 FN，出来的就是新色。空 = 暗色（与界面默认一致）。
     /// </summary>
     public Func<string?>? ThemeToken { get; set; }
+    public Func<bool>? Rounded { get; set; }
+    private bool _lastRounded;
 
     /// <summary>
     /// 提示条归属模式（`presets.ui.osd_mode`，2026-12-12 起五选一）：
@@ -326,7 +328,8 @@ internal sealed class OsdWindow : IDisposable
 
         try
         {
-            var card = OsdCard.Render(spec, _scale, ResolvePalette());
+            var palette = ResolvePalette();
+            var card = OsdCard.Render(spec, _scale, palette, _lastRounded);
             _bitmap = card;
             _cardW = card.W;
             _cardH = card.H;
@@ -367,6 +370,7 @@ internal sealed class OsdWindow : IDisposable
         try
         {
             _lastPalette = OsdPalette.Resolve(ThemeToken?.Invoke());
+            _lastRounded = Rounded?.Invoke() == true;
         }
         catch
         {

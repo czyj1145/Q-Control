@@ -373,8 +373,7 @@ public partial class AboutView
         if (border is null) UpdateRow.ClearValue(Border.BorderBrushProperty);
         else UpdateRow.SetResourceReference(Border.BorderBrushProperty, border);
 
-        if (background is null) UpdateRow.ClearValue(Border.BackgroundProperty);
-        else UpdateRow.SetResourceReference(Border.BackgroundProperty, background);
+        UpdateRow.SetResourceReference(Border.BackgroundProperty, background ?? "Panel2Brush");
 
         UpdateButton.Style = (Style)FindResource(accentButton ? "MiniButtonAccent" : "MiniButton");
     }

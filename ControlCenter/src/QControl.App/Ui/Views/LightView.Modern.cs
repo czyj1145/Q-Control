@@ -76,18 +76,21 @@ public partial class LightView
             private readonly SolidColorBrush _edge = new();
             internal readonly Pen Outline;
             private bool _selected, _lit;
+            private Color _base;
 
             internal ZonePaint() => Outline = new Pen(_edge,1);
 
             internal void Set(bool power,bool selected,Color color)
             {
-                if (Ink.Color == color && _selected == selected && _lit == power) return;
+                var surface = UiTheme.EffectivePalette.Panel;
+                if (Ink.Color == color && _selected == selected && _lit == power && _base == surface) return;
+                _base = surface;
                 _selected = selected;
                 _lit = power;
                 Ink.Color = color;
                 // 直接合成键面和边线，避免每个键帽分别建立四层透明绘图。
                 byte Mix(int dark,byte channel) => (byte)(power ? (dark*4 + channel)/5 : dark);
-                Face.Color = Color.FromRgb(Mix(19,color.R),Mix(25,color.G),Mix(36,color.B));
+                Face.Color = Color.FromRgb(Mix(surface.R,color.R),Mix(surface.G,color.G),Mix(surface.B,color.B));
                 _edge.Color = Color.FromArgb((byte)(selected ? 230 : 160),color.R,color.G,color.B);
             }
         }
@@ -129,7 +132,9 @@ public partial class LightView
 
         protected override void OnRender(DrawingContext dc)
         {
-            dc.DrawRectangle((Brush)FindResource("BgBrush"), new Pen((Brush)FindResource("LineBrush"),1),new Rect(RenderSize));
+            var radius = UiTheme.Rounded ? 10 : 0;
+            dc.DrawRoundedRectangle((Brush)FindResource("BgBrush"), new Pen((Brush)FindResource("LineBrush"),1),
+                new Rect(RenderSize),radius,radius);
             if (_paints.Length == 0) return;
             if (_owner._activeExtra is { } name)
             {
@@ -153,15 +158,17 @@ public partial class LightView
                 var paint = _paints[zone];
                 var rect = new Rect(Inset+i%Columns*dx,Inset+i/Columns*dy,dx-5,dy-5);
                 var text = new FormattedText(Keys[i],CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                    KeyFont,Math.Clamp(dx/4,10,13),paint.Ink,dpi);
-                dc.DrawRectangle(paint.Face,paint.Outline,rect);
+                    KeyFont,Math.Clamp(dx/4,10,13),UiTheme.Palette == UiPalette.Light ? (Brush)FindResource("TxtBrush") : paint.Ink,dpi);
+                dc.DrawRoundedRectangle(paint.Face,paint.Outline,rect,radius * .4,radius * .4);
                 dc.DrawText(text,new Point(rect.X+(rect.Width-text.Width)/2,rect.Y+(rect.Height-text.Height)/2));
             }
         }
 
         private static void DrawLid(DrawingContext dc,Brush lamp)
         {
-            var shell = new LinearGradientBrush(Color.FromRgb(48,58,73),Color.FromRgb(16,21,30),90);
+            var shell = UiTheme.Palette == UiPalette.Light
+                ? new LinearGradientBrush(UiTheme.EffectivePalette.Panel,UiTheme.EffectivePalette.RingTrack,90)
+                : new LinearGradientBrush(Color.FromRgb(48,58,73),Color.FromRgb(16,21,30),90);
             dc.DrawGeometry(shell,new Pen(Brushes.SlateGray,1),Geometry.Parse("M266 16H594L606 28V174H254V28Z"));
             var pen = new Pen(lamp,22) { StartLineCap=PenLineCap.Round, EndLineCap=PenLineCap.Round };
             dc.DrawEllipse(null,pen,new Point(425,87),44,44);
@@ -171,7 +178,10 @@ public partial class LightView
         private static void DrawRear(DrawingContext dc,Brush lamp)
         {
             var edge = new Pen(Brushes.DimGray,1);
-            var shell = new LinearGradientBrush(Color.FromRgb(63,65,71),Color.FromRgb(20,21,25),90);
+            var port = UiTheme.Palette == UiPalette.Light ? Brushes.SlateGray : Brushes.Black;
+            var shell = UiTheme.Palette == UiPalette.Light
+                ? new LinearGradientBrush(UiTheme.EffectivePalette.Panel,UiTheme.EffectivePalette.RingTrack,90)
+                : new LinearGradientBrush(Color.FromRgb(63,65,71),Color.FromRgb(20,21,25),90);
             dc.DrawGeometry(shell,edge,Geometry.Parse("M14 87Q10 71 28 71H832Q850 71 846 87L830 125Q827 131 816 131H44Q33 131 30 125Z"));
             dc.DrawGeometry(shell,edge,Geometry.Parse("M295 84H565L609 128H251Z"));
             var vent = Geometry.Parse("M29 92H258L227 122H48Q40 122 38 116Z");
@@ -180,7 +190,7 @@ public partial class LightView
             foreach (var direction in new[] { 1,-1 })
             {
                 dc.PushTransform(new ScaleTransform(direction,1,430,0));
-                dc.DrawGeometry(Brushes.Black,edge,vent);
+                dc.DrawGeometry(port,edge,vent);
                 dc.PushClip(vent);
                 for (int x=14; x<260; x+=29)
                 {
@@ -194,11 +204,11 @@ public partial class LightView
                 dc.DrawGeometry(null,new Pen(lamp,3.6),strip);
                 dc.Pop();
             }
-            dc.DrawEllipse(Brushes.Black,edge,new Point(317,106),9,9);
+            dc.DrawEllipse(port,edge,new Point(317,106),9,9);
             dc.DrawEllipse(Brushes.Gray,null,new Point(317,106),3,3);
-            dc.DrawGeometry(Brushes.Black,edge,Geometry.Parse("M358 97H389V116H381V121H366V116H358Z M415 100H447V108L442 113H420L415 108Z"));
-            dc.DrawRoundedRectangle(Brushes.Black,edge,new Rect(473,103,21,7),3,3);
-            dc.DrawRoundedRectangle(Brushes.Black,edge,new Rect(518,100,20,13),2,2);
+            dc.DrawGeometry(port,edge,Geometry.Parse("M358 97H389V116H381V121H366V116H358Z M415 100H447V108L442 113H420L415 108Z"));
+            dc.DrawRoundedRectangle(port,edge,new Rect(473,103,21,7),3,3);
+            dc.DrawRoundedRectangle(port,edge,new Rect(518,100,20,13),2,2);
         }
     }
 }

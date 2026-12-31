@@ -35,6 +35,7 @@ internal sealed class ConsoleOverview : UserControl
                 element.InvalidateVisual();
             foreach (var child in LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>()) Redraw(child);
         }
+        _modernDashboard.UpdateHeaderClip();
         Redraw(this);
     }
 
@@ -113,6 +114,18 @@ internal sealed class ConsoleOverview : UserControl
         private FanCurveStateDto? _fans;
         private readonly Dictionary<Button,TextBlock> _captions = new();
         private readonly Dictionary<Button,string> _keys = new();
+        private readonly Grid _header;
+
+        internal void UpdateHeaderClip()
+        {
+            var w = _header.ActualWidth;
+            var h = _header.ActualHeight;
+            _header.Clip = UiTheme.Rounded
+                ? new RectangleGeometry(new Rect(_header.RenderSize),16,16)
+                : new PathGeometry([new PathFigure(new Point(),[new PolyLineSegment(
+                    [new Point(w-18,0),new Point(w,18),new Point(w,h),new Point(0,h)],false)],true)]);
+        }
+
         private readonly SignalBackdrop _wave = new();
         private readonly TextBlock _fanSource = Note("");
         private readonly TextBlock _state = Note("");
@@ -132,7 +145,7 @@ internal sealed class ConsoleOverview : UserControl
         private long _backlightDeadline;
         private readonly bool _backlightWritable;
         private readonly Readout[] _metrics = Enumerable.Range(0,9).Select(i =>
-            new Readout(i,new[]{"Ok2Brush","ConsoleViolet","WarnBrush","ConsoleViolet","ConsoleSky","WarnBrush","OkBrush","AccBrush","ConsoleViolet"}[i])).ToArray();
+            new Readout(i,new[]{"CpuFanBarBrush","GpuMeterBrush","WarnBrush","ConsoleViolet","ConsoleSky","WarnBrush","OkBrush","AccBrush","ConsoleViolet"}[i])).ToArray();
 
         private sealed class Readout : Grid
         {
@@ -163,6 +176,8 @@ internal sealed class ConsoleOverview : UserControl
                 _bar.Margin = new Thickness(8,0,8,0);
                 if (slot < 3)
                 {
+                    if (slot < 2)
+                        _value.SetResourceReference(TextBlock.ForegroundProperty, slot == 0 ? "CpuFanTextBrush" : "GpuFanTextBrush");
                     _value.FontSize = 17;
                     _value.FontWeight = _label.FontWeight = FontWeights.Bold;
                     _duty.SetResourceReference(TextBlock.ForegroundProperty,accent);
@@ -288,11 +303,11 @@ internal sealed class ConsoleOverview : UserControl
             _owner = owner;
             _api = owner._api;
             _backlightWritable = _api.BacklightWritable;
-            _cpu = new Meter(owner, "CPU", "AccBrush");
-            _gpu = new Meter(owner, "GPU", "ConsoleViolet");
+            _cpu = new Meter(owner, "CPU", "CpuMeterBrush");
+            _gpu = new Meter(owner, "GPU", "GpuMeterBrush");
             _mode.FontSize = 33;
             _mode.RenderTransformOrigin = new Point(.5,.5);
-            _mode.RenderTransform = new SkewTransform(-7,0);
+            _mode.SetResourceReference(UIElement.RenderTransformProperty,"ModeSlant");
             _mode.FontWeight = FontWeights.Black;
             _mode.HorizontalAlignment = _plan.HorizontalAlignment = HorizontalAlignment.Center;
             _mode.SetResourceReference(TextBlock.ForegroundProperty,"TxtBrush");
@@ -312,9 +327,11 @@ internal sealed class ConsoleOverview : UserControl
             var bezel = new Border { Child=_modes, Padding=new Thickness(4), BorderThickness=new Thickness(1),
                 MaxWidth=224, Margin=new Thickness(4,12,4,3) };
             bezel.SetResourceReference(Border.BorderBrushProperty,"LineBrush");
+            bezel.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
             bezel.SetResourceReference(Border.BackgroundProperty,"BgBrush");
             EcBlockUi.ShadeCard(bezel,_modes);
             _mode.Margin = new Thickness(0,3,0,0);
+            _profileName.SetResourceReference(UIElement.VisibilityProperty,"Decoration");
             _profileName.Margin = new Thickness(0);
             _profileName.FontSize = 12;
             _profileName.FontWeight = FontWeights.Bold;
@@ -327,7 +344,7 @@ internal sealed class ConsoleOverview : UserControl
             _profileName.HorizontalAlignment = HorizontalAlignment.Center;
             _profileName.SetResourceReference(TextBlock.ForegroundProperty,"AccBrush");
             profile.VerticalAlignment = VerticalAlignment.Center;
-            var top = Row((1,_cpu),(.90,Ec(profile,trusted)),(1,_gpu));
+            var top = _header = Row((1,_cpu),(.90,Ec(profile,trusted)),(1,_gpu));
             top.SizeChanged += (_,e) =>
             {
                 if (e.WidthChanged) _mode.FontSize = Math.Clamp(Math.Round(e.NewSize.Width * .0295),26,38);
@@ -336,13 +353,7 @@ internal sealed class ConsoleOverview : UserControl
             top.Margin = CardMargin;
             Grid.SetColumnSpan(_wave,3);
             top.Children.Insert(0,_wave);
-            top.SizeChanged += (_,_) =>
-            {
-                var w = top.ActualWidth;
-                var h = top.ActualHeight;
-                top.Clip = new PathGeometry([new PathFigure(new Point(),[new PolyLineSegment(
-                    [new Point(w-18,0),new Point(w,18),new Point(w,h),new Point(0,h)],false)],true)]);
-            };
+            top.SizeChanged += (_,_) => UpdateHeaderClip();
             _fan = ActionButton(Loc.T("最大转速"),ToggleFan);
             _backlight = ActionButton(Loc.T("键盘背光"),null);
             _backlight.Click += (_,_) =>
@@ -535,6 +546,7 @@ internal sealed class ConsoleOverview : UserControl
             var barcode = new System.Windows.Shapes.Path { Data=Geometry.Parse(
                 "M0,0V12 M3,0V12 M5,0V12 M9,0V12 M14,0V12 M16,0V12 M19,0V12 M26,0V12 M30,0V12 M32,0V12 M36,0V12 M39,0V12 M43,0V12 M47,0V12"),
                 Margin = new Thickness(0,0,9,0), VerticalAlignment=VerticalAlignment.Center, Opacity=.7 };
+            barcode.SetResourceReference(UIElement.VisibilityProperty,"Decoration");
             barcode.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,"DimBrush");
             var log = UiKit.Icon(Icons.Log,15);
             log.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,"DimBrush");
@@ -1014,7 +1026,7 @@ internal sealed class ConsoleOverview : UserControl
                 var active = (Brush)FindResource(ColorKey);
                 var track = (Brush)FindResource("ConsoleTrack");
                 dc.DrawEllipse(null,new Pen(track,7),new Point(56,56),45,45);
-                dc.DrawGeometry(null,new Pen(active,1.3),Ticks);
+                if (!UiTheme.Rounded) dc.DrawGeometry(null,new Pen(active,1.3),Ticks);
                 if (_value == 0) return;
                 var arc = new StreamGeometry();
                 using (var path = arc.Open())
@@ -1023,7 +1035,9 @@ internal sealed class ConsoleOverview : UserControl
                     for (var i=1;i<=_value;i++) path.LineTo(Polar(i,45),true,true);
                 }
                 arc.Freeze();
-                dc.DrawGeometry(null,new Pen(active,7),arc);
+                var pen = new Pen(active,7);
+                if (UiTheme.Rounded) pen.StartLineCap = pen.EndLineCap = PenLineCap.Round;
+                dc.DrawGeometry(null,pen,arc);
             }
         }
 
@@ -1051,9 +1065,10 @@ internal sealed class ConsoleOverview : UserControl
                 var on = (Brush)FindResource(ColorKey);
                 var off = (Brush)FindResource(HighContrast ? "ConsoleTrack" : "RingTrackBrush");
                 _lit = LitCount;
+                var radius = UiTheme.Rounded ? 3 : 0;
                 for (var x = 0; x < ActualWidth; x += 8)
-                    dc.DrawRectangle(x < _lit * 8 ? on : off, null,
-                        new Rect(x,0,Math.Min(6,ActualWidth-x),ActualHeight));
+                    dc.DrawRoundedRectangle(x < _lit * 8 ? on : off, null,
+                        new Rect(x,0,Math.Min(6,ActualWidth-x),ActualHeight),radius,radius);
             }
         }
 
@@ -1061,7 +1076,7 @@ internal sealed class ConsoleOverview : UserControl
         {
             private int _profile;
             private WriteableBitmap? _image;
-            private (Size Size, double Dpi, bool Light, int Profile) _imageKey;
+            private (Size Size, double Dpi, bool Light, int Profile, string Accent) _imageKey;
 
             // 逐列计算折线覆盖率。先合成 32 条线，再乘纵向渐隐，避免交点过亮。
             private void PaintWaves(WriteableBitmap image,
@@ -1074,9 +1089,8 @@ internal sealed class ConsoleOverview : UserControl
                 Span<double> y = stackalloc double[32];
                 Span<double> slope = stackalloc double[32];
                 Span<double> radius = stackalloc double[32];
-                var start = light ? Color.FromRgb(37,120,155) : Color.FromRgb(129,196,221);
-                var mid = light ? Color.FromRgb(98,116,154) : Color.FromRgb(195,199,177);
-                var stop = light ? Color.FromRgb(117,72,184) : Color.FromRgb(185,168,226);
+                var start = ((SolidColorBrush)FindResource("CpuMeterBrush")).Color;
+                var stop = ((SolidColorBrush)FindResource("GpuMeterBrush")).Color;
                 double fade = light ? .25 : .54;
                 image.Lock();
                 try
@@ -1117,11 +1131,9 @@ internal sealed class ConsoleOverview : UserControl
                                     a += (int)((255-a)*coverage*opacity+.5);
                                 }
                             }
-                            var color = x<.5 ? start : mid;
-                            var next = x<.5 ? mid : stop;
-                            double t = x<.5 ? 2*x : 2*x-1;
+                            double t = x * x * (3 - 2 * x);
                             int Blend(byte a,byte b) => (int)(a+(b-a)*t+.5);
-                            int r = Blend(color.R,next.R), g = Blend(color.G,next.G), b = Blend(color.B,next.B);
+                            int r = Blend(start.R,stop.R), g = Blend(start.G,stop.G), b = Blend(start.B,stop.B);
                             for (int row=0;row<rows;row++)
                             {
                                 ref int pixel = ref pixels[row*count+col];
@@ -1161,25 +1173,54 @@ internal sealed class ConsoleOverview : UserControl
                 var w = ActualWidth;
                 var h = ActualHeight;
                 if (w <= 0 || h <= 0) return;
-                var grid = new Pen((Brush)FindResource("LineBrush"),1);
-                dc.PushOpacity(.42);
-                for (var x=0;x<w;x+=22) dc.DrawLine(grid,new Point(x,0),new Point(x,h));
-                for (var y=0;y<h;y+=22) dc.DrawLine(grid,new Point(0,y),new Point(w,y));
-                dc.Pop();
-                var sky = ((SolidColorBrush)FindResource("AccBrush")).Color;
+                if (!UiTheme.Rounded)
+                {
+                    var grid = new Pen((Brush)FindResource("LineBrush"),1);
+                    dc.PushOpacity(.42);
+                    for (var x=0;x<w;x+=22) dc.DrawLine(grid,new Point(x,0),new Point(x,h));
+                    for (var y=0;y<h;y+=22) dc.DrawLine(grid,new Point(0,y),new Point(w,y));
+                    dc.Pop();
+                }
+                var themed = UiTheme.Palette != UiTheme.EffectivePalette;
+                var sky = ((SolidColorBrush)FindResource(themed ? "AccentFillBrush" : "AccBrush")).Color;
                 var violet = ((SolidColorBrush)FindResource("Acc2Brush")).Color;
-                var tint = new LinearGradientBrush(Color.FromArgb(22,sky.R,sky.G,sky.B),
-                    Color.FromArgb(24,violet.R,violet.G,violet.B),0.0);
-                tint.GradientStops.Add(new GradientStop(Colors.Transparent,.45));
-                dc.DrawRectangle(tint,null,new Rect(RenderSize));
-                var stripe = new Pen((Brush)FindResource("Acc2Brush"),3.5);
-                for (int i=0;i<8;i++) dc.DrawLine(stripe,new Point(w-82+i*7,5),new Point(w-79+i*7,0));
+                if (themed && UiTheme.Palette == UiPalette.Light && !UiTheme.EffectivePalette.Graphite)
+                {
+                    // 两个仪表各自带一点底光，中央模式标题区留白。
+                    void GaugeGlow(double x, Color color)
+                    {
+                        var center = new Point(x, .52);
+                        var glow = new RadialGradientBrush
+                        {
+                            Center = center, GradientOrigin = center, RadiusX = .27, RadiusY = .85
+                        };
+                        color.A = 38;
+                        glow.GradientStops.Add(new GradientStop(color, 0));
+                        color.A = 0;
+                        glow.GradientStops.Add(new GradientStop(color, 1));
+                        dc.DrawRectangle(glow, null, new Rect(RenderSize));
+                    }
+                    GaugeGlow(.075, sky);
+                    GaugeGlow(.73, violet);
+                }
+                else if (!themed)
+                {
+                    var tint = new LinearGradientBrush(Color.FromArgb(22,sky.R,sky.G,sky.B),
+                        Color.FromArgb(24,violet.R,violet.G,violet.B),0.0);
+                    tint.GradientStops.Add(new GradientStop(Colors.Transparent,.45));
+                    dc.DrawRectangle(tint,null,new Rect(RenderSize));
+                }
+                if (!UiTheme.Rounded)
+                {
+                    var stripe = new Pen((Brush)FindResource("Acc2Brush"),3.5);
+                    for (int i=0;i<8;i++) dc.DrawLine(stripe,new Point(w-82+i*7,5),new Point(w-79+i*7,0));
+                }
 
                 var light = UiTheme.Palette == UiPalette.Light;
                 var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
                 // 超大窗口按像素预算限制背景缓存，不改变控件和读数的分辨率。
                 scale = Math.Min(scale,Math.Sqrt(1048576/(w*h*.61)));
-                var key = (RenderSize,scale,light,_profile);
+                var key = (RenderSize,scale,light,_profile,UiTheme.Accent.Key);
                 int offset = (int)(h*(light ? .4 : .54)*scale);
                 if (_image == null || _imageKey != key)
                 {

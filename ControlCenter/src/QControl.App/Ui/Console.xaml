@@ -6,7 +6,8 @@
   <Style x:Key="ConsolePanel" TargetType="Border">
     <Setter Property="Background" Value="{DynamicResource PanelBrush}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
-    <Setter Property="BorderThickness" Value="1,0,1,1"/>
+    <Setter Property="CornerRadius" Value="{DynamicResource PanelRadius}"/>
+    <Setter Property="BorderThickness" Value="{DynamicResource PanelEdge}"/>
     <Style.Triggers>
       <Trigger Property="IsMouseOver" Value="True">
         <Setter Property="BorderBrush" Value="{DynamicResource LineHoverBrush}"/>
@@ -14,10 +15,11 @@
     </Style.Triggers>
   </Style>
   <Style x:Key="ConsoleBadge" TargetType="Border">
-    <Setter Property="Padding" Value="7,0"/>
+    <Setter Property="Padding" Value="{DynamicResource BadgeInset}"/>
     <Setter Property="VerticalAlignment" Value="Center"/>
     <Setter Property="MinHeight" Value="24"/>
-    <Setter Property="BorderThickness" Value="3,0,0,0"/>
+    <Setter Property="CornerRadius" Value="{DynamicResource BadgeRadius}"/>
+    <Setter Property="BorderThickness" Value="{DynamicResource BadgeEdge}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource AccBrush}"/>
     <Setter Property="Background" Value="{DynamicResource AccSoftBrush}"/>
     <Style.Triggers>
@@ -28,8 +30,9 @@
   </Style>
 
   <ControlTemplate x:Key="ConsoleProgress" TargetType="ProgressBar">
-    <Grid x:Name="PART_Track" Background="{DynamicResource RingTrackBrush}">
-      <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}"/>
+    <Grid x:Name="PART_Track">
+      <Border CornerRadius="{DynamicResource SmallRadius}" Background="{DynamicResource RingTrackBrush}"/>
+      <Border CornerRadius="{DynamicResource SmallRadius}" x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}"/>
     </Grid>
   </ControlTemplate>
 
@@ -49,7 +52,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="ctrl:CardButton">
-          <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderThickness="0,0,0,2"
+          <Border CornerRadius="{DynamicResource SmallRadius}" x:Name="Frame" Background="{TemplateBinding Background}" BorderThickness="0,0,0,2"
                   BorderBrush="Transparent"/>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
@@ -65,11 +68,11 @@
   </Style>
 
   <ControlTemplate x:Key="ConsoleNavigation" TargetType="ToggleButton">
-    <ctrl:CutCornerBorder MaxHeight="52" Margin="0,1.25">
+    <ctrl:CutCornerBorder CornerRadius="{DynamicResource ControlRadius}" MaxHeight="52" Margin="0,1.25">
       <Grid Background="Transparent">
         <Border x:Name="Surface" Background="Transparent"/>
         <ContentPresenter HorizontalAlignment="Left" Margin="12,0,0,0" VerticalAlignment="Center"/>
-        <Rectangle x:Name="Marker" Fill="{DynamicResource BgBrush}" Visibility="Collapsed"
+        <Rectangle RadiusX="{DynamicResource DotRadius}" RadiusY="{DynamicResource DotRadius}" x:Name="Marker" Fill="{DynamicResource OnAccFgBrush}" Visibility="Collapsed"
                    Width="6" Height="6" HorizontalAlignment="Right" Margin="0,0,13,0">
           <Rectangle.RenderTransform><RotateTransform Angle="45" CenterX="3" CenterY="3"/></Rectangle.RenderTransform>
         </Rectangle>
@@ -80,8 +83,8 @@
         <Setter TargetName="Surface" Property="Background" Value="{DynamicResource Panel2Brush}"/>
       </Trigger>
       <Trigger Property="IsChecked" Value="True">
-        <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AccBrush}"/>
-        <Setter Property="Foreground" Value="{DynamicResource BgBrush}"/>
+        <Setter TargetName="Surface" Property="Background" Value="{DynamicResource AccentFillBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource OnAccFgBrush}"/>
         <Setter TargetName="Marker" Property="Visibility" Value="Visible"/>
       </Trigger>
     </ControlTemplate.Triggers>
@@ -104,33 +107,33 @@
 
   <ControlTemplate x:Key="ConsoleStatusPreview" TargetType="Button">
     <Grid>
-      <Border Background="{DynamicResource Panel2Brush}" BorderBrush="{DynamicResource LineBrush}"
+      <Border CornerRadius="{DynamicResource ControlRadius}" Background="{DynamicResource Panel2Brush}" BorderBrush="{DynamicResource LineBrush}"
               BorderThickness="1" Padding="{TemplateBinding Padding}">
         <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Left"/>
       </Border>
-      <Border x:Name="Veil" Style="{StaticResource ShortcutVeil}"/>
+      <Border CornerRadius="{DynamicResource ControlRadius}" x:Name="Veil" Style="{StaticResource ShortcutVeil}"/>
     </Grid>
   </ControlTemplate>
 
   <ControlTemplate x:Key="ConsoleShortcut" TargetType="Button">
-    <ctrl:CutCornerBorder>
+    <ctrl:CutCornerBorder CornerRadius="{DynamicResource ControlRadius}">
       <Grid>
-        <Border x:Name="Tile" Background="{DynamicResource Panel2Brush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"/>
-        <Border x:Name="Tint" Background="{TemplateBinding BorderBrush}" Opacity="0"/>
-        <Border x:Name="Keyline" BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}" Opacity="0"/>
+        <Border CornerRadius="{DynamicResource ControlRadius}" x:Name="Tile" Background="{DynamicResource Panel2Brush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"/>
+        <Border x:Name="Tint" Background="{TemplateBinding BorderBrush}" Opacity="{DynamicResource ShortcutTint}"/>
+        <Border CornerRadius="{DynamicResource ControlRadius}" x:Name="Keyline" BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}" Opacity="0"/>
         <Border x:Name="Stripe" Background="{TemplateBinding BorderBrush}" Width="2" HorizontalAlignment="Left" Visibility="Collapsed"/>
-        <Rectangle x:Name="Marker" Fill="{TemplateBinding BorderBrush}" Width="6" Height="6" Margin="0,9,9,0"
+        <Rectangle RadiusX="{DynamicResource DotRadius}" RadiusY="{DynamicResource DotRadius}" x:Name="Marker" Fill="{TemplateBinding BorderBrush}" Width="6" Height="6" Margin="0,9,9,0"
                    HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed">
           <Rectangle.RenderTransform><RotateTransform Angle="45" CenterX="3" CenterY="3"/></Rectangle.RenderTransform>
         </Rectangle>
         <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Left" Margin="{TemplateBinding Padding}"/>
-        <Border x:Name="Veil" Style="{StaticResource ShortcutVeil}"/>
+        <Border CornerRadius="{DynamicResource ControlRadius}" x:Name="Veil" Style="{StaticResource ShortcutVeil}"/>
       </Grid>
     </ctrl:CutCornerBorder>
     <ControlTemplate.Triggers>
       <Trigger Property="Tag" Value="active">
         <Setter TargetName="Tile" Property="Background" Value="{DynamicResource PanelBrush}"/>
-        <Setter TargetName="Stripe" Property="Visibility" Value="Visible"/>
+        <Setter TargetName="Stripe" Property="Visibility" Value="{DynamicResource Decoration}"/>
         <Setter TargetName="Marker" Property="Visibility" Value="Visible"/>
         <Setter TargetName="Keyline" Property="Opacity" Value=".38"/>
         <Setter TargetName="Tint" Property="Opacity" Value=".10"/>
@@ -144,7 +147,7 @@
   </ControlTemplate>
 
   <ControlTemplate x:Key="ConsolePrimary" TargetType="Button">
-    <ctrl:CutCornerBorder x:Name="Face" Background="{DynamicResource AccBrush}" Padding="{TemplateBinding Padding}">
+    <ctrl:CutCornerBorder CornerRadius="{DynamicResource ControlRadius}" x:Name="Face" Background="{DynamicResource AccentFillBrush}" Padding="{TemplateBinding Padding}">
       <ContentPresenter x:Name="PrimaryLabel" HorizontalAlignment="Center" VerticalAlignment="Center"
                         TextElement.Foreground="{DynamicResource OnAccFgBrush}"/>
     </ctrl:CutCornerBorder>
@@ -156,14 +159,14 @@
           <Condition Property="IsEnabled" Value="False"/>
           <Condition Property="ui:EcBlockUi.Shaded" Value="False"/>
         </MultiTrigger.Conditions>
-        <Setter TargetName="Face" Property="Background" Value="{DynamicResource DimBrush}"/>
-        <Setter TargetName="PrimaryLabel" Property="TextElement.Foreground" Value="{DynamicResource BgBrush}"/>
+        <Setter TargetName="Face" Property="Background" Value="{DynamicResource Panel2Brush}"/>
+        <Setter TargetName="PrimaryLabel" Property="TextElement.Foreground" Value="{DynamicResource DimBrush}"/>
       </MultiTrigger>
     </ControlTemplate.Triggers>
   </ControlTemplate>
 
   <ControlTemplate x:Key="ConsoleButton" TargetType="Button">
-    <Border x:Name="Box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+    <Border CornerRadius="{DynamicResource ControlRadius}" x:Name="Box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
             BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
       <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
     </Border>
@@ -188,7 +191,7 @@
 
   <ControlTemplate x:Key="ConsoleChoice" TargetType="ctrl:CardButton">
     <Grid>
-      <Border x:Name="Face" Background="{DynamicResource Panel2Brush}" BorderBrush="{DynamicResource LineBrush}"
+      <Border CornerRadius="{DynamicResource ControlRadius}" x:Name="Face" Background="{DynamicResource Panel2Brush}" BorderBrush="{DynamicResource LineBrush}"
               BorderThickness="1" Padding="{TemplateBinding Padding}">
         <ContentPresenter x:Name="ChoiceLabel" HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
       </Border>
@@ -208,7 +211,7 @@
       <Trigger Property="IsOn" Value="True">
         <Setter TargetName="Face" Property="Background" Value="{DynamicResource AccSoftBrush}"/>
         <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource NavOnBorderBrush}"/>
-        <Setter TargetName="Selection" Property="Visibility" Value="Visible"/>
+        <Setter TargetName="Selection" Property="Visibility" Value="{DynamicResource Decoration}"/>
         <Setter Property="Foreground" Value="{DynamicResource AccBrush}"/>
       </Trigger>
       <MultiTrigger>
@@ -225,13 +228,13 @@
   </ControlTemplate>
   <ControlTemplate x:Key="ConsoleRange" TargetType="Slider">
     <Grid Background="Transparent">
-      <Border Background="{DynamicResource SliderTrackBrush}" Height="4"/>
+      <Border CornerRadius="{DynamicResource SmallRadius}" Background="{DynamicResource SliderTrackBrush}" Height="4"/>
       <Track x:Name="PART_Track">
         <Track.DecreaseRepeatButton>
           <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
             <RepeatButton.Template>
               <ControlTemplate TargetType="RepeatButton">
-                <Grid Background="Transparent"><Border Background="{DynamicResource AccBrush}" Height="4" x:Name="Fill"/></Grid>
+                <Grid Background="Transparent"><Border CornerRadius="{DynamicResource SmallRadius}" Background="{DynamicResource AccBrush}" Height="4" x:Name="Fill"/></Grid>
                 <ControlTemplate.Triggers>
                   <MultiTrigger>
                     <MultiTrigger.Conditions>
@@ -252,7 +255,11 @@
           <Thumb Width="12" Height="16">
             <Thumb.Template>
               <ControlTemplate TargetType="Thumb">
-                <Border x:Name="Handle" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource AccBrush}" BorderThickness="2"/>
+                <Grid Background="Transparent">
+                  <Border x:Name="Handle" Height="{DynamicResource SliderHandleHeight}" VerticalAlignment="Center"
+                          CornerRadius="{DynamicResource ControlRadius}" Background="{DynamicResource PanelBrush}"
+                          BorderBrush="{DynamicResource AccBrush}" BorderThickness="2"/>
+                </Grid>
                 <ControlTemplate.Triggers>
                   <MultiTrigger>
                     <MultiTrigger.Conditions>
@@ -270,8 +277,8 @@
     </Grid>
   </ControlTemplate>
   <ControlTemplate x:Key="ConsoleSwitch" TargetType="ctrl:SwitchButton">
-    <Border x:Name="Track" Background="{DynamicResource SliderTrackBrush}" Width="35" Height="20">
-      <Rectangle x:Name="Dot" Width="14" Height="14" Margin="3" HorizontalAlignment="Left" Fill="{DynamicResource DimBrush}"/>
+    <Border CornerRadius="{DynamicResource ControlRadius}" x:Name="Track" Background="{DynamicResource SliderTrackBrush}" Width="35" Height="20">
+      <Rectangle RadiusX="{DynamicResource DotRadius}" RadiusY="{DynamicResource DotRadius}" x:Name="Dot" Width="14" Height="14" Margin="3" HorizontalAlignment="Left" Fill="{DynamicResource DimBrush}"/>
     </Border>
     <ControlTemplate.Triggers>
       <Trigger Property="IsOn" Value="True">

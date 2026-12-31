@@ -286,6 +286,18 @@ public sealed partial class AppState
             outObj["start_mode"] = m;
         }
 
+        if (body["accent"] is JsonValue color && color.TryGetValue<string>(out var accent) &&
+            Ui.UiPalette.Presets.Any(p => p.Key == accent))
+        {
+            Save(["ui", "accent"], JsonValue.Create(accent));
+            outObj["accent"] = accent;
+        }
+        if (body["rounded"] is JsonValue style && style.TryGetValue<bool>(out var rounded))
+        {
+            Save(["ui", "rounded"], JsonValue.Create(rounded));
+            outObj["rounded"] = rounded;
+        }
+
         if (body["theme"] is JsonValue tv && tv.TryGetValue<string>(out var rawTheme))
         {
             // ⚠️ auto 必须**原样存下来**（而不是解析成当前生效色）—— 否则下次启动

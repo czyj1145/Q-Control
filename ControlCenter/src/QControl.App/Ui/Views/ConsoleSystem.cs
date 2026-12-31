@@ -61,7 +61,7 @@ internal sealed class ConsoleSystem : UserControl
                 {
                     if (!e.WidthChanged) return;
                     var compact = e.NewSize.Width < 300;
-                    badge.Padding = compact ? new Thickness(4,0,4,0) : new Thickness(7,0,7,0);
+                    badge.SetResourceReference(Border.PaddingProperty,compact ? "CompactBadgeInset" : "BadgeInset");
                     tag.FontSize = compact ? 11 : 12;
                     tag.MaxWidth = Math.Clamp(e.NewSize.Width - 180,60,140);
                 };
@@ -131,6 +131,7 @@ internal sealed class ConsoleSystem : UserControl
         private static Border Well(FrameworkElement content)
         {
             var cell = new Border { Child = content, Padding = new Thickness(10,3,10,5),Margin = new Thickness(2) };
+            cell.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
             cell.SetResourceReference(Border.BackgroundProperty,"Panel2Brush");
             return cell;
         }

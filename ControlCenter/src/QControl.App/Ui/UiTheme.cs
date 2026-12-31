@@ -103,10 +103,83 @@ internal static class UiTheme
         merged.Add(PaletteRes);
     }
 
-    public static void Load(string? saved)
+    internal static UiPalette.AccentPreset Accent { get; private set; } = UiPalette.Presets[0];
+    internal static UiPalette EffectivePalette { get; private set; } = UiPalette.Dark;
+
+    internal static void SetAccent(UiPalette.AccentPreset preset)
     {
+        if (Accent == preset) return;
+        Accent = preset;
+        Resolve(notify:false);
+        Changed?.Invoke();
+    }
+
+    public static void Load(string? saved, bool rounded = false, string? accent = null)
+    {
+        Rounded = rounded;
+        Accent = UiPalette.Presets.FirstOrDefault(p => p.Key == accent) ?? UiPalette.Presets[0];
         Mode = ThemeIntent.Parse(saved);
         Resolve(notify: false);
+    }
+
+    internal static bool Rounded { get; private set; }
+
+    internal static void SetRounded(bool rounded)
+    {
+        if (Rounded == rounded) return;
+        Rounded = rounded;
+        ApplyStyle();
+        Changed?.Invoke();
+    }
+
+    // 独立小窗的原生区域与内容边框同步，避免圆角外露出矩形底色。
+    internal static void FrameWindow(Window window, System.Windows.Controls.Border frame)
+    {
+        var chrome = new System.Windows.Shell.WindowChrome
+        {
+            CaptionHeight = 0, ResizeBorderThickness = new Thickness(0),
+            GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false
+        };
+        System.Windows.Data.BindingOperations.SetBinding(chrome,
+            System.Windows.Shell.WindowChrome.CornerRadiusProperty,
+            new System.Windows.Data.Binding("CornerRadius") { Source = frame });
+        System.Windows.Shell.WindowChrome.SetWindowChrome(window, chrome);
+    }
+
+    private static void ApplyStyle()
+    {
+        var res = PaletteRes;
+
+        res["PanelRadius"] = new CornerRadius(Rounded ? 16 : 0);
+        res["ControlRadius"] = new CornerRadius(Rounded ? 10 : 0);
+        res["SliderHandleHeight"] = Rounded ? 12d : 16d;
+        res["CompactBadgeInset"] = Rounded ? new Thickness(5.5,0,5.5,0) : new Thickness(4,0,4,0);
+        res["BadgeRadius"] = new CornerRadius(Rounded ? 12 : 0);
+        res["DialogCheckRadius"] = new CornerRadius(Rounded ? 5 : 0);
+        res["TableBottomRadius"] = Rounded ? new CornerRadius(0,0,15,15) : default(CornerRadius);
+        // 边框与内边距合计保持原值，切换风格时内容位置不变。
+        res["TableInset"] = new Thickness(0,Rounded ? 1 : 0,0,0);
+        res["GuideInset"] = Rounded ? new Thickness(13,16,13,13) : new Thickness(14);
+        res["SummaryInset"] = Rounded ? new Thickness(11,5,9,5) : new Thickness(10,6,10,6);
+        res["BadgeInset"] = Rounded ? new Thickness(8.5,0,8.5,0) : new Thickness(7,0,7,0);
+        res["TagInset"] = Rounded ? new Thickness(8.5,1,8.5,1) : new Thickness(7,1,7,1);
+        res["SaveInset"] = Rounded ? new Thickness(9.5,0,9.5,0) : new Thickness(8,0,8,0);
+        res["GroupInset"] = Rounded ? new Thickness(1,1,1,0) : new Thickness(0);
+        res["HeaderInset"] = new Thickness(0,Rounded ? 1 : 0,0,0);
+        res["TableEdge"] = Rounded ? new Thickness(1) : new Thickness(1,2,1,1);
+        res["GuideEdge"] = Rounded ? new Thickness(1) : new Thickness(0,3,0,0);
+        res["SelectItemRadius"] = new CornerRadius(Rounded ? 7 : 0);
+        res["SummaryEdge"] = Rounded ? new Thickness(1) : new Thickness(2,0,0,0);
+        res["BadgeEdge"] = Rounded ? new Thickness(0) : new Thickness(3,0,0,0);
+        res["PanelEdge"] = Rounded ? new Thickness(1) : new Thickness(1,0,1,1);
+        res["HeaderEdge"] = new Thickness(0,Rounded ? 0 : 2,0,0);
+        res["GroupEdge"] = Rounded ? new Thickness(0) : new Thickness(1,1,1,0);
+        res["GroupGap"] = new Thickness(0,Rounded ? 6 : 0,0,0);
+        res["CaptionRadius"] = new CornerRadius(Rounded ? 8 : 0);
+        res["Decoration"] = Rounded ? Visibility.Collapsed : Visibility.Visible;
+        res["SmallRadius"] = new CornerRadius(Rounded ? 5 : 0);
+        res["DotRadius"] = Rounded ? 7d : 0d;
+        res["ModeSlant"] = Rounded ? Transform.Identity : new SkewTransform(-7,0);
     }
 
     public static ThemeMode Parse(string? token) => ThemeIntent.Parse(token);
@@ -153,7 +226,9 @@ internal static class UiTheme
         if (ReferenceEquals(next, Palette) && notify) return;
         UiHeartbeat.Step(Loc.T("主题:重灌调色板"));
         Palette = next;
-        next.Apply(PaletteRes);          // 重灌共享字典 —— 所有引用者一起变
+        EffectivePalette = Palette.WithAccent(Accent);
+        EffectivePalette.Apply(PaletteRes);
+        ApplyStyle();          // 重灌共享字典 —— 所有引用者一起变
         if (notify) Changed?.Invoke();
     }
 }

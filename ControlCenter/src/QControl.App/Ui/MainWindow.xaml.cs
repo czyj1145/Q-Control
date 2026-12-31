@@ -231,7 +231,7 @@ public partial class MainWindow : Window
         // 主题必须在 InitializeComponent 之前定下来：XAML 里的 DynamicResource 会在加载时
         // 先解析一遍，字典里还没有键就会一路空着（不报错，但首帧是白的）。
         var preferences = api.WindowPreferences(themeOverride);
-        UiTheme.Load(preferences.Theme);
+        UiTheme.Load(preferences.Theme, api.SavedRounded, api.SavedAccent);
 
         InitializeComponent();
         // ⚠️ 调色板不是"灌进窗口"就完事：页面（SysView / HardwareView …）里 cs 现建的

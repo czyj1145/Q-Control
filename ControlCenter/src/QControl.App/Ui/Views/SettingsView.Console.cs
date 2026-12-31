@@ -21,6 +21,81 @@ public partial class SettingsView
     private KvRow[]? _accessRows;
     private readonly List<(Button Button,ThemeMode Mode)> _appearances = new();
 
+    private readonly List<(Button Button, bool Rounded)> _styles = new();
+
+    private sealed record AccentOption(UiPalette.AccentPreset Preset, string Label, System.Windows.Media.Brush Swatch);
+
+    private ComboBox AccentPicker()
+    {
+        var picker = new ComboBox { Style = (Style)FindResource("Select"), MinWidth = 116,
+            Height = ActionHeight, Margin = new Thickness(7,0,0,0), ToolTip = Loc.T("主题色") };
+        System.Windows.Automation.AutomationProperties.SetName(picker,Loc.T("主题色"));
+        // 下拉项与收起后的选中项各自实例化模板，避免复用弹层布局后的可视对象。
+        picker.ItemTemplate = (DataTemplate)FindResource("AccentOptionTemplate");
+        foreach (var preset in UiPalette.Presets)
+        {
+            var sample = UiPalette.Dark.WithAccent(preset);
+            var label = Loc.T(preset.Label);
+            var text = new TextBlock { Text = label, FontFamily = picker.FontFamily,
+                FontSize = picker.FontSize, FontWeight = FontWeights.SemiBold };
+            text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            // 按最长译名固定宽度，预留色块和间隔 29、模板边距 37、两侧留白 12。
+            picker.MinWidth = Math.Max(picker.MinWidth, Math.Ceiling(text.DesiredSize.Width) + 78);
+            var item = new AccentOption(preset, label,
+                new System.Windows.Media.LinearGradientBrush(sample.Acc,
+                    preset.Key == "graphite" ? UiPalette.Light.WithAccent(preset).Acc : sample.Acc2, 0));
+            picker.Items.Add(item);
+            if (preset == UiTheme.Accent) picker.SelectedItem = item;
+        }
+        picker.Width = picker.MinWidth;
+        picker.SelectionChanged += async (_,_) =>
+        {
+            if (picker.SelectedItem is not AccentOption { Preset: var preset } ||
+                preset == UiTheme.Accent || Window.GetWindow(this) is not MainWindow window) return;
+            picker.IsEnabled = false;
+            try
+            {
+                var result = await Task.Run(() => _api.Post("/api/app/settings",
+                    new System.Text.Json.Nodes.JsonObject { ["accent"] = preset.Key }));
+                if (!result.Ok)
+                {
+                    picker.SelectedIndex = Array.IndexOf(UiPalette.Presets,UiTheme.Accent);
+                    Toast(result.Why(Loc.T("保存失败")),false);
+                }
+                else if (window.IsLoaded) UiTheme.SetAccent(preset);
+            }
+            finally { picker.IsEnabled = true; }
+        };
+        return picker;
+    }
+
+    private FrameworkElement StylePicker()
+    {
+        var panel = Inline();
+        foreach (var (name,rounded) in new[] { ("硬朗",false), ("圆润",true) })
+        {
+            var button = new Button { Content = Loc.T(name), Style = (Style)FindResource("MiniButton"),
+                Margin = new Thickness(7,0,0,0), Height = ActionHeight, FontSize = ActionFontSize,
+                Padding = new Thickness(12,0,12,0) };
+            button.Click += async (_,_) =>
+            {
+                if (rounded == UiTheme.Rounded || Window.GetWindow(this) is not MainWindow window) return;
+                panel.IsEnabled = false;
+                try
+                {
+                    var result = await Task.Run(() => _api.Post("/api/app/settings",
+                        new System.Text.Json.Nodes.JsonObject { ["rounded"] = rounded }));
+                    if (!result.Ok) Toast(result.Why(Loc.T("保存失败")),false);
+                    else if (window.IsLoaded) UiTheme.SetRounded(rounded);
+                }
+                finally { panel.IsEnabled = true; }
+            };
+            _styles.Add((button,rounded));
+            panel.Children.Add(button);
+        }
+        return panel;
+    }
+
     private FrameworkElement AppearancePicker()
     {
         var panel = Inline();
@@ -91,6 +166,7 @@ public partial class SettingsView
             number.VerticalAlignment = VerticalAlignment.Center;
             number.Margin = new Thickness(0);
             var box = new Border { Child=number,Width=28,Height=25,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,9,0) };
+            box.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
             box.SetResourceReference(Border.BackgroundProperty,"Panel2Brush");
             var name = Value(Loc.T(gates[i]));
             name.Margin = new Thickness(0);
@@ -122,8 +198,14 @@ public partial class SettingsView
             Pair(Note(Loc.T("按电源、电量、温度、进程和前台窗口条件自动切换性能模式、亮度、CPU 配置、电源计划或风扇曲线。")),automationButton));
         var recovery = layout.FlowSection(Loc.T("配置恢复"),Icons.Shield,null,
             Pair(Note(Loc.T("重置全部预设，包括性能、散热和背光。")),reset));
-        var preferences = new Border { Child = Column(start,keys,vendor,automation,recovery),Margin = CardMargin,
-            VerticalAlignment = VerticalAlignment.Top,BorderThickness=new Thickness(1,1,1,0) };
+        var groups = Column(start,keys,vendor,automation,recovery);
+        groups.Name = "PreferenceGroups";
+        foreach (var card in new[] { keys,vendor,automation,recovery })
+            card.SetResourceReference(FrameworkElement.MarginProperty,"GroupGap");
+        var preferences = new Border { Child = groups,Margin = CardMargin,
+            VerticalAlignment = VerticalAlignment.Top };
+        preferences.SetResourceReference(Border.PaddingProperty,"GroupInset");
+        preferences.SetResourceReference(Border.BorderThicknessProperty,"GroupEdge");
         preferences.SetResourceReference(Border.BorderBrushProperty,"LineBrush");
         var columns = Row((1,Column(about,checks,Ec(write,trusted))),(1.94,preferences));
         columns.SizeChanged += (_,e) =>

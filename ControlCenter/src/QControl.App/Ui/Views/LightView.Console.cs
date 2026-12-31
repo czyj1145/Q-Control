@@ -132,8 +132,10 @@ public partial class LightView
         HexText.SetResourceReference(TextBlock.ForegroundProperty,"TxtBrush");
         HexText.FontFamily = new System.Windows.Media.FontFamily("Consolas");
         HexText.Margin = new Thickness(0);
+        _colorSample.SetResourceReference(Border.CornerRadiusProperty,"SmallRadius");
         var hex = new Border { Child=HexText,Height=24,Padding=new Thickness(8,0,8,0) };
         HexText.VerticalAlignment = VerticalAlignment.Center;
+        hex.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
         hex.SetResourceReference(Border.BackgroundProperty,"Panel2Brush");
         var picker = Inline(_colorSample,hex);
         picker.Cursor = System.Windows.Input.Cursors.Hand;

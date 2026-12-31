@@ -4,12 +4,29 @@ using System.Windows.Media;
 
 namespace QControl.App.Ui.Controls;
 
-/// <summary>与参考稿 --cut 一致，右下角始终切去 11 个逻辑像素，透出实际底色。</summary>
+/// <summary>按当前风格裁剪整个控件，包括悬停和选中背景。</summary>
 public sealed class CutCornerBorder : Border
 {
     protected override void OnRenderSizeChanged(SizeChangedInfo info)
     {
         base.OnRenderSizeChanged(info);
+        UpdateClip();
+    }
+
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.Property == CornerRadiusProperty) UpdateClip();
+    }
+
+    private void UpdateClip()
+    {
+        var radius = CornerRadius.TopLeft;
+        if (radius > 0)
+        {
+            Clip = new RectangleGeometry(new Rect(RenderSize),radius,radius);
+            return;
+        }
         var (w, h) = (RenderSize.Width, RenderSize.Height);
         var cut = Math.Min(11, Math.Min(w, h));
         var outline = new StreamGeometry();

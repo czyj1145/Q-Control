@@ -240,6 +240,7 @@ public partial class AboutView
         }
         GiteeButton.Margin = new Thickness(ActionGap,0,ActionGap,0);
         UpdateButton.Height = ActionHeight;
+        UpdateRow.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
         UpdateRow.SetResourceReference(Border.BackgroundProperty,"Panel2Brush");
         UpdateRow.Padding = new Thickness(10,7,10,7);
         UpdateTitle.Margin = new Thickness(4,1,0,2);
@@ -286,7 +287,11 @@ public partial class AboutView
         }
         AdoptSegGrid.Margin = new Thickness(0,6,0,5);
         AdoptSegGrid.Height = 4;
-        foreach (var part in new[] { AdoptSeg1,AdoptSeg2,AdoptSeg3,AdoptSeg4 }) AdoptSegGrid.Children.Add(part);
+        foreach (var part in new[] { AdoptSeg1,AdoptSeg2,AdoptSeg3,AdoptSeg4 })
+        {
+            part.SetResourceReference(Border.CornerRadiusProperty,"SmallRadius");
+            AdoptSegGrid.Children.Add(part);
+        }
         AdoptProgressBox.Children.Add(AdoptSegGrid);
         AdoptProgressBox.Children.Add(AdoptProgressText);
         foreach (var note in new[] { AdoptState,AdoptHint,AdoptPrivacy })
@@ -318,6 +323,7 @@ public partial class AboutView
         LogTail.SetResourceReference(ForegroundProperty,"TxtBrush");
         var tail = Well(TailScroll);
         tail.MinHeight = 70;
+        tail.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
         tail.SetResourceReference(Border.BackgroundProperty,"BgBrush");
         var directories = Pair(Inline(Value(Loc.T("最近日志")),LogSize),Inline(OpenButton,CrashRow));
         directories.MinHeight = 43;

@@ -477,6 +477,7 @@ public sealed partial class AppState : IDisposable
             // 配色跟界面主题走：交一个**现读**的委托，每次弹出时读一次 presets.ui.theme，
             // auto 的"跟随系统"由 OsdPalette/ThemeIntent 现算（与托盘菜单同一套路子）。
             ThemeToken = () => Str(_model.Get("ui", "theme")),
+            Rounded = () => _model.Get("ui", "rounded") is JsonValue v && v.TryGetValue<bool>(out var on) && on,
         };
         // 原厂**界面**进程在跑时，FN+3 由它把 PERM 同步成 APMD —— 我们不能抢着写。
         // ⚠️ 只看 ControlCenter.exe，不看 daemon：daemon 不做同步（实测：它在跑时

@@ -45,7 +45,7 @@ internal sealed class CurveEditor : FrameworkElement
     private int? _drag;
     private int? _selected;
     private DrawingGroup? _backdrop;
-    private (Plot Axes, double Dpi, UiPalette Palette, int Floor, double? Wall, bool Protecting) _backdropKey;
+    private (Plot Axes, double Dpi, UiPalette Palette, int Floor, double? Wall, bool Protecting, bool Rounded) _backdropKey;
 
     public CurveEditor()
     {
@@ -64,14 +64,17 @@ internal sealed class CurveEditor : FrameworkElement
         new(new FontFamily("Microsoft YaHei UI, Segoe UI"), FontStyles.Normal,
             FontWeights.Medium, FontStretches.Normal);
 
+    private string _fanKind = "";
+
     public void SetData(IReadOnlyList<CurvePt> points, double? tempNow, int? dutyNow,
-                        bool running, int floor, double? wall, bool protecting)
+                        bool running, int floor, double? wall, bool protecting, string fanKind = "")
     {
         // 编辑器始终指向最新可编辑列表。独立比较上一次绘制的值，捕获原地编辑。
         _points = points;
-        if (_tempNow == tempNow && _dutyNow == dutyNow && _running == running &&
+        if (_fanKind == fanKind && _tempNow == tempNow && _dutyNow == dutyNow && _running == running &&
             _floor == floor && _wall == wall && _protecting == protecting &&
             _drawnPoints.Length == points.Count && _drawnPoints.SequenceEqual(points)) return;
+        _fanKind = fanKind;
         _tempNow = tempNow;
         _dutyNow = dutyNow;
         _running = running;
@@ -154,16 +157,17 @@ internal sealed class CurveEditor : FrameworkElement
     {
         var drawing = new DrawingGroup();
         using var dc = drawing.Open();
-        var light = ReferenceEquals(p, UiPalette.Light);
+
         var grid = Frozen(p.Line);
         var label = Frozen(p.Dim);
         var floorBrush = Frozen(p.Ok);
         var wallBrush = Frozen(p.Hot);
 
-        // 背景：既是视觉底（CSS canvas 的 #0d1119 / 近白），也是鼠标事件的命中区
-        var bg = Frozen(light ? Color.FromRgb(0xf7, 0xf9, 0xfd) : Color.FromRgb(0x0d, 0x11, 0x19));
+        // 背景也是鼠标事件的命中区，直接跟随当前预设。
+        var bg = Frozen(p.Panel);
         var frame = new Rect(0.5, 0.5, Math.Max(0, a.W - 1), Math.Max(0, a.H - 1));
-        dc.DrawRectangle(bg, new Pen(grid, 1), frame);
+        var radius = UiTheme.Rounded ? 10 : 0;
+        dc.DrawRoundedRectangle(bg, new Pen(grid, 1), frame,radius,radius);
 
         // ---- 网格 ----
         var gridPen = new Pen(grid, 1);
@@ -217,9 +221,9 @@ internal sealed class CurveEditor : FrameworkElement
         if (_drawnPoints.Length != _points.Count) _drawnPoints = new CurvePt[_points.Count];
         for (int i=0;i<_points.Count;i++) _drawnPoints[i] = _points[i];
         var a = Axes();
-        var p = UiTheme.Palette;
+        var p = UiTheme.EffectivePalette;
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        var key = (a, dpi, p, _floor, _wall, _protecting);
+        var key = (a, dpi, p, _floor, _wall, _protecting, UiTheme.Rounded);
         if (_backdrop == null || _backdropKey != key)
         {
             _backdrop = BuildBackdrop(a, p, dpi);
@@ -227,8 +231,10 @@ internal sealed class CurveEditor : FrameworkElement
             _backdropKey = key;
         }
         dc.DrawDrawing(_backdrop);
-        var light = ReferenceEquals(p, UiPalette.Light);
-        var line = Frozen(p.Acc);
+
+        var line = p.Graphite && _fanKind is "cpu" or "gpu"
+            ? (SolidColorBrush)FindResource(_fanKind == "cpu" ? "CpuMeterBrush" : "GpuMeterBrush")
+            : Frozen(p.Acc);
         var point = line;
         var temp = Frozen(p.Warn);
         var dragColor = temp;
@@ -269,7 +275,7 @@ internal sealed class CurveEditor : FrameworkElement
                     ctx.LineTo(new Point(XOf(a,sample.T),YOf(a,sample.D)),false,false);
                 ctx.LineTo(new Point(XOf(a,_points[^1].T),a.Y1),false,false);
             }
-            dc.DrawGeometry(new LinearGradientBrush(p.Acc,Colors.Transparent,90) { Opacity = .23 },null,area);
+            dc.DrawGeometry(new LinearGradientBrush(line.Color,Colors.Transparent,90) { Opacity = .23 },null,area);
         }
         dc.DrawGeometry(null, new Pen(line, 2.2), geo);
 
@@ -306,11 +312,10 @@ internal sealed class CurveEditor : FrameworkElement
             if (by < 2) by = y + 12;
             by = Math.Min(by, Math.Max(2, a.H - 20));
 
-            var bgBrush = new SolidColorBrush(light
-                ? Color.FromArgb(0xf8, 0xff, 0xff, 0xff)
-                : Color.FromArgb(0xf0, 20, 24, 33));
-            bgBrush.Freeze();
-            dc.DrawRoundedRectangle(bgBrush, new Pen(dragColor, 1), new Rect(bx, by, w, 18), 0, 0);
+            var bgBrush = Frozen(p.Panel);
+
+            var radius = UiTheme.Rounded ? 6 : 0;
+            dc.DrawRoundedRectangle(bgBrush, new Pen(dragColor, 1), new Rect(bx, by, w, 18), radius, radius);
             dc.DrawText(ft, new Point(bx + 6, by + 2));
         }
     }

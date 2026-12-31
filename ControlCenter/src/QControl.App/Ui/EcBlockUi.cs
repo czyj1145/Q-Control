@@ -47,6 +47,7 @@ internal static class EcBlockUi
     internal static Grid Shade(FrameworkElement content, UIElement source, bool fullCard = false)
     {
         var veil = new Veil { IsHitTestVisible = false };
+        veil.SetResourceReference(Border.CornerRadiusProperty, "ControlRadius");
         veil.SetResourceReference(Border.BackgroundProperty, "DisabledVeilBrush");
         var region = new Grid { Children = { content, veil } };
         if (!fullCard)

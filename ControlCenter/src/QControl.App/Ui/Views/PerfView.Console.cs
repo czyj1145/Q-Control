@@ -187,6 +187,7 @@ public partial class PerfView
             caption.Margin = new Thickness(0,9,0,4);
             var cell = new Border { Child = Column(caption,value), Padding = new Thickness(10,0,10,0),
                 MinHeight=59,Margin = new Thickness(.5) };
+            cell.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
             cell.SetResourceReference(BackgroundProperty,"Panel2Brush");
             snapshot.Children.Add(cell);
             return new KvRow { Root = cell, Value = value };
@@ -199,6 +200,7 @@ public partial class PerfView
         _ocRows["ps"] = Reading("电源状态","TxtBrush");
         var pcie = Value();
         var link = new Border { Child = Pair(Note(Loc.T("PCIe 链路")),pcie), Padding = new Thickness(10,4,10,4) };
+        link.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
         link.SetResourceReference(Border.BackgroundProperty,"Panel2Brush");
         // 在缺少显存频率或电源状态时重排读数，避免最后一行只剩一个格子。
         snapshot.IsVisibleChanged += (_,_) => FitSnapshot();

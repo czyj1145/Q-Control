@@ -170,6 +170,9 @@ public partial class SettingsView : UserControl
             LanguageCombo.Items.Add(new ComboBoxItem { Content = label, Tag = key });
 
         UiRows.Children.Add(UiKit.MakeSetRow(this,Icons.Sun,Loc.T("外观"),Loc.T("切换后立即生效"),AppearancePicker()).Root);
+        UiRows.Children.Add(UiKit.MakeSetRow(this,Icons.Gear,Loc.T("界面风格"),Loc.T("切换后立即生效"),ConsoleLayout.Inline(StylePicker(),
+            new TextBlock { Text = Loc.T("主题色"), Margin = new Thickness(16,0,0,0), VerticalAlignment = VerticalAlignment.Center },
+            AccentPicker())).Root);
 
         // FN 提示条五选一（2026-12-12 加「关闭」）：原厂控制中心也会弹它自己那套，
         // 用户要求能选"谁显示"。默认「原厂为主，只补背光」—— 原厂没有背光那张图。
@@ -498,6 +501,12 @@ public partial class SettingsView : UserControl
     /// <summary>主题相关的两处显示：标签说"跟随系统"还是当前色，开关跟着 <see cref="UiTheme"/>。</summary>
     private void SyncThemeViews()    {
         _syncing = true;
+        foreach (var (button,rounded) in _styles)
+        {
+            var selected = rounded == UiTheme.Rounded;
+            button.SetResourceReference(ForegroundProperty,selected ? "AccBrush" : "TxtBrush");
+            button.SetResourceReference(BackgroundProperty,selected ? "AccSoftBrush" : "Panel2Brush");
+        }
         foreach (var (button,mode) in _appearances)
         {
             var selected = mode == UiTheme.Mode;

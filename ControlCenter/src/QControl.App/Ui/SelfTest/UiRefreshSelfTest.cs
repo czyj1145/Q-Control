@@ -87,7 +87,30 @@ internal static class UiRefreshSelfTest
     private static void CheckConsoleEdges(DependencyObject node, string page)
     {
         if (node is UIElement { IsVisible: false }) return;
-        if (node is Border border && border.CornerRadius != default)
+        if (node is StackPanel { Name: "PreferenceGroups" } groups)
+        {
+            var cards = groups.Children.OfType<Border>().ToArray();
+            for (int i = 1; i < cards.Length; i++)
+            {
+                var gap = cards[i].TranslatePoint(default, cards[i-1]).Y - cards[i-1].ActualHeight;
+                if (Math.Abs(gap - (UiTheme.Rounded ? 6 : 0)) > 1)
+                    throw new InvalidOperationException($"设置卡片间距异常 {gap}");
+            }
+        }
+        if (UiTheme.Rounded)
+        {
+            if (node is Border { Name: "Handle" } handle && Math.Abs(handle.ActualWidth - handle.ActualHeight) > 0.01)
+                throw new InvalidOperationException($"{page} 滑块手柄不是正圆");
+            if (node is Border { CornerRadius.TopLeft: 12, Child: TextBlock } badge &&
+                badge.Padding.Left != badge.Padding.Right)
+                throw new InvalidOperationException($"{page} 胶囊左右留白不一致");
+            if (node is Border { CornerRadius.TopLeft: 0 } box &&
+                (box is Controls.CutCornerBorder || box.Name is "Face" or "Box" or "Handle" or "Tile" or "Track"))
+                throw new InvalidOperationException($"{page} 圆润风格仍有直角控件 {box.Name}");
+            if (node is Grid { Clip: PathGeometry } && page == "dash")
+                throw new InvalidOperationException("总览仍有切角");
+        }
+        else if (node is Border border && border.CornerRadius != default)
             throw new InvalidOperationException(
                 $"{page} 新版仍有圆角 {border.CornerRadius} ({border.TemplatedParent?.GetType().Name} / {border.Name})");
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
@@ -451,6 +474,68 @@ internal static class UiRefreshSelfTest
                     Top = -20000,
                 };
                 window.Show();
+                var original = UiTheme.Mode;
+                UiTheme.SetMode(ThemeMode.Light);
+                var originalAccent = UiTheme.Accent;
+                var previousMode = UiTheme.Mode;
+                foreach (var preset in UiPalette.Presets)
+                foreach (var accentMode in new[] { ThemeMode.Dark, ThemeMode.Light })
+                {
+                    UiTheme.SetMode(accentMode);
+                    UiTheme.SetAccent(preset);
+                    if (((SolidColorBrush)window.FindResource("AccBrush")).Color != UiTheme.Palette.WithAccent(preset).Acc)
+                        throw new InvalidOperationException($"主题色切换失败 {preset.Key}");
+                }
+                UiTheme.SetMode(previousMode);
+                UiTheme.SetAccent(originalAccent);
+                var panel = window.FindResource("PanelBrush");
+                var accent = window.FindResource("AccBrush");
+                UiTheme.SetRounded(true);
+                if (!ReferenceEquals(panel,window.FindResource("PanelBrush")) ||
+                    !ReferenceEquals(accent,window.FindResource("AccBrush")) || window.DotField.IsVisible)
+                    throw new InvalidOperationException("圆润风格改写配色或保留了点阵背景");
+                foreach (var button in new[] { window.MinButton, window.MaxButton, window.CloseButton })
+                {
+                    if (button.Template.FindName("Hover",button) is not Border { CornerRadius.TopLeft: 8 } hover ||
+                        hover.Margin != default || button.Width != 38 || button.Height != 38 ||
+                        button.Template.FindName("Glyph",button) is not ContentPresenter { IsVisible: true } glyph ||
+                        !Equals(glyph.Content,button.Content) || button.FontSize != 12)
+                        throw new InvalidOperationException($"窗口按钮仍为硬朗风格 {button.Name}");
+                }
+                var spec = new Osd.OsdSpec("caps","Caps","On");
+                foreach (var palette in new[] { Osd.OsdPalette.Light, Osd.OsdPalette.Dark })
+                {
+                    var soft = Osd.OsdCard.Render(spec,1,palette,true);
+                    var square = Osd.OsdCard.Render(spec,1,palette,false);
+                    if (soft.PremulBgra[3] != 0 || square.PremulBgra[3] == 0 ||
+                        soft.PremulBgra[(soft.H / 2 * soft.W + soft.W / 2) * 4 + 3] == 0)
+                        throw new InvalidOperationException("Fn 提示条圆角或底色异常");
+                }
+                var guide = new GuideWindow(new System.Text.Json.Nodes.JsonObject { ["hardware_only"] = true })
+                {
+                    Left = -20000, Top = -20000
+                };
+                guide.Show();
+                guide.HwFansOther.Visibility = Visibility.Visible;
+                guide.UpdateLayout();
+                var chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(guide);
+                if (chrome.CornerRadius.TopLeft != 16 || guide.GuideFrame.BorderThickness != new Thickness(1) ||
+                    guide.StepSeg1.CornerRadius.TopLeft == 0 ||
+                    guide.HwFansOther.Template.FindName("Input",guide.HwFansOther) is not Border { CornerRadius.TopLeft: > 0 })
+                    throw new InvalidOperationException("采集问卷仍有直角边框");
+                CheckConsoleEdges(guide,"guide");
+                UiTheme.SetMode(ThemeMode.Dark);
+                if (window.PageIndex.Clip is not RectangleGeometry { RadiusX: 10 } ||
+                    window.FindResource("PanelRadius") is not CornerRadius { TopLeft: 16 })
+                    throw new InvalidOperationException("圆润风格未随主题保留");
+                UiTheme.SetRounded(false);
+                guide.UpdateLayout();
+                if (chrome.CornerRadius.TopLeft != 0 || guide.GuideFrame.BorderThickness.Top != 3)
+                    throw new InvalidOperationException("采集问卷未恢复硬朗风格");
+                guide.Close();
+                UiTheme.SetMode(original);
+                if (window.PageIndex.Clip is not StreamGeometry || window.PageIndex.CornerRadius.TopLeft != 0)
+                    throw new InvalidOperationException("硬朗风格未恢复");
                 UiTheme.PreparePageStyles();
                 if (UiTheme.Styles["MiniCard"] is not Style { IsSealed: true })
                     throw new InvalidOperationException("首次切页前未准备共享样式");
@@ -480,6 +565,20 @@ internal static class UiRefreshSelfTest
                         break;
                     }
                     CheckConsoleReadings(window);
+                    UiTheme.SetRounded(true);
+                    window.UpdateLayout();
+                    CheckConsoleEdges(window.PageHost,key);
+                    foreach (var about in PageControls(window.PageHost).OfType<AboutView>())
+                    {
+                        if (key == "set" && (about.UpdateRow.Background is null || about.UpdateRow.CornerRadius.BottomLeft == 0))
+                            throw new InvalidOperationException("更新栏底色或圆角丢失");
+                        if (key == "about" && about.AdoptSeg1.CornerRadius.TopLeft == 0)
+                            throw new InvalidOperationException("采集进度条仍为直角");
+                    }
+                    if (!ReferenceEquals(first, window.PageHost.Content))
+                        throw new InvalidOperationException($"{key} 切换圆润风格后重建了页面");
+                    UiTheme.SetRounded(false);
+                    window.UpdateLayout();
                     CheckConsoleEdges(window.PageHost,key);
                     if (!window.ConsoleRail.IsVisible)
                         throw new InvalidOperationException($"导航栏不可见 {key}");

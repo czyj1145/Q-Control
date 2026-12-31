@@ -322,6 +322,7 @@ internal partial class CpuTuningPanel : UserControl
                 BorderThickness = new Thickness(0, 0, 0, 1),
                 VerticalAlignment = VerticalAlignment.Center,
             };
+            edit.SetResourceReference(TextBox.TemplateProperty, "FieldTemplate");
             edit.SetResourceReference(TextBox.BackgroundProperty, "Panel2Brush");
             edit.SetResourceReference(TextBox.ForegroundProperty, "TxtBrush");
             edit.MouseLeftButtonDown += (_, e) => e.Handled = true;

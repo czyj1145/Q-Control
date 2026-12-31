@@ -14,7 +14,7 @@ namespace QControl.App.Ui;
 /// ⚠️ 卡片底色不是纯色而是**渐变**（--panel → #11151d / #e9eef7），所以 CardBrush
 ///    必须是 LinearGradientBrush；WPF 的 Border 只在 BorderBrush 上用画刷，Background 同样吃渐变。
 /// </summary>
-internal sealed class UiPalette
+internal sealed record UiPalette
 {
     public required Color Bg { get; init; }
     public required Color BgBottom { get; init; }
@@ -133,11 +133,77 @@ internal sealed class UiPalette
         OnAccText = C("#ffffff"),
     };
 
-    /// <summary>
-    /// 把整份令牌灌进一个 ResourceDictionary。
-    /// 界面里一律用 <c>{DynamicResource XxxBrush}</c> 引 —— 换主题就是重灌一遍字典，
-    /// 绑了的控件自己跟着变，不需要谁去挨个通知（等价于换一套主题变量）。
-    /// </summary>
+    // 文字、实色按钮和三组数据系列分别取色，避免亮色按钮在白底上直接充当文字色。
+    internal sealed record Scheme(string Ink,string Fill,string Secondary,string Chart,string Detail,
+        string Canvas,string Panel,string Tile,string Sidebar,string Header,string Edge,string Text,string Muted);
+    // 夜间用明度区分背景、卡片和控件，主题色仅用于交互和数据。
+    private static Scheme NightScheme(string primary, string secondary, string chart, string detail) =>
+        new(primary, primary, secondary, chart, detail,
+            "#101114", "#202226", "#2B2E34", "#191B1F", "#17191D", "#393D45", "#F0F2F5", "#B2B8C2");
+
+    internal sealed record AccentPreset(string Key,string Label,Scheme? Day = null,Scheme? Night = null);
+    internal static readonly AccentPreset[] Presets =
+    [
+        new("default","默认蓝"),
+        new("endfield","信标黄",
+            new("#805900","#FFEA00","#126B79","#B34813","#505C72",
+                "#ECEEED","#FDFDFC","#E9EDEE","#FAFBF9","#ECEEED","#CFD5D6","#202528","#485158"),
+            NightScheme("#FFEA00","#64DFE4","#FF9559","#ACBBDD")),
+        new("mint","薄荷绿",
+            new("#006F59","#00765F","#315AA8","#945117","#944269",
+                "#EAF1EF","#FBFEFD","#E4EFEC","#F7FBFA","#EAF1EF","#C9D9D6","#172E30","#415859"),
+            NightScheme("#58E6AE","#82B6FF","#FFCB70","#FFA0C5")),
+        new("sunset","落日橙",
+            new("#AC400B","#BD460F","#96305E","#23627B","#6A4594",
+                "#F3EFEC","#FFFEFC","#F3EAE5","#FCF9F6","#F3EFEC","#DDD3CD","#33282A","#604F4B"),
+            NightScheme("#FFAB62","#FF86AE","#6FD5DE","#C4A1FF")),
+        new("nebula","星云紫",
+            new("#6738AE","#7042BD","#006F86","#AB3674","#3E55B1",
+                "#EFEEF5","#FDFCFF","#ECEAF5","#F9F8FD","#EFEEF5","#D6D2E4","#27243B","#534F68"),
+            NightScheme("#C9A7FF","#53DFF2","#FF8ACF","#9EAFFF")),
+        new("graphite","黑白调",
+            new("#2C2F34","#2C2F34","#525B69","#3466AA","#B74868",
+                "#F4F6F9","#FFFFFF","#F6F8FA","#FFFFFF","#F4F6F9","#E3E9F0","#192638","#526177"),
+            new("#F4F6F9","#F4F6F9","#CED4DD","#90B8F5","#F29BB4",
+                "#1C1F24","#2C2F34","#393E46","#24272C","#24272C","#464C56","#F4F6F9","#C5CDDA"))
+    ];
+
+    private bool NightPreset { get; init; }
+    internal bool Graphite { get; init; }
+    private Color? AccentFill { get; init; }
+    private Color? Chart { get; init; }
+    private Color? Detail { get; init; }
+
+    internal UiPalette WithAccent(AccentPreset preset)
+    {
+        var scheme = this == Light ? preset.Day : this == Dark ? preset.Night : null;
+        if (scheme == null) return this;
+        var primary = C(scheme.Ink);
+        var fill = C(scheme.Fill);
+        var secondary = C(scheme.Secondary);
+        var edge = C(scheme.Edge);
+        var canvas = C(scheme.Canvas);
+        var panel = C(scheme.Panel);
+        var tile = C(scheme.Tile);
+        var yellow = preset.Key == "endfield";
+        var mono = preset.Key == "graphite";
+        return this with
+        {
+            Acc = primary, Acc2 = secondary, Chart = C(scheme.Chart), Detail = C(scheme.Detail),
+            Graphite = mono,
+            NightPreset = this == Dark, AccentFill = fill, OnAccText = mono && this == Dark ? Colors.Black : yellow ? C("#201F14") : OnAccText,
+            AccGradStart = fill, AccGradEnd = mono ? fill : yellow ? C("#FFC800") : secondary,
+            Bg = canvas, BgBottom = mono ? canvas : this == Dark ? C("#0C0D10") : Blend(Txt,canvas,.015),
+            Panel = panel, CardBottom = mono ? panel : this == Dark ? C("#1B1D21") : Blend(tile,panel,.4), Panel2 = tile,
+            Rail = C(scheme.Sidebar), Topbar = C(scheme.Header),
+            Txt = C(scheme.Text), Dim = C(scheme.Muted),
+            Line = edge, LineHover = Blend(primary,edge,this == Dark ? .42 : .28),
+            RingTrack = mono ? Blend(primary, edge, .09) : edge,
+            SliderTrack = Blend(C(scheme.Muted), edge, mono ? .34 : .22),
+            NavOnFill = WithAlpha(fill,NavOnFill.A), NavOnBorder = WithAlpha(primary,NavOnBorder.A)
+        };
+    }
+
     public void Apply(ResourceDictionary res)
     {
         res["BgBrush"] = Solid(Bg);
@@ -151,6 +217,7 @@ internal sealed class UiPalette
         res["TxtBrush"] = Solid(Txt);
         res["DimBrush"] = Solid(Dim);
         res["AccBrush"] = Solid(Acc);
+        res["AccentFillBrush"] = Solid(AccentFill ?? Acc);
         res["Acc2Brush"] = Solid(Acc2);
         // 新版按 HTML 的 color-mix 配比强调紫色读数和图表标记。
         static Color Mix(Color a, Color b, double weight)
@@ -159,11 +226,18 @@ internal sealed class UiPalette
             return Color.FromRgb(Blend(a.R,b.R),Blend(a.G,b.G),Blend(a.B,b.B));
         }
         var violet = this == Dark ? Mix(Acc2,Txt,.27) : Acc2;
+        if (Graphite) violet = C(NightPreset ? "#C2AEF5" : "#7056A6");
+        res["CpuMeterBrush"] = Solid(Graphite ? Detail ?? Acc : Acc);
+        res["GpuMeterBrush"] = Solid(Graphite ? Chart ?? violet : violet);
+        res["CpuFanBarBrush"] = Graphite ? res["CpuMeterBrush"] : Solid(Ok2);
+        res["CpuFanTextBrush"] = Graphite ? res["CpuMeterBrush"] : Solid(Txt);
+        res["GpuFanTextBrush"] = Graphite ? res["GpuMeterBrush"] : Solid(Txt);
         res["ConsoleViolet"] = Solid(violet);
         res["ConsoleVioletSoftBrush"] = Solid(WithAlpha(violet, 0x1e));
         res["Ok2SoftBrush"] = Solid(WithAlpha(Ok2, 0x1e));
-        res["ConsoleSky"] = Solid(Mix(Acc,violet,.30));
-        res["ConsoleRose"] = Solid(Mix(Hot,violet,.26));
+        res["ConsoleSky"] = Solid(Chart ?? Mix(Acc,violet,.30));
+        res["ConsoleRose"] = Solid(Detail ?? Mix(Hot,violet,.26));
+        res["ShortcutTint"] = Chart.HasValue && !NightPreset ? .035d : 0d;
         res["ConsoleTrack"] = Solid(this == Dark ? C("#39465c") : SliderTrack);
         res["OkBrush"] = Solid(Ok);
         res["Ok2Brush"] = Solid(Ok2);
@@ -181,7 +255,7 @@ internal sealed class UiPalette
         res["NavOnFillBrush"] = Solid(NavOnFill);
         res["NavOnBorderBrush"] = Solid(NavOnBorder);
         res["NavHoverBrush"] = Solid(Blend(Txt, Bg, 0.045));
-        res["AccSoftBrush"] = Solid(WithAlpha(Acc, 0x1a));
+        res["AccSoftBrush"] = Solid(WithAlpha(AccentFill ?? Acc, AccentFill == null || NightPreset ? (byte)0x1a : (byte)0x20));
         // 紫调淡底：散热页「编辑中」那一档的底（CSS: rgba(124,92,255,.11)）
         res["Acc2SoftBrush"] = Solid(WithAlpha(Acc2, 0x1c));
         res["HotSoftBrush"] = Solid(WithAlpha(Hot, 0x24));

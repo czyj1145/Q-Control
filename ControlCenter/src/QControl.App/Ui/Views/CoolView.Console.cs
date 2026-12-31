@@ -217,6 +217,7 @@ public partial class CoolView
         {
             Padding = new Thickness(10,9,10,9);
             BorderThickness = new Thickness(1);
+            SetResourceReference(CornerRadiusProperty,"ControlRadius");
             SetResourceReference(BorderBrushProperty,"LineBrush");
             Margin = new Thickness(0,4,0,4);
             SetResourceReference(BackgroundProperty,"Panel2Brush");
@@ -232,7 +233,10 @@ public partial class CoolView
             };
             var title = Note(name + " " + Loc.T("风扇"));
             title.SetResourceReference(TextBlock.ForegroundProperty,"TxtBrush");
-            _speed.SetResourceReference(TextBlock.ForegroundProperty,"TxtBrush");
+            _speed.SetResourceReference(TextBlock.ForegroundProperty, name switch
+            {
+                "CPU" => "CpuFanTextBrush", "GPU" => "GpuFanTextBrush", _ => "TxtBrush"
+            });
             title.FontWeight = FontWeights.Bold;
             _speed.FontSize = 22;
             _speed.FontWeight = FontWeights.Bold;
@@ -340,6 +344,7 @@ public partial class CoolView
         FanModeTag.Margin = new Thickness(6,2,6,2);
         FanModeTag.SetResourceReference(ForegroundProperty,"AccBrush");
         var mode = new Border { Child=FanModeTag,VerticalAlignment=VerticalAlignment.Center };
+        mode.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
         mode.SetResourceReference(Border.BackgroundProperty,"Panel2Brush");
         _fanCount = Value();
         _fanCount.VerticalAlignment = VerticalAlignment.Center;
@@ -354,7 +359,7 @@ public partial class CoolView
         gateRow.Margin = CardPadding;
         var gate = new Border { Child = EcBlockUi.Shade(gateRow,CurveGate,fullCard:true), Style = layout.Style("ConsolePanel"),
             BorderThickness = new Thickness(1), Margin = CardMargin };
-        _rotors = [new Rotor("CPU","AccBrush"),new Rotor("GPU","ConsoleViolet"),new Rotor("SYS","OkBrush")];
+        _rotors = [new Rotor("CPU","CpuMeterBrush"),new Rotor("GPU","GpuMeterBrush"),new Rotor("SYS","OkBrush")];
         FansHost.Orientation = Orientation.Vertical;
         foreach (var rotor in _rotors) FansHost.Children.Add(rotor);
         RenderRotors();

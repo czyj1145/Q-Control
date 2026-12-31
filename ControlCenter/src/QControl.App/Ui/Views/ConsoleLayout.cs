@@ -50,8 +50,6 @@ internal sealed class ConsoleLayout
         view.FontSize = 14;
         view.Resources.MergedDictionaries.Add(UiTheme.Styles);
         UiTheme.AttachPalette(view);
-        // 下拉菜单位于独立的 Popup 窗口，不能通过可视树查找 MainWindow。
-        view.Resources["SelectItemRadius"] = new CornerRadius(0);
         view.SetResourceReference(Control.ForegroundProperty,"TxtBrush");
         Scroll = new ScrollViewer
         {
@@ -132,6 +130,7 @@ internal sealed class ConsoleLayout
     internal static Border Well(FrameworkElement child)
     {
         var box = new Border { Child = child, Padding = new Thickness(10,6,10,6), Margin = new Thickness(2) };
+        box.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
         box.SetResourceReference(Border.BackgroundProperty,"Panel2Brush");
         return box;
     }
@@ -147,6 +146,7 @@ internal sealed class ConsoleLayout
             : icon == Icons.Alert || icon == Icons.Oc ? "ConsoleRose" : "AccBrush";
         stripe.SetResourceReference(Border.BackgroundProperty, accent);
         var heading = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        stripe.SetResourceReference(UIElement.VisibilityProperty,"Decoration");
         heading.Children.Add(stripe);
         var glyph = UiKit.Icon(icon, 18);
         glyph.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,accent);
@@ -213,10 +213,11 @@ internal sealed class ConsoleLayout
             if (box.Child is not TextBlock badge) return;
             if (box.Style == null) box.Style = Style("CardTag");
             box.MinHeight = 24;
-            box.BorderThickness = new Thickness(3,0,0,0);
+            box.SetResourceReference(Border.BorderThicknessProperty,"BadgeEdge");
+            box.SetResourceReference(Border.CornerRadiusProperty,"BadgeRadius");
             badge.FontWeight = FontWeights.SemiBold;
             box.VerticalAlignment = VerticalAlignment.Center;
-            box.Padding = new Thickness(7,0,7,0);
+            box.SetResourceReference(Border.PaddingProperty,"BadgeInset");
             badge.FontSize = 12;
             badge.Margin = new Thickness(0);
             badge.HorizontalAlignment = HorizontalAlignment.Center;
@@ -235,6 +236,7 @@ internal sealed class ConsoleLayout
         {
             var hatch = new System.Windows.Shapes.Path { Opacity=.55, StrokeThickness=1.6,
                 Data = Geometry.Parse("M0,8 L4,0 M5,8 L9,0 M10,8 L14,0 M15,8 L19,0 M20,8 L24,0") };
+            hatch.SetResourceReference(UIElement.VisibilityProperty,"Decoration");
             hatch.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,"DimBrush");
             tools = _view is ConsoleOverview ? new Border() : hatch;
         }
@@ -284,14 +286,49 @@ internal sealed class ConsoleLayout
             Padding = flow ? CardPadding : new Thickness(0,0,0,overview ? 0 : 5),
             Margin = flow ? new Thickness(-CardPadding.Left,0,-CardPadding.Right,4) : new Thickness(0,0,0,5) };
         rule.SetResourceReference(Border.BorderBrushProperty,"LineBrush");
-        if (flow) rule.SetResourceReference(Border.BackgroundProperty,"Panel2Brush");
+        if (flow)
+        {
+            rule.SetResourceReference(Border.BackgroundProperty,"Panel2Brush");
+            rule.SetResourceReference(Border.CornerRadiusProperty,"ControlRadius");
+        }
         var body = Column(children);
         body.Children.Insert(0,rule);
-        var surface = new Border { Child = body, Padding = flow ? new Thickness(CardPadding.Left,0,CardPadding.Right,CardPadding.Bottom) : CardPadding,
-            BorderThickness = new Thickness(0,flow ? 0 : 2,0,0) };
+        var surface = new Border { Child = body, Padding = flow ? new Thickness(CardPadding.Left,0,CardPadding.Right,CardPadding.Bottom) : CardPadding };
+        if (!flow) surface.SetResourceReference(Border.BorderThicknessProperty,"HeaderEdge");
         surface.SetResourceReference(Border.BorderBrushProperty,"LineHoverBrush");
-        return new Border { Child = surface, Style = Style("ConsolePanel"),
-            Margin = flow ? new Thickness(0) : CardMargin };
+        var section = new SectionBorder { Child = surface, Style = Style("ConsolePanel"), Margin = CardMargin };
+        if (flow) section.Margin = default;
+        else section.SetResourceReference(Border.PaddingProperty,"HeaderInset");
+        return section;
+    }
+
+    // 只在卡片轮廓下画阴影，避免对实时图表和文字应用位图特效。
+    private sealed class SectionBorder : Border
+    {
+        private static readonly SolidColorBrush Shadow = CreateShadow();
+
+        private static SolidColorBrush CreateShadow()
+        {
+            var brush = new SolidColorBrush(Color.FromArgb(7,22,40,64));
+            brush.Freeze();
+            return brush;
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            if (CornerRadius.TopLeft > 0 && !SystemParameters.HighContrast)
+            {
+                var bounds = new Rect(RenderSize);
+                bounds.Offset(0,1);
+                for (int i = 1; i <= 3; i++)
+                {
+                    bounds.Inflate(1,0.7);
+                    var radius = CornerRadius.TopLeft + i;
+                    dc.DrawRoundedRectangle(Shadow,null,bounds,radius,radius);
+                }
+            }
+            base.OnRender(dc);
+        }
     }
 
     internal static FrameworkElement Ec(FrameworkElement element, bool trusted)
