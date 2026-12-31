@@ -159,6 +159,22 @@ public sealed class StatusEcDto
     // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住
     [JsonPropertyName("fan3_rpm")] public JsonElement? Fan3Rpm { get; init; }
     [JsonPropertyName("gpu_temp")] public long? GpuTemp { get; init; }
+    /// <summary>
+    /// 散热器温度（℃）：EC RAM 直读（DSDT <c>TRTM</c>，PawnIO LpcACPIEC 只读）。
+    /// 机型档案声明 <c>ec.ecram_read.heatsink_temp</c> 偏移才有值；读不到整键缺席。
+    /// </summary>
+    [JsonPropertyName("heatsink_temp")] public long? HeatsinkTemp { get; init; }
+    /// <summary>GPU 侧第二温度（℃）：EC RAM 直读（<c>TNT4</c>），同上由档案偏移驱动。</summary>
+    [JsonPropertyName("gpu_temp2")] public long? GpuTemp2 { get; init; }
+    /// <summary>机内环境类温度（℃）：EC RAM 直读（<c>IRSN</c>），同上由档案偏移驱动。</summary>
+    [JsonPropertyName("ambient_temp")] public long? AmbientTemp { get; init; }
+    /// <summary>
+    /// CPU 风扇实际占空 %：EC RAM 直读（<c>GFA1</c>）。固件自动调速时也持续维护 ——
+    /// 曲线引擎的 applied_duty 只在软件曲线开着时有值，这一路是「EC 实际执行的占空比」。
+    /// </summary>
+    [JsonPropertyName("fan1_duty")] public long? Fan1Duty { get; init; }
+    /// <summary>GPU 风扇实际占空 %：EC RAM 直读（<c>GFA2</c>），同上。</summary>
+    [JsonPropertyName("fan2_duty")] public long? Fan2Duty { get; init; }
     // ---- EC 链路（断路器）----
     // 生成器跑不出来的四个键：`link_state` 有三个取值（ok / retrying / open），
     // 样本里只有一种，所以手写并在这里说明语义（fixture 已同步，selftest 逐字段比对）。

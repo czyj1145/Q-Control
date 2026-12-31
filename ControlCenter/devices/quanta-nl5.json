@@ -53,6 +53,13 @@
       "sys_temp": [4, 1],
       "fan3_rpm": [8, 2]
     },
+    "ecram_read": {
+      "heatsink_temp": "0x59",
+      "gpu_temp2": "0x49",
+      "ambient_temp": "0x4A",
+      "fan1_duty": "0x2E",
+      "fan2_duty": "0x2F"
+    },
     "cmd": {
       "status": "0x0200",
       "sku": "0x0201",

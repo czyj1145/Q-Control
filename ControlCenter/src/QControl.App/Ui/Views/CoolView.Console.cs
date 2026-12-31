@@ -19,6 +19,8 @@ public partial class CoolView
     internal StackPanel FansHost = null!;
     internal StackPanel PchBlock = null!;
     internal TextBlock PchText = null!;
+    internal TextBlock HeatText = null!;
+    private UIElement? _heatRow;
     internal TextBlock GuardText = null!;
     internal ContentControl LockPanel = null!;
     internal Controls.SwitchButton ManualSwitch = null!;
@@ -82,8 +84,10 @@ public partial class CoolView
             };
         var duty = AppliedDuties(_fan);
         var scale = _status?.FanRpmScale ?? 5000;
-        _rotors[0].Display(ec?.Fan1Rpm,ec?.CpuTemp,duty.Cpu,scale);
-        _rotors[1].Display(ec?.Fan2Rpm,ec?.GpuTemp,duty.Gpu,scale);
+        // 占空比优先取 EC RAM 直读的实际值（GFA，固件自动调速时也在维护）；
+        // 机型档案没声明偏移 / 这一拍没读到时，回落曲线引擎的 applied_duty（仅软件曲线开着时有值）。
+        _rotors[0].Display(ec?.Fan1Rpm,ec?.CpuTemp,ec?.Fan1Duty ?? duty.Cpu,scale);
+        _rotors[1].Display(ec?.Fan2Rpm,ec?.GpuTemp,ec?.Fan2Duty ?? duty.Gpu,scale);
         // 第三路占用两组之间的弹性留白，画布和档案不跟着增高。
         FansHost.Margin = _hasFan3 ? new Thickness(0,6,0,3) : new Thickness(0,18,0,12);
         LockPanel.Margin = _hasFan3 ? new Thickness(0,5,0,3) : new Thickness(0,18,0,14);
@@ -97,8 +101,9 @@ public partial class CoolView
 
     internal static (long? Cpu, long? Gpu, long? Sys) AppliedDuties(FanCurveStateDto? state)
     {
-        // 只有自定义风扇开着时 applied_duty_* 才是当前占空比。返回空值让仪表按实时 RPM 展示转速比。
-        // 关着时由固件调速，EC 不回读占空比；即使交回失败残留了上次写入的 UFA，也不拿它冒充当前占空比。
+        // 只有自定义风扇开着时 applied_duty_* 才是当前占空比（曲线引擎自己写的）。
+        // 关着时由固件调速 —— 现在能从 EC RAM 直读固件实际执行的占空（GFA，机型档案
+        // 声明 ec.ecram_read 偏移的机型），调用方优先用它；这里返回的值只作"EC 没报"时的回落。
         static long? Valid(long? value) => value is >= 0 and <= 100 ? value : null;
         return state is not { Enabled: true } or { Mode: "manual" } or { EcHurricane: true } ? (null,null,null) :
             (Valid(state.AppliedDutyCpu),Valid(state.AppliedDutyGpu),Valid(state.AppliedDutySys));
@@ -278,6 +283,7 @@ public partial class CoolView
         FansHost = new() { Orientation = Orientation.Horizontal };
         PchBlock = new() { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed };
         PchText = Note(Loc.TKey("X0011"));
+        HeatText = Note(Loc.TKey("X0011"));
         GuardText = Note(Loc.TKey("X0011"));
         LockPanel = new();
         ManualSwitch = new() { Style = layout.Style("SwitchButton") };
@@ -367,6 +373,12 @@ public partial class CoolView
         PchText.FontWeight = FontWeights.Bold;
         PchText.SetResourceReference(ForegroundProperty,"TxtBrush");
         PchBlock.Children.Add(Pair(Note(Loc.T("PCH 温度")),PchText));
+        // 散热器温度：EC RAM 直读（机型档案声明 ec.ecram_read 偏移才有），读不到整行隐藏
+        var heatLabel = Note(Loc.T("散热器温度"));
+        _heatRow = Pair(heatLabel,HeatText);
+        HeatText.FontWeight = FontWeights.Bold;
+        HeatText.SetResourceReference(ForegroundProperty,"TxtBrush");
+        PchBlock.Children.Add(_heatRow);
         FanSliders.Margin = new Thickness(0,0,0,1);
         LeftBlock.Children.Add(FansHost);
         Grid Speed(string name,Slider slider,TextBlock value)

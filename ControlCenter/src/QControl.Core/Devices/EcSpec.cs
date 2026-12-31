@@ -138,6 +138,22 @@ public sealed class EcSpec
     /// </summary>
     public int SysSub => Cmd.TryGetValue("sys_info", out var v) && v is >= 0 and <= 0xFFFF ? v : -1;
 
+    /// <summary>
+    /// ACPI EC RAM 直读的扩展读数偏移表（档案 `ec.ecram_read`）：字段名 → EC RAM 偏移（0x00–0xFF）。
+    ///
+    /// <para>
+    /// DSDT `ERAM` 字段表里有一批 AML 从不引用、但固件持续维护的活字段（NL5 实测：
+    /// 散热器温度 0x59、GPU 侧第二温度 0x49、机内环境温度 0x4A、风扇实际占空 0x2E/0x2F，
+    /// 见 docs/PROTOCOL.md §十二）。偏移由固件决定，**别的模具不一定一样** ——
+    /// 只有作者实测过的机型才在档案里声明；没声明的字段一个字节都不读，也不借别的档案的表。
+    /// </para>
+    /// <para>
+    /// 只读（PawnIO LpcACPIEC），不提供任何写路径；形状不对 / 偏移越界的项跳过，
+    /// 一条坏声明不该把整份档案废掉。
+    /// </para>
+    /// </summary>
+    public IReadOnlyDictionary<string, int> EcramRead { get; }
+
     /// <summary>读数偏移表：字段名 → (偏移, 长度)。**没标定过就为空**。</summary>
     public IReadOnlyDictionary<string, (int Offset, int Length)> Layout { get; }
     /// <summary>
@@ -228,6 +244,17 @@ public sealed class EcSpec
 
         // SYS 路：单独的偏移表 + 单独的子命令（见 SysLayout 的 ⚠️）
         SysLayout = ParseLayout(o["sys_layout"]);
+
+        // EC RAM 直读偏移表：只认 0x00–0xFF 的合法偏移，其余项跳过（不整份报废）
+        var ecram = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (o["ecram_read"] is JsonObject eao)
+            foreach (var (k, v) in eao)
+            {
+                if (k.Length == 0) continue;
+                var off = Num(v, -1);
+                if (off is >= 0 and <= 0xFF) ecram[k] = off;
+            }
+        EcramRead = ecram;
 
         var cmd = new Dictionary<string, int>(StringComparer.Ordinal);
         if (o["cmd"] is JsonObject co)

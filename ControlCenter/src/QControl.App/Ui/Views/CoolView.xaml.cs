@@ -389,15 +389,24 @@ public partial class CoolView : UserControl
         var ec = status?.Ec;
         RenderRotors();
 
-        // PCH 走 PawnIO 的 IntelPCHThermal；取不到只藏这一截（同一行里还有「保护」，
-        // 行本身必须留着，见 XAML 注释：这两项共一行是为了不把散热页顶出滚动条）。
-        if (status?.Pch is { } pch)
+        // PCH 走 PawnIO 的 IntelPCHThermal；散热器温度走 EC RAM 直读（DSDT TRTM，
+        // 机型档案声明 ec.ecram_read 偏移的机型才有）。各自取不到就只藏自己那一截；
+        // 一行里两项都缺席才把整行收起来（同一行还有「保护」，行本身必须留着，
+        // 见 XAML 注释：这两项共一行是为了不把散热页顶出滚动条）。
+        var pchValue = status?.Pch;
+        if (pchValue is { } pch)
         {
             PchText.Text = Fmt(pch) + " °C";
             PchText.ToolTip = Loc.T("PCH · PawnIO PWRM");
-            PchBlock.Visibility = Visibility.Visible;
         }
-        else PchBlock.Visibility = Visibility.Collapsed;
+        var heatValue = status?.Ec?.HeatsinkTemp;
+        if (heatValue is { } heat)
+        {
+            HeatText.Text = Fmt(heat) + " °C";
+            HeatText.ToolTip = Loc.T("散热器 · EC RAM 直读");
+        }
+        if (_heatRow is not null) _heatRow.Visibility = heatValue is not null ? Visibility.Visible : Visibility.Collapsed;
+        PchBlock.Visibility = pchValue is not null || heatValue is not null ? Visibility.Visible : Visibility.Collapsed;
 
         // ⚠️ 「飓风 Max」标签按**强冷真的生效**显示，不看 FMAX 镜像：
         //    镜像只说"FN+1 按过"，实测镜像=1 时转速仍可能只有 3252/3511，挂"飓风"是假话。

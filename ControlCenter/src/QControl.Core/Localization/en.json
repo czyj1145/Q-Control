@@ -1414,6 +1414,8 @@
     "关（默认）= 风扇由 EC 固件按温度自动调速，本程序不写风扇；打开 = 用自定义曲线接管，手动风扇控制也才可用": "Off (default) = EC firmware controls fans by temperature and Q-Control does not write fans; on = take over with custom curves, and manual fan control becomes available",
     "飓风 Max": "Hurricane Max",
     "PCH 温度": "PCH temperature",
+    "散热器温度": "Heatsink temperature",
+    "散热器 · EC RAM 直读": "Heatsink · direct EC RAM read",
     "保护": "Protection",
     "手动风扇控制": "Manual fan control",
     "写入转速": "Write speed",

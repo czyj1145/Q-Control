@@ -305,6 +305,13 @@
 
 直读与 GMWMI 的 2 s 轮询同抢 ACPI.sys 通道，整段 256 字节连读失败率约三成（单字节 `0x18/0x19` 忙超时即中止）；分段读 + 随机相位重试可稳定完成。失败分支的 `Probe()` 会写端口 0x66，仍受原厂检测/关机/MachineTrusted 三道闸约束——本节任何用途都不改变 `EcRamWriter` 仅限 DP118 显式诊断的既有边界。
 
+**接入常规采样（2026-12-31）**：上表中的 `heatsink_temp`（0x59）、`gpu_temp2`（0x49）、`ambient_temp`（0x4A）、
+`fan1_duty` / `fan2_duty`（0x2E/0x2F）已按机型档案 `ec.ecram_read` 声明的偏移接入常规采样——
+每 5 拍约 10 秒读一批、相邻偏移合并成段、全程只读；原厂在跑 / 关机途中 / 采集观察期不读，
+读失败沿用上次值最多 30 秒，过期整键缺席（规则见 [DEVICES.md](DEVICES.md)）。
+固件模式下风扇实际占空（GFA）也持续维护，散热页叶轮据此显示「EC 实际执行的占空比」。
+其余候选字段仍未验证，一律不接入。
+
 ---
 
 实现位置：EC 读写与帧解析在 `ControlCenter/src/QControl.Core/Ec/`，命令表与能力位在 `ControlCenter/src/QControl.Core/Model/`，真实 WMI 调用在 `ControlCenter/src/QControl.Hal/Ec/EcHal.cs`；机型差异走 `devices/*.json`（见 [`DEVICES.md`](DEVICES.md)）。

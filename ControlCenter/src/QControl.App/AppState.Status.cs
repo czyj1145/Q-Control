@@ -583,6 +583,12 @@ public sealed partial class AppState
                                I0(ecRpm["fan3_rpm"]));
         snap["fan_rpm_scale"] = FanRpmScale;
 
+        // ---- EC RAM 扩展读数（散热器温度 / 风扇实际占空，档案 `ec.ecram_read` 声明偏移才读）----
+        // ⚠️ 与 FillEcFromNative 一样必须在**历史采样之前**：这些键跟着 ec 段进曲线与
+        //    /api/status，读不到整键缺席，界面按缺席隐藏（见 AppState.EcRam 的通道纪律）。
+        ReadEcramExtensions();
+        if (snap["ec"] is JsonObject ecExt) MergeEcram(ecExt);
+
         // ---- EC 读不到的温度：原生通道兜底（2026-11-02 起）----
         // 未标定 layout 的机型（其他广达模具）EC 只回原始字节 ⇒ 这里把 CPU 温度（DTS）
         // 与显卡温度（NVML）补上，界面与历史曲线才有东西画。
