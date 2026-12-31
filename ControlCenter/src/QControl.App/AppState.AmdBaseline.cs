@@ -88,7 +88,7 @@ public sealed partial class AppState
     {
         AmdPowerBaseline.Entry? e = AmdBaselineEntry(modeKey);
         if (e is null && modeKey is { Length: > 0 }
-            && AmdCpuProfile.ParseMode(_device.Raw["power"], modeKey) is { } d)
+            && AmdProfileDefaultsForMode(modeKey) is { } d)
             e = new AmdPowerBaseline.Entry(d.SplW, d.SpptW, d.FpptW, "profile", "", 1);
         if (e is null) return null;
         if (AmdPowerBaseline.Matches(e.Value, live)) return null;
@@ -239,7 +239,7 @@ public sealed partial class AppState
         {
             var saved = AmdCpuConfigFor(key);
             if (saved == observed || AmdFollowsFirmware(key)) return;
-            var profileDefault = AmdCpuProfile.ParseMode(_device.Raw["power"], modeKey);
+            var profileDefault = AmdProfileDefaultsForMode(modeKey);
             // 只更新还没改过的配置：空着，或仍等于档案默认值（用户改过的不动）
             if (saved is not null && saved != profileDefault) return;
             // 正在使用中的那套不偷偷改，避免改了配置却没按它重放硬件

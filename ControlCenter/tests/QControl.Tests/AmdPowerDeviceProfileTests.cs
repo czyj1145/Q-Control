@@ -139,4 +139,42 @@ public sealed class AmdPowerDeviceProfileTests
         Assert.Single(all);
         Assert.Equal("dp113-ec-v1", all[0].Protocol);
     }
+
+    [Fact]
+    public void 变体条目可声明实测按档固件默认值()
+    {
+        var power = new JsonObject
+        {
+            ["amd_ppt"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["protocol"] = "dp113-ec-v1", ["write_path"] = "ec",
+                    ["cpu"] = "AMD Ryzen 9 9850HX", ["board_manufacturer"] = "COLORFIRE",
+                    ["board_product"] = "R16 Pro", ["bios_version"] = "DP113",
+                    ["ppt_by_mode"] = new JsonObject
+                    {
+                        ["beast"] = new JsonObject { ["spl_w"] = 100, ["sppt_w"] = 100, ["fppt_w"] = 108 },
+                        ["game"] = new JsonObject { ["spl_w"] = 55, ["sppt_w"] = 65, ["fppt_w"] = 102 },
+                        ["office"] = new JsonObject { ["spl_w"] = 0, ["sppt_w"] = 90, ["fppt_w"] = 108 },
+                    },
+                },
+            },
+        };
+
+        var profile = AmdPowerDeviceProfile.AllFromPower(power).Single();
+        // 实测 100/100/108 超出可写上限，按 95/95/108 收
+        Assert.Equal(new AmdCpuProfile(95, 95, 108), profile.DefaultsForMode("beast"));
+        Assert.Equal(new AmdCpuProfile(55, 65, 102), profile.DefaultsForMode("game"));
+        Assert.Null(profile.DefaultsForMode("office"));
+        Assert.Null(profile.DefaultsForMode(null));
+    }
+
+    [Fact]
+    public void 没有ppt_by_mode时变体默认值为空()
+    {
+        var profile = AmdPowerDeviceProfile.FromPower(Power())!;
+        Assert.Null(profile.PptByMode);
+        Assert.Null(profile.DefaultsForMode("game"));
+    }
 }

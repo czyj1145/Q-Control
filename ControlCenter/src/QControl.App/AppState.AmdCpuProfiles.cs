@@ -67,12 +67,20 @@ public sealed partial class AppState
         if (mode is { Length: > 0 } && AmdBaselineEntry(mode) is { } seen
             && AmdCpuProfile.FromFirmware(seen.Spl, seen.Sppt, seen.Fppt) is { } observed)
             return observed;
-        return AmdCpuProfile.ParseMode(_device.Raw["power"], mode);
+        return AmdProfileDefaultsForMode(mode);
     }
+
+    /// <summary>
+    /// 档案里该档的固件默认功耗：优先取本机命中的变体条目里的 <c>ppt_by_mode</c>（该 CPU / BIOS
+    /// 变体实测的按档默认值），缺项再退回整机共用的 <c>power.amd_ppt_by_mode</c>。
+    /// </summary>
+    private AmdCpuProfile? AmdProfileDefaultsForMode(string? modeKey)
+        => AmdPptProfile?.DefaultsForMode(modeKey)
+           ?? AmdCpuProfile.ParseMode(_device.Raw["power"], modeKey);
 
     /// <summary>当前 EC 性能档对应的档案固件默认功耗（缺项 ⇒ null，不猜）。</summary>
     private AmdCpuProfile? AmdFirmwareDefaultsForApmd(int apmd)
-        => AmdCpuProfile.ParseMode(_device.Raw["power"], AmdCpuProfile.ModeKeyForApmd(apmd));
+        => AmdProfileDefaultsForMode(AmdCpuProfile.ModeKeyForApmd(apmd));
 
     /// <summary>
     /// 这套是不是被用户「复位」过（交回固件默认）：复位会删掉 profiles[key]，但

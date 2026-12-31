@@ -21,6 +21,19 @@ public sealed record AmdPowerDeviceProfile(
     public const string Dp118EcProtocol = "dp118-ec-v1";
     public const string Dp113EcProtocol = "dp113-ec-v1";
 
+    /// <summary>
+    /// 可选：该变体**实测**的按档固件默认功耗（<c>ppt_by_mode</c>，键 <c>beast</c> / <c>game</c> / <c>office</c>，
+    /// 值 <c>spl_w</c> / <c>sppt_w</c> / <c>fppt_w</c>，原始读数，可 &gt;95 W）。与整机共用的
+    /// <c>power.amd_ppt_by_mode</c> 区分：同型号不同 CPU / BIOS 的固件默认不同，优先用变体这一份。
+    /// </summary>
+    public JsonObject? PptByMode { get; init; }
+
+    /// <summary>该变体在该档位的实测固件默认功耗（超量程按可写上限收）；没写 / 写坏 ⇒ null。</summary>
+    public AmdCpuProfile? DefaultsForMode(string? modeKey)
+        => modeKey is { Length: > 0 } && PptByMode?[modeKey] is { } node
+            ? AmdCpuProfile.ParseFirmware(node)
+            : null;
+
     /// <summary>从机型档案的 <c>power</c> 节解析第一条白名单；缺项 / 写坏 / 未知写入路径 ⇒ null。</summary>
     public static AmdPowerDeviceProfile? FromPower(JsonNode? power)
         => AllFromPower(power).FirstOrDefault();
@@ -63,7 +76,10 @@ public sealed record AmdPowerDeviceProfile(
             || product is not { Length: > 0 } || bios is not { Length: > 0 })
             return null;
 
-        return new(cpu, maker, product, bios, path, protocol);
+        return new(cpu, maker, product, bios, path, protocol)
+        {
+            PptByMode = a["ppt_by_mode"] as JsonObject,
+        };
     }
 
     /// <summary>本机 CPU / 主板 / BIOS 是否精确命中这条白名单（CPU 沿用包含匹配）。</summary>

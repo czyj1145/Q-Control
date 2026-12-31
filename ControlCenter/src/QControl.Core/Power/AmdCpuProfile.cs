@@ -32,6 +32,21 @@ public sealed record AmdCpuProfile(int SplW, int SpptW, int FpptW)
         return Valid(s, p, f) ? new(s, p, f) : null;
     }
 
+    /// <summary>解析一份固件读数 JSON（spl_w / sppt_w / fppt_w 整瓦）并按 <see cref="FromFirmware"/> 收上限。</summary>
+    public static AmdCpuProfile? ParseFirmware(JsonNode? node)
+    {
+        if (node is not JsonObject o) return null;
+        int? Get(string name)
+        {
+            if (o[name] is not JsonValue v) return null;
+            return v.TryGetValue<int>(out var x) ? x : v.TryGetValue<double>(out var d)
+                && d == Math.Truncate(d) && d is >= int.MinValue and <= int.MaxValue ? (int)d : null;
+        }
+        if (Get("spl_w") is not { } spl || Get("sppt_w") is not { } sppt || Get("fppt_w") is not { } fppt)
+            return null;
+        return FromFirmware(spl, sppt, fppt);
+    }
+
     public static AmdCpuProfile? Parse(JsonNode? node)
     {
         if (node is not JsonObject o) return null;
