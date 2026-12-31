@@ -36,6 +36,10 @@ public sealed partial class AppState
     /// <summary>配置热加载的节拍（每 20 拍重新读一次 `presets.guard` ≈ 10 秒）。</summary>
     private int _guardCfgTick;
 
+    /// <summary>托盘悬停提示的节拍与上次内容（内容没变就不发 NIM_MODIFY）。</summary>
+    private int _trayTipTick;
+    private string? _trayTip;
+
     /// <summary>当前生效的策略（界面上显示的阈值就是它）。</summary>
     public GuardPolicy GuardPolicy => _guardPolicy;
 
@@ -145,6 +149,20 @@ public sealed partial class AppState
 
         foreach (var code in res.Cleared)
             Console.WriteLine(Loc.T($"[guard] 恢复：{GuardCodes.Title(code)}"));
+
+        // 托盘悬停提示：约 5 拍一次、内容变了才发 NIM_MODIFY（悬停才可见，不抢用户的注意力）。
+        // 采集期间走上面的提前返回 —— 那段时间的温度与转速是我们故意造出来的，不往上摆。
+        if (++_trayTipTick % 5 == 0)
+        {
+            var tip = Tray.TrayTip.Build(sample.CpuTempC, sample.GpuTempC,
+                snap?["perf"]?["mode"]?.ToString(),
+                res.Active.Select(a => a.Title).ToList());
+            if (tip != _trayTip)
+            {
+                _trayTip = tip;
+                Tray.TrayIcon.Active?.SetTip(tip);
+            }
+        }
     }
 
     /// <summary>

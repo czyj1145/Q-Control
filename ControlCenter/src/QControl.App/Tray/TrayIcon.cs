@@ -102,6 +102,13 @@ internal sealed class TrayIcon : IDisposable
     private readonly Func<string?> _themeToken;
     private readonly TrayMenu _menu = new();
 
+    /// <summary>
+    /// 当前活着的托盘实例（AppState 用它更新悬停提示 / 发告警气泡；托盘没起来、
+    /// 带 <c>--no-tray</c> 或无交互桌面时为 null —— 调用方一律判空，托盘只是
+    /// "顺路告诉你"的通道，绝不能因为它缺一条告警）。
+    /// </summary>
+    internal static TrayIcon? Active { get; private set; }
+
     private Thread? _thread;
     private IntPtr _hwnd;
     private IntPtr _hicon;
@@ -236,7 +243,7 @@ internal sealed class TrayIcon : IDisposable
             error = Loc.T("托盘线程 3 秒内未就绪");
             Volatile.Write(ref abandon, 1);      // 让线程起来后自己摘图标退出
         }
-        if (created is not null) created._thread = thread;
+        if (created is not null) { created._thread = thread; Active = created; }
         return created;
     }
 
@@ -250,6 +257,7 @@ internal sealed class TrayIcon : IDisposable
         if (!_closing)
         {
             _closing = true;
+            if (ReferenceEquals(Active, this)) Active = null;   // 之后没人再给它发气泡 / 提示
             if (_hwnd != IntPtr.Zero)
             {
                 try { PostMessage(_hwnd, WmQuit, IntPtr.Zero, IntPtr.Zero); } catch { }
@@ -566,19 +574,51 @@ internal sealed class TrayIcon : IDisposable
 
     /// <summary>弹一条系统通知（托盘气泡）。失败/被关掉通知中心都不影响菜单。</summary>
     private void ShowBalloon(string title, string? text, bool ok)
+        => Balloon(title, text, ok ? NiifInfo : NiifWarning);
+
+    /// <summary>
+    /// 更新托盘悬停提示（任意线程可调）。null / 空串回退到应用名；超过 127 字符截断。
+    /// <c>Shell_NotifyIcon(NIM_MODIFY)</c> 线程安全；失败静默 —— 图标刚被 explorer 摘掉时
+    /// TaskbarCreated 会整体重建，别在这里抢。
+    /// </summary>
+    public void SetTip(string? tip)
     {
         if (_hwnd == IntPtr.Zero) return;
         try
         {
+            var text = string.IsNullOrWhiteSpace(tip) ? Caption : tip;
+            if (text.Length > 127) text = text[..127];
+            var data = new NotifyIconData
+            {
+                cbSize = Marshal.SizeOf<NotifyIconData>(),
+                hWnd = _hwnd,
+                uID = 1,
+                uFlags = NifTip,
+                szTip = text,
+            };
+            Shell_NotifyIcon(NimModify, ref data);
+        }
+        catch { /* 同气泡：提示更新绝不影响主流程 */ }
+    }
+
+    /// <summary>气泡的公共实现：标题 63 字、正文 255 字截断（NOTIFYICONDATAW 缓冲上限）。</summary>
+    private void Balloon(string title, string? text, uint flags)
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        try
+        {
+            if (title.Length > 63) title = title[..63];
+            var body = text ?? "";
+            if (body.Length > 255) body = body[..255];
             var data = new NotifyIconData
             {
                 cbSize = Marshal.SizeOf<NotifyIconData>(),
                 hWnd = _hwnd,
                 uID = 1,
                 uFlags = NifInfo,
-                szInfo = text ?? "",
+                szInfo = body,
                 szInfoTitle = title,
-                dwInfoFlags = ok ? NiifInfo : NiifWarning,
+                dwInfoFlags = flags,
                 uTimeout = 4000,     // v4+ 已忽略该字段，留给老系统
             };
             Shell_NotifyIcon(NimModify, ref data);
