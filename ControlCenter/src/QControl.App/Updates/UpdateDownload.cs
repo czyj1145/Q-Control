@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -115,6 +116,8 @@ internal sealed class UpdateDownload
         })
         {
             Timeout = Timeout.InfiniteTimeSpan,
+            // 仅校验清单走缓冲模式，测速和安装包均使用 ResponseHeadersRead。
+            MaxResponseContentBufferSize = 64 * 1024,
         };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(
             $"{UpdateChecker.DisplayName}/{AppState.AppVersion} (+{UpdateChecker.GitHubRepo})");
@@ -386,37 +389,55 @@ internal sealed class UpdateDownload
             SetState("downloading");
 
             // 传输失败才换通道；体积 / 哈希校验失败不换 —— 那种情况换源也救不了，还白下一遍。
+            // 半截文件留着做 Range 续传：换通道、自动重连、甚至重开程序都能从断点接着下。
             Exception? lastError = null;
-            for (var i = 0; i < ordered.Count; i++)
+            var hadProgress = false;
+            for (var pass = 0; pass < 2; pass++)
             {
-                var ch = ordered[i];
-                lock (_gate)
+                if (pass == 1)
                 {
-                    _channel = ch.Name;
-                    _received = 0;
-                    _total = asset.Size > 0 ? asset.Size : 0;
-                    _speed = i == 0 ? seedRate : 0;
-                    _eta = _total > 0 && _speed > 0 ? (long)Math.Ceiling(_total / _speed) : null;
-                    _error = null;
+                    // 完全没拿到过一个字节：网络压根不通，别再白等一轮，直接报清楚原因
+                    if (!hadProgress) break;
+                    Log("全部通道中断，自动重连一次（从断点继续）");
                 }
 
-                try
+                for (var i = 0; i < ordered.Count; i++)
                 {
-                    await DownloadAsync(ch, asset, path, ct).ConfigureAwait(false);
-                    lastError = null;
-                    break;
+                    var ch = ordered[i];
+                    var resumeFrom = File.Exists(path) ? new FileInfo(path).Length : 0;
+                    lock (_gate)
+                    {
+                        _channel = ch.Name;
+                        _received = resumeFrom;
+                        _total = asset.Size > 0 ? asset.Size : 0;
+                        _speed = pass == 0 && i == 0 ? seedRate : 0;
+                        _eta = _total > _received && _speed > 0
+                            ? (long)Math.Ceiling((_total - _received) / _speed) : null;
+                        _error = null;
+                    }
+
+                    try
+                    {
+                        await DownloadAsync(ch, asset, path, resumeFrom, ct).ConfigureAwait(false);
+                        lastError = null;
+                        hadProgress = true;
+                        break;
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;                              // 用户点了取消：别再自动换一条接着下
+                    }
+                    catch (Exception e)
+                    {
+                        lastError = e;
+                        hadProgress |= File.Exists(path) && new FileInfo(path).Length > 0;
+                        if (i + 1 < ordered.Count)
+                            Log($"{ch.Name} 通道失败，改用 {ordered[i + 1].Name}：{e.Message}");
+                        else
+                            Log($"{ch.Name} 通道失败：{e.Message}");
+                    }
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;                                  // 用户点了取消：别再自动换一条接着下
-                }
-                catch (Exception e)
-                {
-                    lastError = e;
-                    TryDelete(path);
-                    if (i + 1 < ordered.Count)
-                        Log($"{ch.Name} 通道失败，改用 {ordered[i + 1].Name}：{e.Message}");
-                }
+                if (lastError is null) break;
             }
             if (lastError is not null) throw lastError;
 
@@ -546,36 +567,75 @@ internal sealed class UpdateDownload
         }
     }
 
+    /// <summary>只有 206 且起点、整包体积都对得上才允许续传，避免把不同文件拼在一起。</summary>
+    internal static bool CanResume(HttpStatusCode status, long? rangeFrom, long? rangeLength,
+                                   long resumeFrom, long publishedSize)
+        => resumeFrom > 0
+           && status == HttpStatusCode.PartialContent
+           && rangeFrom == resumeFrom
+           && (rangeLength is null || publishedSize <= 0 || rangeLength == publishedSize);
+
+    internal static long DownloadSize(long published, long? contentLength)
+    {
+        if (published > MaxBytes || contentLength > MaxBytes)
+            throw new InvalidDataException($"安装包超过 {MaxBytes / 1048576} MB，已中止下载");
+        if (contentLength == 0)
+            throw new InvalidDataException("安装包为空");
+        if (published > 0 && contentLength is long actual && published != actual)
+            throw new InvalidDataException($"安装包大小与发布信息不符：{actual} / {published} 字节");
+        return published > 0 ? published : contentLength ?? 0;
+    }
+
     /// <summary>
-    /// 流式下载 + 进度 + ETA。速度按近 1 秒窗口算（全程平均会被开头的握手拖死），
-    /// 每次读都挂 20 秒看门狗：卡住就报错，让 RunAsync 换下一条通道。
+    /// 响应头和每次读取分别限时，慢速下载只要持续有进展即可继续。
+    /// 带 <paramref name="resumeFrom"/> 时用 Range 续传：仅当服务器回 206 且 Content-Range
+    /// 起点与本地长度一致才追加，否则从头重下；最终仍按整包体积 + SHA256 校验。
     /// </summary>
     private async Task DownloadAsync(DownloadChannel channel, ReleaseAsset asset,
-                                     string path, CancellationToken ct)
+                                     string path, long resumeFrom, CancellationToken ct)
     {
+        using var req = new HttpRequestMessage(HttpMethod.Get, channel.Url);
+        if (resumeFrom > 0) req.Headers.Range = new RangeHeaderValue(resumeFrom, null);
+
         HttpResponseMessage resp;
         try
         {
+            using var headers = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            headers.CancelAfter(StallTimeout);
             resp = await Http
-                .GetAsync(channel.Url, HttpCompletionOption.ResponseHeadersRead, ct)
+                .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headers.Token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             // 建连超时（ConnectTimeout）在 .NET 里表现为 TaskCanceledException，不是用户取消。
-            throw new IOException($"{channel.Name} 通道连接超时（{ConnectTimeout.TotalSeconds:F0} 秒）：" +
+            throw new IOException($"{channel.Name} 通道连接或响应超时：" +
                                   "请检查网络，或点「发布页」手动下载");
         }
 
-        if (!resp.IsSuccessStatusCode)
-            throw new HttpRequestException($"{channel.Name} 返回 HTTP {(int)resp.StatusCode}（下载地址可能已过期）");
+        using var response = resp;
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException($"{channel.Name} 返回 HTTP {(int)response.StatusCode}（下载地址可能已过期）");
 
-        var total = resp.Content.Headers.ContentLength ?? (asset.Size > 0 ? asset.Size : 0);
-        lock (_gate) { _total = total; }
+        var range = response.Content.Headers.ContentRange;
+        var appending = CanResume(response.StatusCode, range?.From, range?.Length,
+                                  resumeFrom, asset.Size);
+        if (resumeFrom > 0 && !appending)
+            Log($"{channel.Name} 不支持从 {resumeFrom} 字节续传，从头重下");
 
-        await using var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        await using var dst = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None,
-                                             81920, useAsync: true);
+        var start = appending ? resumeFrom : 0;
+        var total = appending
+            ? start + (response.Content.Headers.ContentLength ?? 0)
+            : DownloadSize(asset.Size, response.Content.Headers.ContentLength);
+        if (total > MaxBytes)
+            throw new InvalidDataException($"安装包超过 {MaxBytes / 1048576} MB，已中止下载");
+        if (appending && asset.Size > 0 && total != asset.Size)
+            throw new InvalidDataException($"安装包大小与发布信息不符：{total} / {asset.Size} 字节");
+        lock (_gate) { _received = start; _total = total; }
+
+        await using var src = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using var dst = new FileStream(path, appending ? FileMode.Append : FileMode.Create,
+                                             FileAccess.Write, FileShare.None, 81920, useAsync: true);
 
         var buffer = new byte[81920];
         var sw = Stopwatch.StartNew();
@@ -606,6 +666,8 @@ internal sealed class UpdateDownload
             if (_received + n > MaxBytes)
                 throw new InvalidDataException($"安装包超过 {MaxBytes / 1048576} MB，已中止下载");
 
+            if (total > 0 && _received + n > total)
+                throw new InvalidDataException($"安装包超过预期大小（{total} 字节）");
             await dst.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
             sampleBytes += n;
 
@@ -627,7 +689,8 @@ internal sealed class UpdateDownload
 
         lock (_gate)
         {
-            _speed = _received / Math.Max(sw.Elapsed.TotalSeconds, 0.001);
+            // 速度只算本次实际收到的字节，别把之前续传下来的存量算进网速
+            _speed = (_received - start) / Math.Max(sw.Elapsed.TotalSeconds, 0.001);
             _eta = 0;
             if (_total > 0 && _received != _total)
                 throw new InvalidDataException($"下载不完整：{_received} / {_total} 字节");
@@ -668,15 +731,16 @@ internal sealed class UpdateDownload
 
         try
         {
-            using var resp = await Http.GetAsync(url, ct).ConfigureAwait(false);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(StallTimeout);
+            using var resp = await Http.GetAsync(url, timeout.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
                 Log($"取校验和失败（HTTP {(int)resp.StatusCode}），继续试下一处");
                 return null;
             }
 
-            var text = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            if (text.Length > 64 * 1024) text = text[..(64 * 1024)];   // 只可能是两行，别被超大响应拖住
+            var text = await resp.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
 
             foreach (var line in text.Split('\n'))
             {
@@ -690,6 +754,11 @@ internal sealed class UpdateDownload
             }
 
             Log("校验和文件里没有 " + fileName + " 那一行");
+            return null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            Log("取校验和超时，继续试下一处");
             return null;
         }
         catch (Exception e) when (e is not OperationCanceledException)

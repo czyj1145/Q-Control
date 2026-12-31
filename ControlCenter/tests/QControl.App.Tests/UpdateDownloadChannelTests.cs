@@ -1,3 +1,5 @@
+using System.IO;
+using System.Net;
 using QControl.App.Updates;
 using QControl.Core.Updates;
 
@@ -9,6 +11,24 @@ namespace QControl.App.Tests;
 /// </summary>
 public sealed class UpdateDownloadChannelTests
 {
+    [Theory]
+    [InlineData(42L, 42L, 42L)]
+    [InlineData(42L, null, 42L)]
+    [InlineData(0L, 42L, 42L)]
+    [InlineData(0L, null, 0L)]
+    [InlineData(524288000L, null, 524288000L)]
+    public void 下载长度兼容分块传输和未知发布大小(long published, long? header, long expected)
+        => Assert.Equal(expected, UpdateDownload.DownloadSize(published, header));
+
+    [Theory]
+    [InlineData(42L, 41L)]
+    [InlineData(42L, 43L)]
+    [InlineData(0L, 0L)]
+    [InlineData(524288001L, null)]
+    [InlineData(0L, 524288001L)]
+    public void 写入前拒绝不一致或超限的安装包(long published, long? header)
+        => Assert.Throws<System.IO.InvalidDataException>(() => UpdateDownload.DownloadSize(published, header));
+
     private const string Name = "QControl-0.5.1-setup-win-x64.exe";
     private const string GhUrl = "https://github.com/czyj1145/Q-Control/releases/download/v0.5.1/" + Name;
     private const string GiteeUrl = "https://gitee.com/czyj1145/Q-Control/releases/download/v0.5.1/" + Name;
@@ -72,5 +92,32 @@ public sealed class UpdateDownloadChannelTests
 
         Assert.Single(channels);
         Assert.Equal(GhUrl, channels[0].Url);
+    }
+}
+
+/// <summary>断点续传的准入判定和体积校验，决定慢网中途断流后能否接着下而不重头再来。</summary>
+public sealed class UpdateDownloadResumeTests
+{
+    private const long Size = 3_600_000;
+
+    [Fact]
+    public void Http206且起点和整包体积一致才续传()
+    {
+        Assert.True(UpdateDownload.CanResume(HttpStatusCode.PartialContent, 1000, Size, 1000, Size));
+        Assert.True(UpdateDownload.CanResume(HttpStatusCode.PartialContent, 1000, null, 1000, Size));
+
+        Assert.False(UpdateDownload.CanResume(HttpStatusCode.OK, null, null, 1000, Size));
+        Assert.False(UpdateDownload.CanResume(HttpStatusCode.PartialContent, 500, Size, 1000, Size));
+        Assert.False(UpdateDownload.CanResume(HttpStatusCode.PartialContent, 1000, Size + 1, 1000, Size));
+        Assert.False(UpdateDownload.CanResume(HttpStatusCode.PartialContent, 1000, Size, 0, Size));
+    }
+
+    [Fact]
+    public void 体积与发布不符或超限直接拒绝()
+    {
+        Assert.Equal(Size, UpdateDownload.DownloadSize(Size, Size));
+        Assert.Equal(Size, UpdateDownload.DownloadSize(0, Size));
+        Assert.Throws<InvalidDataException>(() => UpdateDownload.DownloadSize(Size, Size - 1));
+        Assert.Throws<InvalidDataException>(() => UpdateDownload.DownloadSize(0, 0));
     }
 }
