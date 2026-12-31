@@ -318,7 +318,7 @@ internal static partial class MachineReport
     /// <summary>
     /// 只采**档案声明为只读**的子命令。两道硬排除：
     /// <list type="bullet">
-    ///   <item>`0x0400`（EC RAM 测试区）—— 连读都不读；</item>
+    ///   <item>`0x0400`（EC 事件确认位，读侧只回常量）—— 连读都不读；</item>
     ///   <item>`0x0207`（SYS 第三路 / VGAT）—— 有条件命令，只有 <paramref name="allowSysChannel"/>
     ///     为真（档案自己声明三风扇）才发，判据见 <see cref="EcReadGuard"/>。</item>
     /// </list>

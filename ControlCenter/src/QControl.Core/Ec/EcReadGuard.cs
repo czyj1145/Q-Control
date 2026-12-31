@@ -27,7 +27,7 @@ public static class EcReadGuard
     /// <summary>SYS 第三路（原厂 VGAT / RPM5 也在这一组）：有条件才发的读命令。</summary>
     public const ushort ConditionalSys = 0x0207;
 
-    /// <summary>项目铁律：EC RAM 测试区，连读都不读。</summary>
+    /// <summary>项目铁律：EC 事件确认位（读侧只回常量、无有效读回判据），连读都不读。</summary>
     public const ushort Forbidden = 0x0400;
 
     /// <summary>

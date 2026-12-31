@@ -15,7 +15,8 @@ namespace QControl.Core.Safety;
 /// <para>
 /// 名单里的两条都是**项目里已经写死的结论**（`cmd-table.json` 与协议笔记）：
 /// <list type="bullet">
-/// <item><c>0x0400</c>：EC RAM 调试区，只读过、从没有过写标定；</item>
+/// <item><c>0x0400</c>：EC 事件确认位（写侧清性能键 / 控制中心键 / 摄像头键标志），
+/// 读侧只回常量、无有效读回判据，从没有过写标定；</item>
 /// <item><c>0x0204</c>：HSRE，原厂证据指向高刷开关但**未实测**，改的是显示输出。</item>
 /// </list>
 /// 它们不是"危险命令"（那类走 arm 二次确认），是"**没有足够证据去写**" ——
@@ -33,7 +34,7 @@ public sealed class EcWriteShield
     public static readonly IReadOnlyDictionary<ushort, string> BuiltIn =
         new Dictionary<ushort, string>
         {
-            [0x0400] = "0x0400 是 EC RAM 调试区（只有只读通道，没有任何写标定），拒绝下发",
+            [0x0400] = "0x0400 是 EC 事件确认位（无写标定、无有效读回判据），拒绝下发",
             [0x0204] = "0x0204（HSRE）未实测，原厂证据指向屏幕高刷开关，拒绝下发",
         };
 

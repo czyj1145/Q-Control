@@ -286,14 +286,14 @@ internal static partial class PostHandlers
                          : st.Ec.Spec.ReadOnly.Contains(sub));
 
         // ⚠️ 读方向必须过 `EcReadGuard`（2026-12-10 审查）。这个调试口能指定**任意** sub，
-        //    而 `0x0400` 是"连读都不读"的 EC RAM 测试区、`0x0207` 在没被证明三风扇的机器上
+        //    而 `0x0400` 是"连读都不读"的 EC 事件确认位、`0x0207` 在没被证明三风扇的机器上
         //    不是回空帧而是让整条 ACPI EC 事务链一起等超时（现场：采集一开始就读不到，
         //    之后关机要长按电源键、拔电 30 秒）。采集 / 报告 / 采样那几条路都过了这道门，
         //    调试口不能是唯一的例外 —— 它对 127.0.0.1 上所有拿到令牌的进程都开着。
         if (isRead && !EcReadGuard.Allowed(sub, st.Current.SysChannelAllowed))
             return BadRequest(
                 sub == EcReadGuard.Forbidden
-                    ? $"0x{sub:X4} 是 EC RAM 测试区：连读都不读，调试口也不例外。"
+                    ? $"0x{sub:X4} 是 EC 事件确认位：连读都不读，调试口也不例外。"
                     : $"0x{sub:X4}（SYS 第三路）只发给验证过有三风扇的机器；"
                       + "这台机器的档案没有证明这一点。");
 
