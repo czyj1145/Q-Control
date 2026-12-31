@@ -999,10 +999,11 @@ public class Nl5FamilyMatchTests
         Assert.Equal(2, amdPpt.Count);
         Assert.Equal("dp118-ec-v1", amdPpt[0]!["protocol"]!.GetValue<string>());
         Assert.Equal("dp113-ec-v1", amdPpt[1]!["protocol"]!.GetValue<string>());
-        // DP113 变体写了实测按档固件默认值：狂暴 100/100/108、游戏 55/65/102；整机默认仍是 8745HX 的
+        // DP113 变体写了逐档复位采集的固件默认值：狂暴 95/95/108、游戏 55/65/102、办公 45/45/45
         var dp113 = amdPpt[1]!["ppt_by_mode"]!;
-        Assert.Equal(100, dp113["beast"]!["spl_w"]!.GetValue<int>());
+        Assert.Equal(95, dp113["beast"]!["spl_w"]!.GetValue<int>());
         Assert.Equal(102, dp113["game"]!["fppt_w"]!.GetValue<int>());
+        Assert.Equal(45, dp113["office"]!["sppt_w"]!.GetValue<int>());
         Assert.Equal(55, power["amd_ppt_by_mode"]!["game"]!["spl_w"]!.GetValue<int>());
     }
 
