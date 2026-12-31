@@ -649,8 +649,8 @@ internal static class Program
                     //    `Status()` 会在 `_sampleLock` 里同步跑一遍全量读数（EC 往返 + SMART +
                     //    磁盘枚举），本机任何进程都能免令牌打这个口 —— 每个请求都现算一遍
                     //    就等于让采样线程排队、EC 往返被放大。类注释也是这么约定的。
-                    "/api/status" => System.Text.Json.JsonSerializer
-                        .SerializeToUtf8Bytes(s.CachedFullStatus(), ApiResponse.JsonOptions),
+                    //    字节再按帧引用缓存（StatusBytes）：同一帧来多个轮询方只编一次。
+                    "/api/status" => s.StatusBytes(ApiResponse.JsonOptions),
                     "/api/history" => s.HistoryBytes(ApiResponse.JsonOptions),
                     "/api/model" => System.Text.Json.JsonSerializer
                         .SerializeToUtf8Bytes(s.ModelView(), ApiResponse.JsonOptions),

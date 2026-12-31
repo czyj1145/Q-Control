@@ -101,7 +101,13 @@ public sealed partial class AppState
     }
 
     // 锁内只复制值类型，避免 HTTP 编码阻塞采样。仅序列化有效区间，保留缺失读数的 null。
+    // 字节结果按版本缓存（见 SerialCache.ForVersion）：版本没变（同一拍里多个请求）就复用。
+    private readonly Http.SerialCache _historyBytesCache = new();
+
     internal byte[] HistoryBytes(JsonSerializerOptions options)
+        => _historyBytesCache.ForVersion(HistoryVersion, () => BuildHistoryBytes(options));
+
+    private byte[] BuildHistoryBytes(JsonSerializerOptions options)
     {
         HistPoint[] buffer;
         int count;
