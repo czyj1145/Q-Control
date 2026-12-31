@@ -460,13 +460,18 @@ internal sealed class AutomationDialog
         return block;
     }
 
-    private static TextBlock Unit(string text) => new()
+    private TextBlock Unit(string text)
     {
-        Text = text,
-        FontSize = 12,
-        Margin = new Thickness(2, 0, 4, 0),
-        VerticalAlignment = VerticalAlignment.Center,
-    };
+        var block = new TextBlock
+        {
+            Text = text,
+            FontSize = 13,
+            Margin = new Thickness(2, 0, 4, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        block.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
+        return block;
+    }
 
     private static bool TryNum(string raw, bool integer, out double? value, out string? error)
     {
