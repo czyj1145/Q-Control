@@ -72,6 +72,23 @@ jobs:
           --package QControl --exclude-generated
           --min-line 0.065 --min-branch 0.045 --label "App"
 
+      # 离线回放：把入库的合成采集包喂给 --replay（纯文件读取，不碰 EC / 端口 / 提权），
+      # 重跑导入与引导推断并和包内记录对账。正向夹具必须一致（0）；改坏一条结论必须报差异（1）。
+      - name: 采集包离线回放（正向一致 + 改坏必报差异）
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'ControlCenter/src/QControl.App/bin/Release/net10.0-windows/QControl.exe'
+          $fixture = 'ControlCenter/tests/fixtures/replay-pack.json'
+          & $exe --replay $fixture --no-log
+          if ($LASTEXITCODE -ne 0) { throw "采集包回放失败（退出码 $($LASTEXITCODE)）" }
+          $tmp = Join-Path $env:RUNNER_TEMP 'replay-tampered.json'
+          $json = Get-Content $fixture -Raw -Encoding utf8 | ConvertFrom-Json
+          $json.observation.guide[0].frames = 999
+          $json | ConvertTo-Json -Depth 100 | Set-Content $tmp -Encoding utf8
+          & $exe --replay $tmp --no-log
+          if ($LASTEXITCODE -ne 1) { throw "改坏结论后应报差异（退出码 1），实际 $($LASTEXITCODE)" }
+
       - name: 上传覆盖率报告
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
