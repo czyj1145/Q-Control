@@ -56,8 +56,21 @@ jobs:
       - name: 覆盖率门禁（Core 行 ≥ 85%，分支 ≥ 75%）
         run: python .github/scripts/check_coverage.py ControlCenter/TestResults
 
-      - name: 运行应用层单元测试（App / CLI / 路由契约，不计入覆盖率门禁）
-        run: dotnet test ControlCenter/tests/QControl.App.Tests/QControl.App.Tests.csproj -c Release -p:SignBinaries=false --logger "console;verbosity=normal"
+      - name: 运行应用层单元测试（App / CLI / 路由契约，并收集覆盖率）
+        run: >
+          dotnet test ControlCenter/tests/QControl.App.Tests/QControl.App.Tests.csproj
+          -c Release -p:SignBinaries=false
+          --collect:"XPlat Code Coverage"
+          --results-directory ControlCenter/TestResults/app
+          --logger "console;verbosity=normal"
+
+      # App 层覆盖率起点很低（手写代码约 3.7%），门禁按当前基线设成棘轮：
+      # 只防倒退，新增纯逻辑测试后同步抬高这里的下限。
+      - name: 应用层覆盖率门禁（QControl 程序集手写代码，行 ≥ 4%，分支 ≥ 4%）
+        run: >
+          python .github/scripts/check_coverage.py ControlCenter/TestResults/app
+          --package QControl --exclude-generated
+          --min-line 0.04 --min-branch 0.04 --label "App"
 
       - name: 上传覆盖率报告
         if: always()
