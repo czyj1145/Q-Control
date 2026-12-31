@@ -368,13 +368,27 @@ internal static class LogCapture
             return false;
         }
 
-        if (!TryReadCaptured(path, from, segments, out var body, out error))
+        var buffer = new byte[32 * 1024];
+        int lines;
+        try
         {
-            _autoRunning = false;
-            lock (_segmentLock) _active = false;
+            if (!TryGetRanges(path, from, segments, out var body, out error))
+                return false;
+            lines = Math.Max(0, ProcessRanges(body, buffer, null).Lines - 1);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            error = "读取区间日志失败：" + e.Message;
             return false;
         }
-        var lines = Math.Max(0, CountLines(body) - 1);
+        finally
+        {
+            if (error != null)
+            {
+                _autoRunning = false;
+                lock (_segmentLock) _active = false;
+            }
+        }
 
         Console.WriteLine(Loc.T($"===== 区间记录结束 #{seq} · 内容 {lines} 行 ====="));
 
@@ -398,10 +412,11 @@ internal static class LogCapture
         }
 
         // 再读一次：这次带上结束标记，导出文件的头尾都有关闭边界
-        if (!TryReadCaptured(path, from, segments, out var all, out error)) return false;
+        if (!TryGetRanges(path, from, segments, out var all, out error)) return false;
 
         var file = "";
         var target = "";
+        long bytes;
         try
         {
             var dir = Path.GetDirectoryName(path);
@@ -413,22 +428,22 @@ internal static class LogCapture
                 file = $"capture-{started:yyyyMMdd-HHmmss}-{seq}.log";
                 target = Path.Combine(dir, file);
             }
-            File.WriteAllBytes(target, all);             // 原始字节，不经二次编码（不会加 BOM）
+            bytes = ExportRanges(all, buffer, target);
         }
         catch (Exception e)
         {
-            error = "区间读出来了，但写不进导出文件：" + e.Message;
+            error = "导出区间日志失败：" + e.Message;
             return false;
         }
 
         _lastFile = file;
         _lastPath = target;
         _lastLines = lines;
-        _lastBytes = all.Length;
+        _lastBytes = bytes;
         _lastAt = DateTime.Now;
 
         var to = DateTime.Now;
-        export = new CaptureExport(file, target, lines, all.Length,
+        export = new CaptureExport(file, target, lines, bytes,
                                    started, to, (int)Math.Max(0, (to - started).TotalSeconds));
         _ = auto;
         return true;
@@ -489,13 +504,13 @@ internal static class LogCapture
     // ================================================================ 工具
 
     /// <summary>
-    /// 读一段区间记录的全部原始字节。FileLog 每次换文件时交来一段清单，
+    /// 确定各段的字节范围，不缓存日志正文。FileLog 每次换文件时交来一段清单，
     /// 这里按清单顺序拼：起点 [from, 段尾)，中间每段全文，当前段 [0, 末尾)。
     /// 轮转只发生在两次写入之间，拼接处一定是完整行，不会切在半行上。
     /// 清单里任一段找不到、被截短或被同名归档覆盖，都如实报错，不给残缺文件。
     /// </summary>
-    private static bool TryReadCaptured(string currentPath, long from, LogSegment[] segments,
-                                        out byte[] data, out string? error)
+    private static bool TryGetRanges(string currentPath, long from, LogSegment[] segments,
+                                        out List<CaptureRange> data, out string? error)
     {
         data = [];
         error = null;
@@ -519,11 +534,9 @@ internal static class LogCapture
                 error = "日志文件被外部截短/删过了，起点已失效；请重新开始记录";
                 return false;
             }
-            data = ReadRange(currentPath, from, len);
+            data.Add(new(currentPath, from, len));
             return true;
         }
-
-        var pieces = new List<byte[]>(segments.Length + 1);
 
         // 起点段：同日轮转时原文件已搬进归档，按归档读；跨天换名时原路径还在。
         var head = segments[0];
@@ -541,7 +554,7 @@ internal static class LogCapture
             error = "起始日志被外部截短/覆盖，起点已失效；请重新开始记录";
             return false;
         }
-        pieces.Add(ReadRange(headPath, from, head.Length));
+        data.Add(new(headPath, from, head.Length));
 
         for (var i = 1; i < segments.Length; i++)
         {
@@ -560,7 +573,7 @@ internal static class LogCapture
                 error = "记录期间的一段日志被截短/覆盖，导出会缺一段；请重新开始记录";
                 return false;
             }
-            pieces.Add(ReadRange(path, 0, seg.Length));
+            data.Add(new(path, 0, seg.Length));
         }
 
         if (!File.Exists(currentPath))
@@ -570,60 +583,60 @@ internal static class LogCapture
         }
         long currentLen = 0;
         try { currentLen = new FileInfo(currentPath).Length; } catch { }
-        pieces.Add(ReadRange(currentPath, 0, currentLen));
+        data.Add(new(currentPath, 0, currentLen));
 
-        long total = 0;
-        foreach (var piece in pieces) total += piece.Length;
-        // 拼不下就报失败，**不能交一份截了尾的**——那是"看起来完整"的残缺文件。
-        if (total > int.MaxValue)
-        {
-            error = "这段记录的内容超过单个内存缓冲上限，导出会缺一段；请分几次缩短记录区间";
-            data = [];
-            return false;
-        }
-        data = new byte[(int)total];
-        var at = 0;
-        foreach (var piece in pieces)
-        {
-            Buffer.BlockCopy(piece, 0, data, at, piece.Length);
-            at += piece.Length;
-        }
         return true;
     }
 
-    /// <summary>
-    /// 读 [from, to) 的原始字节。日志被我们自己的 writer 开着，
-    /// 必须以 ReadWrite + Delete 共享打开，否则会 ERROR_SHARING_VIOLATION。
-    /// </summary>
-    private static byte[] ReadRange(string path, long from, long to)
-    {
-        var len = (int)Math.Max(0, Math.Min(to - from, int.MaxValue));
-        if (len == 0) return [];
+    internal readonly record struct CaptureRange(string Path, long From, long To);
 
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read,
-                                      FileShare.ReadWrite | FileShare.Delete);
-        fs.Seek(from, SeekOrigin.Begin);
-        var buf = new byte[len];
-        var read = 0;
-        while (read < len)
+    // UTF-8 多字节字符不会含 LF。只在计数时扫描换行，末行状态贯穿所有文件。
+    internal static (long Bytes, int Lines) ProcessRanges(
+        List<CaptureRange> ranges, byte[] buffer, Stream? output)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(buffer.Length);
+        long bytes = 0;
+        int lines = 0;
+        bool unfinished = false;
+        foreach (var range in ranges)
         {
-            var n = fs.Read(buf, read, len - read);
-            if (n <= 0) break;
-            read += n;
+            using var input = new FileStream(range.Path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan);
+            input.Position = range.From;
+            long remaining = range.To - range.From;
+            while (remaining > 0)
+            {
+                var block = buffer.AsSpan(0, (int)Math.Min(remaining, buffer.Length));
+                input.ReadExactly(block);
+                if (output is null)
+                {
+                    lines = checked(lines + block.Count((byte)10));
+                    unfinished = block[^1] != 10;
+                }
+                else output.Write(block);
+                bytes += block.Length;
+                remaining -= block.Length;
+            }
         }
-        return read == len ? buf : buf[..read];
+        return (bytes, checked(lines + (unfinished ? 1 : 0)));
     }
 
-    /// <summary>
-    /// 数行数。日志每行以 '\n' 结尾，**最后一行可能没有换行**（刚写的那一刻），
-    /// 所以「换行数」与「最后一段非空」要分开算。
-    /// </summary>
-    private static int CountLines(byte[] utf8)
+    // 同目录临时文件写完并关闭后再改名，读取中途被截短也不会留下残缺的导出。
+    internal static long ExportRanges(List<CaptureRange> ranges, byte[] buffer, string target)
     {
-        if (utf8.Length == 0) return 0;
-        var text = Encoding.UTF8.GetString(utf8);
-        var n = 0;
-        foreach (var c in text) if (c == '\n') n++;
-        return text.EndsWith('\n') ? n : n + 1;
+        var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            long bytes;
+            using (output) bytes = ProcessRanges(ranges, buffer, output).Bytes;
+            File.Move(temp, target, overwrite: true);
+            return bytes;
+        }
+        catch
+        {
+            try { File.Delete(temp); } catch { }
+            throw;
+        }
     }
 }
