@@ -41,7 +41,7 @@ internal sealed class AutomationDraft
     public double? GpuTempOver { get; set; }
     /// <summary>温度条件需持续满足的秒数；有温度阈值时缺省 10 秒。</summary>
     public int? TempHoldS { get; set; }
-    /// <summary>null = 不改变风扇；ec = 交回 EC 自动曲线；office/game/beast = 套用该档曲线预设。</summary>
+    /// <summary>null = 不改变风扇；ec = 交回 EC 自动曲线；office/game/beast = 套用该模式的曲线预设。</summary>
     public string? FanProfile { get; set; }
     public bool Restore { get; set; } = true;
 
@@ -290,9 +290,9 @@ internal sealed class AutomationDraft
     public static string FanLabel(string? fan) => fan switch
     {
         "ec" => Loc.T("交回 EC 自动曲线"),
-        "office" => Loc.T("办公档曲线"),
-        "game" => Loc.T("游戏档曲线"),
-        "beast" => Loc.T("狂暴档曲线"),
+        "office" => Loc.T("办公模式曲线"),
+        "game" => Loc.T("游戏模式曲线"),
+        "beast" => Loc.T("狂暴模式曲线"),
         _ => "",
     };
 

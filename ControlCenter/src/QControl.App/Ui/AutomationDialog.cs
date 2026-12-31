@@ -587,7 +587,7 @@ internal sealed class AutomationDialog
         ], draft.Mode ?? "");
         System.Windows.Automation.AutomationProperties.SetName(modeCombo, Loc.T("性能模式"));
         Row(UiKit.MakeSetRow(_window, Icons.Perf, Loc.T("性能模式"),
-            Loc.T("条件满足时切换到这一档"), modeCombo).Root);
+            Loc.T("条件满足时切换到这一模式"), modeCombo).Root);
 
         // ---- CPU 配置 ----
         var cpuItems = new List<(string Key, string Label)> { ("", Loc.T("不改变")) };
@@ -660,7 +660,7 @@ internal sealed class AutomationDialog
         var fanCombo = Combo(fanItems, draft.FanProfile ?? "");
         System.Windows.Automation.AutomationProperties.SetName(fanCombo, Loc.T("风扇曲线"));
         Row(UiKit.MakeSetRow(_window, Icons.Fan, Loc.T("风扇曲线"),
-            Loc.T("套用散热页对应性能档保存的曲线，或交回 EC 固件自动调速（手动转速下不执行风扇动作）"),
+            Loc.T("套用散热页对应性能模式保存的曲线，或交回 EC 固件自动调速（手动转速下不执行风扇动作）"),
             fanCombo).Root);
 
         // ---- 退出行为 ----

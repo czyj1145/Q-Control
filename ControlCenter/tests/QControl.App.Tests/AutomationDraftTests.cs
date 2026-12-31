@@ -394,4 +394,19 @@ public class AutomationDraftTests
         var draft = new AutomationDraft { Name = "规则", CpuTempOver = double.NaN, FanProfile = "game" };
         Assert.NotNull(draft.Validate());
     }
+
+    [Theory]
+    [InlineData("office", "办公模式曲线")]
+    [InlineData("game", "游戏模式曲线")]
+    [InlineData("beast", "狂暴模式曲线")]
+    [InlineData("ec", "交回 EC 自动曲线")]
+    public void 风扇动作使用统一的模式名称(string key, string label)
+        => Assert.Equal(label, AutomationDraft.FanLabel(key));
+
+    [Fact]
+    public void 风扇模式曲线预设摘要使用模式名称()
+    {
+        var draft = new AutomationDraft { Name = "规则", FanProfile = "game" };
+        Assert.Contains("风扇：游戏模式曲线", draft.Describe());
+    }
 }

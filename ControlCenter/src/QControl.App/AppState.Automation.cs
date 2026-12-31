@@ -22,8 +22,8 @@ namespace QControl.App;
 ///     交回 EC 固件走 <c>ReleaseToEc</c>，观察/采集期间不写 EC）。
 /// 自动化不直接碰 EC，也不绕过任何写保护。
 ///
-/// 还档纪律：每个动作只在**自己改成功**且**当前值仍是我们改成的那个值**时才还回进入前的值
-/// （用户中途手动改过的档位/计划不抢回去，与进程联动的 RestoreTarget 同一口径）。
+/// 恢复纪律：每个动作只在**自己改成功**且**当前值仍是我们改成的那个值**时才还回进入前的值
+/// （用户中途手动改过的模式/计划不抢回去，与进程联动的 RestoreTarget 同一口径）。
 /// 电源计划特殊：进入前先记下真实计划（而不是模式联动之后的那条），退出时先取退出瞬间的
 /// 计划再还模式，最后按「退出瞬间仍是规则设的计划」决定是否还回进入前那条 —— 这样
 /// 「跟随性能模式」开着、规则同时切模式和计划时也能精确还原。
@@ -37,9 +37,9 @@ public sealed partial class AppState
     private readonly AutomationEngine _automation = new();
     /// <summary>跨线程（采样拍 / HTTP 配置写入）保护引擎与「当前生效规则」记账。</summary>
     private readonly object _automationGate = new();
-    /// <summary>当前生效的规则（记住它：配置被删/改后仍能按它的 restore 还档）。</summary>
+    /// <summary>当前生效的规则（记住它：配置被删/改后仍能按它的 restore 恢复）。</summary>
     private AutomationRule? _automationActiveRule;
-    /// <summary>配置改动要求下一拍先还档，再按新配置评估（硬件写入仍留在采样线程）。</summary>
+    /// <summary>配置改动要求下一拍先恢复，再按新配置评估（硬件写入仍留在采样线程）。</summary>
     private bool _automationRestorePending;
     private string? _automationPrevMode;
     private string? _automationAppliedMode;
@@ -55,16 +55,16 @@ public sealed partial class AppState
     private volatile string? _automationLastEvent;
     private volatile string? _automationLastError;
 
-    /// <summary>是否有自动化规则正在生效（开机恢复等路径用来让位，避免抢档）。</summary>
+    /// <summary>是否有自动化规则正在生效（开机恢复等路径用来让位，避免抢模式）。</summary>
     private bool HasActiveAutomationRule
     {
         get { lock (_automationGate) return _automationActiveRule is not null || _automation.ActiveRuleId is not null; }
     }
 
     /// <summary>
-    /// 生效中的自动化规则指定的性能档（未生效 / 不切档 / 认不出给 null）。
-    /// 开机恢复只在规则会切档时让位 —— 只调亮度 / CPU / 电源计划的规则不抢档位，
-    /// 否则开机不重放 0x0300，固件按档给的显卡功耗墙会停在默认约 90 W。
+    /// 生效中的自动化规则指定的性能模式（未生效 / 不切换模式 / 认不出给 null）。
+    /// 开机恢复只在规则会切换模式时让位 —— 只调亮度 / CPU / 电源计划的规则不抢模式，
+    /// 否则开机不重放 0x0300，固件按模式给的显卡功耗墙会停在默认约 90 W。
     /// </summary>
     private string? ActiveAutomationMode
     {
@@ -136,13 +136,13 @@ public sealed partial class AppState
             var active = _automationActiveRule;
             if (active is null || !cfg.KeepsActive(active))
             {
-                // 关闭总开关、禁用 / 删除 / 改动生效中的规则：挂起还档，下一拍由采样线程按旧规则
+                // 关闭总开关、禁用 / 删除 / 改动生效中的规则：挂起恢复，下一拍由采样线程按旧规则
                 // 把改过的模式、亮度等还回去（不在 HTTP 线程直接碰硬件）。
                 _automation.Reset();
                 _automationRestorePending = active is not null;
             }
             // active 仍被新配置原样保留（例如只改了名称或别的规则）：引擎与「进入前的值」都不动，
-            // 规则继续生效、退出时照常还档。
+            // 规则继续生效、退出时照常恢复。
             _automationLastError = null;
             _automationLastEvent = "config";
         }
@@ -170,7 +170,7 @@ public sealed partial class AppState
     /// <summary>由采样循环调用（每 <see cref="AutomationTickEvery"/> 拍一次真扫进程表）。</summary>
     private void WatchAutomation(string? currentMode, JsonObject? snap)
     {
-        // 配置被关闭 / 删除 / 改动：先按旧规则还档（挂在采样线程里做，和正常退出走同一条通道）。
+        // 配置被关闭 / 删除 / 改动：先按旧规则恢复（挂在采样线程里做，和正常退出走同一条通道）。
         AutomationRule? pending;
         lock (_automationGate)
         {
@@ -184,7 +184,7 @@ public sealed partial class AppState
         }
 
         var cfg = ReadAutomationConfig();
-        // 与拔电自动切档共用同一份「已确认」供电形态（见 WatchPowerSource 的 2.5 秒确认门）：
+        // 与拔电自动切换模式共用同一份「已确认」供电形态（见 WatchPowerSource 的 2.5 秒确认门）：
         // 本机 ACLineStatus 会偶发报 0 一秒多又自己回来，若直接拿快照原始值判断 ac 条件，
         // 一次假拔电就可能让 ac=unplugged / ac=plugged 规则误触发。
         // 台式机 / 电池缺席时 _acConfirmed 恒为 null，退回读快照原始值（插电恒 true）。
@@ -212,7 +212,7 @@ public sealed partial class AppState
         if (d.Kind == AutomationDecisionKind.Clear)
         {
             // d.Rule 为空 = 生效中的规则被从配置里删掉 / 整份配置被清掉（如手改 model.json、
-            // 恢复出厂）：用记住的旧规则决定是否还档。
+            // 恢复出厂）：用记住的旧规则决定是否恢复。
             var cleared = d.Rule;
             if (cleared is null)
                 lock (_automationGate) cleared = _automationActiveRule;
@@ -256,7 +256,7 @@ public sealed partial class AppState
                 && (currentMode is null || string.Equals(currentMode, appliedMode, StringComparison.Ordinal))
                 && !string.Equals(prevMode, currentMode, StringComparison.Ordinal))
             {
-                var res = SwitchModeForAuto(prevMode, $"规则「{previous.Name}」让位给「{next.Name}」，恢复原档", "restore");
+                var res = SwitchModeForAuto(prevMode, $"规则「{previous.Name}」让位给「{next.Name}」，恢复原模式", "restore");
                 if (res != AutoWrite.Done) errors.Add($"恢复模式到 {prevMode} 失败");
             }
             _automationPrevMode = null;
@@ -361,7 +361,7 @@ public sealed partial class AppState
             if (res == AutoWrite.Done)
             {
                 // 四项动作统一口径：只有 restore=true 才记「进入前的值」，
-                // 让规则切换时新规则不会继承上一条 restore=false 的旧档。
+                // 让规则切换时新规则不会继承上一条 restore=false 的旧模式。
                 if (rule.Restore) _automationPrevMode ??= before;
                 _automationAppliedMode = mode;
                 applied.Add($"mode={mode}");
@@ -456,7 +456,7 @@ public sealed partial class AppState
                 && (currentMode is null || string.Equals(currentMode, appliedMode, StringComparison.Ordinal))
                 && !string.Equals(prevMode, currentMode, StringComparison.Ordinal))
             {
-                var res = SwitchModeForAuto(prevMode, $"自动化规则「{rule.Name}」退出，恢复原档", "restore");
+                var res = SwitchModeForAuto(prevMode, $"自动化规则「{rule.Name}」退出，恢复原模式", "restore");
                 if (res != AutoWrite.Done) errors.Add($"恢复模式到 {prevMode} 失败");
             }
 
@@ -508,7 +508,7 @@ public sealed partial class AppState
     private void ClearAutomation(AutomationRule cleared)
     {
         _automationLastEvent = $"{DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture)} clear {cleared.Id}";
-        Console.WriteLine(Loc.T($"[automation] 规则「{cleared.Name}」退出（不还档）"));
+        Console.WriteLine(Loc.T($"[automation] 规则「{cleared.Name}」退出（不恢复）"));
         ClearAutomationTracking();
     }
 
@@ -554,7 +554,7 @@ public sealed partial class AppState
     internal static double? GpuTempForAutomation(JsonObject? snap)
         => ValidTemp(Num(snap?["ec"]?["gpu_temp"])) ?? ValidTemp(Num(snap?["gpu"]?["temp"]));
 
-    /// <summary>进入规则前的风扇曲线配置快照；还档时按这份精确还原（含关闭状态下的绑定/固定档/曲线）。</summary>
+    /// <summary>进入规则前的风扇曲线配置快照；恢复时按这份精确还原（含关闭状态下的绑定/固定模式/曲线）。</summary>
     internal sealed record FanAutomationBaseline(
         bool CurveEnabled,
         bool BindMode,
@@ -570,7 +570,7 @@ public sealed partial class AppState
         {
             if (_model.Presets["fan"] is not JsonObject fan) return null;
             // 旧配置只有单条 `curve`：按引擎的双曲线迁移口径取生效值（CPU/GPU 都听它），
-            // 否则还档时会把旧的 `curve` 删掉。
+            // 否则恢复时会把旧的 `curve` 删掉。
             var legacy = fan["curve"]?.DeepClone();
             return new FanAutomationBaseline(
                 Truthy(fan["curve_enabled"]),
@@ -585,7 +585,7 @@ public sealed partial class AppState
 
     /// <summary>
     /// 规则套用的风扇状态目前是否仍是我们改成的样子：
-    /// <c>ec</c> = 软件曲线仍是关的；预设 = 仍开着软件曲线、未开绑定且固定在该档。
+    /// <c>ec</c> = 软件曲线仍是关的；预设 = 仍开着软件曲线、未开绑定且固定在该模式。
     /// 用户中途手动改了风扇设置就不抢回（与模式 / 亮度 / CPU 配置同一口径）。
     /// </summary>
     private bool FanActionStillInEffect(string? applied)
@@ -600,10 +600,10 @@ public sealed partial class AppState
     }
 
     /// <summary>
-    /// 套用风扇动作：<c>ec</c> 交回 EC 固件自动曲线；其余为散热页对应性能档保存的曲线预设。
+    /// 套用风扇动作：<c>ec</c> 交回 EC 固件自动曲线；其余为散热页对应性能模式保存的曲线预设。
     /// 全部走 <see cref="FanCurveEngine"/> 的既有闸门，观察/采集期间不写 EC；
     /// 手动转速是用户明确钉住的设置，规则不改也不抢，直接跳过。
-    /// 套用预设时先把档位曲线写进全局配置再开启软件曲线（全局曲线为空也能靠档位曲线通过开启校验）。
+    /// 套用预设时先把模式曲线写进全局配置再开启软件曲线（全局曲线为空也能靠模式曲线通过开启校验）。
     /// 中途失败时按进入前的基线回滚，不把半套配置留在机器上。
     /// </summary>
     private bool ApplyFanProfile(string profile, FanAutomationBaseline baseline,
@@ -638,7 +638,7 @@ public sealed partial class AppState
         if (!(mcCpu.TryGetValue(profile, out var cCpu) && cCpu.Count > 0)
             && !(mcGpu.TryGetValue(profile, out var cGpu) && cGpu.Count > 0))
         {
-            errors.Add($"「{profile}」档没有保存的风扇曲线");
+            errors.Add($"没有保存「{AutomationDraft.FanLabel(profile)}」");
             return false;
         }
 
@@ -652,7 +652,7 @@ public sealed partial class AppState
         var upd = _fan.Update(fixedMode: profile, applyNow: true);
         if (!Truthy(upd["ok"]))
         {
-            errors.Add($"套用「{profile}」档风扇曲线失败：" + (Str(upd["error"]) ?? "未知原因"));
+            errors.Add($"套用「{AutomationDraft.FanLabel(profile)}」失败：" + (Str(upd["error"]) ?? "未知原因"));
             RollbackFan(baseline, errors);
             return false;
         }
@@ -666,7 +666,7 @@ public sealed partial class AppState
                 return false;
             }
         }
-        // 曲线原本已开但线程未在跑（自停 / 刚配置）：仅改配置不会让风扇按新预设转
+        // 曲线原本已开但线程未在跑（自停 / 刚配置）：仅改配置不会让风扇按新的模式曲线转动
         if (!_fan.Running)
         {
             var start = _fan.Start();
@@ -688,7 +688,7 @@ public sealed partial class AppState
         if (rollbackErrors.Count > 0) errors.AddRange(rollbackErrors);
     }
 
-    /// <summary>按进入前的快照还回风扇状态：原本交给固件就再次交回，原本是软件曲线就还原配置并接管。</summary>
+    /// <summary>按进入前的快照恢复风扇状态：原本交给固件就再次交回，原本是软件曲线就还原配置并接管。</summary>
     private void RestoreFanAutomation(FanAutomationBaseline prev, List<string> errors)
     {
         if (Observing || Adopting)
@@ -704,10 +704,10 @@ public sealed partial class AppState
                 errors.Add("风扇交回 EC 失败：" + (Str(r["note"]) ?? "写入被拒"));
         }
 
-        // 不管曲线原本开没开，规则改过的绑定 / 固定档 / 全局曲线都要按快照写回：
+        // 不管曲线原本开没开，规则改过的绑定 / 固定模式 / 全局曲线都要按快照写回：
         // 关着曲线时这些字段同样被规则改过（预设动作会改 bind_mode / fixed_mode / curve）。
-        // 这里不调用 SetBind：它会按当前模式重写全局曲线并给缺失的档位补曲线，
-        // 把规则套用的曲线永久写进档位档案。
+        // 这里不调用 SetBind：它会按当前模式重写全局曲线并给缺失的模式补曲线，
+        // 把规则套用的曲线永久写进模式档案。
         RestoreFanConfig(prev);
 
         if (prev.CurveEnabled && prev.FanMode != "manual" && !_fan.Running)

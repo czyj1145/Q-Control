@@ -27,8 +27,8 @@ public sealed record AutomationRule(
     string? FanProfile = null)
 {
     /// <summary>
-    /// 动作与还档开关是否完全一致（名称、条件、启用状态不参与）。
-    /// 配置被重新提交时用来判断：当前生效的规则是否还能原样保持，不必先还档再重来。
+    /// 动作与恢复开关是否完全一致（名称、条件、启用状态不参与）。
+    /// 配置被重新提交时用来判断：当前生效的规则是否还能原样保持，不必先恢复再重来。
     /// </summary>
     public bool SameEffects(AutomationRule other)
     {
@@ -58,7 +58,7 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
     public static readonly string[] ModeNames = ["office", "game", "beast"];
     /// <summary>CPU 配置键（与 AppState.CpuConfigKeys / presets.cpu.profiles 一致）。</summary>
     public static readonly string[] CpuConfigNames = ["c1", "c2", "c3"];
-    /// <summary>风扇动作：交回 EC 固件自动曲线，或套用散热页对应性能档保存的曲线预设。</summary>
+    /// <summary>风扇动作：交回 EC 固件自动曲线，或套用散热页对应性能模式保存的曲线预设。</summary>
     public static readonly string[] FanProfileNames = ["ec", "office", "game", "beast"];
     private static readonly string[] AcNames = ["any", "plugged", "unplugged"];
 
@@ -68,7 +68,7 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
 
     /// <summary>
     /// 配置被整份替换后，当前生效的规则能否原样保持：新配置仍开启、同 id 的规则仍启用，
-    /// 且动作与 <c>restore</c> 都没变。为 false 时调用方应先按旧规则还档，再按新配置重新评估
+    /// 且动作与 <c>restore</c> 都没变。为 false 时调用方应先按旧规则恢复，再按新配置重新评估
     /// （关闭总开关、禁用/删除/改动生效中的规则都属于这种）。
     /// </summary>
     public bool KeepsActive(AutomationRule active)
@@ -381,9 +381,9 @@ public sealed record AutomationContext(
 
 /// <summary>
 /// 纯逻辑状态机：连续 <see cref="AutomationConfig.HoldTicks"/> 拍命中同一条规则才生效，
-/// 失配后连续同样拍数才退出（防止进程启动器/电源读数抖动导致来回切档）。
+/// 失配后连续同样拍数才退出（防止进程启动器/电源读数抖动导致来回切换模式）。
 /// 温度条件另需连续超过阈值达到 <c>temp_hold_s</c>，并带 3 ℃ 退出滞回。
-/// 规则按列表顺序取第一条匹配的；配置关闭或规则不再匹配时，按规则的 restore 决定是否还档。
+/// 规则按列表顺序取第一条匹配的；配置关闭或规则不再匹配时，按规则的 restore 决定是否恢复。
 /// </summary>
 public sealed class AutomationEngine
 {
@@ -428,7 +428,7 @@ public sealed class AutomationEngine
 
     /// <summary>
     /// 温度判据：任一已设通道超过阈值并连续保持 <c>temp_hold_s</c> 才命中；
-    /// 命中后要降到「阈值 - 滞回」以下才解除，避免贴着阈值来回切档。
+    /// 命中后要降到「阈值 - 滞回」以下才解除，避免贴着阈值来回切换模式。
     /// 读不到温度或读数越界（与 Core/Safety 同源）一律当作未命中。
     /// <paramref name="holds"/> 为 null 时只做瞬时判定（静态 Match 用）。
     /// </summary>
