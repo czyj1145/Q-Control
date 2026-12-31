@@ -24,8 +24,11 @@ public sealed record AutomationRule(
     double? CpuTempOver = null,
     double? GpuTempOver = null,
     int? TempHoldS = null,
-    string? FanProfile = null)
+    string? FanProfile = null,
+    IReadOnlyList<string>? Foreground = null)
 {
+    /// <summary>前台窗口条件：前台窗口属于这些进程之一才触发（空列表 = 不限；与 Processes 同一归一口径）。</summary>
+    public IReadOnlyList<string> Foreground { get; init; } = Foreground ?? [];
     /// <summary>
     /// 动作与恢复开关是否完全一致（名称、条件、启用状态不参与）。
     /// 配置被重新提交时用来判断：当前生效的规则是否还能原样保持，不必先恢复再重来。
@@ -44,7 +47,7 @@ public sealed record AutomationRule(
 
 /// <summary>
 /// 自动化规则配置（存在 <c>presets.perf.automation</c>）。
-/// 条件之间是 AND：AC 形态、电池电量区间、CPU/GPU 温度持续超阈值、进程名单（为空表示不限制）。
+/// 条件之间是 AND：AC 形态、电池电量区间、CPU/GPU 温度持续超阈值、进程名单、前台窗口（为空表示不限制）。
 /// </summary>
 public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule> Rules)
 {
@@ -116,6 +119,13 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                         var n = Str(p);
                         if (!string.IsNullOrWhiteSpace(n) && processes.Count < MaxProcesses) processes.Add(n.Trim());
                     }
+                var foreground = new List<string>();
+                if (when?["foreground"] is JsonArray fgs)
+                    foreach (var p in fgs)
+                    {
+                        var n = Str(p);
+                        if (!string.IsNullOrWhiteSpace(n) && foreground.Count < MaxProcesses) foreground.Add(n.Trim());
+                    }
                 int? batteryMin = null, batteryMax = null, tempHoldS = null;
                 double? cpuTempOver = null, gpuTempOver = null;
                 if (Num(when?["battery_min"]) is { } bmin && bmin >= 0 && bmin <= 100)
@@ -145,7 +155,7 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                 if (fanProfile is not null && !FanProfileNames.Contains(fanProfile)) fanProfile = null;
                 rules.Add(new AutomationRule(id, name.Trim(), Bool(r["enabled"], true), ac, processes,
                     mode, brightness, Bool(r["restore"], true), cpuConfig, powerPlan,
-                    batteryMin, batteryMax, cpuTempOver, gpuTempOver, tempHoldS, fanProfile));
+                    batteryMin, batteryMax, cpuTempOver, gpuTempOver, tempHoldS, fanProfile, foreground));
             }
         }
         return new(enabled, rules);
@@ -191,6 +201,7 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
 
                 var ac = "any";
                 var processes = new List<string>();
+                var foreground = new List<string>();
                 int? batteryMin = null, batteryMax = null, tempHoldS = null;
                 double? cpuTempOver = null, gpuTempOver = null;
                 if (r.TryGetPropertyValue("when", out var wn) && wn is not null)
@@ -212,6 +223,17 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                             var n = Str(p)?.Trim();
                             if (string.IsNullOrWhiteSpace(n)) { error = $"{where}.when.processes 不能含空项"; return null; }
                             if (!processes.Contains(n, StringComparer.OrdinalIgnoreCase)) processes.Add(n);
+                        }
+                    }
+                    if (when.TryGetPropertyValue("foreground", out var fgn) && fgn is not null)
+                    {
+                        if (fgn is not JsonArray fgs) { error = $"{where}.when.foreground 必须是数组"; return null; }
+                        if (fgs.Count > MaxProcesses) { error = $"{where}.when.foreground 最多 {MaxProcesses} 个"; return null; }
+                        foreach (var p in fgs)
+                        {
+                            var n = Str(p)?.Trim();
+                            if (string.IsNullOrWhiteSpace(n)) { error = $"{where}.when.foreground 不能含空项"; return null; }
+                            if (!foreground.Contains(n, StringComparer.OrdinalIgnoreCase)) foreground.Add(n);
                         }
                     }
                     if (when.TryGetPropertyValue("battery_min", out var bminNode) && bminNode is not null)
@@ -303,7 +325,7 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                     { error = $"{where}.restore 必须是 true / false"; return null; }
                 }
                 rules.Add(new AutomationRule(id, name, ruleEnabled, ac, processes, mode, brightness, restore,
-                    cpuConfig, powerPlan, batteryMin, batteryMax, cpuTempOver, gpuTempOver, tempHoldS, fanProfile));
+                    cpuConfig, powerPlan, batteryMin, batteryMax, cpuTempOver, gpuTempOver, tempHoldS, fanProfile, foreground));
             }
         }
         return new AutomationConfig(enabled, rules);
@@ -316,6 +338,8 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
         {
             var procs = new JsonArray();
             foreach (var p in r.Processes) procs.Add(p);
+            var fgs = new JsonArray();
+            foreach (var p in r.Foreground) fgs.Add(p);
             arr.Add(new JsonObject
             {
                 ["id"] = r.Id,
@@ -325,6 +349,7 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
                 {
                     ["ac"] = r.Ac,
                     ["processes"] = procs,
+                    ["foreground"] = fgs,
                     ["battery_min"] = r.BatteryMin,
                     ["battery_max"] = r.BatteryMax,
                     ["cpu_temp_over"] = r.CpuTempOver,
@@ -377,7 +402,8 @@ public sealed record AutomationContext(
     int? BatteryPercent = null,
     double? CpuTempC = null,
     double? GpuTempC = null,
-    long NowMs = 0);
+    long NowMs = 0,
+    string? Foreground = null);
 
 /// <summary>
 /// 纯逻辑状态机：连续 <see cref="AutomationConfig.HoldTicks"/> 拍命中同一条规则才生效，
@@ -420,6 +446,7 @@ public sealed class AutomationEngine
             if (r.BatteryMin is { } bmin && (ctx.BatteryPercent is null || ctx.BatteryPercent < bmin)) continue;
             if (r.BatteryMax is { } bmax && (ctx.BatteryPercent is null || ctx.BatteryPercent > bmax)) continue;
             if (r.Processes.Count > 0 && !ProcessLinkPolicy.Matches(ctx.Running, r.Processes)) continue;
+            if (r.Foreground.Count > 0 && !ProcessLinkPolicy.MatchesForeground(ctx.Foreground, r.Foreground)) continue;
             if (!TempSatisfied(r, ctx, holds)) continue;
             return r;
         }

@@ -23,6 +23,8 @@ internal sealed class AutomationDraft
     /// <summary>any / plugged / unplugged。</summary>
     public string Ac { get; set; } = "any";
     public List<string> Processes { get; set; } = [];
+    /// <summary>前台窗口条件：前台窗口属于这些进程之一才触发；空列表 = 不限。</summary>
+    public List<string> Foreground { get; set; } = [];
     /// <summary>null = 不改变性能模式。</summary>
     public string? Mode { get; set; }
     /// <summary>null = 不改变屏幕亮度。</summary>
@@ -72,6 +74,11 @@ internal sealed class AutomationDraft
                 .Where(p => p.Length > 0)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList() ?? [],
+            Foreground = dto.When?.Foreground?
+                .Select(p => p?.Trim() ?? "")
+                .Where(p => p.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList() ?? [],
             Mode = dto.Then?.Mode is { } m && AutomationConfig.ModeNames.Contains(m) ? m : null,
             Brightness = dto.Then?.Brightness is { } b && b is >= 0 and <= 100 ? b : null,
             CpuConfig = dto.Then?.CpuConfig is { } c && AutomationConfig.CpuConfigNames.Contains(c) ? c : null,
@@ -94,6 +101,7 @@ internal sealed class AutomationDraft
         Enabled = Enabled,
         Ac = Ac,
         Processes = [.. Processes],
+        Foreground = [.. Foreground],
         Mode = Mode,
         Brightness = Brightness,
         CpuConfig = CpuConfig,
@@ -145,6 +153,7 @@ internal sealed class AutomationDraft
         {
             Ac = Ac,
             Processes = [.. Processes],
+            Foreground = [.. Foreground],
             BatteryMin = BatteryMin,
             BatteryMax = BatteryMax,
             CpuTempOver = CpuTempOver,
@@ -171,6 +180,7 @@ internal sealed class AutomationDraft
         {
             ["ac"] = Ac,
             ["processes"] = new JsonArray(Processes.Select(p => (JsonNode?)p).ToArray()),
+            ["foreground"] = new JsonArray(Foreground.Select(p => (JsonNode?)p).ToArray()),
             ["battery_min"] = BatteryMin,
             ["battery_max"] = BatteryMax,
             ["cpu_temp_over"] = CpuTempOver,
@@ -214,6 +224,7 @@ internal sealed class AutomationDraft
         if (name.Length == 0) return Loc.T("规则名称不能为空");
         if (name.Length > 80) return Loc.T("规则名称最多 80 个字");
         if (Processes.Count > MaxProcesses) return Loc.T("进程名单最多 32 个");
+        if (Foreground.Count > MaxProcesses) return Loc.T("前台进程名单最多 32 个");
         if (Ac is not ("any" or "plugged" or "unplugged")) return Loc.T("电源条件无效");
         if (Mode is not null && !AutomationConfig.ModeNames.Contains(Mode)) return Loc.T("性能模式无效");
         if (Brightness is { } b && b is < 0 or > 100) return Loc.T("亮度必须在 0 到 100 之间");
@@ -273,6 +284,13 @@ internal sealed class AutomationDraft
             when.Add(Processes.Count > 3
                 ? Loc.T($"运行 {head} 等 {Processes.Count} 个进程")
                 : Loc.T($"运行 {head}"));
+        }
+        if (Foreground.Count > 0)
+        {
+            var fgHead = string.Join(" / ", Foreground.Take(3));
+            when.Add(Foreground.Count > 3
+                ? Loc.T($"前台 {fgHead} 等 {Foreground.Count} 个进程")
+                : Loc.T($"前台 {fgHead}"));
         }
 
         var then = new List<string>();

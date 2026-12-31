@@ -196,6 +196,11 @@ public sealed partial class AppState
             ? RunningProcessNames()
             : [];
 
+        // 前台窗口条件只在有规则用到时才查（一次 Win32 调用，开销可忽略；拿不到给 null = 不命中）
+        string? foreground = cfg.Enabled && cfg.Rules.Any(r => r.Enabled && r.Foreground.Count > 0)
+            ? ForegroundProc.Name()
+            : null;
+
         var ctx = new AutomationContext(
             plugged,
             running,
@@ -204,7 +209,8 @@ public sealed partial class AppState
             // EC 的 GPU 温度可能越界（0 / 255 之类），先校验再回落原生读数；
             // 直接 ?? 会让一个越界的 EC 值挡住有效的原生温度（与 Guard / FanGuard 同口径）。
             GpuTempC: GpuTempForAutomation(snap),
-            NowMs: Environment.TickCount64);
+            NowMs: Environment.TickCount64,
+            Foreground: foreground);
         AutomationDecision d;
         lock (_automationGate) d = _automation.Tick(cfg, ctx);
         if (d.Kind == AutomationDecisionKind.None) return;

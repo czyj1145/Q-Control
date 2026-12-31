@@ -246,7 +246,7 @@ internal sealed class AutomationDialog
         {
             Text = editing
                 ? Loc.T("条件同时满足才会触发；动作至少设置一项。")
-                : Loc.T("按电源、电量、温度和进程条件自动切换性能模式、亮度、CPU 配置、电源计划或风扇曲线。"),
+                : Loc.T("按电源、电量、温度、进程和前台窗口条件自动切换性能模式、亮度、CPU 配置、电源计划或风扇曲线。"),
             Style = Style("DialogBody"),
             FontSize = 12,
             Margin = new Thickness(0, 6, 0, 0),
@@ -573,6 +573,17 @@ internal sealed class AutomationDialog
         Row(UiKit.MakeSetRow(_window, Icons.Window, Loc.T("进程"),
             Loc.T("每行一个进程名（如 Game.exe），留空表示不限进程"), procBox).Root);
 
+        // ---- 前台窗口 ----
+        var fgBox = Input(AutomationDraft.JoinProcesses(draft.Foreground), 240);
+        fgBox.AcceptsReturn = true;
+        fgBox.TextWrapping = TextWrapping.Wrap;
+        fgBox.VerticalContentAlignment = VerticalAlignment.Top;
+        fgBox.Height = 68;
+        fgBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        System.Windows.Automation.AutomationProperties.SetName(fgBox, Loc.T("前台窗口"));
+        Row(UiKit.MakeSetRow(_window, Icons.Window, Loc.T("前台窗口"),
+            Loc.T("焦点窗口属于这些进程之一才触发（如 Game.exe）；留空不限"), fgBox).Root);
+
         // ---- 执行动作 ----
         Row(SectionTitle("执行动作"));
         Row(Hint("至少设置一项；条件不再满足时按「退出时恢复」还回"));
@@ -694,6 +705,7 @@ internal sealed class AutomationDialog
             draft.Name = nameBox.Text.Trim();
             draft.Ac = (acCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "any";
             draft.Processes = AutomationDraft.SplitProcesses(procBox.Text);
+            draft.Foreground = AutomationDraft.SplitProcesses(fgBox.Text);
             draft.Mode = (modeCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } m ? m : null;
             draft.CpuConfig = (cpuCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } c ? c : null;
             draft.PowerPlan = (planCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } p

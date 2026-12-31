@@ -389,6 +389,7 @@ internal static class UiShot
                 {
                     Ac = "plugged",
                     Processes = ["Game.exe"],
+                    Foreground = ["Game.exe"],
                     BatteryMin = 20,
                     BatteryMax = 90,
                     CpuTempOver = 80,

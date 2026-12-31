@@ -409,4 +409,39 @@ public class AutomationDraftTests
         var draft = new AutomationDraft { Name = "规则", FanProfile = "game" };
         Assert.Contains("风扇：游戏模式曲线", draft.Describe());
     }
+
+    // ---- 前台窗口条件 ----
+
+    [Fact]
+    public void 前台名单读取时清洗并随往返保留()
+    {
+        var dto = new AutomationRuleDto
+        {
+            Name = "规则",
+            Then = new AutomationRuleThenDto { Mode = "beast" },
+            When = new AutomationRuleWhenDto { Foreground = ["Game.exe", " game ", "", "Game.EXE"] },
+        };
+        var draft = AutomationDraft.From(dto);
+        Assert.Equal(["Game.exe", "game"], draft.Foreground);
+
+        var round = AutomationDraft.From(draft.ToDto());
+        Assert.Equal(draft.Foreground, round.Foreground);
+        Assert.Equal(draft.Foreground,
+            ((System.Text.Json.Nodes.JsonArray)draft.ToJson()["when"]!["foreground"]!)
+            .Select(n => n!.GetValue<string>()).ToList());
+    }
+
+    [Fact]
+    public void 前台名单摘要与超限校验()
+    {
+        var draft = new AutomationDraft { Name = "规则", Mode = "game", Foreground = ["Game.exe"] };
+        Assert.Contains("前台 Game.exe", draft.Describe());
+
+        var many = new AutomationDraft
+        {
+            Name = "规则", Mode = "game",
+            Foreground = Enumerable.Range(0, 33).Select(i => $"p{i}.exe").ToList(),
+        };
+        Assert.NotNull(many.Validate());
+    }
 }

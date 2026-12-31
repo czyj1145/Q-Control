@@ -420,4 +420,66 @@ public class AutomationTests
         Assert.Throws<ArgumentNullException>(() => AutomationEngine.Match(null!, true, []));
         Assert.Throws<ArgumentNullException>(() => new AutomationEngine().Tick(null!, true, []));
     }
+
+    // ---- 前台窗口条件 ----
+
+    [Fact]
+    public void 解析前台窗口条件并随往返保留()
+    {
+        var cfg = Cfg("""
+            {"enabled":true,"rules":[{"id":"fg","when":{"foreground":["Game.exe"," launcher "]},"then":{"mode":"beast"}}]}
+            """);
+        var rule = Assert.Single(cfg.Rules);
+        Assert.Equal(["Game.exe", "launcher"], rule.Foreground);
+        var round = AutomationConfig.Parse(new AutomationConfig(true, [rule]).ToJson());
+        Assert.Equal(rule.Foreground, Assert.Single(round.Rules).Foreground);
+    }
+
+    [Fact]
+    public void 前台窗口条件按焦点进程判定()
+    {
+        var cfg = Cfg("""
+            {"enabled":true,"rules":[{"id":"fg","when":{"foreground":["game.exe"]},"then":{"mode":"beast"}}]}
+            """);
+        // 前台进程匹配（忽略大小写与 .exe 后缀）
+        Assert.NotNull(AutomationEngine.Match(cfg, new AutomationContext(null, [], Foreground: "Game.exe")));
+        // 焦点在别的进程 / 拿不到前台进程 = 不命中
+        Assert.Null(AutomationEngine.Match(cfg, new AutomationContext(null, [], Foreground: "explorer.exe")));
+        Assert.Null(AutomationEngine.Match(cfg, new AutomationContext(null, [], Foreground: null)));
+    }
+
+    [Fact]
+    public void 前台窗口条件与其它条件按AND组合()
+    {
+        var cfg = Cfg("""
+            {"enabled":true,"rules":[{"id":"fg","when":{"ac":"plugged","foreground":["game.exe"]},"then":{"mode":"beast"}}]}
+            """);
+        Assert.NotNull(AutomationEngine.Match(cfg, new AutomationContext(true, [], Foreground: "game.exe")));
+        // 进程在跑但不在前台 ⇒ 不命中；运行进程列表不影响前台条件
+        Assert.Null(AutomationEngine.Match(cfg, new AutomationContext(false, [], Foreground: "game.exe")));
+    }
+
+    [Theory]
+    [InlineData("\"foreground\":\"Game.exe\"", "when.foreground 必须是数组")]
+    [InlineData("\"foreground\":[\"Game.exe\",\"  \"]", "when.foreground 不能含空项")]
+    public void 严格校验拒绝非法前台窗口条件(string whenJson, string expectPart)
+    {
+        var json = "{\"enabled\":true,\"rules\":[{\"id\":\"fg\",\"when\":{" + whenJson
+                   + "},\"then\":{\"mode\":\"beast\"}}]}";
+        var cfg = AutomationConfig.ParseStrict(JsonNode.Parse(json), out var error);
+        Assert.Null(cfg);
+        Assert.NotNull(error);
+        Assert.Contains(expectPart, error);
+    }
+
+    [Fact]
+    public void 严格校验拒绝超过上限的前台名单()
+    {
+        var list = string.Join(",", Enumerable.Range(0, 33).Select(i => $"\"p{i}.exe\""));
+        var json = "{\"enabled\":true,\"rules\":[{\"id\":\"fg\",\"when\":{\"foreground\":["
+                   + list + "]},\"then\":{\"mode\":\"beast\"}}]}";
+        AutomationConfig.ParseStrict(JsonNode.Parse(json), out var error);
+        Assert.NotNull(error);
+        Assert.Contains("when.foreground 最多 32 个", error);
+    }
 }

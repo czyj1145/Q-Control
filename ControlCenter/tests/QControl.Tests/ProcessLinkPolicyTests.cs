@@ -52,4 +52,22 @@ public class ProcessLinkPolicyTests
     public void RestoreTarget_只在当前档还是我们切的时才还(
         string? current, string? expected, string? previous, string? want)
         => Assert.Equal(want, ProcessLinkPolicy.RestoreTarget(current, expected, previous));
+
+    [Fact]
+    public void MatchesForeground_与Matches同一归一口径()
+    {
+        Assert.True(ProcessLinkPolicy.MatchesForeground("Game.Client.EXE", [@"C:\Games\game.client"]));
+        Assert.False(ProcessLinkPolicy.MatchesForeground("explorer.exe", ["Game"]));
+        // 名单空项被跳过
+        Assert.False(ProcessLinkPolicy.MatchesForeground("Game", ["", "   "]));
+        // 名单为空 = 条件没设置，不能靠这个方法判定
+        Assert.False(ProcessLinkPolicy.MatchesForeground("Game", []));
+    }
+
+    [Fact]
+    public void MatchesForeground_拿不到前台进程一律不命中()
+    {
+        Assert.False(ProcessLinkPolicy.MatchesForeground(null, ["Game"]));
+        Assert.False(ProcessLinkPolicy.MatchesForeground("", ["Game"]));
+    }
 }

@@ -24,6 +24,24 @@ public static class ProcessLinkPolicy
         return false;
     }
 
+    /// <summary>
+    /// 前台窗口所属进程是否在名单里（与 <see cref="Matches"/> 同一归一口径：去路径、.exe 与大小写）。
+    /// <paramref name="running"/> 为 null（拿不到前台进程）一律不命中，与「读不到读数 = 条件不满足」同纪律。
+    /// </summary>
+    public static bool MatchesForeground(string? running, IReadOnlyList<string> wanted)
+    {
+        if (running is null || wanted.Count == 0) return false;
+        var name = NormalizedSpan(running);
+        if (name.Length == 0) return false;
+        foreach (var raw in wanted)
+        {
+            var w = NormalizedSpan(raw);
+            if (w.Length == 0) continue;
+            if (name.Equals(w, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
     /// <summary>去掉路径、`.exe` 与首尾空白。</summary>
     public static string Normalize(string? name) => NormalizedSpan(name).ToString();
 
