@@ -18,6 +18,8 @@ public class ElevationPlanTests
     [InlineData("--ui-actions-selftest")]
     [InlineData("--ui-fit-selftest")]
     [InlineData("--autostart-selftest")]
+    [InlineData("--import-pack")]
+    [InlineData("--replay")]            // 采集包离线回放：纯文件读取，只读比对，一个字节都不写
     [InlineData("--no-elevate")]
     [InlineData("--elevated")]
     public void 只读模式不得触发提权(string flag)

@@ -38,7 +38,8 @@ public static class ElevationPlan
     ///     / `--autostart-selftest`
     ///     —— 它们本来就不写硬件（自启自检会自己降级成 LeastPrivilege 并说明没验到），
     ///     为看一份结果弹 UAC 纯属骚扰（截图回归更是没人去点）；
-    ///   · 纯文件转换：`--import-pack`（采集包 → devices\*.json，只读写 json，不碰 EC）；
+    ///   · 纯文件转换：`--import-pack`（采集包 → devices\*.json，只读写 json，不碰 EC）
+    ///     与 `--replay`（采集包离线回放：重跑导入与推断、只读比对，一个字节都不写）；
     ///   · 明确表态：`--show`（只把旧实例的窗口叫出来）、`--no-elevate`、`--elevated`。
     ///
     /// ⚠️ `--gpu-oc-selftest` **不在这里**：它要写 NVML，不提权跑等于验了个假的。
@@ -50,7 +51,7 @@ public static class ElevationPlan
         "--selftest", "--stub", "--ui-shot", "--ui-actions-selftest", "--autostart-selftest",
         "--ui-reopen-selftest", "--ui-fit-selftest", "--ui-refresh-selftest",
         "--watchdog",
-        "--import-pack", "--cli",
+        "--import-pack", "--replay", "--cli",
         ElevatedFlag, NoElevateFlag,
     ];
 

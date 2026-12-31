@@ -90,7 +90,7 @@ internal static class ConsoleHost
         => argv.Any(a =>
             a is "--help" or "-h" or "-?"
             || a is "--selftest" or "--autostart-selftest" or "--gpu-oc-selftest"
-            || a is "--import-pack" or "--cli"
+            || a is "--import-pack" or "--replay" or "--cli"
             || a.StartsWith("--ui-", StringComparison.OrdinalIgnoreCase) && a.EndsWith("-selftest", StringComparison.OrdinalIgnoreCase));
 
     private static bool HasUsable(int which)

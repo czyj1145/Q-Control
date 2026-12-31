@@ -246,6 +246,8 @@ internal static class Program
                   --selftest           跑契约自检后退出（DTO 往返比对 + 路由清单）
                   --import-pack <file> 把用户发来的采集包（logs\adopt-*.json）转成机型档案
                                        可配 --out <dir> / --force / --allow-write / --dry-run
+                  --replay <file>      离线回放采集包：重跑导入与引导推断，和包内结论逐项比对
+                                       （退出码：0 一致 / 1 有差异 / 2 包读不了；只读、不提权）
                   --cli <命令>         命令行操作正在运行的实例（status / mode / brightness /
                                        automation / get / post；写命令需管理员终端）
                   --autostart-selftest 用临时名字验证计划任务/注册表读写后退出
@@ -272,6 +274,12 @@ internal static class Program
                 force: argv.Contains("--force"),
                 allowWrite: argv.Contains("--allow-write"),
                 dryRun: argv.Contains("--dry-run"));
+
+        // 采集包离线回放（见 ReplayCli / Core 的 PackReplay）：同样纯文件读取、不碰 EC、不占端口、
+        // 不提权，也放在任何初始化之前 —— CI 与作者都能在"日常实例正跑着"的机器上安全地跑，
+        // 拿到 0 / 1 / 2 三个退出码（一致 / 有差异 / 包读不了）。
+        if (ArgValue(argv, "--replay") is { Length: > 0 } replayArg)
+            return ReplayCli.Run(replayArg);
 
         // 托盘菜单元图：纯渲染，不起后端、不碰 EC、不提权（见 TrayMenu.Shot）。
         if (menuShot is not null)
