@@ -66,15 +66,25 @@ public class CpuLimitVoltFailureTests
     public void 欠压被拒时回包带出失败平面与写后读回数值()
     {
         var r = new JsonObject();
-        PowerPlans.AttachUndervoltFailureDetail(r, FivrPlane.Core, -50, 0);
+        PowerPlans.AttachUndervoltFailureDetail(r, FivrPlane.Core, -50, 0, "bios");
 
         Assert.Equal("Core", r["undervolt_failed_plane"]!.GetValue<string>());
         Assert.Equal(-50, r["undervolt_wanted_mv"]!.GetValue<int>());
         Assert.Equal(0, r["undervolt_readback_mv"]!.GetValue<int>());
+        Assert.Equal("bios", r["undervolt_block_source"]!.GetValue<string>());
 
         // 没有失败平面时不带半截字段
         var none = new JsonObject();
-        PowerPlans.AttachUndervoltFailureDetail(none, null, -50, 0);
+        PowerPlans.AttachUndervoltFailureDetail(none, null, -50, 0, "bios");
         Assert.Empty(none);
+    }
+
+    [Fact]
+    public void 拦截来源映射到界面可识别的标记()
+    {
+        Assert.Equal("memory_integrity", UndervoltBlockProbe.Wire(UndervoltBlockProbe.Source.MemoryIntegrity));
+        Assert.Equal("virtualization", UndervoltBlockProbe.Wire(UndervoltBlockProbe.Source.Virtualization));
+        Assert.Equal("bios", UndervoltBlockProbe.Wire(UndervoltBlockProbe.Source.Bios));
+        Assert.Equal("unknown", UndervoltBlockProbe.Wire(UndervoltBlockProbe.Source.Unknown));
     }
 }

@@ -53,8 +53,9 @@ internal partial class CpuTuningPanel : UserControl
     /// <summary>本次运行已确认 CPU 拒收 FIVR 欠压写入（固件欠压保护 / Windows 虚拟化）：停用六路偏移，功耗墙仍可调。</summary>
     private bool _undervoltBlocked;
 
-    /// <summary>失败那一路的实测证据（「Core · 写后读回不一致（写 -50 mV，读回 0 mV）」），供状态行说明原因。</summary>
+    /// <summary>失败那一路的实测证据（「Core：-50 → 0 mV」）与拦截来源，供状态行点名具体开关。</summary>
     private string? _undervoltEvidence;
+    private string? _undervoltBlockSource;
 
     /// <summary>
     /// 上一次回填到滑块上的值（= 这一拍的基线）。「应用」只提交**偏离基线**的字段，
@@ -663,10 +664,17 @@ internal partial class CpuTuningPanel : UserControl
         else if (!p.CpuEnabled)
             StateLine.Text = Loc.T("CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。");
         else if (_undervoltBlocked)
-            StateLine.Text = Loc.T("CPU 未接受电压偏移写入")
-                             + (_undervoltEvidence is { Length: > 0 } ev ? $"（{ev}）" : "")
-                             + Loc.T("：常见原因是 BIOS 的 Undervolt Protection、Windows 内存完整性 / Hyper-V，或其它调校软件占用。")
-                             + Loc.T("六路偏移控件已停用，功耗墙仍可调整；依次排查并解除后点「重读通道」恢复。");
+        {
+            var head = Loc.T("电压偏移未生效")
+                       + (_undervoltEvidence is { Length: > 0 } ev ? $"（{ev}）" : "");
+            StateLine.Text = head + (_undervoltBlockSource switch
+            {
+                "memory_integrity" => Loc.T("：Windows 内存完整性已开启；到「设备安全性 → 核心隔离」关闭后点「重读通道」。"),
+                "virtualization" => Loc.T("：Hyper-V / 虚拟化正在运行；关闭后重启并点「重读通道」。"),
+                "bios" => Loc.T("：Windows 内存完整性与 Hyper-V 均未开启，需关 BIOS 的 Undervolt Protection（无此项即固件锁定）。"),
+                _ => Loc.T("：请检查 BIOS 欠压保护与 Windows 内存完整性 / 虚拟化，解除后点「重读通道」。"),
+            });
+        }
         else if (!msrOk)
             StateLine.Text = Loc.T($"当前在用「{name2}」。MSR 通道现在不可用")
                              + (p.TuneReason is { Length: > 0 } why ? $"（{why}）" : "")
@@ -801,21 +809,21 @@ internal partial class CpuTuningPanel : UserControl
             () => Notice?.Invoke(Loc.T("改名失败：没写进去。"), false));
     }
 
-    /// <summary>后端报告 CPU 拒收电压偏移时，记下锁定状态与实测证据（哪一路、写多少、读回多少）。</summary>
+    /// <summary>后端报告 CPU 拒收电压偏移时，记下锁定状态、实测证据与拦截来源。</summary>
     private void RememberUndervoltBlocked(JsonObject? raw)
     {
         if (raw?["undervolt_blocked"] is not JsonValue bv || !bv.TryGetValue<bool>(out var blocked) || !blocked)
             return;
         _undervoltBlocked = true;
-        string? Str(string k) => raw[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-        var err = Str("volt_error") ?? Str("error");
-        // 只留实测半句（「写后读回不一致（写 -50 mV，读回 0 mV）」），丢掉后端附带的推测说明。
-        var cut = err?.IndexOfAny(new[] { '：', ':' }) ?? -1;
-        var measured = err is null ? null : (cut > 0 ? err[..cut] : err);
-        var plane = Str("undervolt_failed_plane");
-        _undervoltEvidence = plane is { Length: > 0 } p && measured is { Length: > 0 } m
-            ? $"{p} · {m}"
-            : measured;
+        string? S(string k) => raw[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        int? I(string k) => raw[k] is JsonValue v && v.TryGetValue<int>(out var i) ? i : null;
+        var plane = S("undervolt_failed_plane");
+        var want = I("undervolt_wanted_mv");
+        var got = I("undervolt_readback_mv");
+        _undervoltEvidence = plane is { Length: > 0 } p && want is not null && got is not null
+            ? $"{p}：{want} → {got} mV"
+            : null;
+        _undervoltBlockSource = S("undervolt_block_source");
     }
 
     /// <summary>
@@ -828,6 +836,7 @@ internal partial class CpuTuningPanel : UserControl
         var api = _api;
         _undervoltBlocked = false;      // 手动重读 = 重新检测欠压写入权限
         _undervoltEvidence = null;
+        _undervoltBlockSource = null;
         RetryButton.IsEnabled = false;
         if (_amd)
         {

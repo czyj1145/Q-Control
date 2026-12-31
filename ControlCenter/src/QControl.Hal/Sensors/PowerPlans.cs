@@ -489,6 +489,7 @@ public static partial class PowerPlans
         // 否则持久化记录与硬件真实状态脱节（下次开机就按旧值重放）——
         // 也不能对用户说"失败"就完事，得说清哪几路已经生效了。
         string? voltError = null;
+        string? blockSource = null;
         var voltFailed = false;
         QControl.Hal.Msr.FivrPlane? failedPlane = null;
         int? failedWantedMv = null, failedReadbackMv = null;
@@ -553,6 +554,9 @@ public static partial class PowerPlans
             var applied = done.Count > 0 ? string.Join(" / ", done) : null;
             var blocked = voltError?.Contains(
                 QControl.Hal.Msr.FivrOffset.ProtectionErrorTag, StringComparison.OrdinalIgnoreCase) == true;
+            blockSource = blocked
+                ? QControl.Hal.Msr.UndervoltBlockProbe.Wire(QControl.Hal.Msr.UndervoltBlockProbe.Detect())
+                : null;
 
             // 普通「应用」请求失败即止步，不动功耗墙；
             // 显式清零请求（复位 / 恢复出厂 / 关总开关补交）要继续走到功耗墙：见 ContinueWallAfterVoltFailure。
@@ -572,7 +576,7 @@ public static partial class PowerPlans
                     ["error"] = (wroteAnyVolt ? Loc.T($"部分电压已生效（{string.Join(" / ", done)}），") : "")
                                 + voltError,
                 };
-                AttachUndervoltFailureDetail(fail, failedPlane, failedWantedMv, failedReadbackMv);
+                AttachUndervoltFailureDetail(fail, failedPlane, failedWantedMv, failedReadbackMv, blockSource);
                 return fail;
             }
 
@@ -700,19 +704,21 @@ public static partial class PowerPlans
                 voltError: voltError,
                 undervoltBlocked: undervoltBlocked,
                 voltApplied: voltApplied);
-            AttachUndervoltFailureDetail(result, failedPlane, failedWantedMv, failedReadbackMv);
+            AttachUndervoltFailureDetail(result, failedPlane, failedWantedMv, failedReadbackMv, blockSource);
         }
         return result;
     }
 
-    /// <summary>把失败那一路的平面 / 目标值 / 读回值附到回包，供界面给出准确的欠压被拒说明。</summary>
+    /// <summary>把失败那一路的平面 / 目标值 / 读回值 / 拦截来源附到回包，供界面给出准确的欠压被拒说明。</summary>
     public static void AttachUndervoltFailureDetail(
-        JsonObject result, QControl.Hal.Msr.FivrPlane? plane, int? wantedMv, int? readbackMv)
+        JsonObject result, QControl.Hal.Msr.FivrPlane? plane, int? wantedMv, int? readbackMv,
+        string? blockSource = null)
     {
         if (plane is null) return;
         result["undervolt_failed_plane"] = plane.Value.ToString();
         result["undervolt_wanted_mv"] = wantedMv;
         result["undervolt_readback_mv"] = readbackMv;
+        if (blockSource is not null) result["undervolt_block_source"] = blockSource;
     }
 
     /// <summary>
