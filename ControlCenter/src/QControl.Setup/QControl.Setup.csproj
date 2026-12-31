@@ -65,6 +65,10 @@
       想手工指定就 `dotnet build -p:PayloadZip=<路径>`。
     -->
     <PayloadZip Condition="'$(PayloadZip)' == ''">$(MSBuildThisFileDirectory)..\..\dist\_payload\payload.zip</PayloadZip>
+    <!-- 编译精简卸载器副本时置 true：不嵌 payload.zip，安装目录里不再自带一份压缩版全程序。 -->
+    <SkipPayload Condition="'$(SkipPayload)' == ''">false</SkipPayload>
+    <IncludeUninstallExe Condition="'$(IncludeUninstallExe)' == ''">true</IncludeUninstallExe>
+    <UninstallExe Condition="'$(UninstallExe)' == ''">$(MSBuildThisFileDirectory)..\..\dist\_uninstall\Uninstall.exe</UninstallExe>
     <!--
       默认配置种子必须是**入库的 model.seed.json**，不是根目录的 model.json：
       后者是本机运行时配置（gitignore），含本机采集的档案 / PL1 / 时间戳 / 路径，
@@ -125,7 +129,7 @@
     ⚠️ 许可：PawnIO 本体 GPL-2.0 / 模块 LGPL-2.1-or-later，见仓库
        third_party/pawnio/COPYING。升级驱动时整体替换这四个文件并同步版本号。
   -->
-  <ItemGroup>
+  <ItemGroup Condition="'$(SkipPayload)' != 'true'">
     <EmbeddedResource Include="Deps\pawnio\pawnio.inf" LogicalName="QControl.Setup.pawnio.pawnio.inf" />
     <EmbeddedResource Include="Deps\pawnio\PawnIO.sys" LogicalName="QControl.Setup.pawnio.PawnIO.sys" />
     <EmbeddedResource Include="Deps\pawnio\PawnIO.cat" LogicalName="QControl.Setup.pawnio.PawnIO.cat" />
@@ -147,11 +151,27 @@
     <Using Remove="System.Drawing" />
   </ItemGroup>
 
-  <ItemGroup Condition="Exists('$(PayloadZip)')">
+  <ItemGroup Condition="'$(SkipPayload)' != 'true' And Exists('$(PayloadZip)')">
     <EmbeddedResource Include="$(PayloadZip)" LogicalName="QControl.Setup.payload.zip" />
   </ItemGroup>
 
-  <ItemGroup Condition="Exists('$(ModelSeed)')">
+  <!--
+    精简卸载器（同样由本源码编出，只是 SkipPayload=true / AssemblyName=Uninstall）：
+    安装时写到安装目录当 Uninstall.exe。安装目录里本来就有解压后的程序文件，
+    再让卸载程序带一份压缩载荷只是白占约 2.5 MB。
+  -->
+  <ItemGroup Condition="'$(IncludeUninstallExe)' == 'true' And Exists('$(UninstallExe)')">
+    <EmbeddedResource Include="$(IntermediateOutputPath)uninstall.exe.gz"
+                      LogicalName="QControl.Setup.uninstall.exe.gz" />
+  </ItemGroup>
+
+  <Target Name="GzipUninstallExe" BeforeTargets="AssignTargetPaths"
+          Condition="'$(IncludeUninstallExe)' == 'true' And Exists('$(UninstallExe)')"
+          Inputs="$(UninstallExe)" Outputs="$(IntermediateOutputPath)uninstall.exe.gz">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\scripts\gzip-resource.ps1&quot; -Source &quot;$(UninstallExe)&quot; -Destination &quot;$(IntermediateOutputPath)uninstall.exe.gz&quot;" />
+  </Target>
+
+  <ItemGroup Condition="'$(SkipPayload)' != 'true' And Exists('$(ModelSeed)')">
     <EmbeddedResource Include="$(ModelSeed)" LogicalName="QControl.Setup.model.json" />
   </ItemGroup>
 

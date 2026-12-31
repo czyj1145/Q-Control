@@ -20,6 +20,18 @@ internal static class Payload
 {
     public const string ZipResource = "QControl.Setup.payload.zip";
     public const string ModelResource = "QControl.Setup.model.json";
+    public const string UninstallResource = "QControl.Setup.uninstall.exe.gz";
+
+    /// <summary>gzip 嵌入的不含 payload 精简卸载器；没有资源时返回 null（回退复制安装器自身）。</summary>
+    public static byte[]? ReadUninstallBytes()
+    {
+        using var s = typeof(Payload).Assembly.GetManifestResourceStream(UninstallResource);
+        if (s is null) return null;
+        using var gz = new GZipStream(s, CompressionMode.Decompress);
+        using var ms = new MemoryStream();
+        gz.CopyTo(ms);
+        return ms.ToArray();
+    }
 
     /// <summary>
     /// 自检专用：在提交第 N 个文件后抛这个异常，模拟"部分替换成功后 I/O 出错"。

@@ -59,6 +59,7 @@ $bundle = Join-Path $bundleRoot 'Q-Control'
 $payloadDir = Join-Path $dist '_payload'
 $payloadZip = Join-Path $payloadDir 'payload.zip'
 $setupOut = Join-Path $dist 'setup'
+$uninstallOut = Join-Path $dist '_uninstall'
 
 $version = (Get-Content (Join-Path $root 'VERSION') -Raw).Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$') {
@@ -357,6 +358,30 @@ if ($SkipSign -or -not (Test-Path $pfx)) {
         if ($LASTEXITCODE -ne 0) { throw "签名失败（$dir，退出码 $LASTEXITCODE）" }
     }
 }
+
+# ---------------------------------------------------------------- 精简卸载器
+# 安装目录里已有解压后的程序文件，卸载程序不该再自带一份压缩版全程序（约 2.5 MB）。
+# 用同一份 Setup 源码编一个 SkipPayload=true 的 Uninstall.exe，嵌进正式安装包，
+# 安装时由 CopySelf 写出到安装目录。必须先于 payload.zip 构建（避免读到旧载荷）。
+Step '编译精简卸载器（不含 payload）'
+if (Test-Path $uninstallOut) { Remove-Item $uninstallOut -Recurse -Force }
+Invoke-Dotnet @(
+    'build', (Join-Path $src 'QControl.Setup\QControl.Setup.csproj'),
+    '-c', 'Release',
+    '-p:SignBinaries=false',
+    '-p:SkipPayload=true',
+    '-p:IncludeUninstallExe=false',
+    '-p:AssemblyName=Uninstall',
+    '-o', $uninstallOut
+) '编译精简卸载器'
+$slimUninstall = Join-Path $uninstallOut 'Uninstall.exe'
+if (-not (Test-Path $slimUninstall)) { throw "没生成 $slimUninstall" }
+Get-ChildItem $uninstallOut -Filter *.pdb -File -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
+if (-not $SkipSign -and (Test-Path $pfx)) {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\sign.ps1') $uninstallOut
+    if ($LASTEXITCODE -ne 0) { throw "签名精简卸载器失败（退出码 $LASTEXITCODE）" }
+}
+Info "精简卸载器：$(Format-Mb ((Get-Item $slimUninstall).Length))"
 
 # ---------------------------------------------------------------- 4. 打 payload
 Step '打包安装载荷 payload.zip'

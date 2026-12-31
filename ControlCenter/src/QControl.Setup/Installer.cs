@@ -420,22 +420,27 @@ internal static class Installer
            || rel.Equals(SetupOptions.SetupExeName, StringComparison.OrdinalIgnoreCase)
            || rel.Equals(SetupOptions.UninstallLinkName + ".lnk", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>把安装器自己复制到安装目录，卸载项指向这份副本。</summary>
+    /// <summary>把精简卸载器写到安装目录，卸载项指向这份副本。</summary>
     private static void CopySelf(string installDir, InstallTransaction txn)
     {
+        var target = Path.Combine(installDir, SetupOptions.SetupExeName);
         // net48 没有 Environment.ProcessPath，只能问主模块要路径
         var self = Process.GetCurrentProcess().MainModule?.FileName;
-        if (string.IsNullOrEmpty(self) || !File.Exists(self))
+        if (!string.IsNullOrEmpty(self) && File.Exists(self)
+            && string.Equals(Path.GetFullPath(self), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
+            return;                                  // 就是从安装目录里重装的：不用自己拷自己
+
+        // 优先写不带 payload.zip 的精简卸载器：安装目录里已有解压后的程序文件，
+        // 再让卸载程序自带一份压缩全程序纯属重复（约 2.5 MB）。
+        if (Payload.ReadUninstallBytes() is { } slim)
+            txn.WriteBytes(slim, target, "self");
+        else if (!string.IsNullOrEmpty(self) && File.Exists(self))
+            txn.CopyFile(self!, target, "self");
+        else
         {
             Log.Warn(UiLoc.T("拿不到安装器自身路径，跳过卸载程序副本"));
             return;
         }
-
-        var target = Path.Combine(installDir, SetupOptions.SetupExeName);
-        if (string.Equals(Path.GetFullPath(self), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
-            return;                                  // 就是从安装目录里重装的：不用自己拷自己
-
-        txn.CopyFile(self!, target, "self");
         Log.Info(UiLoc.T("卸载程序已就位：") + target);
     }
 

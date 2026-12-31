@@ -205,12 +205,20 @@ internal sealed class InstallTransaction : IDisposable
         MoveWithRetry(source, target, "写入 " + target);
     }
 
-    /// <summary>从安装目录之外复制文件到目标（卸载程序副本走这条路）。</summary>
+    /// <summary>从安装目录之外复制文件到目标（没有精简卸载器资源时的回退路径）。</summary>
     public void CopyFile(string source, string target, string kind)
     {
         EnsureParent(target);
         BackupOnly(target, kind);
         Retry(() => File.Copy(source, target, overwrite: true), "复制 " + target);
+    }
+
+    /// <summary>把嵌入的精简卸载器写到目标（旧目标先进 backup）。</summary>
+    public void WriteBytes(byte[] bytes, string target, string kind)
+    {
+        EnsureParent(target);
+        BackupOnly(target, kind);
+        Retry(() => File.WriteAllBytes(target, bytes), "写入 " + target);
     }
 
     /// <summary>把旧文件从安装目录挪走（清残留也走 backup，而不是直接删）。</summary>
