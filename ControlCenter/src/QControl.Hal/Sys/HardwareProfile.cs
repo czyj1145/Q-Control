@@ -820,13 +820,7 @@ public static class HardwareProfile
         catch { return null; }
     }
 
-    private static double? ToDouble(JsonNode? n)
-    {
-        if (n is not JsonValue v) return null;
-        if (v.GetValueKind() != System.Text.Json.JsonValueKind.Number) return null;
-        return double.TryParse(v.ToJsonString(), NumberStyles.Float,
-            CultureInfo.InvariantCulture, out var d) ? d : null;
-    }
+    private static double? ToDouble(JsonNode? n) => JsonNumbers.Of(n);
 
     private static int SafeInt(object? v)
     {
