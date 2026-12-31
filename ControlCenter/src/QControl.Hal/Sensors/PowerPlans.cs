@@ -490,6 +490,8 @@ public static partial class PowerPlans
         // 也不能对用户说"失败"就完事，得说清哪几路已经生效了。
         string? voltError = null;
         var voltFailed = false;
+        QControl.Hal.Msr.FivrPlane? failedPlane = null;
+        int? failedWantedMv = null, failedReadbackMv = null;
 
         foreach (var (plane, write, already) in voltSteps)
         {
@@ -509,6 +511,9 @@ public static partial class PowerPlans
                 {
                     voltFailed = true;
                     voltError = errV ?? "设置电压失败";
+                    failedPlane = plane;
+                    failedWantedMv = write;
+                    failedReadbackMv = nowV;
                     break;
                 }
                 got = nowV;
@@ -554,7 +559,7 @@ public static partial class PowerPlans
             if (!ContinueWallAfterVoltFailure(clearVoltages))
             {
                 // 如实回报：哪几路已经在硬件里生效（值一并带回），哪一路失败。
-                return new JsonObject
+                var fail = new JsonObject
                 {
                     ["ok"] = false,
                     ["pl_available"] = cur is not null,
@@ -567,6 +572,8 @@ public static partial class PowerPlans
                     ["error"] = (wroteAnyVolt ? Loc.T($"部分电压已生效（{string.Join(" / ", done)}），") : "")
                                 + voltError,
                 };
+                AttachUndervoltFailureDetail(fail, failedPlane, failedWantedMv, failedReadbackMv);
+                return fail;
             }
 
             voltApplied = applied;
@@ -693,8 +700,19 @@ public static partial class PowerPlans
                 voltError: voltError,
                 undervoltBlocked: undervoltBlocked,
                 voltApplied: voltApplied);
+            AttachUndervoltFailureDetail(result, failedPlane, failedWantedMv, failedReadbackMv);
         }
         return result;
+    }
+
+    /// <summary>把失败那一路的平面 / 目标值 / 读回值附到回包，供界面给出准确的欠压被拒说明。</summary>
+    public static void AttachUndervoltFailureDetail(
+        JsonObject result, QControl.Hal.Msr.FivrPlane? plane, int? wantedMv, int? readbackMv)
+    {
+        if (plane is null) return;
+        result["undervolt_failed_plane"] = plane.Value.ToString();
+        result["undervolt_wanted_mv"] = wantedMv;
+        result["undervolt_readback_mv"] = readbackMv;
     }
 
     /// <summary>

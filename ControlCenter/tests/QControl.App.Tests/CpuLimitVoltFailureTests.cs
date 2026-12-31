@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using QControl.Hal.Msr;
 using QControl.Hal.Sensors;
 
 namespace QControl.App.Tests;
@@ -59,5 +60,21 @@ public class CpuLimitVoltFailureTests
         Assert.False(r["ok"]!.GetValue<bool>());
         Assert.False(r["wall_written"]!.GetValue<bool>());
         Assert.Equal("写后读回不一致", r["error"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void 欠压被拒时回包带出失败平面与写后读回数值()
+    {
+        var r = new JsonObject();
+        PowerPlans.AttachUndervoltFailureDetail(r, FivrPlane.Core, -50, 0);
+
+        Assert.Equal("Core", r["undervolt_failed_plane"]!.GetValue<string>());
+        Assert.Equal(-50, r["undervolt_wanted_mv"]!.GetValue<int>());
+        Assert.Equal(0, r["undervolt_readback_mv"]!.GetValue<int>());
+
+        // 没有失败平面时不带半截字段
+        var none = new JsonObject();
+        PowerPlans.AttachUndervoltFailureDetail(none, null, -50, 0);
+        Assert.Empty(none);
     }
 }

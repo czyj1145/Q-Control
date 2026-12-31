@@ -53,6 +53,9 @@ internal partial class CpuTuningPanel : UserControl
     /// <summary>本次运行已确认 CPU 拒收 FIVR 欠压写入（固件欠压保护 / Windows 虚拟化）：停用六路偏移，功耗墙仍可调。</summary>
     private bool _undervoltBlocked;
 
+    /// <summary>失败那一路的实测证据（「Core · 写后读回不一致（写 -50 mV，读回 0 mV）」），供状态行说明原因。</summary>
+    private string? _undervoltEvidence;
+
     /// <summary>
     /// 上一次回填到滑块上的值（= 这一拍的基线）。「应用」只提交**偏离基线**的字段，
     /// 免得"只改 PL1、顺手把当前 MSR 里的六路欠压一起写成我们的配置"
@@ -660,8 +663,10 @@ internal partial class CpuTuningPanel : UserControl
         else if (!p.CpuEnabled)
             StateLine.Text = Loc.T("CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。");
         else if (_undervoltBlocked)
-            StateLine.Text = Loc.T("当前设备禁止 FIVR 欠压写入（BIOS 的 Undervolt Protection 或 Windows 内存完整性 / Hyper-V）。")
-                             + Loc.T("六路偏移已停用，功耗墙仍可调整；解除限制后点「重读通道」恢复。");
+            StateLine.Text = Loc.T("CPU 未接受电压偏移写入")
+                             + (_undervoltEvidence is { Length: > 0 } ev ? $"（{ev}）" : "")
+                             + Loc.T("：常见原因是 BIOS 的 Undervolt Protection、Windows 内存完整性 / Hyper-V，或其它调校软件占用。")
+                             + Loc.T("六路偏移控件已停用，功耗墙仍可调整；依次排查并解除后点「重读通道」恢复。");
         else if (!msrOk)
             StateLine.Text = Loc.T($"当前在用「{name2}」。MSR 通道现在不可用")
                              + (p.TuneReason is { Length: > 0 } why ? $"（{why}）" : "")
@@ -796,6 +801,23 @@ internal partial class CpuTuningPanel : UserControl
             () => Notice?.Invoke(Loc.T("改名失败：没写进去。"), false));
     }
 
+    /// <summary>后端报告 CPU 拒收电压偏移时，记下锁定状态与实测证据（哪一路、写多少、读回多少）。</summary>
+    private void RememberUndervoltBlocked(JsonObject? raw)
+    {
+        if (raw?["undervolt_blocked"] is not JsonValue bv || !bv.TryGetValue<bool>(out var blocked) || !blocked)
+            return;
+        _undervoltBlocked = true;
+        string? Str(string k) => raw[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        var err = Str("volt_error") ?? Str("error");
+        // 只留实测半句（「写后读回不一致（写 -50 mV，读回 0 mV）」），丢掉后端附带的推测说明。
+        var cut = err?.IndexOfAny(new[] { '：', ':' }) ?? -1;
+        var measured = err is null ? null : (cut > 0 ? err[..cut] : err);
+        var plane = Str("undervolt_failed_plane");
+        _undervoltEvidence = plane is { Length: > 0 } p && measured is { Length: > 0 } m
+            ? $"{p} · {m}"
+            : measured;
+    }
+
     /// <summary>
     /// 「重读通道」：丢掉 MSR / MCHBAR 的模块缓存，重新打开并读一次。
     /// 用于驱动重装、睡眠唤醒后句柄失效、或 60 秒自动退避还没到点时的强制恢复。
@@ -805,6 +827,7 @@ internal partial class CpuTuningPanel : UserControl
         if (_api is null || _busy) return;
         var api = _api;
         _undervoltBlocked = false;      // 手动重读 = 重新检测欠压写入权限
+        _undervoltEvidence = null;
         RetryButton.IsEnabled = false;
         if (_amd)
         {
@@ -934,8 +957,7 @@ internal partial class CpuTuningPanel : UserControl
                 //    写进去等于"点了没反应"。操作回执一律走 Notice（托管方弹提示条）。
                 // ⚠️ 后端可能同时带回固件侧上限告警（MSR 写了但 DPTF 更严）：必须原样说出来，
                 //    不能只写"已生效"——那正是用户报「PL1 设了没用」时最误导的一句。
-                if (res.Raw?["undervolt_blocked"] is JsonValue bv && bv.TryGetValue<bool>(out var blocked) && blocked)
-                    _undervoltBlocked = true;   // Finish() 随后 Reload() → Render() 会按这个状态锁住六路偏移
+                RememberUndervoltBlocked(res.Raw);   // Finish() 随后 Reload() → Render() 按这个状态锁住六路偏移
                 var warn = res.Raw?["warning"] is JsonValue wv && wv.TryGetValue<string>(out var ws) ? ws : null;
                 Notice?.Invoke(res.Ok ? Loc.T($"已写进「{name}」。") + (warn ?? "") : res.Why(Loc.T("应用失败")),
                                res.Ok && warn is null);
@@ -983,8 +1005,7 @@ internal partial class CpuTuningPanel : UserControl
             body["sa_mv"] = 0;
 
             var r = api.Post("/api/power/cpu-config", body);
-            if (r.Raw?["undervolt_blocked"] is JsonValue bv && bv.TryGetValue<bool>(out var blocked) && blocked)
-                _undervoltBlocked = true;
+            RememberUndervoltBlocked(r.Raw);
             var voltFailed = r.Raw?["volt_failed"] is JsonValue fv && fv.TryGetValue<bool>(out var vf) && vf;
             var okNote = writeWalls
                 ? voltFailed
