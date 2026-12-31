@@ -1,5 +1,6 @@
 """Check the Git index and the corresponding checkout without network access."""
 from pathlib import Path
+import json
 from urllib.parse import unquote, urlsplit
 import unicodedata
 import re
@@ -70,6 +71,36 @@ for name, body in docs.items():
             errors.append(f"{name}: missing tracked target {link}")
         elif url.fragment and key in anchors and unquote(url.fragment) not in anchors[key]:
             errors.append(f"{name}: missing heading {link}")
+# Localization dictionary: valid JSON, expected sections, and no duplicate keys
+# inside a section (System.Text.Json silently keeps the last duplicate).
+def _no_duplicates(pairs):
+    seen = {}
+    for key, value in pairs:
+        if key in seen:
+            raise ValueError(f"duplicate key {key!r}")
+        seen[key] = value
+    return seen
+
+loc_path = root / "ControlCenter/src/QControl.Core/Localization/en.json"
+try:
+    loc = json.loads(loc_path.read_text(encoding="utf-8-sig"), object_pairs_hook=_no_duplicates)
+except (OSError, ValueError) as exc:
+    errors.append(f"Localization en.json invalid: {exc}")
+else:
+    if not isinstance(loc, dict):
+        errors.append("Localization en.json must be a JSON object")
+    else:
+        for section, kind in (("strings", str), ("phrases", str), ("keys", list)):
+            table = loc.get(section)
+            if not isinstance(table, dict):
+                errors.append(f"Localization en.json missing object section: {section}")
+                continue
+            for key, value in table.items():
+                if not isinstance(value, kind):
+                    errors.append(f"Localization en.json {section}[{key!r}] has wrong type")
+                elif kind is list and (len(value) != 2 or not all(isinstance(x, str) for x in value)):
+                    errors.append(f"Localization en.json keys[{key!r}] must be [zh, en]")
+
 # Workflow actions must be pinned to a full commit SHA (supply-chain hygiene).
 for name in sorted(files):
     if not (name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))):

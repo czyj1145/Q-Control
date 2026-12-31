@@ -27,8 +27,9 @@ dotnet test ControlCenter/tests/QControl.Tests/QControl.Tests.csproj -c Release 
 
 普通提交用一行 `type(scope): 中文标题`，例如 `fix(ui): 修复温度缺失时的显示`。按 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md) 说明影响范围。
 
-运行 `python .github/scripts/check_repo.py` 可在本地检查版本徽章、文档链接、已跟踪文件与
-workflow 的 action 固定情况。使用 Python 3.10 或更高版本，无额外依赖。
+运行 `python .github/scripts/check_repo.py` 可在本地检查版本徽章、文档链接、已跟踪文件、
+本地化词典（`en.json` 合法性与重复键）与 workflow 的 action 固定情况。使用 Python 3.10 或更高版本，
+无额外依赖。可选启用提交前钩子：`git config core.hooksPath .githooks`。
 
 CI 还会：收集单元测试覆盖率并执行门禁（Core 行覆盖 ≥ 85%、分支 ≥ 75%，脚本为
 `.github/scripts/check_coverage.py`）、运行应用层测试（`QControl.App.Tests`：CLI、令牌与路由契约）、

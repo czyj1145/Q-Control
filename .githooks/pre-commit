@@ -1,0 +1,8 @@
+#!/bin/sh
+# 提交前检查（可选启用：git config core.hooksPath .githooks）。
+# 先列出本次暂存的文件（提醒别把并行会话的改动带进提交），再跑仓库卫生检查：
+# 版本徽章、文档链接、已跟踪文件、本地化词典（en.json 合法性与重复键）与 action 固定。
+git diff --cached --name-only --diff-filter=ACMR | sed 's/^/  staged: /'
+PY=python
+command -v "$PY" >/dev/null 2>&1 || PY=python3
+exec "$PY" .github/scripts/check_repo.py

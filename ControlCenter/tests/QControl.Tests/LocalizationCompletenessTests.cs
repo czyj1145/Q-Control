@@ -58,6 +58,24 @@ public class LocalizationCompletenessTests
     }
 
     [Fact]
+    public void 词典里没有重复键()
+    {
+        // JsonDocument 允许重复属性（TryGetProperty 取最后一个），写重了会静默覆盖。
+        using var en = LoadEn();
+        var duplicates = new List<string>();
+        foreach (var section in new[] { "strings", "keys", "phrases" })
+        {
+            if (!en.RootElement.TryGetProperty(section, out var table)
+                || table.ValueKind != JsonValueKind.Object) continue;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var prop in table.EnumerateObject())
+                if (!seen.Add(prop.Name)) duplicates.Add($"{section}: {prop.Name}");
+        }
+        Assert.True(duplicates.Count == 0,
+            "en.json 存在重复键（后者会覆盖前者）：\n" + string.Join("\n", duplicates));
+    }
+
+    [Fact]
     public void 欠压被拒的提示在英文里保留可识别的保护标记()
     {
         const string zh = "写后读回不一致（写 {0} mV，读回 {1} mV）：CPU 未接受电压偏移，"
