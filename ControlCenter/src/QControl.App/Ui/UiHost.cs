@@ -38,7 +38,7 @@ internal static class UiHost
                 catch (Exception ex)
                 {
                     code = 1;
-                    try { UiBridge.Call<bool>("$log", $"[UI] {ex}"); } catch { }
+                    LogUiError(ex);
                 }
             }) { IsBackground = true, Name = "Q-Control WPF" };
             thread.SetApartmentState(ApartmentState.STA);
@@ -62,6 +62,20 @@ internal static class UiHost
             _page = page ?? _page;
             if (_window is { } window) window.Dispatcher.BeginInvoke(() => Focus(window));
         }
+    }
+
+    /// <summary>
+    /// 界面线程上的未处理异常交给宿主写日志。管道断了（这往往正是异常本身造成的）
+    /// 时退回标准错误 —— 不能让这条线索跟着丢，否则界面异常就只剩"点了没反应"。
+    /// </summary>
+    private static void LogUiError(Exception ex)
+    {
+        var detail = $"[UI] {ex}";
+        _ = Task.Run(() =>
+        {
+            try { UiBridge.Call<bool>("$log", detail); }
+            catch { try { Console.Error.WriteLine(detail); } catch { /* 退出途中控制台也可能已关 */ } }
+        });
     }
 
     private static void Focus(MainWindow window)
@@ -117,9 +131,8 @@ internal static class UiHost
         }
         Dispatcher.CurrentDispatcher.UnhandledException += (_, e) =>
         {
-            var detail = $"[UI] {e.Exception}";
-            _ = Task.Run(() => UiBridge.Call<bool>("$log", detail));
             e.Handled = true;
+            LogUiError(e.Exception);
         };
         if (page != null && page != window.CurrentPageKey) window.ShowPage(page);
         long built = Environment.TickCount64;

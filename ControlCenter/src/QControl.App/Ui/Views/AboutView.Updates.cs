@@ -424,11 +424,19 @@ public partial class AboutView
 
         // 其余状态：查一次
         UpdateButton.IsEnabled = false;
-        var result = await Task.Run(() => _api.Post("/api/app/update/check", new JsonObject()));
+        ActResult result;
+        try
+        {
+            result = await Task.Run(() => _api.Post("/api/app/update/check", new JsonObject()));
+        }
+        finally
+        {
+            // 请求抛异常（管道断开）时也得把按钮拨回来，否则检查更新这颗按钮永久置灰。
+            UpdateButton.IsEnabled = true;
+        }
         if (!result.Ok)
         {
             Toast(result.Why(Loc.T("检查更新失败")), false);
-            UpdateButton.IsEnabled = true;
             return;
         }
 
