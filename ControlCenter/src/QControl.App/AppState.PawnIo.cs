@@ -28,7 +28,8 @@ public sealed partial class AppState
     /// 本机档案声明的 AMD 功耗写入白名单（`power.amd_ppt`）。null = 档案没声明 / 写坏。
     /// 白名单来自机型档案而不是代码；最终可写还要过 <see cref="AmdPptSupported"/>。
     /// </summary>
-    internal QControl.Core.Power.AmdPowerDeviceProfile? AmdPptProfile => _device.AmdPowerProfile();
+    internal QControl.Core.Power.AmdPowerDeviceProfile? AmdPptProfile
+        => QControl.Hal.PawnIo.AmdDragonRangePower.MatchProfile(_device.Raw["power"]);
 
     /// <summary>
     /// AMD CPU 功耗配置是否可用：必须是 AMD 处理器、机型档案已验且型号名命中 calibrated_for，

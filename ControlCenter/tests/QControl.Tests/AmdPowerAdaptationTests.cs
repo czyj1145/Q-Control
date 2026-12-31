@@ -32,12 +32,22 @@ public class AmdPowerAdaptationTests
     [Theory]
     [InlineData(23, "0x540108")]
     [InlineData(28, "0x540208")]
+    [InlineData(17, "0x540108")]
+    [InlineData(28, "0x00621202")]
     [InlineData(28, null)]
     public void SMU平台不匹配要判需新解码(long code, string? pm)
     {
         var v = Eval(code: code, pm: pm);
         Assert.Equal("new_smu", v.Status);
         Assert.False(v.CodeNameMatch && v.PmTableMatch);
+    }
+
+    [Fact]
+    public void DP113的SMU与EC匹配且白名单命中才算已适配()
+    {
+        var v = Eval(code: 17, pm: "0x00621202", whitelisted: true);
+        Assert.Equal("ready", v.Status);
+        Assert.True(v.CodeNameMatch && v.PmTableMatch && v.EcFieldsZero && v.Whitelisted);
     }
 
     [Fact]
@@ -129,6 +139,21 @@ public class AmdPowerAdaptationTests
         Assert.Equal("COLORFIRE", sug["board_manufacturer"]!.GetValue<string>());
         Assert.Equal("DP118", sug["bios_version"]!.GetValue<string>());
         Assert.Contains("不会自动启用", verdict["suggested_amd_ppt_note"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void 可复用时按采集到的协议生成档案草稿()
+    {
+        var verdict = new JsonObject { ["status"] = "reusable" };
+        var smu = JsonNode.Parse("""
+            {"cpu":"AMD Ryzen 9 9850HX","board_manufacturer":"COLORFIRE","board_product":"R16 Pro","bios_version":"DP113","protocol":"dp113-ec-v1"}
+            """)!.AsObject();
+
+        AmdPowerAdaptation.AttachSuggestedProfile(verdict, smu);
+
+        var sug = verdict["suggested_amd_ppt"]!.AsObject();
+        Assert.Equal("dp113-ec-v1", sug["protocol"]!.GetValue<string>());
+        Assert.Equal("DP113", sug["bios_version"]!.GetValue<string>());
     }
 
     [Fact]

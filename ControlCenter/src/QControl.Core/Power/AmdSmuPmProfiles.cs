@@ -27,7 +27,24 @@ public sealed record AmdSmuPmProfile(
         TableBytes = 0x6BC,
     };
 
-    public static readonly IReadOnlyList<AmdSmuPmProfile> All = [Dp118Ec];
+    /// <summary>
+    /// COLORFIRE R16 Pro DP113 / Ryzen 9 9850HX：采集（adopt-R16-Pro-20261231-181126）
+    /// 读到 code 17 / PM 表 0x00621202，zen4 探测布局且 t[2]=108 与 fPPT 对上，
+    /// 沿用 Dragon Range 前三个 QWORD（STAPM / Fast / Slow）解码；表长未知按保守长度读。
+    /// 仍须该机实机复核限值与写入。
+    /// </summary>
+    public static readonly AmdSmuPmProfile Dp113Ec = new(
+        AmdPowerDeviceProfile.Dp113EcProtocol,
+        17,
+        0x00621202,
+        3,
+        words => DragonRangePpt.DecodeWords(words),
+        words => DragonRangePowerValues.DecodeWords(words))
+    {
+        TableBytes = 0,
+    };
+
+    public static readonly IReadOnlyList<AmdSmuPmProfile> All = [Dp118Ec, Dp113Ec];
 
     public static AmdSmuPmProfile? ForProtocol(string? protocol)
         => string.IsNullOrWhiteSpace(protocol)

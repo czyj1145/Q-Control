@@ -995,7 +995,10 @@ public class Nl5FamilyMatchTests
         Assert.Null(power["dptf_pl1_by_mode"]);
         Assert.Null(power["firmware_pl"]);
         Assert.NotNull(power["amd_ppt"]);
-        Assert.Equal("dp118-ec-v1", power["amd_ppt"]!["protocol"]!.GetValue<string>());
+        var amdPpt = power["amd_ppt"]!.AsArray();
+        Assert.Equal(2, amdPpt.Count);
+        Assert.Equal("dp118-ec-v1", amdPpt[0]!["protocol"]!.GetValue<string>());
+        Assert.Equal("dp113-ec-v1", amdPpt[1]!["protocol"]!.GetValue<string>());
     }
 
     [Fact]

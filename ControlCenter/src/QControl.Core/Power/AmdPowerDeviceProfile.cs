@@ -19,12 +19,33 @@ public sealed record AmdPowerDeviceProfile(
 {
     public const string ConfigKey = "amd_ppt";
     public const string Dp118EcProtocol = "dp118-ec-v1";
+    public const string Dp113EcProtocol = "dp113-ec-v1";
 
-    /// <summary>从机型档案的 <c>power</c> 节解析；缺项 / 写坏 / 未知写入路径 ⇒ null。</summary>
+    /// <summary>从机型档案的 <c>power</c> 节解析第一条白名单；缺项 / 写坏 / 未知写入路径 ⇒ null。</summary>
     public static AmdPowerDeviceProfile? FromPower(JsonNode? power)
-    {
-        if (power is not JsonObject p || p[ConfigKey] is not JsonObject a) return null;
+        => AllFromPower(power).FirstOrDefault();
 
+    /// <summary>
+    /// 解析全部白名单条目。<c>power.amd_ppt</c> 既支持单个对象（旧档案），
+    /// 也支持数组（同一机型多个 CPU / BIOS 变体，如 R16 Pro 的 8745HX/DP118 与 9850HX/DP113）。
+    /// 数组里写坏的条目逐条跳过，不影响其它条目。
+    /// </summary>
+    public static IReadOnlyList<AmdPowerDeviceProfile> AllFromPower(JsonNode? power)
+    {
+        if (power is not JsonObject p || p[ConfigKey] is not { } node) return [];
+        if (node is JsonObject one) return Parse(one) is { } parsed ? [parsed] : [];
+        if (node is JsonArray arr)
+        {
+            var list = new List<AmdPowerDeviceProfile>();
+            foreach (var item in arr)
+                if (item is JsonObject o && Parse(o) is { } parsed) list.Add(parsed);
+            return list;
+        }
+        return [];
+    }
+
+    private static AmdPowerDeviceProfile? Parse(JsonObject a)
+    {
         var protocol = Str(a["protocol"])?.Trim();
         var path = Str(a["write_path"])?.Trim().ToLowerInvariant() switch
         {

@@ -48,8 +48,10 @@ TEL × 电流 ≈ 功耗（Zen3）定位 PPT / TDC / EDC 限值与当前值、�
 未知 code name 或 PM 表版本不匹配时也会附探测结果作证据（仍不授予写入）。
 
 **AMD 功耗白名单在机型档案里（2026-12-18）**：`power.amd_ppt` 声明 `protocol`、`write_path`、`cpu`、
-`board_manufacturer`、`board_product`、`bios_version`。当前只支持 `protocol: "dp118-ec-v1"` 与
-`write_path: "ec"`（DP118 的 EC `0x29/0x2A/0x2B` + SMU PM 表回读）。可写必须同时满足：
+`board_manufacturer`、`board_product`、`bios_version`；同一机型有多个 CPU / BIOS 变体时写成数组
+（如 R16 Pro 的 8745HX/DP118 与 9850HX/DP113），按当前 CPU / 主板 / BIOS 精确命中其中一条。
+当前支持 `dp118-ec-v1`（code 28 / PM 表 `0x540108`）与 `dp113-ec-v1`（code 17 / PM 表 `0x00621202`）
+两种协议，`write_path` 均为 `"ec"`（EC `0x29/0x2A/0x2B` + SMU PM 表回读）。可写必须同时满足：
 档案 `verified` ∧ 型号名命中 `calibrated_for` ∧ 档案身份与当前 CPU / 主板 / BIOS 精确匹配 ∧ 协议受支持；
 缺项、写坏、未知协议一律按没有白名单处理。同协议新机型只需补这段档案并由作者复核，不再改代码；
 不同 EC 字段或 PM 表版本仍须先标定新协议。
@@ -60,7 +62,8 @@ TEL × 电流 ≈ 功耗（Zen3）定位 PPT / TDC / EDC 限值与当前值、�
 全程只用固件默认值过渡，不再写 15 W 下限。R16 Pro 实测：狂暴 75/90/108、游戏 55/65/102、办公 45/45/45 W。
 缺项时仍按旧顺序（先压到下限）且释放失败会自动重试，不会把残留覆盖留在硬件里。
 
-SMU 协议表在 `Core/Power/AmdSmuPmProfiles.cs`（当前只有 `dp118-ec-v1`：code 28 / PM 表 `0x540108` / 3 个字 / 表长 `0x6BC` 字节）。
+SMU 协议表在 `Core/Power/AmdSmuPmProfiles.cs`（`dp118-ec-v1`：code 28 / PM 表 `0x540108` / 3 个字 / 表长 `0x6BC` 字节；
+`dp113-ec-v1`：code 17 / PM 表 `0x00621202` / 3 个字，R16 Pro 9850HX DP113 采集呈 zen4 布局，表长未知按保守长度读，仍待该机实机复核）。
 SMU PM 表读取先连续两次解析到相同的版本与地址才采信（不一致间隔重试，仍不一致退回最后一次可用值）；
 读到全零或前 20 个 float 与上次完全相同时会更新重读一次，避免拿到未刷新的旧表。
 采集判定为 `reusable` 时，`amd_power.verdict.suggested_amd_ppt` 会给出可粘贴的档案草稿，

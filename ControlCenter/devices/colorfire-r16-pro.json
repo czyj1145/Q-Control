@@ -65,14 +65,24 @@
     "confirm_required": ["0x0300", "0x0206", "0x0203"]
   },
   "power": {
-    "amd_ppt": {
-      "protocol": "dp118-ec-v1",
-      "write_path": "ec",
-      "cpu": "AMD Ryzen 7 8745HX",
-      "board_manufacturer": "COLORFIRE",
-      "board_product": "R16 Pro",
-      "bios_version": "DP118"
-    },
+    "amd_ppt": [
+      {
+        "protocol": "dp118-ec-v1",
+        "write_path": "ec",
+        "cpu": "AMD Ryzen 7 8745HX",
+        "board_manufacturer": "COLORFIRE",
+        "board_product": "R16 Pro",
+        "bios_version": "DP118"
+      },
+      {
+        "protocol": "dp113-ec-v1",
+        "write_path": "ec",
+        "cpu": "AMD Ryzen 9 9850HX",
+        "board_manufacturer": "COLORFIRE",
+        "board_product": "R16 Pro",
+        "bios_version": "DP113"
+      }
+    ],
     "amd_ppt_by_mode": {
       "beast": { "spl_w": 75, "sppt_w": 90, "fppt_w": 108 },
       "game": { "spl_w": 55, "sppt_w": 65, "fppt_w": 102 },
@@ -99,6 +109,8 @@
     "与 G16 Pro 的差别：用户核对后确认没有功能差异（性能三档 / 手动风扇与曲线 / 三区背光 / 显卡三档 / 温转速偏移同一套）。单独一份档案只为把型号名写进 `calibrated_for`，不借家族档案的信用。",
     "**为什么不并进 `quanta-nl5`**（与 `colorful-g15` 收 G15 24 的做法不同）：这台是 AMD 平台，家族档案里的 `power.dptf_pl1_by_mode`（Intel DPTF 按档维护的 PL1，办公 35 / 游戏 55 / 狂暴 110）对它不成立 —— 并进去会让性能页把 Intel 的参考值挂到 AMD 机器上；时序也是本机实测（读 10 ms / 连发 12 ms），与家族的 50 ms 不同。两项都属于档案级差异，不是功能增减，所以留在自己的档案里。",
     "时序用本机实测：读间隔 0 ms 零失败（20 次）⇒ 建议 10 ms，档案取 20 ms；背光单条约 459 ms、三条连发（间隔 2 ms）155 ms 发完且读回一致 ⇒ burst_gap 取 20 ms。回显只认 0x0200（回帧前 4 字节 = group+sub）。",
-    "AMD 平台，不写 `power.dptf_pl1_by_mode`：那是 Intel DPTF 在本机的实测值（办公 35 / 游戏 55 / 狂暴 110），不往别的平台搬。"
+    "AMD 平台，不写 `power.dptf_pl1_by_mode`：那是 Intel DPTF 在本机的实测值（办公 35 / 游戏 55 / 狂暴 110），不往别的平台搬。",
+    "2026-12-31 新增 9850HX + DP113 变体（采集包 adopt-R16-Pro-20261231-181126）：同为广达 NL5 / SKU 62 / EC 布局一致，SMU 识别为 code 17 / PM 表 0x00621202，只读探测呈 zen4 布局且 t[2]=108 与 fPPT 对上，EC 0x29/0x2A/0x2B 全为 0。白名单按 dp113-ec-v1 加入；PM 表 STAPM / Slow / Fast 与 EC 字段语义仍需该机实机复核（应用 / 复位 / 重启重放）。`amd_ppt_by_mode` 的 75/90/108 等仍是 8745HX DP118 实测值，9850HX DP113 的固件默认以本机采集/基线为准。",
+    "9850HX DP113 日志（cc-2026-12-31）：满载 100% 约 30 秒内升到 99 °C，99 °C 持续约 25–30 秒后 CPU 功耗掉到约 34–35 W 并维持，降温/空闲约 2 分钟后才恢复 100 W 级突发；期间本程序 CPU 总开关关闭、AMD 写入未适配（EC 0x29/2A/2B 为 0），35 W 是固件高温/功耗保护，不是本程序写的墙。该机软件风扇曲线在 65–70 °C 只给约 40% 转速（约 2000 RPM），是触发 99 °C 的直接因素。"
   ]
 }

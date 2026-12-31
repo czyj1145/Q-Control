@@ -85,4 +85,58 @@ public sealed class AmdPowerDeviceProfileTests
         Assert.NotNull(profile);
         Assert.Equal(AmdPowerWritePath.Ec, profile!.WritePath);
     }
+
+    [Fact]
+    public void 数组白名单逐条解析并可命中不同CPU与BIOS变体()
+    {
+        var power = new JsonObject
+        {
+            ["amd_ppt"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["protocol"] = "dp118-ec-v1", ["write_path"] = "ec",
+                    ["cpu"] = "AMD Ryzen 7 8745HX", ["board_manufacturer"] = "COLORFIRE",
+                    ["board_product"] = "R16 Pro", ["bios_version"] = "DP118",
+                },
+                new JsonObject
+                {
+                    ["protocol"] = "dp113-ec-v1", ["write_path"] = "ec",
+                    ["cpu"] = "AMD Ryzen 9 9850HX", ["board_manufacturer"] = "COLORFIRE",
+                    ["board_product"] = "R16 Pro", ["bios_version"] = "DP113",
+                },
+            },
+        };
+
+        var all = AmdPowerDeviceProfile.AllFromPower(power);
+        Assert.Equal(2, all.Count);
+        Assert.Equal("dp118-ec-v1", all[0].Protocol);
+        Assert.Equal("dp113-ec-v1", all[1].Protocol);
+        Assert.True(all[0].Matches("AMD Ryzen 7 8745HX", "COLORFIRE", "R16 Pro", "DP118"));
+        Assert.True(all[1].Matches("AMD Ryzen 9 9850HX", "COLORFIRE", "R16 Pro", "DP113"));
+        Assert.False(all[0].Matches("AMD Ryzen 9 9850HX", "COLORFIRE", "R16 Pro", "DP113"));
+        Assert.False(all[1].Matches("AMD Ryzen 9 9850HX", "COLORFIRE", "R16 Pro", "DP118"));
+    }
+
+    [Fact]
+    public void 数组白名单跳过写坏的条目()
+    {
+        var power = new JsonObject
+        {
+            ["amd_ppt"] = new JsonArray
+            {
+                new JsonObject { ["protocol"] = "dp118-ec-v1", ["write_path"] = "bogus" },
+                new JsonObject
+                {
+                    ["protocol"] = "dp113-ec-v1", ["write_path"] = "ec",
+                    ["cpu"] = "AMD Ryzen 9 9850HX", ["board_manufacturer"] = "COLORFIRE",
+                    ["board_product"] = "R16 Pro", ["bios_version"] = "DP113",
+                },
+            },
+        };
+
+        var all = AmdPowerDeviceProfile.AllFromPower(power);
+        Assert.Single(all);
+        Assert.Equal("dp113-ec-v1", all[0].Protocol);
+    }
 }

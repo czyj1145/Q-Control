@@ -20,10 +20,22 @@ public class AmdSmuPmProfileTests
     }
 
     [Fact]
+    public void DP113协议元数据齐全()
+    {
+        var p = AmdSmuPmProfile.Dp113Ec;
+        Assert.Equal(AmdPowerDeviceProfile.Dp113EcProtocol, p.Protocol);
+        Assert.Equal(17, p.CodeName);
+        Assert.Equal(0x00621202ul, p.PmTableVersion);
+        Assert.Equal(3, p.WordCount);
+        Assert.Equal(0, p.TableBytes);
+    }
+
+    [Fact]
     public void 按协议查表忽略大小写与空白()
     {
         Assert.Same(AmdSmuPmProfile.Dp118Ec, AmdSmuPmProfile.ForProtocol("dp118-ec-v1"));
         Assert.Same(AmdSmuPmProfile.Dp118Ec, AmdSmuPmProfile.ForProtocol(" DP118-EC-V1 "));
+        Assert.Same(AmdSmuPmProfile.Dp113Ec, AmdSmuPmProfile.ForProtocol("dp113-ec-v1"));
         Assert.Null(AmdSmuPmProfile.ForProtocol("dp118-ec-v2"));
         Assert.Null(AmdSmuPmProfile.ForProtocol(null));
     }
@@ -32,6 +44,7 @@ public class AmdSmuPmProfileTests
     public void 按codeName查表()
     {
         Assert.Same(AmdSmuPmProfile.Dp118Ec, AmdSmuPmProfile.ForCodeName(28));
+        Assert.Same(AmdSmuPmProfile.Dp113Ec, AmdSmuPmProfile.ForCodeName(17));
         Assert.Null(AmdSmuPmProfile.ForCodeName(23));
         Assert.Null(AmdSmuPmProfile.ForCodeName(null));
     }
@@ -53,6 +66,25 @@ public class AmdSmuPmProfileTests
         Assert.Equal(29.8f, measured.Stapm);
         Assert.Equal(30.9f, measured.Fast);
         Assert.Equal(30.5f, measured.Slow);
+    }
+
+    [Fact]
+    public void DP113沿用同一套前三个QWORD解码()
+    {
+        ulong[] words =
+        [
+            Pack(75f, 28.7f),
+            Pack(108f, 30.1f),
+            Pack(90f, 29.5f),
+        ];
+
+        var limits = AmdSmuPmProfile.Dp113Ec.DecodeLimits(words);
+        Assert.True(limits.SameLimits(new DragonRangePpt(75, 108, 90)));
+
+        var measured = AmdSmuPmProfile.Dp113Ec.DecodeMeasured(words);
+        Assert.Equal(28.7f, measured.Stapm);
+        Assert.Equal(30.1f, measured.Fast);
+        Assert.Equal(29.5f, measured.Slow);
     }
 
     private static ulong Pack(float limit, float measured)

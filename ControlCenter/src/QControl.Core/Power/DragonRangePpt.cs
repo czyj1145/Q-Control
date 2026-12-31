@@ -5,7 +5,15 @@ public readonly record struct DragonRangePowerValues(float? Stapm, float? Fast, 
 {
     public static DragonRangePowerValues Decode(ulong version, ReadOnlySpan<ulong> words)
     {
-        if (version != DragonRangePpt.Version || words.Length < 3)
+        if (version != DragonRangePpt.Version)
+            throw new InvalidDataException("无法解析该功耗表的测量值。");
+        return DecodeWords(words);
+    }
+
+    /// <summary>同一张表的高 32 位测量值；与限值同一套布局。</summary>
+    public static DragonRangePowerValues DecodeWords(ReadOnlySpan<ulong> words)
+    {
+        if (words.Length < 3)
             throw new InvalidDataException("无法解析该功耗表的测量值。");
         static float? Watts(ulong word)
         {
@@ -35,8 +43,16 @@ public readonly record struct DragonRangePpt(float Stapm, float Fast, float Slow
 
     public static DragonRangePpt Decode(ulong version, ReadOnlySpan<ulong> words)
     {
-        if (version != Version || words.Length < 3)
+        if (version != Version)
             throw new InvalidDataException($"不支持的功耗表或数据不完整（0x{version:X8}）。");
+        return DecodeWords(words);
+    }
+
+    /// <summary>按同一张表的前三个 QWORD 解码；协议表按 code name / PM 表版本放行后调用。</summary>
+    public static DragonRangePpt DecodeWords(ReadOnlySpan<ulong> words)
+    {
+        if (words.Length < 3)
+            throw new InvalidDataException("功耗表数据不完整。");
         static float Limit(ulong pair)
         {
             var watts = BitConverter.UInt32BitsToSingle(unchecked((uint)pair));

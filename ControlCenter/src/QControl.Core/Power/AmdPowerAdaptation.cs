@@ -28,9 +28,6 @@ public readonly record struct AmdAdaptationVerdict(
 
 public static class AmdPowerAdaptation
 {
-    public static readonly long ExpectedCodeName = AmdSmuPmProfile.Dp118Ec.CodeName;
-    public static readonly ulong ExpectedPmTableVersion = AmdSmuPmProfile.Dp118Ec.PmTableVersion;
-
     public static bool TryParsePmTableVersion(string? text, out uint version)
     {
         version = 0;
@@ -52,13 +49,18 @@ public static class AmdPowerAdaptation
             return new("insufficient", "证据不足", "SMU 探测未成功（没提权、PawnIO 不可用或原厂占用）。",
                 "先恢复 SMU 只读通道，再重新采集。", false, false, false, whitelisted);
 
-        var codeOk = codeName == ExpectedCodeName;
-        var pmOk = TryParsePmTableVersion(pmTableVersion, out var pm) && pm == ExpectedPmTableVersion;
+        var known = AmdSmuPmProfile.ForCodeName(codeName);
+        var codeOk = known is not null;
+        var pmOk = known is not null
+                   && TryParsePmTableVersion(pmTableVersion, out var pm)
+                   && pm == known.PmTableVersion;
         if (!codeOk || !pmOk)
         {
             var actual = $"code_name {codeName?.ToString() ?? "未知"} / PM 表 {pmTableVersion ?? "未知"}";
+            var expected = string.Join(" 或 ", AmdSmuPmProfile.All
+                .Select(p => $"code {p.CodeName} / 0x{p.PmTableVersion:X}"));
             return new("new_smu", "需新 SMU 解码",
-                $"SMU 平台与现有 Dragon Range 判据不匹配（{actual}；期望 {ExpectedCodeName} / 0x{ExpectedPmTableVersion:X}）。",
+                $"SMU 平台与现有判据不匹配（{actual}；已收录 {expected}）。",
                 "按新的 code name / PM 表版本补只读解码，再谈写入。", codeOk, pmOk, false, whitelisted);
         }
 
@@ -100,9 +102,12 @@ public static class AmdPowerAdaptation
         if (string.IsNullOrWhiteSpace(cpu) || string.IsNullOrWhiteSpace(maker)
             || string.IsNullOrWhiteSpace(product) || string.IsNullOrWhiteSpace(bios)) return;
 
+        var protocol = Str(smu, "protocol");
+        if (AmdSmuPmProfile.ForProtocol(protocol) is null)
+            protocol = AmdSmuPmProfile.All[0].Protocol;
         verdict["suggested_amd_ppt"] = new JsonObject
         {
-            ["protocol"] = AmdSmuPmProfile.Dp118Ec.Protocol,
+            ["protocol"] = protocol,
             ["write_path"] = "ec",
             ["cpu"] = cpu,
             ["board_manufacturer"] = maker,

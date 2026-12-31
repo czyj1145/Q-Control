@@ -60,8 +60,9 @@ public static class AmdDragonRangePower
         o["board_manufacturer"] = id.Maker;
         o["board_product"] = id.Product;
         o["bios_version"] = id.Bios;
-        var profile = AmdPowerDeviceProfile.FromPower(devicePower);
+        var profile = MatchProfile(devicePower);
         o["matched_profile"] = profile is null ? null : profile.WritePath.ToString();
+        if (profile is not null) o["matched_protocol"] = profile.Protocol;
         o["supported_for_write"] = IsSupported(profile);
 
         PawnIoModule? module = null;
@@ -318,6 +319,14 @@ public static class AmdDragonRangePower
         return new(CpuSensors.ProcessorName, maker, product, bios);
     }
 
+    /// <summary>按本机 CPU / 主板 / BIOS 从档案白名单里挑出命中的那条；没有命中返回 null。</summary>
+    public static AmdPowerDeviceProfile? MatchProfile(JsonNode? devicePower)
+    {
+        var id = CurrentIdentity.Value;
+        return AmdPowerDeviceProfile.AllFromPower(devicePower)
+            .FirstOrDefault(p => p.Matches(id.Cpu, id.Maker, id.Product, id.Bios));
+    }
+
     /// <summary>
     /// 这条档案白名单是否能在本机写入：协议必须已收录、写入路径为 EC，且硬件身份精确命中。
     /// 白名单来自机型档案的 power.amd_ppt，协议与解码器来自 <see cref="AmdSmuPmProfile"/>。
@@ -334,23 +343,25 @@ public static class AmdDragonRangePower
         if (CpuSensors.VendorId != "AuthenticAMD") return "非 AMD 平台";
 
         var id = CurrentIdentity.Value;
-        var profile = AmdPowerDeviceProfile.FromPower(devicePower);
-        if (profile is null) return "机型档案未声明 power.amd_ppt（AMD 功耗白名单）";
+        var profiles = AmdPowerDeviceProfile.AllFromPower(devicePower);
+        if (profiles.Count == 0) return "机型档案未声明 power.amd_ppt（AMD 功耗白名单）";
+
+        var profile = profiles.FirstOrDefault(p => p.Matches(id.Cpu, id.Maker, id.Product, id.Bios));
+        if (profile is null)
+        {
+            var board = string.Join(" ", new[] { id.Maker, id.Product }.Where(x => !string.IsNullOrWhiteSpace(x)));
+            if (board.Length == 0) board = "未知主板";
+            var listed = string.Join("；", profiles.Select(p =>
+                $"{p.Cpu} / {p.BoardManufacturer} {p.BoardProduct} / BIOS {p.BiosVersion}"));
+            return $"power.amd_ppt 身份未命中本机（档案 {listed}；本机 CPU {id.Cpu ?? "未知"} / 主板 {board} "
+                   + $"/ BIOS {id.Bios ?? "未知"}）";
+        }
 
         if (profile.WritePath != AmdPowerWritePath.Ec || AmdSmuPmProfile.ForProtocol(profile.Protocol) is null)
         {
             var supported = string.Join(" / ", AmdSmuPmProfile.All.Select(p => p.Protocol));
             return $"power.amd_ppt 协议暂不支持（write_path={profile.WritePath} / protocol={profile.Protocol}；"
                    + $"当前只支持 ec / {supported}）";
-        }
-
-        if (!profile.Matches(id.Cpu, id.Maker, id.Product, id.Bios))
-        {
-            var board = string.Join(" ", new[] { id.Maker, id.Product }.Where(x => !string.IsNullOrWhiteSpace(x)));
-            if (board.Length == 0) board = "未知主板";
-            return $"power.amd_ppt 身份未命中本机（档案 CPU {profile.Cpu} / 主板 {profile.BoardManufacturer} "
-                   + $"{profile.BoardProduct} / BIOS {profile.BiosVersion}；本机 CPU {id.Cpu ?? "未知"} / 主板 {board} "
-                   + $"/ BIOS {id.Bios ?? "未知"}）";
         }
         return null;
     }
