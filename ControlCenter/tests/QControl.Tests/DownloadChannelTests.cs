@@ -38,6 +38,24 @@ public class DownloadChannelTests
     }
 
     [Fact]
+    public void GitHub略慢于Gitee仍优先_明显慢才换通道()
+    {
+        // 慢 15% 算"访问还行"：仍走 GitHub
+        var slight = DownloadChannelPicker.Rank([
+            Probe("gitee", 262144, 1.00, priority: 1),
+            Probe("github", 262144, 1.15, priority: 0),
+        ]);
+        Assert.Equal("github", slight[0].Name);
+
+        // 慢一半才算"访问困难"：换 Gitee
+        var slow = DownloadChannelPicker.Rank([
+            Probe("gitee", 262144, 1.00, priority: 1),
+            Probe("github", 262144, 2.00, priority: 0),
+        ]);
+        Assert.Equal("gitee", slow[0].Name);
+    }
+
+    [Fact]
     public void 慢的通道仍留在回退列表里()
     {
         var ranked = DownloadChannelPicker.Rank([

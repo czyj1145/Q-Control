@@ -744,7 +744,7 @@ internal sealed class UpdateDownload
     }
 
     /// <summary>
-    /// 同一安装包的所有下载地址：优先用两家 API 给的附件地址（Gitee 排前，国内可达性更好）；
+    /// 同一安装包的所有下载地址：优先用两家 API 给的附件地址（GitHub 优先，Gitee 作回退）；
     /// 某家没给（Gitee 老接口没 size 但不缺地址）时用 tag + 文件名补一条。调试假源只用
     /// 它自己的地址，否则会莫名其妙去连真仓库。
     /// </summary>
@@ -753,8 +753,8 @@ internal sealed class UpdateDownload
                          UpdateChecker.SourceOverride is null);
 
     /// <summary>
-    /// 纯函数版，便于单测：版本权威仍是 GitHub，但下载通道把国内可达性更好的 Gitee 排在前头；
-    /// 并发测速有明显赢家时仍按实测速度排（<see cref="DownloadChannelPicker.Rank"/>）。
+    /// 纯函数版，便于单测：默认 GitHub 优先、Gitee 作回退；并发测速判定 GitHub 明显不可达
+    /// 或明显更慢时才换 Gitee（<see cref="DownloadChannelPicker.Rank"/>）。
     /// </summary>
     internal static IReadOnlyList<DownloadChannel> BuildChannels(
         ReleaseInfo latest, ReleaseAsset asset,
@@ -776,7 +776,7 @@ internal sealed class UpdateDownload
         }
 
         var priority = 0;
-        foreach (var (kind, info) in infos.OrderBy(f => f.Kind == FeedKind.Gitee ? 0 : 1))
+        foreach (var (kind, info) in infos)
         {
             var same = info.Assets.FirstOrDefault(a =>
                 string.Equals(a.Name, asset.Name, StringComparison.OrdinalIgnoreCase));

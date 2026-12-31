@@ -29,8 +29,11 @@ public readonly record struct ChannelProbe(DownloadChannel Channel, long Bytes, 
 /// </summary>
 public static class DownloadChannelPicker
 {
-    /// <summary>速度差在 5% 以内算相近，按 Priority 排（发布源优先，行为可预测）。</summary>
-    private const double TieRatio = 0.05;
+    /// <summary>
+    /// 速度差在 20% 以内算相近，按 Priority 排（GitHub 优先）：只有 Gitee 明显更快，
+    /// 或 GitHub 测速失败 / 建连超时时，才把 Gitee 换到前面。
+    /// </summary>
+    private const double TieRatio = 0.20;
 
     public static IReadOnlyList<DownloadChannel> Rank(IEnumerable<ChannelProbe> probes)
     {

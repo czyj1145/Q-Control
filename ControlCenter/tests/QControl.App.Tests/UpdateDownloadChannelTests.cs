@@ -4,8 +4,8 @@ using QControl.Core.Updates;
 namespace QControl.App.Tests;
 
 /// <summary>
-/// 更新下载通道的拼装与优先级：国内用户直连 GitHub 发布附件经常超时，
-/// 通道列表必须把 Gitee 放前头，并在某一家 API 没给地址时用镜像模板补齐。
+/// 更新下载通道的拼装与优先级：默认 GitHub 优先、Gitee 作回退，
+/// 并在某一家 API 没给地址时用镜像模板补齐。
 /// </summary>
 public sealed class UpdateDownloadChannelTests
 {
@@ -19,7 +19,7 @@ public sealed class UpdateDownloadChannelTests
         new("v0.5.1", "Q-Control 0.5.1", "notes", "https://example.com/release", "2026-12-31", false, assets);
 
     [Fact]
-    public void 两家都给地址时Gitee优先于GitHub()
+    public void 两家都给地址时GitHub优先_Gitee作回退()
     {
         var latest = Info(Asset(GhUrl));
         var found = new (FeedKind, ReleaseInfo)[]
@@ -30,9 +30,9 @@ public sealed class UpdateDownloadChannelTests
 
         var channels = UpdateDownload.BuildChannels(latest, Asset(GhUrl), found, allowMirrors: true);
 
-        Assert.Equal(["Gitee", "GitHub"], channels.Select(c => c.Name));
-        Assert.Equal(GiteeUrl, channels[0].Url);
-        Assert.Equal(GhUrl, channels[1].Url);
+        Assert.Equal(["GitHub", "Gitee"], channels.Select(c => c.Name));
+        Assert.Equal(GhUrl, channels[0].Url);
+        Assert.Equal(GiteeUrl, channels[1].Url);
         Assert.True(channels[0].Priority < channels[1].Priority);
     }
 
