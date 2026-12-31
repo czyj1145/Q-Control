@@ -113,7 +113,11 @@ public sealed partial class AppState
                 Console.WriteLine(Loc.T("[cpu] AMD 基线跳过：没有管理员权限（EC 端口读不到）"));
                 return;
             }
-            if (VendorEcAlive)
+            // 这条快照走 PawnIO 直连 0x62/0x66，不经 GmWmi 闸门，必须和
+            // AmdLiveLimitsState / AmdPowerCaptureBlock 一样挡住 _ecBlock
+            // （含原厂 FanControlStatus=1 的辅助占用证据），否则会抢原厂通道，
+            // 还可能把原厂切档时的中间值记成固件基线。
+            if (_ecBlock is not null || VendorEcAlive)
             {
                 Console.WriteLine(Loc.T("[cpu] AMD 基线跳过：原厂控制中心正在运行"));
                 return;

@@ -157,6 +157,10 @@ public sealed partial class AppState
     private bool AmdStillApplied(string key)
     {
         if (!AmdPptSupported) return true;
+        // 与直连 EC 的其他路径同口径：原厂占用时连只读核对也停，不抢 0x62/0x66，
+        // 也不把切档中间态误判成"配置被改写"。占用解除后由 CpuTuningSequence
+        // 的 _wasBlocked 清掉已套用标记强制重放，不依赖这里的核对结果。
+        if (_ecBlock is not null || VendorEcAlive) return true;
         if (AmdCpuConfigFor(key) is not { } want) return true;
 
         var now = Environment.TickCount64;
