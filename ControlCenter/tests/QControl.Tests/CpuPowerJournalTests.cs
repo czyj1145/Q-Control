@@ -406,4 +406,15 @@ public sealed class CpuPowerJournalTests
         }
         finally { Cleanup(p); }
     }
+
+    [Fact]
+    public void 已确认记录有无负偏移用于切套清残留判断()
+    {
+        Assert.False(CpuPowerValues.Empty.HasNegativeVoltages);
+        Assert.False(new CpuPowerValues(110, 157, null, null, null, null, null, null).HasNegativeVoltages);
+        Assert.False(new CpuPowerValues(110, 157, 0, 0, 0, 0, 0, 0).HasNegativeVoltages);
+        Assert.True(new CpuPowerValues(110, 157, -100, null, null, null, null, null).HasNegativeVoltages);
+        // 负值不在 Core 也算：清残留六路都要核对，快速判据任一路负值即成立
+        Assert.True(new CpuPowerValues(null, null, null, null, null, null, -24, null).HasNegativeVoltages);
+    }
 }

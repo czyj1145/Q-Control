@@ -76,6 +76,21 @@ public static class CpuVoltageLimit
     public static bool AlreadyAt(int? currentMv, int targetMv)
         => currentMv is { } c && Math.Abs(c - targetMv) <= 1;
 
+    /// <summary>
+    /// 硬件里这一路的现状，是不是**本程序自己写进去的**（切套清残留的判据）。
+    ///
+    /// <para>
+    /// 背景：切到「不偏移」的套时，上一套由我们写进 0x150 的负偏移会残留 —— 「0 = 不写」
+    /// 挡住了它。但那条规矩（2026-12-13）保护的是 BIOS / XTU / ThrottleStop 的设定，不是
+    /// 我们自己的写入。判据：硬件当前读回值与已确认提交记录（<c>CpuPowerBoot</c> 的
+    /// Committed）一致（±1 mV，同 <see cref="AlreadyAt"/> 容差）⇒ 现状就是我们写的，
+    /// 切套时把它真的写 0 清掉；对不上（外部设定、读不到、我们没写过）一律 false，
+    /// 维持「不写」，不抹外部设定。
+    /// </para>
+    /// </summary>
+    public static bool OwnedResidue(int? currentMv, int? committedMv)
+        => currentMv is { } c && committedMv is { } m && Math.Abs(c - m) <= 1;
+
     /// <summary>界面上的值文案（`-125 mV`；0 说成「不偏移」更好懂）。</summary>
     public static string Label(int milliVolts)
         => milliVolts == 0

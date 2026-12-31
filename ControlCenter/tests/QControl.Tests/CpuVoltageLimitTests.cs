@@ -94,4 +94,20 @@ public class CpuVoltageLimitTests
     [InlineData(null, -125, false)]     // 读不到 ≠ 已经在位
     public void 已在位判据只认一毫伏容差(int? current, int target, bool expected)
         => Assert.Equal(expected, CpuVoltageLimit.AlreadyAt(current, target));
+
+    // ---- 切套清残留：只认领「本程序自己写入」的偏移（当前读回 == 已确认提交值）----
+    // BIOS / XTU / ThrottleStop 的设定对不上提交记录 ⇒ false，维持「不写」不抹外部设定；
+    // 读不到、没提交过同样 false —— 宁可留着也不能把别人的设定当成自己的残留清掉。
+
+    [Theory]
+    [InlineData(-100, -100, true)]
+    [InlineData(-99, -100, true)]       // 1 mV 量化容差
+    [InlineData(-101, -100, true)]
+    [InlineData(-50, -100, false)]      // 是外部设定（BIOS / TS），不是我们写的
+    [InlineData(0, -100, false)]        // 硬件已是 0，无残留可清
+    [InlineData(null, -100, false)]     // 读不到当前值：不当成自己的
+    [InlineData(-100, null, false)]     // 没提交过写入：不是我们的
+    [InlineData(null, null, false)]
+    public void 残留认领只认与提交记录一致的读回值(int? current, int? committed, bool expected)
+        => Assert.Equal(expected, CpuVoltageLimit.OwnedResidue(current, committed));
 }

@@ -18,6 +18,13 @@ public readonly record struct CpuPowerValues(
 {
     public static readonly CpuPowerValues Empty = default;
 
+    /// <summary>
+    /// 已确认提交的记录里有没有**我们写进硬件的负偏移**（六路任一路 &lt; 0）。
+    /// 切套清残留用它快速判断要不要进写入通道核对：没有负值就不可能有残留可清。
+    /// </summary>
+    public bool HasNegativeVoltages => CoreMv is < 0 || CacheMv is < 0 || GtMv is < 0
+                                       || GtUnsliceMv is < 0 || SaMv is < 0 || ECacheMv is < 0;
+
     /// <summary>一项都没设过（回滚到"空" = 交回固件默认）。</summary>
     public bool IsEmpty => Pl1W is null && Pl2W is null && CoreMv is null && CacheMv is null
                            && GtMv is null && GtUnsliceMv is null && SaMv is null && ECacheMv is null

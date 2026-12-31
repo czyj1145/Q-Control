@@ -3814,6 +3814,7 @@
     "；六路偏移电压未能清零：": "; the six voltage offsets could not be cleared: ",
     "；六路欠压未能清零：": "; the six undervolt offsets could not be cleared: ",
     "；功耗墙已按固件值写回，六路欠压未能清零：": "; power limits were restored to firmware values, but the six undervolt offsets could not be cleared: ",
+    "；已把上一套写入的欠压残留清回不偏移：": "; cleared the undervolt residue written by the previous profile back to \"No offset\": ",
     "按电源、电量、温度、进程和前台窗口条件自动切换性能模式、亮度、CPU 配置、电源计划或风扇曲线。": "Switch performance mode, brightness, CPU configuration, power plan or fan curve automatically based on power source, battery level, temperature, processes and the foreground window.",
     "前台窗口": "Foreground window",
     "前台进程": "Foreground process",

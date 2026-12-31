@@ -663,6 +663,25 @@ public sealed partial class AppState
             // SetCpuLimit，回一句「没有可写入的项」⇒ 切套失败、每 30 秒重试，
             // RecordReplay 也跑不到（旧欠压留在 cpu-power.json，重放路径可能写回来）。
             QControl.Hal.Msr.CpuPowerBoot.RecordReplay(plan);
+            // 但上一套由本程序写进硬件的欠压残留仍要清（自己写的自己清）：
+            // 已确认提交记录里有负偏移才进写入通道核对，没有就不必白读 MSR。
+            if (QControl.Hal.Msr.CpuPowerBoot.CommittedValues.HasNegativeVoltages)
+            {
+                var cr = PowerPlans.SetCpuLimit(null, null, 0, 0, 0, 0, 0, 0,
+                    recordWrites: false, clearOwnedZero: true);
+                if (cr["ok"] is JsonValue cv && cv.TryGetValue<bool>(out var cok) && cok)
+                {
+                    if (cr["volt_zero_cleared"] is JsonArray cl && cl.Count > 0)
+                        Console.WriteLine("[cpu]" + Loc.T("；已把上一套写入的欠压残留清回不偏移：")
+                                          + string.Join(" / ", cl.Select(n => n?.ToJsonString() ?? "?")));
+                    return true;
+                }
+                // TS / XTU 在场或通道不可用：如实失败，交给序列退避重试（AlreadyApplied 未标记）。
+                var cwhy = cr["error"] is JsonValue ce && ce.TryGetValue<string>(out var ces)
+                    ? ces : cr.ToJsonString();
+                LogCpuApplyError(cwhy);
+                return false;
+            }
             Console.WriteLine(Loc.T($"[cpu] 「{CpuConfigLabel(key)}」的六路偏移均为「不偏移」，不执行写入；")
                               + Loc.T("功耗墙维持当前值（本次未写入任何 MSR）"));
             return true;
@@ -673,7 +692,7 @@ public sealed partial class AppState
             plan.Mv(CpuVoltagePlane.Core), plan.Mv(CpuVoltagePlane.Cache),
             plan.Mv(CpuVoltagePlane.Gt), plan.Mv(CpuVoltagePlane.GtUnslice),
             plan.Mv(CpuVoltagePlane.Sa), plan.Mv(CpuVoltagePlane.ECache),
-            recordWrites: false);
+            recordWrites: false, clearOwnedZero: true);
 
         var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
         if (!ok)
@@ -694,12 +713,19 @@ public sealed partial class AppState
                 : r["pl2_w"] is JsonValue p2 && p2.TryGetValue<int>(out var w2) ? w2 : plan.Pl2W,
         };
         QControl.Hal.Msr.CpuPowerBoot.RecordReplay(recorded);
-        Console.WriteLine(plan.Pl1W is null && plan.Voltages.Count == 0
-            ? Loc.T($"[cpu] 「{CpuConfigLabel(key)}」的六路偏移均为「不偏移」，不执行写入；")
-              + Loc.T("功耗墙维持当前值（本次未写入任何 MSR）")
-            : plan.Pl1W is null
-                ? Loc.T($"[cpu] 已套用「{CpuConfigLabel(key)}」的电压偏移：功耗墙维持当前值（{plan.Summary()}）")
-                : Loc.T($"[cpu] 已套用「{CpuConfigLabel(key)}」：{plan.Summary()}"));
+        // 「不偏移」的路若清掉了上一套的写入残留，日志要单独点名 —— Summary 里它只是"不偏移"。
+        var clearedNote = r["volt_zero_cleared"] is JsonArray zc && zc.Count > 0
+            ? Loc.T("；已把上一套写入的欠压残留清回不偏移：")
+              + string.Join(" / ", zc.Select(n => n?.ToJsonString() ?? "?"))
+            : null;
+        Console.WriteLine(
+            (plan.Pl1W is null
+                ? plan.Voltages.Count == 0
+                    ? Loc.T($"[cpu] 「{CpuConfigLabel(key)}」的六路偏移均为「不偏移」，不执行写入；")
+                      + Loc.T("功耗墙维持当前值（本次未写入任何 MSR）")
+                    : Loc.T($"[cpu] 已套用「{CpuConfigLabel(key)}」的电压偏移：功耗墙维持当前值（{plan.Summary()}）")
+                : Loc.T($"[cpu] 已套用「{CpuConfigLabel(key)}」：{plan.Summary()}"))
+            + clearedNote);
         return true;
     }
 

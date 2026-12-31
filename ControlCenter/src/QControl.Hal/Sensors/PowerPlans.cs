@@ -364,7 +364,8 @@ public static partial class PowerPlans
         int? pl1Watts, int? pl2Watts,
         int? coreMv = null, int? cacheMv = null, int? gtMv = null,
         int? gtUnsliceMv = null, int? saMv = null, int? eCacheMv = null,
-        bool? enableWalls = null, bool recordWrites = true, bool clearVoltages = false)
+        bool? enableWalls = null, bool recordWrites = true, bool clearVoltages = false,
+        bool clearOwnedZero = false)
     {
         // ---- 0. ThrottleStop 在跑就拒绝 ----
         // 它与 PawnIO 的驱动互不干扰，但写的是同一批 MSR（0x610 / 0x150）：TS 按自己的 profile
@@ -431,6 +432,7 @@ public static partial class PowerPlans
         // 否则一次空应用就留下 60 秒窗口，进程在这期间被杀会被下次启动判成未确认写入 ——
         // 白白回滚一次并关掉 CPU 调校总开关。
         var zeroSkipped = new List<string>();
+        var zeroCleared = new List<string>();
         var voltSteps = new List<(QControl.Hal.Msr.FivrPlane Plane, int WriteMv, bool Already)>();
         foreach (var (plane, want) in new[]
                  {
@@ -449,7 +451,22 @@ public static partial class PowerPlans
             //    抹掉（电压升高、温度上去），而且每次开机重放都再清一遍（2026-12-13 用户定）。
             if (QControl.Core.Power.CpuVoltageLimit.ResolveWrite(v, clearVoltages) is not { } write)
             {
-                zeroSkipped.Add(PlaneName(plane));
+                // 切套 / 重放路径（clearOwnedZero）：这一路配置是「不偏移」，但硬件里的
+                // 负偏移可能是**上一套由本程序写入的残留**（当前读回 == 已确认提交值）。
+                // 自己写的自己清：只有这种残留才把 0 真的写下去；外部设定（BIOS / XTU / TS）、
+                // 读不到的、我们没写过的，一律维持「不写」。
+                if (clearOwnedZero && v == 0
+                    && QControl.Core.Power.CpuVoltageLimit.OwnedResidue(
+                        voltNow?.Of(plane), CommittedMv(plane)))
+                {
+                    voltSteps.Add((plane, 0,
+                        QControl.Core.Power.CpuVoltageLimit.AlreadyAt(voltNow?.Of(plane), 0)));
+                    zeroCleared.Add(PlaneName(plane));
+                }
+                else
+                {
+                    zeroSkipped.Add(PlaneName(plane));
+                }
                 continue;
             }
 
@@ -522,7 +539,7 @@ public static partial class PowerPlans
 
             // 已经在位（本次跳过写）同样算"已生效"：它本来就在硬件里，配置与日志要把它记下来。
             wroteAnyVolt = true;
-            // 记的就是写进去的那个负值（0 在上面已经跳过了，永远走不到这里）。
+            // 记的就是写进去的那个值：负值，或切套清残留时真的写下去的 0。
             switch (plane)
             {
                 case QControl.Hal.Msr.FivrPlane.Core: wroteCore = write; readCore = got; break;
@@ -693,6 +710,10 @@ public static partial class PowerPlans
         if (zeroSkipped.Count > 0)
             result["volt_zero_skipped"] = new JsonArray(
                 zeroSkipped.Select(p => (JsonNode?)JsonValue.Create(p)).ToArray());
+        // 切套清残留：这几路真的把本程序上一套写入的欠压写回了 0（外部设定不会被碰）。
+        if (zeroCleared.Count > 0)
+            result["volt_zero_cleared"] = new JsonArray(
+                zeroCleared.Select(p => (JsonNode?)JsonValue.Create(p)).ToArray());
         if (voltFailed)
         {
             // 显式清零请求里电压被固件拒收（如 Undervolt Protection）：0x150 与 0x610 是两组
@@ -768,6 +789,26 @@ public static partial class PowerPlans
         QControl.Hal.Msr.FivrPlane.ECache => "e_cache",
         _ => "?",
     };
+
+    /// <summary>
+    /// 已确认提交记录里这一路的写入值（切套清残留的对照基准）。
+    /// 没提交过 / 没写过返回 null —— <see cref="QControl.Core.Power.CpuVoltageLimit.OwnedResidue"/>
+    /// 会把它当成"不是我们的残留"，维持不写。
+    /// </summary>
+    private static int? CommittedMv(QControl.Hal.Msr.FivrPlane plane)
+    {
+        var c = QControl.Hal.Msr.CpuPowerBoot.CommittedValues;
+        return plane switch
+        {
+            QControl.Hal.Msr.FivrPlane.Core => c.CoreMv,
+            QControl.Hal.Msr.FivrPlane.Cache => c.CacheMv,
+            QControl.Hal.Msr.FivrPlane.Gt => c.GtMv,
+            QControl.Hal.Msr.FivrPlane.GtUnslice => c.GtUnsliceMv,
+            QControl.Hal.Msr.FivrPlane.Sa => c.SaMv,
+            QControl.Hal.Msr.FivrPlane.ECache => c.ECacheMv,
+            _ => null,
+        };
+    }
 
     /// <summary>固件基线 → 界面用的 JSON（null = 没采到）。键名与配置字段一致。</summary>
     private static JsonObject? OffsetsJson(QControl.Core.Power.CpuFirmwareOffsets? fw)
