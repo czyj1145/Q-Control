@@ -357,7 +357,7 @@ internal static partial class MachineReport
     /// 硬件分组瘦身：丢掉网络整组，丢掉序列号类行，去掉 `adv` 标记（报告里全展开）。
     /// 空组整组不出现 —— 与界面同一条规矩，绝不留空壳。
     /// </summary>
-    private static JsonArray TrimGroups(JsonObject hw)
+    internal static JsonArray TrimGroups(JsonObject hw)
     {
         var outArr = new JsonArray();
         if (hw["groups"] is not JsonArray groups) return outArr;
