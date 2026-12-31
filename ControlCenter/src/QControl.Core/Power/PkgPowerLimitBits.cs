@@ -95,6 +95,22 @@ public static class PkgPowerLimitBits
     }
 
     /// <summary>
+    /// 目标瓦数按 <paramref name="unitDivisor"/> 编码后能否完整放进 15 位瓦数字段。
+    ///
+    /// <para>
+    /// <see cref="WithWatts"/> 用 <c>w1 &amp; Mask15</c> 截断；单位分母较大时（例如 0x606 给出
+    /// 1/512 W），400 W × 512 会溢出 15 位被截成另一个完全不同的墙。写之前必须过这一关，
+    /// 宁可拒绝写入，也不能发一条会变成别的值的 wrmsr。
+    /// </para>
+    /// </summary>
+    public static bool FitsField(int pl1Watts, int pl2Watts, int unitDivisor)
+    {
+        var div = unitDivisor > 0 ? unitDivisor : 8;
+        return (ulong)Math.Max(0, pl1Watts) * (ulong)div <= Mask15
+               && (ulong)Math.Max(0, pl2Watts) * (ulong)div <= Mask15;
+    }
+
+    /// <summary>
     /// 目标（瓦数 + 使能位）与寄存器现值是否已经逐位一致。
     ///
     /// ⚠️ 不能拿解出来的整数瓦数比较：分母不是 1 时，寄存器低 15 位可能不是 unitDivisor 的整数倍，

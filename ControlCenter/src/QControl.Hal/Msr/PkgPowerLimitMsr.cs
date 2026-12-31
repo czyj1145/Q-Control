@@ -82,6 +82,11 @@ public static class PkgPowerLimitMsr
         var now = PkgPowerLimitBits.Decode(v, div);
         if (now.Locked) return (false, now, "MSR 0x610 被固件锁定（bit63=1），软件写不进去");
 
+        // 编码会溢出 15 位字段时绝不能发 wrmsr：截断后写进 0x610 的是另一对墙，
+        // 而读回校验拿目标瓦数比又未必能发现「恰好解出同样整数」的错值。
+        if (!PkgPowerLimitBits.FitsField(pl1Watts, pl2Watts, div))
+            return (false, now, $"目标 {pl1Watts} / {pl2Watts} W 超出 MSR 0x610 的 15 位字段（单位 1/{div} W），拒绝写入");
+
         // 目标值与寄存器现值逐位相同（瓦数、使能位都没变）⇒ 不再发一次 wrmsr：
         // 读回就是现值，直接按成功返回。重放同一套配置、或重复点「应用」时省一次写。
         // 判据与调用方（SetCpuLimit 的写前记账）共用同一个 NeedsWrite，别各算各的。

@@ -197,10 +197,16 @@ public sealed partial class AppState
         var fw = FirmwarePl();
         var restore = FirmwareRestorePair();
         var pl2 = fw?.Pl2 ?? FirmwarePl2();
+        // 只有 PL2 证据时，当前 MSR 的 PL1 若高于它就得一并压到 PL2，
+        // 否则 SetCpuLimit 的 PL2≥PL1 配对校验会把整笔交回（含恢复出厂的清零）拒掉。
+        var pl1Ceil = restore is null && pl2 is { } p2
+            ? CpuFirmwarePl.Pl1CeilingForPl2Only(
+                QControl.Hal.Msr.PkgPowerLimitMsr.Read()?.Pl1Watts, p2)
+            : null;
         var r = restore is { } w
             ? PowerPlans.SetCpuLimit(w.Pl1, w.Pl2, 0, 0, 0, 0, 0, 0,
                 recordWrites: false, clearVoltages: clearVoltages)
-            : PowerPlans.SetCpuLimit(null, pl2, 0, 0, 0, 0, 0, 0,
+            : PowerPlans.SetCpuLimit(pl1Ceil, pl2, 0, 0, 0, 0, 0, 0,
                 recordWrites: false, clearVoltages: clearVoltages);
         var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
         // 清零请求里电压被固件拒收时 SetCpuLimit 仍会交回功耗墙（ok 按墙是否写成回报），
@@ -321,10 +327,17 @@ public sealed partial class AppState
         // 只在这交回那一刻用，让实际限制立刻回到 DPTF 手里，不必等一次干净开机。
         var restore = FirmwareRestorePair();
         var pl2 = fw?.Pl2 ?? FirmwarePl2();
+        var pl1Ceil = restore is null && pl2 is { } p2
+            ? CpuFirmwarePl.Pl1CeilingForPl2Only(
+                QControl.Hal.Msr.PkgPowerLimitMsr.Read()?.Pl1Watts, p2)
+            : null;
         // 恢复出厂是用户显式要回到默认：六路 0 mV 必须真的写进 MSR（clearVoltages），
         // 不能走普通应用的「0 = 不偏移 = 不写」——否则界面说已归零、寄存器里还是旧欠压。
+        // 只交回 PL2 且当前 MSR 的 PL1 更高时，用 pl1Ceil 一起压到 PL2，避免配对校验
+        // 把整笔交回（连同电压清零）拒掉。
         var cpu = PowerPlans.SetCpuLimit(
-            restore?.Pl1, restore?.Pl2 ?? pl2, 0, 0, 0, 0, 0, 0, clearVoltages: true);
+            restore is { } full ? full.Pl1 : pl1Ceil,
+            restore?.Pl2 ?? pl2, 0, 0, 0, 0, 0, 0, clearVoltages: true);
         var cpuOk = cpu["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
         cpu["wall_written"] = cpuOk && (restore is not null || pl2 is not null);
         cpu["wall_partial"] = cpuOk && restore is null && pl2 is not null;
@@ -816,6 +829,7 @@ public sealed partial class AppState
         public void ResetAfterWake()
         {
             if (IsAmd) return;              // AMD 走 EC，没有 MSR / MCHBAR 缓存
+            _s._mmioPl2 = 0;                // 与 MCHBAR 缓存一起清，免得唤醒后补配置用旧 PL2
             QControl.Hal.Msr.MsrAccess.Reset();
             QControl.Hal.Msr.MchBarPowerLimit.Reset();
         }

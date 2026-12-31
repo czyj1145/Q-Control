@@ -147,4 +147,19 @@ public class PkgPowerLimitBitsTests
         Assert.False(PkgPowerLimitBits.NeedsWrite(exact, 70, 150, 8, true));
         Assert.True(PkgPowerLimitBits.NeedsWrite(exact, 70, 150, 8, false));
     }
+
+    [Fact]
+    public void 编码会溢出15位字段时拒绝写入而不是截断成另一对墙()
+    {
+        // 本机单位 1/8 W，400 W 编码 3200 仍在 15 位内
+        Assert.True(PkgPowerLimitBits.FitsField(400, 400, 8));
+        // 15 位上限 32767：4096*8 = 32768 刚好溢出
+        Assert.False(PkgPowerLimitBits.FitsField(4096, 157, 8));
+        Assert.False(PkgPowerLimitBits.FitsField(110, 4096, 8));
+        // 别的机型单位 1/512 W：125*512 = 64000 会截断成 144 W（与请求完全不同）
+        Assert.False(PkgPowerLimitBits.FitsField(125, 157, 512));
+        Assert.True(PkgPowerLimitBits.FitsField(63, 63, 512));
+        // 分母异常时按 8 兜底，与 WithWatts / Decode 同一口径
+        Assert.True(PkgPowerLimitBits.FitsField(110, 157, 0));
+    }
 }

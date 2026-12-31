@@ -122,6 +122,19 @@ public static class CpuFirmwarePl
     }
 
     /// <summary>
+    /// 只交回固件 PL2（没有完整一对）时，MSR 的 PL1 若高于它，必须一并压到 PL2。
+    ///
+    /// <para>
+    /// Intel 要求 PL2 ≥ PL1；若当前 MSR 留着 200/200 这类外部高墙，而固件 PL2 只有 157 W，
+    /// 只传 PL2 会让 `SetCpuLimit` 的配对校验拒绝整笔交回 —— 恢复出厂时连六路欠压清零都做不了。
+    /// 此时把 PL1 压到 PL2 是唯一能让 PL2 生效、且不会制造新瓶颈的方向（CPU 本就受 MCHBAR
+    /// 的固件 PL2 限制）。当前 PL1 不高于 PL2 时返回 null ⇒ 保持原值，绝不往高抬。
+    /// </para>
+    /// </summary>
+    public static int? Pl1CeilingForPl2Only(int? currentPl1, int pl2)
+        => currentPl1 is { } cur && cur > pl2 ? pl2 : null;
+
+    /// <summary>
     /// 本套配置复位默认 PL1 的兜底限制：只有机器级固件墙可依据（档案缺少该档实测、
     /// 本机也还没观测到该档）时，不得把已经设得更低的配置反向抬到最高档的墙。
     /// 否则低档位（游戏 / 办公）的 DPTF 上限低于固件墙时，用户设的 55 W 点「复位」会变成 110 W。

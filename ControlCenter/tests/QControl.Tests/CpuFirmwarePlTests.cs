@@ -180,6 +180,17 @@ public class CpuFirmwarePlTests
     public void 固件侧都没有依据时交回目标为空()
         => Assert.Null(CpuFirmwarePl.RestoreTarget(null, null, (110, 157), 157));
 
+    [Fact]
+    public void 只交回PL2时压低高于它的异常MSR_PL1但不抬高正常的PL1()
+    {
+        // 外部工具留下 200/200，固件 PL2 只有 157：不压 PL1 会因 PL2<PL1 被配对校验整笔拒绝
+        Assert.Equal(157, CpuFirmwarePl.Pl1CeilingForPl2Only(200, 157));
+        // 当前 PL1 正常（110）或读不到时保持原值，绝不抬到 157
+        Assert.Null(CpuFirmwarePl.Pl1CeilingForPl2Only(110, 157));
+        Assert.Null(CpuFirmwarePl.Pl1CeilingForPl2Only(157, 157));
+        Assert.Null(CpuFirmwarePl.Pl1CeilingForPl2Only(null, 157));
+    }
+
     // ---------------- 复位默认值不得把低档配置抬高 ----------------
 
     [Fact]
