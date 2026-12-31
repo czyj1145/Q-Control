@@ -64,13 +64,13 @@ jobs:
           --results-directory ControlCenter/TestResults/app
           --logger "console;verbosity=normal"
 
-      # App 层覆盖率起点很低（手写代码约 3.7%），门禁按当前基线设成棘轮：
-      # 只防倒退，新增纯逻辑测试后同步抬高这里的下限。
-      - name: 应用层覆盖率门禁（QControl 程序集手写代码，行 ≥ 4%，分支 ≥ 4%）
+      # App 层覆盖率起点很低（手写代码），门禁按当前基线设成棘轮：
+      # 只防倒退，新增纯逻辑测试后同步抬高这里的下限（当前 6.74% / 4.74%）。
+      - name: 应用层覆盖率门禁（QControl 程序集手写代码，行 ≥ 6.5%，分支 ≥ 4.5%）
         run: >
           python .github/scripts/check_coverage.py ControlCenter/TestResults/app
           --package QControl --exclude-generated
-          --min-line 0.04 --min-branch 0.04 --label "App"
+          --min-line 0.065 --min-branch 0.045 --label "App"
 
       - name: 上传覆盖率报告
         if: always()
