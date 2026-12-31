@@ -139,40 +139,4 @@ public sealed class AmdPowerDeviceProfileTests
         Assert.Single(all);
         Assert.Equal("dp113-ec-v1", all[0].Protocol);
     }
-
-    [Fact]
-    public void 变体条目可声明按档目标功耗()
-    {
-        var power = new JsonObject
-        {
-            ["amd_ppt"] = new JsonArray
-            {
-                new JsonObject
-                {
-                    ["protocol"] = "dp113-ec-v1", ["write_path"] = "ec",
-                    ["cpu"] = "AMD Ryzen 9 9850HX", ["board_manufacturer"] = "COLORFIRE",
-                    ["board_product"] = "R16 Pro", ["bios_version"] = "DP113",
-                    ["ppt_by_mode"] = new JsonObject
-                    {
-                        ["game"] = new JsonObject { ["spl_w"] = 90, ["sppt_w"] = 90, ["fppt_w"] = 108 },
-                        ["office"] = new JsonObject { ["spl_w"] = 200, ["sppt_w"] = 90, ["fppt_w"] = 108 },
-                    },
-                },
-            },
-        };
-
-        var profile = AmdPowerDeviceProfile.AllFromPower(power).Single();
-        Assert.Equal(new AmdCpuProfile(90, 90, 108), profile.TargetForMode("game"));
-        Assert.Null(profile.TargetForMode("office"));
-        Assert.Null(profile.TargetForMode("beast"));
-        Assert.Null(profile.TargetForMode(null));
-    }
-
-    [Fact]
-    public void 没有ppt_by_mode时目标为空()
-    {
-        var profile = AmdPowerDeviceProfile.FromPower(Power())!;
-        Assert.Null(profile.PptByMode);
-        Assert.Null(profile.TargetForMode("game"));
-    }
 }

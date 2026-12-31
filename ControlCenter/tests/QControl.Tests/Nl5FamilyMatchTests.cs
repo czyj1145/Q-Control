@@ -999,11 +999,6 @@ public class Nl5FamilyMatchTests
         Assert.Equal(2, amdPpt.Count);
         Assert.Equal("dp118-ec-v1", amdPpt[0]!["protocol"]!.GetValue<string>());
         Assert.Equal("dp113-ec-v1", amdPpt[1]!["protocol"]!.GetValue<string>());
-        // DP113 变体把游戏档目标功耗调到 90 W；固件默认仍是 55/65/102
-        var game = amdPpt[1]!["ppt_by_mode"]!["game"]!;
-        Assert.Equal(90, game["spl_w"]!.GetValue<int>());
-        Assert.Equal(90, game["sppt_w"]!.GetValue<int>());
-        Assert.Equal(108, game["fppt_w"]!.GetValue<int>());
         Assert.Equal(55, power["amd_ppt_by_mode"]!["game"]!["spl_w"]!.GetValue<int>());
     }
 

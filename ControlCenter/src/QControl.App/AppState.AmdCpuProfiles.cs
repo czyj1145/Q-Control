@@ -56,36 +56,23 @@ public sealed partial class AppState
         => AmdCpuProfile.Parse(_model.Get("cpu", "profiles", key));
 
     /// <summary>
-    /// 该套的初始值 / 复位值：机型档案 `power.amd_ppt_by_mode.{beast,game,office}`
-    /// （与 Intel 的 `dptf_pl1_by_mode` 同一个口径：c1=狂暴 / c2=游戏 / c3=办公）。
-    /// 档案没记就是 null（不猜）—— 界面以 SMU 当前读回值为起点，点应用才写入并保存。
+    /// 该套的初始值：优先用**本机实测**的该档固件默认值（`amd-power-baseline.json` 的
+    /// `by_mode[档]`，开机 / 切档 / 复位时 EC 覆盖字段全 0 才记）；没有实测时退回机型档案
+    /// `power.amd_ppt_by_mode.{beast,game,office}`（c1=狂暴 / c2=游戏 / c3=办公）。
+    /// 两者都没有就是 null（不猜）—— 界面以 SMU 当前读回值为起点，点应用才写入并保存。
     /// </summary>
     public AmdCpuProfile? InitialAmdCpuConfig(string key)
     {
         var mode = Array.IndexOf(CpuConfigKeys, key) switch { 0 => "beast", 1 => "game", 2 => "office", _ => null };
-        return AmdTargetConfigForMode(mode);
+        if (mode is { Length: > 0 } && AmdBaselineEntry(mode) is { } seen
+            && AmdCpuProfile.FromFirmware(seen.Spl, seen.Sppt, seen.Fppt) is { } observed)
+            return observed;
+        return AmdCpuProfile.ParseMode(_device.Raw["power"], mode);
     }
-
-    /// <summary>
-    /// 该档的目标功耗：优先取本机命中的变体条目里的 <c>ppt_by_mode</c>（按机型实测调高后的目标，
-    /// 如 9850HX DP113 游戏档 90 W），缺项再退回 <c>power.amd_ppt_by_mode</c> 的固件默认值。
-    /// 固件默认仍单独保留给基线核对与「复位 / 交回固件」的过渡值用。
-    /// </summary>
-    private AmdCpuProfile? AmdTargetConfigForMode(string? modeKey)
-        => AmdPptProfile?.TargetForMode(modeKey)
-           ?? AmdCpuProfile.ParseMode(_device.Raw["power"], modeKey);
 
     /// <summary>当前 EC 性能档对应的档案固件默认功耗（缺项 ⇒ null，不猜）。</summary>
     private AmdCpuProfile? AmdFirmwareDefaultsForApmd(int apmd)
         => AmdCpuProfile.ParseMode(_device.Raw["power"], AmdCpuProfile.ModeKeyForApmd(apmd));
-
-    /// <summary>变体目标功耗的一次性升级标记：用户改过 / 应用过 / 复位过就不再自动替换。</summary>
-    private bool AmdTargetNotApplied(string key)
-        => !(_model.Get("cpu", "amd_target_applied", key) is JsonValue v
-             && v.TryGetValue<bool>(out var b) && b);
-
-    private void MarkAmdTargetApplied(string key)
-        => _model.Set(["cpu", "amd_target_applied", key], JsonValue.Create(true));
 
     /// <summary>
     /// 这套是不是被用户「复位」过（交回固件默认）：复位会删掉 profiles[key]，但
@@ -101,35 +88,16 @@ public sealed partial class AppState
     {
         var active = ActiveCpuConfig;
         var filled = 0;
-        var upgraded = 0;
         foreach (var key in CpuConfigKeys)
         {
-            var mode = Array.IndexOf(CpuConfigKeys, key) switch { 0 => "beast", 1 => "game", 2 => "office", _ => null };
-            var target = AmdTargetConfigForMode(mode);
-            var saved = AmdCpuConfigFor(key);
-            if (saved is null)
-            {
-                if (AmdFollowsFirmware(key)) continue;
-                if (target is not { } p) continue;
-                if (!_model.Set(["cpu", "profiles", key], p.ToJson()).Ok) continue;
-                MarkAmdTargetApplied(key);
-                filled++;
-                Console.WriteLine(Loc.T($"[cpu] 补齐「{CpuConfigLabel(key)}」的 AMD 初始配置：{p.Summary()}"));
-                continue;
-            }
-            // 变体档案把这一档的目标调高了（如 9850HX DP113 游戏档 90 W）：保存值仍是固件默认
-            // 且这次升级还没做过时替换一次；用户改过 / 应用过 / 复位过的配置不动。
-            if (target is { } t && saved != t && AmdTargetNotApplied(key)
-                && saved == AmdCpuProfile.ParseMode(_device.Raw["power"], mode)
-                && _model.Set(["cpu", "profiles", key], t.ToJson()).Ok)
-            {
-                MarkAmdTargetApplied(key);
-                upgraded++;
-                Console.WriteLine(Loc.T($"[cpu] 「{CpuConfigLabel(key)}」的 AMD 配置由固件默认 {saved.Summary()} 调整为 {t.Summary()}"));
-            }
+            if (AmdCpuConfigFor(key) is not null) continue;
+            if (AmdFollowsFirmware(key)) continue;
+            if (InitialAmdCpuConfig(key) is not { } p) continue;
+            if (!_model.Set(["cpu", "profiles", key], p.ToJson()).Ok) continue;
+            filled++;
+            Console.WriteLine(Loc.T($"[cpu] 补齐「{CpuConfigLabel(key)}」的 AMD 初始配置：{p.Summary()}"));
         }
         if (filled > 0) Console.WriteLine(Loc.T($"[cpu] AMD 本次补齐 {filled} 套；当前选「{CpuConfigLabel(active)}」"));
-        if (upgraded > 0) Console.WriteLine(Loc.T($"[cpu] AMD 本次按机型档案调整 {upgraded} 套；当前选「{CpuConfigLabel(active)}」"));
     }
 
     /// <summary>AMD 当前运行限值（SMU PM 表回读，2 秒缓存）。界面起点 / 状态用。</summary>
@@ -598,7 +566,6 @@ public sealed partial class AppState
                 {
                     var savedOnly = _model.Set(["cpu", "profiles", key], profile.ToJson()).Ok;
                     if (savedOnly) _model.Set(["cpu", "follow_firmware", key], null);
-                    if (savedOnly) MarkAmdTargetApplied(key);
                     if (savedOnly && isActive)
                     {
                         _cpuApplied = null;
@@ -635,7 +602,6 @@ public sealed partial class AppState
                 CpuPowerBoot.SaveAmd(spl, sppt, fppt);
                 var saved = _model.Set(["cpu", "profiles", key], profile.ToJson()).Ok;
                 if (saved) _model.Set(["cpu", "follow_firmware", key], null);
-                if (saved) MarkAmdTargetApplied(key);
                 // 硬件已写入并确认：写盘失败时也不能把 `_cpuApplied` 置空，否则下一拍采样会把
                 // 不存在的配置当成「未配置」去释放 EC 覆盖，与回执「本次生效」相反。
                 _cpuApplied = key;
@@ -675,7 +641,6 @@ public sealed partial class AppState
                 {
                     var cleared = _model.Set(["cpu", "profiles", key], null).Ok;
                     if (cleared) _model.Set(["cpu", "follow_firmware", key], JsonValue.Create(true));
-                    if (cleared) MarkAmdTargetApplied(key);
                     if (cleared && isActive)
                     {
                         _cpuApplied = null;
@@ -703,7 +668,6 @@ public sealed partial class AppState
 
                 var clearedActive = _model.Set(["cpu", "profiles", key], null).Ok;
                 if (clearedActive) _model.Set(["cpu", "follow_firmware", key], JsonValue.Create(true));
-                if (clearedActive) MarkAmdTargetApplied(key);
                 CpuPowerBoot.SaveAmd(null, null, null);
                 CpuPowerBoot.CommitNow("[cpu] AMD 配置已复位：清除待确认写入标记");
                 _cpuApplied = key;

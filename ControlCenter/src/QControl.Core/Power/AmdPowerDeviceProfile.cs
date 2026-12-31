@@ -21,19 +21,6 @@ public sealed record AmdPowerDeviceProfile(
     public const string Dp118EcProtocol = "dp118-ec-v1";
     public const string Dp113EcProtocol = "dp113-ec-v1";
 
-    /// <summary>
-    /// 可选：该变体按档位指定的目标功耗（<c>ppt_by_mode</c>），覆盖 <c>power.amd_ppt_by_mode</c>
-    /// 的固件默认值，只影响 CPU 配置的初始值 / 未改动配置的一次升级；
-    /// 缺项或写坏 ⇒ null（不猜，仍用固件默认）。
-    /// </summary>
-    public JsonObject? PptByMode { get; init; }
-
-    /// <summary>该变体在该档位指定的目标功耗；没声明 / 写坏 ⇒ null。</summary>
-    public AmdCpuProfile? TargetForMode(string? modeKey)
-        => modeKey is { Length: > 0 } && PptByMode?[modeKey] is { } node
-            ? AmdCpuProfile.Parse(node)
-            : null;
-
     /// <summary>从机型档案的 <c>power</c> 节解析第一条白名单；缺项 / 写坏 / 未知写入路径 ⇒ null。</summary>
     public static AmdPowerDeviceProfile? FromPower(JsonNode? power)
         => AllFromPower(power).FirstOrDefault();
@@ -76,10 +63,7 @@ public sealed record AmdPowerDeviceProfile(
             || product is not { Length: > 0 } || bios is not { Length: > 0 })
             return null;
 
-        return new(cpu, maker, product, bios, path, protocol)
-        {
-            PptByMode = a["ppt_by_mode"] as JsonObject,
-        };
+        return new(cpu, maker, product, bios, path, protocol);
     }
 
     /// <summary>本机 CPU / 主板 / BIOS 是否精确命中这条白名单（CPU 沿用包含匹配）。</summary>

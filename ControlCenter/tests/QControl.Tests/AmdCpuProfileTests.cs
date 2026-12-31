@@ -43,4 +43,20 @@ public sealed class AmdCpuProfileTests
         Assert.Null(AmdCpuProfile.Parse(new JsonObject()));
         Assert.Null(AmdCpuProfile.Parse(null));
     }
+
+    [Fact]
+    public void FirmwareReadbackClampsToWritableRange()
+    {
+        // 9850HX 狂暴档实测 100/100/108 ⇒ 按上限收成 95/95/108
+        Assert.Equal(new AmdCpuProfile(95, 95, 108), AmdCpuProfile.FromFirmware(100, 100, 108));
+        // 游戏档 55/65/102 原样保留
+        Assert.Equal(new AmdCpuProfile(55, 65, 102), AmdCpuProfile.FromFirmware(55, 65, 102));
+        // fPPT 超 108 也收上限；sPPT 不超过 fPPT
+        Assert.Equal(new AmdCpuProfile(90, 95, 108), AmdCpuProfile.FromFirmware(90, 95, 120));
+        Assert.Equal(new AmdCpuProfile(15, 15, 15), AmdCpuProfile.FromFirmware(10, 10, 10));
+        Assert.Null(AmdCpuProfile.FromFirmware(0, 50, 60));
+        Assert.Null(AmdCpuProfile.FromFirmware(50, 0, 60));
+        Assert.Null(AmdCpuProfile.FromFirmware(50, 70, 60));
+        Assert.Null(AmdCpuProfile.FromFirmware(50, 60, 400));
+    }
 }

@@ -19,6 +19,7 @@ public sealed partial class AppState
 {
     private JsonObject? _amdPowerBook;
     private string? _amdPowerBookPath;
+    private readonly object _amdBookGate = new();
 
     private string AmdPowerBookPath
         => _amdPowerBookPath ??= Path.GetDirectoryName(_model.Path) is { Length: > 0 } dir
@@ -29,21 +30,24 @@ public sealed partial class AppState
     {
         get
         {
-            if (_amdPowerBook is not null) return _amdPowerBook;
-            try
+            lock (_amdBookGate)
             {
-                if (File.Exists(AmdPowerBookPath)
-                    && JsonNode.Parse(File.ReadAllText(AmdPowerBookPath)) is JsonObject o)
+                if (_amdPowerBook is not null) return _amdPowerBook;
+                try
                 {
-                    _amdPowerBook = o;
-                    return _amdPowerBook;
+                    if (File.Exists(AmdPowerBookPath)
+                        && JsonNode.Parse(File.ReadAllText(AmdPowerBookPath)) is JsonObject o)
+                    {
+                        _amdPowerBook = o;
+                        return _amdPowerBook;
+                    }
                 }
+                catch (Exception e)
+                {
+                    Console.Error.WriteLine(Loc.T($"[cpu] 读不了 amd-power-baseline.json（{e.Message}）：基线先只放内存里"));
+                }
+                return _amdPowerBook ??= AmdPowerBaseline.NewBook();
             }
-            catch (Exception e)
-            {
-                Console.Error.WriteLine(Loc.T($"[cpu] 读不了 amd-power-baseline.json（{e.Message}）：基线先只放内存里"));
-            }
-            return _amdPowerBook ??= AmdPowerBaseline.NewBook();
         }
     }
 
@@ -51,10 +55,13 @@ public sealed partial class AppState
     {
         try
         {
-            if (Path.GetDirectoryName(AmdPowerBookPath) is { Length: > 0 } dir && !Directory.Exists(dir))
-                Directory.CreateDirectory(dir);
-            File.WriteAllText(AmdPowerBookPath,
-                AmdPowerBook.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            lock (_amdBookGate)
+            {
+                if (Path.GetDirectoryName(AmdPowerBookPath) is { Length: > 0 } dir && !Directory.Exists(dir))
+                    Directory.CreateDirectory(dir);
+                File.WriteAllText(AmdPowerBookPath,
+                    AmdPowerBook.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            }
         }
         catch (Exception e)
         {
@@ -63,9 +70,14 @@ public sealed partial class AppState
     }
 
     private AmdPowerBaseline.Entry? AmdBaselineEntry(string? modeKey = null)
-        => modeKey is { Length: > 0 }
-            ? AmdPowerBaseline.GetMode(AmdPowerBook, _device.Id, modeKey)
-            : AmdPowerBaseline.Get(AmdPowerBook, _device.Id);
+    {
+        lock (_amdBookGate)
+        {
+            return modeKey is { Length: > 0 }
+                ? AmdPowerBaseline.GetMode(AmdPowerBook, _device.Id, modeKey)
+                : AmdPowerBaseline.Get(AmdPowerBook, _device.Id);
+        }
+    }
 
     /// <summary>
     /// 复位/交回后读回是否与预期固件值一致；没有依据时返回 null（不据此报错）。
@@ -161,29 +173,79 @@ public sealed partial class AppState
     {
         try
         {
-            var spl = (int)Math.Round((double)live.Stapm, MidpointRounding.AwayFromZero);
-            var sppt = (int)Math.Round((double)live.Slow, MidpointRounding.AwayFromZero);
-            var fppt = (int)Math.Round((double)live.Fast, MidpointRounding.AwayFromZero);
-            if (!AmdPowerBaseline.IsPlausible(spl, sppt, fppt)) return;
+            lock (_amdBookGate)
+            {
+                var spl = (int)Math.Round((double)live.Stapm, MidpointRounding.AwayFromZero);
+                var sppt = (int)Math.Round((double)live.Slow, MidpointRounding.AwayFromZero);
+                var fppt = (int)Math.Round((double)live.Fast, MidpointRounding.AwayFromZero);
+                if (!AmdPowerBaseline.IsPlausible(spl, sppt, fppt)) return;
 
-            var before = AmdBaselineEntry(modeKey);
-            var at = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-            if (!AmdPowerBaseline.Put(AmdPowerBook, _device.Id, spl, sppt, fppt, source, at, modeKey)) return;
+                var before = AmdBaselineEntry(modeKey);
+                var at = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                if (!AmdPowerBaseline.Put(AmdPowerBook, _device.Id, spl, sppt, fppt, source, at, modeKey)) return;
 
-            SaveAmdPowerBook();
-            var after = AmdBaselineEntry(modeKey);
-            Console.WriteLine(Loc.T($"[cpu] 记下本机 AMD 固件基线")
-                              + (modeKey is { Length: > 0 } ? Loc.T($"（{modeKey} 档）") : "")
-                              + $"：{AmdPowerBaseline.Describe(after!.Value)}"
-                              + Loc.T($"（来源 {source}，累计 {after.Value.Samples} 次")
-                              + (before is { } b && (b.Spl != spl || b.Sppt != sppt || b.Fppt != fppt)
-                                    ? Loc.T($"，旧值 {AmdPowerBaseline.Describe(b)} 已留在 prev")
-                                    : "")
-                              + "）");
+                SaveAmdPowerBook();
+                var after = AmdBaselineEntry(modeKey);
+                Console.WriteLine(Loc.T($"[cpu] 记下本机 AMD 固件基线")
+                                  + (modeKey is { Length: > 0 } ? Loc.T($"（{modeKey} 档）") : "")
+                                  + $"：{AmdPowerBaseline.Describe(after!.Value)}"
+                                  + Loc.T($"（来源 {source}，累计 {after.Value.Samples} 次")
+                                  + (before is { } b && (b.Spl != spl || b.Sppt != sppt || b.Fppt != fppt)
+                                        ? Loc.T($"，旧值 {AmdPowerBaseline.Describe(b)} 已留在 prev")
+                                        : "")
+                                  + "）");
+            }
         }
         catch (Exception e)
         {
             Console.Error.WriteLine(Loc.T($"[cpu] 记 AMD 固件基线失败（不影响运行）：{e.Message}"));
+        }
+    }
+
+    /// <summary>
+    /// 切档后补记该档的固件实测值，并把仍未被用户改过的对应 CPU 配置（c1 狂暴 / c2 游戏 / c3 办公）
+    /// 更新为实测值。只在 EC 覆盖字段 0x29/0x2A/0x2B 全为 0（当前确实是固件默认）时读 SMU，
+    /// 避免把本程序写进去的覆盖值当成固件值；原厂占用 / 读取失败一律跳过，不影响运行。
+    /// </summary>
+    private void TryObserveAmdModeFirmware(string? modeKey)
+    {
+        if (_disposed || modeKey is not { Length: > 0 } || !AmdPptSupported) return;
+        try
+        {
+            if (_ecBlock is not null || VendorEcAlive) return;
+            var ec = EcRamPort.ReadDp118Power(AmdPptProfile);
+            if (ec.Nspl != 0 || ec.Nspt != 0 || ec.Nfpt != 0) return;
+            if (AmdCpuProfile.ModeKeyForApmd(ec.Apmd) != modeKey) return;
+            var r = AmdDragonRangePower.ReadLimits(AmdPptProfile);
+            if (r.Limits is not { } lv || !lv.ValidBaseline) return;
+            ObserveAmdPower(lv, "mode-switch", modeKey);
+            SyncAmdCpuConfigWithObserved(modeKey, lv);
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine(Loc.T($"[cpu] 读取 {modeKey} 档固件功耗失败（不影响运行）：{e.Message}"));
+        }
+    }
+
+    private void SyncAmdCpuConfigWithObserved(string modeKey, DragonRangePpt live)
+    {
+        var key = modeKey switch { "beast" => "c1", "game" => "c2", "office" => "c3", _ => null };
+        if (key is null) return;
+        var spl = (int)Math.Round((double)live.Stapm, MidpointRounding.AwayFromZero);
+        var sppt = (int)Math.Round((double)live.Slow, MidpointRounding.AwayFromZero);
+        var fppt = (int)Math.Round((double)live.Fast, MidpointRounding.AwayFromZero);
+        if (AmdCpuProfile.FromFirmware(spl, sppt, fppt) is not { } observed) return;
+        lock (_cpuGate)
+        {
+            var saved = AmdCpuConfigFor(key);
+            if (saved == observed || AmdFollowsFirmware(key)) return;
+            var profileDefault = AmdCpuProfile.ParseMode(_device.Raw["power"], modeKey);
+            // 只更新还没改过的配置：空着，或仍等于档案默认值（用户改过的不动）
+            if (saved is not null && saved != profileDefault) return;
+            // 正在使用中的那套不偷偷改，避免改了配置却没按它重放硬件
+            if (CpuConfigEnabled && key == ActiveCpuConfig) return;
+            if (_model.Set(["cpu", "profiles", key], observed.ToJson()).Ok)
+                Console.WriteLine(Loc.T($"[cpu] 「{CpuConfigLabel(key)}」按本机实测固件值更新为 {observed.Summary()}"));
         }
     }
 }

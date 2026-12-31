@@ -127,6 +127,9 @@ public sealed partial class AppState
         var first = _cpuFollowMode is null;
         _cpuFollowMode = modeKey;
         if (first) return;
+        // AMD：切到新档且当前没有 EC 覆盖时，读一次 SMU 把该档真实固件限值记下来，
+        // 并更新还没改过的对应 CPU 配置（放后台线程，SMU 互斥最多等 2 秒，别卡采样）。
+        if (IsAmdPlatform) _ = Task.Run(() => TryObserveAmdModeFirmware(modeKey));
         if (!FollowCpuConfig || !CpuConfigEnabled) return;
         if (CpuConfigMigration.ConfigKeyForMode(modeKey) is not { } target || target == ActiveCpuConfig) return;
         Console.WriteLine(Loc.T($"[cpu] 跟随系统模式：{ModeLabelOf(modeKey)} → {CpuConfigLabel(target)}"));

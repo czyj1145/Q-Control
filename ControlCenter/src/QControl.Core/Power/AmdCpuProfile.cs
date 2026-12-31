@@ -17,6 +17,21 @@ public sealed record AmdCpuProfile(int SplW, int SpptW, int FpptW)
 
     public static bool AboveNormalFppt(int fppt) => fppt > NormalFpptMaxW;
 
+    /// <summary>
+    /// 把本机 SMU 读到的固件限值（整瓦）转成可保存的配置：超出界面量程的按上限收
+    /// （如 9850HX 狂暴档实测 100/100/108 ⇒ 95/95/108），不合理（非正、sPPT &gt; fPPT）⇒ null。
+    /// 只用于初始值填充，不参与写入校验。
+    /// </summary>
+    public static AmdCpuProfile? FromFirmware(int spl, int sppt, int fppt)
+    {
+        if (spl < 1 || sppt < 1 || fppt < 1 || fppt > 300 || sppt > fppt) return null;
+        var s = Math.Clamp(spl, MinW, SplMaxW);
+        var p = Math.Clamp(sppt, MinW, SpptMaxW);
+        var f = Math.Clamp(fppt, MinW, NormalFpptMaxW);
+        p = Math.Min(p, f);
+        return Valid(s, p, f) ? new(s, p, f) : null;
+    }
+
     public static AmdCpuProfile? Parse(JsonNode? node)
     {
         if (node is not JsonObject o) return null;
