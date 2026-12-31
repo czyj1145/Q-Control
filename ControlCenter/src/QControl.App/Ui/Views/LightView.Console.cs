@@ -152,8 +152,10 @@ public partial class LightView
         var sample = Pair(_zoneName,picker);
         sample.SetBinding(IsEnabledProperty,new System.Windows.Data.Binding("IsEnabled") { Source=Wheel });
         SecSync.Margin = SecLightSync.Margin = SecAllSync.Margin = new Thickness(0,3,0,3);
+        // 神光同步放在联动列的最后一行：选中灯珠时紧跟「灯珠联动」，选键盘时
+        // 灯珠联动收起、自然落到「分区联动」下面（用户 2026-12-31）。
         var colors = layout.Section(Loc.T("颜色与联动"),Icons.EffWave,null,
-            new DockPanel { Children = { Wheel,Column(sample,swatches,SecExtraLights,SecSync,SecLightSync) } },SecAllSync);
+            new DockPanel { Children = { Wheel,Column(sample,swatches,SecExtraLights,SecSync,SecLightSync,SecAllSync) } });
         colors.SizeChanged += (_,e) =>
         {
             if (e.WidthChanged) Wheel.Width = Wheel.Height = Math.Clamp(e.NewSize.Width - 286,105,wheelLimit);
