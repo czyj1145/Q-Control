@@ -923,9 +923,11 @@ internal sealed partial class LocalApi
                 // 每颗灯自己的灯效（null = 没单独设过，跟键盘那一档）
                 logoEff = NumOf(model.Get("backlight", "logo_effect")) is { } le ? (long)Math.Round(le) : (long?)null;
                 tailEff = NumOf(model.Get("backlight", "tail_effect")) is { } te ? (long)Math.Round(te) : (long?)null;
-                // 每颗灯自己的亮度档（null = 没单独设过，跟键盘那一档）
-                logoLevel = NumOf(model.Get("backlight", "logo_level")) is { } ll ? (long)Math.Round(ll) : (long?)null;
-                tailLevel = NumOf(model.Get("backlight", "tail_level")) is { } tl ? (long)Math.Round(tl) : (long?)null;
+                // 每颗灯自己的亮度档（null = 没单独设过，跟键盘那一档）；没颜色那一路的残留键不算数
+                logoLevel = logo is null ? null
+                    : NumOf(model.Get("backlight", "logo_level")) is { } ll ? (long)Math.Round(ll) : (long?)null;
+                tailLevel = tail is null ? null
+                    : NumOf(model.Get("backlight", "tail_level")) is { } tl ? (long)Math.Round(tl) : (long?)null;
                 syncLights = SyncLightsOn(model);
                 syncAll = SyncAllOn(model);
                 power = PowerOn(model);

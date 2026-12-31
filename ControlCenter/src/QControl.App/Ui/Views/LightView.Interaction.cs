@@ -305,7 +305,7 @@ public partial class LightView
         _suppress = true;
         LightSwitch.IsOn = want;
         _suppress = false;
-        RenderLevel(_level);
+        RenderLevel(ActiveLevel);
         _ = TogglePowerAsync(want);
     }
 
@@ -323,7 +323,7 @@ public partial class LightView
                 _suppress = true;
                 LightSwitch.IsOn = _power;
                 _suppress = false;
-                RenderLevel(_level);
+                RenderLevel(ActiveLevel);
                 Toast(res.Why(Loc.T("背光写入失败")), false);
                 return;
             }
@@ -332,7 +332,7 @@ public partial class LightView
                 _levelWant = _level;
                 _levelWantAt = Environment.TickCount64;
             }
-            RenderLevel(_level);
+            RenderLevel(ActiveLevel);
             Toast(want ? Loc.T("灯光总开关已打开") : Loc.T("灯光总开关已关闭，背光已锁定"), true);
         }
         finally
@@ -352,13 +352,14 @@ public partial class LightView
         {
             // 正在编辑 Logo / 尾灯：改的是这一颗自己的档位，键盘档不动
             _extraLevels[name] = value;
-            _levelWant = null;
+            _brightTarget = name;
             ScheduleBrightWrite();
             return;
         }
 
         _level = value;
         if (EditingLive && _level > 0) _lastLevel = _level;
+        _brightTarget = null;
 
         // ⚠️ **立刻**占住"待确认"窗口，不能等 ApplyAsync（它 180ms 后才跑）。
         //    这 180ms 里只要来一拍快照（500ms 一拍），Update() 就会把 _level 改回 EC 里的旧档位，
@@ -395,10 +396,10 @@ public partial class LightView
             _brightTimer?.Start();
             return;
         }
-        if (_activeExtra is { } name)
+        if (_brightTarget is { } name)
         {
             // 只写点名的那颗灯（带它自己的档位），键盘三区与另一颗灯不碰
-            _ = ApplyLightsAsync(Loc.T($"背光档位 {ActiveLevel}"), name);
+            _ = ApplyLightsAsync(Loc.T($"背光档位 {LevelFor(name)}"), name);
             return;
         }
         _ = ApplyAsync(Loc.T($"背光档位 {_level}"), force: true);
@@ -670,7 +671,7 @@ public partial class LightView
         foreach (var name in _extraColors.Keys.ToList()) _extraKnown.Add(name);
         // 灯效也回常亮（每颗灯自己的那份一起清成 1，别留下别的档的呼吸/循环）
         foreach (var name in _extraColors.Keys.ToList()) _extraEffects[name] = 1;
-        // 亮度也回 100%（灯珠各自的档位一起清掉）
+        // 亮度也回 100%（灯珠各自的档位一起回到 2；不删条目：删了后端会沿用配置里旧的 logo_level）
         foreach (var name in _extraColors.Keys.ToList()) _extraLevels[name] = 2;
         _effect = 1;
         _level = 2;
@@ -678,7 +679,7 @@ public partial class LightView
         foreach (var (code, button) in _effButtons) button.IsOn = code == _effect;
         RenderZones();
         RenderExtras();
-        RenderLevel(_level);
+        RenderLevel(ActiveLevel);
         SyncPreview();
         _ = ApplyAsync(Loc.T($"已恢复默认（{_zones.Length} 个分区白色")
                        + (_extraColors.Count > 0 ? Loc.T(" + 独立灯珠白") : "") + Loc.T(" · 常亮 · 100%）"), force: true);

@@ -217,7 +217,8 @@ internal static partial class PostHandlers
                 ["level"] = level,
                 ["effect"] = effect,
                 ["lights"] = new JsonArray(extras
-                    .Where(kv => !kv.Key.EndsWith("_effect", StringComparison.Ordinal))
+                    .Where(kv => !kv.Key.EndsWith("_effect", StringComparison.Ordinal)
+                                 && !kv.Key.EndsWith("_level", StringComparison.Ordinal))
                     .Select(kv => (JsonNode?)JsonValue.Create(kv.Key)).ToArray()),
             };
         }, out var lout);
@@ -282,10 +283,11 @@ internal static partial class PostHandlers
         st.MirrorOemLedAll(st.LiveBacklightKey());
     }
 
-    /// <summary>请求里点名了哪颗独立灯珠（`logo` / `tail` 数组，或它们的灯效键）。</summary>
+    /// <summary>请求里点名了哪颗独立灯珠（`logo` / `tail` 数组，或它们的灯效 / 亮度键）。</summary>
     private static bool NamesExtraLight(JsonObject body)
         => body["logo"] is JsonArray || body["tail"] is JsonArray
-           || body["logo_effect"] is not null || body["tail_effect"] is not null;
+           || body["logo_effect"] is not null || body["tail_effect"] is not null
+           || body["logo_level"] is not null || body["tail_level"] is not null;
 
     /// <summary>请求里某颗灯的灯效码（没有 / 不是数字 ⇒ null）。</summary>
     private static int? EffectOfLight(JsonObject body, string name)

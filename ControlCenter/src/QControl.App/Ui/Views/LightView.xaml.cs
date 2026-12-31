@@ -145,10 +145,19 @@ public partial class LightView : UserControl
     /// </summary>
     private readonly Dictionary<string, int> _extraLevels = new(StringComparer.Ordinal);
 
-    /// <summary>亮度滑块当前指向的档位：编辑键盘时是键盘档，编辑灯珠时是那颗灯自己的档。</summary>
-    private int ActiveLevel => _activeExtra is { } name && _extraLevels.TryGetValue(name, out var lv)
+    /// <summary>亮度滑块指向某一路的档位：键盘（null）用键盘档，灯珠用它自己的档（没设过跟键盘）。</summary>
+    private int LevelFor(string? extra) => extra is { } name && _extraLevels.TryGetValue(name, out var lv)
         ? Math.Clamp(lv, 0, 2)
         : _level;
+
+    /// <summary>亮度滑块当前指向的档位：编辑键盘时是键盘档，编辑灯珠时是那颗灯自己的档。</summary>
+    private int ActiveLevel => LevelFor(_activeExtra);
+
+    /// <summary>
+    /// 上一次拖滑块改的是哪一路（null = 键盘）。防抖定时器到点时按**排程时**的目标下发：
+    /// 拖完键盘立刻点灯珠 / 拖完灯珠立刻切走，改的仍是当时拖的那一路。
+    /// </summary>
+    private string? _brightTarget;
 
     /// <summary>
     /// 无分区机型（只有亮度）把 Logo / 尾灯摆成左上方那排 tab —— 与三区机型的 A/B/C 同一个位置、

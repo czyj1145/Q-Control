@@ -264,7 +264,8 @@ public partial class LightView
         var showKb = target == LinkTarget.Keyboard;
         var showLight = target == LinkTarget.ExtraLights;
         // 全同步在声明了可调色的 Logo 灯或尾灯（键盘 + 任一颗独立灯珠）时提供
-        var showAll = BacklightLink.ShowSyncAll(_lighting.Extras.ContainsKey("logo"),
+        var showAll = BacklightLink.ShowSyncAll(zones,
+                                                _lighting.Extras.ContainsKey("logo"),
                                                 _lighting.Extras.ContainsKey("tail"));
 
         SecSync.Visibility = showKb ? Visibility.Visible : Visibility.Collapsed;

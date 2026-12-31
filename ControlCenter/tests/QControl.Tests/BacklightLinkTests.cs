@@ -68,10 +68,13 @@ public class BacklightLinkTests
     }
 
     [Theory]
-    [InlineData(true, true, true)]     // 同时有可调色 Logo 灯与尾灯：提供全同步总开关
-    [InlineData(true, false, true)]    // 键盘 + Logo 灯：也提供
-    [InlineData(false, true, true)]    // 键盘 + 尾灯：也提供
-    [InlineData(false, false, false)]  // 两路独立灯珠都没有：不提供
-    public void 神光同步总开关在具备任一路独立灯珠时显示(bool logo, bool tail, bool show)
-        => Assert.Equal(show, BacklightLink.ShowSyncAll(logo, tail));
+    [InlineData(3, true, true, true)]      // 键盘 + 两颗灯珠：提供
+    [InlineData(3, true, false, true)]     // 键盘 + Logo 灯：也提供
+    [InlineData(3, false, true, true)]     // 键盘 + 尾灯：也提供
+    [InlineData(3, false, false, false)]   // 两路独立灯珠都没有：不提供
+    [InlineData(0, true, true, true)]      // 只有亮度、两颗灯珠都在：两颗灯珠之间可以同步
+    [InlineData(0, true, false, false)]    // 只有亮度、只有一颗灯珠：没有第二路可同步，不摆
+    [InlineData(0, false, true, false)]    // 同上
+    public void 神光同步总开关在具备同步目标时显示(int zones, bool logo, bool tail, bool show)
+        => Assert.Equal(show, BacklightLink.ShowSyncAll(zones, logo, tail));
 }
