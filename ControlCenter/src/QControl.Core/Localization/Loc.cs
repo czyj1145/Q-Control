@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.IO.Compression;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -187,7 +188,7 @@ public static class Loc
             try
             {
                 using var stream = Assembly.GetExecutingAssembly()
-                    .GetManifestResourceStream("ccloc/en.json");
+                    .GetManifestResourceStream("ccloc/en.json.gz");
                 if (stream is not null)
                 {
                     using var doc = JsonDocument.Parse(ReadResource(stream));
@@ -206,11 +207,17 @@ public static class Loc
     }
 
     // 嵌入资源只读一次，避免共享数组池长期保留整份词典的读取缓冲。
+    // 构建期 gzip 压缩（ccloc/en.json.gz）；认 gzip 魔数透明解压，明文资源也兼容。
     private static byte[] ReadResource(Stream stream)
     {
-        var bytes = new byte[checked((int)stream.Length)];
-        stream.ReadExactly(bytes);
-        return bytes;
+        using var ms = new MemoryStream();
+        stream.CopyTo(ms);
+        var bytes = ms.ToArray();
+        if (bytes.Length < 2 || bytes[0] != 0x1F || bytes[1] != 0x8B) return bytes;
+        using var gz = new GZipStream(new MemoryStream(bytes), CompressionMode.Decompress);
+        using var plain = new MemoryStream();
+        gz.CopyTo(plain);
+        return plain.ToArray();
     }
 
     private static Dictionary<string, (string Zh, string En)> LoadKeys()
@@ -218,7 +225,7 @@ public static class Loc
         var keys = new Dictionary<string, (string Zh, string En)>(StringComparer.Ordinal);
         try
         {
-            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ccloc/en.json");
+            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ccloc/en.json.gz");
             if (stream is null) return keys;
             // 中文界面只解析 keys，跳过数千条英文翻译的 DOM 索引。
             var reader = new Utf8JsonReader(ReadResource(stream));
