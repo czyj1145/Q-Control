@@ -841,6 +841,78 @@ public class ModeBundleTests
     }
 
     /// <summary>
+    /// 每颗独立灯珠有自己的亮度档（`logo_level` / `tail_level`），没设过的才沿用键盘那一档。
+    /// 共用一份的后果就是"调键盘亮度，灯珠跟着变"。
+    /// </summary>
+    [Fact]
+    public void 独立灯珠的亮度各自记一份_没设过才跟键盘()
+    {
+        var p = BacklightModes.Parse(new JsonObject
+        {
+            ["level"] = 2,
+            ["effect"] = 1,
+            ["zones"] = new JsonArray(),
+            ["logo"] = new JsonArray(255, 0, 0),
+            ["logo_level"] = 1,
+            ["tail"] = new JsonArray(0, 0, 255),
+        });
+
+        Assert.NotNull(p);
+        Assert.Equal(1, p!.LogoLevel);
+        Assert.Null(p.TailLevel);                      // 没设过 ⇒ 不落键
+        Assert.Equal(1, BacklightModes.LevelOf(p, "logo"));
+        Assert.Equal(2, BacklightModes.LevelOf(p, "tail"));   // 跟键盘那一档
+        Assert.Equal(2, BacklightModes.LevelOf(p, null));
+
+        // 落盘再读回来一致
+        var back = BacklightModes.Parse(BacklightModes.ToJson(p));
+        Assert.Equal(1, back!.LogoLevel);
+        Assert.Null(back.TailLevel);
+
+        // 只差亮度也算不同（重放时不能因为"颜色一样"跳过）
+        Assert.False(BacklightModes.Same(p, p with { LogoLevel = 2 }));
+
+        // 越界值按亮度档钳制
+        var clamped = BacklightModes.Parse(new JsonObject
+        {
+            ["level"] = 2,
+            ["zones"] = new JsonArray(),
+            ["logo"] = new JsonArray(255, 0, 0),
+            ["logo_level"] = 9,
+        });
+        Assert.Equal(2, clamped!.LogoLevel);
+    }
+
+    /// <summary>
+    /// 档案不记独立灯珠亮度时，写回生效配置必须把旧键清掉 —— 否则上一档的灯珠亮度会串档。
+    /// </summary>
+    [Fact]
+    public void 写回生效配置时清掉档案里没记的独立灯珠亮度()
+    {
+        var section = new JsonObject
+        {
+            ["effect"] = 1,
+            ["logo"] = new JsonArray(1, 2, 3),
+            ["tail"] = new JsonArray(4, 5, 6),
+            ["logo_level"] = 1,
+            ["tail_level"] = 0,
+        };
+        var profile = BacklightModes.Parse(new JsonObject
+        {
+            ["level"] = 2,
+            ["effect"] = 1,
+            ["zones"] = new JsonArray(),
+            ["logo"] = new JsonArray(1, 2, 3),
+            ["logo_level"] = 1,
+        })!;
+
+        BacklightModes.WriteSection(section, profile);
+
+        Assert.Equal(1, (int)section["logo_level"]!);
+        Assert.False(section.ContainsKey("tail_level"));
+    }
+
+    /// <summary>
     /// 档案不记独立灯效时，写回生效配置必须把旧键清掉。
     /// 只写不删会让上一档的灯效串到这一档：EC 已经按键盘灯效下发，
     /// 配置却还留着旧值，下一次 MirrorBacklightProfile 又把它固化进新档。

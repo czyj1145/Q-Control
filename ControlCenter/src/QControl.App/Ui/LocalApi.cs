@@ -22,7 +22,8 @@ internal readonly record struct BacklightPreset(int[][] Zones, long? Effect, boo
                                                long? LogoEffect = null, long? TailEffect = null,
                                                bool SyncLights = false,
                                                bool SyncAll = false,
-                                               bool Power = true);
+                                               bool Power = true,
+                                               long? LogoLevel = null, long? TailLevel = null);
 
 /// <summary>
 /// WPF 界面的数据入口。独立界面通过 UiBridge 转发到后端的同一套实现，
@@ -876,6 +877,8 @@ internal sealed partial class LocalApi
         int[]? tail;
         long? logoEff;
         long? tailEff;
+        long? logoLevel;
+        long? tailLevel;
         bool syncLights;
         bool syncAll;
         bool power;
@@ -920,6 +923,9 @@ internal sealed partial class LocalApi
                 // 每颗灯自己的灯效（null = 没单独设过，跟键盘那一档）
                 logoEff = NumOf(model.Get("backlight", "logo_effect")) is { } le ? (long)Math.Round(le) : (long?)null;
                 tailEff = NumOf(model.Get("backlight", "tail_effect")) is { } te ? (long)Math.Round(te) : (long?)null;
+                // 每颗灯自己的亮度档（null = 没单独设过，跟键盘那一档）
+                logoLevel = NumOf(model.Get("backlight", "logo_level")) is { } ll ? (long)Math.Round(ll) : (long?)null;
+                tailLevel = NumOf(model.Get("backlight", "tail_level")) is { } tl ? (long)Math.Round(tl) : (long?)null;
                 syncLights = SyncLightsOn(model);
                 syncAll = SyncAllOn(model);
                 power = PowerOn(model);
@@ -932,13 +938,15 @@ internal sealed partial class LocalApi
             tail = null;
             logoEff = null;
             tailEff = null;
+            logoLevel = null;
+            tailLevel = null;
             syncLights = false;
             syncAll = false;
             power = true;
         }
 
         return new BacklightPreset(zones, effect, sync, logo, tail, null, logoEff, tailEff,
-                                   syncLights, syncAll, power);
+                                   syncLights, syncAll, power, logoLevel, tailLevel);
     }
 
     // 页面创建、重载或切换档案时一次取齐。预览和鼠标移动只用本地数据。
@@ -1050,7 +1058,7 @@ internal sealed partial class LocalApi
         }
         return new BacklightPreset(zones, profile.Effect, sync, profile.Logo, profile.Tail,
                                    profile.Level, profile.LogoEffect, profile.TailEffect,
-                                   syncLights, syncAll, power);
+                                   syncLights, syncAll, power, profile.LogoLevel, profile.TailLevel);
     }
 
     /// <summary>

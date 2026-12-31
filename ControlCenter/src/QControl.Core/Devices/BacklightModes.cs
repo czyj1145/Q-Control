@@ -23,9 +23,16 @@ namespace QControl.Core.Devices;
 /// 改哪一颗只动哪一颗，键盘那份也不再被灯珠的改动带走。
 /// </param>
 /// <param name="TailEffect">尾灯自己的灯效码；语义同上。</param>
+/// <param name="LogoLevel">
+/// Logo 灯**自己**的亮度档位（0/1/2）；null = 没单独设过，沿用 <paramref name="Level"/>（键盘那一档的）。
+/// `0x0100` 每条命令自带 `dt3d`，EC 按地址记档位，原厂注册表 5 段值也每段各存一份亮度；
+/// 共用一份就是"调键盘亮度，灯珠跟着变"。
+/// </param>
+/// <param name="TailLevel">尾灯自己的亮度档位；语义同上。</param>
 public sealed record BacklightProfile(int Level, int Effect, (int Addr, int[] Rgb)[] Zones,
                                       int[]? Logo = null, int[]? Tail = null,
-                                      int? LogoEffect = null, int? TailEffect = null);
+                                      int? LogoEffect = null, int? TailEffect = null,
+                                      int? LogoLevel = null, int? TailLevel = null);
 
 /// <summary>
 /// 「某档灯效档案」的解析 / 序列化 / 落地 —— **纯函数，不碰 EC、不碰文件**。
@@ -88,6 +95,17 @@ public static class BacklightModes
         "logo" => p.LogoEffect ?? p.Effect,
         "tail" => p.TailEffect ?? p.Effect,
         _ => p.Effect,
+    };
+
+    /// <summary>
+    /// 某一路独立灯珠此刻该用哪个亮度档（`logo` / `tail`）：自己设过就用自己那份，
+    /// 没设过才沿用键盘那一档的（老配置的行为不变）。其它键一律回键盘的。
+    /// </summary>
+    public static int LevelOf(BacklightProfile p, string? light) => light switch
+    {
+        "logo" => p.LogoLevel ?? p.Level,
+        "tail" => p.TailLevel ?? p.Level,
+        _ => p.Level,
     };
 
     /// <summary>
@@ -196,6 +214,9 @@ public static class BacklightModes
         // 灯效只在**这一路真有颜色**时才收：没有灯的那台机器不该被写进一个假键。
         var logoEffect = logo is null ? null : EffectNode(o["logo_effect"]);
         var tailEffect = tail is null ? null : EffectNode(o["tail_effect"]);
+        // 亮度同理：只有这一路真有颜色时才收自己的档位（null = 跟键盘那一档）
+        var logoLevel = logo is null ? null : LevelNode(o["logo_level"]);
+        var tailLevel = tail is null ? null : LevelNode(o["tail_level"]);
 
         // 一台灯都没有 ⇒ 这份不是配色档案。
         // ⚠️ 但**键盘没有分区**不等于没有可写的东西：雷神 ZERO NLZE 那种机器
@@ -203,7 +224,8 @@ public static class BacklightModes
         //    以前这里 `zones.Count == 0` 直接判整份不可用，于是那台机器连灯色都存不下来。
         if (zones.Count == 0 && logo is null && tail is null) return null;
 
-        return new BacklightProfile(level, effect, zones.ToArray(), logo, tail, logoEffect, tailEffect);
+        return new BacklightProfile(level, effect, zones.ToArray(), logo, tail, logoEffect, tailEffect,
+                                    logoLevel, tailLevel);
     }
 
     /// <summary>
@@ -229,10 +251,13 @@ public static class BacklightModes
         var tail = Rgb(backlight["tail"]);
         var logoEffect = logo is null ? null : EffectNode(backlight["logo_effect"]);
         var tailEffect = tail is null ? null : EffectNode(backlight["tail_effect"]);
+        var logoLevel = logo is null ? null : LevelNode(backlight["logo_level"]);
+        var tailLevel = tail is null ? null : LevelNode(backlight["tail_level"]);
         // 分区为空但独立灯珠有颜色 ⇒ 仍是有效档案（见 Parse 的说明：NLZE 那类无分区机身）
         if (zones.Count == 0 && logo is null && tail is null) return null;
 
-        return new BacklightProfile(lvl, effect, zones.ToArray(), logo, tail, logoEffect, tailEffect);
+        return new BacklightProfile(lvl, effect, zones.ToArray(), logo, tail, logoEffect, tailEffect,
+                                    logoLevel, tailLevel);
     }
 
     /// <summary>
@@ -255,6 +280,8 @@ public static class BacklightModes
             Tail = hasTail ? new[] { 255, 255, 255 } : null,
             LogoEffect = hasLogo ? 1 : null,
             TailEffect = hasTail ? 1 : null,
+            LogoLevel = null,
+            TailLevel = null,
         };
     }
 
@@ -282,6 +309,9 @@ public static class BacklightModes
         // 灯效同理：只有用户单独给这一路设过才写这个键（没设过 = 跟键盘那一档）
         if (p.Logo is not null && p.LogoEffect is { } le) root["logo_effect"] = le;
         if (p.Tail is not null && p.TailEffect is { } te) root["tail_effect"] = te;
+        // 每颗灯自己的亮度同理：设过才写，没设过 = 跟键盘那一档
+        if (p.Logo is not null && p.LogoLevel is { } ll) root["logo_level"] = ll;
+        if (p.Tail is not null && p.TailLevel is { } tl) root["tail_level"] = tl;
         return root;
     }
 
@@ -330,6 +360,10 @@ public static class BacklightModes
         else backlight.Remove("logo_effect");
         if (p.Tail is not null && p.TailEffect is { } te) backlight["tail_effect"] = te;
         else backlight.Remove("tail_effect");
+        if (p.Logo is not null && p.LogoLevel is { } ll) backlight["logo_level"] = ll;
+        else backlight.Remove("logo_level");
+        if (p.Tail is not null && p.TailLevel is { } tl) backlight["tail_level"] = tl;
+        else backlight.Remove("tail_level");
         return zones.Count;
     }
 
@@ -340,6 +374,7 @@ public static class BacklightModes
         if (a.Level != b.Level || a.Effect != b.Effect) return false;
         if (!SameRgb(a.Logo, b.Logo) || !SameRgb(a.Tail, b.Tail)) return false;
         if (a.LogoEffect != b.LogoEffect || a.TailEffect != b.TailEffect) return false;
+        if (a.LogoLevel != b.LogoLevel || a.TailLevel != b.TailLevel) return false;
         if (a.Zones.Length != b.Zones.Length) return false;
 
         // 逐条一一配对（顺序无关，重复地址也要各自匹配一条）：只单向查找且不放掉已匹配的
@@ -413,6 +448,10 @@ public static class BacklightModes
     /// <summary>`logo_effect` / `tail_effect` → 钳到 0~15 的灯效码；不是数字 ⇒ null（= 跟键盘那一档）。</summary>
     private static int? EffectNode(JsonNode? node)
         => NumOf(node) is { } v ? ClampInt(v, 1, 0, 15) : null;
+
+    /// <summary>`logo_level` / `tail_level` → 钳到 0~2 的亮度档；不是数字 ⇒ null（= 跟键盘那一档）。</summary>
+    private static int? LevelNode(JsonNode? node)
+        => NumOf(node) is { } v ? ClampBound("backlight_level", v, 2) : null;
 
     /// <summary>
     /// 数字节点 → 指定区间的整数。**先在 double 空间钳位再取整**：配置是手改的，

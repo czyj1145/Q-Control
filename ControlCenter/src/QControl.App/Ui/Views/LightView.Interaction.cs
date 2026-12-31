@@ -27,6 +27,7 @@ public partial class LightView
             SyncPreview();
             RenderEffectSelection();
             RenderExtras();
+            RenderLevel(ActiveLevel);
             return;
         }
         if (sender is not CardButton { Tag: int index }) return;
@@ -50,6 +51,7 @@ public partial class LightView
         SyncPreview();
         RenderEffectSelection();
         RenderExtras();
+        RenderLevel(ActiveLevel);
     }
 
     /// <summary>点 Logo / 尾灯色块：色盘接下来改这一路，不写 EC（真正调色才写）。</summary>
@@ -61,6 +63,7 @@ public partial class LightView
         SyncPreview();
         RenderEffectSelection();
         RenderExtras();
+        RenderLevel(ActiveLevel);
     }
 
     private void Effect_Click(object sender, RoutedEventArgs e)
@@ -341,9 +344,20 @@ public partial class LightView
     private void Bright_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppress) return;
-        _level = (int)Math.Round(BrightSlider.Value);
+        var value = (int)Math.Round(BrightSlider.Value);
         _lightingSurface.Sync();
-        BrightValue.Text = _level switch { 0 => Loc.T("关闭"), 1 => "50%", _ => "100%" };
+        BrightValue.Text = value switch { 0 => Loc.T("关闭"), 1 => "50%", _ => "100%" };
+
+        if (_activeExtra is { } name)
+        {
+            // 正在编辑 Logo / 尾灯：改的是这一颗自己的档位，键盘档不动
+            _extraLevels[name] = value;
+            _levelWant = null;
+            ScheduleBrightWrite();
+            return;
+        }
+
+        _level = value;
         if (EditingLive && _level > 0) _lastLevel = _level;
 
         // ⚠️ **立刻**占住"待确认"窗口，不能等 ApplyAsync（它 180ms 后才跑）。
@@ -379,6 +393,12 @@ public partial class LightView
             // 上一次写还没回来：别把这一格的拖动丢掉，忙完再提交一次
             //（与关于页触发温度滑块的 debounce 同一个处理）。
             _brightTimer?.Start();
+            return;
+        }
+        if (_activeExtra is { } name)
+        {
+            // 只写点名的那颗灯（带它自己的档位），键盘三区与另一颗灯不碰
+            _ = ApplyLightsAsync(Loc.T($"背光档位 {ActiveLevel}"), name);
             return;
         }
         _ = ApplyAsync(Loc.T($"背光档位 {_level}"), force: true);
@@ -650,6 +670,8 @@ public partial class LightView
         foreach (var name in _extraColors.Keys.ToList()) _extraKnown.Add(name);
         // 灯效也回常亮（每颗灯自己的那份一起清成 1，别留下别的档的呼吸/循环）
         foreach (var name in _extraColors.Keys.ToList()) _extraEffects[name] = 1;
+        // 亮度也回 100%（灯珠各自的档位一起清掉）
+        foreach (var name in _extraColors.Keys.ToList()) _extraLevels[name] = 2;
         _effect = 1;
         _level = 2;
         _lastLevel = 2;

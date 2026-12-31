@@ -247,6 +247,10 @@ internal static partial class PostHandlers
         if (body[name + "_effect"] is JsonNode reqEff) target[name + "_effect"] = reqEff.DeepClone();
         else if (st.Model.Get("backlight", name + "_effect") is JsonNode savedEff)
             target[name + "_effect"] = savedEff.DeepClone();
+        // 每颗灯自己的亮度档同理：请求给了用请求的，没给沿用配置里的（都没有 = 跟键盘那一档）
+        if (body[name + "_level"] is JsonNode reqLv) target[name + "_level"] = reqLv.DeepClone();
+        else if (st.Model.Get("backlight", name + "_level") is JsonNode savedLv)
+            target[name + "_level"] = savedLv.DeepClone();
         return true;
     }
 
@@ -352,6 +356,7 @@ internal static partial class PostHandlers
         {
             if (body[name] is JsonArray given) draft[name] = given.DeepClone();
             if (body[name + "_effect"] is JsonNode givenEff) draft[name + "_effect"] = givenEff.DeepClone();
+            if (body[name + "_level"] is JsonNode givenLv) draft[name + "_level"] = givenLv.DeepClone();
         }
 
         var profile = BacklightModes.Parse(draft, maxZones);

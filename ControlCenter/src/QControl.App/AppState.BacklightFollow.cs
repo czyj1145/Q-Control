@@ -874,6 +874,8 @@ public sealed partial class AppState
         {
             if (RgbOf(body[name]) is not { } rgb) continue;
             var eff = EffectIn(body[name + "_effect"]) ?? kbEffect;
+            // 每颗灯自己的亮度（`logo_level` / `tail_level`），没给才退回键盘那一档
+            var lvl = LevelIn(body[name + "_level"]) ?? level;
 
             // 流光溢彩只走键盘：原厂切到它时对 Logo / 尾灯**一个字节都不发**（3.0.0.12 里是
             // `if (LEDMode != 7)` 那一句），独立灯珠停在上一帧的颜色。照抄这个边界，
@@ -884,10 +886,10 @@ public sealed partial class AppState
                 continue;
             }
 
-            if (!force && _ec.AlreadyApplied(addr, rgb[0], rgb[1], rgb[2], level, eff))
+            if (!force && _ec.AlreadyApplied(addr, rgb[0], rgb[1], rgb[2], lvl, eff))
                 continue;                                   // EC 里已经是这个颜色，别再发
 
-            _ec.SetBacklight(level, rgb[0], rgb[1], rgb[2], addr, eff);
+            _ec.SetBacklight(lvl, rgb[0], rgb[1], rgb[2], addr, eff);
         }
 
         if (skipped.Count > 0)
@@ -906,6 +908,10 @@ public sealed partial class AppState
     /// <summary>`logo_effect` / `tail_effect` → 钳到 0~15 的灯效码；不是数字 ⇒ null（跟键盘那一档）。</summary>
     private static int? EffectIn(JsonNode? node)
         => Bounds.TryToDouble(node, out var v) ? (int)Math.Clamp(Math.Round(v), 0, 15) : null;
+
+    /// <summary>`logo_level` / `tail_level` → 钳到 0~2 的亮度档；不是数字 ⇒ null（跟键盘那一档）。</summary>
+    private static int? LevelIn(JsonNode? node)
+        => Bounds.TryToDouble(node, out var v) ? (int)Math.Clamp(Math.Round(v), 0, 2) : null;
 
     /// <summary>
     /// 没显式给灯效时，EC 会按 `presets.backlight.effect` 补 —— 这里必须用**同一个**口径，
@@ -1037,11 +1043,13 @@ public sealed partial class AppState
             {
                 extras["logo"] = new JsonArray(logo[0], logo[1], logo[2]);
                 extras["logo_effect"] = BacklightModes.EffectOf(profile, "logo");
+                extras["logo_level"] = BacklightModes.LevelOf(profile, "logo");
             }
             if (profile.Tail is { } tail)
             {
                 extras["tail"] = new JsonArray(tail[0], tail[1], tail[2]);
                 extras["tail_effect"] = BacklightModes.EffectOf(profile, "tail");
+                extras["tail_level"] = BacklightModes.LevelOf(profile, "tail");
             }
             ApplyExtraLights(extras, profile.Level, profile.Effect);
 
@@ -1240,7 +1248,9 @@ public sealed partial class AppState
         var profile = new BacklightProfile(seeded.Level, seeded.Effect, zones,
             logo, tail,
             logo is null ? null : current.LogoEffect,
-            tail is null ? null : current.TailEffect);
+            tail is null ? null : current.TailEffect,
+            logo is null ? null : current.LogoLevel,
+            tail is null ? null : current.TailLevel);
 
         Console.WriteLine(Loc.T($"[light/oem] 「{BacklightModes.Label(key)}」档我们这边没有档案，")
                           + Loc.T($"用原厂注册表里的配色补上（灯效 {profile.Effect} / 档位 {profile.Level} / ")
@@ -1400,7 +1410,7 @@ public sealed partial class AppState
     /// 所以重写档案时必须连旧键一起清掉，否则这一档会悄悄沿用上一档的灯效。
     /// </remarks>
     private static readonly string[] ProfileKeys =
-        ["effect", "level", "zones", "logo", "tail", "logo_effect", "tail_effect"];
+        ["effect", "level", "zones", "logo", "tail", "logo_effect", "tail_effect", "logo_level", "tail_level"];
 
     /// <summary>把一份档案整块写进 `perf.modes[档].light`，与风扇曲线同一个家；custom 不会创建风扇档。</summary>
     /// <remarks>

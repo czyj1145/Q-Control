@@ -140,6 +140,17 @@ public partial class LightView : UserControl
     private readonly Dictionary<string, long> _extraEffects = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// 每颗独立灯珠**自己**的亮度档（`presets.backlight.logo_level / tail_level`）。
+    /// 没记过 = 跟键盘那一档（老配置行为不变）。`0x0100` 每条命令自带 `dt3d`，EC 按地址记档位。
+    /// </summary>
+    private readonly Dictionary<string, int> _extraLevels = new(StringComparer.Ordinal);
+
+    /// <summary>亮度滑块当前指向的档位：编辑键盘时是键盘档，编辑灯珠时是那颗灯自己的档。</summary>
+    private int ActiveLevel => _activeExtra is { } name && _extraLevels.TryGetValue(name, out var lv)
+        ? Math.Clamp(lv, 0, 2)
+        : _level;
+
+    /// <summary>
     /// 无分区机型（只有亮度）把 Logo / 尾灯摆成左上方那排 tab —— 与三区机型的 A/B/C 同一个位置、
     /// 同一种样式（原厂界面也是这么排的，2026-12-02 用户给的原厂截图）。
     /// </summary>
@@ -319,6 +330,8 @@ public partial class LightView : UserControl
                     // 否则后端拿 7 下发会按原厂边界整颗跳过，灯珠颜色就留在旧值上。
                     if (_extraEffects.TryGetValue(name, out var eff)) body[name + "_effect"] = eff;
                     else if (_syncAll || syncAll) body[name + "_effect"] = EffectForLight(name);
+                    // 每颗灯自己的亮度档：设过才带（没设过由后端沿用键盘那一档）
+                    if (_extraLevels.TryGetValue(name, out var lv)) body[name + "_level"] = lv;
                 }
             // 告诉后端这一笔算**哪一档**的改动：
             // 用户在办公档页面里调色、而系统正跑游戏档时，这笔要记进办公档的档案。
@@ -389,6 +402,7 @@ public partial class LightView : UserControl
             _extraEffects[name] = eff;
             body[name] = new JsonArray(rgb[0], rgb[1], rgb[2]);
             body[name + "_effect"] = eff;
+            if (_extraLevels.TryGetValue(name, out var lv)) body[name + "_level"] = lv;
             count++;
         }
         if (count == 0) return false;

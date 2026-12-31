@@ -114,6 +114,28 @@ public class OemLedFormatTests
         Assert.Equal("120000FF", fallback[1]);
     }
 
+    /// <summary>
+    /// 每颗灯自己的亮度档逐段拼进 dt3d：键盘用键盘那一档，Logo / 尾灯用自己的；
+    /// 没单独设过才退回键盘那一档。
+    /// </summary>
+    [Fact]
+    public void Build_每段用各自的亮度档()
+    {
+        var p = new BacklightProfile(2, 1,
+            [(5, [0, 255, 255]), (4, [0, 255, 255]), (3, [0, 255, 255])],
+            [255, 0, 0], [0, 0, 255], LogoEffect: 1, TailEffect: 3, LogoLevel: 1, TailLevel: 0);
+
+        var s = OemLedFormat.Build(null, p).Split(';');
+
+        Assert.Equal("11FF0000", s[0]);   // LOGO：灯效 1 / 自己的亮度 1
+        Assert.Equal("300000FF", s[1]);   // 尾灯：灯效 3 / 自己的亮度 0
+        Assert.Equal("1200FFFF", s[2]);   // 键盘：亮度 2
+
+        // 尾灯没单独设过亮度 ⇒ 跟键盘那一档（2）
+        var fallback = OemLedFormat.Build(null, p with { TailLevel = null }).Split(';');
+        Assert.Equal("320000FF", fallback[1]);
+    }
+
     [Fact]
     public void Build_值比五段短或为空时补原厂默认白()
     {

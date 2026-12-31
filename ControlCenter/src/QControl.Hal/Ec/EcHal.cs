@@ -1986,18 +1986,13 @@ public sealed class EcHal : IDisposable
     ///    失真时表现为"某个区不跟着变"，点一次「全部同色」/「恢复默认」（`force`）就能刷回来 ——
     ///    这比"每次都闪三下"划算。`WriteBacklightLevel`（自动熄灯恢复）也走无条件全写。
     /// </summary>
-    private readonly Dictionary<int, int> _ecZoneColor = new();
-    private int _ecZoneLevel = -1;
-    private int _ecZoneEffect = -1;
+    /// <summary>某地址上次成功写入的 (颜色, 亮度, 灯效) —— 按地址各记一份，各路灯可不同档位。</summary>
+    private readonly Dictionary<int, (int Color, int Level, int Effect)> _ecZoneColor = new();
 
     private void RememberZone(int addr, int r, int g, int b, int level, int effect)
     {
         lock (_ecZoneColor)
-        {
-            _ecZoneColor[addr] = (r << 16) | (g << 8) | b;
-            _ecZoneLevel = level;
-            _ecZoneEffect = effect;
-        }
+            _ecZoneColor[addr] = ((r << 16) | (g << 8) | b, level, effect);
     }
 
     /// <summary>分区颜色补齐成三元组（协议里缺色按白色，与 SetBacklight 的兜底一致）。</summary>
@@ -2013,11 +2008,7 @@ public sealed class EcHal : IDisposable
     private void ForgetZones()
     {
         lock (_ecZoneColor)
-        {
             _ecZoneColor.Clear();
-            _ecZoneLevel = -1;
-            _ecZoneEffect = -1;
-        }
     }
 
     /// <summary>
@@ -2039,10 +2030,10 @@ public sealed class EcHal : IDisposable
     public bool AlreadyApplied(int addr, int r, int g, int b, int level, int effect)
     {
         lock (_ecZoneColor)
-            return _ecZoneLevel == level
-                   && _ecZoneEffect == effect
-                   && _ecZoneColor.TryGetValue(addr, out var prev)
-                   && prev == ((r << 16) | (g << 8) | b);
+            return _ecZoneColor.TryGetValue(addr, out var prev)
+                   && prev.Level == level
+                   && prev.Effect == effect
+                   && prev.Color == ((r << 16) | (g << 8) | b);
     }
 
     /// <summary>
@@ -2090,8 +2081,10 @@ public sealed class EcHal : IDisposable
             {
                 lock (_ecZoneColor)
                 {
-                    already = lvl == _ecZoneLevel && eff == _ecZoneEffect
-                              && list.All(z => _ecZoneColor.TryGetValue(z.Addr, out var p) && p == packed);
+                    already = list.All(z => _ecZoneColor.TryGetValue(z.Addr, out var prev)
+                                            && prev.Color == packed
+                                            && prev.Level == lvl
+                                            && prev.Effect == eff);
                 }
             }
             if (!already) work.Add((trunkAddr, uniformColor!));
@@ -2108,11 +2101,11 @@ public sealed class EcHal : IDisposable
             // 只有"同一档位/灯效、只是某个区换了颜色"才允许按区跳过。
             lock (_ecZoneColor)
             {
-                var envelopeSame = lvl == _ecZoneLevel && eff == _ecZoneEffect;
                 foreach (var (addr, rgb) in list)
                 {
                     var c = Normalize(rgb);
-                    if (envelopeSame && _ecZoneColor.TryGetValue(addr, out var prev) && prev == Pack(c))
+                    if (_ecZoneColor.TryGetValue(addr, out var prev)
+                        && prev.Level == lvl && prev.Effect == eff && prev.Color == Pack(c))
                         continue;
                     work.Add((addr, c));
                 }

@@ -466,6 +466,9 @@ public sealed partial class AppState
             if (_model.Get("backlight", name) is JsonArray saved) extras[name] = saved.DeepClone();
             // 这一路自己的灯效也要带上：亮/灭只是档位变化，不该把它顺手改成键盘那一档的灯效
             if (_model.Get("backlight", name + "_effect") is JsonNode eff) extras[name + "_effect"] = eff.DeepClone();
+            // 每颗灯自己的亮度档也带上：熄灯（level=0）时统一写 0，恢复时各回各的档
+            if (level > 0 && _model.Get("backlight", name + "_level") is JsonNode ownLv)
+                extras[name + "_level"] = ownLv.DeepClone();
         }
 
         try

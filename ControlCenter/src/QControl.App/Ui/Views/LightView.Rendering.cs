@@ -85,14 +85,14 @@ public partial class LightView
         // 用户也就永远看不到"这一档记的是 50%"（2026-11-19 报的"亮度还是统一的"）。
         if (!EditingLive)
         {
-            RenderLevel(_level);
+            RenderLevel(_activeExtra is null ? _level : ActiveLevel);
             return;
         }
 
         // 灯光总开关关着：EC 亮度被锁成 0 是总开关的结果，不能拿它覆盖记忆档位。
         if (!_power)
         {
-            RenderLevel(_level);
+            RenderLevel(_activeExtra is null ? _level : ActiveLevel);
             return;
         }
 
@@ -113,7 +113,7 @@ public partial class LightView
             }
         }
 
-        RenderLevel(level);
+        RenderLevel(_activeExtra is null ? level : ActiveLevel);
     }
 
     /// <summary>首帧：颜色 / 灯效 / 分区 / 联动开关从 presets 恢复一次（之后不覆盖用户正在调的值）。</summary>
@@ -137,6 +137,7 @@ public partial class LightView
             _extraTabs.Clear();
             _extraColors.Clear();
             _extraEffects.Clear();
+            _extraLevels.Clear();
             _extraKnown.Clear();
             TabsHost.Children.Clear();
             BuildTabs();
@@ -165,7 +166,7 @@ public partial class LightView
         {
             _level = Math.Clamp((int)savedLevel, 0, 2);
             _levelWant = null;
-            RenderLevel(_level);
+            RenderLevel(_activeExtra is null ? _level : ActiveLevel);
         }
 
         // 独立灯珠：档案里没记过就摆白色**占位** —— EC 读不回它现在的颜色。
@@ -181,7 +182,13 @@ public partial class LightView
             // 这一路自己的灯效（没记过 ⇒ 移除条目，表示"跟键盘那一档"）
             if ((name == "logo" ? saved.LogoEffect : saved.TailEffect) is { } ownEff) _extraEffects[name] = ownEff;
             else _extraEffects.Remove(name);
+
+            // 这一路自己的亮度档（没记过 ⇒ 移除条目，表示"跟键盘那一档"）
+            if ((name == "logo" ? saved.LogoLevel : saved.TailLevel) is { } ownLevel)
+                _extraLevels[name] = Math.Clamp((int)ownLevel, 0, 2);
+            else _extraLevels.Remove(name);
         }
+        if (_activeExtra is not null) RenderLevel(ActiveLevel);
 
         _suppress = true;
         RenderEffectSelection();

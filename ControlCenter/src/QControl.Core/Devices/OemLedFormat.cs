@@ -59,25 +59,31 @@ public static class OemLedFormat
 
         var zones = profile.Zones.OrderByDescending(z => z.Addr).ToList();
 
-        // dt3d 是**每条命令自己的**：亮度全机共用，灯效按地址各记一份 ⇒ 逐段拼。
-        string Hex(int[] rgb, int effect)
-            => $"{(byte)(((effect & 0x0F) << 4) | (profile.Level & 0x0F)):X2}{rgb[0]:X2}{rgb[1]:X2}{rgb[2]:X2}";
-        string HexKb(int[] rgb) => Hex(rgb, profile.Effect);
+        // dt3d 是**每条命令自己的**：灯效与亮度按地址各记一份（每段各存各的 dt3d）⇒ 逐段拼。
+        string Hex(int[] rgb, int effect, int level)
+            => $"{(byte)(((effect & 0x0F) << 4) | (level & 0x0F)):X2}{rgb[0]:X2}{rgb[1]:X2}{rgb[2]:X2}";
+        string HexKb(int[] rgb) => Hex(rgb, profile.Effect, profile.Level);
 
         // 键盘没有分区的机型（ZERO NLZE 退路）：只有段 1（LOGO）与段 2（TRUNK/尾灯）可写，
         // 键盘三段原样保留 —— 那三条在这台机器上没有对应的灯。
         if (zones.Count == 0)
         {
-            if (profile.Logo is { } onlyLogo) slot[LogoSlot] = Hex(onlyLogo, BacklightModes.EffectOf(profile, "logo"));
-            if (profile.Tail is { } onlyTail) slot[TrunkSlot] = Hex(onlyTail, BacklightModes.EffectOf(profile, "tail"));
+            if (profile.Logo is { } onlyLogo)
+                slot[LogoSlot] = Hex(onlyLogo, BacklightModes.EffectOf(profile, "logo"),
+                                     BacklightModes.LevelOf(profile, "logo"));
+            if (profile.Tail is { } onlyTail)
+                slot[TrunkSlot] = Hex(onlyTail, BacklightModes.EffectOf(profile, "tail"),
+                                      BacklightModes.LevelOf(profile, "tail"));
             return string.Join(';', slot);
         }
 
         slot[1] = profile.Tail is { } tail
-            ? Hex(tail, BacklightModes.EffectOf(profile, "tail"))   // 真有尾灯：它自己的颜色，不跟键盘
+            ? Hex(tail, BacklightModes.EffectOf(profile, "tail"),
+                  BacklightModes.LevelOf(profile, "tail"))          // 真有尾灯：它自己的颜色，不跟键盘
             : HexKb(zones[0].Rgb);                                  // 没有尾灯：段 2 = 整条灯带，跟主色
         if (profile.Logo is { } logo)                           // 没有就保留原厂 LOGO 段
-            slot[0] = Hex(logo, BacklightModes.EffectOf(profile, "logo"));
+            slot[0] = Hex(logo, BacklightModes.EffectOf(profile, "logo"),
+                          BacklightModes.LevelOf(profile, "logo"));
 
         for (var i = 0; i < 3; i++)
             slot[2 + i] = HexKb(zones[Math.Min(i, zones.Count - 1)].Rgb);

@@ -263,7 +263,7 @@ public partial class LightView
         var target = BacklightLink.VisibleSwitch(_activeExtra, zones, lights);
         var showKb = target == LinkTarget.Keyboard;
         var showLight = target == LinkTarget.ExtraLights;
-        // 全同步只在同时声明且可调色的 Logo 灯 + 尾灯都在时提供（缺一颗不摆）
+        // 全同步在声明了可调色的 Logo 灯或尾灯（键盘 + 任一颗独立灯珠）时提供
         var showAll = BacklightLink.ShowSyncAll(_lighting.Extras.ContainsKey("logo"),
                                                 _lighting.Extras.ContainsKey("tail"));
 

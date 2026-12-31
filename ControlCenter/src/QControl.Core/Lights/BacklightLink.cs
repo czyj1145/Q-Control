@@ -13,11 +13,11 @@ public static class BacklightLink
             : (lights > 1 ? LinkTarget.ExtraLights : LinkTarget.None);
 
     /// <summary>
-    /// 「神光同步」全同步总开关是否显示：仅当机型同时具备可调色的 Logo 灯（地址 8）与尾灯（地址 7）时显示。
-    /// 只有一路、缺任意一颗或没有独立灯珠的机器不提供全同步；开启后调任意一路颜色，
-    /// 键盘分区与这两颗灯一起变。
+    /// 「神光同步」全同步总开关是否显示：机型具备可调色的 Logo 灯（地址 8）**或**尾灯（地址 7）
+    /// 即显示 —— 键盘与任一颗独立灯珠都能组成全同步。两路独立灯珠都没有的机器不提供。
+    /// 开启后调任意一路颜色，键盘分区与存在的独立灯珠一起变。
     /// </summary>
-    public static bool ShowSyncAll(bool hasLogo, bool hasTail) => hasLogo && hasTail;
+    public static bool ShowSyncAll(bool hasLogo, bool hasTail) => hasLogo || hasTail;
 
     public static long ActiveEffect(string? extra, long keyboard, IReadOnlyDictionary<string, long> effects)
         => extra is null ? keyboard : effects.TryGetValue(extra, out var own) ? own
