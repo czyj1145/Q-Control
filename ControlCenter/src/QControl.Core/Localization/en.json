@@ -2170,6 +2170,7 @@
     "[perf] 开机快照跳过：机型档案已记录固件墙 {0} / {1} W": "[perf] boot snapshot skipped: profile already records firmware limits {0} / {1} W",
     "（作者实测值优先于本机观测）": " (author-measured values take priority over local observation)",
     "[perf] 开机快照跳过：ThrottleStop 正在运行，此刻 MSR 里是它的设定、不是固件墙": "[perf] boot snapshot skipped: ThrottleStop is running; MSR holds its settings, not firmware limits",
+    "[perf] 开机快照跳过：Intel XTU 正在运行，此刻 MSR 里是它的设定、不是固件墙": "[perf] boot snapshot skipped: Intel XTU is running; MSR holds its settings, not firmware limits",
     "[perf] 开机快照跳过：读不到 MSR 0x610（没提权 / 模块不可用）": "[perf] boot snapshot skipped: cannot read MSR 0x610 (not elevated / module unavailable)",
     "[perf] 开机快照跳过：读到的 {0} / {1} W 不合理": "[perf] boot snapshot skipped: read {0} / {1} W is unreasonable",
     "[perf] 开机快照失败（不影响运行）：{0}": "[perf] boot snapshot failed (does not affect operation): {0}",

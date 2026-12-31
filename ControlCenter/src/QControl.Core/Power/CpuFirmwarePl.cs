@@ -70,6 +70,11 @@ public static class CpuFirmwarePl
     /// 写成这一档的动态值，切到更高档位后 MSR 就会变成新的瓶颈。取 max 可保证这次交回
     /// 不会比之前更严；本机狂暴档动态值恰是 110/157，与静态基线一致，其余档也只会交回 110/157。
     /// </para>
+    /// <para>
+    /// ⚠️ 这个方法只用于**缺完整固件墙**的兜底，且调用方必须先用 <see cref="FirmwarePl2Cap"/>
+    /// 把当前 MSR 封顶在固件 PL2 以内 —— 当前 MSR 本身可能是用户或外部工具设的高墙，
+    /// 无条件取上包会把异常高墙固化成"固件墙"（见 <see cref="RestoreTarget"/>）。
+    /// </para>
     /// </summary>
     public static (int Pl1, int Pl2)? RestorePair((int Pl1, int Pl2) dynamic,
                                                   (int Pl1, int Pl2)? currentMsr)
@@ -78,6 +83,42 @@ public static class CpuFirmwarePl
         var pl1 = Math.Max(dynamic.Pl1, currentMsr?.Pl1 ?? 0);
         var pl2 = Math.Max(Math.Max(dynamic.Pl2, currentMsr?.Pl2 ?? 0), pl1);
         return IsPlausible(pl1, pl2) ? (pl1, pl2) : null;
+    }
+
+    /// <summary>
+    /// 关闭配置 / 恢复出厂时真正交回固件的一对墙。
+    ///
+    /// <para>
+    /// 当前 MSR **不是固件证据**：它可能是用户调高、或外部工具留下的值。把它纳入上包会导致
+    /// 「交回固件」反而把 300/350 W 这类异常高墙写回 0x610（已知完整固件墙 110/157 W 时尤其危险）。
+    /// 所以：
+    /// <list type="number">
+    /// <item>完整固件墙（档案 / 开机观测）与当刻 DPTF 动态墙都是固件侧证据，取两者上包；</item>
+    /// <item>缺完整固件墙时，才允许当前 MSR 参与上包（避免低档位交回把 MSR 钉成新瓶颈），
+    ///   但必须不超过 <paramref name="firmwarePl2Cap"/> —— MCHBAR 的固件 PL2 与档位无关，
+    ///   是本机固件上限的可信依据；超过它说明那不是固件值，直接忽略。</item>
+    /// </list>
+    /// </para>
+    /// </summary>
+    public static (int Pl1, int Pl2)? RestoreTarget(
+        (int Pl1, int Pl2)? full,
+        (int Pl1, int Pl2)? dynamic,
+        (int Pl1, int Pl2)? currentMsr,
+        int? firmwarePl2Cap)
+    {
+        if (full is { } f)
+            return dynamic is { } d ? RestorePair(f, d) : IsPlausible(f.Pl1, f.Pl2) ? f : null;
+
+        if (dynamic is not { } dyn) return null;
+
+        // 没有固件 PL2 上限证据时，只允许当前 MSR 不超过动态墙自身，绝不无条件抬到高值。
+        var cap = firmwarePl2Cap is { } c && IsPlausible(c, c) ? c : dyn.Pl2;
+        var safeNow = currentMsr is { } m
+                      && IsPlausible(m.Pl1, m.Pl2)
+                      && m.Pl1 <= cap && m.Pl2 <= cap
+            ? m
+            : ((int Pl1, int Pl2)?)null;
+        return RestorePair(dyn, safeNow);
     }
 
     /// <summary>

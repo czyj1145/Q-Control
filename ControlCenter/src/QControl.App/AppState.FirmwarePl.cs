@@ -15,8 +15,8 @@ namespace QControl.App;
 /// ⚠️ 采集条件（缺一不可，别放宽）：
 ///   ① 本次开机的第一次启动（判据见 <see cref="BootSession.IsFresh"/>：uptime 回退 = 机器重启过，
 ///      这样才能覆盖"开机后过一会儿才登录"的人）；
-///   ② 这一拍没有别的程序在写它 —— ThrottleStop 在跑就跳过（它守着同一批 MSR，
-///      开机那一刻寄存器里是它的 profile，抄下来就成了"我们的固件墙"）；
+///   ② 这一拍没有别的程序在写它 —— ThrottleStop / Intel XTU 在跑就跳过（它们守着同一批 MSR，
+///      开机那一刻寄存器里是它们的 profile，抄下来就成了"我们的固件墙"）；
 ///   ③ 机型档案里**没有** `power.firmware_pl` —— 作者实测值永远优先；
 ///   ④ 交流供电（明确电池供电时跳过：固件可能按电池策略压低墙，不能记成机器级基线；
 ///      供电状态读不出来不挡）。
@@ -131,14 +131,13 @@ public sealed partial class AppState
     }
 
     /// <summary>
-    /// 关闭 CPU 配置 / 恢复出厂时交回固件侧的一对墙：从完整固件墙、当刻 MCHBAR 动态墙、
-    /// 当前 MSR 三者逐项取上包（见 <see cref="CpuFirmwarePl.RestorePair"/>）。
+    /// 关闭 CPU 配置 / 恢复出厂时交回固件侧的一对墙（见 <see cref="CpuFirmwarePl.RestoreTarget"/>）。
     ///
     /// <para>
-    /// 为什么取上包而不是简单写回开机快照：本机 BIOS 开机写进 `0x610` 的值与档位无关，
-    /// 但别的机型可能按开机档位写 —— 若开机正好在办公档，快照就是低档值，直接写回会把
-    /// MSR 钉成切到高档位后的新瓶颈。取三者上包后，MSR 永远不低于固件基线与当刻 DPTF 上限，
-    /// 实际限制始终由固件/DPTF 中更严的一方决定，不必等一次干净开机。
+    /// 只从固件侧证据取上包：完整固件墙与当刻 MCHBAR 动态墙。当前 MSR 可能是用户或外部工具
+    /// 设的高墙，绝不能无条件纳入上包，否则"交回固件"反而会把异常高墙固化进 `0x610`。
+    /// 缺完整固件墙时，才允许当前 MSR 在不超过 MCHBAR 固件 PL2 的范围内参与上包，
+    /// 避免低档位交回把 MSR 钉成新瓶颈。
     /// </para>
     /// <para>
     /// ⚠️ 动态值只作这一刻的交回目标，**不写进 stock-pl.json 冒充固件墙观测** ——
@@ -154,18 +153,11 @@ public sealed partial class AppState
                   && CpuFirmwarePl.IsPlausible(l.Pl1Watts, l.Pl2Watts)
             ? (l.Pl1Watts, l.Pl2Watts)
             : ((int Pl1, int Pl2)?)null;
-        var basePair = full ?? dyn;
-        if (basePair is null) return null;
-
         var now = QControl.Hal.Msr.PkgPowerLimitMsr.Read();
-        // 当前 MSR 读坏 / 不合理时不要连累交回目标：忽略它，用固件基线 / 动态墙交回。
         var nowPair = now is { } m && CpuFirmwarePl.IsPlausible(m.Pl1Watts, m.Pl2Watts)
             ? (m.Pl1Watts, m.Pl2Watts)
             : ((int Pl1, int Pl2)?)null;
-        var raised = dyn is { } d
-            ? CpuFirmwarePl.RestorePair(basePair.Value, d)
-            : basePair;
-        return raised is { } r ? CpuFirmwarePl.RestorePair(r, nowPair) : null;
+        return CpuFirmwarePl.RestoreTarget(full, dyn, nowPair, live?.Pl2Watts);
     }
 
     /// <summary>采一次 MCHBAR 固件 PL2 并记进 stock-pl.json（只记观测，不写硬件）。</summary>
@@ -302,6 +294,12 @@ public sealed partial class AppState
             if (QControl.Hal.Msr.ThrottleStopGuard.IsRunning())
             {
                 Console.WriteLine(Loc.T("[perf] 开机快照跳过：ThrottleStop 正在运行，此刻 MSR 里是它的设定、不是固件墙"));
+                return;
+            }
+
+            if (QControl.Hal.Msr.XtuGuard.IsRunning())
+            {
+                Console.WriteLine(Loc.T("[perf] 开机快照跳过：Intel XTU 正在运行，此刻 MSR 里是它的设定、不是固件墙"));
                 return;
             }
 

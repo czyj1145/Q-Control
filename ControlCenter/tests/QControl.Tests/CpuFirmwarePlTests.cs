@@ -138,6 +138,48 @@ public class CpuFirmwarePlTests
         Assert.Null(CpuFirmwarePl.RestorePair((110, 157), (110, 500)));
     }
 
+    // ---------------- 交回目标：当前 MSR 不是固件证据 ----------------
+
+    [Fact]
+    public void 有完整固件墙时不把异常高的当前MSR固化成固件墙()
+    {
+        // 用户或外部工具把 MSR 抬到 300/350 W：交回固件必须回到 110/157，而不是照抄高墙
+        Assert.Equal((110, 157),
+            CpuFirmwarePl.RestoreTarget((110, 157), (110, 157), (300, 350), 157));
+        // 低档位下也不会被动态墙钉低
+        Assert.Equal((110, 157),
+            CpuFirmwarePl.RestoreTarget((110, 157), (35, 110), (300, 350), 157));
+    }
+
+    [Fact]
+    public void 完整固件墙偏低时由当刻动态墙抬回上限()
+    {
+        // 旧存档来自电池 / 低档开机（55/110），当刻 DPTF 狂暴档 110/157 ⇒ 交回 110/157
+        Assert.Equal((110, 157),
+            CpuFirmwarePl.RestoreTarget((55, 110), (110, 157), (80, 80), 157));
+        // 动态墙读不到时按已知完整墙交回，不拿当前 MSR 抬
+        Assert.Equal((55, 110),
+            CpuFirmwarePl.RestoreTarget((55, 110), null, (110, 157), 157));
+    }
+
+    [Fact]
+    public void 缺完整墙时当前MSR只在固件PL2封顶内参与上包()
+    {
+        // 办公档动态 35/110、MSR 还留着高档交回的 110/157，固件 PL2 = 157 ⇒ 不钉成 35 W
+        Assert.Equal((110, 157),
+            CpuFirmwarePl.RestoreTarget(null, (35, 110), (110, 157), 157));
+        // 外部工具设的 300/350 超过固件 PL2 ⇒ 忽略，只按动态墙交回
+        Assert.Equal((35, 110),
+            CpuFirmwarePl.RestoreTarget(null, (35, 110), (300, 350), 157));
+        // 读不到固件 PL2 上限时，同样不放行超过动态墙自身的高 MSR
+        Assert.Equal((35, 110),
+            CpuFirmwarePl.RestoreTarget(null, (35, 110), (110, 157), null));
+    }
+
+    [Fact]
+    public void 固件侧都没有依据时交回目标为空()
+        => Assert.Null(CpuFirmwarePl.RestoreTarget(null, null, (110, 157), 157));
+
     // ---------------- 复位默认值不得把低档配置抬高 ----------------
 
     [Fact]

@@ -739,7 +739,10 @@ public sealed partial class AppState
         public bool StillApplied(string key)
         {
             if (_s.IsAmdPlatform) return _s.AmdStillApplied(key);
-            var plan = CpuTuningPlan.Build(_s.CpuConfigFor(key), null, false, enabled: true);
+            // 与 CpuTuningSequence.Apply 的 IntelProfile 同源（含旧日志兜底）：
+            // 否则三套配置都没存过时，写入侧按旧日志下发、核对侧却当空计划，
+            // 外部改写后采样拍永远判「仍符合」而不再纠正。
+            var plan = CpuTuningPlan.Build(IntelProfile(key), null, false, enabled: true);
             if (!plan.NeedsMsrWrite) return true;
 
             var wall = QControl.Hal.Msr.PkgPowerLimitMsr.Read();
