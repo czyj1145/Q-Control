@@ -265,6 +265,12 @@
 - `0x0340`/`0x0476` 由 EC 主循环按电源通路实时计算，**不得直接写 XRAM 强行改写供电标志**，以免下一拍被覆盖或干扰充放电 FET 切换。
 - 拔插适配器后的策略保持行为本机未做测试。实践上建议电量不高于目标时开启，以避开主动放电阶段。
 
+### 访问通道限制（Q-Control 不集成）
+
+2026-12-31 复核现有读取通道：随包的官方 PawnIO 模块 `LpcACPIEC` 的 `is_port_allowed` 只放行 ACPI EC 端口 `0x62` / `0x66`，用其 `ioctl_pio_read` 访问 `0x68` / `0x6C` 均返回 `0x80070005`（`STATUS_ACCESS_DENIED`）；其余随包模块（`IntelMSR` / `IntelPCHThermal` / `IntelMCHBAR` / `RyzenSMU` / `Nvidia`）不提供端口通道，官方 `LpcIO` 只放行 SuperIO 与 SuperIO BAR 端口且拒绝低于 `0x100` 的端口。DSDT 中的 `ECMD` / `ECAD` 也只经 `0x6C` / `0x68` 的 `ECEX` 区域直连，未通过 WMI 暴露。
+
+因此用户态要访问本节 PMC2 接口，只能再引入 InpOut 类 ring0 端口驱动；这与 Q-Control 仅使用官方 PawnIO 模块、不随包分发裸端口驱动的约束冲突。Q-Control 不实现、不接入本节接口，也不为它放宽现有写入保护。
+
 ---
 
 实现位置：EC 读写与帧解析在 `ControlCenter/src/QControl.Core/Ec/`，命令表与能力位在 `ControlCenter/src/QControl.Core/Model/`，真实 WMI 调用在 `ControlCenter/src/QControl.Hal/Ec/EcHal.cs`；机型差异走 `devices/*.json`（见 [`DEVICES.md`](DEVICES.md)）。
