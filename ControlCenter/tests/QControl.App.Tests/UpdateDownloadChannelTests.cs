@@ -133,6 +133,19 @@ public sealed class UpdateDownloadChannelTests
         Assert.Equal(FeedKind.GitHub, UpdateDownload.SourceOf(ghChannel));
         Assert.Null(UpdateDownload.SourceOf(new DownloadChannel("本地测试源", "https://127.0.0.1/x.exe", 9)));
     }
+
+    [Fact]
+    public void 换发布源就放弃断点_同源或未知来源不放弃()
+    {
+        Assert.True(UpdateDownload.ShouldDropResumeOnSourceSwitch(
+            FeedKind.GitHub, FeedKind.Gitee));
+        Assert.True(UpdateDownload.ShouldDropResumeOnSourceSwitch(
+            FeedKind.Gitee, FeedKind.GitHub));
+        Assert.False(UpdateDownload.ShouldDropResumeOnSourceSwitch(
+            FeedKind.GitHub, FeedKind.GitHub));
+        Assert.False(UpdateDownload.ShouldDropResumeOnSourceSwitch(null, FeedKind.Gitee));
+        Assert.False(UpdateDownload.ShouldDropResumeOnSourceSwitch(FeedKind.GitHub, null));
+    }
 }
 
 /// <summary>断点续传的准入判定和体积校验，决定慢网中途断流后能否接着下而不重头再来。</summary>

@@ -455,6 +455,7 @@ internal sealed class UpdateDownload
             var hadProgress = false;
             DownloadChannel? usedChannel = null;
             ReleaseAsset usedAsset = asset;
+            FeedKind? prevSource = null;
             for (var pass = 0; pass < 2; pass++)
             {
                 if (pass == 1)
@@ -470,6 +471,16 @@ internal sealed class UpdateDownload
                     // 体积、校验和都要取**这条通道所属发布源**的附件：GitHub CI 与 Gitee
                     // 本地构建可能不是同一个产物，拿 A 家的元数据去校验 B 家的包必然失败。
                     var chAsset = AssetForChannel(asset, ch, candidates);
+                    var src = SourceOf(ch);
+                    if (ShouldDropResumeOnSourceSwitch(prevSource, src)
+                        && File.Exists(path) && new FileInfo(path).Length > 0)
+                    {
+                        // 两家分开构建时，跨源续传会把两个产物拼在一起，SHA256 必失败；
+                        // 与其让用户看到"可能被改过"的吓人报错，不如换源就从头下。
+                        Log($"更换下载源，放弃上一源的断点重新下载");
+                        TryDelete(path);
+                    }
+                    prevSource = src;
                     var resumeFrom = File.Exists(path) ? new FileInfo(path).Length : 0;
                     lock (_gate)
                     {
@@ -848,6 +859,13 @@ internal sealed class UpdateDownload
         if (channel.Url.Contains("github.com", StringComparison.OrdinalIgnoreCase)) return FeedKind.GitHub;
         return null;
     }
+
+    /// <summary>
+    /// 换发布源就不续传：两家分开构建时断点会把不同产物拼在一起，整包校验必失败。
+    /// 本地调试源（未知来源）不参与判断。
+    /// </summary>
+    internal static bool ShouldDropResumeOnSourceSwitch(FeedKind? prev, FeedKind? next)
+        => prev is not null && next is not null && prev != next;
 
     /// <summary>
     /// 安装包元数据（体积等）必须和最终下载通道同源：GitHub CI 与 Gitee 本地构建可能不是同一个产物。
