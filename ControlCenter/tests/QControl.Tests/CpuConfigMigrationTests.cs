@@ -285,4 +285,17 @@ public sealed class CpuConfigMigrationTests
     [InlineData("turbo")]
     public void 跟随系统模式的档位映射认不出的档位返回null(string? mode)
         => Assert.Null(CpuConfigMigration.ConfigKeyForMode(mode));
+
+    [Fact]
+    public void 旧日志只在三套都没存过时兜底不把当前套的值串到未存套()
+    {
+        var legacy = new CpuPowerValues(110, 157, -100, null, null, null, null, null);
+        // 三套全空：允许迁移旧日志
+        Assert.Equal(-100, CpuTuningPlan.ForConfig(null, false, legacy)?.CoreMv);
+        // 已有别的套存过配置：未存的那套跟随固件，不继承旧日志里的欠压
+        Assert.Null(CpuTuningPlan.ForConfig(null, true, legacy));
+        // 本套有配置时照常优先本套
+        Assert.Equal(-50, CpuTuningPlan.ForConfig(
+            new CpuProfile(CoreMv: -50), true, legacy)?.CoreMv);
+    }
 }

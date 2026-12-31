@@ -421,9 +421,18 @@ public sealed partial class AppState
             var r = SetActiveCpuConfig(cpu);
             if (Truthy(r["ok"]))
             {
-                if (rule.Restore) _automationPrevCpu ??= before;
-                _automationAppliedCpu = cpu;
-                applied.Add($"cpu={cpu}");
+                // 外部接管中：SetActiveCpuConfig 只记住选择、不写 MSR，接管解除后自动套用。
+                // 不记 applied/prev，否则规则退出时会把这份待生效的选择又还原掉。
+                if (Truthy(r["pending"]))
+                {
+                    applied.Add($"cpu={cpu}（待外部接管解除）");
+                }
+                else
+                {
+                    if (rule.Restore) _automationPrevCpu ??= before;
+                    _automationAppliedCpu = cpu;
+                    applied.Add($"cpu={cpu}");
+                }
             }
             else errors.Add($"切换 CPU 配置到 {cpu} 失败：" + (Str(r["error"]) ?? "未知原因"));
         }

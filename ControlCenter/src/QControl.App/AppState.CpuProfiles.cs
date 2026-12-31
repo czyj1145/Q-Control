@@ -778,7 +778,11 @@ public sealed partial class AppState
         public string ActiveKey => _s.ActiveCpuConfig;
 
         public CpuProfile? IntelProfile(string key)
-            => _s.CpuConfigFor(key) ?? CpuTuningPlan.FromLegacy(QControl.Hal.Msr.CpuPowerBoot.CommittedValues);
+        {
+            var anyStored = AppState.CpuConfigKeys.Any(k => _s.CpuConfigFor(k) is not null);
+            return CpuTuningPlan.ForConfig(_s.CpuConfigFor(key), anyStored,
+                QControl.Hal.Msr.CpuPowerBoot.CommittedValues);
+        }
 
         public AmdCpuProfile? AmdProfile(string key) => _s.AmdCpuConfigFor(key);
 

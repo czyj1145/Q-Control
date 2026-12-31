@@ -128,6 +128,13 @@ public sealed record CpuTuningPlan(
     }
 
     /// <summary>
+    /// 这一套该用什么配置：优先它自己存的值；只有**三套都没存过**时才回退老日志。
+    /// 有一套存过却切到另一套没存过的，应当跟随固件，不能把当前套同步进旧日志的值串过去。
+    /// </summary>
+    public static CpuProfile? ForConfig(CpuProfile? stored, bool anyStored, CpuPowerValues legacy)
+        => stored ?? (anyStored ? null : FromLegacy(legacy));
+
+    /// <summary>
     /// 老版本 `cpu-power.json` 里已确认的值 → 一套配置。
     /// 只在三套配置都没存过时兜底：有配置就以配置为准，旧日志里那笔欠压不能再被重放回来。
     /// </summary>

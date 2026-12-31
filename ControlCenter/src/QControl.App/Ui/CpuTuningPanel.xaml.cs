@@ -1071,7 +1071,7 @@ internal partial class CpuTuningPanel : UserControl
             : Loc.T("把滑块上的改动写进 CPU（MSR 0x610 / 0x150），并记进当前这套配置");
         ResetButton.ToolTip = _amd
             ? Loc.T("恢复本套为固件默认：释放 EC 覆盖（写回 0/0/0）并清掉这一套的保存值")
-            : Loc.T("恢复本套的初始值（配置 1 / 2 / 3 分别为 110 / 55 / 35 W）；偏移电压保持不变（「不偏移」不执行写入）");
+            : Loc.T("恢复本套的初始值（配置 1 / 2 / 3 分别为 110 / 55 / 35 W），并把六路偏移电压清零；没有初始功耗墙记录时只清零电压。");
         RetryButton.ToolTip = _amd
             ? Loc.T("重新读取 SMU 当前限值")
             : Loc.T("重新打开 MSR / MCHBAR 通道，并重新检测欠压写入权限");

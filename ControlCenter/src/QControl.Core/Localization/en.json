@@ -946,7 +946,7 @@
     "把滑块上的 SPL / sPPT / fPPT 写进 EC（SMU 回读确认），并记进当前这套配置": "Write the SPL / sPPT / fPPT sliders to EC (confirmed by SMU readback) and save to the current profile",
     "把滑块上的改动写进 CPU（MSR 0x610 / 0x150），并记进当前这套配置": "Write slider changes to the CPU (MSR 0x610 / 0x150) and save to the current profile",
     "恢复本套为固件默认：释放 EC 覆盖（写回 0/0/0）并清掉这一套的保存值": "Restore this profile to firmware defaults: release EC overrides (write 0/0/0) and clear saved values",
-    "恢复本套的初始值（配置 1 / 2 / 3 分别为 110 / 55 / 35 W）；偏移电压保持不变（「不偏移」不执行写入）": "Restore this profile's initial values (profiles 1 / 2 / 3 are 110 / 55 / 35 W); voltage offsets stay unchanged (\"No offset\" skips writing)",
+    "恢复本套的初始值（配置 1 / 2 / 3 分别为 110 / 55 / 35 W），并把六路偏移电压清零；没有初始功耗墙记录时只清零电压。": "Restore this profile's initial values (profiles 1 / 2 / 3 are 110 / 55 / 35 W) and clear all six voltage offsets; if no initial power limits are recorded, only the offsets are cleared.",
     "重新读取 SMU 当前限值": "Re-read current SMU limits",
     "重新打开 MSR / MCHBAR 通道（驱动重装、睡眠唤醒后读不到时用）": "Reopen the MSR / MCHBAR channel (for after driver reinstall or sleep resume when readings fail)",
     "固件默认": "Firmware default",
@@ -3862,8 +3862,8 @@
       "Tuning is risky: high power limits can cause sustained heat; deep undervolt can cause blue screens or drive drops — test in small steps, reset immediately on instability, at your own risk."
     ],
     "X0002": [
-      "恢复本套的初始值（配置 1 / 2 / 3 分别为 110 / 55 / 35 W）；偏移电压保持不变（「不偏移」不执行写入）",
-      "Restore this profile's initial values (profiles 1 / 2 / 3 are 110 / 55 / 35 W); voltage offsets stay unchanged (\"No offset\" skips writing)"
+      "恢复本套的初始值（配置 1 / 2 / 3 分别为 110 / 55 / 35 W），并把六路偏移电压清零；没有初始功耗墙记录时只清零电压。",
+      "Restore this profile's initial values (profiles 1 / 2 / 3 are 110 / 55 / 35 W) and clear all six voltage offsets; if no initial power limits are recorded, only the offsets are cleared."
     ],
     "X0003": [
       "复位",
