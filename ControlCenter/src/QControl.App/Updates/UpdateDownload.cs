@@ -49,6 +49,9 @@ internal sealed class UpdateDownload
     /// <summary>多久没收到数据就判"卡住了"。国内直连 GitHub 时这个数不罕见。</summary>
     private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>校验和文件只有两行，10 秒足够，别让取校验和拖住整个下载。</summary>
+    private static readonly TimeSpan HashTimeout = TimeSpan.FromSeconds(10);
+
     /// <summary>建连上限：国内访问 GitHub / Gitee CDN 时 8 秒很容易误判成不可达，放宽到 15 秒。</summary>
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(15);
 
@@ -102,9 +105,12 @@ internal sealed class UpdateDownload
 
     /// <summary>
     /// 专门给大文件用的客户端：**总超时关掉**（100 MB 的包在慢网里要十几分钟），
-    /// 卡死靠每次 ReadAsync 的 20 秒看门狗，而不是一个算不准的总时长。
+    /// 卡死靠每次 ReadAsync 的 <see cref="StallTimeout"/> 看门狗，而不是一个算不准的总时长。
+    /// 自动重定向关掉，改由 <see cref="SendTrustedAsync"/> 逐跳校验 https，防止跳到明文地址。
     /// </summary>
     private static readonly HttpClient Http = CreateClient();
+
+    private const int MaxRedirects = 5;
 
     private static HttpClient CreateClient()
     {
@@ -113,6 +119,7 @@ internal sealed class UpdateDownload
             // 短一点便于重试时刷新 DNS（旧 IP 不通时切到新解析），又不至于每次都重新握手
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
             ConnectTimeout = ConnectTimeout,
+            AllowAutoRedirect = false,
         })
         {
             Timeout = Timeout.InfiniteTimeSpan,
@@ -122,6 +129,49 @@ internal sealed class UpdateDownload
         http.DefaultRequestHeaders.UserAgent.ParseAdd(
             $"{UpdateChecker.DisplayName}/{AppState.AppVersion} (+{UpdateChecker.GitHubRepo})");
         return http;
+    }
+
+    /// <summary>手动跟随重定向，每一跳都过 <see cref="AllowedUrl"/>；Range 头一并带过去。</summary>
+    private static async Task<HttpResponseMessage> SendTrustedAsync(
+        HttpRequestMessage request, CancellationToken ct)
+    {
+        var req = request;
+        var owned = false;
+        for (var hop = 0; hop <= MaxRedirects; hop++)
+        {
+            HttpResponseMessage resp;
+            try
+            {
+                resp = await SendTrustedAsync(req, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                if (owned) req.Dispose();
+                throw;
+            }
+
+            var status = resp.StatusCode;
+            if ((int)status is not (301 or 302 or 303 or 307 or 308) || resp.Headers.Location is null)
+                return resp;
+
+            var target = resp.Headers.Location.IsAbsoluteUri
+                ? resp.Headers.Location
+                : new Uri(req.RequestUri!, resp.Headers.Location);
+            resp.Dispose();
+            if (owned) req.Dispose();
+
+            if (!AllowedUrl(target))
+                throw new HttpRequestException("更新源重定向到了非 https 地址，已拦下");
+
+            var next = new HttpRequestMessage(HttpMethod.Get, target);
+            foreach (var header in request.Headers)
+                next.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            if (status == HttpStatusCode.SeeOther) next.Headers.Range = null;
+            req = next;
+            owned = true;
+        }
+        if (owned) req.Dispose();
+        throw new HttpRequestException("更新源重定向次数过多");
     }
 
     // ---------------------------------------------------------------- 对外
@@ -155,6 +205,9 @@ internal sealed class UpdateDownload
         var (target, portable) = DetectTarget();
         var cts = new CancellationTokenSource();
         var channels = BuildChannels(latest, asset);
+        // 上次取消 / 中断留下的半截文件：首屏就如实显示断点，而不是先摆 0% 再突跳
+        var existing = File.Exists(path) ? new FileInfo(path).Length : 0;
+        if (asset.Size > 0 && existing >= asset.Size) existing = 0;
 
         lock (_gate)
         {
@@ -162,7 +215,7 @@ internal sealed class UpdateDownload
             _state = channels.Count > 1 ? "probing" : "downloading";
             _tag = latest.Tag;
             _file = path;
-            _received = 0;
+            _received = existing;
             _total = asset.Size > 0 ? asset.Size : 0;
             _speed = 0;
             _eta = null;
@@ -367,6 +420,12 @@ internal sealed class UpdateDownload
             var dir = Path.GetDirectoryName(path)!;
             PruneOtherVersions(dir);                       // 旧版本的包没有用，顺手清掉
             Directory.CreateDirectory(dir);
+            // 残留文件大小已到 / 超过发布体积却没通过校验：当作坏文件删掉重下，别拿去请求 416
+            if (File.Exists(path) && asset.Size > 0 && new FileInfo(path).Length >= asset.Size)
+            {
+                Log("发现大小已达上限但未校验的旧下载残留，删除后重新下载");
+                TryDelete(path);
+            }
 
             var ordered = channels;
             var seedRate = 0.0;
@@ -469,7 +528,7 @@ internal sealed class UpdateDownload
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            TryDelete(path);
+            // 用户主动取消保留半截文件，下次点下载可接着下（坏文件由上面的大小检查 / SHA256 兜底）
             lock (_gate)
             {
                 _state = "idle";
@@ -529,8 +588,7 @@ internal sealed class UpdateDownload
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, channel.Url);
             req.Headers.Range = new RangeHeaderValue(0, ProbeBytes - 1);
-            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead,
-                                                  timeout.Token).ConfigureAwait(false);
+            using var resp = await SendTrustedAsync(req, timeout.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
                 Log($"测速 {channel.Name} 失败：HTTP {(int)resp.StatusCode}");
@@ -732,8 +790,9 @@ internal sealed class UpdateDownload
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(StallTimeout);
-            using var resp = await Http.GetAsync(url, timeout.Token).ConfigureAwait(false);
+            timeout.CancelAfter(HashTimeout);
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            using var resp = await SendTrustedAsync(req, timeout.Token).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
                 Log($"取校验和失败（HTTP {(int)resp.StatusCode}），继续试下一处");
@@ -741,6 +800,7 @@ internal sealed class UpdateDownload
             }
 
             var text = await resp.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            if (text.Length > 64 * 1024) text = text[..(64 * 1024)];   // 只可能是两行，别被超大响应拖住
 
             foreach (var line in text.Split('\n'))
             {
