@@ -25,16 +25,15 @@ An unofficial EC control center for Quanta `RW_GMWMI` laptops, replacing the ven
 
 | Model | Status | Notes |
 |---|---|---|
-| Colorful YinXing G16 Pro (NL5) | ✅ Verified | Full features, calibrated on hardware |
-| Colorful YinXing G16 | ✅ Verified | 50-series tri-fan (extra SYS channel); 40-series dual-fan |
-| Colorful R16 Pro | ✅ Same mold | Quanta version (5070 Ti / 5080); 5060 / 5070 use a Clevo mold and are not supported |
-| Colorful YinXing G15 | ✅ Verified | No backlight page |
-| Thunderobot Leiren 16 | ✅ Same mold | Extra SYS fan channel and separate Logo light |
-| Thunderobot ZERO (NLZD) | ✅ Verified | Three-zone backlight + Logo / rear light |
-| Thunderobot ZERO 2024 (NLZF) | ✅ Verified | Three-zone backlight + Logo / rear light |
+| Colorful YinXing G16 Pro (G16 Pro) | ✅ Verified | Full features, calibrated on hardware |
+| Colorful YinXing G16 (G16) | ✅ Verified | 50-series tri-fan (extra SYS channel); 40-series dual-fan |
+| Colorful R16 Pro (R16 Pro) | ✅ Same mold | Quanta version (5070 Ti / 5080); 5060 / 5070 use a Clevo mold and are not supported |
+| Colorful YinXing G15 (G15) | ✅ Verified | No backlight page |
+| Thunderobot Leiren 16 (NLY) | ✅ Same mold | Extra SYS fan channel and separate Logo light |
+| Thunderobot ZERO (NLZD / NLZF) | ✅ Verified | Three-zone backlight + Logo / rear light |
 | Thunderobot ZERO 2023 (NLZE · RTX 4060) | ✅ Verified | No per-zone keyboard color; brightness levels and Logo / rear light only |
-| Hasee ZhanShen T8 Pro / T10 Pro / T11 Pro / T12 Pro | ✅ Same mold | Shared configuration |
-| Hasee QNLXS (ZhanShen S8D6) | ✅ Same mold | No backlight page |
+| Hasee ZhanShen T8 Pro / T10 Pro / T11 Pro / T12 Pro (QNLYS) | ✅ Same mold | Shared configuration |
+| Hasee ZhanShen S8D6 (QNLXS) | ✅ Same mold | No backlight page |
 | Machenike Shuguang 16 (NLYA) | ✅ Verified | Three-zone backlight + Logo / rear light |
 | Other Quanta `RW_GMWMI` | 🔌 Needs capture | Model recognized but EC is not read or written; use One-click capture to build a local profile |
 
