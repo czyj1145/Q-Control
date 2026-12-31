@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using QControl.Core.FanCurve;
+using QControl.Core.Model;
 using QControl.Core.Power;
 
 namespace QControl.Core.Automation;
@@ -380,15 +381,7 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
     /// 读 JSON 数值：内存 JsonObject 里存的是 CLR int/long/double，从文本解析的是 JsonElement，
     /// 而 JsonValue.TryGetValue 不做数值类型转换 —— 两条路径都要接住，否则刚写进内存的亮度会被读成 null。
     /// </summary>
-    private static double? Num(JsonNode? node)
-    {
-        if (node is not JsonValue v) return null;
-        if (v.TryGetValue<double>(out var d)) return double.IsFinite(d) ? d : null;
-        if (v.TryGetValue<long>(out var l)) return l;
-        if (v.TryGetValue<int>(out var i)) return i;
-        if (v.TryGetValue<decimal>(out var m)) return (double)m;
-        return null;
-    }
+    private static double? Num(JsonNode? node) => JsonNumbers.Of(node);
 }
 
 public enum AutomationDecisionKind { None, Apply, Restore, Clear }

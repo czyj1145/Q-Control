@@ -36,4 +36,32 @@ public class JsonNumbersTests
         Assert.False(JsonNumbers.TryUInt16(JsonValue.Create(double.NaN), out _));
         Assert.False(JsonNumbers.TryUInt16(JsonValue.Create(double.PositiveInfinity), out _));
     }
+
+    [Fact]
+    public void 整型与整数值的小数装箱都能读成整数()
+    {
+        Assert.Equal(7L, JsonNumbers.Int64Of(JsonValue.Create(7)));
+        Assert.Equal(7L, JsonNumbers.Int64Of(JsonValue.Create(7L)));
+        Assert.Equal(7L, JsonNumbers.Int64Of(JsonValue.Create(7.0)));
+        Assert.Equal(-7L, JsonNumbers.Int64Of(JsonValue.Create(-7.0)));
+    }
+
+    [Theory]
+    [InlineData(7.5)]
+    [InlineData(1e19)]
+    [InlineData(-1e19)]
+    public void Int64小数与越界一律拒绝(double input)
+        => Assert.Null(JsonNumbers.Int64Of(JsonValue.Create(input)));
+
+    [Fact]
+    public void 非数字节点与非有限数当取不到()
+    {
+        Assert.Null(JsonNumbers.Int64Of(null));
+        Assert.Null(JsonNumbers.Int64Of(JsonValue.Create("7")));
+        Assert.Null(JsonNumbers.Int64Of(JsonValue.Create(double.NaN)));
+        Assert.Null(JsonNumbers.Int64Of(JsonValue.Create(double.PositiveInfinity)));
+        // Of 同口径：内存写进去的 NaN / Infinity 不是数（文本 JSON 里不存在这种值）。
+        Assert.Null(JsonNumbers.Of(JsonValue.Create(double.NaN)));
+        Assert.Null(JsonNumbers.Of(JsonValue.Create(double.NegativeInfinity)));
+    }
 }

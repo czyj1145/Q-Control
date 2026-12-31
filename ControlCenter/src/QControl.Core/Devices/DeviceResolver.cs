@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using QControl.Core.Data;
+using QControl.Core.Model;
 
 namespace QControl.Core.Devices;
 
@@ -207,11 +208,7 @@ public static class DeviceResolver
     private static int? ClaimFans(System.Text.Json.Nodes.JsonNode? node)
     {
         if (node is null) return null;
-        return double.TryParse(node.ToJsonString(),
-            System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var v) && v is > 0 and <= 4
-            ? (int)v
-            : null;
+        return JsonNumbers.Of(node) is { } v && v is > 0 and <= 4 ? (int)v : null;
     }
 
     /// <summary>

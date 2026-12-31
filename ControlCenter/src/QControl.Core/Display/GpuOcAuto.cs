@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using QControl.Core.Model;
@@ -62,11 +61,7 @@ public readonly record struct GpuOcAuto(bool Enabled, int Core, int Mem,
 
     private static int ReadClamped(JsonNode? n, string boundKey)
     {
-        if (n is not JsonValue v || v.GetValueKind() != JsonValueKind.Number) return 0;
-        // ⚠️ 不能用 TryGetValue<double>（不跨数值类型，见 AppState.Num 的注释）：一律走文本解析
-        if (!double.TryParse(v.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture,
-                out var raw) || double.IsNaN(raw) || double.IsInfinity(raw))
-            return 0;
+        if (JsonNumbers.Of(n) is not { } raw || !double.IsFinite(raw)) return 0;
         // 配置可能被手改成越界值（换驱动后范围也可能变窄）⇒ 写入前一律回到边界内。
         // 必须先钳后转：1e300 这类有限数直接转 int 会溢出成 int.MinValue，再钳就变成
         // 下限（本该 +200 的超频变成 -1000 降压），开机自动重放时是实打实的硬件动作。
@@ -80,8 +75,7 @@ public readonly record struct GpuOcAuto(bool Enabled, int Core, int Mem,
         {
             JsonValueKind.True => true,
             JsonValueKind.False => false,
-            JsonValueKind.Number => double.TryParse(v.ToJsonString(), NumberStyles.Float,
-                CultureInfo.InvariantCulture, out var d) && d != 0,
+            JsonValueKind.Number => JsonNumbers.Of(v) is { } d && d != 0,
             JsonValueKind.String => string.Equals(v.GetValue<string>(), "true",
                                           StringComparison.OrdinalIgnoreCase)
                                       || v.GetValue<string>() == "1",

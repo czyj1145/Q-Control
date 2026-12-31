@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using QControl.Core.Model;
 
 namespace QControl.Core.Devices;
 
@@ -513,10 +514,8 @@ public sealed class Device
                 // ⚠️ 不能用 TryGetValue<double>()：它**不做跨数值类型转换** ——
                 //    `JsonValue.Create(1)` 底层是 Int32，取 double 会返回 false，
                 //    于是 1 被当成"假"，用户手改的 `"enabled": 1` 会被静默忽略。
-                //    走文本解析才稳（和 tests/Golden.AsDouble 是同一个坑）。
-                return double.TryParse(n.ToJsonString(), System.Globalization.NumberStyles.Float,
-                                       System.Globalization.CultureInfo.InvariantCulture,
-                                       out var d) && d != 0;
+                //    统一走 JsonNumbers（零分配，语义同旧文本解析）。
+                return JsonNumbers.Of(n) is { } d && d != 0;
             case System.Text.Json.JsonValueKind.Array:
                 return n is JsonArray a && a.Count > 0;
             case System.Text.Json.JsonValueKind.Object:

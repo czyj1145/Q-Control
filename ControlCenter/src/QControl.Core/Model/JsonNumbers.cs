@@ -30,12 +30,17 @@ public static class JsonNumbers
 {
     /// <summary>
     /// 数字节点 → double；不是数字节点 / 解析不出来 ⇒ null。
+    /// 非有限数（NaN / ±∞，只可能来自内存写值，JSON 文本里不存在）也一律 ⇒ null。
     /// </summary>
     public static double? Of(JsonNode? node)
     {
         if (node is not JsonValue v) return null;
         if (v.GetValueKind() != JsonValueKind.Number) return null;
-        return TryPrimitive(v, out var d) ? d : FallbackText(node);
+        if (!TryPrimitive(v, out var d)) return FallbackText(node);
+        // `JsonValue.Create(double.NaN)` 这类内存写值：文本解析分支其实认得
+        // （NumberStyles.Float 收 NaN/Infinity），但调用方普遍拿它转 int，会静默溢出成
+        // int.MinValue —— 与「荒谬的数值不能被当成一个正常的小数字」的口径一致，统一挡掉。
+        return double.IsFinite(d) ? d : null;
     }
 
     /// <summary>
@@ -43,6 +48,20 @@ public static class JsonNumbers
     /// </summary>
     public static double Or(JsonNode? node, double fallback)
         => Of(node) ?? fallback;
+
+    /// <summary>
+    /// 数字节点 → long。整数型装箱直接取；double 装箱要求**值本身是整数**（小数一律拒绝，
+    /// 绝不静默截断）。越界 / 非数字节点 ⇒ null。
+    /// </summary>
+    public static long? Int64Of(JsonNode? node)
+    {
+        if (node is not JsonValue v) return null;
+        if (v.GetValueKind() != JsonValueKind.Number) return null;
+        if (v.TryGetValue<long>(out var l)) return l;
+        if (Of(node) is not { } d || d != Math.Truncate(d) || d < long.MinValue || d > long.MaxValue)
+            return null;
+        return (long)d;
+    }
 
     /// <summary>
     /// 读一个 16 位无符号整数。**小数一律拒绝**，绝不静默截断。

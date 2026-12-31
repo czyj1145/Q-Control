@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using QControl.Core.Model;
 
 namespace QControl.Core.Devices;
 
@@ -426,12 +427,5 @@ public static class PackImport
     private static bool Bool(JsonNode? n)
         => n is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
-    private static double? Num(JsonNode? n)
-    {
-        if (n is not JsonValue v) return null;
-        if (v.TryGetValue<double>(out var d)) return d;
-        if (v.TryGetValue<int>(out var i)) return i;
-        if (v.TryGetValue<uint>(out var u)) return u;
-        return null;
-    }
+    private static double? Num(JsonNode? n) => JsonNumbers.Of(n);
 }
