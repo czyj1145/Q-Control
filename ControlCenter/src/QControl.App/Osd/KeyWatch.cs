@@ -72,12 +72,21 @@ internal sealed class KeyWatch
             try
             {
                 // ---- 三个键灯（便宜）：一次 attach 读三个，见 ReadLocks ----
+                // ⚠️ 标题/副标题（Loc.T + 拼串）只在状态**真的变了**那一拍才构造 ——
+                //    250ms 一拍、五路各两条文案，以前每拍白造十来个字符串（一天上百万个）。
                 var (caps, num, scroll) = ReadLocks();
 
-                Emit(ref _caps, caps, "caps", Loc.T("大写锁定"), caps ? Loc.T("已开启") : Loc.T("已关闭"), caps ? "ok" : "off");
-                Emit(ref _num, num, "num", Loc.T("数字键盘"), num ? Loc.T("已开启") : Loc.T("已关闭"), num ? "ok" : "off");
-                Emit(ref _scroll, scroll, "scroll", Loc.T("滚动锁定"), scroll ? Loc.T("已开启") : Loc.T("已关闭"),
-                     scroll ? "ok" : "off");
+                var (capsChanged, capsBefore) = Track(ref _caps, caps);
+                if (capsChanged) EmitChanged("caps", capsBefore, caps, Loc.T("大写锁定"),
+                    Loc.T(caps ? "已开启" : "已关闭"), caps ? "ok" : "off");
+
+                var (numChanged, numBefore) = Track(ref _num, num);
+                if (numChanged) EmitChanged("num", numBefore, num, Loc.T("数字键盘"),
+                    Loc.T(num ? "已开启" : "已关闭"), num ? "ok" : "off");
+
+                var (scrollChanged, scrollBefore) = Track(ref _scroll, scroll);
+                if (scrollChanged) EmitChanged("scroll", scrollBefore, scroll, Loc.T("滚动锁定"),
+                    Loc.T(scroll ? "已开启" : "已关闭"), scroll ? "ok" : "off");
 
                 // ---- 触控板 / 麦克风（较贵，1 s 一次）----
                 if (clock.ElapsedMilliseconds - lastSlow >= SlowMs)
@@ -85,13 +94,19 @@ internal sealed class KeyWatch
                     lastSlow = clock.ElapsedMilliseconds;
 
                     if (TouchpadEnabled() is { } pad)
-                        Emit(ref _touchpad, pad, "touchpad", Loc.T("触控板"), pad ? Loc.T("已开启") : Loc.T("已关闭"),
-                             pad ? "ok" : "off");
+                    {
+                        var (padChanged, padBefore) = Track(ref _touchpad, pad);
+                        if (padChanged) EmitChanged("touchpad", padBefore, pad, Loc.T("触控板"),
+                            Loc.T(pad ? "已开启" : "已关闭"), pad ? "ok" : "off");
+                    }
 
                     // 静音是"要留神"的状态，用 warn（红）而不是灰 —— 灰读起来像"关闭了这项功能"
                     if (!_micBroken && MicMuted() is { } muted)
-                        Emit(ref _mic, muted, "mic", Loc.T("麦克风"), muted ? Loc.T("已静音") : Loc.T("已开启"),
-                             muted ? "warn" : "ok");
+                    {
+                        var (micChanged, micBefore) = Track(ref _mic, muted);
+                        if (micChanged) EmitChanged("mic", micBefore, muted, Loc.T("麦克风"),
+                            Loc.T(muted ? "已静音" : "已开启"), muted ? "warn" : "ok");
+                    }
                 }
             }
             catch
@@ -104,15 +119,21 @@ internal sealed class KeyWatch
     }
 
     /// <summary>
-    /// 值变了就弹一条。第一次读到（prev 为 null）只建基线。
-    /// 直接调 <see cref="OsdWindow.Show"/>，不经过热键的 1.5 s 去重 ——
-    /// 这里每次变化都是真的状态翻转，不该被吞。
+    /// 更新上一轮的值并回答"这一拍变了吗"。第一次读到（prev 为 null）只建基线、返回没变。
     /// </summary>
-    private void Emit(ref bool? prev, bool now, string kind, string title, string subtitle, string tone)
+    private static (bool Changed, bool Before) Track(ref bool? prev, bool now)
     {
         var before = prev;
         prev = now;
-        if (before is null || before.Value == now) return;
+        return (before is not null && before.Value != now, before ?? now);
+    }
+
+    /// <summary>
+    /// 状态真的翻了一拍：记一行诊断 + 弹 OSD。直接调 <see cref="OsdWindow.Show"/>，
+    /// 不经过热键的 1.5 s 去重 —— 这里每次变化都是真的状态翻转，不该被吞。
+    /// </summary>
+    private void EmitChanged(string kind, bool before, bool now, string title, string subtitle, string tone)
+    {
         // 诊断（2026-11-26「连弹两次」）：一次物理按键只该有**一行**。
         // 若这里出现两行，说明状态源本身抖了；只有一行则第二次是原厂 OSD 画的。
         Console.WriteLine($"[keywatch] {kind} {before}->{now}");
