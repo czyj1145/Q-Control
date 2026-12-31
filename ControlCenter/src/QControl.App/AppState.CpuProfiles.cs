@@ -799,8 +799,12 @@ public sealed partial class AppState
         public void CaptureFirmwareBaseline()
         {
             _s.CaptureBootAmdBaseline();
+            // AMD 只走 EC / SMU 那条基线（见 CaptureBootAmdBaseline）：0x610 与 0x150
+            // 是 Intel 专有寄存器，FivrOffset.ReadAll 还要往 0x150 写六次读命令，
+            // 在 AMD 上既不该发命令，读到的数也不能记成固件墙 / 电压基线。
+            if (_s.IsAmdPlatform) return;
             _s.CaptureBootStockPl();
-            if (!_s.IsAmdPlatform) _s.CaptureMchBarPl2();
+            _s.CaptureMchBarPl2();
             QControl.Hal.Msr.CpuPowerBoot.CaptureFirmwareOffsets();
         }
 
