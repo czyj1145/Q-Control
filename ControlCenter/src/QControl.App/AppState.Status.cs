@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Management;
 using System.Reflection;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using QControl.Core.Devices;
 using QControl.Core.Ec;
@@ -335,6 +336,14 @@ public sealed partial class AppState
             return snap;
         }
     }
+
+    /// <summary>
+    /// /api/status 的响应字节：同一帧被多个轮询方拉取时只序列化一次（见 <see cref="Http.SerialCache"/>）。
+    /// </summary>
+    internal byte[] StatusBytes(JsonSerializerOptions options)
+        => _statusBytesCache.ForFrame(CachedFullStatus(), options);
+
+    private readonly Http.SerialCache _statusBytesCache = new();
 
 
     /// <summary>

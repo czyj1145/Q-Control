@@ -589,22 +589,25 @@ public sealed partial class AppState
     }
 
     /// <summary>
-    /// 当前是否处于锁屏。**两个判据取或**，任一说是锁屏就算锁：
+    /// 当前是否处于锁屏。**WTS 是唯一判据**，查不到才落兜底：
     ///
     /// ① `WTSQuerySessionInformation(WTSSessionInfoEx)` 的 `SessionFlags` —— 主判据。
     ///    Windows 10/11 的锁屏是两段：先是**锁屏图片**（时间/日期/壁纸），这段仍在用户自己的
     ///    普通桌面上；按任意键才切到 Winlogon 安全桌面、出现 PIN 输入框。②那种"打不开输入桌面"
     ///    的判据只能认出**第二段**，于是熄灯要等到用户敲键盘唤起 PIN —— 2026-11-01 实测：
-    ///    锁屏图片出现 3.5 秒后才认出锁屏（详见 DETAILS）。`SessionFlags` 在第一段就置 LOCKED。
-    /// ② <see cref="InputDesktopLocked"/> —— 兜底。WTS 查不到（极老系统 / API 失败）时用它。
+    ///    锁屏图片出现 3.5 秒后才认出锁屏（详见 DETAILS）。`SessionFlags` 在第一段就置 LOCKED，
+    ///    第二段自然也在内：**WTS 答了（含"未锁"）就直接信**。
+    /// ② <see cref="InputDesktopLocked"/> —— 兜底，只在 WTS 查不到（极老系统 / API 失败）时用。
     ///
-    /// ⚠️ 两个判据都只往"锁了"的方向合并，不互相否决：漏判的代价是灯该灭没灭（用户看得见），
-    /// 误判的代价是干活时突然黑灯 —— 所以查到 LOCKED 就立刻认，不必等两边一致。
+    /// ⚠️ 以前是"两判据取或"：WTS 答"未锁"仍去 OpenInputDesktop/CloseDesktop 兜底一把。
+    ///    但解锁态下兜底恒返回 false，那两次系统调用在 0.5 秒一拍的节奏里一天 ~17 万次全是白付
+    ///    （占着采样线程）。WTS 覆盖两段锁屏后，"WTS=未锁而兜底=锁"没有真实场景；若真出现，
+    ///    代价只是灯晚一拍不灭（用户看得见、可纠正），换来的是每拍省掉一对桌面句柄往返。
     /// </summary>
     private static bool SessionLocked()
     {
-        if (SessionFlagsLocked() == true) return true;
-        return InputDesktopLocked();
+        var wts = SessionFlagsLocked();
+        return wts is not null ? wts.Value : InputDesktopLocked();
     }
 
     /// <summary>
