@@ -280,13 +280,22 @@ internal sealed class MiniHttpServer
 
     internal async Task<ApiRequest?> ReadRequestAsync(Stream stream)
     {
-        var buffer = ArrayPool<byte>.Shared.Rent(MaxHeaderBytes);
+        // 小请求只租一页以内的缓冲，长头按需扩容。归还时仍清零整个租用区。
+        var buffer = ArrayPool<byte>.Shared.Rent(1024);
         try
         {
             int used = 0;
             while (used < MaxHeaderBytes)
             {
-                int n = await stream.ReadAsync(buffer.AsMemory(used, MaxHeaderBytes - used)).ConfigureAwait(false);
+                if (used == buffer.Length)
+                {
+                    var larger = ArrayPool<byte>.Shared.Rent(Math.Min(MaxHeaderBytes, used * 2));
+                    buffer.AsSpan(0, used).CopyTo(larger);
+                    ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+                    buffer = larger;
+                }
+                int available = Math.Min(buffer.Length, MaxHeaderBytes) - used;
+                int n = await stream.ReadAsync(buffer.AsMemory(used, available)).ConfigureAwait(false);
                 if (n == 0) return used == 0 ? null : throw new BadRequestException("请求头不完整");
                 // 分隔符可能横跨两次读取，最多只需回看三个字节。
                 int start = Math.Max(0, used - 3);
@@ -300,8 +309,15 @@ internal sealed class MiniHttpServer
                 if (read == length)
                     return new(method, path, query, Encoding.UTF8.GetString(buffer, headerLength, length));
 
-                var body = length <= buffer.Length ? buffer : new byte[length];
+                var body = buffer;
+                if (length > buffer.Length)
+                    body = length <= MaxHeaderBytes ? ArrayPool<byte>.Shared.Rent(length) : new byte[length];
                 buffer.AsSpan(headerLength, read).CopyTo(body);
+                if (body != buffer && length <= MaxHeaderBytes)
+                {
+                    ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+                    buffer = body;
+                }
                 while (read < length)
                 {
                     n = await stream.ReadAsync(body.AsMemory(read, length - read)).ConfigureAwait(false);

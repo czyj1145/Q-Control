@@ -8,6 +8,24 @@ namespace QControl.App.Tests;
 public class WindowRefreshTests
 {
     [Fact]
+    public void 窗口编译配置只补缺省值()
+    {
+        var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        UiProcess.ConfigureRuntime(env);
+        Assert.Equal("400", env["DOTNET_TC_CallCountThreshold"]);
+        Assert.Equal("1388", env["DOTNET_TC_CallCountingDelayMs"]);
+        env["DOTNET_TC_CallCountThreshold"] = "20";
+        UiProcess.ConfigureRuntime(env);
+        Assert.Equal("20", env["DOTNET_TC_CallCountThreshold"]);
+        env.Clear();
+        env["COMPlus_TC_CallCountThreshold"] = "30";
+        env["COMPlus_TC_CallCountingDelayMs"] = "0";
+        UiProcess.ConfigureRuntime(env);
+        Assert.False(env.ContainsKey("DOTNET_TC_CallCountThreshold"));
+        Assert.False(env.ContainsKey("DOTNET_TC_CallCountingDelayMs"));
+    }
+
+    [Fact]
     public void 总览只在当前名称不可用时枚举电源计划()
     {
         Assert.Equal("平衡", LocalApi.ResolvePlanName("平衡", () => throw new InvalidOperationException()));

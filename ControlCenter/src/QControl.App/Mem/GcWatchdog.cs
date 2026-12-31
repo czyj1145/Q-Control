@@ -76,8 +76,10 @@ internal static class GcWatchdog
         {
             var committed = GC.GetGCMemoryInfo().TotalCommittedBytes;
             var baseline = Interlocked.Read(ref _afterCompact);
-            if ((idleWindow && open && HeapPolicy.CompactIdleWindow(elapsed, committed, baseline)) ||
-                HeapPolicy.Compact(open, Slack(), elapsed, committed, baseline))
+            var slack = Slack();
+            if ((!open && lean && HeapPolicy.CompactBackground(elapsed, committed, baseline, slack)) ||
+                (idleWindow && open && HeapPolicy.CompactIdleWindow(elapsed, committed, baseline)) ||
+                HeapPolicy.Compact(open, slack, elapsed, committed, baseline))
             {
                 CollectAsync("空闲");
                 return;
@@ -119,10 +121,15 @@ internal static class GcWatchdog
         if (!MemTrim.UiOpen || MemTrim.Busy) return;
         if (Slack() > 2L * 1024 * 1024 || GC.GetTotalMemory(false) >= 12L * 1024 * 1024)
             Run("建页后");
+        ReleaseNativePages();
+    });
+
+    private static void ReleaseNativePages()
+    {
         // HEAP_OPTIMIZE_RESOURCES_INFORMATION { DWORD Version = 1, Flags = 0 }
         long info = 1;
         _ = HeapSetInformation(0, 3, ref info, sizeof(long));
-    });
+    }
 
     /// <summary>已提交但没人用的字节数（取不到给 0 = 不动作）。</summary>
     private static long Slack()
@@ -178,6 +185,7 @@ internal static class GcWatchdog
 
             long committed = GC.GetGCMemoryInfo().TotalCommittedBytes;
             Interlocked.Exchange(ref _afterCompact, committed);
+            if (!MemTrim.UiOpen) ReleaseNativePages();
             after = committed / 1048576.0;
             return (before, after);
         }
@@ -219,7 +227,7 @@ internal static class GcWatchdog
                 Console.WriteLine(Loc.T($"[mem] GC 提交看门狗首次生效（{why}）：")
                                   + Loc.T($"提交 {before:0.0} → {after:0.0} MB（活堆 {heap:0.00} MB），")
                                   + Loc.T($"耗时 {sw.ElapsedMilliseconds} ms；")
-                                  + Loc.T("此后只在空闲段超过 4 MB 时再收，不再逐条记日志"));
+                                  + Loc.T("后续按堆增长和空闲空间回收，不再逐条记日志"));
         }
     }
 

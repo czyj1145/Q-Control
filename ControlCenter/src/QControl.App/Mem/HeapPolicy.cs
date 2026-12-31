@@ -8,6 +8,10 @@ internal static class HeapPolicy
     internal static bool CompactIdleWindow(long elapsedMs, long committed, long baseline) =>
         elapsedMs >= 60_000 && committed >= Math.Max(8 * MiB, baseline + 3 * MiB);
 
+    // 后台只在精简采样时检查。要求堆同时高于上次存活基线，避免反复压缩稳定的堆。
+    internal static bool CompactBackground(long elapsedMs, long committed, long baseline, long slack) =>
+        elapsedMs >= 120_000 && committed >= Math.Max(6 * MiB, baseline + 3 * MiB) && slack >= 3 * MiB;
+
     // 给短命对象留出复用空间，避免每次第 0 代回收后立刻触发全堆压缩。
     internal static bool Compact(bool open, long slack, long elapsedMs, long committed = 0, long baseline = 0) =>
         (slack > 6 * MiB && elapsedMs >= (open ? 120_000 : 30_000)) ||

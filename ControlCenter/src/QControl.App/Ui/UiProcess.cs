@@ -94,6 +94,16 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
         }
     }
 
+    // 只调独立窗口。首屏后再统计调用次数，让持续刷新的热点升级，减少偶尔建页的二次编译。
+    // CLR 的环境变量按十六进制读取。两种前缀下的显式配置都优先。
+    internal static void ConfigureRuntime(IDictionary<string, string?> environment)
+    {
+        if (!environment.ContainsKey("COMPlus_TC_CallCountingDelayMs"))
+            environment.TryAdd("DOTNET_TC_CallCountingDelayMs", "1388"); // 5 秒
+        if (!environment.ContainsKey("COMPlus_TC_CallCountThreshold"))
+            environment.TryAdd("DOTNET_TC_CallCountThreshold", "400"); // 1024 次
+    }
+
     private int Launch(bool test)
     {
         state?.DemandFullSnapshot();
@@ -101,10 +111,7 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
         using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1,
             PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
-        // 启动时大量 WPF 方法只在构造阶段集中调用。延后约 5 秒再统计热点，
-        // 避免首屏与第二轮编译争用 CPU。只作用于子进程，保留用户的运行时覆盖。
-        if (!start.Environment.ContainsKey("COMPlus_TC_CallCountingDelayMs"))
-            start.Environment.TryAdd("DOTNET_TC_CallCountingDelayMs", "1388"); // CLR 环境变量按十六进制读取
+        ConfigureRuntime(start.Environment);
         if (Path.GetFileNameWithoutExtension(start.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             start.ArgumentList.Add(typeof(UiProcess).Assembly.Location);
         start.ArgumentList.Add("--ui-child");

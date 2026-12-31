@@ -36,6 +36,22 @@ public class HttpRequestReaderTests
         }
     }
 
+    [Theory]
+    [InlineData(1024)]
+    [InlineData(2048)]
+    [InlineData(4096)]
+    [InlineData(8192)]
+    public async Task 扩容保留跨界分隔符及预读正文(int size)
+    {
+        var body = new string('字', 4000);
+        var header = Post + "Content-Length: 12000\r\nX: ";
+        foreach (int offset in new[] { -5, -3, -2, -1, 0 })
+        {
+            using var input = Input(header.PadRight(size + offset, 'x') + "\r\n\r\n" + body);
+            Assert.Equal(body, (await Server.ReadRequestAsync(input))?.Body);
+        }
+    }
+
     [Fact]
     public async Task 大正文保留预读部分且不带入多余字节()
     {

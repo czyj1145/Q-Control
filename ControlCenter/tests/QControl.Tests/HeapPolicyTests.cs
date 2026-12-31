@@ -7,6 +7,16 @@ public sealed class HeapPolicyTests
     private const long MiB = 1024 * 1024;
 
     [Fact]
+    public void BackgroundNeedsSlackGrowthAndCooldown()
+    {
+        Assert.False(HeapPolicy.CompactBackground(119_999, 8 * MiB, 5 * MiB, 3 * MiB));
+        Assert.False(HeapPolicy.CompactBackground(120_000, 8 * MiB, 5 * MiB, 3 * MiB - 1));
+        Assert.False(HeapPolicy.CompactBackground(120_000, 8 * MiB, 6 * MiB, 3 * MiB));
+        Assert.False(HeapPolicy.CompactBackground(120_000, 5 * MiB, 0, 4 * MiB));
+        Assert.True(HeapPolicy.CompactBackground(120_000, 8 * MiB, 5 * MiB, 3 * MiB));
+    }
+
+    [Fact]
     public void IdleWindowRequiresGrowthAboveLiveHeapAndCooldown()
     {
         Assert.False(HeapPolicy.CompactIdleWindow(59_999, 12 * MiB, 5 * MiB));
