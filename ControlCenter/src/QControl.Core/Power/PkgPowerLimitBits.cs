@@ -119,4 +119,11 @@ public static class PkgPowerLimitBits
     public static bool NeedsWrite(ulong raw, int pl1Watts, int pl2Watts, int unitDivisor,
                                   bool? enableWall = null)
         => WithWatts(raw, pl1Watts, pl2Watts, unitDivisor, enableWall) != raw;
+
+    /// <summary>
+    /// 写后读回时核对使能位：显式请求过启用 / 关闭，固件却把 bit15 / bit47 改回原样 ⇒ 算写失败。
+    /// <paramref name="enableWall"/> 为 null 表示"不动使能位"，不核对。
+    /// </summary>
+    public static bool EnableBitsMatch(PkgPowerLimitState state, bool? enableWall)
+        => enableWall is null || (state.Pl1Enabled == enableWall && state.Pl2Enabled == enableWall);
 }

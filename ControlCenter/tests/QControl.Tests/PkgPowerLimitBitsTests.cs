@@ -149,6 +149,21 @@ public class PkgPowerLimitBitsTests
     }
 
     [Fact]
+    public void 写后读回核对使能位()
+    {
+        var on = PkgPowerLimitBits.Decode(Raw(60, 120), 8);
+        var off = PkgPowerLimitBits.Decode(Raw(60, 120, pl1On: false, pl2On: false), 8);
+
+        // 不动使能位时不核对；显式要求启用 / 关闭时必须一致。
+        Assert.True(PkgPowerLimitBits.EnableBitsMatch(on, null));
+        Assert.True(PkgPowerLimitBits.EnableBitsMatch(off, null));
+        Assert.True(PkgPowerLimitBits.EnableBitsMatch(on, true));
+        Assert.False(PkgPowerLimitBits.EnableBitsMatch(off, true));
+        Assert.True(PkgPowerLimitBits.EnableBitsMatch(off, false));
+        Assert.False(PkgPowerLimitBits.EnableBitsMatch(on, false));
+    }
+
+    [Fact]
     public void 编码会溢出15位字段时拒绝写入而不是截断成另一对墙()
     {
         // 本机单位 1/8 W，400 W 编码 3200 仍在 15 位内

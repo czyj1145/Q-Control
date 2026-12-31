@@ -450,7 +450,10 @@ public sealed partial class AppState
     private int? MmioPl2Fallback()
     {
         if (_mmioPl2 > 0) return _mmioPl2;
-        if (QControl.Hal.Msr.MchBarPowerLimit.Read()?.Pl2Watts is > 0 and var mmioP2)
+        // 与 FirmwarePl2() 同一条合理性判据：别的机型 MCHBAR 偏移不同时解出的值
+        // 不能当作固件 PL2 固化进三套配置。
+        if (QControl.Hal.Msr.MchBarPowerLimit.Read()?.Pl2Watts is > 0 and var mmioP2
+            && CpuFirmwarePl.IsPlausible(mmioP2, mmioP2))
         {
             _mmioPl2 = mmioP2;
             return mmioP2;
@@ -577,6 +580,9 @@ public sealed partial class AppState
     /// 只在服务路径调用；截图 / 自检实例与常驻实例同进程共存，在那里跑会误伤。
     /// </summary>
     public bool PrepareCpuTuning() => _cpuTuning.Prepare();
+
+    /// <summary>在 CPU 调校的同一把串行锁内执行硬件写入，避免与采样拍 / 切套交叉写 MSR。</summary>
+    public void RunCpuTuningSerialized(Action action) => _cpuTuning.RunSerialized(action);
 
     /// <summary>迁移顺序与幂等规则沿用原三条入口；集中在这里保证准备阶段不可拆。</summary>
     private void MigrateCpuConfigurationBeforeFirstWrite()

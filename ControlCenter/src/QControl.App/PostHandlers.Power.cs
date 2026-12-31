@@ -38,9 +38,13 @@ internal static partial class PostHandlers
     /// ⚠️ ThrottleStop / XTU 在跑时由 `SetCpuLimit` 直接拒绝写入（见 ThrottleStopGuard / XtuGuard），
     ///    不靠写完读回不一致再猜是谁改的。
     /// </summary>
-    private static ApiResponse CpuTuningSet(ApiRequest req)
+    private static ApiResponse CpuTuningSet(ApiRequest req, AppState st)
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
+
+        // 总开关关着时一个字节都不往 MSR 写（与三套配置存套路径、AMD 侧同一条规矩）。
+        if (!st.CpuConfigEnabled)
+            return Forbidden("CPU 配置总开关已关闭：请先打开开关再调整功耗墙与电压。");
 
         // 六路电压偏移（mV，≤0）：core / cache / gt / gt_unslice / sa / e_cache。
         // 起点不假设 0，按读回来的值走。
@@ -53,11 +57,12 @@ internal static partial class PostHandlers
         // 他要的就是这两条墙生效。固件把使能位关着的时候（bit15/47=0），不置 1 就只是
         // 把数字写进寄存器、CPU 根本不按它限功率，界面却报"已应用"（2026-11-29）。
         // 自动重放（切档 / 恢复出厂）不走这里，那些动作保持固件的启用状态。
-        var res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
+        JsonObject res = null!;
+        st.RunCpuTuningSerialized(() => res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
             p.Pl1, p.Pl2, p.CoreMv, p.CacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv, p.ECacheMv,
             // ⚠️ 只改电压的请求（没有 pl1_w/pl2_w）必须传 **null**（不动使能位），
             //    传 false 会把两条墙一起关掉 —— 那是"调个欠压顺手把功耗墙废了"。
-            enableWalls: p.HasWall ? true : null);
+            enableWalls: p.HasWall ? true : null));
 
         return Ok(res);
     }
@@ -113,74 +118,94 @@ internal static partial class PostHandlers
         if (!p.HasWall && !p.HasVolt)
             return BadRequest("需要 pl1_w / pl2_w 或任一路电压偏移");
 
-        // `action:"reset"` 只由界面「复位」发：0 mV 在这里是"真的清成 0"，
-        // 不是普通「应用」里的「不偏移」（后者一个字节都不发，否则会抹掉 BIOS / XTU 的设定）。
-        var resetVoltages = Str(body["action"]) == "reset";
-        var res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
-            p.Pl1, p.Pl2, p.CoreMv, p.CacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv, p.ECacheMv,
-            enableWalls: p.HasWall ? true : null,
-            clearVoltages: resetVoltages);
+        return Ok(SaveIntelCpuConfig(st, key, p, Str(body["action"]) == "reset"));
+    }
 
-        // PL1 有两份：MSR 0x610 与 BIOS/DPTF 在 MCHBAR 0x59A0 维护的那份，CPU 取更严的一条。
-        // MCHBAR 那份是只读的（PawnIO 模块没有写入口），所以设得比它高时 MSR 写着却不生效。
-        // 不能让界面只说"已生效"——这是用户报「PL1 设了没用」的直接原因。
-        // ⚠️ 只看生效的那一份：MCHBAR 的 PL1 使能位可能是 0（寄存器里留着上一次的瓦数），
-        //    那种情况下 CPU 根本不按它限功率 —— 拿它当上限会报出一条假的「实际按 X W 跑」。
-        //    与 CpuLimitState 的 dptf_pl1_w 用同一口径，别让回执和界面一个说有限制、一个说没有。
-        var mmioCap = QControl.Core.Power.PkgPowerLimitBits.EffectivePl1Watts(
-            QControl.Hal.Msr.MchBarPowerLimit.Read());
-        // 复位时欠压清零被固件拒收：功耗墙仍已按请求复位，把原因作为警告带回界面。
-        var voltFailNote = OkOf(res) && Flag(res, "volt_failed")
-            ? Loc.T("六路偏移电压未能清零：") + (Str(res["volt_error"]) ?? Loc.T("固件拒绝写入"))
-            : null;
-        if (p.Pl1 is { } askedPl1 && mmioCap is { } cap && askedPl1 > cap)
-            res["warning"] = $"MSR 已写入 {askedPl1} W，但固件（DPTF）按当前系统模式把 PL1 限制在 "
-                             + $"{cap} W，CPU 实际按 {cap} W 跑。"
-                             + "这一份固件墙本程序只能读、不能写；要放开请切到上限更高的系统模式或在原厂软件里调整。"
-                             + (voltFailNote is null ? "" : "；" + voltFailNote);
-        else if (voltFailNote is not null)
-            res["warning"] = voltFailNote;
-
-        // 复位是降风险动作（把偏移交回 0），不该在日志里留一个 60 秒"待确认"窗口：
-        // 那窗口里进程重启会被判成崩溃回退，把刚清掉的旧偏移又写回去并关掉总开关。
-        if (resetVoltages && OkOf(res))
-            QControl.Hal.Msr.CpuPowerBoot.CommitNow("[cpu] 复位：提交电压清零与功耗墙");
-
-        // 存的是**写完读回**的值（固件可能把墙改小、电压按芯片体质夹过）——
-        // 存"我要的"而不存"真生效的"，下次切套就会照着一个没生效的值反复重写。
-        int? I(string k) => res[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
-        var requested = new QControl.Core.Power.CpuProfile(
-            p.Pl1, p.Pl2, p.CoreMv, p.CacheMv, p.ECacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv);
-        var readback = new QControl.Core.Power.CpuProfile(
-            I("pl1_w"), I("pl2_w"),
-            I("core_offset_mv"), I("cache_offset_mv"), I("e_cache_offset_mv"),
-            I("gt_offset_mv"), I("gt_unslice_offset_mv"), I("sa_offset_mv"));
-        // ⚠️ 只合并**这次显式提交的字段**（2026-11-29 用户报「TS 的配置怎么显示在我们的 CPU 配置里」）：
-        //    `SetCpuLimit` 的回包带的是当前 MSR 全量值 —— 只改 PL1 时，那六路欠压往往是
-        //    ThrottleStop 留下的，整份读回值存盘等于把它的设定抄进我们这套配置。
-        //    没提交的字段沿用已存值（没存过就用本套初始值），不是读回值。
-        var old = st.CpuConfigFor(key) ?? st.InitialCpuConfig(key);
-
-        if (!OkOf(res))
-        {
-            // 墙被锁 / 写失败，但 SetCpuLimit 是**先写电压后写墙** —— 六路欠压可能已经生效。
-            // 这时只保存电压部分（墙字段沿用旧值），否则下次重放会按旧配置把刚写的电压冲掉。
-            if (Flag(res, "volt_written"))
+    /// <summary>
+    /// Intel 存套 / 复位：与 AMD 侧同一条总开关规矩（关着时一个字节都不往 MSR 写），
+    /// 且整段写硬件 + 存盘都在 CPU 调校的串行锁内，避免与采样拍 / 切套交叉写同一批寄存器。
+    /// </summary>
+    private static JsonObject SaveIntelCpuConfig(
+        AppState st, string key, CpuLimitPayload p, bool resetVoltages)
+    {
+        if (!st.CpuConfigEnabled)
+            return new JsonObject
             {
-                var voltOnly = new QControl.Core.Power.CpuProfile(
-                    null, null, p.CoreMv, p.CacheMv, p.ECacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv);
-                var savedProfile = QControl.Core.Power.CpuProfile.MergeSaved(old, readback, voltOnly);
-                res["saved"] = !savedProfile.IsEmpty && st.SaveCpuConfig(key, savedProfile);
+                ["ok"] = false,
+                ["error"] = "CPU 配置总开关已关闭：请先打开开关再应用或复位。",
+            };
+
+        JsonObject res = null!;
+        st.RunCpuTuningSerialized(() =>
+        {
+            // `action:"reset"` 只由界面「复位」发：0 mV 在这里是"真的清成 0"，
+            // 不是普通「应用」里的「不偏移」（后者一个字节都不发，否则会抹掉 BIOS / XTU 的设定）。
+            res = QControl.Hal.Sensors.PowerPlans.SetCpuLimit(
+                p.Pl1, p.Pl2, p.CoreMv, p.CacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv, p.ECacheMv,
+                enableWalls: p.HasWall ? true : null,
+                clearVoltages: resetVoltages);
+
+            // PL1 有两份：MSR 0x610 与 BIOS/DPTF 在 MCHBAR 0x59A0 维护的那份，CPU 取更严的一条。
+            // MCHBAR 那份是只读的（PawnIO 模块没有写入口），所以设得比它高时 MSR 写着却不生效。
+            // 不能让界面只说"已生效"——这是用户报「PL1 设了没用」的直接原因。
+            // ⚠️ 只看生效的那一份：MCHBAR 的 PL1 使能位可能是 0（寄存器里留着上一次的瓦数），
+            //    那种情况下 CPU 根本不按它限功率 —— 拿它当上限会报出一条假的「实际按 X W 跑」。
+            //    与 CpuLimitState 的 dptf_pl1_w 用同一口径，别让回执和界面一个说有限制、一个说没有。
+            var mmioCap = QControl.Core.Power.PkgPowerLimitBits.EffectivePl1Watts(
+                QControl.Hal.Msr.MchBarPowerLimit.Read());
+            // 复位时欠压清零被固件拒收：功耗墙仍已按请求复位，把原因作为警告带回界面。
+            var voltFailNote = OkOf(res) && Flag(res, "volt_failed")
+                ? Loc.T("六路偏移电压未能清零：") + (Str(res["volt_error"]) ?? Loc.T("固件拒绝写入"))
+                : null;
+            if (p.Pl1 is { } askedPl1 && mmioCap is { } cap && askedPl1 > cap)
+                res["warning"] = $"MSR 已写入 {askedPl1} W，但固件（DPTF）按当前系统模式把 PL1 限制在 "
+                                 + $"{cap} W，CPU 实际按 {cap} W 跑。"
+                                 + "这一份固件墙本程序只能读、不能写；要放开请切到上限更高的系统模式或在原厂软件里调整。"
+                                 + (voltFailNote is null ? "" : "；" + voltFailNote);
+            else if (voltFailNote is not null)
+                res["warning"] = voltFailNote;
+
+            // 复位是降风险动作（把偏移交回 0），不该在日志里留一个 60 秒"待确认"窗口：
+            // 那窗口里进程重启会被判成崩溃回退，把刚清掉的旧偏移又写回去并关掉总开关。
+            if (resetVoltages && OkOf(res))
+                QControl.Hal.Msr.CpuPowerBoot.CommitNow("[cpu] 复位：提交电压清零与功耗墙");
+
+            // 存的是**写完读回**的值（固件可能把墙改小、电压按芯片体质夹过）——
+            // 存"我要的"而不存"真生效的"，下次切套就会照着一个没生效的值反复重写。
+            int? I(string k) => res[k] is JsonValue v && v.TryGetValue<int>(out var x) ? x : null;
+            var requested = new QControl.Core.Power.CpuProfile(
+                p.Pl1, p.Pl2, p.CoreMv, p.CacheMv, p.ECacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv);
+            var readback = new QControl.Core.Power.CpuProfile(
+                I("pl1_w"), I("pl2_w"),
+                I("core_offset_mv"), I("cache_offset_mv"), I("e_cache_offset_mv"),
+                I("gt_offset_mv"), I("gt_unslice_offset_mv"), I("sa_offset_mv"));
+            // ⚠️ 只合并**这次显式提交的字段**（2026-11-29 用户报「TS 的配置怎么显示在我们的 CPU 配置里」）：
+            //    `SetCpuLimit` 的回包带的是当前 MSR 全量值 —— 只改 PL1 时，那六路欠压往往是
+            //    ThrottleStop 留下的，整份读回值存盘等于把它的设定抄进我们这套配置。
+            //    没提交的字段沿用已存值（没存过就用本套初始值），不是读回值。
+            var old = st.CpuConfigFor(key) ?? st.InitialCpuConfig(key);
+
+            if (!OkOf(res))
+            {
+                // 墙被锁 / 写失败，但 SetCpuLimit 是**先写电压后写墙** —— 六路欠压可能已经生效。
+                // 这时只保存电压部分（墙字段沿用旧值），否则下次重放会按旧配置把刚写的电压冲掉。
+                if (Flag(res, "volt_written"))
+                {
+                    var voltOnly = new QControl.Core.Power.CpuProfile(
+                        null, null, p.CoreMv, p.CacheMv, p.ECacheMv, p.GtMv, p.GtUnsliceMv, p.SaMv);
+                    var savedProfile = QControl.Core.Power.CpuProfile.MergeSaved(old, readback, voltOnly);
+                    res["saved"] = !savedProfile.IsEmpty && st.SaveCpuConfig(key, savedProfile);
+                }
+                return;
             }
-            return Ok(res);
-        }
 
-        var profile = QControl.Core.Power.CpuProfile.MergeSaved(old, readback, requested);
+            var profile = QControl.Core.Power.CpuProfile.MergeSaved(old, readback, requested);
 
-        // 一个真值都没读到 ⇒ 别拿空对象覆盖已有配置（那等于把这一套抹掉）。
-        res["saved"] = !profile.IsEmpty && st.SaveCpuConfig(key, profile);
-        res["key"] = key;
-        return Ok(res);
+            // 一个真值都没读到 ⇒ 别拿空对象覆盖已有配置（那等于把这一套抹掉）。
+            res["saved"] = !profile.IsEmpty && st.SaveCpuConfig(key, profile);
+            res["key"] = key;
+        });
+        return res;
     }
 
     /// <summary>

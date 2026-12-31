@@ -99,8 +99,10 @@ public static class PkgPowerLimitMsr
 
         var after = Read();
         if (after is not { } got) return (false, null, "写后读不回来");
-        if (got.Pl1Watts != pl1Watts || got.Pl2Watts != pl2Watts)
-            return (false, got, $"写后读回不一致（{got.Pl1Watts}W / {got.Pl2Watts}W）");
+        if (got.Pl1Watts != pl1Watts || got.Pl2Watts != pl2Watts
+            || !PkgPowerLimitBits.EnableBitsMatch(got, enableWall))
+            return (false, got, $"写后读回不一致（{got.Pl1Watts}W / {got.Pl2Watts}W"
+                                + (enableWall is null ? "" : $"，使能 {got.Pl1Enabled}/{got.Pl2Enabled}") + "）");
 
         return (true, got, null);
     }

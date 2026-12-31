@@ -229,6 +229,43 @@ public sealed class CpuConfigMigrationTests
         Assert.Equal(35, presets["cpu"]!["profiles"]!["c3"]!["pl1_w"]!.GetValue<int>());
     }
 
+    [Fact]
+    public void 补齐缺侧墙时不会造出PL2低于PL1的非法配对()
+    {
+        var presets = JsonNode.Parse("""
+            {
+              "cpu": {
+                "profiles": {
+                  "c1": {"pl1_w": 200, "core_mv": -50},
+                  "c3": {"pl2_w": 157, "core_mv": -50}
+                }
+              }
+            }
+            """)!.AsObject();
+
+        // 补 PL2 的初值 157 低于已存 PL1 200；补 PL1 的初值 200 高于已存 PL2 157。
+        // 两边都不能补 —— 否则 SetCpuLimit 的配对校验会连带拒绝电压写入。
+        var r = CpuConfigMigration.BackfillMissingWalls(presets, _ => (200, 157));
+        Assert.False(r.Changed);
+        Assert.Null(presets["cpu"]!["profiles"]!["c1"]!["pl2_w"]);
+        Assert.Null(presets["cpu"]!["profiles"]!["c3"]!["pl1_w"]);
+
+        // 合法的一头照常补齐，已存值与电压不动。
+        var valid = JsonNode.Parse("""
+            {
+              "cpu": {
+                "profiles": {
+                  "c3": {"pl2_w": 157, "core_mv": -50}
+                }
+              }
+            }
+            """)!.AsObject();
+        Assert.True(CpuConfigMigration.BackfillMissingWalls(valid, _ => (110, 157)).Changed);
+        Assert.Equal(110, valid["cpu"]!["profiles"]!["c3"]!["pl1_w"]!.GetValue<int>());
+        Assert.Equal(157, valid["cpu"]!["profiles"]!["c3"]!["pl2_w"]!.GetValue<int>());
+        Assert.Equal(-50, valid["cpu"]!["profiles"]!["c3"]!["core_mv"]!.GetValue<int>());
+    }
+
     private static void Cleanup(string path)
     {
         try { if (File.Exists(path)) File.Delete(path); } catch { }

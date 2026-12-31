@@ -1034,6 +1034,7 @@ internal partial class CpuTuningPanel : UserControl
     private void RenderConfigRows(LocalApi.CpuPowerInfo p)
     {
         var tsOn = p.TsRunning;
+        var xtuOn = p.XtuRunning;
         foreach (var key in AppState.CpuConfigKeys)
         {
             if (!_rows.TryGetValue(key, out var btn)) continue;
@@ -1068,8 +1069,9 @@ internal partial class CpuTuningPanel : UserControl
                 _nameLabels[key].SetResourceReference(TextBlock.ForegroundProperty,
                     key == _active ? "AccBrush" : "TxtBrush");
             }
-            // Intel：TS 在跑也不能切（切套要写 MSR，会被它改回）；AMD：只有已适配机型可切。
-            btn.IsEnabled = (p.CpuEnabled || (_amd && p.CpuCanEdit)) && !_busy && (_amd ? p.AmdSupported : !tsOn);
+            // Intel：TS / XTU 在跑都不能切（切套要写同一批 MSR，会被它改回）；AMD：只有已适配机型可切。
+            btn.IsEnabled = (p.CpuEnabled || (_amd && p.CpuCanEdit)) && !_busy
+                            && (_amd ? p.AmdSupported : !tsOn && !xtuOn);
         }
     }
 

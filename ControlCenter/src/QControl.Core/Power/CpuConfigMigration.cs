@@ -117,12 +117,18 @@ public static class CpuConfigMigration
             if (pl1 is null == (pl2 is null)) continue;   // 两头都缺（跟随固件）或已经成对都不动
 
             var init = initial(key);
-            if (pl1 is null && init.Pl1 is { } wantPl1)
+            // 补回来的那一头必须能与已存的另一头组成合法配对（PL2 ≥ PL1）：
+            // 否则旧存档里 PL1 高于初值 PL2 时，补齐会造出一对非法墙，
+            // SetCpuLimit 的配对校验把整笔写入（连电压一起）拒掉，又回到「改不了」。
+            // 补不成合法配对就保持半套，由界面按固件默认成对补全。
+            if (pl1 is null && init.Pl1 is { } wantPl1
+                && (pl2 is null || !CpuPowerLimit.Pl2BelowPl1(wantPl1, pl2.Value)))
             {
                 profile["pl1_w"] = wantPl1;
                 filled++;
             }
-            else if (pl2 is null && init.Pl2 is { } wantPl2)
+            else if (pl2 is null && init.Pl2 is { } wantPl2
+                     && (pl1 is null || !CpuPowerLimit.Pl2BelowPl1(pl1.Value, wantPl2)))
             {
                 profile["pl2_w"] = wantPl2;
                 filled++;

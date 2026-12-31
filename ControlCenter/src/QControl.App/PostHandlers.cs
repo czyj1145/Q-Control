@@ -29,7 +29,7 @@ internal static partial class PostHandlers
             // ---- 电源 / 风扇 / 显示 ----
             "/api/power/plan" => PowerPlan(req),
             // CPU 功耗调节（2026-11-26）：电源计划的 Turbo 开关 + 能效偏好，不是 MSR 的 PL1/PL2
-            "/api/power/cpu-limit" => CpuTuningSet(req),
+            "/api/power/cpu-limit" => CpuTuningSet(req, st),
             // 三套 CPU 配置（2026-11-29）：切套（active）/ 存套（key + 墙与电压）
             "/api/power/cpu-config" => CpuConfigSet(req, st),
             // 改配置名（只影响显示；/api/model/preset 的 path 白名单不含 cpu，所以走专用口）
