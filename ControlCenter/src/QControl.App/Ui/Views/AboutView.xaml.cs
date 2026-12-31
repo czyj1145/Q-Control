@@ -613,13 +613,9 @@ public partial class AboutView : UserControl
 
     /// <summary>
     /// JsonNode? → long。数字节点可能是 int / long / double（后端用哪个类型装箱不一定），
-    /// 所以按**字面量**解析，不用 `TryGetValue&lt;long&gt;`（强类型节点会抛）。
+    /// 统一走 <see cref="QControl.Core.Model.JsonNumbers.Int64Of"/>（零分配，小数一律拒绝）。
     /// </summary>
-    private static long Long(JsonNode? n)
-        => n is not null
-           && long.TryParse(n.ToJsonString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v)
-            ? v
-            : 0;
+    private static long Long(JsonNode? n) => QControl.Core.Model.JsonNumbers.Int64Of(n) ?? 0;
 
     /// <summary>
     /// 把「已运行」按基准 + 单调时钟算出来。基准是**后端给的秒数**，不是本页打开的时刻 ——

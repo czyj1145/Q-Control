@@ -668,14 +668,8 @@ internal static class MachineProbe
 
     // ---------------------------------------------------------------- 小工具
 
-    /// <summary>数字一律走 ToJsonString 再解析：`Bounds.TryToDouble` 对强类型节点会抛（见 AppState.Num）。</summary>
-    private static double? Num(JsonNode? n)
-    {
-        if (n is not JsonValue v) return null;
-        if (n.GetValueKind() != System.Text.Json.JsonValueKind.Number) return null;
-        return double.TryParse(v.ToJsonString(), NumberStyles.Float,
-            CultureInfo.InvariantCulture, out var d) ? d : null;
-    }
+    /// <summary>数字统一走 JsonNumbers（零分配，语义同旧文本解析）。</summary>
+    private static double? Num(JsonNode? n) => JsonNumbers.Of(n);
 
     private static bool Bool(JsonNode? n)
         => n is JsonValue v && v.TryGetValue<bool>(out var b) && b;

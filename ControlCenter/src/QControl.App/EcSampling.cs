@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using QControl.Core.Ec;
+using QControl.Core.Model;
 
 namespace QControl.App;
 
@@ -79,12 +80,5 @@ internal static class EcSampling
         }
     }
 
-    public static double? Num(JsonNode? n)
-    {
-        if (n is not JsonValue v) return null;
-        if (v.TryGetValue<double>(out var d)) return d;
-        if (v.TryGetValue<uint>(out var x)) return x;
-        if (v.TryGetValue<int>(out var i)) return i;
-        return null;
-    }
+    public static double? Num(JsonNode? n) => JsonNumbers.Of(n);
 }

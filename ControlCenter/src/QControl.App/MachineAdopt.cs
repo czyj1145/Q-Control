@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using QControl.Core.Data;
 using QControl.Core.Devices;
 using QControl.Core.Ec;
+using QControl.Core.Model;
 
 namespace QControl.App;
 
@@ -1676,21 +1677,11 @@ internal static class MachineAdopt
             Missing: []);
     }
 
-    private static double? Num(JsonNode? n)
-    {
-        if (n is JsonValue v)
-        {
-            if (v.TryGetValue<double>(out var d)) return d;
-            if (v.TryGetValue<uint>(out var u)) return u;
-            if (v.TryGetValue<int>(out var i)) return i;
-            // ⚠️ 必须收 long：`writes_added` 是 `EcWriteLog.Total`（long）相减来的，
-            //    JsonValue 里存的就是 long，前三档 TryGetValue 一律返回 false ⇒ 读成 0。
-            //    现场：采集真写了 10 次，报告里印「这段时间 EC 上一共 0 次写入」，
-            //    而下一行的明细列了 17 条（2026-12-08 QNLYS 采集包）。
-            if (v.TryGetValue<long>(out var l)) return l;
-        }
-        return null;
-    }
+    // ⚠️ 必须收 long：`writes_added` 是 `EcWriteLog.Total`（long）相减来的，
+    //    JsonValue 里存的就是 long，只取 double/uint/int 会读成 null ⇒ 报告印「0 次写入」。
+    //    现场：采集真写了 10 次，报告里印「这段时间 EC 上一共 0 次写入」，
+    //    而下一行的明细列了 17 条（2026-12-08 QNLYS 采集包）。
+    private static double? Num(JsonNode? n) => JsonNumbers.Of(n);
 
     private static string Str(JsonNode? n)
         => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";

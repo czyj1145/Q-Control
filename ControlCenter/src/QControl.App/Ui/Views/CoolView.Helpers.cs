@@ -9,6 +9,7 @@ using System.Windows.Threading;
 using QControl.App.Http;
 using QControl.App.Http.Contract;
 using QControl.App.Ui.Controls;
+using QControl.Core.Model;
 
 namespace QControl.App.Ui.Views;
 
@@ -165,13 +166,7 @@ public partial class CoolView
         => n is JsonValue v && v.GetValueKind() == JsonValueKind.Number && v.TryGetValue<long>(out var l)
             ? l : null;
 
-    private static double? Num(JsonNode? n)
-    {
-        if (n is not JsonValue v || v.GetValueKind() != JsonValueKind.Number) return null;
-        return double.TryParse(v.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d)
-            ? d
-            : null;
-    }
+    private static double? Num(JsonNode? n) => JsonNumbers.Of(n);
 
     private static string Fmt(double value)
         => value.ToString("F0", CultureInfo.InvariantCulture);

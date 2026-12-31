@@ -276,12 +276,7 @@ internal static partial class PostHandlers
     {
         if (n is not JsonValue v) return null;
         var kind = v.GetValueKind();
-        if (kind == JsonValueKind.Number)
-        {
-            if (!double.TryParse(v.ToJsonString(), NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out var d)) return null;
-            return double.IsFinite(d) ? d : null;
-        }
+        if (kind == JsonValueKind.Number) return JsonNumbers.Of(n);
         if (kind != JsonValueKind.String) return null;
 
         var s = v.GetValue<string>().Trim();
