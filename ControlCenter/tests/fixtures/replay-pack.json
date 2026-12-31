@@ -1,0 +1,781 @@
+{
+  "schema": "qcontrol/machine-report",
+  "schema_version": 1,
+  "created": "2027-01-01 09:00:40 +08:00",
+  "app": {
+    "version": "0.1.0-replay"
+  },
+  "identity": {
+    "system_vendor": "QCONTROL",
+    "system_product": "Replay G16",
+    "board_vendor": "QCONTROL",
+    "board_product": "Replay G16",
+    "vendor_registry": {
+      "NL9": true
+    }
+  },
+  "vendor_candidates": {
+    "NL9": {
+      "sub": [
+        "ControlCenter"
+      ]
+    }
+  },
+  "samples": [
+    {
+      "cpu_power": null,
+      "cpu_temp": null,
+      "gpu_temp": null,
+      "frames": {
+        "status": [
+          52,
+          45,
+          3200,
+          3100,
+          2,
+          0,
+          0
+        ],
+        "read_perf": [
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "cpu_power": null,
+      "cpu_temp": null,
+      "gpu_temp": null,
+      "frames": {
+        "status": [
+          55,
+          46,
+          3225,
+          3118,
+          2,
+          0,
+          0
+        ],
+        "read_perf": [
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "cpu_power": null,
+      "cpu_temp": null,
+      "gpu_temp": null,
+      "frames": {
+        "status": [
+          58,
+          47,
+          3250,
+          3136,
+          2,
+          0,
+          0
+        ],
+        "read_perf": [
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  ],
+  "write_test": {
+    "mode": "readonly",
+    "admin": false,
+    "skip": "回放夹具：只读采集，没有向 EC 写任何东西。",
+    "log": {
+      "kept": 0,
+      "dropped": 0,
+      "ok": 0,
+      "denied": 0,
+      "error": 0
+    }
+  },
+  "hardware_answers": {},
+  "gfx_probe": {
+    "ok": true,
+    "mode": 2,
+    "stable": true,
+    "igpu": false,
+    "has_dgpu": true,
+    "verdict": "读到 2 = 独显直连，且系统里看不到核显 ⇒ 与固件行为一致"
+  },
+  "observation": {
+    "started": "2027-01-01 09:00:00.000",
+    "ended": "2027-01-01 09:00:35.000",
+    "duration_s": 35,
+    "peek_count": 6400,
+    "fan_paused": false,
+    "write_cmds": [
+      {
+        "t": "2027-01-01 09:00:03.500",
+        "last": "2027-01-01 09:00:03.500",
+        "gwf0": "0xFB00",
+        "gwf1": "0x0203",
+        "raw": "00 FB 03 02 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "seen": 1
+      },
+      {
+        "t": "2027-01-01 09:00:04.100",
+        "last": "2027-01-01 09:00:04.100",
+        "gwf0": "0xFB00",
+        "gwf1": "0x0206",
+        "raw": "00 FB 06 02 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "seen": 1
+      },
+      {
+        "t": "2027-01-01 09:00:04.600",
+        "last": "2027-01-01 09:00:04.600",
+        "gwf0": "0xFB00",
+        "gwf1": "0x0205",
+        "raw": "00 FB 05 02 3C 00 00 00 3C 00 00 00 FF 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "seen": 1
+      },
+      {
+        "t": "2027-01-01 09:00:06.200",
+        "last": "2027-01-01 09:00:06.200",
+        "gwf0": "0xFB00",
+        "gwf1": "0x0300",
+        "raw": "00 FB 00 03 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "seen": 1
+      },
+      {
+        "t": "2027-01-01 09:00:13.100",
+        "last": "2027-01-01 09:00:13.100",
+        "gwf0": "0xFB00",
+        "gwf1": "0x0300",
+        "raw": "00 FB 00 03 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "seen": 1
+      },
+      {
+        "t": "2027-01-01 09:00:20.400",
+        "last": "2027-01-01 09:00:20.400",
+        "gwf0": "0xFB00",
+        "gwf1": "0x0300",
+        "raw": "00 FB 00 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "seen": 1
+      },
+      {
+        "t": "2027-01-01 09:00:26.100",
+        "last": "2027-01-01 09:00:26.100",
+        "gwf0": "0xFB00",
+        "gwf1": "0x0100",
+        "raw": "00 FB 00 01 04 00 00 00 00 FF 00 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "seen": 1
+      },
+      {
+        "t": "2027-01-01 09:00:26.350",
+        "last": "2027-01-01 09:00:26.350",
+        "gwf0": "0xFB00",
+        "gwf1": "0x0100",
+        "raw": "00 FB 00 01 05 00 00 00 00 00 FF 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "seen": 1
+      },
+      {
+        "t": "2027-01-01 09:00:31.000",
+        "last": "2027-01-01 09:00:31.000",
+        "gwf0": "0xFB00",
+        "gwf1": "0x0205",
+        "raw": "00 FB 05 02 28 00 00 00 28 00 00 00 FF 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+        "seen": 1
+      }
+    ],
+    "marks": [
+      {
+        "step": "perf_office",
+        "at": "2027-01-01 09:00:09.000",
+        "skipped": false
+      },
+      {
+        "step": "perf_game",
+        "at": "2027-01-01 09:00:16.000",
+        "skipped": false
+      },
+      {
+        "step": "perf_beast",
+        "at": "2027-01-01 09:00:23.000",
+        "skipped": false
+      },
+      {
+        "step": "keyboard",
+        "at": "2027-01-01 09:00:29.000",
+        "skipped": false
+      }
+    ],
+    "conclusion": {
+      "keyboard_rgb": true,
+      "gfx_switch": true,
+      "fan_manual": true,
+      "fan_curve": true
+    },
+    "summary": {
+      "perf_apmd_values": [
+        0,
+        1,
+        2
+      ],
+      "kb_zone_addrs": [
+        4,
+        5
+      ],
+      "kb_effects": [
+        1
+      ],
+      "kb_levels": [
+        2
+      ],
+      "gfx_values": [
+        2
+      ],
+      "fan_slots": [
+        0
+      ]
+    },
+    "guide": [
+      {
+        "step": "perf_office",
+        "title": "办公 / 静音档",
+        "marked": true,
+        "skipped": false,
+        "frames": 1,
+        "value": "APMD 2",
+        "why": ""
+      },
+      {
+        "step": "perf_game",
+        "title": "游戏 / 性能档",
+        "marked": true,
+        "skipped": false,
+        "frames": 1,
+        "value": "APMD 1",
+        "why": ""
+      },
+      {
+        "step": "perf_beast",
+        "title": "狂暴 / 最强档",
+        "marked": true,
+        "skipped": false,
+        "frames": 1,
+        "value": "APMD 0",
+        "why": ""
+      },
+      {
+        "step": "keyboard",
+        "title": "键盘背光",
+        "marked": true,
+        "skipped": false,
+        "frames": 2,
+        "value": "分区地址 4/5",
+        "why": ""
+      },
+      {
+        "step": "fan",
+        "title": "风扇",
+        "marked": true,
+        "skipped": false,
+        "frames": 2,
+        "value": "槽位 a/d0（档案表仍按 d0/a/d2，没写到的按 255 处理）",
+        "why": "抓到 0x0205，但所有槽位都是 0/0xFF（Auto / Max 预设可能不走 EC）"
+      },
+      {
+        "step": "gfx",
+        "title": "显卡模式",
+        "marked": true,
+        "skipped": false,
+        "frames": 0,
+        "value": "默认开启（未逐档验证）；观察到原厂写 0x0203，值 2；读到 2 = 独显直连，且系统里看不到核显 ⇒ 与固件行为一致",
+        "why": "程序验不了切档，按默认开启处理"
+      }
+    ],
+    "guide_evidence": {
+      "perf": {
+        "office": {
+          "apmd": 2,
+          "raw": "00 FB 00 03 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+          "nonzero": {
+            "1": 251,
+            "3": 3,
+            "4": 2
+          }
+        },
+        "game": {
+          "apmd": 1,
+          "raw": "00 FB 00 03 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+          "nonzero": {
+            "1": 251,
+            "3": 3,
+            "4": 1
+          }
+        },
+        "beast": {
+          "apmd": 0,
+          "raw": "00 FB 00 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+          "nonzero": {
+            "1": 251,
+            "3": 3
+          }
+        }
+      },
+      "keyboard": [
+        {
+          "addr": 4,
+          "b": 0,
+          "g": 255,
+          "r": 0,
+          "effect": 1,
+          "level": 2
+        },
+        {
+          "addr": 5,
+          "b": 0,
+          "g": 0,
+          "r": 255,
+          "effect": 1,
+          "level": 2
+        }
+      ],
+      "fan_slots": [
+        "a",
+        "d0"
+      ]
+    },
+    "gfx_probe": {
+      "ok": true,
+      "mode": 2,
+      "stable": true,
+      "igpu": false,
+      "has_dgpu": true,
+      "verdict": "读到 2 = 独显直连，且系统里看不到核显 ⇒ 与固件行为一致"
+    }
+  },
+  "profile_draft": {
+    "id": "quanta-nl9",
+    "name": "QCONTROL Replay G16（本机采集）",
+    "vendor": "QCONTROL",
+    "mold": "Quanta NL9",
+    "verified": false,
+    "writes_allowed": false,
+    "priority": 50,
+    "match": {
+      "any": [
+        {
+          "vendor_registry": [
+            "^NL9$"
+          ]
+        },
+        {
+          "system_product": [
+            "^Replay G16$"
+          ],
+          "system_vendor": [
+            "^QCONTROL$"
+          ]
+        }
+      ]
+    },
+    "ec": {
+      "wmi_namespace": "root\\WMI",
+      "wmi_class": "RW_GMWMI",
+      "wmi_instance": "",
+      "read_group": "0xFA00",
+      "write_group": "0xFB00",
+      "min_gap": 0.2,
+      "kb_trunk_addr": 6,
+      "fans": 2,
+      "layout_verified": false,
+      "layout": {},
+      "sys_layout": {
+        "sys_temp": [
+          4,
+          1
+        ],
+        "fan3_rpm": [
+          8,
+          2
+        ]
+      },
+      "cmd": {
+        "status": "0x0200",
+        "sku": "0x0201",
+        "fan": "0x0205",
+        "perf": "0x0300",
+        "gfx": "0x0203",
+        "backlight": "0x0100",
+        "omcc": "0x0206",
+        "hsre": "0x0204",
+        "read_perf": "0x0202",
+        "gpu_info": "0x0207",
+        "sys_info": "0x0207"
+      },
+      "fan_slots": [
+        "d0",
+        "a",
+        "d2"
+      ],
+      "read_only": [
+        "0x0200",
+        "0x0201",
+        "0x0202",
+        "0x0203",
+        "0x0207",
+        "0x0400"
+      ],
+      "dangerous": {
+        "0x0300": "性能模式（本机型未验证：写错会改掉 APMD，用前请确认）",
+        "0x0206": "OMCC（本机型未验证：原厂标志位，用前请确认）",
+        "0x0100": "键盘背光（本机型未验证：写错 LED 地址会亮错分区）",
+        "0x0204": "HSRE（语义未验证：原厂证据指向屏幕高刷开关，别乱用）",
+        "0x0205": "手动风扇转速 UFA1/UFA2/UFA3（写错可能停转，EC 不会自己接管）",
+        "0x0203": "显卡模式 GFXT（本机型未验证，写错要重启才看得出后果）"
+      },
+      "confirm_required": [
+        "0x0300",
+        "0x0206",
+        "0x0203"
+      ]
+    },
+    "caps": {
+      "kb_zones": 2,
+      "keyboard_rgb": true,
+      "perf_modes": [
+        "office",
+        "game",
+        "beast"
+      ],
+      "gfx_switch": true,
+      "fan_manual": true,
+      "fan_curve": true,
+      "gfx_modes": [
+        2
+      ]
+    },
+    "notes": [
+      "这份档案由「一键机型档案采集」本机生成：写入恒关（verified / writes_allowed 都是 false），只用于让这台机器显示出温度与转速。",
+      "模具项目号取自注册表：NL9（子键里有 ControlCenter —— 原厂控制中心落的那个键，最可靠的一条）。",
+      "match 里按机型名那条是给「原厂软件被卸载后注册表键没了」准备的退路。",
+      "温度两路没齐 ⇒ layout_verified=false：程序只回原始字节、不显示温度。请在有负载时再采一次，或由作者按 adopt.guesses 人工确认。",
+      "这一轮没采到任何 EC 帧。",
+      "SMBIOS 报的是「QCONTROL Replay G16」—— 广达模具常被 OEM 改标，真正同模具的机器可能挂着别的牌子，所以 match 优先用项目号而不是品牌名。",
+      "原厂写帧里的风扇槽位是 [a/d0]，都落在档案表 [d0/a/d2] 里（原厂对不用的那一路写 255，所以抓不到）⇒ 档案表保持不变。",
+      "2 区键盘：背光页会画 2 个 tab（A/B/C… 按地址降序）。示意图里的分区边界按色彩数均分，是**示意**、不是实测位置 —— 原厂只下发了地址，物理分区边界得看实机亮起来的样子。",
+      "抓到原厂写 0x0206（OMCC / 原厂曲线标志位）：这台有风扇曲线能力。",
+      "显卡模式：读到 2 = 独显直连，且系统里看不到核显 ⇒ 与固件行为一致。",
+      "三档 APMD 已按你切的顺序认定：办公=2 / 游戏=1 / 狂暴=0",
+      "键盘分区地址已按原厂写帧认定：4/5（A/B/C… 按地址降序）。",
+      "显卡模式：观察到原厂写 0x0203 —— 有显卡切换能力；本轮没按界面逐档确认，值域顺序用之前要对一眼。"
+    ],
+    "adopt": {
+      "created": "2027-01-01 09:00:40 +08:00",
+      "app": "0.1.0-replay",
+      "samples": 3,
+      "refs": {
+        "cpu_power": false,
+        "cpu_temp": false,
+        "gpu_temp": false
+      },
+      "layout_verified": false,
+      "missing": [
+        "温度偏移：采样不足，无法推断"
+      ],
+      "guesses": [],
+      "identity": {
+        "system_vendor": "QCONTROL",
+        "system_product": "Replay G16",
+        "board_vendor": "QCONTROL",
+        "board_product": "Replay G16",
+        "vendor_registry": {
+          "NL9": true
+        }
+      },
+      "self_check": [
+        "观察到原厂写键盘背光（0x0100）：地址 4/5，档位 2、灯效 1。kb_zones 按「非零分区地址数」推断，需复核（0 地址 = 整键盘，已排除）。",
+        "观察到原厂切显卡模式（0x0203）：值 2 ⇒ 有 MUX/显卡切换。",
+        "观察到原厂切性能档（0x0300）：APMD 值 0/1/2。「哪个值对应哪一档」名称仍需按原厂界面顺序确认。",
+        "观察到原厂写手动风扇（0x0205）：非零 UFA 槽位 0（相对 DT3A）。风扇路数按槽位数推断，需复核。",
+        "观察到原厂写 0x0206（OMCC / 原厂曲线标志位）⇒ 有风扇曲线能力。"
+      ],
+      "stats": [],
+      "how_to_use": "这份文件放在 %ProgramData%\\Q-Control\\devices\\ 下，重启控制中心即可按它识别本机。要并进正式版本：把 id/name/mold 改好，确认 adopt.guesses 里每一条，再把 verified 置 true（写入权限只能由作者在复核原厂行为后打开）。",
+      "observation": {
+        "write_cmds": [
+          {
+            "t": "2027-01-01 09:00:03.500",
+            "last": "2027-01-01 09:00:03.500",
+            "gwf0": "0xFB00",
+            "gwf1": "0x0203",
+            "raw": "00 FB 03 02 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+            "seen": 1
+          },
+          {
+            "t": "2027-01-01 09:00:04.100",
+            "last": "2027-01-01 09:00:04.100",
+            "gwf0": "0xFB00",
+            "gwf1": "0x0206",
+            "raw": "00 FB 06 02 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+            "seen": 1
+          },
+          {
+            "t": "2027-01-01 09:00:04.600",
+            "last": "2027-01-01 09:00:04.600",
+            "gwf0": "0xFB00",
+            "gwf1": "0x0205",
+            "raw": "00 FB 05 02 3C 00 00 00 3C 00 00 00 FF 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+            "seen": 1
+          },
+          {
+            "t": "2027-01-01 09:00:06.200",
+            "last": "2027-01-01 09:00:06.200",
+            "gwf0": "0xFB00",
+            "gwf1": "0x0300",
+            "raw": "00 FB 00 03 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+            "seen": 1
+          },
+          {
+            "t": "2027-01-01 09:00:13.100",
+            "last": "2027-01-01 09:00:13.100",
+            "gwf0": "0xFB00",
+            "gwf1": "0x0300",
+            "raw": "00 FB 00 03 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+            "seen": 1
+          },
+          {
+            "t": "2027-01-01 09:00:20.400",
+            "last": "2027-01-01 09:00:20.400",
+            "gwf0": "0xFB00",
+            "gwf1": "0x0300",
+            "raw": "00 FB 00 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+            "seen": 1
+          },
+          {
+            "t": "2027-01-01 09:00:26.100",
+            "last": "2027-01-01 09:00:26.100",
+            "gwf0": "0xFB00",
+            "gwf1": "0x0100",
+            "raw": "00 FB 00 01 04 00 00 00 00 FF 00 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+            "seen": 1
+          },
+          {
+            "t": "2027-01-01 09:00:26.350",
+            "last": "2027-01-01 09:00:26.350",
+            "gwf0": "0xFB00",
+            "gwf1": "0x0100",
+            "raw": "00 FB 00 01 05 00 00 00 00 00 FF 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+            "seen": 1
+          },
+          {
+            "t": "2027-01-01 09:00:31.000",
+            "last": "2027-01-01 09:00:31.000",
+            "gwf0": "0xFB00",
+            "gwf1": "0x0205",
+            "raw": "00 FB 05 02 28 00 00 00 28 00 00 00 FF 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+            "seen": 1
+          }
+        ],
+        "conclusion": {
+          "keyboard_rgb": true,
+          "gfx_switch": true,
+          "fan_manual": true,
+          "fan_curve": true
+        },
+        "summary": {
+          "perf_apmd_values": [
+            0,
+            1,
+            2
+          ],
+          "kb_zone_addrs": [
+            4,
+            5
+          ],
+          "kb_effects": [
+            1
+          ],
+          "kb_levels": [
+            2
+          ],
+          "gfx_values": [
+            2
+          ],
+          "fan_slots": [
+            0
+          ]
+        },
+        "notes": [
+          "观察到原厂写键盘背光（0x0100）：地址 4/5，档位 2、灯效 1。kb_zones 按「非零分区地址数」推断，需复核（0 地址 = 整键盘，已排除）。",
+          "观察到原厂切显卡模式（0x0203）：值 2 ⇒ 有 MUX/显卡切换。",
+          "观察到原厂切性能档（0x0300）：APMD 值 0/1/2。「哪个值对应哪一档」名称仍需按原厂界面顺序确认。",
+          "观察到原厂写手动风扇（0x0205）：非零 UFA 槽位 0（相对 DT3A）。风扇路数按槽位数推断，需复核。",
+          "观察到原厂写 0x0206（OMCC / 原厂曲线标志位）⇒ 有风扇曲线能力。"
+        ]
+      },
+      "guide": {
+        "findings": [
+          {
+            "step": "perf_office",
+            "title": "办公 / 静音档",
+            "marked": true,
+            "skipped": false,
+            "frames": 1,
+            "value": "APMD 2",
+            "why": ""
+          },
+          {
+            "step": "perf_game",
+            "title": "游戏 / 性能档",
+            "marked": true,
+            "skipped": false,
+            "frames": 1,
+            "value": "APMD 1",
+            "why": ""
+          },
+          {
+            "step": "perf_beast",
+            "title": "狂暴 / 最强档",
+            "marked": true,
+            "skipped": false,
+            "frames": 1,
+            "value": "APMD 0",
+            "why": ""
+          },
+          {
+            "step": "keyboard",
+            "title": "键盘背光",
+            "marked": true,
+            "skipped": false,
+            "frames": 2,
+            "value": "分区地址 4/5",
+            "why": ""
+          },
+          {
+            "step": "fan",
+            "title": "风扇",
+            "marked": true,
+            "skipped": false,
+            "frames": 2,
+            "value": "槽位 a/d0（档案表仍按 d0/a/d2，没写到的按 255 处理）",
+            "why": "抓到 0x0205，但所有槽位都是 0/0xFF（Auto / Max 预设可能不走 EC）"
+          },
+          {
+            "step": "gfx",
+            "title": "显卡模式",
+            "marked": true,
+            "skipped": false,
+            "frames": 0,
+            "value": "默认开启（未逐档验证）；观察到原厂写 0x0203，值 2；读到 2 = 独显直连，且系统里看不到核显 ⇒ 与固件行为一致",
+            "why": "程序验不了切档，按默认开启处理"
+          }
+        ],
+        "evidence": "按弹窗 4 步引导操作，取每个标记时间窗内的原厂写帧（显卡模式需重启，不排步骤，按整轮观察认定）",
+        "frames": {
+          "perf": {
+            "office": {
+              "apmd": 2,
+              "raw": "00 FB 00 03 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+              "nonzero": {
+                "1": 251,
+                "3": 3,
+                "4": 2
+              }
+            },
+            "game": {
+              "apmd": 1,
+              "raw": "00 FB 00 03 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+              "nonzero": {
+                "1": 251,
+                "3": 3,
+                "4": 1
+              }
+            },
+            "beast": {
+              "apmd": 0,
+              "raw": "00 FB 00 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+              "nonzero": {
+                "1": 251,
+                "3": 3
+              }
+            }
+          },
+          "keyboard": [
+            {
+              "addr": 4,
+              "b": 0,
+              "g": 255,
+              "r": 0,
+              "effect": 1,
+              "level": 2
+            },
+            {
+              "addr": 5,
+              "b": 0,
+              "g": 0,
+              "r": 255,
+              "effect": 1,
+              "level": 2
+            }
+          ],
+          "fan_slots": [
+            "a",
+            "d0"
+          ]
+        }
+      }
+    },
+    "presets_overrides": {
+      "perf": {
+        "modes": {
+          "office": {
+            "apmd": 2
+          },
+          "game": {
+            "apmd": 1
+          },
+          "beast": {
+            "apmd": 0
+          }
+        }
+      },
+      "backlight": {
+        "zones": [
+          {
+            "addr": 5,
+            "name": "A",
+            "rgb": [
+              255,
+              0,
+              0
+            ]
+          },
+          {
+            "addr": 4,
+            "name": "B",
+            "rgb": [
+              0,
+              255,
+              0
+            ]
+          }
+        ],
+        "zone_addrs_confirmed": true
+      }
+    }
+  }
+}
