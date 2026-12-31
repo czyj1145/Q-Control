@@ -89,11 +89,11 @@ internal sealed class UpdateChecker
         var http = new HttpClient(new SocketsHttpHandler
         {
             // DNS 变了要能跟上（GitHub 的 IP 会换），所以连接不能永久复用
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-            ConnectTimeout = TimeSpan.FromSeconds(4),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectTimeout = TimeSpan.FromSeconds(8),
         })
         {
-            Timeout = TimeSpan.FromSeconds(8),
+            Timeout = TimeSpan.FromSeconds(12),
         };
         // GitHub 的 API **必须**带 User-Agent，否则直接 403
         http.DefaultRequestHeaders.UserAgent.ParseAdd(
@@ -259,7 +259,7 @@ internal sealed class UpdateChecker
 
     private async Task CheckOnce()
     {
-        // 两边同时问：原来逐家等（8 秒 + 8 秒）只是为了挑一个版本号，
+        // 两边同时问：原来逐家等（12 秒 + 12 秒）只是为了挑一个版本号，
         // 而下载器现在需要两家的附件地址 —— 顺手把最坏等待时间也砍成一半。
         var kinds = new[] { FeedKind.GitHub, FeedKind.Gitee };
         var results = await Task.WhenAll(kinds.Select(FetchAsync)).ConfigureAwait(false);
@@ -416,7 +416,7 @@ internal sealed class UpdateChecker
             Log($"发布列表：{pending.Count} 个待更新版本（{string.Join(" / ", pending.Select(r => r.Version))}）");
             return pending;
         }
-        // ⚠️ 不要过滤 OperationCanceledException：HttpClient 的 8 秒超时抛的就是
+        // ⚠️ 不要过滤 OperationCanceledException：HttpClient 的 12 秒超时抛的就是
         //    TaskCanceledException（它派生自 OperationCanceledException）。这里没有
         //    任何取消令牌，放过它等于让"可选的第二份请求"超时把整次已经成功的
         //    版本检查打成 error —— 界面从"有新版本"变成"检查失败"，用户连下载入口都看不到。

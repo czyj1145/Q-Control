@@ -20,7 +20,7 @@ namespace QControl.App.Updates;
 /// （进度 / 取消 / 校验 / 提权），两者生命周期完全不同，混在一起状态机会乱。
 ///
 /// 流程：选附件 → 从 GitHub / Gitee 拼出同一文件的多条通道 → 并发测速选最快的 →
-///       流式下载（带进度、20 秒无数据超时、断线换通道）→ 核对体积 → 核对 SHA256 →
+///       流式下载（带进度、30 秒无数据超时、断线换通道）→ 核对体积 → 核对 SHA256 →
 ///       <c>ready</c> → 用户点「安装」→ 提权启动安装包（**向导**，不静默）。
 ///
 /// ⚠️ 测速只借用每条通道开头的一小段（256 KB），**不采信测速结果作为完整性依据**：
@@ -46,13 +46,16 @@ internal sealed class UpdateDownload
     private const string HashAssetName = "SHA256.txt";
 
     /// <summary>多久没收到数据就判"卡住了"。国内直连 GitHub 时这个数不罕见。</summary>
-    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>建连上限：国内访问 GitHub / Gitee CDN 时 8 秒很容易误判成不可达，放宽到 15 秒。</summary>
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(15);
 
     /// <summary>每条通道借 256 KB 测速；再多就是浪费流量，太少则握手开销会盖过真实速度。</summary>
     private const long ProbeBytes = 256 * 1024;
 
     /// <summary>测速窗口上限：慢通道不能拖住整个下载，到点就按已收到的字节算。</summary>
-    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(8);
 
     /// <summary>两家发布地址模板。只在 API 没给附件地址时兜底，仍按 tag + 文件名拼。</summary>
     private static readonly (string Name, string Template)[] Mirrors =
@@ -106,8 +109,9 @@ internal sealed class UpdateDownload
     {
         var http = new HttpClient(new SocketsHttpHandler
         {
-            PooledConnectionLifetime = TimeSpan.FromMinutes(10),
-            ConnectTimeout = TimeSpan.FromSeconds(8),
+            // 短一点便于重试时刷新 DNS（旧 IP 不通时切到新解析），又不至于每次都重新握手
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectTimeout = ConnectTimeout,
         })
         {
             Timeout = Timeout.InfiniteTimeSpan,
@@ -170,7 +174,8 @@ internal sealed class UpdateDownload
         }
 
         Log($"开始下载 {fileName}（{(asset.Size > 0 ? Mb(asset.Size) : "体积未知")}）" +
-            (channels.Count > 1 ? $"，{channels.Count} 条通道待选" : $"，通道 {channels[0].Name}"));
+            (channels.Count > 1 ? $"，{channels.Count} 条通道待选" : $"，通道 {channels[0].Name}") +
+            "：" + string.Join(" → ", channels.Select(c => c.Name)));
         _ = Task.Run(() => RunAsync(latest, asset, path, channels, cts, cts.Token));
         return Reply();
     }
@@ -461,8 +466,13 @@ internal sealed class UpdateDownload
         catch (Exception e)
         {
             TryDelete(path);
-            lock (_gate) { _state = "error"; _speed = 0; _eta = null; _error = e.Message; }
-            Log("下载失败：" + e.Message);
+            // HttpClient 的建连超时抛的是 OperationCanceledException（"The operation was canceled."），
+            // 不是用户点取消（上面那支只认 ct.IsCancellationRequested）。别把这句英文原样摆给普通用户。
+            var why = e is OperationCanceledException && !ct.IsCancellationRequested
+                ? $"连接更新源超时（{ConnectTimeout.TotalSeconds:F0} 秒）：请检查网络，或点「发布页」手动下载"
+                : e.Message;
+            lock (_gate) { _state = "error"; _speed = 0; _eta = null; _error = why; }
+            Log("下载失败：" + why);
         }
         finally
         {
@@ -543,9 +553,19 @@ internal sealed class UpdateDownload
     private async Task DownloadAsync(DownloadChannel channel, ReleaseAsset asset,
                                      string path, CancellationToken ct)
     {
-        using var resp = await Http
-            .GetAsync(channel.Url, HttpCompletionOption.ResponseHeadersRead, ct)
-            .ConfigureAwait(false);
+        HttpResponseMessage resp;
+        try
+        {
+            resp = await Http
+                .GetAsync(channel.Url, HttpCompletionOption.ResponseHeadersRead, ct)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // 建连超时（ConnectTimeout）在 .NET 里表现为 TaskCanceledException，不是用户取消。
+            throw new IOException($"{channel.Name} 通道连接超时（{ConnectTimeout.TotalSeconds:F0} 秒）：" +
+                                  "请检查网络，或点「发布页」手动下载");
+        }
 
         if (!resp.IsSuccessStatusCode)
             throw new HttpRequestException($"{channel.Name} 返回 HTTP {(int)resp.StatusCode}（下载地址可能已过期）");
@@ -724,13 +744,22 @@ internal sealed class UpdateDownload
     }
 
     /// <summary>
-    /// 同一安装包的所有下载地址：优先用两家 API 给的附件地址；某家没给（Gitee 老接口
-    /// 没 size 但不缺地址）时用 tag + 文件名补一条。调试假源只用它自己的地址，
-    /// 否则会莫名其妙去连真仓库。
+    /// 同一安装包的所有下载地址：优先用两家 API 给的附件地址（Gitee 排前，国内可达性更好）；
+    /// 某家没给（Gitee 老接口没 size 但不缺地址）时用 tag + 文件名补一条。调试假源只用
+    /// 它自己的地址，否则会莫名其妙去连真仓库。
     /// </summary>
-    private static IReadOnlyList<DownloadChannel> BuildChannels(ReleaseInfo latest, ReleaseAsset asset)
+    internal static IReadOnlyList<DownloadChannel> BuildChannels(ReleaseInfo latest, ReleaseAsset asset)
+        => BuildChannels(latest, asset, UpdateChecker.Instance.Candidates,
+                         UpdateChecker.SourceOverride is null);
+
+    /// <summary>
+    /// 纯函数版，便于单测：版本权威仍是 GitHub，但下载通道把国内可达性更好的 Gitee 排在前头；
+    /// 并发测速有明显赢家时仍按实测速度排（<see cref="DownloadChannelPicker.Rank"/>）。
+    /// </summary>
+    internal static IReadOnlyList<DownloadChannel> BuildChannels(
+        ReleaseInfo latest, ReleaseAsset asset,
+        IReadOnlyList<(FeedKind Kind, ReleaseInfo Info)> found, bool allowMirrors)
     {
-        var found = UpdateChecker.Instance.Candidates;
         var infos = found.Count > 0
             ? found.Select(f => (f.Kind, f.Info)).ToList()
             : new List<(FeedKind Kind, ReleaseInfo Info)> { (FeedKind.GitHub, latest) };
@@ -747,14 +776,14 @@ internal sealed class UpdateDownload
         }
 
         var priority = 0;
-        foreach (var (kind, info) in infos)
+        foreach (var (kind, info) in infos.OrderBy(f => f.Kind == FeedKind.Gitee ? 0 : 1))
         {
             var same = info.Assets.FirstOrDefault(a =>
                 string.Equals(a.Name, asset.Name, StringComparison.OrdinalIgnoreCase));
             Add(ChannelName(kind), same?.Url, priority++);
         }
 
-        if (UpdateChecker.SourceOverride is null)
+        if (allowMirrors)
         {
             var i = 0;
             foreach (var (name, template) in Mirrors)
