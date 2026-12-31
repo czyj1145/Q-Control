@@ -426,7 +426,8 @@ public sealed partial class AppState
         // ⚠️ 这个口子**不走** GmWmi，而是 PawnIO 直连 0x62/0x66 —— 闸门管不到它，
         //    所以必须在这里单独挡：原厂在跑时直读 EC RAM 同样是"抢同一条通道"，
         //    而且失败分支里的 Probe() 还会往 0x66 写 0x83/0x84（比只读更危险）。
-        if (_ecBlock is not null)
+        //    _ecBlock 每 10 拍才刷新，补上现扫的 VendorEcAlive 堵住原厂刚启动的窗口。
+        if (_ecBlock is not null || VendorEcAlive)
         {
             return new JsonObject
             {
