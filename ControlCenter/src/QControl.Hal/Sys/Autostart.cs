@@ -188,7 +188,7 @@ public static class Autostart
         //    任务里的 exe 不是用户双击的这一份时，拉起来的是那一份 —— 用户看到窗口
         //    正常打开，实际跑的是另一个目录（配置、日志全跟着跑偏），
         //    而且他自己那份永远是"点不开的"。这时按"没有可用任务"处理：调用方退回
-        //    runas，让当前这份以管理员起来，再由 RepairDeadEntry 把入口改回自己。
+        //    runas，让当前这份以管理员起来。只有任务所属副本才能自动修复入口。
         //
         //    读不到任务动作（COM 拒绝访问）时不猜，保持旧行为。
         if (expect is not null)
@@ -323,6 +323,8 @@ public static class Autostart
     public static (bool Changed, string Detail) EnsureDefault(bool userTurnedOff,
                                                               AutostartCommand cmd)
     {
+        if (!CanMaintainTasks(cmd.Exe, TaskTarget()))
+            return (false, "由另一份副本维护自启任务");
         var legacy = CleanupLegacy();
         var (changed, detail) = EnsureDefaultCore(userTurnedOff, cmd);
         if (legacy is null) return (changed, detail);
@@ -356,15 +358,14 @@ public static class Autostart
         var (exists, enabled) = TaskScheduler.Query(@"\", TaskName);
         if (exists)
         {
-            // 任务在，不代表它还起得来 —— 升级可能把它的目标 exe 删了（见 RepairDeadEntry）
-            var repaired = RepairDeadEntry(cmd);
-            if (repaired is not null) return (true, repaired);
-
             // 被禁用（在任务计划程序里停过 / 被安全软件置灰）：开机什么都不会起。
             // 这里**不**擅自重新注册 —— 停用是人在程序外面做的动作，替它改回去等于拿
             // "我们觉得该开"盖过用户的选择。把话说白，用户在设置里重开一次即可恢复。
             if (enabled == false)
                 return (false, "计划任务存在但已被禁用：开机不会启动（在设置里重新开启自启可恢复）");
+
+            var repaired = RepairDeadEntry(cmd);
+            if (repaired is not null) return (true, repaired);
 
             // 老任务缺「崩溃后自动重启」/「不再空闲时不停止」（2026-11-02 / 2026-12-04 加的设置）
             // —— 补齐一次，之后幂等跳过
@@ -420,8 +421,7 @@ public static class Autostart
         var gone = !File.Exists(exe);
         var legacyLauncher = Path.GetFileName(exe)
                                  .Equals("QControl.Silent.exe", StringComparison.OrdinalIgnoreCase);
-        // 同产品的另一份副本：文件活得好好的，但那份不是"我"。
-        // 不认这一条的话，先启动的那份会**永久**占住入口（另一份永远拿不回来）。
+        if (!CanMaintainTasks(cmd.Exe, exe)) return null;
         var otherCopy = CopyIdentity.IsSameProductCopy(exe, cmd.Exe);
         if (!gone && !legacyLauncher && !otherCopy) return null;
 
@@ -444,10 +444,22 @@ public static class Autostart
     ///    （见 <see cref="TaskScheduler.QueryTarget"/>）。裸文件名是按**本进程当前目录**解析的，
     ///    活着的入口会被判成"已消失"，然后被我们改掉。
     /// </summary>
-    private static string? TaskTarget()
+    private static string? TaskTarget(string name = TaskName)
     {
-        var (_, _, exe, workDir) = TaskScheduler.QueryTarget(@"\", TaskName);
+        var (_, _, exe, workDir) = TaskScheduler.QueryTarget(@"\", name);
         return QControl.Core.Devices.VendorGuidePlan.CombinePath(exe, workDir);
+    }
+
+    private static bool CanMaintainTasks(string current, string? target)
+    {
+        try
+        {
+            const string key = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\QControl";
+            var dir = Registry.GetValue(key, "InstallLocation", null) as string;
+            var installed = Path.IsPathFullyQualified(dir ?? "") ? Path.Combine(dir!, MainExeName) : null;
+            return CopyIdentity.CanMaintainTasks(current, installed, target);
+        }
+        catch { return false; } // 无法确认归属时不自动改写任务
     }
 
     /// <summary>
@@ -701,18 +713,21 @@ public static class Autostart
     public static (bool Ok, string Detail) EnsureWatchdogTask(int port)
     {
         var cmd = WatchdogCommand(port);
+        var owner = TaskTarget();
+        if (!CanMaintainTasks(cmd.Exe, File.Exists(owner) ? owner : TaskTarget(WatchdogTaskName)))
+            return (true, "由另一份副本维护看护任务");
 
         // 已经指向同一条命令就不动它（每次启动都重注册会在日志里刷一行，还会重置触发计时）
         var (exists, enabled) = TaskScheduler.Query(@"\", WatchdogTaskName);
         if (exists)
         {
             var (exe, args) = TaskScheduler.ActionCommand(@"\", WatchdogTaskName);
+            if (enabled == false)
+                return (false, Loc.T("看护任务存在但被禁用（在任务计划程序里重新启用一次即可）"));
             if (string.Equals(exe, cmd.Exe, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(args, cmd.Args, StringComparison.Ordinal))
             {
-                return enabled == false
-                    ? (false, Loc.T("看护任务存在但被禁用（在任务计划程序里重新启用一次即可）"))
-                    : (true, Loc.T("已存在且指向本程序"));
+                return (true, Loc.T("已存在且指向本程序"));
             }
         }
 

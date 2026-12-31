@@ -25,6 +25,16 @@ public static class CopyIdentity
     /// <summary>主程序集文件名。副本身份的第二条凭证（绿色版的 app\ 与安装目录都有它）。</summary>
     public const string CoreAssemblyName = "QControl.dll";
 
+    // 两项自动维护共用同一个归属判定。无安装版时保留已有的有效副本。
+    public static bool CanMaintainTasks(string current, string? installed, string? target)
+    {
+        if (!string.IsNullOrWhiteSpace(installed) && File.Exists(installed) &&
+            File.Exists(Path.ChangeExtension(installed, ".dll")))
+            return SamePath(current, installed);
+
+        return !File.Exists(target) || !IsSameProductCopy(target, current);
+    }
+
     /// <summary>
     /// <paramref name="otherExe"/> 是不是「同一个程序的另一份副本」。
     ///

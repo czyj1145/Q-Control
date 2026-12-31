@@ -339,8 +339,7 @@ internal static class Program
                 // ⚠️ 带上「本程序自己」：任务若指向另一份副本（安装版 × 绿色版并存），
                 //    拉起来的会是那一份 —— 用户双击的是这份，跑的却是那份，而且永远
                 //    修不好（2026-10-30 真机：辅助工具放在安装目录里一直"检测不到"）。
-                //    不匹配时 RunNow 回 InstallNeeded，下面自然退回 runas，由 RepairDeadEntry
-                //    在提权启动后把入口改回本程序。
+                //    不匹配时 RunNow 回 InstallNeeded，退回 runas，启动当前副本。
                 var run = Autostart.RunNow(Autostart.SelfCommand());
                 if (run.Ok || run.AlreadyRunning)
                 {

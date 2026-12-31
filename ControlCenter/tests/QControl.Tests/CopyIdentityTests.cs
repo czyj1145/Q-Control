@@ -16,6 +16,29 @@ public sealed class CopyIdentityTests : IDisposable
 
     public CopyIdentityTests() => Directory.CreateDirectory(_root);
 
+    [Fact]
+    public void TaskMaintenancePrefersInstallationAndPreservesStandaloneOwner()
+    {
+        string Copy(string name)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
+            var exe = Path.Combine(dir, "QControl.exe");
+            File.WriteAllText(exe, "");
+            File.WriteAllText(Path.ChangeExtension(exe, ".dll"), "");
+            return exe;
+        }
+        var installed = Copy("installed");
+        var portable = Copy("portable");
+        Assert.False(CopyIdentity.CanMaintainTasks(portable, installed, installed));
+        Assert.False(CopyIdentity.CanMaintainTasks(portable, installed, null));
+        Assert.False(CopyIdentity.CanMaintainTasks(portable, installed, portable));
+        Assert.True(CopyIdentity.CanMaintainTasks(installed, installed, portable));
+        Assert.False(CopyIdentity.CanMaintainTasks(portable, null, installed));
+        Assert.True(CopyIdentity.CanMaintainTasks(portable, null, portable));
+        File.Delete(installed);
+        Assert.True(CopyIdentity.CanMaintainTasks(portable, installed, installed));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { /* 清理失败不影响断言 */ }
