@@ -80,6 +80,18 @@ public static class EcRamPort
     }
 
     /// <summary>
+    /// 采集用只读五字节快照（0x95 / 0x29 / 0x2A / 0x2B，首尾各读一次 APMD 校验一致性）。
+    /// 不做 0x00–0xFF 整段扫描：长窗口直读 EC 端口容易与 ACPI.sys 撞车并让 EC 超时。
+    /// 不写任何字节，不授予写入权限。
+    /// </summary>
+    public static (byte Apmd, byte Nspl, byte Nspt, byte Nfpt) ReadPowerFields()
+    {
+        if (!Monitor.TryEnter(Gate)) throw new IOException("已有 EC 操作正在进行。");
+        try { return WithReader(reader => reader.ReadDp118Power()); }
+        finally { Monitor.Exit(Gate); }
+    }
+
+    /// <summary>
     /// Explicit one-shot diagnostic for the three DSDT byte fields at 0x29–0x2B.
     /// The 2026-12-17 baseline and single-byte trials showed NSPT→Slow and NFPT→Fast.
     /// NSPL is still exploratory: its zero value does not equal STAPM, and only zero or

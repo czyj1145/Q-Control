@@ -728,28 +728,16 @@ public sealed partial class AppState
             }
             else
             {
-                var read = EcRamPort.ReadDetailed(0, 0x100);
-                if (!read.Ok || read.Data is null)
+                var f = EcRamPort.ReadPowerFields();
+                o["ec_ram"] = new JsonObject
                 {
-                    o["ec_ram"] = new JsonObject { ["ok"] = false, ["reason"] = read.Error ?? "读不到 EC RAM" };
-                    notes.Add("AMD EC RAM 读取失败：" + (read.Error ?? "原因未知"));
-                }
-                else
-                {
-                    var bytes = read.Data;
-                    var arr = new JsonArray();
-                    foreach (var b in bytes) arr.Add(b);
-                    o["ec_ram"] = new JsonObject
-                    {
-                        ["ok"] = true,
-                        ["hex"] = string.Join(' ', bytes.Select(b => b.ToString("X2"))),
-                        ["bytes"] = arr,
-                        ["apmd_0x95"] = bytes[0x95],
-                        ["nspl_0x29"] = bytes[0x29],
-                        ["nspt_0x2A"] = bytes[0x2A],
-                        ["nfpt_0x2B"] = bytes[0x2B],
-                    };
-                }
+                    ["ok"] = true,
+                    ["apmd_0x95"] = f.Apmd,
+                    ["nspl_0x29"] = f.Nspl,
+                    ["nspt_0x2A"] = f.Nspt,
+                    ["nfpt_0x2B"] = f.Nfpt,
+                    ["note"] = "仅读 0x95/0x29/0x2A/0x2B 五个字节；不做 256 字节整段扫描。",
+                };
             }
         }
         catch (Exception e)
