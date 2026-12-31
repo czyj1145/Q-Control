@@ -42,7 +42,14 @@ public sealed partial class AppState
                     try
                     {
                         var cfg = GpuOcAutoPref;
-                        if (cfg.Enabled && !cfg.IsNoop) ReplayGpuOc("看护", quiet: true);
+                        // ⚠️ 熄屏 / 电池不摸 NVML：哪怕只是"读一下当前时钟"，也会把已经进
+                        //    RTD3 深度省电的 dGPU 拉起来 —— 现代待机与电池续航最伤的就是这个。
+                        //    偏移真掉了也不急：回到亮屏供电后的第一拍（≤60s）就会补上，
+                        //    "立刻"那两枪仍由开机 / 唤醒重放负责。
+                        if (cfg.Enabled && !cfg.IsNoop
+                            && QControl.Hal.Sys.DisplayState.IsOn is not false
+                            && !_onBattery)
+                            ReplayGpuOc("看护", quiet: true);
                     }
                     catch (Exception e)
                     {
