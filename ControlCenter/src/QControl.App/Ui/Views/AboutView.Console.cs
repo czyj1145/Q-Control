@@ -137,6 +137,25 @@ public partial class AboutView
 
     private void InitializeConsole(ConsoleLayout layout, bool aboutOnly)
     {
+        CreateControls(layout);
+        var about = BuildAboutSection(layout);
+        if (aboutOnly)
+        {
+            Scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            Scroll.Content = about;
+            return;
+        }
+        Scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        var guard = BuildGuardSection(layout);
+        var runtime = BuildRuntimeSection(layout);
+        var adoption = BuildAdoptionSection(layout);
+        var logs = BuildLogsSection(layout);
+        var cards = BuildDiagnosticCards(layout);
+        layout.Mount(Column(Row((1.45,runtime),(1,guard)),adoption,logs,cards));
+    }
+
+    private void CreateControls(ConsoleLayout layout)
+    {
         Scroll = layout.Scroll;
         UpdateRow = new();
         UpdateButton = new() { Style = layout.Style("MiniButton"), Content = Loc.TKey("X0110"), ToolTip = Loc.TKey("X0109") };
@@ -226,6 +245,10 @@ public partial class AboutView
         LogSize = Note("");
         TailScroll = new();
         LogTail = Note(Loc.TKey("X0011"));
+    }
+
+    private Border BuildAboutSection(ConsoleLayout layout)
+    {
         var product = Value("Q-Control");
         product.FontWeight = FontWeights.Bold;
         product.FontSize = 18;
@@ -250,13 +273,11 @@ public partial class AboutView
         UpdateDesc.Margin = new Thickness(0,2,0,2);
         UpdateRow.Margin = new Thickness(0,10,0,0);
         UpdateRow.Child = Pair(Column(Inline(UpdateDot,UpdateTitle),UpdateDesc),Inline(UpdateAltButton,UpdateButton));
-        Scroll.VerticalScrollBarVisibility = aboutOnly ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
-        if (aboutOnly)
-        {
-            var about = layout.Section(Loc.T("关于"),Icons.User,VerValue,identity,links,UpdateRow);
-            Scroll.Content = about;
-            return;
-        }
+        return layout.Section(Loc.T("关于"),Icons.User,VerValue,identity,links,UpdateRow);
+    }
+
+    private Border BuildGuardSection(ConsoleLayout layout)
+    {
         GuardTag.Margin = new Thickness(0);
         GuardTag.FontSize = 12;
         GuardTagBox.Child = GuardTag;
@@ -265,6 +286,11 @@ public partial class AboutView
         GuardAckButton.Padding = new Thickness(7,2,7,2);
         var guard = layout.Section(Loc.T("硬件防护"),Icons.Shield,Inline(GuardTagBox,GuardAckButton),GuardKv);
         GuardKv.Margin = new Thickness(0,8,0,0);
+        return guard;
+    }
+
+    private Border BuildRuntimeSection(ConsoleLayout layout)
+    {
         _profileName = Value();
         _profileInfo = Note("");
         _profileId = Value();
@@ -277,7 +303,11 @@ public partial class AboutView
         var fields = Pair(Note(Loc.T("档案 ID")),_profileId);
         var profile = Well(Column(Pair(Note(Loc.T("机型档案")),_verification),_profileName,_profileInfo,fields));
         var runtime = layout.Section(Loc.T("运行与档案状态"),Icons.Sys,RuntimeTag,Row((1,profile),(1,Well(InfoKv))));
+        return runtime;
+    }
 
+    private Border BuildAdoptionSection(ConsoleLayout layout)
+    {
         AdoptTagBox.Child = AdoptTag;
         var commands = new WrapPanel();
         foreach (var button in new[] { AdoptStopButton,AdoptRestartButton,AdoptEnableButton,AdoptReadonlyButton,
@@ -307,7 +337,11 @@ public partial class AboutView
         // 挤到下一行（新增「定位采集包」后必现）。说明在前、按钮在后右对齐。
         var adoption = layout.Section(Loc.T("机型适配采集包"),Icons.Hardware,AdoptTagBox,
             Column(AdoptDesc,commands),Pair(AdoptHint,AdoptState),AdoptProgressBox,AdoptPrivacy);
+        return adoption;
+    }
 
+    private Border BuildLogsSection(ConsoleLayout layout)
+    {
         LogTagBox.Child = LogTag;
         CapButton.Height = ClearButton.Height = 36;
         CapButton.FontSize = ClearButton.FontSize = 14;
@@ -342,6 +376,11 @@ public partial class AboutView
         var logs = layout.Section(Loc.T("日志与现场记录"),Icons.Log,LogTagBox,
             Pair(Column(Value(Loc.T("写入运行日志")),LogSwitchHint),LogSwitch),
             Row((1,Well(CapBox)),(1,Well(AutoBox))),CapLast,directories,LogPath,tail,cleanup);
+        return logs;
+    }
+
+    private Grid BuildDiagnosticCards(ConsoleLayout layout)
+    {
         // 使用已有状态快照，不因打开诊断页向硬件发送额外命令。
         var environment = new StackPanel();
         var memory = new StackPanel();
@@ -477,6 +516,6 @@ public partial class AboutView
             DiagnosticBody(sample,memory,new WrapPanel { Children = { refresh,CopyResults(memory) } }));
         var cards = Row((1,connection),(1,processCard));
         Grid.SetIsSharedSizeScope(cards,true);
-        layout.Mount(Column(Row((1.45,runtime),(1,guard)),adoption,logs,cards));
+        return cards;
     }
 }

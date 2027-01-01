@@ -468,293 +468,339 @@ internal static partial class MachineReport
     /// </summary>
     public static string ToText(JsonObject r)
     {
-        const int W = 74;
-        var sb = new StringBuilder();
+        var t = new ReportText();
+        t.WriteHeader(r);
+        t.WriteProgram(r);
+        t.WriteIdentity(r);
+        t.WriteVendorCandidates(r);
+        t.WriteEc(r);
+        t.WritePawnIo(r);
+        t.WriteAmdPower(r);
+        t.WriteHardware(r);
+        t.WriteNotesAndPrivacy(r);
+        return t.Sb.ToString();
+    }
 
-        void Line(string s = "") => sb.AppendLine(s);
-        void Rule() => Line(new string('-', W));
-        void Head(string title)
+    /// <summary>
+    /// 文本版排版上下文：统一负责缩进、分隔线、键值对齐与折行，
+    /// 各节只负责写内容，不再重复声明排版局部函数。
+    /// </summary>
+    private sealed class ReportText
+    {
+        private const int W = 74;
+        public readonly StringBuilder Sb = new();
+
+        public void Line(string s = "") => Sb.AppendLine(s);
+        public void Rule() => Line(new string('-', W));
+        public void Sub(string s) => Line("  " + s);
+        public void Kv(string k, string? v) => Line("  " + Pad(k, 16) + ": " + (Blank(v) ? "（无）" : v));
+        public void Wrap(string text, int indent = 2, int hanging = -1) => MachineReport.Wrap(Sb, text, indent, hanging);
+
+        public void Head(string title)
         {
             Line();
             Rule();
             Line(title);
             Rule();
         }
-        void Kv(string k, string? v) => Line("  " + Pad(k, 16) + ": " + (Blank(v) ? "（无）" : v));
-        void Sub(string s) => Line("  " + s);
 
-        // ---------------- 头部 ----------------
-        Line("Q-Control 控制中心 · 机型适配报告");
-        Line("生成时间 " + Str(r["created"]));
-        Line("报告格式 " + Str(r["schema"]) + "/" + (r["schema_version"]?.ToJsonString() ?? "?"));
-        Rule();
-        Line();
-        Line("这份东西是什么");
-        Wrap(sb, "控制中心目前只对「七彩虹 隐星 G16 Pro」(Quanta NL5) 做过真机标定。"
-                + "别的广达模具机型默认走「只读兼容」：能认出是广达家族、能读，但一个字节都不写。"
-                + "把这份报告发给作者，他就能按你这台机器的证据补一份机型档案。");
-        // 完整采集会临时写 EC，"全程只读"这句是只读采集时代留下的；照抄会让报告
-        // 前半句说不写、后半节的「写尝试明细」又列了 7 次写，自己打自己。
-        var probed = (r["write_test"] as JsonObject)?["requested"] is JsonValue rq
-                     && rq.TryGetValue<bool>(out var want) && want;
-        Wrap(sb, probed
-            ? "完整采集会临时写 EC 验证性能档与键盘背光（写前读原值、写完读回再恢复），"
-              + "风扇不碰；引导观察那一段只读不写，不动任何系统设置。只读采集全程一个字节都不写。"
-            : "采集全程只读：不写 EC、不改配置、不动任何系统设置。");
-
-        // ---------------- 程序 ----------------
-        Head("程序");
-        var app = r["app"] as JsonObject;
-        Kv("版本", Str(app?["version"]));
-        Kv("运行环境", Str(app?["runtime"]));
-        Kv("端口", app?["port"]?.ToJsonString());
-        Kv("系统", Str(app?["os"]));
-        var env = app?["env"] as JsonObject;
-        Kv("管理员", env?["admin"]?.ToJsonString() == "true" ? "是" : "否");
-        Kv("EC 可写", env?["write_ok"]?.ToJsonString() == "true" ? "是" : "否");
-
-        // ---------------- 机型识别 ----------------
-        Head("机型识别");
-        var ident = r["identity"] as JsonObject;
-        Kv("整机厂商", Str(ident?["system_vendor"]));
-        Kv("整机型号", Str(ident?["system_product"]));
-        Kv("整机版本", Str(ident?["system_version"]));
-        Kv("产品家族", Str(ident?["system_family"]));
-        Kv("主板", Join(" / ", Str(ident?["board_vendor"]), Str(ident?["board_product"])));
-        Kv("BIOS", Join(" ", Str(ident?["bios_vendor"]), Str(ident?["bios_version"])));
-        Kv("ACPI PNP0C14", Join(", ", Flat(ident?["acpi_pnp0c14"], 3)));
-
-        var dev = r["device"] as JsonObject;
-        Kv("命中档案", Join(" ", Str(dev?["id"]), "（" + Str(dev?["name"]) + "）"));
-        Kv("已验证", dev?["verified"]?.ToJsonString() == "true" ? "是" : "否");
-        Kv("识别依据", Join(", ", Flat(dev?["matched_by"], 6)));
-
-        var wmi = Flat(ident?["wmi_classes"], 6);
-        if (wmi.Count > 0) Kv("WMI 兼容类", Join(", ", wmi));
-
-        var reg = Flat(ident?["vendor_registry"], 8);
-        if (reg.Count > 0) Kv("已登记项目号", Join(", ", reg));
-
-        var dnotes = Flat(dev?["notes"], 4);
-        if (dnotes.Count > 0)
+        public void WriteHeader(JsonObject r)
         {
+            // ---------------- 头部 ----------------
+            Line("Q-Control 控制中心 · 机型适配报告");
+            Line("生成时间 " + Str(r["created"]));
+            Line("报告格式 " + Str(r["schema"]) + "/" + (r["schema_version"]?.ToJsonString() ?? "?"));
+            Rule();
             Line();
-            Sub("档案备注：");
-            foreach (var n in dnotes) Wrap(sb, "· " + n, 4, 6);
+            Line("这份东西是什么");
+            Wrap("控制中心目前只对「七彩虹 隐星 G16 Pro」(Quanta NL5) 做过真机标定。"
+                    + "别的广达模具机型默认走「只读兼容」：能认出是广达家族、能读，但一个字节都不写。"
+                    + "把这份报告发给作者，他就能按你这台机器的证据补一份机型档案。");
+            // 完整采集会临时写 EC，"全程只读"这句是只读采集时代留下的；照抄会让报告
+            // 前半句说不写、后半节的「写尝试明细」又列了 7 次写，自己打自己。
+            var probed = (r["write_test"] as JsonObject)?["requested"] is JsonValue rq
+                         && rq.TryGetValue<bool>(out var want) && want;
+            Wrap(probed
+                ? "完整采集会临时写 EC 验证性能档与键盘背光（写前读原值、写完读回再恢复），"
+                  + "风扇不碰；引导观察那一段只读不写，不动任何系统设置。只读采集全程一个字节都不写。"
+                : "采集全程只读：不写 EC、不改配置、不动任何系统设置。");
         }
 
-        // ---------------- 候选项目号 ----------------
-        Head("候选项目号（HKLM\\SOFTWARE 盲扫）");
-        Wrap(sb, "原厂控制中心一定会在注册表里落一个以模具项目号命名的键（本机是 NL5）。"
-                + "下面是把 SOFTWARE 下所有「像项目号」的键都列出来的结果 —— 带 ControlCenter / EC "
-                + "字样子键的那个，就是你这台机器的模具代号。");
-        Line();
-
-        var cand = r["vendor_candidates"] as JsonObject;
-        var shown = 0;
-        foreach (var (code, node) in cand ?? new JsonObject())
+        public void WriteProgram(JsonObject r)
         {
-            if (shown++ >= 40) { Line("  …（还有更多，完整清单见 .json）"); break; }
-            if (node is not JsonObject co) continue;
-            var bits = Str(co["bits"]);
-            var sub = Flat(co["sub"], 6);
-            var val = Flat(co["val"], 6);
-            Line($"  {code,-8} [{bits}]" + (sub.Count > 0 ? "  子键: " + Join(", ", sub) : "")
-                                     + (val.Count > 0 ? "  值: " + Join(", ", val) : ""));
-        }
-        if (shown == 0)
-            Line("  （没扫到形如项目号的键 —— 也许原厂控制中心没装，或模具代号规则不同）");
-
-        var vp = Flat(r["vendor_processes"], 6);
-        if (vp.Count > 0)
-        {
-            Line();
-            Kv("原厂进程在跑", Join(", ", vp));
+            // ---------------- 程序 ----------------
+            Head("程序");
+            var app = r["app"] as JsonObject;
+            Kv("版本", Str(app?["version"]));
+            Kv("运行环境", Str(app?["runtime"]));
+            Kv("端口", app?["port"]?.ToJsonString());
+            Kv("系统", Str(app?["os"]));
+            var env = app?["env"] as JsonObject;
+            Kv("管理员", env?["admin"]?.ToJsonString() == "true" ? "是" : "否");
+            Kv("EC 可写", env?["write_ok"]?.ToJsonString() == "true" ? "是" : "否");
         }
 
-        // ---------------- EC ----------------
-        Head("EC 原始帧");
-        var ec = r["ec"] as JsonObject;
-        Kv("传输类", Str(ec?["wmi_class"]));
-        Kv("读 / 写组", Join("  /  ", Str(ec?["read_group"]), Str(ec?["write_group"])));
-        Kv("连得上", ec?["available"]?.ToJsonString() == "true" ? "是" : "否");
-        Kv("偏移已标定", ec?["layout_verified"]?.ToJsonString() == "true" ? "是" : "否（只回原始字节）");
-        if (Str(ec?["error"]) is { Length: > 0 } ecErr) Kv("错误", ecErr);
-
-        var frames = ec?["frames"] as JsonArray;
-        if (frames is { Count: > 0 })
+        public void WriteIdentity(JsonObject r)
         {
-            Line();
-            Wrap(sb, "下面每条是 32 字节应答。DAT2..DAT8 是按 4 字节切出来的 u32（偏移 4/8/12/16/20/24/28）。"
-                    + "标定温度/转速要在空载和烤机时各导一次，对比哪个偏移在动。");
-            foreach (var f in frames)
-            {
-                if (f is not JsonObject fo) continue;
-                Line();
-                Line($"  {Str(fo["sub"])} {Str(fo["name"])}");
-                foreach (var l in HexLines(Str(fo["resp"]))) Line("    " + l);
-                var u = fo["u32"] as JsonObject;
-                if (u is not null)
-                    Line("    " + string.Join("  ", u.Select(kv => $"{kv.Key}={kv.Value?.ToJsonString()}")));
-                if (Str(fo["note"]) is { Length: > 0 } fn) Line("    ⚠ " + fn);
-            }
-        }
+            // ---------------- 机型识别 ----------------
+            Head("机型识别");
+            var ident = r["identity"] as JsonObject;
+            Kv("整机厂商", Str(ident?["system_vendor"]));
+            Kv("整机型号", Str(ident?["system_product"]));
+            Kv("整机版本", Str(ident?["system_version"]));
+            Kv("产品家族", Str(ident?["system_family"]));
+            Kv("主板", Join(" / ", Str(ident?["board_vendor"]), Str(ident?["board_product"])));
+            Kv("BIOS", Join(" ", Str(ident?["bios_vendor"]), Str(ident?["bios_version"])));
+            Kv("ACPI PNP0C14", Join(", ", Flat(ident?["acpi_pnp0c14"], 3)));
 
-        // ---------------- PawnIO ----------------
-        // 放在 EC 后面：PCH 温度 / CPU 电压 / PL1·PL2 只有这一条来源，
-        // 空着的时候必须能在这里看出是哪一环断了（没装驱动 / 没提权 / 不是 Intel）。
-        if (r["pawnio"] is JsonObject pw)
-        {
-            Head("ring0 读数通道（PawnIO）");
-            Kv("状态", pw["ok"]?.ToJsonString() == "true" ? "就绪" : "不可用");
-            if (Str(pw["detail"]) is { Length: > 0 } pdet) Kv("说明", pdet);
-            if (Str(pw["lib"]) is { Length: > 0 } plib) Kv("库", plib);
-            if (pw["tjmax"] is { } tjv) Kv("TjMax", tjv.ToJsonString() + " ℃");
-            if (pw["pch_route"] is { } prt)
-                Kv("PCH 路线", prt.ToJsonString() == "1" ? "PCI thermal BAR0" : "固定 PWRM 窗口");
+            var dev = r["device"] as JsonObject;
+            Kv("命中档案", Join(" ", Str(dev?["id"]), "（" + Str(dev?["name"]) + "）"));
+            Kv("已验证", dev?["verified"]?.ToJsonString() == "true" ? "是" : "否");
+            Kv("识别依据", Join(", ", Flat(dev?["matched_by"], 6)));
 
-            if (pw["reads"] is JsonObject preads)
+            var wmi = Flat(ident?["wmi_classes"], 6);
+            if (wmi.Count > 0) Kv("WMI 兼容类", Join(", ", wmi));
+
+            var reg = Flat(ident?["vendor_registry"], 8);
+            if (reg.Count > 0) Kv("已登记项目号", Join(", ", reg));
+
+            var dnotes = Flat(dev?["notes"], 4);
+            if (dnotes.Count > 0)
             {
                 Line();
-                foreach (var (label, key) in new[]
-                         {
-                             ("CPU 温度", "cpu_temp"), ("PCH 温度", "pch"),
-                             ("CPU 功耗", "cpu_power"), ("CPU 电压", "cpu_voltage"),
-                             ("PL1", "pl1"), ("PL2", "pl2"),
-                         })
+                Sub("档案备注：");
+                foreach (var n in dnotes) Wrap("· " + n, 4, 6);
+            }
+        }
+
+        public void WriteVendorCandidates(JsonObject r)
+        {
+            // ---------------- 候选项目号 ----------------
+            Head("候选项目号（HKLM\\SOFTWARE 盲扫）");
+            Wrap("原厂控制中心一定会在注册表里落一个以模具项目号命名的键（本机是 NL5）。"
+                    + "下面是把 SOFTWARE 下所有「像项目号」的键都列出来的结果 —— 带 ControlCenter / EC "
+                    + "字样子键的那个，就是你这台机器的模具代号。");
+            Line();
+
+            var cand = r["vendor_candidates"] as JsonObject;
+            var shown = 0;
+            foreach (var (code, node) in cand ?? new JsonObject())
+            {
+                if (shown++ >= 40) { Line("  …（还有更多，完整清单见 .json）"); break; }
+                if (node is not JsonObject co) continue;
+                var bits = Str(co["bits"]);
+                var sub = Flat(co["sub"], 6);
+                var val = Flat(co["val"], 6);
+                Line($"  {code,-8} [{bits}]" + (sub.Count > 0 ? "  子键: " + Join(", ", sub) : "")
+                                         + (val.Count > 0 ? "  值: " + Join(", ", val) : ""));
+            }
+            if (shown == 0)
+                Line("  （没扫到形如项目号的键 —— 也许原厂控制中心没装，或模具代号规则不同）");
+
+            var vp = Flat(r["vendor_processes"], 6);
+            if (vp.Count > 0)
+            {
+                Line();
+                Kv("原厂进程在跑", Join(", ", vp));
+            }
+        }
+
+        public void WriteEc(JsonObject r)
+        {
+            // ---------------- EC ----------------
+            Head("EC 原始帧");
+            var ec = r["ec"] as JsonObject;
+            Kv("传输类", Str(ec?["wmi_class"]));
+            Kv("读 / 写组", Join("  /  ", Str(ec?["read_group"]), Str(ec?["write_group"])));
+            Kv("连得上", ec?["available"]?.ToJsonString() == "true" ? "是" : "否");
+            Kv("偏移已标定", ec?["layout_verified"]?.ToJsonString() == "true" ? "是" : "否（只回原始字节）");
+            if (Str(ec?["error"]) is { Length: > 0 } ecErr) Kv("错误", ecErr);
+
+            var frames = ec?["frames"] as JsonArray;
+            if (frames is { Count: > 0 })
+            {
+                Line();
+                Wrap("下面每条是 32 字节应答。DAT2..DAT8 是按 4 字节切出来的 u32（偏移 4/8/12/16/20/24/28）。"
+                        + "标定温度/转速要在空载和烤机时各导一次，对比哪个偏移在动。");
+                foreach (var f in frames)
                 {
-                    var pv2 = preads[key];
-                    Line("  " + Pad(label, 16) + ": " + (pv2 is null ? "（无）" : pv2.ToJsonString()));
+                    if (f is not JsonObject fo) continue;
+                    Line();
+                    Line($"  {Str(fo["sub"])} {Str(fo["name"])}");
+                    foreach (var l in HexLines(Str(fo["resp"]))) Line("    " + l);
+                    var u = fo["u32"] as JsonObject;
+                    if (u is not null)
+                        Line("    " + string.Join("  ", u.Select(kv => $"{kv.Key}={kv.Value?.ToJsonString()}")));
+                    if (Str(fo["note"]) is { Length: > 0 } fn) Line("    ⚠ " + fn);
                 }
             }
         }
 
-        // ---------------- AMD 功耗标定（只读） ----------------
-        if (r["amd_power"] is JsonObject ap && ap["applicable"]?.ToJsonString() == "true")
+        public void WritePawnIo(JsonObject r)
         {
-            Head("AMD 功耗标定（只读）");
-            Kv("写入白名单", ap["supported_for_write"]?.ToJsonString() == "true" ? "命中" : "未命中（仅采集，不写入）");
-            if (ap["verdict"] is JsonObject vd)
+            // ---------------- PawnIO ----------------
+            // 放在 EC 后面：PCH 温度 / CPU 电压 / PL1·PL2 只有这一条来源，
+            // 空着的时候必须能在这里看出是哪一环断了（没装驱动 / 没提权 / 不是 Intel）。
+            if (r["pawnio"] is JsonObject pw)
             {
-                Kv("适配判定", Str(vd["label"]) ?? "未知");
-                if (Str(vd["reason"]) is { Length: > 0 } vr) Line("    原因：" + vr);
-                if (Str(vd["next_step"]) is { Length: > 0 } vn) Line("    下一步：" + vn);
-                if (vd["apmd_by_mode"] is JsonObject apmd && apmd.Count > 0)
+                Head("ring0 读数通道（PawnIO）");
+                Kv("状态", pw["ok"]?.ToJsonString() == "true" ? "就绪" : "不可用");
+                if (Str(pw["detail"]) is { Length: > 0 } pdet) Kv("说明", pdet);
+                if (Str(pw["lib"]) is { Length: > 0 } plib) Kv("库", plib);
+                if (pw["tjmax"] is { } tjv) Kv("TjMax", tjv.ToJsonString() + " ℃");
+                if (pw["pch_route"] is { } prt)
+                    Kv("PCH 路线", prt.ToJsonString() == "1" ? "PCI thermal BAR0" : "固定 PWRM 窗口");
+
+                if (pw["reads"] is JsonObject preads)
                 {
-                    var parts = new List<string>();
-                    foreach (var key in new[] { "office", "game", "beast" })
-                        if (apmd[key] is JsonValue av && av.TryGetValue<int>(out var apv))
-                            parts.Add($"{key}={apv}");
-                    if (parts.Count > 0) Kv("原厂档位 APMD", string.Join(" / ", parts));
-                }
-                if (Str(vd["observation_note"]) is { Length: > 0 } on) Line("    " + on);
-                if (vd["suggested_amd_ppt"] is JsonObject sug) Line("    档案草稿：" + sug.ToJsonString());
-                if (Str(vd["suggested_amd_ppt_note"]) is { Length: > 0 } sn) Line("    " + sn);
-            }
-            if (ap["ec_ram"] is JsonObject er)
-            {
-                if (er["ok"]?.ToJsonString() == "true")
-                {
-                    Kv("EC RAM", "已读取 256 字节");
-                    Line("    0x29 NSPL=" + er["nspl_0x29"]?.ToJsonString()
-                         + "  0x2A NSPT=" + er["nspt_0x2A"]?.ToJsonString()
-                         + "  0x2B NFPT=" + er["nfpt_0x2B"]?.ToJsonString()
-                         + "  0x95 APMD=" + er["apmd_0x95"]?.ToJsonString());
-                    foreach (var l in HexLines(Str(er["hex"]))) Line("    " + l);
-                }
-                else
-                {
-                    Kv("EC RAM", "未读取：" + (Str(er["reason"]) ?? "原因未知"));
+                    Line();
+                    foreach (var (label, key) in new[]
+                             {
+                                 ("CPU 温度", "cpu_temp"), ("PCH 温度", "pch"),
+                                 ("CPU 功耗", "cpu_power"), ("CPU 电压", "cpu_voltage"),
+                                 ("PL1", "pl1"), ("PL2", "pl2"),
+                             })
+                    {
+                        var pv2 = preads[key];
+                        Line("  " + Pad(label, 16) + ": " + (pv2 is null ? "（无）" : pv2.ToJsonString()));
+                    }
                 }
             }
-            if (ap["smu"] is JsonObject sm)
+        }
+
+        public void WriteAmdPower(JsonObject r)
+        {
+            // ---------------- AMD 功耗标定（只读） ----------------
+            if (r["amd_power"] is JsonObject ap && ap["applicable"]?.ToJsonString() == "true")
             {
-                var smuOk = sm["ok"]?.ToJsonString() == "true";
-                Kv("SMU 探测", smuOk ? "已读取" : "未读取：" + (Str(sm["reason"]) ?? "原因未知"));
-                if (Str(sm["cpu"]) is { Length: > 0 } acpu) Kv("CPU", acpu);
-                if (Str(sm["board_manufacturer"]) is { Length: > 0 } || Str(sm["board_product"]) is { Length: > 0 })
-                    Kv("主板", Join(" / ", Str(sm["board_manufacturer"]), Str(sm["board_product"])));
-                if (Str(sm["bios_version"]) is { Length: > 0 } abios) Kv("BIOS", abios);
-                if (sm["code_name"] is { } acode) Kv("SMU code", acode.ToJsonString());
-                if (Str(sm["smu_version"]) is { Length: > 0 } asv) Kv("SMU 版本", asv);
-                if (Str(sm["pm_table_version"]) is { Length: > 0 } apm) Kv("PM 表版本", apm);
-                if (sm["pm_table"] is JsonObject pt)
+                Head("AMD 功耗标定（只读）");
+                Kv("写入白名单", ap["supported_for_write"]?.ToJsonString() == "true" ? "命中" : "未命中（仅采集，不写入）");
+                if (ap["verdict"] is JsonObject vd)
                 {
-                    if (Str(pt["layout"]) is { Length: > 0 } layout && pt["fields"] is JsonObject pf)
+                    Kv("适配判定", Str(vd["label"]) ?? "未知");
+                    if (Str(vd["reason"]) is { Length: > 0 } vr) Line("    原因：" + vr);
+                    if (Str(vd["next_step"]) is { Length: > 0 } vn) Line("    下一步：" + vn);
+                    if (vd["apmd_by_mode"] is JsonObject apmd && apmd.Count > 0)
                     {
                         var parts = new List<string>();
-                        void AddProbeField(string key, string label, string unit)
-                        {
-                            if (pf[key] is { } node) parts.Add(label + " " + node.ToJsonString() + unit);
-                        }
-                        AddProbeField("ppt_limit_w", "PPT 限值", " W");
-                        AddProbeField("ppt_power_w", "PPT 当前", " W");
-                        AddProbeField("tdc_limit_a", "TDC 限值", " A");
-                        AddProbeField("tdc_current_a", "TDC 当前", " A");
-                        AddProbeField("edc_limit_a", "EDC 限值", " A");
-                        AddProbeField("edc_current_a", "EDC 当前", " A");
-                        AddProbeField("thermal_limit_c", "热限值", " °C");
-                        Kv("PM 表探测", layout + (parts.Count > 0 ? "：" + string.Join(" / ", parts) : ""));
+                        foreach (var key in new[] { "office", "game", "beast" })
+                            if (apmd[key] is JsonValue av && av.TryGetValue<int>(out var apv))
+                                parts.Add($"{key}={apv}");
+                        if (parts.Count > 0) Kv("原厂档位 APMD", string.Join(" / ", parts));
                     }
-                    else if (pt["error"] is { } pe)
+                    if (Str(vd["observation_note"]) is { Length: > 0 } on) Line("    " + on);
+                    if (vd["suggested_amd_ppt"] is JsonObject sug) Line("    档案草稿：" + sug.ToJsonString());
+                    if (Str(vd["suggested_amd_ppt_note"]) is { Length: > 0 } sn) Line("    " + sn);
+                }
+                if (ap["ec_ram"] is JsonObject er)
+                {
+                    if (er["ok"]?.ToJsonString() == "true")
                     {
-                        Kv("PM 表探测", "失败：" + pe.ToJsonString());
+                        Kv("EC RAM", "已读取 256 字节");
+                        Line("    0x29 NSPL=" + er["nspl_0x29"]?.ToJsonString()
+                             + "  0x2A NSPT=" + er["nspt_0x2A"]?.ToJsonString()
+                             + "  0x2B NFPT=" + er["nfpt_0x2B"]?.ToJsonString()
+                             + "  0x95 APMD=" + er["apmd_0x95"]?.ToJsonString());
+                        foreach (var l in HexLines(Str(er["hex"]))) Line("    " + l);
                     }
                     else
                     {
-                        Kv("PM 表探测", "未识别字段布局");
+                        Kv("EC RAM", "未读取：" + (Str(er["reason"]) ?? "原因未知"));
                     }
                 }
-                if (smuOk)
+                if (ap["smu"] is JsonObject sm)
                 {
-                    Kv("当前限值", "STAPM " + sm["stapm_w"]?.ToJsonString() + " W / Slow "
-                                  + sm["slow_w"]?.ToJsonString() + " W / Fast "
-                                  + sm["fast_w"]?.ToJsonString() + " W");
+                    var smuOk = sm["ok"]?.ToJsonString() == "true";
+                    Kv("SMU 探测", smuOk ? "已读取" : "未读取：" + (Str(sm["reason"]) ?? "原因未知"));
+                    if (Str(sm["cpu"]) is { Length: > 0 } acpu) Kv("CPU", acpu);
+                    if (Str(sm["board_manufacturer"]) is { Length: > 0 } || Str(sm["board_product"]) is { Length: > 0 })
+                        Kv("主板", Join(" / ", Str(sm["board_manufacturer"]), Str(sm["board_product"])));
+                    if (Str(sm["bios_version"]) is { Length: > 0 } abios) Kv("BIOS", abios);
+                    if (sm["code_name"] is { } acode) Kv("SMU code", acode.ToJsonString());
+                    if (Str(sm["smu_version"]) is { Length: > 0 } asv) Kv("SMU 版本", asv);
+                    if (Str(sm["pm_table_version"]) is { Length: > 0 } apm) Kv("PM 表版本", apm);
+                    if (sm["pm_table"] is JsonObject pt)
+                    {
+                        if (Str(pt["layout"]) is { Length: > 0 } layout && pt["fields"] is JsonObject pf)
+                        {
+                            var parts = new List<string>();
+                            void AddProbeField(string key, string label, string unit)
+                            {
+                                if (pf[key] is { } node) parts.Add(label + " " + node.ToJsonString() + unit);
+                            }
+                            AddProbeField("ppt_limit_w", "PPT 限值", " W");
+                            AddProbeField("ppt_power_w", "PPT 当前", " W");
+                            AddProbeField("tdc_limit_a", "TDC 限值", " A");
+                            AddProbeField("tdc_current_a", "TDC 当前", " A");
+                            AddProbeField("edc_limit_a", "EDC 限值", " A");
+                            AddProbeField("edc_current_a", "EDC 当前", " A");
+                            AddProbeField("thermal_limit_c", "热限值", " °C");
+                            Kv("PM 表探测", layout + (parts.Count > 0 ? "：" + string.Join(" / ", parts) : ""));
+                        }
+                        else if (pt["error"] is { } pe)
+                        {
+                            Kv("PM 表探测", "失败：" + pe.ToJsonString());
+                        }
+                        else
+                        {
+                            Kv("PM 表探测", "未识别字段布局");
+                        }
+                    }
+                    if (smuOk)
+                    {
+                        Kv("当前限值", "STAPM " + sm["stapm_w"]?.ToJsonString() + " W / Slow "
+                                      + sm["slow_w"]?.ToJsonString() + " W / Fast "
+                                      + sm["fast_w"]?.ToJsonString() + " W");
+                    }
+                }
+                Wrap("如需 DSDT / SSDT 辅助确认字段定义，可在同机调用 GET /api/debug/acpi 导出到 logs 目录"
+                        + "（仅本地文件，不进采集包）。", 2, 4);
+            }
+        }
+
+        public void WriteHardware(JsonObject r)
+        {
+            // ---------------- 硬件 ----------------
+            Head("硬件档案");
+            foreach (var g in r["hardware"] as JsonArray ?? new JsonArray())
+            {
+                if (g is not JsonObject go) continue;
+                Line();
+                Line("  " + Str(go["name"]));
+                foreach (var row in go["rows"] as JsonArray ?? new JsonArray())
+                {
+                    if (row is not JsonObject ro) continue;
+                    var k = Str(ro["k"]);
+                    var v = Str(ro["v"]);
+                    var sub2 = Str(ro["sub"]);
+                    Line("    " + Pad(k, 12) + " " + v + (Blank(sub2) ? "" : "（" + sub2 + "）"));
                 }
             }
-            Wrap(sb, "如需 DSDT / SSDT 辅助确认字段定义，可在同机调用 GET /api/debug/acpi 导出到 logs 目录"
-                    + "（仅本地文件，不进采集包）。", 2, 4);
         }
 
-        // ---------------- 硬件 ----------------
-        Head("硬件档案");
-        foreach (var g in r["hardware"] as JsonArray ?? new JsonArray())
+        public void WriteNotesAndPrivacy(JsonObject r)
         {
-            if (g is not JsonObject go) continue;
-            Line();
-            Line("  " + Str(go["name"]));
-            foreach (var row in go["rows"] as JsonArray ?? new JsonArray())
+            // ---------------- 自检 ----------------
+            Head("采集说明");
+            var notes = r["self_check"] as JsonArray;
+            if (notes is { Count: > 0 })
             {
-                if (row is not JsonObject ro) continue;
-                var k = Str(ro["k"]);
-                var v = Str(ro["v"]);
-                var sub2 = Str(ro["sub"]);
-                Line("    " + Pad(k, 12) + " " + v + (Blank(sub2) ? "" : "（" + sub2 + "）"));
+                foreach (var n in notes) Wrap("· " + Str(n), 2, 4);
             }
-        }
+            else
+            {
+                Line("  全部采集成功，没有异常。");
+            }
 
-        // ---------------- 自检 ----------------
-        Head("采集说明");
-        var notes = r["self_check"] as JsonArray;
-        if (notes is { Count: > 0 })
-        {
-            foreach (var n in notes) Wrap(sb, "· " + Str(n), 2, 4);
+            // ---------------- 隐私 ----------------
+            Head("隐私说明");
+            Wrap("本报告不含：机器序列号、整机 UUID、主板/硬盘序列号、网卡 MAC 与 IP、"
+                    + "计算机名、用户名、任何本地文件路径、Wi-Fi 名称。");
+            Wrap("报告里只有：机型号 / BIOS / 主板型号 / 内存与显卡与硬盘的型号 / "
+                    + "注册表里像模具代号的键名 / EC 的 32 字节应答；AMD 机型另含 EC 256 字节 RAM 快照与 "
+                    + "SMU 功耗表读数（只读，用于适配标定）。");
+            Line();
         }
-        else
-        {
-            Line("  全部采集成功，没有异常。");
-        }
-
-        // ---------------- 隐私 ----------------
-        Head("隐私说明");
-        Wrap(sb, "本报告不含：机器序列号、整机 UUID、主板/硬盘序列号、网卡 MAC 与 IP、"
-                + "计算机名、用户名、任何本地文件路径、Wi-Fi 名称。");
-        Wrap(sb, "报告里只有：机型号 / BIOS / 主板型号 / 内存与显卡与硬盘的型号 / "
-                + "注册表里像模具代号的键名 / EC 的 32 字节应答；AMD 机型另含 EC 256 字节 RAM 快照与 "
-                + "SMU 功耗表读数（只读，用于适配标定）。");
-        Line();
-
-        return sb.ToString();
     }
 
     /// <summary>
