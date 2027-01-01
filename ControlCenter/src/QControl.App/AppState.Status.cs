@@ -483,105 +483,11 @@ public sealed partial class AppState
         var snap = _sensors.Read(false);     // cpu / gpu / battery，见 StatusSnapshot.ReadCore
         var tSensors = Stopwatch.GetTimestamp();
 
-        // ---- 供电形态 → 下一拍睡多久（见 AppState.SampleIntervalAcMs）----
-        // 取不到就**保持上一拍的值**：没有电池的机器（台式机 / 虚拟机）`battery.present`
-        // 为 false，那种机器一直按插电的 1 秒跑，不会莫名其妙掉成 2 秒。
-        // ⚠️ 而且只认**确认过**的读数（2026-11-17）：本机偶发把 ACLineStatus 报成 0 一秒多，
-        //    照单全收会让采样节奏跟着 500 → 2000 → 500 抖一下（日志里还会多两行
-        //    「电池供电 / 已接电源」，看着像用户真的拔插过）。去抖的判据与
-        //    `WatchPowerSource` 里那道确认门同源，见 `PowerFlipConfirmMs`。
-        if (snap["battery"] is JsonObject batt
-            && batt["plugged"] is JsonValue pv
-            && pv.TryGetValue<bool>(out var plugged)
-            && PowerReadingSettled(plugged))
-            _onBattery = !plugged;
+        ApplyPowerSource(snap);
 
-        // ---- CPU 功耗 / 电压 ----
-        // 功耗：PawnIO 直读 RAPL 能量计数（0x611）**优先** —— 与 PDH 那条同源，
-        //       但每拍现读、不受 PDH 采样窗口影响。它第一拍只建基线（返回 null），
-        //       那几帧正好由 PDH 的旧路顶上。
-        // 电压：Windows 没有这个接口、EC 也没有这个字段 —— PawnIO 读 0x198 的 VID。
-        //       两条通道都没有时，这个键**整个不出现**（界面隐藏），绝不给 0。
-        if (snap["cpu"] is JsonObject cpu)
-        {
-            var pawn = Pawn();
-            if (pawn?.PkgPowerW() is { } pw) cpu["power"] = pw;
-            if (pawn?.CpuVoltageV() is { } cv) cpu["voltage"] = cv;
-        }
+        AddCpuAndGpuExtras(snap);
 
-        // ---- GPU 热点 / 显存温度（只读）----
-        // NVML / nvidia-smi 对 GeForce 只有核心温度，没有热点与显存结温。
-        //   · 50 系（GB20x）：官方 PawnIO Nvidia.bin 按芯片白名单读 BAR0 + 0xAD0A90
-        //     的 6 路热区寄存器（channel 0 = 热点）与 BAR0 + 0x900000 的显存传感器；
-        //   · 50 系之前（Pascal/Turing/Ampere/Ada）：PawnIO 的热区白名单不放行，
-        //     改走驱动自带 nvapi64.dll 的私有热通道 0x65FE3AAD（槽位 9 = 热点）；
-        //     50 系的同一通道已被锁定为 0xFF00，所以两条路互不重叠。
-        // 读不到就整键不出现（界面隐藏），绝不给 0 或上次的值顶替。
-        if (snap["gpu"] is JsonObject gpu
-            && gpu["available"] is JsonValue av && av.TryGetValue<bool>(out var gpuOk) && gpuOk)
-        {
-            try
-            {
-                if (GpuHotspot().Value is { } hs) gpu["hotspot"] = hs;
-                if (GpuThermal()?.MemTempC() is { } mt) gpu["mem_temp"] = mt;
-            }
-            catch { /* 单路读失败只让这两个键缺席，不影响这一帧其它段 */ }
-        }
-
-        // ---- EC ----
-        // ⚠️ 「在线吗」不再每帧问一次 `Available()`（2026-11-02）：那一问本身是一次
-        //    完整的 WMI 枚举，而 EC 在不在**开机后就不会变**。判据改成：
-        //      · 读成功 ⇒ 在线（每次真读都比探测准，这就是主判据）；
-        //      · 读失败 ⇒ 才回头探一次，并置 false；
-        //      · 每 60 拍兜底探一次，覆盖"一直没读过、实例被拔掉"的死角。
-        if (_ecAvailable is null || _tick % 60 == 1)
-        {
-            var (probe, _) = _ec.Transport.Available();
-            _ecAvailable = probe;
-        }
-        // 首帧快路径（见方法开头）：上一拍刚读到的 EC 原始字节，直接拿来用。
-        if (fastFirst && _ec.CachedStatus(EcFastReuseAge) is { } cachedEc)
-        {
-            snap["ec"] = cachedEc;
-            _ecAvailable = true;
-        }
-        else
-        {
-            try
-            {
-                snap["ec"] = _ec.ReadStatus();
-                _ecAvailable = true;
-            }
-            catch (Exception e)
-            {
-                // ⚠️ 不能把 ec 段整个换成 error 帧就完事（2026-11-19 用户报"风扇圈突然变 0"）：
-                // fan*_rpm 字段一消失，UI 的 SetRpm(null) 立刻把转速环归零、数字变 "--"，
-                // 下一拍读到真值又扫回来。gfx / pch / perf 读失败都沿用上次值，这里对齐。
-                // 用 CachedStatus(5s) 而不是上一帧快照：EC 真挂了不会一直显示旧温度。
-                var ec = new JsonObject { ["error"] = e.Message };
-                // ⚠️ 让给原厂时**不回填**：那 5 秒的窗口里界面上会继续显示"最后读到的转速"，
-                //    而实际上我们一条命令都没发 —— 那就是在拿旧值冒充实时值。
-                //    让位是明确的、可见的状态（胶囊 + 说明行），不是"抖动"，不需要糊一下。
-                EcStaleFallback.Merge(ec, _ecBlock is not null ? null : _ec.CachedStatus(EcStaleMaxAge));
-                snap["ec"] = ec;
-                // ⚠️ 断路器断开时**不再**探 Available()：那本身是一次完整的 WMI 枚举，
-                //    每秒探一次等于把"停手"又还回去了一半。断开期间按"不可用"报，
-                //    恢复与否由断路器自己的探针决定（探针一通，下一拍就读到了）。
-                if (_ec.Transport.Breaker.IsOpen)
-                {
-                    _ecAvailable = false;
-                }
-                else
-                {
-                    var (probe, _) = _ec.Transport.Available();
-                    _ecAvailable = probe;
-                }
-            }
-        }
-        // EC 链路状态（断路器）跟着 ec 段走：界面靠它说"EC 无响应，已暂停写入"。
-        // 放在两条路径之外，成功帧与失败帧都带 —— 少了它界面就会把"暂停"显示成"正常"。
-        if (snap["ec"] is JsonObject ecNode) AttachEcLink(ecNode);
-        snap["ec_available"] = _ecAvailable ?? false;
+        ReadEcSection(snap, fastFirst);
 
         // 转速环满量程：EC 没有"最大转速"这个字段（tach 只报当前转速，固件表运行时读不到），
         // 所以刻度只能来自观察 —— 把这一拍三路转速喂给备忘，峰值刷新时才落盘。
@@ -612,63 +518,7 @@ public sealed partial class AppState
 
         var tEc = Stopwatch.GetTimestamp();
 
-        // ---- 性能模式（读组 0x0300，无副作用）----
-        // 首帧快路径**也省掉这一发**：上一拍刚读过（≤2 秒），再读就是纯等待。
-        // 精简档同样复用最近 ≤1.2 秒的 APMD（PerfReuseAgeMs）：档位是分钟级慢变量，
-        // 而每发一条 WMI 往返的托管分配与温度一样贵。Fn+F5 / 自动切档是自己写后读回的，
-        // 不等这条显示路径；外部软件改档最迟 1.2 秒进界面与历史。
-        if ((fastFirst || perfReuse) && Num(prev!.Node["perf"]?["apmd"]) is { } prevApmd)
-        {
-            var (prevKey, _) = _ec.PerfModeKey((uint)Math.Round(prevApmd));
-            snap["perf"] = new JsonObject { ["mode"] = prevKey, ["apmd"] = (uint)Math.Round(prevApmd) };
-            if (prevKey is not null) _fan.ObservePerfMode(prevKey);
-            // 背光跟着模式走：与风扇曲线同一个观测点（外部改档 / Fn 键也生效）
-            if (prevKey is not null) ObserveBacklightMode(prevKey, CurrentBacklightLevel(snap));
-            // CPU 配置跟随模式：同一观测点，档位变化才动手（首拍只记基线，见 ObserveCpuMode）
-            if (prevKey is not null) ObserveCpuMode(prevKey);
-        }
-        else
-        {
-            try
-            {
-                var apmd = _ec.ReadPerfApmd();
-                // 真读成功才续复用窗口（见 `_perfReadAt`）
-                Interlocked.Exchange(ref _perfReadAt, Environment.TickCount64);
-                var (key, value) = _ec.PerfModeKey(apmd);
-                snap["perf"] = new JsonObject { ["mode"] = key, ["apmd"] = value };
-                // 曲线绑模式：每秒把 EC 真值喂给引擎（原厂控制中心 / Fn 键改模式也生效）。
-                // 放在这里而不是采样线程里，是因为这一帧已经读到了 APMD，没必要再读一次。
-                _fan.ObservePerfMode(key);
-                // 同上：背光的档位联动也只认 EC 真值（原厂软件 / Fn 键改的档一样算）
-                ObserveBacklightMode(key, CurrentBacklightLevel(snap));
-                // CPU 配置跟随模式：同一个真值源
-                ObserveCpuMode(key);
-                _perfErrLogged = null;          // 读回来了 ⇒ 下次失败照常报一行
-            }
-            catch (Exception e)
-            {
-                // ⚠️ 退出流程 Stop() 会 Interrupt 采样线程：正在 WMI 等 APMD 时被中断
-                //    是正常退出（2026-11-19 实证：00:07:41 那条 ERR 出现在 00:07:42 quit 之前），
-                //    记成 ERR 会让人误以为系统模式读不到、界面卡在「读取中…」。
-                if (e is ThreadInterruptedException)
-                {
-                    snap["perf"] = null;
-                }
-                else
-                {
-                    // ⚠️ 不许静默（见 _perfErrLogged 的注释）：这一帧 perf 是 null，
-                    //    界面就停在「读取中…」，而空 catch 会让这个状态在日志里毫无痕迹。
-                    var why = e.GetType().Name + ": " + e.Message;
-                    if (why != _perfErrLogged)
-                    {
-                        _perfErrLogged = why;
-                        Console.Error.WriteLine(
-                            Loc.T("[perf] 读系统模式失败（这一帧 perf 为空，界面会停在「读取中…」）：") + why);
-                    }
-                    snap["perf"] = null;
-                }
-            }
-        }
+        ReadPerfSection(snap, prev, fastFirst, perfReuse);
         var tPerf = Stopwatch.GetTimestamp();
 
         // ---- 背光按档重放的现状（界面据此知道"键盘上现在实际是哪一档的配色"）----
@@ -698,13 +548,7 @@ public sealed partial class AppState
             try { _fan.ApplyHwMax(_hotkey.FanHwMax); } catch { /* 采样线程不许抛 */ }
         }
 
-        // ---- 显卡模式：多一次 EC 往返，降频到每 10 轮读一次 ----
-        if (_gfxMode is null || _tick % 10 == 1)
-        {
-            try { _gfxMode = (int)_ec.ReadGfxMode()["gfx_mode"]!.GetValue<uint>(); }
-            catch { /* 读不到就沿用上次，与早先实现一致 */ }
-        }
-        snap["gfx_mode"] = _gfxMode;
+        ReadGfxMode(snap);
 
         // ---- PCH：变化很慢，但 PawnIO 能每拍现读（几微秒）----
         // 唯一来源是 PawnIO 的 IntelPCHThermal（PWRM 窗口）。
@@ -733,6 +577,211 @@ public sealed partial class AppState
             RefreshEcContention(_vendor);
         }
 
+        AddFullSections(snap, dev, full);
+
+        // ⚠️ 报的是**最终写许可**（机型 ∧ 用户总闸），不是进程内部那道 `_writesEnabled`
+        //    （生产路径恒 true）。同名键在 `/api/app/settings` 与 `/api/app/about` 里
+        //    一直是 `WritesAllowed`；这里以前给的是内部值，于是用户关掉 EC 总闸后
+        //    区间记录的心跳仍写「EC写:开」（2026-11-26 审查）。
+        snap["ec_writes"] = dev.WritesAllowed;
+        snap["ts"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+
+        // 拆账（微秒）：`/api/debug/mem` 只用来回答"这一拍花在哪"，不参与任何判断。
+        UsSensors = Us(tStart, tSensors);
+        UsEc = Us(tSensors, tEc);
+        UsPerf = Us(tEc, tPerf);
+        UsTotal = Us(tStart, Stopwatch.GetTimestamp());
+
+        return snap;
+    }
+
+    private void ApplyPowerSource(JsonObject snap)
+    {
+        // ---- 供电形态 → 下一拍睡多久（见 AppState.SampleIntervalAcMs）----
+        // 取不到就**保持上一拍的值**：没有电池的机器（台式机 / 虚拟机）`battery.present`
+        // 为 false，那种机器一直按插电的 1 秒跑，不会莫名其妙掉成 2 秒。
+        // ⚠️ 而且只认**确认过**的读数（2026-11-17）：本机偶发把 ACLineStatus 报成 0 一秒多，
+        //    照单全收会让采样节奏跟着 500 → 2000 → 500 抖一下（日志里还会多两行
+        //    「电池供电 / 已接电源」，看着像用户真的拔插过）。去抖的判据与
+        //    `WatchPowerSource` 里那道确认门同源，见 `PowerFlipConfirmMs`。
+        if (snap["battery"] is JsonObject batt
+            && batt["plugged"] is JsonValue pv
+            && pv.TryGetValue<bool>(out var plugged)
+            && PowerReadingSettled(plugged))
+            _onBattery = !plugged;
+
+    }
+
+    private void AddCpuAndGpuExtras(JsonObject snap)
+    {
+        // ---- CPU 功耗 / 电压 ----
+        // 功耗：PawnIO 直读 RAPL 能量计数（0x611）**优先** —— 与 PDH 那条同源，
+        //       但每拍现读、不受 PDH 采样窗口影响。它第一拍只建基线（返回 null），
+        //       那几帧正好由 PDH 的旧路顶上。
+        // 电压：Windows 没有这个接口、EC 也没有这个字段 —— PawnIO 读 0x198 的 VID。
+        //       两条通道都没有时，这个键**整个不出现**（界面隐藏），绝不给 0。
+        if (snap["cpu"] is JsonObject cpu)
+        {
+            var pawn = Pawn();
+            if (pawn?.PkgPowerW() is { } pw) cpu["power"] = pw;
+            if (pawn?.CpuVoltageV() is { } cv) cpu["voltage"] = cv;
+    }
+
+    // ---- GPU 热点 / 显存温度（只读）----
+    // NVML / nvidia-smi 对 GeForce 只有核心温度，没有热点与显存结温。
+    //   · 50 系（GB20x）：官方 PawnIO Nvidia.bin 按芯片白名单读 BAR0 + 0xAD0A90
+    //     的 6 路热区寄存器（channel 0 = 热点）与 BAR0 + 0x900000 的显存传感器；
+    //   · 50 系之前（Pascal/Turing/Ampere/Ada）：PawnIO 的热区白名单不放行，
+    //     改走驱动自带 nvapi64.dll 的私有热通道 0x65FE3AAD（槽位 9 = 热点）；
+    //     50 系的同一通道已被锁定为 0xFF00，所以两条路互不重叠。
+    // 读不到就整键不出现（界面隐藏），绝不给 0 或上次的值顶替。
+    if (snap["gpu"] is JsonObject gpu
+        && gpu["available"] is JsonValue av && av.TryGetValue<bool>(out var gpuOk) && gpuOk)
+    {
+        try
+        {
+            if (GpuHotspot().Value is { } hs) gpu["hotspot"] = hs;
+            if (GpuThermal()?.MemTempC() is { } mt) gpu["mem_temp"] = mt;
+        }
+        catch { /* 单路读失败只让这两个键缺席，不影响这一帧其它段 */ }
+    }
+
+    }
+
+    private void ReadEcSection(JsonObject snap, bool fastFirst)
+    {
+        // ---- EC ----
+        // ⚠️ 「在线吗」不再每帧问一次 `Available()`（2026-11-02）：那一问本身是一次
+        //    完整的 WMI 枚举，而 EC 在不在**开机后就不会变**。判据改成：
+        //      · 读成功 ⇒ 在线（每次真读都比探测准，这就是主判据）；
+        //      · 读失败 ⇒ 才回头探一次，并置 false；
+        //      · 每 60 拍兜底探一次，覆盖"一直没读过、实例被拔掉"的死角。
+        if (_ecAvailable is null || _tick % 60 == 1)
+        {
+            var (probe, _) = _ec.Transport.Available();
+            _ecAvailable = probe;
+    }
+    // 首帧快路径（见方法开头）：上一拍刚读到的 EC 原始字节，直接拿来用。
+    if (fastFirst && _ec.CachedStatus(EcFastReuseAge) is { } cachedEc)
+    {
+        snap["ec"] = cachedEc;
+        _ecAvailable = true;
+    }
+    else
+    {
+        try
+        {
+            snap["ec"] = _ec.ReadStatus();
+            _ecAvailable = true;
+        }
+        catch (Exception e)
+        {
+            // ⚠️ 不能把 ec 段整个换成 error 帧就完事（2026-11-19 用户报"风扇圈突然变 0"）：
+            // fan*_rpm 字段一消失，UI 的 SetRpm(null) 立刻把转速环归零、数字变 "--"，
+            // 下一拍读到真值又扫回来。gfx / pch / perf 读失败都沿用上次值，这里对齐。
+            // 用 CachedStatus(5s) 而不是上一帧快照：EC 真挂了不会一直显示旧温度。
+            var ec = new JsonObject { ["error"] = e.Message };
+            // ⚠️ 让给原厂时**不回填**：那 5 秒的窗口里界面上会继续显示"最后读到的转速"，
+            //    而实际上我们一条命令都没发 —— 那就是在拿旧值冒充实时值。
+            //    让位是明确的、可见的状态（胶囊 + 说明行），不是"抖动"，不需要糊一下。
+            EcStaleFallback.Merge(ec, _ecBlock is not null ? null : _ec.CachedStatus(EcStaleMaxAge));
+            snap["ec"] = ec;
+            // ⚠️ 断路器断开时**不再**探 Available()：那本身是一次完整的 WMI 枚举，
+            //    每秒探一次等于把"停手"又还回去了一半。断开期间按"不可用"报，
+            //    恢复与否由断路器自己的探针决定（探针一通，下一拍就读到了）。
+            if (_ec.Transport.Breaker.IsOpen)
+            {
+                _ecAvailable = false;
+            }
+            else
+            {
+                var (probe, _) = _ec.Transport.Available();
+                _ecAvailable = probe;
+            }
+        }
+    }
+    // EC 链路状态（断路器）跟着 ec 段走：界面靠它说"EC 无响应，已暂停写入"。
+    // 放在两条路径之外，成功帧与失败帧都带 —— 少了它界面就会把"暂停"显示成"正常"。
+    if (snap["ec"] is JsonObject ecNode) AttachEcLink(ecNode);
+    snap["ec_available"] = _ecAvailable ?? false;
+
+    }
+
+    private void ReadPerfSection(JsonObject snap, SnapshotFrame? prev, bool fastFirst, bool perfReuse)
+    {
+        // ---- 性能模式（读组 0x0300，无副作用）----
+        // 首帧快路径**也省掉这一发**：上一拍刚读过（≤2 秒），再读就是纯等待。
+        // 精简档同样复用最近 ≤1.2 秒的 APMD（PerfReuseAgeMs）：档位是分钟级慢变量，
+        // 而每发一条 WMI 往返的托管分配与温度一样贵。Fn+F5 / 自动切档是自己写后读回的，
+        // 不等这条显示路径；外部软件改档最迟 1.2 秒进界面与历史。
+        if ((fastFirst || perfReuse) && Num(prev!.Node["perf"]?["apmd"]) is { } prevApmd)
+        {
+            var (prevKey, _) = _ec.PerfModeKey((uint)Math.Round(prevApmd));
+            snap["perf"] = new JsonObject { ["mode"] = prevKey, ["apmd"] = (uint)Math.Round(prevApmd) };
+            if (prevKey is not null) _fan.ObservePerfMode(prevKey);
+            // 背光跟着模式走：与风扇曲线同一个观测点（外部改档 / Fn 键也生效）
+            if (prevKey is not null) ObserveBacklightMode(prevKey, CurrentBacklightLevel(snap));
+            // CPU 配置跟随模式：同一观测点，档位变化才动手（首拍只记基线，见 ObserveCpuMode）
+            if (prevKey is not null) ObserveCpuMode(prevKey);
+    }
+    else
+    {
+        try
+        {
+            var apmd = _ec.ReadPerfApmd();
+            // 真读成功才续复用窗口（见 `_perfReadAt`）
+            Interlocked.Exchange(ref _perfReadAt, Environment.TickCount64);
+            var (key, value) = _ec.PerfModeKey(apmd);
+            snap["perf"] = new JsonObject { ["mode"] = key, ["apmd"] = value };
+            // 曲线绑模式：每秒把 EC 真值喂给引擎（原厂控制中心 / Fn 键改模式也生效）。
+            // 放在这里而不是采样线程里，是因为这一帧已经读到了 APMD，没必要再读一次。
+            _fan.ObservePerfMode(key);
+            // 同上：背光的档位联动也只认 EC 真值（原厂软件 / Fn 键改的档一样算）
+            ObserveBacklightMode(key, CurrentBacklightLevel(snap));
+            // CPU 配置跟随模式：同一个真值源
+            ObserveCpuMode(key);
+            _perfErrLogged = null;          // 读回来了 ⇒ 下次失败照常报一行
+        }
+        catch (Exception e)
+        {
+            // ⚠️ 退出流程 Stop() 会 Interrupt 采样线程：正在 WMI 等 APMD 时被中断
+            //    是正常退出（2026-11-19 实证：00:07:41 那条 ERR 出现在 00:07:42 quit 之前），
+            //    记成 ERR 会让人误以为系统模式读不到、界面卡在「读取中…」。
+            if (e is ThreadInterruptedException)
+            {
+                snap["perf"] = null;
+            }
+            else
+            {
+                // ⚠️ 不许静默（见 _perfErrLogged 的注释）：这一帧 perf 是 null，
+                //    界面就停在「读取中…」，而空 catch 会让这个状态在日志里毫无痕迹。
+                var why = e.GetType().Name + ": " + e.Message;
+                if (why != _perfErrLogged)
+                {
+                    _perfErrLogged = why;
+                    Console.Error.WriteLine(
+                        Loc.T("[perf] 读系统模式失败（这一帧 perf 为空，界面会停在「读取中…」）：") + why);
+                }
+                snap["perf"] = null;
+            }
+        }
+    }
+    }
+
+    private void ReadGfxMode(JsonObject snap)
+    {
+        // ---- 显卡模式：多一次 EC 往返，降频到每 10 轮读一次 ----
+        if (_gfxMode is null || _tick % 10 == 1)
+        {
+            try { _gfxMode = (int)_ec.ReadGfxMode()["gfx_mode"]!.GetValue<uint>(); }
+            catch { /* 读不到就沿用上次，与早先实现一致 */ }
+    }
+    snap["gfx_mode"] = _gfxMode;
+
+    }
+
+    private void AddFullSections(JsonObject snap, Device dev, bool full)
+    {
         // ---- 只给界面/诊断看的几段：精简档一个都不拼 ----
         if (full)
         {
@@ -775,22 +824,8 @@ public sealed partial class AppState
                 }
             });
             TrySeg("env", () => snap["env"] = _ec.EnvInfo());
-        }
+    }
 
-        // ⚠️ 报的是**最终写许可**（机型 ∧ 用户总闸），不是进程内部那道 `_writesEnabled`
-        //    （生产路径恒 true）。同名键在 `/api/app/settings` 与 `/api/app/about` 里
-        //    一直是 `WritesAllowed`；这里以前给的是内部值，于是用户关掉 EC 总闸后
-        //    区间记录的心跳仍写「EC写:开」（2026-11-26 审查）。
-        snap["ec_writes"] = dev.WritesAllowed;
-        snap["ts"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
-
-        // 拆账（微秒）：`/api/debug/mem` 只用来回答"这一拍花在哪"，不参与任何判断。
-        UsSensors = Us(tStart, tSensors);
-        UsEc = Us(tSensors, tEc);
-        UsPerf = Us(tEc, tPerf);
-        UsTotal = Us(tStart, Stopwatch.GetTimestamp());
-
-        return snap;
     }
 
     /// <summary>最近一帧里 EC / 性能模式 / 整帧的自耗时（微秒）。诊断专用。</summary>
