@@ -22,6 +22,10 @@ internal static partial class PostHandlers
     private static ApiResponse EcBacklight(ApiRequest req, AppState st)
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
+        if (body["enabled"] is null && body["zones"] is null && !NamesExtraLight(body)
+            && body["level"] is null && body["effect"] is null && body["addr"] is null
+            && body["brightness"] is null && body["r"] is null && body["g"] is null && body["b"] is null)
+            return BadRequest("缺少背光参数");
 
         // 档案声明"这台机器的键盘背光不接管"（`ec.backlight_mode: none`，现场机型：隐星 G15）
         // ⇒ 一句说清、一个字节都不发。下发口（EcHal.SetBacklight）也会挡，但那已经是在

@@ -88,7 +88,8 @@ public partial class LightView
         _effect = code;
         SyncPreview();
         RenderEffectSelection();
-        _ = ApplyAsync(Loc.T($"灯效「{_effects.FirstOrDefault(x => x.Code == code).Name}」已下发"), force: true);
+        _ = ApplyAsync(Loc.T($"灯效「{_effects.FirstOrDefault(x => x.Code == code).Name}」已下发"),
+            force: _lighting.Extras.Count > 0);
     }
 
     private void Pure_Click(object sender, RoutedEventArgs e)
