@@ -300,7 +300,7 @@ internal sealed class SetupOptions
     {
         // 1. 自身所在目录
         if (SelfDirectory() is { } selfDir && LooksLikeInstallDir(selfDir))
-            return (Path.GetFullPath(selfDir), "本程序所在目录");
+            return (Path.GetFullPath(selfDir), UiLoc.T("本程序所在目录"));
 
         string? location = null, command = null;
         try
@@ -317,11 +317,11 @@ internal sealed class SetupOptions
 
         // 2. InstallLocation（⚠️ 要验证目录还像我们的：用户可能把程序目录改名或删了）
         if (NormalizeExisting(location) is { } fromLocation && LooksLikeInstallDir(fromLocation))
-            return (fromLocation, "注册表 InstallLocation");
+            return (fromLocation, UiLoc.T("注册表 InstallLocation"));
 
         // 3. UninstallString 里的 exe 目录
         if (NormalizeExisting(ExecutableDirOf(command)) is { } fromCommand && LooksLikeInstallDir(fromCommand))
-            return (fromCommand, "注册表 UninstallString");
+            return (fromCommand, UiLoc.T("注册表 UninstallString"));
 
         return (null, null);
     }
