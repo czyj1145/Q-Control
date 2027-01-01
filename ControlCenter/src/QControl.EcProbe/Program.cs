@@ -26,22 +26,7 @@ internal static class Program
     {
         try { Console.OutputEncoding = Encoding.UTF8; } catch { }
 
-        var doSelfTestWrite = argv.Contains("--selftest-write");
-        var samples = int.TryParse(ArgValue(argv, "--samples"), out var n) ? Math.Clamp(n, 1, 20) : 5;
-        var setFansArg = ArgValue(argv, "--set-fans");
-        var setBacklightArg = ArgValue(argv, "--set-backlight");
-        var testFans = argv.Contains("--test-fans");
-        var trunkProbe = argv.Contains("--trunk-probe");
-
-        // `write` 是启动器（p3-probe.cmd）用的"这是写操作"标记 ——
-        // cmd 里剥离参数很麻烦（for 会按逗号拆分 100,100），所以干脆交给这里：
-        //   `write` 单独出现      ⇒ 跑背光自检（最安全的写验证）
-        //   `write --set-fans …`  ⇒ 只跑指定的那个，不再叠加自检
-        if (argv.Contains("write", StringComparer.OrdinalIgnoreCase)
-            && !doSelfTestWrite && setFansArg is null && setBacklightArg is null && !testFans)
-        {
-            doSelfTestWrite = true;
-        }
+        var opt = Options.Parse(argv);
 
         Line();
         Say("P3 · EC 读写层验证（默认只读）");
@@ -51,6 +36,109 @@ internal static class Program
         Section("[1] 机型识别");
         var ident = MachineIdent.Collect();
         var dev = DeviceResolver.Resolve(ident);
+        PrintIdentity(dev);
+
+        if (!dev.Ec.Has)
+        {
+            Fail("档案里没有 EC 命令表 —— 这台机器不走 RW_GMWMI，后续跳过");
+            return Summary(false);
+        }
+
+        // ---------------------------------------------------------- 连接
+        Section("[2] 连接 RW_GMWMI");
+        var ec = Connect(dev, out var modelPath);
+        if (ec is null) return Summary(false);
+
+        using (ec)
+        {
+            // ------------------------------------------------------ 读状态
+            var (good, okCount) = ReadSamples(ec, dev, opt.Samples);
+            if (good is null)
+            {
+                Fail("一次都没读到有效数据");
+                return Summary(false);
+            }
+            PrintLayout(dev, good);
+
+            // ------------------------------------------------------ 其他只读命令
+            var cap0202 = ReadOnlyCommands(ec, dev);
+            Fingerprint(ec, dev, good, cap0202);
+
+            // ------------------------------------------------------ 与运行中实例对账
+            var (live, matched) = await CompareLive(dev, good);
+
+            // ------------------------------------------------------ 守卫（不写）
+            var denials = CheckWriteGuards(ec);
+
+            // ------------------------------------------------------ 可选：写自检
+            RunWriteTests(ec, opt, modelPath);
+
+            // ------------------------------------------------------ PawnIO ring0 通道
+            var pawnioOk = true;
+            if (argv.Contains("--pawnio"))
+            {
+                Section("[9] PawnIO（CPU 温度 / PCH / 功耗 / PL 墙的唯一来源）");
+                pawnioOk = CheckPawnIo();
+            }
+
+            // ------------------------------------------------------ 传感器对账
+            var sensorsOk = true;
+            if (argv.Contains("--sensors"))
+            {
+                Section("[8] 传感器与运行中实例对账");
+                sensorsOk = await CompareSensors();
+            }
+
+            // ------------------------------------------------------ 结论
+            var pass = okCount > 0 && denials >= 3 && (live is null || matched) && sensorsOk && pawnioOk;
+            return Summary(pass, okCount, opt.Samples, denials);
+        }
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions RawJson = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    /// <summary>命令行开关与取值（`--samples`、`--set-fans`、`write` 等）。</summary>
+    private sealed class Options
+    {
+        public bool DoSelfTestWrite;
+        public int Samples;
+        public string? SetFansArg;
+        public string? SetBacklightArg;
+        public string? TrunkAddrs;
+        public bool TestFans;
+        public bool TrunkProbe;
+
+        public static Options Parse(string[] argv)
+        {
+            var o = new Options
+            {
+                DoSelfTestWrite = argv.Contains("--selftest-write"),
+                Samples = int.TryParse(ArgValue(argv, "--samples"), out var n) ? Math.Clamp(n, 1, 20) : 5,
+                SetFansArg = ArgValue(argv, "--set-fans"),
+                SetBacklightArg = ArgValue(argv, "--set-backlight"),
+                TestFans = argv.Contains("--test-fans"),
+                TrunkProbe = argv.Contains("--trunk-probe"),
+                TrunkAddrs = ArgValue(argv, "--trunk-addrs"),
+            };
+
+            // `write` 是启动器（p3-probe.cmd）用的"这是写操作"标记 ——
+            // cmd 里剥离参数很麻烦（for 会按逗号拆分 100,100），所以干脆交给这里：
+            //   `write` 单独出现      ⇒ 跑背光自检（最安全的写验证）
+            //   `write --set-fans …`  ⇒ 只跑指定的那个，不再叠加自检
+            if (argv.Contains("write", StringComparer.OrdinalIgnoreCase)
+                && !o.DoSelfTestWrite && o.SetFansArg is null && o.SetBacklightArg is null && !o.TestFans)
+            {
+                o.DoSelfTestWrite = true;
+            }
+            return o;
+        }
+    }
+
+    private static void PrintIdentity(Device dev)
+    {
         Say($"  识别结果   : {dev.Id}  ({dev.Name})");
         Say($"  已适配     : {(dev.Verified ? "是" : "否")}");
         Say($"  命中字段   : {(dev.MatchedBy.Count > 0 ? string.Join("、", dev.MatchedBy) : "无")}");
@@ -62,18 +150,13 @@ internal static class Program
         Say($"  背光整条   : " + (dev.Ec.KbTrunkAddr is { } trunkAddr
             ? $"addr={trunkAddr}（分区同色一条命令）"
             : "未标定（分区同色只能逐条写）"));
+    }
 
-        if (!dev.Ec.Has)
-        {
-            Fail("档案里没有 EC 命令表 —— 这台机器不走 RW_GMWMI，后续跳过");
-            return Summary(false);
-        }
-
-        // ---------------------------------------------------------- 连接
-        Section("[2] 连接 RW_GMWMI");
+    private static EcHal? Connect(Device dev, out string? modelPath)
+    {
         EcHal ec;
         GmWmi? io = null;
-        string? modelPath = null;
+        modelPath = null;
         try
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -89,7 +172,7 @@ internal static class Program
             if (!ok)
             {
                 Fail($"实例取不到：{detail}");
-                return Summary(false);
+                return null;
             }
             Ok($"已连接（{sw.ElapsedMilliseconds} ms）");
             Say($"  配置文件   : {modelPath ?? "（没找到 model.json，用出厂默认）"}"
@@ -97,17 +180,18 @@ internal static class Program
             var env = ec.EnvInfo();
             Say($"  管理员     : {(env["admin"]!.GetValue<bool>() ? "是" : "否")}");
             Say($"  可写 EC    : {(env["write_ok"]!.GetValue<bool>() ? "是" : "否")}");
+            return ec;
         }
         catch (Exception ex)
         {
             io?.Dispose();             // 没接手前就失败：放掉 EcOwner 互斥再退出
             Fail($"连接失败：{ex.GetType().Name}: {ex.Message}");
-            return Summary(false);
+            return null;
         }
+    }
 
-        using (ec)
-        {
-            // ------------------------------------------------------ 读状态
+    private static (JsonObject? Good, int OkCount) ReadSamples(EcHal ec, Device dev, int samples)
+    {
             Section($"[3] 读状态（读组 0x{dev.Ec.ReadGroup:X4} / 子命令 0x{dev.Ec.Sub("status"):X4}）");
             JsonObject? good = null;
             var okCount = 0;
@@ -143,13 +227,11 @@ internal static class Program
             }
             Say("");
             Say($"  有效 {okCount}/{samples}，失败 {failed}");
+        return (good, okCount);
+    }
 
-            if (good is null)
-            {
-                Fail("一次都没读到有效数据");
-                return Summary(false);
-            }
-
+    private static void PrintLayout(Device dev, JsonObject good)
+    {
             Say("");
             foreach (var (k, _) in dev.Ec.Layout)
                 if (good[k] is JsonNode v) Say($"  {k,-16} = {v.GetValue<uint>()}");
@@ -163,8 +245,10 @@ internal static class Program
                         ? sv.GetValue<uint>().ToString()
                         : "（没读到：fans<3 或该命令超时，见 sys_error）"));
             }
+    }
 
-            // ------------------------------------------------------ 其他只读命令
+    private static JsonObject? ReadOnlyCommands(EcHal ec, Device dev)
+    {
             Section("[4] 其他只读命令");
             TryRead("性能模式 APMD", () =>
             {
@@ -232,16 +316,11 @@ internal static class Program
                        + $"a5={f.U32(EcFrame.Dat5)} a6={f.U32(EcFrame.Dat6)}（未解释，见代码注释）\n"
                        + $"      raw: {f.Hex}";
             });
+        return cap0202;
+    }
 
-            // ------------------------------------------------------ 模具指纹
-            //
-            // 目的只有一个：**换一台机器跑同一条命令，两行 diff 就是"模具是否同一套读写"的答案。**
-            // 不装第二台机器也能先用本机留档（已知：本机 SKU 56 / 两风扇 / a3=0）。
-            //
-            // 三项刻意**绕过机型档案直接读**，因为它们是"这个模具有没有这一路"的物理证据：
-            //   · 0x0207 的 a3（SYS 转速）—— 档案只在 `fans>=3` 时才读它，两风扇机永远看不到；
-            //     直读才能回答"SKU 命中 fans_by_sku 的机器到底有没有第三个扇"。
-            //   · 0x0202 / 0x0203 —— 能力位与显示模式，跨模具最可能不同的两条。
+    private static JsonObject Fingerprint(EcHal ec, Device dev, JsonObject good, JsonObject? cap0202)
+    {
             Section("[4b] 模具指纹（换机器跑同一条命令，diff 两行即可）");
             JsonObject? fp0207 = null;
             if (dev.Ec.Sub("sys_info") >= 0)
@@ -295,12 +374,12 @@ internal static class Program
                 ["cap0202"] = cap0202,
                 ["gfx0203"] = fp0203,
             };
-            Say("  " + fp.ToJsonString(new System.Text.Json.JsonSerializerOptions
-            {
-                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            }));
+            Say("  " + fp.ToJsonString(RawJson));
+            return fp;
+    }
 
-            // ------------------------------------------------------ 与运行中实例对账
+    private static async Task<(JsonObject? Live, bool Matched)> CompareLive(Device dev, JsonObject good)
+    {
             Section("[5] 与运行中的控制中心对账（EC 块）");
             JsonObject? live = await FetchLiveEc();
             var matched = live is not null;
@@ -328,8 +407,11 @@ internal static class Program
                 if (matched) Ok("两个独立读路径给出的值在容差内一致");
                 else Warn($"{mismatched} 项超出容差（温度 ±4 / 转速 ±400）—— 见上表");
             }
+        return (live, matched);
+    }
 
-            // ------------------------------------------------------ 守卫（不写）
+    private static int CheckWriteGuards(EcHal ec)
+    {
             Section("[6] 写守卫（只验证拦截，不发写命令）");
             var denials = 0;
             void ExpectDeny(string label, Func<JsonObject> action)
@@ -359,37 +441,37 @@ internal static class Program
             ec.EnableWrites(false);
             ExpectDeny("set_fans 阀门关闭", () => ec.SetFans(40, 40, 40));
             ec.EnableWrites(wasWrites);
+        return denials;
+    }
 
-            // ------------------------------------------------------ 可选：写自检
-            if (testFans)
+    private static void RunWriteTests(EcHal ec, Options opt, string? modelPath)
+    {
+            if (opt.TestFans)
             {
                 Section("[7] 手动风扇写入验证（--test-fans 双向）");
                 RunFanRoundtrip(ec);
             }
-            else if (setFansArg is not null)
+            else if (opt.SetFansArg is not null)
             {
-                Section($"[7] 手动风扇设定（--set-fans {setFansArg}）");
-                RunSetFans(ec, setFansArg);
+                Section($"[7] 手动风扇设定（--set-fans {opt.SetFansArg}）");
+                RunSetFans(ec, opt.SetFansArg);
             }
-            else if (trunkProbe)
+            else if (opt.TrunkProbe)
             {
-                RunTrunkProbe(ec, modelPath, ArgValue(argv, "--trunk-addrs"));
+                RunTrunkProbe(ec, modelPath, opt.TrunkAddrs);
             }
-            else if (setBacklightArg is not null)
+            else if (opt.SetBacklightArg is not null)
             {
-                Section($"[7] 背光写入验证（--set-backlight {setBacklightArg}）");
-                RunSetBacklight(ec, setBacklightArg);
+                Section($"[7] 背光写入验证（--set-backlight {opt.SetBacklightArg}）");
+                RunSetBacklight(ec, opt.SetBacklightArg);
             }
-            else if (doSelfTestWrite)
+            else if (opt.DoSelfTestWrite)
             {
                 Section("[7] 写入自检（--selftest-write，会真的动一次背光）");
                 try
                 {
                     var r = ec.SelfTestWrite(restore: true);
-                    Say("  " + r.ToJsonString(new System.Text.Json.JsonSerializerOptions
-                    {
-                        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-                    }));
+                    Say("  " + r.ToJsonString(RawJson));
                 }
                 catch (Exception e)
                 {
@@ -402,27 +484,6 @@ internal static class Program
                 Say("  跳过（未传 --selftest-write / --set-fans / --set-backlight）。");
                 Say("  EC 写入验证必须由你本人执行 —— 见 src/README.md 的确认清单。");
             }
-
-            // ------------------------------------------------------ PawnIO ring0 通道
-            var pawnioOk = true;
-            if (argv.Contains("--pawnio"))
-            {
-                Section("[9] PawnIO（CPU 温度 / PCH / 功耗 / PL 墙的唯一来源）");
-                pawnioOk = CheckPawnIo();
-            }
-
-            // ------------------------------------------------------ 传感器对账
-            var sensorsOk = true;
-            if (argv.Contains("--sensors"))
-            {
-                Section("[8] 传感器与运行中实例对账");
-                sensorsOk = await CompareSensors();
-            }
-
-            // ------------------------------------------------------ 结论
-            var pass = okCount > 0 && denials >= 3 && (live is null || matched) && sensorsOk && pawnioOk;
-            return Summary(pass, okCount, samples, denials);
-        }
     }
 
     // ================================================================ 工具
