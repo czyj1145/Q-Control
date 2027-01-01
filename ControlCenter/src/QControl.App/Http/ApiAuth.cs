@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 using QControl.Core.Security;
 
 namespace QControl.App.Http;
@@ -80,32 +79,49 @@ internal sealed class ApiAuth
             // 若先写令牌再起 icacls 收紧，那几十毫秒里低权限进程可以抢读明文令牌。
             // 所以先落一个**空文件**、把它收紧到仅 SYSTEM/管理员，确认 ACL 到位后才写令牌。
             //
-            // ⚠️ 还要防"路径被预先换成链接"（2026-12-09）：绿色版的程序目录是用户可写的，
-            //    低权限进程可以先在那里放一个指向系统文件的符号链接 / 联接点，本进程以
-            //    管理员身份写令牌时就等于**任意文件覆写**。所以：已存在就必须是普通文件，
-            //    不存在就独占新建（预置的链接会让这一步直接失败，而不是顺着链接写进去）。
-            if (File.Exists(path))
+            // ⚠️ 还要防"路径被预先换成链接 / 检查后被替换"（2026-12-09）：绿色版的程序目录
+            //    是用户可写的，低权限进程可以先放一个指向系统文件的符号链接 / 联接点，或在
+            //    检查与收紧之间把路径换掉。因此独占打开句柄后，收紧 ACL 与写令牌都只走这把
+            //    句柄，并在两次动作前后用文件身份核对路径仍指向同一份普通文件。
+            var existed = File.Exists(path);
+            if (existed && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                return RejectLink(path);
+
+            FileStream stream;
+            try
             {
-                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                    return new ApiAuth(null, path,
-                        "令牌路径是符号链接 / 联接点，拒绝写入（" + path + "）。"
-                        + "请把程序移到只有管理员可写的目录（安装版默认就在 Program Files）。");
+                stream = new FileStream(path, existed ? FileMode.Open : FileMode.CreateNew,
+                                        FileAccess.ReadWrite, FileShare.None);
             }
-            else
+            catch (UnauthorizedAccessException) when (existed)
             {
-                using (new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    // 空文件即可，内容等 ACL 收紧后再写
-                }
+                // 上一次留下的文件只有管理员可读：先破继承把全权授给管理员/系统，再打开
+                if (!Harden(path, out var why))
+                    throw new UnauthorizedAccessException("旧令牌文件无法接管（" + why + "）");
+                stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
             }
 
-            if (!Harden(path, out var why))
-                return new ApiAuth(null, path, "令牌文件没能收紧到仅管理员可读：" + why);
+            using (stream)
+            {
+                if (!FileIdentity.TryForHandle(stream.SafeFileHandle, out var ours, out var attrs)
+                    || (attrs & FileIdentity.ReparsePoint) != 0)
+                    return RejectLink(path);
+                if (!FileIdentity.TryForPath(path, out var disk, out _) || !FileIdentity.Same(ours, disk))
+                    return RejectReplaced(path, "打开期间");
 
-            var token = ApiToken.New();
-            WriteToken(path, token);
+                if (!Harden(path, out var why))
+                    return new ApiAuth(null, path, "令牌文件没能收紧到仅管理员可读：" + why);
 
-            return new ApiAuth(ApiToken.ToBytes(token), path, null);
+                if (!FileIdentity.TryForPath(path, out disk, out _) || !FileIdentity.Same(ours, disk))
+                    return RejectReplaced(path, "收紧权限期间");
+
+                var token = ApiToken.New();
+                var bytes = ApiToken.ToBytes(token);
+                stream.SetLength(0);
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush();
+                return new ApiAuth(bytes, path, null);
+            }
         }
         catch (Exception e)
         {
@@ -113,24 +129,15 @@ internal sealed class ApiAuth
         }
     }
 
-    /// <summary>
-    /// 写入令牌。上一次运行留下的文件是「只有管理员可读」的，普通权限进程改不动它 ——
-    /// 那种情况先把它放开给管理员（本进程就是），再写；写不成就让它按"不可用"处理。
-    /// </summary>
-    private static void WriteToken(string path, string token)
-    {
-        try
-        {
-            File.WriteAllText(path, token, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // 先破继承、把全权授给管理员/系统（含本进程），再重试一次
-            if (!Harden(path, out var why))
-                throw new UnauthorizedAccessException("旧令牌文件无法接管（" + why + "）");
-            File.WriteAllText(path, token, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        }
-    }
+    private static ApiAuth RejectLink(string path)
+        => new(null, path,
+            "令牌路径是符号链接 / 联接点，拒绝写入（" + path + "）。"
+            + "请把程序移到只有管理员可写的目录（安装版默认就在 Program Files）。");
+
+    private static ApiAuth RejectReplaced(string path, string when)
+        => new(null, path,
+            "令牌文件在" + when + "被替换，拒绝写入（" + path + "）。"
+            + "请把程序移到只有管理员可写的目录（安装版默认就在 Program Files）。");
 
     /// <summary>
     /// 把文件的 ACL 换成「SYSTEM / Administrators 全控，其他用户无任何权限」。
