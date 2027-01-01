@@ -1,5 +1,11 @@
 {
   "strings": {
+    "定位采集包": "Locate capture package",
+    "在资源管理器中选中最近一次采集包（logs\\adopt-*.json）": "Select the latest capture package in File Explorer (logs\\adopt-*.json)",
+    "找不到采集包文件，请重新采集一次": "Capture package file not found; please capture again",
+    "已找到上次采集包": "Previous capture package found",
+    "上次采集：": "Last capture: ",
+    "；可直接提交或定位文件，重新采集会生成新包": " you can submit or locate it now; capturing again creates a new package",
     "删除后这条规则不再触发；如果它正在生效且开启了「退出时恢复」，会先把改过的模式、亮度等还原。": "The rule will stop triggering; if it is currently active with \"Restore on exit\" enabled, the modes, brightness and other changes it made are restored first.",
     "条件满足时切换的电源计划（跟随模式时以规则为准）": "Power plan to switch to when conditions match (the rule wins over \"Follow performance mode\")",
     "按电源和进程条件自动切换性能模式、亮度、CPU 配置或电源计划。": "Switch performance mode, brightness, CPU configuration or power plan automatically based on power source and running processes.",

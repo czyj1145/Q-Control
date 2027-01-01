@@ -30,6 +30,7 @@ public partial class AboutView
     internal Button AdoptReadonlyButton = null!;
     internal Button AdoptCopyButton = null!;
     internal Button AdoptSubmitButton = null!;
+    internal Button AdoptLocateButton = null!;
     internal TextBlock AdoptState = null!;
     internal TextBlock AdoptHint = null!;
     internal StackPanel AdoptProgressBox = null!;
@@ -171,6 +172,8 @@ public partial class AboutView
         AdoptCopyButton.Click += AdoptCopy_Click;
         AdoptSubmitButton = new() { Style = layout.Style("MiniButton"), Content = Loc.TKey("X0090"), ToolTip = Loc.TKey("X0089"), Visibility = Visibility.Collapsed };
         AdoptSubmitButton.Click += AdoptSubmit_Click;
+        AdoptLocateButton = new() { Style = layout.Style("MiniButton"), Content = Loc.T("定位采集包"), ToolTip = Loc.T("在资源管理器中选中最近一次采集包（logs\\adopt-*.json）"), Visibility = Visibility.Collapsed };
+        AdoptLocateButton.Click += AdoptLocate_Click;
         AdoptState = Note(Loc.T("待采集"));
         AdoptHint = Note(Loc.TKey("X0087"));
         AdoptProgressBox = new();
@@ -278,7 +281,7 @@ public partial class AboutView
         AdoptTagBox.Child = AdoptTag;
         var commands = new WrapPanel();
         foreach (var button in new[] { AdoptStopButton,AdoptRestartButton,AdoptEnableButton,AdoptReadonlyButton,
-                     AdoptSaveButton,AdoptCopyButton,AdoptSubmitButton,AdoptVendorButton })
+                     AdoptSaveButton,AdoptCopyButton,AdoptSubmitButton,AdoptLocateButton,AdoptVendorButton })
         {
             button.Margin = new Thickness(7,3,0,3);
             button.MinHeight = 36;

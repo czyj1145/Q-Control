@@ -298,6 +298,9 @@ public partial class AboutView
 
         // 日志清空了但还留着采集包 / 本机档案时按钮仍要可点 —— 否则"清理它们"没有入口
         ClearButton.IsEnabled = logFiles > 0 || packFiles > 0 || (u.ProfileFiles ?? 0) > 0;
+
+        // 重启后从磁盘找回上一次采集包，恢复「提交 / 定位 / 复制全文」入口
+        RestoreAdoptPack(u);
     }
 
     // ================================================================ 写入

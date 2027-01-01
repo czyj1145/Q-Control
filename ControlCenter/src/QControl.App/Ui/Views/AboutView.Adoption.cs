@@ -66,6 +66,9 @@ public partial class AboutView
         SetButton(AdoptReadonlyButton, "X0094", "X0093");
         SetButton(AdoptCopyButton, "X0092", "X0091");
         SetButton(AdoptSubmitButton, "X0090", "X0089");
+        AdoptLocateButton.Content = Loc.T("定位采集包");
+        AdoptLocateButton.ToolTip = Loc.T("在资源管理器中选中最近一次采集包（logs\\adopt-*.json）");
+        if (_adoptRestored) RenderRestoredAdoptState();
         SetButton(AdoptStopButton, "X0037", "X0101");
         SetButton(AdoptRestartButton, "X0100", "X0099");
         SetButton(AdoptEnableButton, "X0098", "X0097");
@@ -88,6 +91,9 @@ public partial class AboutView
     private string? _adoptText;
     private string? _adoptIssueTitle;
     private string? _adoptIssueBody;
+    /// <summary>当前显示的采集包是从磁盘找回的（不是本轮刚采的），切语言时重画状态文案。</summary>
+    private bool _adoptRestored;
+    private string? _adoptRestoredName;
     private DispatcherTimer? _adoptPoll;
 
     /// <summary>四段进度的格子（构造时按 XAML 里的顺序填，别在这里 new 一堆 Border）。</summary>
@@ -201,6 +207,10 @@ public partial class AboutView
             Toast(Loc.T("这次没写出采集包文件，没法提交（看提示行里的原因）"), false);
             return;
         }
+
+        // 正文里写着「已在本机资源管理器中选中」：重启后恢复的采集包还没选中过，
+        // 提交时再选一次，顺手把要拖的文件摆到用户面前（已经选着也无害）。
+        RevealInExplorer(_adoptPackPath);
 
         var url = QControl.App.Updates.UpdateChecker.GitHubRepo + "/issues/new"
                   + "?title=" + Uri.EscapeDataString(_adoptIssueTitle ?? Loc.T("[机型适配] 采集包"))
@@ -347,6 +357,7 @@ public partial class AboutView
             }
 
             SetAdoptBusy(true);
+            _adoptRestored = false;
             _adoptStopping = false;
             AdoptStopButton.IsEnabled = true;
             AdoptStopButton.Visibility = Visibility.Visible;
@@ -455,6 +466,9 @@ public partial class AboutView
             AdoptSubmitButton.Visibility = _adoptPackPath is { Length: > 0 }
                 ? Visibility.Visible
                 : Visibility.Collapsed;
+            AdoptLocateButton.Visibility = _adoptPackPath is { Length: > 0 }
+                ? Visibility.Visible
+                : Visibility.Collapsed;
 
             // 「启用本机」只在"档案真写进去了、而且引导确认过东西"时才摆：
             // 没确认任何能力就摆一颗"启用"，点下去只会打开一个什么都不多的总闸。
@@ -541,6 +555,7 @@ public partial class AboutView
         AdoptCopyButton.IsEnabled = !busy && _adoptText is { Length: > 0 };
         // 结果按钮同理：采集进行中一律不可点（它们指向上一轮的产物）
         AdoptSubmitButton.IsEnabled = !busy;
+        AdoptLocateButton.IsEnabled = !busy;
         AdoptRestartButton.IsEnabled = !busy;
         AdoptEnableButton.IsEnabled = !busy;
     }
@@ -803,6 +818,132 @@ public partial class AboutView
                 Toast(Loc.T("重启失败：") + (result.Detail ?? Loc.T("原因未知")), false);
                 break;
         }
+    }
+
+    /// <summary>「定位采集包」：重新在资源管理器中选中本机最近一次采集包。</summary>
+    private void AdoptLocate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_adoptPackPath is { Length: > 0 } && File.Exists(_adoptPackPath))
+            RevealInExplorer(_adoptPackPath);
+        else
+            Toast(Loc.T("找不到采集包文件，请重新采集一次"), false);
+    }
+
+    private bool IsIdleAdoptState()
+    {
+        var cur = AdoptState.Text;
+        return cur == Loc.T("待采集")
+               || cur == Loc.TranslateIn(UiLanguage.En, "待采集")
+               || cur == Loc.TranslateIn(UiLanguage.Zh, "待采集");
+    }
+
+    /// <summary>取日志目录里最新一份采集包（.json 才是交付物，.txt 只是人读版）。</summary>
+    internal static string? NewestPack(string dir, IEnumerable<string>? names)
+    {
+        IEnumerable<string> files = names is not null
+            ? names.Where(n => n.StartsWith("adopt-", StringComparison.OrdinalIgnoreCase)
+                               && n.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                   .Select(n => Path.Combine(dir, n))
+            : Directory.EnumerateFiles(dir, "adopt-*.json");
+        try
+        {
+            return files.Where(File.Exists)
+                        .OrderByDescending(File.GetLastWriteTimeUtc)
+                        .ThenByDescending(f => f, StringComparer.OrdinalIgnoreCase)
+                        .FirstOrDefault();
+        }
+        catch { return null; }
+    }
+
+    /// <summary>
+    /// 把落盘的采集包还原成提交页读的字段形状（与 MachineAdopt 的 outObj 对应字段同义）。
+    /// 包里本来就有 profile_draft / samples / write_test / fan_rpm / hardware_answers，
+    /// 不必再采一次就能重建提交正文。
+    /// </summary>
+    internal static JsonObject AdoptResponseFromPack(JsonObject pack)
+    {
+        var draft = pack["profile_draft"] as JsonObject;
+        var wt = pack["write_test"] as JsonObject;
+        return new JsonObject
+        {
+            ["name"] = draft?["name"]?.DeepClone(),
+            ["samples"] = (pack["samples"] as JsonArray)?.Count ?? 0,
+            ["layout_verified"] = draft?["ec"]?["layout_verified"]?.DeepClone(),
+            ["probe"] = Text(wt?["mode"]) ?? "manual",
+            ["probe_skip"] = wt?["skip"]?.DeepClone(),
+            ["writes_verified"] = new JsonObject
+            {
+                ["perf"] = wt?["perf"]?["effective"]?.DeepClone() ?? false,
+                ["backlight"] = wt?["backlight"]?["effective"]?.DeepClone() ?? false,
+            },
+            ["fan_rpm"] = pack["fan_rpm"]?.DeepClone(),
+            ["hardware_answers"] = pack["hardware_answers"]?.DeepClone(),
+        };
+    }
+
+    /// <summary>
+    /// 退出 / 重启后把磁盘上最近一份采集包找回来。
+    ///
+    /// 以前采集结果只存在 AboutView 的实例字段里，程序一退出就退回「待采集」，
+    /// 「提交采集包」按钮也跟着消失 —— 用户明明采完了却交不出去，还不知道文件在哪。
+    /// 采集包本身一直躺在 logs\ 里（不在日志清理范围内），这里按它重建提交入口，
+    /// 并给出「定位采集包」按钮；不重采、不碰 EC、不改任何档案。
+    /// </summary>
+    private void RestoreAdoptPack(LogUsageDto? u)
+    {
+        if (_adoptBusy || _adoptPackPath is not null || !IsIdleAdoptState()) return;
+        var dir = u?.Dir;
+        if (string.IsNullOrWhiteSpace(dir)) return;
+        var packPath = NewestPack(dir, u?.PackNames);
+        if (packPath is null) return;
+
+        Offload<(string PackPath, string? Text, JsonObject Response, QControl.Core.Devices.VendorPresence Presence)?>(() =>
+        {
+            try
+            {
+                if (JsonNode.Parse(File.ReadAllText(packPath)) is not JsonObject pack) return null;
+                var txt = Path.ChangeExtension(packPath, ".txt");
+                var text = File.Exists(txt) ? File.ReadAllText(txt) : null;
+                return (PackPath: packPath, Text: text, Response: AdoptResponseFromPack(pack),
+                        Presence: _api.VendorInstallState);
+            }
+            catch { return null; }
+        }, data =>
+        {
+            if (data is null || _adoptBusy || _adoptPackPath is not null || !IsIdleAdoptState()) return;
+            ApplyRestoredPack(data.Value.PackPath, data.Value.Text, data.Value.Response, data.Value.Presence);
+        });
+    }
+
+    private void ApplyRestoredPack(string packPath, string? text, JsonObject response,
+                                   QControl.Core.Devices.VendorPresence presence)
+    {
+        _adoptPackPath = packPath;
+        _adoptText = text;
+        _adoptRestored = true;
+        _adoptRestoredName = Path.GetFileName(packPath);
+        var name = Text(response["name"]);
+        _adoptIssueTitle = Loc.T("[机型适配] ")
+            + (name is { Length: > 0 } ? name : Path.GetFileNameWithoutExtension(packPath))
+            + Loc.T(" 采集包");
+        var probe = Text(response["probe"]) != "readonly";
+        var layoutVerified = response["layout_verified"] is JsonValue lv
+                             && lv.TryGetValue<bool>(out var v) && v;
+        _adoptIssueBody = IssueBody(response, probe, layoutVerified, presence, _api.MachineTrusted);
+        RenderRestoredAdoptState();
+    }
+
+    private void RenderRestoredAdoptState()
+    {
+        if (_adoptPackPath is null || _adoptRestoredName is null) return;
+        AdoptState.Text = Loc.T("已找到上次采集包");
+        var at = File.GetLastWriteTime(_adoptPackPath).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        AdoptHint.Text = Loc.T("上次采集：") + _adoptRestoredName + $" ({at})"
+                         + Loc.T("；可直接提交或定位文件，重新采集会生成新包");
+        AdoptHint.ToolTip = _adoptPackPath;
+        AdoptSubmitButton.Visibility = Visibility.Visible;
+        AdoptLocateButton.Visibility = Visibility.Visible;
+        AdoptCopyButton.IsEnabled = _adoptText is { Length: > 0 };
     }
 
     /// <summary>在资源管理器里选中刚导出那份文件（打开目录 ≠ 让人一眼看到文件）。</summary>
