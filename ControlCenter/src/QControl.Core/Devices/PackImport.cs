@@ -168,6 +168,24 @@ public static class PackImport
             blockers.Add($"id `{id}` 与内置已验证档案（{Str(clash.Raw["name"])}）同名："
                          + "导入会把它顶掉。换个 id，或确认这份确实要替换它（那就改 id 后再手工合并）。");
 
+        ReviewEvidence(profile, pack, adopt, warnings, notes);
+        ReviewObservation(adopt, warnings, notes);
+        ReviewWriteTest(pack, adopt, warnings, notes);
+        ReviewGuesses(pack, adopt, notes);
+        NoteExternalReference(adopt, notes);
+
+        var review = new PackReview(blockers, warnings.Distinct().ToList(), notes);
+
+        // 有阻塞项就不给档案：让人先处理证据，而不是拿一份可能认错机器的 json 去发版
+        if (!review.Ready)
+            return new PackImportResult(false, null, null, review, matchedBy);
+
+        return new PackImportResult(true, null, profile, review, matchedBy);
+    }
+
+    private static void ReviewEvidence(
+        JsonObject profile, JsonObject pack, JsonObject adopt, List<string> warnings, List<string> notes)
+    {
         // ---------------------------------------------------------------- 6. 证据齐全度
         var ec = profile["ec"] as JsonObject;
         var layout = ec?["layout"] as JsonObject;
@@ -207,185 +225,189 @@ public static class PackImport
         if (!Bool(refs?["gpu_temp"]))
             warnings.Add("这段采样没有显卡温度参照：显卡那一路多半没认出来（采集时显卡在待机），"
                          + "不一定是坏；核对散热页有没有显卡温度即可。");
+    }
 
-        // ---------------------------------------------------------------- 6.25 观察原厂
-        //
-        // 2026-11-09 起「一键适配」会顺带观察原厂：抓原厂控制中心真实下发的 EC 写命令，
-        // 把能确定的 caps（键盘灯 / 显卡切换 / 手动风扇 / 曲线）填进去。抓包是客观证据，
-        // 但「分区数 / 风扇路数 / 档位映射」仍是按报文推断，要作者复核 —— 不据此开写权限。
-        var obs = adopt["observation"] as JsonObject;
-        var obsCmds = (obs?["write_cmds"] as JsonArray)?.Count ?? 0;
-        var obsKeys = new List<string>();
-        if (obs?["conclusion"] is JsonObject concl)
-            foreach (var (k, v) in concl)
-                if (v is JsonValue jv && jv.TryGetValue<bool>(out var b) && b) obsKeys.Add(k);
+    private static void ReviewObservation(JsonObject adopt, List<string> warnings, List<string> notes)
+    {
+            // ---------------------------------------------------------------- 6.25 观察原厂
+            //
+            // 2026-11-09 起「一键适配」会顺带观察原厂：抓原厂控制中心真实下发的 EC 写命令，
+            // 把能确定的 caps（键盘灯 / 显卡切换 / 手动风扇 / 曲线）填进去。抓包是客观证据，
+            // 但「分区数 / 风扇路数 / 档位映射」仍是按报文推断，要作者复核 —— 不据此开写权限。
+            var obs = adopt["observation"] as JsonObject;
+            var obsCmds = (obs?["write_cmds"] as JsonArray)?.Count ?? 0;
+            var obsKeys = new List<string>();
+            if (obs?["conclusion"] is JsonObject concl)
+                foreach (var (k, v) in concl)
+                    if (v is JsonValue jv && jv.TryGetValue<bool>(out var b) && b) obsKeys.Add(k);
 
-        if (obs is not null)
-        {
-            var obsSkip = Str(obs["skipped"]);
-            if (obsSkip.Length > 0)
+            if (obs is not null)
             {
-                // 2026-12-08：跳过分三种。只有"没在运行"才轮得到"下次打开原厂"这句建议；
-                // 没装 / 只卸载一半的机器压根打不开，照旧说会跟前半句自相矛盾。
-                var advice = Str(obs["skipped_kind"]) switch
+                var obsSkip = Str(obs["skipped"]);
+                if (obsSkip.Length > 0)
                 {
-                    "not_installed" => "如果要补齐这几项，先安装原厂控制中心，再重新采集。",
-                    "stale_entry" => "这两条入口只是卸载残留；要补齐就先装回原厂，或按提示清理入口。",
-                    _ => "下次让对方先打开原厂控制中心、切一次性能档或键盘灯，再点「一键采集」。",
-                };
-                warnings.Add("观察原厂没做成：" + obsSkip + "。" + advice);
+                    // 2026-12-08：跳过分三种。只有"没在运行"才轮得到"下次打开原厂"这句建议；
+                    // 没装 / 只卸载一半的机器压根打不开，照旧说会跟前半句自相矛盾。
+                    var advice = Str(obs["skipped_kind"]) switch
+                    {
+                        "not_installed" => "如果要补齐这几项，先安装原厂控制中心，再重新采集。",
+                        "stale_entry" => "这两条入口只是卸载残留；要补齐就先装回原厂，或按提示清理入口。",
+                        _ => "下次让对方先打开原厂控制中心、切一次性能档或键盘灯，再点「一键采集」。",
+                    };
+                    warnings.Add("观察原厂没做成：" + obsSkip + "。" + advice);
+                }
+                else if (obsKeys.Count > 0)
+                    notes.Add($"观察原厂抓到 {obsCmds} 条写命令，据此在 caps 里认定：{string.Join("、", obsKeys)}。"
+                              + "这些来自真实抓包、不是猜的，但「分区数 / 风扇路数 / 档位映射」仍建议按原厂界面复核。");
+                else if (obsCmds > 0)
+                    notes.Add($"观察原厂抓到 {obsCmds} 条写命令，但没有能据此确定的 caps 项（可能只切了性能档）。");
+                else
+                    warnings.Add("这次采集带了「观察原厂」，但一条写命令都没抓到：多半是没去原厂里切档。"
+                                 + "caps 只能维持通用档案的默认值。");
             }
-            else if (obsKeys.Count > 0)
-                notes.Add($"观察原厂抓到 {obsCmds} 条写命令，据此在 caps 里认定：{string.Join("、", obsKeys)}。"
-                          + "这些来自真实抓包、不是猜的，但「分区数 / 风扇路数 / 档位映射」仍建议按原厂界面复核。");
-            else if (obsCmds > 0)
-                notes.Add($"观察原厂抓到 {obsCmds} 条写命令，但没有能据此确定的 caps 项（可能只切了性能档）。");
+
+            warnings.Add(obs is not null
+                ? "caps 的写入项（键盘灯 / 显卡切换 / 风扇）部分来自「观察原厂」抓包，"
+                  + "未观察到的项仍按通用档案：开写之前仍按 docs/DEVICES.md 第三步逐项确认语义。"
+                : "caps 是照抄通用档案的：风扇路数 / MUX / RGB 分区都没验证。"
+                  + "只读展示不受影响；开写之前必须按 docs/DEVICES.md 第三步逐项确认。");
+    }
+
+    private static void ReviewWriteTest(JsonObject pack, JsonObject adopt, List<string> warnings, List<string> notes)
+    {
+            // ---------------------------------------------------------------- 6.5 写入证据
+            //
+            // 2026-11-08 起「一键采集」自己会把性能档与键盘背光**写进去再读回来**
+            // （写前读原值、写完恢复），所以包里第一次有了"写这条路通不通"的实测数据，
+            // 不再需要用户先去设置页开总闸自己试。
+            //
+            // ⚠️ 读回一致只证明"命令被接受且没被重映射"，**证明不了语义对**（哪一档对应哪种功耗、
+            //    风扇槽位、RGB 分区）。所以这些结论只进 notes / adopt.import，**绝不据此开写权限**。
+            var writeTest = pack["write_test"] as JsonObject;
+            var writeLog = writeTest?["log"] as JsonObject;
+            var mode = Str(writeTest?["mode"]);
+            var kept = (int)(Num(writeLog?["kept"]) ?? 0);
+            var okCount = (int)(Num(writeLog?["ok"]) ?? 0);
+            var denied = (int)(Num(writeLog?["denied"]) ?? 0);
+            var errs = (int)(Num(writeLog?["error"]) ?? 0);
+
+            if (writeTest is null || writeLog is null)
+            {
+                warnings.Add("包里没有写入记录（旧版控制中心的采集）：命令表在这台机器上"
+                             + "能不能写还是空白。要让对方用新版控制中心做一次完整采集。");
+            }
             else
-                warnings.Add("这次采集带了「观察原厂」，但一条写命令都没抓到：多半是没去原厂里切档。"
-                             + "caps 只能维持通用档案的默认值。");
-        }
-
-        warnings.Add(obs is not null
-            ? "caps 的写入项（键盘灯 / 显卡切换 / 风扇）部分来自「观察原厂」抓包，"
-              + "未观察到的项仍按通用档案：开写之前仍按 docs/DEVICES.md 第三步逐项确认语义。"
-            : "caps 是照抄通用档案的：风扇路数 / MUX / RGB 分区都没验证。"
-              + "只读展示不受影响；开写之前必须按 docs/DEVICES.md 第三步逐项确认。");
-
-        // ---------------------------------------------------------------- 6.5 写入证据
-        //
-        // 2026-11-08 起「一键采集」自己会把性能档与键盘背光**写进去再读回来**
-        // （写前读原值、写完恢复），所以包里第一次有了"写这条路通不通"的实测数据，
-        // 不再需要用户先去设置页开总闸自己试。
-        //
-        // ⚠️ 读回一致只证明"命令被接受且没被重映射"，**证明不了语义对**（哪一档对应哪种功耗、
-        //    风扇槽位、RGB 分区）。所以这些结论只进 notes / adopt.import，**绝不据此开写权限**。
-        var writeTest = pack["write_test"] as JsonObject;
-        var writeLog = writeTest?["log"] as JsonObject;
-        var mode = Str(writeTest?["mode"]);
-        var kept = (int)(Num(writeLog?["kept"]) ?? 0);
-        var okCount = (int)(Num(writeLog?["ok"]) ?? 0);
-        var denied = (int)(Num(writeLog?["denied"]) ?? 0);
-        var errs = (int)(Num(writeLog?["error"]) ?? 0);
-
-        if (writeTest is null || writeLog is null)
-        {
-            warnings.Add("包里没有写入记录（旧版控制中心的采集）：命令表在这台机器上"
-                         + "能不能写还是空白。要让对方用新版控制中心做一次完整采集。");
-        }
-        else
-        {
-            adopt["import"]!["write_test"] = new JsonObject
             {
-                ["mode"] = mode.Length > 0 ? mode : "manual",
-                ["kept"] = kept,
-                ["ok"] = okCount,
-                ["denied"] = denied,
-                ["error"] = errs,
-                ["apmd_now"] = Num(writeTest["apmd_now"]),
-                ["perf_key"] = Str(writeTest["perf_key"]),
-            };
+                adopt["import"]!["write_test"] = new JsonObject
+                {
+                    ["mode"] = mode.Length > 0 ? mode : "manual",
+                    ["kept"] = kept,
+                    ["ok"] = okCount,
+                    ["denied"] = denied,
+                    ["error"] = errs,
+                    ["apmd_now"] = Num(writeTest["apmd_now"]),
+                    ["perf_key"] = Str(writeTest["perf_key"]),
+                };
 
-            var perf = writeTest["perf"] as JsonObject;
-            var light = writeTest["backlight"] as JsonObject;
-            var perfEffective = Bool(perf?["effective"]);
-            var lightEffective = Bool(light?["effective"]);
-            var steps = (perf?["steps"] as JsonArray)?.Count ?? 0;
-            var foundOffset = Num(light?["found_offset"]);
+                var perf = writeTest["perf"] as JsonObject;
+                var light = writeTest["backlight"] as JsonObject;
+                var perfEffective = Bool(perf?["effective"]);
+                var lightEffective = Bool(light?["effective"]);
+                var steps = (perf?["steps"] as JsonArray)?.Count ?? 0;
+                var foundOffset = Num(light?["found_offset"]);
 
-            adopt["import"]!["probe"] = new JsonObject
-            {
-                ["perf_effective"] = perfEffective,
-                ["perf_steps"] = steps,
-                ["perf_restored"] = perf?["restored"]?.DeepClone(),
-                ["backlight_effective"] = lightEffective,
-                ["backlight_offset"] = foundOffset is { } off ? JsonValue.Create((int)off) : null,
-                ["backlight_restored"] = light?["restored"]?.DeepClone(),
-                ["fan"] = "未验证（采集不做风扇写入：写进去 EC 会一直按那个值转）",
-            };
+                adopt["import"]!["probe"] = new JsonObject
+                {
+                    ["perf_effective"] = perfEffective,
+                    ["perf_steps"] = steps,
+                    ["perf_restored"] = perf?["restored"]?.DeepClone(),
+                    ["backlight_effective"] = lightEffective,
+                    ["backlight_offset"] = foundOffset is { } off ? JsonValue.Create((int)off) : null,
+                    ["backlight_restored"] = light?["restored"]?.DeepClone(),
+                    ["fan"] = "未验证（采集不做风扇写入：写进去 EC 会一直按那个值转）",
+                };
 
-            if (mode == "readonly")
-            {
-                warnings.Add("这份包是**只读采集**：写这条路一个字都没验（对方选了不写 EC）。"
-                             + "它能并成「认得出机型 + 读数正确、但写入仍关」的正式档案 —— 读的适配到这就算完；"
-                             + "要开写还差一次完整采集（写验证十几秒、采完恢复原档）。"
-                             + "**不必每台都试**：写命令是模具级的，同模具任意一台肯试写，"
-                             + "补齐一次对整批同项目号的机器都生效（match 按项目号命中同一份档案）。");
-            }
-            else if (perfEffective)
-            {
-                notes.Add($"写探针验过 0x0300：{steps} 个 APMD 值逐个写下去都读回一致，"
-                          + (Bool(perf?["restored"]) ? "采完已恢复原档" : "**原档没恢复成功**（见包里的 notes）")
-                          + " ⇒ 这条写命令在这台机器上确实生效，APMD 也没被再映射一层。"
-                          + "但「哪一档对应哪种功耗」仍要按原厂行为确认。");
-            }
-            else if (perf is not null)
-            {
-                warnings.Add(Bool(perf["contended"])
-                    ? "写探针试了 0x0300（性能档），但采集期间 APMD 自己在变（原厂控制中心可能开着）"
-                      + "⇒ 这次结论不算数。关掉原厂控制中心后重采一次。"
-                    : "写探针试了 0x0300（性能档）但读回对不上："
-                      + (Str(perf["skip"]) is { Length: > 0 } ps ? ps
-                         : "命令有回帧、APMD 却没变成写进去的值 —— 这台机器多半把 GWD0 又映射了一层，"
-                           + "或者这个子命令号对应的不是 APMD。开写之前必须先搞清楚。"));
+                if (mode == "readonly")
+                {
+                    warnings.Add("这份包是**只读采集**：写这条路一个字都没验（对方选了不写 EC）。"
+                                 + "它能并成「认得出机型 + 读数正确、但写入仍关」的正式档案 —— 读的适配到这就算完；"
+                                 + "要开写还差一次完整采集（写验证十几秒、采完恢复原档）。"
+                                 + "**不必每台都试**：写命令是模具级的，同模具任意一台肯试写，"
+                                 + "补齐一次对整批同项目号的机器都生效（match 按项目号命中同一份档案）。");
+                }
+                else if (perfEffective)
+                {
+                    notes.Add($"写探针验过 0x0300：{steps} 个 APMD 值逐个写下去都读回一致，"
+                              + (Bool(perf?["restored"]) ? "采完已恢复原档" : "**原档没恢复成功**（见包里的 notes）")
+                              + " ⇒ 这条写命令在这台机器上确实生效，APMD 也没被再映射一层。"
+                              + "但「哪一档对应哪种功耗」仍要按原厂行为确认。");
+                }
+                else if (perf is not null)
+                {
+                    warnings.Add(Bool(perf["contended"])
+                        ? "写探针试了 0x0300（性能档），但采集期间 APMD 自己在变（原厂控制中心可能开着）"
+                          + "⇒ 这次结论不算数。关掉原厂控制中心后重采一次。"
+                        : "写探针试了 0x0300（性能档）但读回对不上："
+                          + (Str(perf["skip"]) is { Length: > 0 } ps ? ps
+                             : "命令有回帧、APMD 却没变成写进去的值 —— 这台机器多半把 GWD0 又映射了一层，"
+                               + "或者这个子命令号对应的不是 APMD。开写之前必须先搞清楚。"));
+                }
+
+                if (lightEffective)
+                {
+                    notes.Add("写探针验过 0x0100（键盘背光）：写入 0/2 档后 status@"
+                              + (foundOffset?.ToString(CultureInfo.InvariantCulture) ?? "?")
+                              + " 读回一致 ⇒ 背光档位就在这个偏移（档案里的 layout 已按它填）。"
+                              + (Bool(light?["restored"]) ? "" : " ⚠️ 原档位没恢复成功。"));
+                }
+                else if (light is not null && Bool(light["attempted"]))
+                {
+                    warnings.Add("写探针试了 0x0100（键盘背光）但没在 status 帧里对上档位："
+                                 + "命令可能被 SW 选择子/分区地址吃掉，也可能档位不在 status 里 —— "
+                                 + "背光页能不能用，要按原厂行为确认。");
+                }
+
+                if (okCount == 0 && kept > 0)
+                    warnings.Add($"采集期一共 {kept} 次写入，一次都没拿到 EC 回帧（被拦 {denied} / 失败 {errs}）："
+                                 + "先看包里的 error 是管理员 / 开关 / arm 哪一道，解决了再让对方重采。");
             }
 
-            if (lightEffective)
+            // 风扇那条**永远**没验过：EC 拿到非零 UFA 后会一直按那个值转（写 0 = 停转），
+            // 只有重启 / 睡眠唤醒能交回原生自动 —— 采集不能把用户的机器留在那个状态里。
+            warnings.Add("风扇写入仍未验证（采集故意不做：写进去 EC 就一直按那个值转）："
+                         + "开写之前必须按原厂行为确认 UFA 槽位与档位映射。");
+    }
+
+    private static void ReviewGuesses(JsonObject pack, JsonObject adopt, List<string> notes)
+    {
+            // ---------------------------------------------------------------- 7. 这次认出了什么
+            var guesses = adopt["guesses"] as JsonArray;
+            if (guesses is not null)
             {
-                notes.Add("写探针验过 0x0100（键盘背光）：写入 0/2 档后 status@"
-                          + (foundOffset?.ToString(CultureInfo.InvariantCulture) ?? "?")
-                          + " 读回一致 ⇒ 背光档位就在这个偏移（档案里的 layout 已按它填）。"
-                          + (Bool(light?["restored"]) ? "" : " ⚠️ 原档位没恢复成功。"));
+                var found = new List<string>();
+                foreach (var g in guesses)
+                {
+                    if (g is not JsonObject go) continue;
+                    var conf = Str(go["confidence"]);
+                    if (conf is not ("high" or "medium")) continue;
+                    found.Add($"{Str(go["field"])}←{Str(go["cmd"])}@{Num(go["offset"])}[{conf}]");
+                }
+                notes.Add(found.Count > 0
+                    ? "采集认出的字段：" + string.Join("、", found)
+                    : "采集一个字段都没认出来（档案里 layout 为空）。");
+
+                if (pack["app"]?["version"] is { } ver)
+                    notes.Add($"采集用的是 {Str(pack["app"]?["version"])}（{Str(pack["created"])}）。");
             }
-            else if (light is not null && Bool(light["attempted"]))
-            {
-                warnings.Add("写探针试了 0x0100（键盘背光）但没在 status 帧里对上档位："
-                             + "命令可能被 SW 选择子/分区地址吃掉，也可能档位不在 status 里 —— "
-                             + "背光页能不能用，要按原厂行为确认。");
-            }
+    }
 
-            if (okCount == 0 && kept > 0)
-                warnings.Add($"采集期一共 {kept} 次写入，一次都没拿到 EC 回帧（被拦 {denied} / 失败 {errs}）："
-                             + "先看包里的 error 是管理员 / 开关 / arm 哪一道，解决了再让对方重采。");
-        }
-
-        // 风扇那条**永远**没验过：EC 拿到非零 UFA 后会一直按那个值转（写 0 = 停转），
-        // 只有重启 / 睡眠唤醒能交回原生自动 —— 采集不能把用户的机器留在那个状态里。
-        warnings.Add("风扇写入仍未验证（采集故意不做：写进去 EC 就一直按那个值转）："
-                     + "开写之前必须按原厂行为确认 UFA 槽位与档位映射。");
-
-        // ---------------------------------------------------------------- 7. 这次认出了什么
-        var guesses = adopt["guesses"] as JsonArray;
-        if (guesses is not null)
-        {
-            var found = new List<string>();
-            foreach (var g in guesses)
-            {
-                if (g is not JsonObject go) continue;
-                var conf = Str(go["confidence"]);
-                if (conf is not ("high" or "medium")) continue;
-                found.Add($"{Str(go["field"])}←{Str(go["cmd"])}@{Num(go["offset"])}[{conf}]");
-            }
-            notes.Add(found.Count > 0
-                ? "采集认出的字段：" + string.Join("、", found)
-                : "采集一个字段都没认出来（档案里 layout 为空）。");
-
-            if (pack["app"]?["version"] is { } ver)
-                notes.Add($"采集用的是 {Str(pack["app"]?["version"])}（{Str(pack["created"])}）。");
-        }
-
-        // 外部参照这件事必须转述：不然复核的人会把它当成 EC 自己的读数做循环论证
-        if (adopt["self_check"] is JsonArray selfCheck
-            && selfCheck.Any(n => Str(n).Contains("不是 EC 自己的读数", StringComparison.Ordinal)))
-            notes.Add("注意：这次采集的 CPU 温度参照来自外部通道（不是 EC 自己的读数）——"
-                      + "关系仍然成立，但它属于外部参照。");
-
-        var review = new PackReview(blockers, warnings.Distinct().ToList(), notes);
-
-        // 有阻塞项就不给档案：让人先处理证据，而不是拿一份可能认错机器的 json 去发版
-        if (!review.Ready)
-            return new PackImportResult(false, null, null, review, matchedBy);
-
-        return new PackImportResult(true, null, profile, review, matchedBy);
+    private static void NoteExternalReference(JsonObject adopt, List<string> notes)
+    {
+            // 外部参照这件事必须转述：不然复核的人会把它当成 EC 自己的读数做循环论证
+            if (adopt["self_check"] is JsonArray selfCheck
+                && selfCheck.Any(n => Str(n).Contains("不是 EC 自己的读数", StringComparison.Ordinal)))
+                notes.Add("注意：这次采集的 CPU 温度参照来自外部通道（不是 EC 自己的读数）——"
+                          + "关系仍然成立，但它属于外部参照。");
     }
 
     // ---------------------------------------------------------------- 小工具

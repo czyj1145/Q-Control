@@ -65,6 +65,34 @@ public sealed partial class FanCurveEngine
     {
         try
         {
+            return StepCore(gen);
+        }
+        catch (FanWriteDeniedException e)
+        {
+            // 确定性失败（开关被关 / 权限没了 / 固件拒绝 UFA），不是抖动：每一轮都会同样失败。
+            Halt(e.Message.Length > 0 ? e.Message : "EC 写入被拒绝");
+            // 固件明确拒绝 0x0205（不是档案没声明、也不是总闸/权限）：把软件曲线总开关复位为关，
+            // 避免下次启动或 30 秒自愈再次撞上同一台不认 UFA 的固件。下次用户手动开启仍可重试。
+            if (_hw.WriteRejected) ResetEnabledAfterWriteRejected();
+            return false;
+        }
+        catch (Exception e)
+        {
+            // 一次 EC 失败不该断掉整个循环，但**不能无限吞**：
+            // 持续性失败会让 Running 恒 True、界面恒显"运行中"而一个字节都没写。
+            _failStreak++;
+            if (_failStreak >= FailHaltRounds)
+            {
+                Halt($"曲线循环连续 {_failStreak} 轮异常（约 {FailHaltRounds} 秒），已自动停止：{e.Message}");
+                return false;
+            }
+            return true;
+        }
+    }
+
+    /// <summary>Step 的本体（不含异常兜底）。</summary>
+    private bool StepCore(int gen)
+    {
             // ⚠️ 代际自检（2026-11-12 修）：`Stop()` 只在 `while` 条件上判代际，
             //    一个**已经进入 Step 的旧线程**会把这一轮完整跑完 —— 读温度 → 算占空比
             //    → SetFans → 把 LastDuty / Protecting 写回去。GmWmi 一次往返是秒级
@@ -135,48 +163,8 @@ public sealed partial class FanCurveEngine
             var sysRaw = _hw.SysTemp(TimeSpan.FromSeconds(TempFreshSeconds));
             var sysRawOk = sysRaw is { } s0 && s0 > TempValidLo && s0 < TempValidHi;
 
-            // ---- 先判 a2 到底是"独立 SYS 传感器"还是"固件拿另一路温度填的字节" ----
-            //
-            // 现场（2026-12-13，隐星 G16 采集包）：CPU 60/61℃、GPU 47/48℃ 时，a2 四次采样
-            // **全部等于 GPU 温度**（47/47、48/48、48/48、47/47）—— 这个字节就是 GPU 温度的副本。
-            // 只听它 ⇒ CPU 比 GPU 热十几度，SYS 还是按 GPU 那个数在跑。
-            //
-            // 怎么区分（只有一种可靠样本）：**CPU 与 GPU 明显不同**的那几拍。两路差不多时
-            // a2 等于谁都说明不了问题（凉机三路都停在 45 上下，相等是常态）。
-            //   · 这种样本里 a2 恒等于其中一路 ⇒ 是镜像（固件拿那一路填的）；
-            //   · a2 与两路都不等 ⇒ 是真的独立传感器，照旧按它自己的温度算。
-            // 判据要求"镜像样本占压倒多数"（≥3 拍且 ≥4 倍于例外），容忍两帧读取时差
-            // 造成的偶发 1℃ 不一致。
-            if (sysRawOk && cpuOk && gpuOk && Math.Abs(cpu!.Value - gpu!.Value) >= SysEchoDelta)
-            {
-                if (sysRaw == cpu || sysRaw == gpu) _sysEchoHits++;
-                else _sysOwnHits++;
-            }
-            var sysEcho = SysTempEcho;
-            if (sysEcho && !_sysEchoLogged)
-            {
-                _sysEchoLogged = true;
-                Console.WriteLine(Loc.T("[fancurve] SYS 温度判定：0x0207 的 a2 恒等于 CPU/GPU 温度")
-                                  + Loc.T($"（{_sysEchoHits} 拍镜像 / {_sysOwnHits} 拍例外），")
-                                  + Loc.T("按三路里最热那一路调速"));
-            }
-
-            var sys = sysRaw;
-            var sysOk = sysRawOk;
-
-            // ⚠️ 镜像 / 读不到 ⇒ 退到 **CPU 与 GPU 里更热的那一路**；真传感器 ⇒ 照旧用它。
-            //    取最热是**安全方向**：第三路本来就是散热兜底，按更热的数跑只会更凉、不会更热。
-            //
-            // ⚠️ 只有**这台机器真有第三路**（`HasSysChannel`）才这么算：两风扇机上
-            //    `curve_sys` 常常是导入原厂曲线时顺手写进来的（`debug_sys_curve` 那套），
-            //    让它"控制"等于对外报一个永远写不下去的 duty（`EcHal` 里 UFA3 恒 255）。
-            if (_hw.HasSysChannel && (!sysOk || sysEcho))
-            {
-                sys = MaxOf(cpuOk ? cpu : null, gpuOk ? gpu : null);
-                sysOk = sys is not null;
-            }
-            var sysCurve = CurveSys;
-            var sysControlled = sysOk && sysCurve.Count > 0;
+            var (sys, sysOk, sysControlled, sysCurve) = ResolveSysTemp(
+                cpu, cpuOk, gpu, gpuOk, sysRaw, sysRawOk);
 
             if (!cpuOk && !gpuOk && !sysControlled)
             {
@@ -184,24 +172,7 @@ public sealed partial class FanCurveEngine
                 return true;
             }
 
-            // 有任意一路有效温度：清掉"无有效温度"的计时；若之前已为安全交回固件，
-            // 清掉旧目标与节流，让本拍按正常曲线重新接管。
-            if (_noTempSince is not null || _tempFailSafe)
-            {
-                _noTempSince = null;
-                if (_tempFailSafe)
-                {
-                    _tempFailSafe = false;
-                    LastDuty = null;
-                    LastDutyGpu = null;
-                    LastDutySys = null;
-                    Protecting = false;
-                    ProtectTemp = null;
-                    _lastWrite = 0.0;
-                    _lastHeartbeat = _now();
-                    Console.WriteLine(Loc.T("[fancurve] 温度读数恢复，软件曲线重新接管"));
-                }
-            }
+            ResetTempFailSafe();
 
             LastTempCpu = cpuOk ? cpu : null;
             LastTempGpu = gpuOk ? gpu : null;
@@ -220,39 +191,7 @@ public sealed partial class FanCurveEngine
             //    会把这一路直接钉在 min_duty(30%) 上 —— 正是上面注释里要防的事故形态
             //    （2026-10-31 修。只有一边读数坏、另一边正常时才会走到，原测试两条都坏，
             //     所以一直是绿的）。
-            int? dutyCpu;
-            int? dutyGpu;
-            int? dutySys;
-            // ⚠️ 保护用的温度也必须**先过合理性校验**（2026-11-12 修）：以前传的是原始
-            //    cpu/gpu，一路读到 `0xFFFFFFFF` / 负值这类坏值时 ptemp 恒 ≥ 墙 ⇒
-            //    两路永久顶到 max_duty、而且永远退不出来（释放条件要求 ptemp 落回墙以下），
-            //    界面横幅还会显示"测得 4294967295 °C"。坏的那一路按"没有读数"处理。
-            var ptemp = ProtectTempOf(cpuOk ? cpu : null, gpuOk ? gpu : null);
-            var wall = Wall;
-            if (ptemp is not null && (ptemp >= wall || (Protecting && ptemp >= wall - Hysteresis)))
-            {
-                dutyCpu = MaxDuty;
-                dutyGpu = MaxDuty;
-                // 保护是保险丝：SYS 只要在由曲线控制，也一起顶满（它也是散热的一部分）。
-                dutySys = sysControlled ? MaxDuty : null;
-                Protecting = true;
-                ProtectTemp = ptemp;
-            }
-            else
-            {
-                // ⚠️ 曲线为空（`curve_cpu: []`）时**不能**交给 Interp：它给空曲线的语义是
-                //    "返回下限"，接管后会把这一路死死钉在 min_duty=30%（约 1500 RPM），
-                //    直到温度撞墙才顶到 100% —— 正是 2026-10-13 那次事故的形态。
-                //    （空数组不会被 Cfg 的双曲线迁移补上：迁移只补 null，不补 `[]`。）
-                //    SYS 那一路早在上面用 `sysCurve.Count > 0` 守住了，这里补齐 CPU/GPU。
-                var cpuCurve = CurveCpu;
-                var gpuCurve = CurveGpu;
-                dutyCpu = cpuOk && cpuCurve.Count > 0 ? Interp(cpuCurve, cpu!.Value) : null;
-                dutyGpu = gpuOk && gpuCurve.Count > 0 ? Interp(gpuCurve, gpu!.Value) : null;
-                dutySys = sysControlled ? Interp(sysCurve, sys!.Value) : null;
-                Protecting = false;
-                ProtectTemp = null;
-            }
+            var (dutyCpu, dutyGpu, dutySys) = ComputeDuties(cpu, cpuOk, gpu, gpuOk, sys, sysControlled, sysCurve);
 
             // 迟滞**分路**判：只有真正变了的那一路才推动写入；
             // 保护中是"跳变"不是"缓调"：差值小于迟滞也要立刻写。
@@ -335,28 +274,118 @@ public sealed partial class FanCurveEngine
                 if (sw is not null) sw["duty"] = LastDuty;
             }
             return true;
-        }
-        catch (FanWriteDeniedException e)
+    }
+
+    private (double? Sys, bool SysOk, bool SysControlled, List<CurvePoint> SysCurve) ResolveSysTemp(
+        double? cpu, bool cpuOk, double? gpu, bool gpuOk, double? sysRaw, bool sysRawOk)
+    {
+        // ---- 先判 a2 到底是"独立 SYS 传感器"还是"固件拿另一路温度填的字节" ----
+        //
+        // 现场（2026-12-13，隐星 G16 采集包）：CPU 60/61℃、GPU 47/48℃ 时，a2 四次采样
+        // **全部等于 GPU 温度**（47/47、48/48、48/48、47/47）—— 这个字节就是 GPU 温度的副本。
+        // 只听它 ⇒ CPU 比 GPU 热十几度，SYS 还是按 GPU 那个数在跑。
+        //
+        // 怎么区分（只有一种可靠样本）：**CPU 与 GPU 明显不同**的那几拍。两路差不多时
+        // a2 等于谁都说明不了问题（凉机三路都停在 45 上下，相等是常态）。
+        //   · 这种样本里 a2 恒等于其中一路 ⇒ 是镜像（固件拿那一路填的）；
+        //   · a2 与两路都不等 ⇒ 是真的独立传感器，照旧按它自己的温度算。
+        // 判据要求"镜像样本占压倒多数"（≥3 拍且 ≥4 倍于例外），容忍两帧读取时差
+        // 造成的偶发 1℃ 不一致。
+        if (sysRawOk && cpuOk && gpuOk && Math.Abs(cpu!.Value - gpu!.Value) >= SysEchoDelta)
         {
-            // 确定性失败（开关被关 / 权限没了 / 固件拒绝 UFA），不是抖动：每一轮都会同样失败。
-            Halt(e.Message.Length > 0 ? e.Message : "EC 写入被拒绝");
-            // 固件明确拒绝 0x0205（不是档案没声明、也不是总闸/权限）：把软件曲线总开关复位为关，
-            // 避免下次启动或 30 秒自愈再次撞上同一台不认 UFA 的固件。下次用户手动开启仍可重试。
-            if (_hw.WriteRejected) ResetEnabledAfterWriteRejected();
-            return false;
+            if (sysRaw == cpu || sysRaw == gpu) _sysEchoHits++;
+            else _sysOwnHits++;
         }
-        catch (Exception e)
+        var sysEcho = SysTempEcho;
+        if (sysEcho && !_sysEchoLogged)
         {
-            // 一次 EC 失败不该断掉整个循环，但**不能无限吞**：
-            // 持续性失败会让 Running 恒 True、界面恒显"运行中"而一个字节都没写。
-            _failStreak++;
-            if (_failStreak >= FailHaltRounds)
+            _sysEchoLogged = true;
+            Console.WriteLine(Loc.T("[fancurve] SYS 温度判定：0x0207 的 a2 恒等于 CPU/GPU 温度")
+                              + Loc.T($"（{_sysEchoHits} 拍镜像 / {_sysOwnHits} 拍例外），")
+                              + Loc.T("按三路里最热那一路调速"));
+        }
+
+        var sys = sysRaw;
+        var sysOk = sysRawOk;
+
+        // ⚠️ 镜像 / 读不到 ⇒ 退到 **CPU 与 GPU 里更热的那一路**；真传感器 ⇒ 照旧用它。
+        //    取最热是**安全方向**：第三路本来就是散热兜底，按更热的数跑只会更凉、不会更热。
+        //
+        // ⚠️ 只有**这台机器真有第三路**（`HasSysChannel`）才这么算：两风扇机上
+        //    `curve_sys` 常常是导入原厂曲线时顺手写进来的（`debug_sys_curve` 那套），
+        //    让它"控制"等于对外报一个永远写不下去的 duty（`EcHal` 里 UFA3 恒 255）。
+        if (_hw.HasSysChannel && (!sysOk || sysEcho))
+        {
+            sys = MaxOf(cpuOk ? cpu : null, gpuOk ? gpu : null);
+            sysOk = sys is not null;
+        }
+        var sysCurve = CurveSys;
+        var sysControlled = sysOk && sysCurve.Count > 0;
+
+        return (sys, sysOk, sysControlled, sysCurve);
+    }
+
+    private void ResetTempFailSafe()
+    {
+            // 有任意一路有效温度：清掉"无有效温度"的计时；若之前已为安全交回固件，
+            // 清掉旧目标与节流，让本拍按正常曲线重新接管。
+            if (_noTempSince is not null || _tempFailSafe)
             {
-                Halt($"曲线循环连续 {_failStreak} 轮异常（约 {FailHaltRounds} 秒），已自动停止：{e.Message}");
-                return false;
+                _noTempSince = null;
+                if (_tempFailSafe)
+                {
+                    _tempFailSafe = false;
+                    LastDuty = null;
+                    LastDutyGpu = null;
+                    LastDutySys = null;
+                    Protecting = false;
+                    ProtectTemp = null;
+                    _lastWrite = 0.0;
+                    _lastHeartbeat = _now();
+                    Console.WriteLine(Loc.T("[fancurve] 温度读数恢复，软件曲线重新接管"));
+                }
             }
-            return true;
+
+    }
+
+    private (int? Cpu, int? Gpu, int? Sys) ComputeDuties(
+        double? cpu, bool cpuOk, double? gpu, bool gpuOk, double? sys, bool sysControlled, List<CurvePoint> sysCurve)
+    {
+        int? dutyCpu;
+        int? dutyGpu;
+        int? dutySys;
+        // ⚠️ 保护用的温度也必须**先过合理性校验**（2026-11-12 修）：以前传的是原始
+        //    cpu/gpu，一路读到 `0xFFFFFFFF` / 负值这类坏值时 ptemp 恒 ≥ 墙 ⇒
+        //    两路永久顶到 max_duty、而且永远退不出来（释放条件要求 ptemp 落回墙以下），
+        //    界面横幅还会显示"测得 4294967295 °C"。坏的那一路按"没有读数"处理。
+        var ptemp = ProtectTempOf(cpuOk ? cpu : null, gpuOk ? gpu : null);
+        var wall = Wall;
+        if (ptemp is not null && (ptemp >= wall || (Protecting && ptemp >= wall - Hysteresis)))
+        {
+            dutyCpu = MaxDuty;
+            dutyGpu = MaxDuty;
+            // 保护是保险丝：SYS 只要在由曲线控制，也一起顶满（它也是散热的一部分）。
+            dutySys = sysControlled ? MaxDuty : null;
+            Protecting = true;
+            ProtectTemp = ptemp;
         }
+        else
+        {
+            // ⚠️ 曲线为空（`curve_cpu: []`）时**不能**交给 Interp：它给空曲线的语义是
+            //    "返回下限"，接管后会把这一路死死钉在 min_duty=30%（约 1500 RPM），
+            //    直到温度撞墙才顶到 100% —— 正是 2026-10-13 那次事故的形态。
+            //    （空数组不会被 Cfg 的双曲线迁移补上：迁移只补 null，不补 `[]`。）
+            //    SYS 那一路早在上面用 `sysCurve.Count > 0` 守住了，这里补齐 CPU/GPU。
+            var cpuCurve = CurveCpu;
+            var gpuCurve = CurveGpu;
+            dutyCpu = cpuOk && cpuCurve.Count > 0 ? Interp(cpuCurve, cpu!.Value) : null;
+            dutyGpu = gpuOk && gpuCurve.Count > 0 ? Interp(gpuCurve, gpu!.Value) : null;
+            dutySys = sysControlled ? Interp(sysCurve, sys!.Value) : null;
+            Protecting = false;
+            ProtectTemp = null;
+        }
+
+        return (dutyCpu, dutyGpu, dutySys);
     }
 
     /// <summary>
