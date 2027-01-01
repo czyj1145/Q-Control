@@ -78,4 +78,18 @@ public class SerialCacheTests
         cache.ForVersion(0, () => { builds++; return new byte[] { 9 }; });
         Assert.Equal(1, builds);
     }
+
+    [Fact]
+    public void 同一实例混用按帧与按版本缓存互不串扰()
+    {
+        var cache = new SerialCache();
+        var frame = new JsonObject { ["a"] = 1 };
+        var frameBytes = cache.ForFrame(frame, Opts);
+        var versionBytes = cache.ForVersion(3, () => [7]);
+
+        Assert.Equal("""{"a":1}""", Encoding.UTF8.GetString(frameBytes));
+        Assert.Equal(new byte[] { 7 }, versionBytes);
+        Assert.Same(frameBytes, cache.ForFrame(frame, Opts));
+        Assert.Same(versionBytes, cache.ForVersion(3, () => [8]));
+    }
 }

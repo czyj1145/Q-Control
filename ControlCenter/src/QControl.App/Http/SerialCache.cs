@@ -16,18 +16,20 @@ internal sealed class SerialCache
 {
     private readonly object _gate = new();
     private JsonObject? _frame;
+    private byte[]? _frameBytes;
     private long _version;
-    private byte[]? _bytes;
+    private bool _hasVersion;
+    private byte[]? _versionBytes;
 
     /// <summary>按帧引用缓存（/api/status）：同一棵帧树只序列化一次。</summary>
     public byte[] ForFrame(JsonObject frame, JsonSerializerOptions options)
     {
         lock (_gate)
         {
-            if (_bytes is not null && ReferenceEquals(frame, _frame)) return _bytes;
-            _bytes = JsonSerializer.SerializeToUtf8Bytes(frame, options);
+            if (_frameBytes is not null && ReferenceEquals(frame, _frame)) return _frameBytes;
+            _frameBytes = JsonSerializer.SerializeToUtf8Bytes(frame, options);
             _frame = frame;
-            return _bytes;
+            return _frameBytes;
         }
     }
 
@@ -36,10 +38,11 @@ internal sealed class SerialCache
     {
         lock (_gate)
         {
-            if (_bytes is not null && version == _version) return _bytes;
-            _bytes = build();
+            if (_hasVersion && version == _version) return _versionBytes!;
+            _versionBytes = build();
             _version = version;
-            return _bytes;
+            _hasVersion = true;
+            return _versionBytes;
         }
     }
 }
