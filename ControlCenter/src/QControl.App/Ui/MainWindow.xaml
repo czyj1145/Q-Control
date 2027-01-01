@@ -41,6 +41,18 @@
   <Grid>
     <!-- 背景层：底色渐变和点阵 -->
     <Rectangle Fill="{DynamicResource BgGradBrush}"/>
+    <!-- 自定义背景图（设置页导入的照片）：铺在渐变之上、卡片之下，UniformToFill 裁满不变形。
+         蒙版用主题底色压一层 —— 照片再花也不抢内容；卡片同时压成半透明（见 UiTheme.WallpaperMode），
+         照片从卡片底下也透出一部分。平时 Collapsed，只在 ui.wallpaper 生效时由 code-behind 打开（见 ApplyWallpaper）。 -->
+    <Rectangle x:Name="WallpaperHost" Visibility="Collapsed">
+      <Rectangle.Fill>
+        <ImageBrush x:Name="WallpaperBrush" Stretch="UniformToFill"/>
+      </Rectangle.Fill>
+    </Rectangle>
+    <Rectangle x:Name="WallpaperVeil" Visibility="Collapsed" Opacity="0.38" Fill="{DynamicResource BgBrush}"/>
+    <!-- 主题色柔光：压一层当前强调色的淡底（AccSoftBrush，约 12% 透明度），照片跟着
+         主题色 / 自定义主题色的色相走，换色即时联动（DynamicResource），不占新资源。 -->
+    <Rectangle x:Name="WallpaperTint" Visibility="Collapsed" Fill="{DynamicResource AccSoftBrush}"/>
     <Rectangle x:Name="DotField" Visibility="{DynamicResource Decoration}" IsHitTestVisible="False" Opacity=".86">
       <Rectangle.Fill>
         <DrawingBrush TileMode="Tile" Viewport="0,0,8,8" ViewportUnits="Absolute"

@@ -299,6 +299,31 @@ public sealed partial class AppState
             outObj["rounded"] = rounded;
         }
 
+        // ---- 自定义背景图（presets.ui.wallpaper）----
+        // wallpaper = 所选图片的完整路径：拷进 state\ 后只记文件名（用户删原图不影响）。
+        // wallpaper_clear = 恢复默认：删文件 + 清键。失败如实报 error，界面必须回真值。
+        if (body["wallpaper"] is JsonValue wv && wv.TryGetValue<string>(out var wallpaperSrc)
+            && wallpaperSrc.Length > 0)
+        {
+            var wpError = ImportWallpaper(wallpaperSrc);
+            if (wpError is { Length: > 0 })
+            {
+                outObj["ok"] = false;
+                outObj["error"] = wpError;
+            }
+            else outObj["wallpaper"] = true;
+        }
+        if (body["wallpaper_clear"] is JsonValue wcv && wcv.TryGetValue<bool>(out var wpClear) && wpClear)
+        {
+            var wpError = ClearWallpaper();
+            if (wpError is { Length: > 0 })
+            {
+                outObj["ok"] = false;
+                outObj["error"] = wpError;
+            }
+            else outObj["wallpaper_clear"] = true;
+        }
+
         if (body["theme"] is JsonValue tv && tv.TryGetValue<string>(out var rawTheme))
         {
             // ⚠️ auto 必须**原样存下来**（而不是解析成当前生效色）—— 否则下次启动

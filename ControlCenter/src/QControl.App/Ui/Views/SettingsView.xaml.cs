@@ -174,6 +174,15 @@ public partial class SettingsView : UserControl
             new TextBlock { Text = Loc.T("主题色"), Margin = new Thickness(16,0,0,0), VerticalAlignment = VerticalAlignment.Center },
             AccentPicker())).Root);
 
+        // 背景图片：导入的照片铺在界面底下（卡片之下），恢复默认随时回退。
+        var wallpaperPick = new Button { Content = Loc.T("选择图片"), Style = (Style)FindResource("MiniButton") };
+        wallpaperPick.Click += WallpaperPick_Click;
+        var wallpaperReset = new Button { Content = Loc.T("恢复默认"), Style = (Style)FindResource("MiniButton") };
+        wallpaperReset.Click += WallpaperClear_Click;
+        UiRows.Children.Add(UiKit.MakeSetRow(this, Icons.Image, Loc.T("背景图片"),
+            Loc.T("选一张照片铺在界面底下，随主题压一层底色保证读数可读"),
+            ConsoleLayout.Inline(wallpaperPick, wallpaperReset)).Root);
+
         // FN 提示条五选一（2026-12-12 加「关闭」）：原厂控制中心也会弹它自己那套，
         // 用户要求能选"谁显示"。默认「原厂为主，只补背光」—— 原厂没有背光那张图。
         _osdModeCombo = new ComboBox { Style = (Style)FindResource("Select") };
@@ -571,6 +580,55 @@ public partial class SettingsView : UserControl
 
     private void SaveEc(bool want) => SaveAsync(new JsonObject { ["ec_enabled"] = want },
         want ? Loc.T("已开启 EC 写入") : Loc.T("已关闭 EC 写入：之后不再下发任何命令（风扇会停在最后写入的转速上）"));
+
+    // ---------------- 背景图片 ----------------
+    // 导入 / 恢复默认都走 /api/app/settings（后端拷文件 + 记文件名）。成功后当场让当前
+    // 窗口换底图 —— 本页与 MainWindow 同一个 UI 会话，ApplyWallpaper 立即可见，不用重开窗口。
+
+    private async void WallpaperPick_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = Loc.T("选择背景图片"),
+            Filter = Loc.T("图片文件|*.jpg;*.jpeg;*.png;*.bmp;*.webp"),
+        };
+        if (dlg.ShowDialog(Window.GetWindow(this)) != true) return;
+
+        _busy = true;
+        SyncVendorStop();
+        try
+        {
+            var result = await Task.Run(() => _api.Post("/api/app/settings",
+                new JsonObject { ["wallpaper"] = dlg.FileName }));
+            Toast(result.Ok ? Loc.T("背景图片已设置") : result.Why(Loc.T("背景图片设置失败")), result.Ok);
+            if (result.Ok) (Window.GetWindow(this) as MainWindow)?.ApplyWallpaper();
+        }
+        finally
+        {
+            _busy = false;
+            SyncVendorStop();
+        }
+    }
+
+    private async void WallpaperClear_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        _busy = true;
+        SyncVendorStop();
+        try
+        {
+            var result = await Task.Run(() => _api.Post("/api/app/settings",
+                new JsonObject { ["wallpaper_clear"] = true }));
+            Toast(result.Ok ? Loc.T("已恢复默认背景") : result.Why(Loc.T("恢复默认失败")), result.Ok);
+            if (result.Ok) (Window.GetWindow(this) as MainWindow)?.ApplyWallpaper();
+        }
+        finally
+        {
+            _busy = false;
+            SyncVendorStop();
+        }
+    }
 
     private void AutoStart_Click(object sender, RoutedEventArgs e)
     {

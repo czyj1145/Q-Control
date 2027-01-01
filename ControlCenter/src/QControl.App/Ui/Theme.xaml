@@ -170,7 +170,7 @@
       <Setter.Value>
         <ControlTemplate TargetType="ToolTip">
           <Border Padding="10,6" CornerRadius="{DynamicResource ControlRadius}"
-                  Background="{DynamicResource PanelBrush}" BorderThickness="1"
+                  Background="{DynamicResource PopupBrush}" BorderThickness="1"
                   BorderBrush="{DynamicResource LineHoverBrush}">
             <ContentPresenter/>
           </Border>
@@ -527,7 +527,7 @@
        跟这套无边框深色窗口放一起像两个程序。样式只在这里，内容由 UiDialog 拼。
   -->
   <Style x:Key="DialogCard" TargetType="Border">
-    <Setter Property="Background" Value="{DynamicResource PanelBrush}"/>
+    <Setter Property="Background" Value="{DynamicResource PopupBrush}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}"/>
     <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="CornerRadius" Value="14"/>
@@ -1047,7 +1047,7 @@
                   VerticalAlignment="Center" Margin="0,0,11,0" IsHitTestVisible="False"/>
             <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Bottom"
                    IsOpen="{TemplateBinding IsDropDownOpen}" StaysOpen="False">
-              <Border x:Name="Menu" Background="{DynamicResource PanelBrush}"
+              <Border x:Name="Menu" Background="{DynamicResource PopupBrush}"
                       BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
                       CornerRadius="10" Padding="4" Margin="0,4,0,0"
                       MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">

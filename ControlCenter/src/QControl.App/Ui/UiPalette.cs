@@ -209,6 +209,9 @@ internal sealed record UiPalette
         res["BgBrush"] = Solid(Bg);
         res["BgGradBrush"] = new LinearGradientBrush(Bg, BgBottom, 90);
         res["PanelBrush"] = Solid(Panel);
+        // 浮层专用底色（ToolTip / 模态确认框 / 下拉菜单）：背景图模式下大面积表面会压成
+        // 半透明让照片透出来，但浮层叠在页面文字上，半透明就没法读了，永远保持不透明。
+        res["PopupBrush"] = Solid(Panel);
         res["DisabledVeilBrush"] = Solid(WithAlpha(Blend(Colors.Gray, Panel, .20), 0x78));
         res["Panel2Brush"] = Solid(Panel2);
         res["CardBrush"] = new LinearGradientBrush(Panel, CardBottom, 90);

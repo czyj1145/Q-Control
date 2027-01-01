@@ -124,6 +124,51 @@ internal static class UiTheme
 
     internal static bool Rounded { get; private set; }
 
+    /// <summary>
+    /// 背景图生效时把大面积表面（卡片 / 侧栏 / 顶栏）压成半透明，照片从底下透出来；
+    /// 浮层（ToolTip / 确认框 / 下拉菜单）走 PopupBrush，永远不透明。
+    /// 开 / 关都通过 <see cref="SetWallpaperMode"/> 走一次 <see cref="Resolve"/> 重灌共享字典。
+    /// </summary>
+    internal static bool WallpaperMode { get; private set; }
+
+    internal static void SetWallpaperMode(bool on)
+    {
+        if (WallpaperMode == on) return;
+        WallpaperMode = on;
+        Resolve(notify: false);
+    }
+
+    /// <summary>
+    /// 背景图模式的表面透明度：两种主题统一 70%。亮色是深色文字，照片透出只会让底子
+    /// 变暗、吃文字对比，此前亮色单独收档到 75%；75% 验证读数仍然成立，统一到与暗色
+    /// 相同的一档。浮层（ToolTip / 确认框 / 下拉菜单）走 PopupBrush，永远不透明。
+    /// 抽成独立静态方法是为了不拉起 Loc / 心跳就能直接单测。
+    /// </summary>
+    internal static void ApplyTranslucentSurfaces(ResourceDictionary res)
+    {
+        const byte a = 0xB4;
+        Color Faded(Color c) => Color.FromArgb(a, c.R, c.G, c.B);
+        static SolidColorBrush Refade(Color c)
+        {
+            var b = new SolidColorBrush(c);
+            b.Freeze();
+            return b;
+        }
+
+        if (res["PanelBrush"] is SolidColorBrush p)  res["PanelBrush"]  = Refade(Faded(p.Color));
+        if (res["Panel2Brush"] is SolidColorBrush p2) res["Panel2Brush"] = Refade(Faded(p2.Color));
+        if (res["RailBrush"] is SolidColorBrush r)   res["RailBrush"]   = Refade(Faded(r.Color));
+        if (res["TopbarBrush"] is SolidColorBrush t) res["TopbarBrush"] = Refade(Faded(t.Color));
+        if (res["CardBrush"] is LinearGradientBrush card && card.GradientStops.Count >= 2)
+        {
+            var g = new LinearGradientBrush { StartPoint = card.StartPoint, EndPoint = card.EndPoint };
+            foreach (var stop in card.GradientStops)
+                g.GradientStops.Add(new GradientStop(Faded(stop.Color), stop.Offset));
+            g.Freeze();
+            res["CardBrush"] = g;
+        }
+    }
+
     internal static void SetRounded(bool rounded)
     {
         if (Rounded == rounded) return;
@@ -229,6 +274,9 @@ internal static class UiTheme
         EffectivePalette = Palette.WithAccent(Accent);
         EffectivePalette.Apply(PaletteRes);
         ApplyStyle();          // 重灌共享字典 —— 所有引用者一起变
+        // 高对比度主题下不动透明度：那套配色的可读性靠完全不透明撑着。
+        if (WallpaperMode && !SystemParameters.HighContrast)
+            ApplyTranslucentSurfaces(PaletteRes);
         if (notify) Changed?.Invoke();
     }
 }

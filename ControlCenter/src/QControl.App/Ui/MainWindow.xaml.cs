@@ -327,6 +327,7 @@ public partial class MainWindow : Window
             _loadedMs = _openClock.ElapsedMilliseconds;
             _timer.Start();
             OnTick(null, EventArgs.Empty);          // 立刻出一帧，别让用户先看一秒"读取中…"
+            ApplyWallpaper();
             if (themeOverride is null) ShowSilentUpdateResult();
         };
         // 上屏后按真实工作区夹一次：窗口要是比屏幕还大、顶边跑到屏幕上方，
@@ -356,6 +357,49 @@ public partial class MainWindow : Window
         // 这同时是"窗口状态被判成最小化、其实人正看着"那条误判的自愈入口（见 Watched）。
         // 首次激活时由 Loaded 填充首帧，避免重复请求和绘制。
         Activated += (_, _) => { if (_timer.IsEnabled) OnTick(null, EventArgs.Empty); };
+    }
+
+    /// <summary>防新旧两份解码交错：连续换图 / 换默认时只认最后一次申请（见 ApplyWallpaper）。</summary>
+    private int _wallpaperSeq;
+
+    /// <summary>
+    /// 应用自定义背景图（<c>presets.ui.wallpaper</c>）：开窗时一次，设置页导入 / 恢复默认后
+    /// 各调一次。解码放后台线程（一张高像素照片现解要几百毫秒），按最长边压到 2560 ——
+    /// 界面每 0.5 秒刷一拍读数，底图不需要原始分辨率，十几 MB 与两百多 MB 的显存差
+    /// 就是有没有这一行。
+    /// </summary>
+    public void ApplyWallpaper()
+    {
+        var seq = ++_wallpaperSeq;
+        var path = _api.WallpaperFile;
+        // 有图 = 大面积表面压半透明（照片透出来），没图 = 恢复完全不透明；都在共享字典里
+        UiTheme.SetWallpaperMode(path is not null);
+        if (path is null)
+        {
+            WallpaperHost.Visibility = Visibility.Collapsed;
+            WallpaperVeil.Visibility = Visibility.Collapsed;
+            WallpaperTint.Visibility = Visibility.Collapsed;
+            WallpaperBrush.ImageSource = null;
+            // 点阵装饰的可见性本来挂在 Decoration 资源上（圆角风格隐藏），还回去
+            DotField.SetResourceReference(VisibilityProperty, "Decoration");
+            return;
+        }
+
+        // 解码走 WallpaperStore.Decode（StreamSource）：文件名固定、内容会换，
+        // UriSource 会命中 WPF 按 URI 的解码缓存，同后缀换图永远显示上一张。
+        Task.Run(() => WallpaperStore.Decode(path)).ContinueWith(t =>
+        {
+            if (t.Status != TaskStatus.RanToCompletion || t.Result is null || seq != _wallpaperSeq) return;
+            try
+            {
+                WallpaperBrush.ImageSource = t.Result;
+                WallpaperHost.Visibility = Visibility.Visible;
+                WallpaperVeil.Visibility = Visibility.Visible;
+                WallpaperTint.Visibility = Visibility.Visible;
+                DotField.Visibility = Visibility.Collapsed;   // 点阵叠在照片上是噪点
+            }
+            catch { /* 窗口正在关，无处可画 */ }
+        }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     /// <summary>

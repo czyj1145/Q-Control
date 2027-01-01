@@ -357,6 +357,7 @@ public sealed partial class AppState : IDisposable
         // （冷机重启后 SYS 风扇不转，靠现探要等到有负载才认，2026-11-29 用户报障）。
         // 目录规则与 logs\ / history\ 一致：model.json 同级，安装版即 %ProgramData%\Q-Control。
         var cfgDir = Path.GetDirectoryName(modelPath);
+        _cfgDir = cfgDir;
         _fanMemo = cfgDir is { Length: > 0 }
             ? new FanCountMemo(Path.Combine(cfgDir, "state", "fan-count.json"))
             : null;

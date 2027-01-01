@@ -158,6 +158,9 @@ public static class Icons
     /// <summary>模式「狂暴」图标</summary>
     public static Geometry ModeBeast { get => field ??= Make("M 13,2 L 4.5,13.5 L 11,13.5 L 10,22 L 18.5,10.5 L 12,10.5 L 13,2 Z"); }
 
+    /// <summary>照片（相框 + 山 + 太阳）：设置页「背景图片」行用</summary>
+    public static Geometry Image { get => field ??= Make("M 4,4.5 H 20 A 1.5,1.5 0 0 1 21.5,6 V 18 A 1.5,1.5 0 0 1 20,19.5 H 4 A 1.5,1.5 0 0 1 2.5,18 V 6 A 1.5,1.5 0 0 1 4,4.5 Z M 2.5,15.5 L 8.5,10 L 13,14 L 15.8,11.6 L 21.5,16.3 M 15.7,8 A 1.3,1.3 0 1 1 18.3,8 A 1.3,1.3 0 1 1 15.7,8 Z"); }
+
 
     private static Geometry Make(string data)
     {

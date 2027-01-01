@@ -87,6 +87,7 @@ internal sealed partial class LocalApi
             case nameof(SavedAccent): return SavedAccent;
             case nameof(SavedRounded): return SavedRounded;
             case nameof(SavedTheme): return SavedTheme;
+            case nameof(WallpaperFile): return WallpaperFile;
             case nameof(SaveTheme): SaveTheme(Arg<string>(0)); return true;
             default: throw new ArgumentException("未知界面调用", nameof(method));
         }
@@ -117,6 +118,14 @@ internal sealed partial class LocalApi
 
     internal bool SavedRounded => UiBridge.Connected ? UiBridge.Call<bool>(nameof(SavedRounded)) :
         _state?.Model.Get("ui", "rounded") is JsonValue value && value.TryGetValue<bool>(out var rounded) && rounded;
+
+    /// <summary>
+    /// 当前背景图完整路径（null = 没设置 / 文件已不在）。MainWindow 开窗与设置页
+    /// 导入后各调一次 <c>ApplyWallpaper</c>，按它铺底图。
+    /// </summary>
+    internal string? WallpaperFile
+        => UiBridge.Connected ? UiBridge.Call<string?>(nameof(WallpaperFile)) :
+           _state?.WallpaperFile;
 
     internal (string Theme, string? Page) WindowPreferences(string? themeOverride = null)
     {
