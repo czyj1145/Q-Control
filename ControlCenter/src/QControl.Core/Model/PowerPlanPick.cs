@@ -66,4 +66,22 @@ public static class PowerPlanPick
 
     /// <summary>GUID 形态校验（与 <c>powercfg</c> 的入参一致：36 位标准格式）。</summary>
     public static bool IsGuid(string? s) => s is not null && s.Length == 36 && Guid.TryParse(s, out _);
+
+    /// <summary>
+    /// 把配置里的档位绑定值规范化成钉死的 GUID（小写）；不是 GUID 形态（旧版的计划名）返回 null。
+    ///
+    /// <para>
+    /// `presets.perf.modes[档].plan` 允许两种写法：
+    /// <list type="bullet">
+    /// <item><b>GUID</b> —— 直接指向那一条计划，显示名被改掉、同名计划再多也不受影响；</item>
+    /// <item><b>名字</b> —— 旧配置沿用，首次按 <see cref="PickByName"/> 从当前列表挑中并切成功后，
+    ///   调用方把解析出的 GUID 写回配置（见 App 层的 ModePlanBind），之后就走 GUID 直通。</item>
+    /// </list>
+    /// 首尾空白先去掉：手改 model.json 时多敲的空格不该让 GUID 绑定静默失效。
+    /// </summary>
+    public static string? PinnedGuid(string? binding)
+    {
+        var s = binding?.Trim();
+        return IsGuid(s) ? s!.ToLowerInvariant() : null;
+    }
 }

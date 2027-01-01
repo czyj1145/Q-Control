@@ -116,4 +116,20 @@ public class PowerPlanPickTests
         Assert.False(PowerPlanPick.IsStock(HighPerfOem));
         Assert.False(PowerPlanPick.IsStock(null));
     }
+
+    [Fact]
+    public void GUID绑定值归一化成小写_旧名字绑定返回空()
+    {
+        // 档位绑定的两种形态：GUID 直接认（大小写与首尾空白归一），名字交给 PickByName
+        Assert.Equal(HighPerfOem, PowerPlanPick.PinnedGuid("  " + HighPerfOem.ToUpperInvariant() + " "));
+        Assert.Equal(Game, PowerPlanPick.PinnedGuid(Game));
+
+        Assert.Null(PowerPlanPick.PinnedGuid("高性能"));
+        Assert.Null(PowerPlanPick.PinnedGuid(""));
+        Assert.Null(PowerPlanPick.PinnedGuid("   "));
+        Assert.Null(PowerPlanPick.PinnedGuid(null));
+        // 少一位 / 多一位都不是 GUID 形态，不能被当成绑定 GUID
+        Assert.Null(PowerPlanPick.PinnedGuid(HighPerfOem[..^1]));
+        Assert.Null(PowerPlanPick.PinnedGuid(HighPerfOem + "0"));
+    }
 }

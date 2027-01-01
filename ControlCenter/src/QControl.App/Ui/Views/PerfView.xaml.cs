@@ -428,7 +428,7 @@ public partial class PerfView : UserControl
 
         // 三个请求串成一条（arm → 写 EC → 切计划），中间夹着 EC 通道 0.45s 节流，
         // 所以整段丢后台，UI 上只留"按钮禁用"这一个反馈。
-        var (ecHit, error, plan) = await Task.Run(() => SwitchMode(_api, number, want));
+        var (ecHit, error, plan) = await Task.Run(() => SwitchMode(_api, number, key, want));
 
         if (!ecHit)
         {
@@ -476,7 +476,7 @@ public partial class PerfView : UserControl
     /// ⚠️ 电源计划只在 **EC 确实切成功** 后才跟：让两边保持在同一个状态上，
     ///    而不是"计划是新档、EC 还是旧档"。
     /// </summary>
-    private static (bool EcHit, string? Error, PlanOutcome Plan) SwitchMode(LocalApi _api, int number, string want)
+    private static (bool EcHit, string? Error, PlanOutcome Plan) SwitchMode(LocalApi _api, int number, string modeKey, string want)
     {
         // 0x0300 属高危命令（无条件写 APMD）：先 arm 授权，再下发。
         // 「已经在位的档位再点一次 = 强制重写」是刻意保留的语义（固件把功耗墙调走后
@@ -493,26 +493,14 @@ public partial class PerfView : UserControl
             // 隔离联动（presets.perf.follow_power_plan，默认开）：关掉后切档只写 EC，电源计划原样保留。
             // 手动点下面的计划行不走这里，照常能切。
             if (!_api.FollowPowerPlan) return (true, null, PlanOutcome.Isolated);
+            if (string.IsNullOrWhiteSpace(want)) return (true, null, plan);
 
-            var plans = _api.Plans();
-            if (plans is null) return (true, null, plan);
-
-            var candidates = (plans.Plans ?? [])
-                .Select(x => (Guid: x.Guid, Name: x.Name))
-                .ToList();
-
-            // 同名多条（本机「高性能」有两条）由 PickByName 定：正在用的 > 系统自带 > 第一条。
-            // 后端 SyncPlanFor 用的是同一个函数 —— 手动点按钮和自动跟档必须挑同一条，
-            // 否则同一台机器上「点了按钮」和「切了档位」会落到两个不同计划上。
-            var guid = QControl.Hal.Sensors.PowerPlans.PickByName(candidates, want, plans.Active, out _);
-            if (guid is null) return (true, null, plan);   // 没有同名计划：Missing
-
-            // 已经是这个计划就别再 setactive：语义上是空操作，但 Windows 会整套重放
-            if (guid == plans.Active) return (true, null, PlanOutcome.Switched);
-
-            plan = _api.Post("/api/power/plan", new JsonObject { ["guid"] = guid }).Ok
-                ? PlanOutcome.Switched
-                : PlanOutcome.Failed;
+            // 后端按该档绑定切（GUID 直通 / 旧名字解析后钉成 GUID）；已在用也不重放。
+            var r = _api.Post("/api/power/plan", new JsonObject { ["mode"] = modeKey });
+            plan = r.Ok ? PlanOutcome.Switched
+                 : r.Raw?["missing"] is JsonValue mv && mv.TryGetValue<bool>(out var missing) && missing
+                    ? PlanOutcome.Missing
+                    : PlanOutcome.Failed;
         }
         catch
         {

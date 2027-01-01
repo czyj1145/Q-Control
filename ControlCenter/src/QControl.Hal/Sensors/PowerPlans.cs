@@ -132,6 +132,19 @@ public static partial class PowerPlans
     private static extern uint PowerReadFriendlyName(IntPtr root, ref Guid scheme,
         IntPtr sub, IntPtr setting, StringBuilder? buffer, ref uint length);
 
+    /// <summary>`PowerEnumerate` 的 `ACCESS_SCHEME`：枚举本机全部电源计划。</summary>
+    private const uint AccessScheme = 16;
+
+    /// <summary>枚举第 <paramref name="index"/> 条电源计划（16 字节 GUID）；没有更多项时返回非 0。</summary>
+    [DllImport("powrprof.dll", SetLastError = true)]
+    private static extern uint PowerEnumerate(IntPtr rootPowerKey, IntPtr schemeGuid,
+        IntPtr subGroupOfPowerSettingsGuid, IntPtr powerSettingGuid, uint accessFlags, uint index,
+        byte[] buffer, ref uint bufferSize);
+
+    /// <summary>进程内切换当前用户的电源计划；0 = 成功。</summary>
+    [DllImport("powrprof.dll", SetLastError = true)]
+    private static extern uint PowerSetActiveScheme(IntPtr userRootPowerKey, ref Guid schemeGuid);
+
     /// <summary>
     /// 当前活动方案的 GUID —— **进程内一次调用**，不起 `powercfg`。
     ///
@@ -157,6 +170,9 @@ public static partial class PowerPlans
     /// <summary>`ERROR_MORE_DATA` —— 问尺寸时的正常返回（缓冲不够，但 required 已填好）。</summary>
     private const uint ErrorMoreData = 234;
 
+    /// <summary>`ERROR_NO_MORE_ITEMS` —— PowerEnumerate 枚举到末尾的正常返回。</summary>
+    private const uint ErrorNoMoreItems = 259;
+
     /// <summary>
     /// 当前活动方案的**显示名**（跟随系统语言）。读不到返回 null，调用方整行不显示。
     ///
@@ -164,12 +180,15 @@ public static partial class PowerPlans
     /// `@C:\WINDOWS\system32\powrprof.dll,-15,Balanced` 这种 MUI 资源引用（见 <see cref="SourceOf"/>），
     /// 直接摆到界面上就是一串路径。`PowerReadFriendlyName` 由系统解好，省掉这层猜测。
     ///
-    /// 也不用 <see cref="List"/>：它要起 `powercfg` 进程，而这个名字是硬件采集里顺手读的一路，
-    /// 走 powrprof 是进程内一次调用。
+    /// 也不用 <see cref="List"/>：这个名字是硬件采集里顺手读的一路，只问当前方案名，
+    /// 走 powrprof 是进程内一次调用，不用顺带枚举整张列表。
     /// </summary>
     public static string? ActiveSchemeName()
+        => ActiveScheme() is { } guid ? SchemeName(guid) : null;
+
+    /// <summary>一条计划的显示名（跟随系统语言）；读不到返回 null。</summary>
+    private static string? SchemeName(Guid guid)
     {
-        if (ActiveScheme() is not { } guid) return null;
         try
         {
             // 第一轮给空缓冲拿**字节数**（含结尾 NUL），第二轮才真读。
@@ -226,6 +245,44 @@ public static partial class PowerPlans
     ///    别为了显示"5–100%"让 /api/power/plans 多背十几个字段。</summary>
     public static JsonObject List()
     {
+        // 进程内枚举（PowerEnumerate）：跑一次 `powercfg /list` 要起一个子进程（几十毫秒），
+        // 刷新列表和按名字解析都卡在这一下；powrprof 同一条 API 是微秒级。
+        // 枚举拿不到（接口异常 / 返回空）才退回解析 `powercfg /list` 的老路。
+        try
+        {
+            var plans = new JsonArray();
+            var buf = new byte[16];
+            for (uint index = 0; index < 64; index++)
+            {
+                uint size = (uint)buf.Length;
+                var rc = PowerEnumerate(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero,
+                    AccessScheme, index, buf, ref size);
+                if (rc == ErrorNoMoreItems) break;
+                if (rc != 0 || size != buf.Length) return ListByPowerCfg();   // 异常：交给 powercfg 兜底
+                var g = new Guid(buf);
+                var guid = g.ToString();
+                var row = new JsonObject
+                {
+                    ["guid"] = guid,
+                    // 名字里偶尔带空格（"高性能 模式"），SchemeName 已去首尾空白
+                    ["name"] = SchemeName(g) ?? guid,
+                };
+                if (SourceOf(guid) is { } src) row["source"] = src;
+                plans.Add(row);
+            }
+            if (plans.Count > 0)
+                return new JsonObject { ["plans"] = plans, ["active"] = ActiveScheme()?.ToString() };
+        }
+        catch
+        {
+            // 走到下面的 powercfg 兜底
+        }
+        return ListByPowerCfg();
+    }
+
+    /// <summary>解析 `powercfg /list` 的老路（进程内枚举不可用时的兜底）。</summary>
+    private static JsonObject ListByPowerCfg()
+    {
         var plans = new JsonArray();
         string? active = null;
 
@@ -251,28 +308,51 @@ public static partial class PowerPlans
     }
 
     /// <summary>
-    /// 切换电源计划。**必须看退出码**（2026-10-17 的教训）：
+    /// 切换电源计划。**必须看返回码**（2026-10-17 的教训）：
     /// `powercfg /setactive` 在「GUID 已删除 / 被安全软件拦 / 权限不足」时返回非 0，
     /// 旧实现写完就报 ok=True —— 界面提示已切换，系统实际没变。
+    ///
+    /// <para>
+    /// 2026-12 起先走进程内 `PowerSetActiveScheme`（与 `powercfg /setactive` 同一个 API，
+    /// 省掉每切一档起一个子进程的百毫秒）；返回非 0 才退回 `powercfg` 拿退出码与报错文案。
+    /// 已经在用的那条直接算成功、不重放：界面切档按 GUID 直通时不再自己先查一遍在用哪条，
+    /// 而 Windows 对「切到当前方案」也会整套重放（屏幕闪、亮度跳一下）。
+    /// </para>
     /// </summary>
     public static JsonObject SetActive(string? guid)
     {
-        if (!IsGuid(guid))
+        var pinned = QControl.Core.Model.PowerPlanPick.PinnedGuid(guid);
+        if (pinned is null)
             return new JsonObject { ["ok"] = false, ["error"] = Loc.T("非法 GUID") };
 
-        var (code, _, err) = Shell.Run("powercfg", $"/setactive {guid}");
+        var g = Guid.Parse(pinned);
+        if (ActiveScheme() == g)
+            return new JsonObject { ["ok"] = true, ["guid"] = pinned, ["unchanged"] = true };
+
+        try
+        {
+            var target = g;
+            if (PowerSetActiveScheme(IntPtr.Zero, ref target) == 0)
+                return new JsonObject { ["ok"] = true, ["guid"] = pinned };
+        }
+        catch
+        {
+            // 落到 powercfg 兜底
+        }
+
+        var (code, _, err) = Shell.Run("powercfg", $"/setactive {pinned}");
         if (code != 0)
         {
             return new JsonObject
             {
                 ["ok"] = false,
-                ["guid"] = guid,
+                ["guid"] = pinned,
                 ["error"] = code is null
                     ? Loc.T($"powercfg 没跑起来：{err}")
                     : Loc.T($"powercfg /setactive 失败（返回 {code}）"),
             };
         }
-        return new JsonObject { ["ok"] = true, ["guid"] = guid };
+        return new JsonObject { ["ok"] = true, ["guid"] = pinned };
     }
 
     // ================================================================ CPU 功耗调节

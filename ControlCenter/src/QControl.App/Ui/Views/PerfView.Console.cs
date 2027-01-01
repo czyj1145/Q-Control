@@ -50,7 +50,7 @@ public partial class PerfView
     internal static ActResult SelectProfile(LocalApi api, int index)
     {
         var mode = Modes[index];
-        var result = SwitchMode(api, mode.Number, api.PerfPlan(mode.Key) ?? "");
+        var result = SwitchMode(api, mode.Number, mode.Key, api.PerfPlan(mode.Key) ?? "");
         return result.EcHit ? new ActResult(true, null, new() { ["message"] = PlanNote(result.Plan) })
                             : ActResult.Fail(result.Error ?? Loc.T("切换失败"));
     }

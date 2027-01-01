@@ -767,7 +767,7 @@ internal sealed partial class LocalApi
     // ---------------------------------------------------------------- 配置读口
     // 只读（presets.*）；写配置走 UiActions → PostHandlers。
 
-    /// <summary>某档要同步切的 Windows 电源计划名（model.json 的 presets.perf.modes[档].plan）。</summary>
+    /// <summary>某档的 Windows 电源计划绑定值（model.json 的 presets.perf.modes[档].plan）：GUID 或旧版计划名。</summary>
     public string? PerfPlan(string modeKey)
         => UiBridge.Connected ? UiBridge.Call<string?>(nameof(PerfPlan), modeKey) :
            _state?.Model.Get("perf", "modes", modeKey, "plan") is JsonValue v && v.TryGetValue<string>(out var s)

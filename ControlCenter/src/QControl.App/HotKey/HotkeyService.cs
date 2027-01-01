@@ -1037,36 +1037,13 @@ internal sealed class HotkeyService : IDisposable
     /// </summary>
     private void FollowPowerPlan(string key)
     {
-        static string? S(JsonNode? n)
-            => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-
         try
         {
             // 隔离开关（presets.perf.follow_power_plan，缺省开）：关掉 = FN 换档也不动电源计划
             if (!QControl.Core.Devices.Device.Truthy(
                     _model.Get(JsonValue.Create(true), "perf", "follow_power_plan")))
                 return;
-
-            var want = S(_model.Get("perf", "modes", key, "plan"))?.Trim();
-            if (string.IsNullOrEmpty(want)) return;
-
-            var pd = PowerPlans.List();
-            var active = S(pd["active"]);
-            if (pd["plans"] is not JsonArray plans) return;
-
-            // ⚠️ 与自动切档 / 界面按钮**同一条口径**：同名多条时由 PickByName 给确定性答案。
-            //    这里以前是"遇到第一个同名就 break"，而本机「高性能」就有两条 ——
-            //    同一个档位会因为触发路径不同（按 FN / 点界面 / 拔电自动切）落到不同计划，
-            //    排障时对不上时间线（2026-11-26 审查）。
-            var candidates = plans.OfType<JsonObject>()
-                .Select(p => (Guid: S(p["guid"]), Name: S(p["name"])))
-                .ToList();
-
-            var guid = PowerPlans.PickByName(candidates, want, active, out _);
-            if (string.IsNullOrEmpty(guid)) return;
-            if (string.Equals(guid, active, StringComparison.OrdinalIgnoreCase)) return;
-
-            PowerPlans.SetActive(guid);
+            ModePlanBind.Follow(_model, key);
         }
         catch
         {

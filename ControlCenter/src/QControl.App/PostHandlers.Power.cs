@@ -15,11 +15,16 @@ internal static partial class PostHandlers
 {
     // ================================================================ 电源 / 风扇
 
-    private static ApiResponse PowerPlan(ApiRequest req)
+    private static ApiResponse PowerPlan(ApiRequest req, AppState st)
     {
         if (!TryBody(req, out var body, out var bad)) return bad!;
-        var guid = Str(body["guid"]);
-        return Ok(QControl.Hal.Sensors.PowerPlans.SetActive(guid));
+        // 界面切档带 mode：按该档的绑定切（GUID 直通；旧名字解析成功顺手钉成 GUID）。
+        // 手动点计划行带 guid：只切这一条，不动任何档位的绑定。
+        if (Str(body["mode"]) is { } mode)
+            return ModePlanBind.IsModeKey(mode)
+                ? Ok(ModePlanBind.Follow(st.Model, mode))
+                : BadRequest("未知档位");
+        return Ok(QControl.Hal.Sensors.PowerPlans.SetActive(Str(body["guid"])));
     }
 
     /// <summary>

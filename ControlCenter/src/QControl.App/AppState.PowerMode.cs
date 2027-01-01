@@ -423,8 +423,7 @@ public sealed partial class AppState
     /// </summary>
     private void SyncPlanFor(string modeKey)
     {
-        var want = Str(_model.Get("perf", "modes", modeKey, "plan"))?.Trim();
-        if (string.IsNullOrEmpty(want)) return;
+        if (string.IsNullOrEmpty(ModePlanBind.BindingOf(_model, modeKey))) return;
         if (!FollowPowerPlan)
         {
             Console.WriteLine(Loc.T($"[perf] 电源计划联动已隔离，保留当前计划（只切了「{ModeLabelOf(modeKey)}」）"));
@@ -433,35 +432,7 @@ public sealed partial class AppState
 
         try
         {
-            var plans = PowerPlans.List();
-            var active = Str(plans["active"]);
-
-            // 同名多条时由 PickByName 给确定性答案（本机「高性能」就有两条，见那个函数的注释）。
-            // 以前的写法是"遇到第一个同名就 break" ⇒ 切到哪条取决于 powercfg 的输出顺序。
-            var candidates = plans["plans"] is JsonArray list
-                ? list.OfType<JsonObject>()
-                      .Select(po => (Guid: Str(po["guid"]), Name: Str(po["name"])))
-                      .ToList()
-                : [];
-
-            var guid = PowerPlans.PickByName(candidates, want, active, out var matches);
-
-            if (guid is null)
-            {
-                Console.Error.WriteLine(Loc.T($"[perf] 没找到名为「{want}」的电源计划，跳过切换"));
-                return;
-            }
-            if (matches > 1)
-            {
-                Console.WriteLine(Loc.T($"[perf] 有 {matches} 个同名「{want}」电源计划，用 {guid}")
-                                  + $"（{(guid == active ? "正在用的那条" : PowerPlans.IsStock(guid) ? "系统自带的那条" : "列表里第一条")}）");
-            }
-            if (guid == active) return;        // 已经在用的计划不必再 setactive（会整套重放）
-
-            var r = PowerPlans.SetActive(guid);
-            if (!Truthy(r["ok"]))
-                Console.Error.WriteLine(Loc.T($"[perf] 电源计划切到「{want}」失败：")
-                                        + (Str(r["error"]) ?? r.ToJsonString()));
+            ModePlanBind.Follow(_model, modeKey);
         }
         catch (Exception e)
         {
