@@ -181,156 +181,187 @@ public sealed record AutomationConfig(bool Enabled, IReadOnlyList<AutomationRule
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < arr.Count; i++)
             {
-                var where = $"rules[{i}]";
-                if (arr[i] is not JsonObject r) { error = $"{where} 必须是对象"; return null; }
-                var id = Str(r["id"]);
-                if (string.IsNullOrWhiteSpace(id)) id = $"rule-{i + 1}";
-                id = id.Trim();
-                if (id.Length > 64) { error = $"{where}.id 过长（最多 64 字）"; return null; }
-                if (!ids.Add(id)) { error = $"{where}.id 重复：{id}"; return null; }
-                var name = Str(r["name"]);
-                if (string.IsNullOrWhiteSpace(name)) name = id;
-                name = name.Trim();
-                if (name.Length > 80) { error = $"{where}.name 过长（最多 80 字）"; return null; }
-
-                var ruleEnabled = true;
-                if (r.TryGetPropertyValue("enabled", out var ren) && ren is not null)
-                {
-                    if (ren is not JsonValue rev || !rev.TryGetValue<bool>(out ruleEnabled))
-                    { error = $"{where}.enabled 必须是 true / false"; return null; }
-                }
-
-                var ac = "any";
-                var processes = new List<string>();
-                var foreground = new List<string>();
-                int? batteryMin = null, batteryMax = null, tempHoldS = null;
-                double? cpuTempOver = null, gpuTempOver = null;
-                if (r.TryGetPropertyValue("when", out var wn) && wn is not null)
-                {
-                    if (wn is not JsonObject when) { error = $"{where}.when 必须是对象"; return null; }
-                    if (when.TryGetPropertyValue("ac", out var acn) && acn is not null)
-                    {
-                        var raw = Str(acn)?.ToLowerInvariant();
-                        if (raw is null || !AcNames.Contains(raw))
-                        { error = $"{where}.when.ac 只接受 any / plugged / unplugged"; return null; }
-                        ac = raw;
-                    }
-                    if (when.TryGetPropertyValue("processes", out var pn) && pn is not null)
-                    {
-                        if (pn is not JsonArray procs) { error = $"{where}.when.processes 必须是数组"; return null; }
-                        if (procs.Count > MaxProcesses) { error = $"{where}.when.processes 最多 {MaxProcesses} 个"; return null; }
-                        foreach (var p in procs)
-                        {
-                            var n = Str(p)?.Trim();
-                            if (string.IsNullOrWhiteSpace(n)) { error = $"{where}.when.processes 不能含空项"; return null; }
-                            if (!processes.Contains(n, StringComparer.OrdinalIgnoreCase)) processes.Add(n);
-                        }
-                    }
-                    if (when.TryGetPropertyValue("foreground", out var fgn) && fgn is not null)
-                    {
-                        if (fgn is not JsonArray fgs) { error = $"{where}.when.foreground 必须是数组"; return null; }
-                        if (fgs.Count > MaxProcesses) { error = $"{where}.when.foreground 最多 {MaxProcesses} 个"; return null; }
-                        foreach (var p in fgs)
-                        {
-                            var n = Str(p)?.Trim();
-                            if (string.IsNullOrWhiteSpace(n)) { error = $"{where}.when.foreground 不能含空项"; return null; }
-                            if (!foreground.Contains(n, StringComparer.OrdinalIgnoreCase)) foreground.Add(n);
-                        }
-                    }
-                    if (when.TryGetPropertyValue("battery_min", out var bminNode) && bminNode is not null)
-                    {
-                        if (Num(bminNode) is not { } v || v != Math.Round(v) || v is < 0 or > 100)
-                        { error = $"{where}.when.battery_min 只接受 0~100 的整数"; return null; }
-                        batteryMin = (int)v;
-                    }
-                    if (when.TryGetPropertyValue("battery_max", out var bmaxNode) && bmaxNode is not null)
-                    {
-                        if (Num(bmaxNode) is not { } v || v != Math.Round(v) || v is < 0 or > 100)
-                        { error = $"{where}.when.battery_max 只接受 0~100 的整数"; return null; }
-                        batteryMax = (int)v;
-                    }
-                    if (when.TryGetPropertyValue("cpu_temp_over", out var ctoNode) && ctoNode is not null)
-                    {
-                        if (Num(ctoNode) is not { } v || v is < 30 or > 110)
-                        { error = $"{where}.when.cpu_temp_over 只接受 30~110 的数值"; return null; }
-                        cpuTempOver = Math.Round(v, 1);
-                    }
-                    if (when.TryGetPropertyValue("gpu_temp_over", out var gtoNode) && gtoNode is not null)
-                    {
-                        if (Num(gtoNode) is not { } v || v is < 30 or > 110)
-                        { error = $"{where}.when.gpu_temp_over 只接受 30~110 的数值"; return null; }
-                        gpuTempOver = Math.Round(v, 1);
-                    }
-                    if (when.TryGetPropertyValue("temp_hold_s", out var thsNode) && thsNode is not null)
-                    {
-                        if (Num(thsNode) is not { } v || v != Math.Round(v) || v is < 1 or > 60)
-                        { error = $"{where}.when.temp_hold_s 只接受 1~60 的整数"; return null; }
-                        tempHoldS = (int)v;
-                    }
-                    if (batteryMin is { } mn && batteryMax is { } mx && mn > mx)
-                    { error = $"{where}.when.battery_min 不能高于 battery_max"; return null; }
-                    if (tempHoldS is not null && cpuTempOver is null && gpuTempOver is null)
-                    { error = $"{where}.when.temp_hold_s 需要 cpu_temp_over 或 gpu_temp_over"; return null; }
-                }
-
-                string? mode = null;
-                int? brightness = null;
-                string? cpuConfig = null;
-                string? powerPlan = null;
-                string? fanProfile = null;
-                if (r.TryGetPropertyValue("then", out var tn) && tn is not null)
-                {
-                    if (tn is not JsonObject then) { error = $"{where}.then 必须是对象"; return null; }
-                    if (then.TryGetPropertyValue("mode", out var mn) && mn is not null)
-                    {
-                        var raw = Str(mn)?.ToLowerInvariant();
-                        if (raw is null || !ModeNames.Contains(raw))
-                        { error = $"{where}.then.mode 只接受 office / game / beast"; return null; }
-                        mode = raw;
-                    }
-                    if (then.TryGetPropertyValue("brightness", out var bn) && bn is not null)
-                    {
-                        if (Num(bn) is not { } bd || bd != Math.Round(bd) || bd < 0 || bd > 100)
-                        { error = $"{where}.then.brightness 只接受 0~100 的整数"; return null; }
-                        brightness = (int)bd;
-                    }
-                    if (then.TryGetPropertyValue("cpu_config", out var cn) && cn is not null)
-                    {
-                        var raw = Str(cn)?.Trim().ToLowerInvariant();
-                        if (raw is null || !CpuConfigNames.Contains(raw))
-                        { error = $"{where}.then.cpu_config 只接受 c1 / c2 / c3"; return null; }
-                        cpuConfig = raw;
-                    }
-                    if (then.TryGetPropertyValue("power_plan", out var pln) && pln is not null)
-                    {
-                        if (GuidOrNull(Str(pln)) is not { } guid)
-                        { error = $"{where}.then.power_plan 必须是电源计划 GUID"; return null; }
-                        powerPlan = guid;
-                    }
-                    if (then.TryGetPropertyValue("fan", out var fn) && fn is not null)
-                    {
-                        var raw = Str(fn)?.Trim().ToLowerInvariant();
-                        if (raw is null || !FanProfileNames.Contains(raw))
-                        { error = $"{where}.then.fan 只接受 ec / office / game / beast"; return null; }
-                        fanProfile = raw;
-                    }
-                    // 未知字段不在这里报错：旧配置/手写 JSON 里的多余键由解析忽略，与 Parse 的宽容口径一致。
-                }
-                if (mode is null && brightness is null && cpuConfig is null && powerPlan is null && fanProfile is null)
-                { error = $"{where}.then 至少要有一个动作（mode / brightness / cpu_config / power_plan / fan）"; return null; }
-
-                var restore = true;
-                if (r.TryGetPropertyValue("restore", out var rsn) && rsn is not null)
-                {
-                    if (rsn is not JsonValue rsv || !rsv.TryGetValue<bool>(out restore))
-                    { error = $"{where}.restore 必须是 true / false"; return null; }
-                }
-                rules.Add(new AutomationRule(id, name, ruleEnabled, ac, processes, mode, brightness, restore,
-                    cpuConfig, powerPlan, batteryMin, batteryMax, cpuTempOver, gpuTempOver, tempHoldS, fanProfile, foreground));
+                if (ParseStrictRule(arr[i], i, ids, out var rule, out error) is false) return null;
+                rules.Add(rule!);
             }
         }
         return new AutomationConfig(enabled, rules);
     }
+
+    private sealed class RuleWhen
+    {
+        public string Ac = "any";
+        public List<string> Processes = [];
+        public List<string> Foreground = [];
+        public int? BatteryMin, BatteryMax, TempHoldS;
+        public double? CpuTempOver, GpuTempOver;
+    }
+
+    private sealed class RuleThen
+    {
+        public string? Mode, CpuConfig, PowerPlan, FanProfile;
+        public int? Brightness;
+    }
+
+    private static bool ParseStrictRule(JsonNode? node, int index, HashSet<string> ids,
+        out AutomationRule? rule, out string? error)
+    {
+        rule = null;
+        error = null;
+        var where = $"rules[{index}]";
+        if (node is not JsonObject r) { error = $"{where} 必须是对象"; return false; }
+        var id = Str(r["id"]);
+        if (string.IsNullOrWhiteSpace(id)) id = $"rule-{index + 1}";
+        id = id.Trim();
+        if (id.Length > 64) { error = $"{where}.id 过长（最多 64 字）"; return false; }
+        if (!ids.Add(id)) { error = $"{where}.id 重复：{id}"; return false; }
+        var name = Str(r["name"]);
+        if (string.IsNullOrWhiteSpace(name)) name = id;
+        name = name.Trim();
+        if (name.Length > 80) { error = $"{where}.name 过长（最多 80 字）"; return false; }
+
+        var ruleEnabled = true;
+        if (r.TryGetPropertyValue("enabled", out var ren) && ren is not null)
+        {
+            if (ren is not JsonValue rev || !rev.TryGetValue<bool>(out ruleEnabled))
+            { error = $"{where}.enabled 必须是 true / false"; return false; }
+        }
+
+        var when = new RuleWhen();
+        if (ParseStrictWhen(r, where, when) is { } whenError) { error = whenError; return false; }
+        var then = new RuleThen();
+        if (ParseStrictThen(r, where, then) is { } thenError) { error = thenError; return false; }
+
+        var restore = true;
+        if (r.TryGetPropertyValue("restore", out var rsn) && rsn is not null)
+        {
+            if (rsn is not JsonValue rsv || !rsv.TryGetValue<bool>(out restore))
+            { error = $"{where}.restore 必须是 true / false"; return false; }
+        }
+        rule = new AutomationRule(id, name, ruleEnabled, when.Ac, when.Processes, then.Mode, then.Brightness, restore,
+            then.CpuConfig, then.PowerPlan, when.BatteryMin, when.BatteryMax, when.CpuTempOver, when.GpuTempOver,
+            when.TempHoldS, then.FanProfile, when.Foreground);
+        return true;
+    }
+
+    private static string? ParseStrictWhen(JsonObject r, string where, RuleWhen whenOut)
+    {
+        if (!r.TryGetPropertyValue("when", out var wn) || wn is null) return null;
+        if (wn is not JsonObject when) return $"{where}.when 必须是对象";
+        if (when.TryGetPropertyValue("ac", out var acn) && acn is not null)
+        {
+            var raw = Str(acn)?.ToLowerInvariant();
+            if (raw is null || !AcNames.Contains(raw))
+                return $"{where}.when.ac 只接受 any / plugged / unplugged";
+            whenOut.Ac = raw;
+        }
+        if (when.TryGetPropertyValue("processes", out var pn) && pn is not null
+            && ParseStrictNames(pn, $"{where}.when.processes", whenOut.Processes) is { } pe)
+            return pe;
+        if (when.TryGetPropertyValue("foreground", out var fgn) && fgn is not null
+            && ParseStrictNames(fgn, $"{where}.when.foreground", whenOut.Foreground) is { } fe)
+            return fe;
+        if (when.TryGetPropertyValue("battery_min", out var bminNode) && bminNode is not null)
+        {
+            if (StrictInt(bminNode, 0, 100) is not { } v)
+                return $"{where}.when.battery_min 只接受 0~100 的整数";
+            whenOut.BatteryMin = v;
+        }
+        if (when.TryGetPropertyValue("battery_max", out var bmaxNode) && bmaxNode is not null)
+        {
+            if (StrictInt(bmaxNode, 0, 100) is not { } v)
+                return $"{where}.when.battery_max 只接受 0~100 的整数";
+            whenOut.BatteryMax = v;
+        }
+        if (when.TryGetPropertyValue("cpu_temp_over", out var ctoNode) && ctoNode is not null)
+        {
+            if (StrictNum(ctoNode, 30, 110) is not { } v)
+                return $"{where}.when.cpu_temp_over 只接受 30~110 的数值";
+            whenOut.CpuTempOver = v;
+        }
+        if (when.TryGetPropertyValue("gpu_temp_over", out var gtoNode) && gtoNode is not null)
+        {
+            if (StrictNum(gtoNode, 30, 110) is not { } v)
+                return $"{where}.when.gpu_temp_over 只接受 30~110 的数值";
+            whenOut.GpuTempOver = v;
+        }
+        if (when.TryGetPropertyValue("temp_hold_s", out var thsNode) && thsNode is not null)
+        {
+            if (StrictInt(thsNode, 1, 60) is not { } v)
+                return $"{where}.when.temp_hold_s 只接受 1~60 的整数";
+            whenOut.TempHoldS = v;
+        }
+        if (whenOut.BatteryMin is { } mn && whenOut.BatteryMax is { } mx && mn > mx)
+            return $"{where}.when.battery_min 不能高于 battery_max";
+        if (whenOut.TempHoldS is not null && whenOut.CpuTempOver is null && whenOut.GpuTempOver is null)
+            return $"{where}.when.temp_hold_s 需要 cpu_temp_over 或 gpu_temp_over";
+        return null;
+    }
+
+    private static string? ParseStrictThen(JsonObject r, string where, RuleThen thenOut)
+    {
+        if (r.TryGetPropertyValue("then", out var tn) && tn is not null)
+        {
+            if (tn is not JsonObject then) return $"{where}.then 必须是对象";
+            if (then.TryGetPropertyValue("mode", out var mn) && mn is not null)
+            {
+                var raw = Str(mn)?.ToLowerInvariant();
+                if (raw is null || !ModeNames.Contains(raw))
+                    return $"{where}.then.mode 只接受 office / game / beast";
+                thenOut.Mode = raw;
+            }
+            if (then.TryGetPropertyValue("brightness", out var bn) && bn is not null)
+            {
+                if (StrictInt(bn, 0, 100) is not { } bd)
+                    return $"{where}.then.brightness 只接受 0~100 的整数";
+                thenOut.Brightness = bd;
+            }
+            if (then.TryGetPropertyValue("cpu_config", out var cn) && cn is not null)
+            {
+                var raw = Str(cn)?.Trim().ToLowerInvariant();
+                if (raw is null || !CpuConfigNames.Contains(raw))
+                    return $"{where}.then.cpu_config 只接受 c1 / c2 / c3";
+                thenOut.CpuConfig = raw;
+            }
+            if (then.TryGetPropertyValue("power_plan", out var pln) && pln is not null)
+            {
+                if (GuidOrNull(Str(pln)) is not { } guid)
+                    return $"{where}.then.power_plan 必须是电源计划 GUID";
+                thenOut.PowerPlan = guid;
+            }
+            if (then.TryGetPropertyValue("fan", out var fn) && fn is not null)
+            {
+                var raw = Str(fn)?.Trim().ToLowerInvariant();
+                if (raw is null || !FanProfileNames.Contains(raw))
+                    return $"{where}.then.fan 只接受 ec / office / game / beast";
+                thenOut.FanProfile = raw;
+            }
+            // 未知字段不在这里报错：旧配置/手写 JSON 里的多余键由解析忽略，与 Parse 的宽容口径一致。
+        }
+        if (thenOut.Mode is null && thenOut.Brightness is null && thenOut.CpuConfig is null
+            && thenOut.PowerPlan is null && thenOut.FanProfile is null)
+            return $"{where}.then 至少要有一个动作（mode / brightness / cpu_config / power_plan / fan）";
+        return null;
+    }
+
+    private static string? ParseStrictNames(JsonNode node, string label, List<string> into)
+    {
+        if (node is not JsonArray arr) return $"{label} 必须是数组";
+        if (arr.Count > MaxProcesses) return $"{label} 最多 {MaxProcesses} 个";
+        foreach (var p in arr)
+        {
+            var n = Str(p)?.Trim();
+            if (string.IsNullOrWhiteSpace(n)) return $"{label} 不能含空项";
+            if (!into.Contains(n, StringComparer.OrdinalIgnoreCase)) into.Add(n);
+        }
+        return null;
+    }
+
+    private static int? StrictInt(JsonNode node, int min, int max)
+        => Num(node) is { } v && v == Math.Round(v) && v >= min && v <= max ? (int)v : null;
+
+    private static double? StrictNum(JsonNode node, double min, double max)
+        => Num(node) is { } v && v >= min && v <= max ? Math.Round(v, 1) : null;
 
     public JsonObject ToJson()
     {
