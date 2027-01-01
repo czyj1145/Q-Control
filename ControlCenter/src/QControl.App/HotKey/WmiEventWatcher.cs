@@ -76,6 +76,8 @@ internal sealed class WmiEventWatcher : IDisposable
             //    会把整串当 WQL 解析，而 `new ManagementObjectSearcher(string, ObjectQuery)`
             //    这种重载根本就不存在（编译不过）。
             var watcher = new ManagementEventWatcher(scope, new EventQuery($"SELECT * FROM {_className}"));
+            // 占位、订阅、启动都在同一把锁内：否则 Dispose 可能在 _watcher 已赋值、
+            // 委托还没写回时插进来，既退订不到回调，又会让 Start 对已释放的 watcher 订阅。
             lock (_state)
             {
                 if (_watcher is not null)
@@ -85,36 +87,36 @@ internal sealed class WmiEventWatcher : IDisposable
                     return false;
                 }
                 _watcher = watcher;
+
+                _arrived = (_, e) =>
+                {
+                    try
+                    {
+                        Interlocked.Increment(ref _count);
+                        LastAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+                        onEvent(ReadDetail(e.NewEvent));
+                    }
+                    catch (Exception ex)
+                    {
+                        // 回调里的异常绝不能打死监听线程
+                        LastError = "onEvent: " + ex.Message;
+                    }
+                };
+                // 订阅断了（WMI 服务重启等）：记下来，不自动重建 —— 重建逻辑在
+                // 早先实现里踩过一串坑，这里先如实暴露，等真机验到再说。
+                _stopped = (_, e) =>
+                {
+                    Running = false;
+                    LastError = "订阅停止：" + e.Status;
+                };
+                watcher.EventArrived += _arrived;
+                watcher.Stopped += _stopped;
+
+                watcher.Start();
+                Available = true;
+                Running = true;
+                return true;
             }
-
-            _arrived = (_, e) =>
-            {
-                try
-                {
-                    Interlocked.Increment(ref _count);
-                    LastAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
-                    onEvent(ReadDetail(e.NewEvent));
-                }
-                catch (Exception ex)
-                {
-                    // 回调里的异常绝不能打死监听线程
-                    LastError = "onEvent: " + ex.Message;
-                }
-            };
-            // 订阅断了（WMI 服务重启等）：记下来，不自动重建 —— 重建逻辑在
-            // 早先实现里踩过一串坑，这里先如实暴露，等真机验到再说。
-            _stopped = (_, e) =>
-            {
-                Running = false;
-                LastError = "订阅停止：" + e.Status;
-            };
-            watcher.EventArrived += _arrived;
-            watcher.Stopped += _stopped;
-
-            watcher.Start();
-            Available = true;
-            Running = true;
-            return true;
         }
         catch (Exception e)
         {
