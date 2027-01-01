@@ -145,6 +145,10 @@ internal sealed record UiPalette
     internal static readonly AccentPreset[] Presets =
     [
         new("default","默认蓝"),
+        new("crimson","朱砂红",
+            new("#AE2634","#C5323F","#93445F","#34629C","#7851A5",
+                "#F6F2F2","#FFFFFF","#F5EAEB","#FFFBFB","#F6F2F2","#E3D5D7","#302329","#624E55"),
+            NightScheme("#FF777C","#FFABBA","#83BBFF","#C3A5FF")),
         new("endfield","信标黄",
             new("#805900","#FFEA00","#126B79","#B34813","#505C72",
                 "#ECEEED","#FDFDFC","#E9EDEE","#FAFBF9","#ECEEED","#CFD5D6","#202528","#485158"),
