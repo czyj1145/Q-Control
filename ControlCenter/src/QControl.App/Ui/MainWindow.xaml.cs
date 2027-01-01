@@ -372,8 +372,9 @@ public partial class MainWindow : Window
     {
         var seq = ++_wallpaperSeq;
         var path = _api.WallpaperFile;
-        // 有图 = 大面积表面压半透明（照片透出来），没图 = 恢复完全不透明；都在共享字典里
-        UiTheme.SetWallpaperMode(path is not null);
+        // 有图且已经铺上 = 大面积表面压半透明（照片透出来），否则恢复完全不透明；
+        // 只在解码成功后才开半透明，坏图不会把卡片压成半透明而底下没照片。
+        UiTheme.SetWallpaperMode(path is not null && WallpaperHost.Visibility == Visibility.Visible);
         if (path is null)
         {
             WallpaperHost.Visibility = Visibility.Collapsed;
@@ -389,7 +390,13 @@ public partial class MainWindow : Window
         // UriSource 会命中 WPF 按 URI 的解码缓存，同后缀换图永远显示上一张。
         Task.Run(() => WallpaperStore.Decode(path)).ContinueWith(t =>
         {
-            if (t.Status != TaskStatus.RanToCompletion || t.Result is null || seq != _wallpaperSeq) return;
+            if (seq != _wallpaperSeq) return;
+            if (t.Status != TaskStatus.RanToCompletion || t.Result is null)
+            {
+                // 新图坏了：旧图还在就继续压半透明，没图就恢复不透明
+                UiTheme.SetWallpaperMode(path is not null && WallpaperHost.Visibility == Visibility.Visible);
+                return;
+            }
             try
             {
                 WallpaperBrush.ImageSource = t.Result;
@@ -397,6 +404,7 @@ public partial class MainWindow : Window
                 WallpaperVeil.Visibility = Visibility.Visible;
                 WallpaperTint.Visibility = Visibility.Visible;
                 DotField.Visibility = Visibility.Collapsed;   // 点阵叠在照片上是噪点
+                UiTheme.SetWallpaperMode(true);
             }
             catch { /* 窗口正在关，无处可画 */ }
         }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -984,7 +992,7 @@ public partial class MainWindow : Window
     private void UpdateThemeIcon()
     {
         AppearanceSwitch.Content = UiKit.Icon(UiTheme.Palette == UiPalette.Light ? Icons.Sun : Icons.Moon,20);
-        AppearanceSwitch.ToolTip = Loc.T("切换白天 / 黑夜模式");
+        AppearanceSwitch.ToolTip = Loc.T("切换夜间 / 日间");
     }
 
     // ---------------------------------------------------------------- 提示条 / 叠层

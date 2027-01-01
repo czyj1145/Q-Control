@@ -1217,7 +1217,7 @@ internal sealed class ConsoleOverview : UserControl
                 var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
                 // 超大窗口按像素预算限制背景缓存，不改变控件和读数的分辨率。
                 scale = Math.Min(scale,Math.Sqrt(1048576/(w*h*.61)));
-                var key = (RenderSize,scale,light,_profile,UiTheme.Accent.Key);
+                var key = (RenderSize,scale,light,_profile,UiTheme.Accent);
                 int offset = (int)(h*(light ? .4 : .54)*scale);
                 if (_image == null || _imageKey != key)
                 {

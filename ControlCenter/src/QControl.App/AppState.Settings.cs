@@ -288,10 +288,10 @@ public sealed partial class AppState
         }
 
         if (body["accent"] is JsonValue color && color.TryGetValue<string>(out var accent) &&
-            Ui.UiPalette.Presets.Any(p => p.Key == accent))
+            Ui.AccentSpec.TryNormalize(accent, out var normalized))
         {
-            Save(["ui", "accent"], JsonValue.Create(accent));
-            outObj["accent"] = accent;
+            Save(["ui", "accent"], JsonValue.Create(normalized));
+            outObj["accent"] = normalized;
         }
         if (body["rounded"] is JsonValue style && style.TryGetValue<bool>(out var rounded))
         {

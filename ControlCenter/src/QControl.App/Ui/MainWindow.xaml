@@ -168,7 +168,7 @@
               <StackPanel Grid.Column="2" Orientation="Horizontal">
                 <Border Width="1" Height="20" Background="{DynamicResource LineBrush}" Margin="10,0,4,0"/>
                 <Button x:Name="AppearanceSwitch" Click="ChangeAppearance" Style="{StaticResource RailButton}"
-                      Width="38" ToolTip="切换白天 / 黑夜模式"/>
+                      Width="38" ToolTip="{loc:T 切换夜间 / 日间}"/>
                 <Border Width="1" Height="20" Background="{DynamicResource LineBrush}" Margin="4,0"/>
               </StackPanel>
             </Grid>

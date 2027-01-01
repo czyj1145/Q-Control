@@ -43,17 +43,12 @@ internal sealed record TrayPalette(
     {
         var light = ThemeIntent.IsLight(token);
         var palette = light ? Light : Dark;
-        if (!string.IsNullOrEmpty(accent) && accent != "default")
-        {
-            var preset = UiPalette.Presets.FirstOrDefault(item => item.Key == accent);
-            var scheme = light ? preset?.Day : preset?.Night;
-            if (scheme != null)
-                palette = palette with
-                {
-                    BgTop = Rgb.Hex(scheme.Panel), BgBottom = Rgb.Hex(scheme.Panel),
-                    Line = Rgb.Hex(scheme.Edge), Txt = Rgb.Hex(scheme.Text), Acc = Rgb.Hex(scheme.Ink)
-                };
-        }
+        if (AccentSpec.Scheme(accent, light) is { } scheme)
+            palette = palette with
+            {
+                BgTop = Rgb.Hex(scheme.Panel), BgBottom = Rgb.Hex(scheme.Panel),
+                Line = Rgb.Hex(scheme.Edge), Txt = Rgb.Hex(scheme.Text), Acc = Rgb.Hex(scheme.Ink)
+            };
         return rounded ? palette with { Rounded = true } : palette;
     }
 }

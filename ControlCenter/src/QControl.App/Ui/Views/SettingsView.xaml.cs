@@ -173,6 +173,8 @@ public partial class SettingsView : UserControl
         UiRows.Children.Add(UiKit.MakeSetRow(this,Icons.Gear,Loc.T("界面风格"),Loc.T("切换后立即生效"),ConsoleLayout.Inline(StylePicker(),
             new TextBlock { Text = Loc.T("主题色"), Margin = new Thickness(16,0,0,0), VerticalAlignment = VerticalAlignment.Center },
             AccentPicker())).Root);
+        UiRows.Children.Add(UiKit.MakeSetRow(this,Icons.Sun,Loc.T("自定义主题色"),
+            Loc.T("取色器或输入 HEX，即时生效"),CustomAccentControl()).Root);
 
         // 背景图片：导入的照片铺在界面底下（卡片之下），恢复默认随时回退。
         var wallpaperPick = new Button { Content = Loc.T("选择图片"), Style = (Style)FindResource("MiniButton") };
@@ -315,9 +317,9 @@ public partial class SettingsView : UserControl
     private void RenderSettings(AppSettingsDto? s)
     {
         // ⚠️ 主题那一组**先刷**，而且不受下面那个 null 分支影响：它的真源是进程内的
-        //    UiTheme.Mode（侧栏那颗按钮 / 系统跟随都能改它），不是后端。
+        //    UiTheme.Mode（顶栏那颗按钮 / 系统跟随都能改它），不是后端。
         //    早先这行在方法末尾，读不到 /api/app/settings 时直接 return ⇒
-        //    「跟随系统外观」这颗开关停在旧状态，只有切页（Loaded 重新触发）才归位。
+        //    「外观」那排按钮停在旧状态，只有切页（Loaded 重新触发）才归位。
         SyncThemeViews();
         SyncLanguageCombo(s?.Language);
 
@@ -500,14 +502,14 @@ public partial class SettingsView : UserControl
     /// <summary>
     /// 主题变了（由 <see cref="MainWindow"/> 统一转发，页面自己不订 <see cref="UiTheme.Changed"/>）。
     ///
-    /// 这一页有两处显示直接说"现在是哪一档"：卡片头上的标签（浅色 / 深色 / 跟随系统）
-    /// 和「跟随系统外观」那颗开关。它们都是 code-behind 写的文字与 IsOn，不走
-    /// DynamicResource —— 侧栏那颗白天/黑夜按钮一按，标签就会停在旧的那一档
-    /// （白天模式里写着「深色」，是这轮报上来的那个"夜里剩下的东西"）。
+    /// 这一页有两处显示直接说"现在是哪一档"：卡片头上的标签（日间 / 夜间 / 跟随系统）
+    /// 和「外观」那排按钮。它们都是 code-behind 写的文字与选中态，不走
+    /// DynamicResource —— 顶栏那颗夜间/日间按钮一按，标签就会停在旧的那一档
+    /// （日间模式里写着「夜间」，是这轮报上来的那个"夜里剩下的东西"）。
     /// </summary>
     public void ApplyTheme() => SyncThemeViews();
 
-    /// <summary>主题相关的两处显示：标签说"跟随系统"还是当前色，开关跟着 <see cref="UiTheme"/>。</summary>
+    /// <summary>外观状态：标签与「外观」按钮同口径（日间 / 夜间 / 跟随系统），跟着 <see cref="UiTheme"/>。</summary>
     private void SyncThemeViews()    {
         _syncing = true;
         foreach (var (button,rounded) in _styles)
@@ -523,9 +525,10 @@ public partial class SettingsView : UserControl
             button.SetResourceReference(BackgroundProperty,selected ? "AccSoftBrush" : "Panel2Brush");
         }
         _syncing = false;
+        SyncAccentViews();
         ThemeTag.Text = UiTheme.Mode == ThemeMode.Auto
             ? Loc.T("跟随系统")
-            : UiTheme.Palette == UiPalette.Light ? Loc.T("浅色") : Loc.T("深色");
+            : UiTheme.Palette == UiPalette.Light ? Loc.T("日间") : Loc.T("夜间");
     }
 
 

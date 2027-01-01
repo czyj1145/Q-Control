@@ -77,6 +77,33 @@ internal sealed class ConsoleLayout
         label.SetResourceReference(TextBlock.ForegroundProperty,tone+"Brush");
     }
 
+    /// <summary>胶囊当前是否挂着专属说明（与兜底的 Text 绑定分开记，避免绑定值被当成"已有说明"）。</summary>
+    private static readonly DependencyProperty BadgeExplicitTipProperty =
+        DependencyProperty.RegisterAttached("BadgeExplicitTip", typeof(string), typeof(ConsoleLayout),
+            new PropertyMetadata(null));
+
+    /// <summary>
+    /// 更新状态胶囊的悬停说明：<paramref name="tip"/> 非空时挂专属说明，null 时恢复
+    /// <see cref="AlignBadge"/> 设的兜底绑定（显示胶囊自己的文字）。
+    /// 直接给 <c>box.ToolTip = null</c> 会清掉那条绑定，而读 <c>(string?)box.ToolTip</c>
+    /// 又会把绑定值当当前提示 ⇒ 每秒刷一次的状态行会把兜底绑定抹掉。
+    /// </summary>
+    internal static void SetBadgeTip(Border box, string? tip)
+    {
+        var current = (string?)box.GetValue(BadgeExplicitTipProperty);
+        if (current == tip) return;
+        box.SetValue(BadgeExplicitTipProperty, tip);
+        if (tip is null)
+        {
+            if (box.Child is TextBlock badge)
+                box.SetBinding(FrameworkElement.ToolTipProperty,
+                    new System.Windows.Data.Binding("Text") { Source = badge });
+            else
+                box.ClearValue(FrameworkElement.ToolTipProperty);
+        }
+        else box.ToolTip = tip;
+    }
+
     internal static StackPanel Inline(params FrameworkElement[] children)
     {
         var line = Column(children);

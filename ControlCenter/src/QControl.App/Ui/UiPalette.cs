@@ -149,6 +149,10 @@ internal sealed record UiPalette
             new("#AE2634","#C5323F","#93445F","#34629C","#7851A5",
                 "#F6F2F2","#FFFFFF","#F5EAEB","#FFFBFB","#F6F2F2","#E3D5D7","#302329","#624E55"),
             NightScheme("#FF5147","#FF8370","#83BBFF","#C3A5FF")),
+        new("sunset","落日橙",
+            new("#AC400B","#BD460F","#96305E","#23627B","#6A4594",
+                "#F3EFEC","#FFFEFC","#F3EAE5","#FCF9F6","#F3EFEC","#DDD3CD","#33282A","#604F4B"),
+            NightScheme("#FFAB62","#FF86AE","#6FD5DE","#C4A1FF")),
         new("endfield","信标黄",
             new("#805900","#FFEA00","#126B79","#B34813","#505C72",
                 "#ECEEED","#FDFDFC","#E9EDEE","#FAFBF9","#ECEEED","#CFD5D6","#202528","#485158"),
@@ -157,10 +161,6 @@ internal sealed record UiPalette
             new("#006F59","#00765F","#315AA8","#945117","#944269",
                 "#EAF1EF","#FBFEFD","#E4EFEC","#F7FBFA","#EAF1EF","#C9D9D6","#172E30","#415859"),
             NightScheme("#58E6AE","#82B6FF","#FFCB70","#FFA0C5")),
-        new("sunset","落日橙",
-            new("#AC400B","#BD460F","#96305E","#23627B","#6A4594",
-                "#F3EFEC","#FFFEFC","#F3EAE5","#FCF9F6","#F3EFEC","#DDD3CD","#33282A","#604F4B"),
-            NightScheme("#FFAB62","#FF86AE","#6FD5DE","#C4A1FF")),
         new("nebula","星云紫",
             new("#6738AE","#7042BD","#006F86","#AB3674","#3E55B1",
                 "#EFEEF5","#FDFCFF","#ECEAF5","#F9F8FD","#EFEEF5","#D6D2E4","#27243B","#534F68"),
@@ -178,9 +178,16 @@ internal sealed record UiPalette
     private Color? Chart { get; init; }
     private Color? Detail { get; init; }
 
-    internal UiPalette WithAccent(AccentPreset preset)
+    /// <summary>主强调色（实心按钮/色块用的那一个，不是压过对比度的文字色）。</summary>
+    internal Color AccentColor => AccentFill ?? Acc;
+
+    internal UiPalette WithAccent(AccentPreset preset) => WithAccent(preset.Key);
+
+    /// <summary>按主题色 token（预设 key 或 <c>#RRGGBB</c>）派生整套画笔；default 返回自身。</summary>
+    internal UiPalette WithAccent(string accent)
     {
-        var scheme = this == Light ? preset.Day : this == Dark ? preset.Night : null;
+        var key = AccentSpec.Normalize(accent);
+        var scheme = AccentSpec.Scheme(key, this == Light);
         if (scheme == null) return this;
         var primary = C(scheme.Ink);
         var fill = C(scheme.Fill);
@@ -189,13 +196,16 @@ internal sealed record UiPalette
         var canvas = C(scheme.Canvas);
         var panel = C(scheme.Panel);
         var tile = C(scheme.Tile);
-        var yellow = preset.Key == "endfield";
-        var mono = preset.Key == "graphite";
+        var yellow = key == "endfield";
+        var mono = key == "graphite";
+        var custom = AccentSpec.IsCustom(key);
+        var onAcc = custom ? C(AccentSpec.ReadableInk(Rgb.Hex(scheme.Fill), Rgb.Hex(scheme.Secondary)))
+                           : mono && this == Dark ? Colors.Black : yellow ? C("#201F14") : OnAccText;
         return this with
         {
             Acc = primary, Acc2 = secondary, Chart = C(scheme.Chart), Detail = C(scheme.Detail),
             Graphite = mono,
-            NightPreset = this == Dark, AccentFill = fill, OnAccText = mono && this == Dark ? Colors.Black : yellow ? C("#201F14") : OnAccText,
+            NightPreset = this == Dark, AccentFill = fill, OnAccText = onAcc,
             AccGradStart = fill, AccGradEnd = mono ? fill : yellow ? C("#FFC800") : secondary,
             Bg = canvas, BgBottom = mono ? canvas : this == Dark ? C("#0C0D10") : Blend(Txt,canvas,.015),
             Panel = panel, CardBottom = mono ? panel : this == Dark ? C("#1B1D21") : Blend(tile,panel,.4), Panel2 = tile,

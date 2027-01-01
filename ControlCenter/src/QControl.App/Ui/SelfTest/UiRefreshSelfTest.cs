@@ -37,7 +37,7 @@ internal static class UiRefreshSelfTest
     private const int SettleMs = 900;
 
     /// <summary>
-    /// 「跟随系统外观」开关必须跟着 <see cref="UiTheme.Mode"/> 走 —— 而且要在**重复点击
+    /// 「跟随系统」按钮必须跟着 <see cref="UiTheme.Mode"/> 走 —— 而且要在**重复点击
     /// 侧栏「设置」**这条路径上就归位，不能等切页。
     /// 断的是同步结果：这条路径上若把主题同步塞进后台读（`Offload`），这里会当场失败。
     /// </summary>
@@ -48,16 +48,26 @@ internal static class UiRefreshSelfTest
 
         UiTheme.SetMode(ThemeMode.Auto);
         window.ShowPage("set");                     // 重复点当前项 ⇒ 刷新
-        if (ReadThemeAuto(view) != true) return "开着「跟随系统外观」时，刷新后开关没亮起";
+        if (ReadThemeAuto(view) != true) return "选着「跟随系统」时，刷新后按钮没亮起";
+        if (view.ThemeTag.Text != Loc.T("跟随系统"))
+            return "跟随系统时卡片标签与「外观」按钮描述不一致";
 
-        UiTheme.SetMode(ThemeMode.Light);           // 等价于侧栏那颗按钮切到白天
+        UiTheme.SetMode(ThemeMode.Light);           // 等价于顶栏那颗按钮切到日间
         window.ShowPage("set");
         if (ReadThemeAuto(view) != false)
-            return "切到白天（已退出跟随）后，重复点「设置」开关仍停在开启状态";
+            return "切到日间（已退出跟随）后，重复点「设置」按钮仍停在开启状态";
+        if (view.ThemeTag.Text != Loc.T("日间"))
+            return "日间模式下卡片标签没有跟「外观」按钮统一";
 
         UiTheme.SetMode(ThemeMode.Dark);
         window.ShowPage("set");
-        return ReadThemeAuto(view) == false ? null : "切回深色（已退出跟随）后开关没有关闭";
+        if (ReadThemeAuto(view) != false) return "切回夜间（已退出跟随）后按钮没有取消选中";
+        if (view.ThemeTag.Text != Loc.T("夜间"))
+            return "夜间模式下卡片标签没有跟「外观」按钮统一";
+        if (!Equals(window.FindName("AppearanceSwitch") is Button sw ? sw.ToolTip : null,
+                    Loc.T("切换夜间 / 日间")))
+            return "顶栏外观按钮提示与设置页「夜间 / 日间」描述不一致";
+        return null;
     }
 
     /// <summary>提示条是否已经建出来（＝「已刷新」那条至少弹过一次）。</summary>
@@ -335,6 +345,9 @@ internal static class UiRefreshSelfTest
                 window.UpdateLayout();
                 if (!performance.CpuStateBox.IsVisible || performance.CpuState.Text != Loc.T("TS 接管"))
                     throw new InvalidOperationException("未显示 TS 接管");
+                if (performance.CpuStateBox.ToolTip is not string tsTip ||
+                    !tsTip.Contains("ThrottleStop", StringComparison.Ordinal))
+                    throw new InvalidOperationException("TS 接管胶囊缺少悬停说明");
                 if (!EcBlockUi.GetShaded(panel) || !EcBlockUi.GetShaded(performance.CpuEntry) ||
                     !EcBlockUi.GetShaded(performance.CpuStateBox) || !EcBlockUi.GetShaded(performance.CpuRisk))
                     throw new InvalidOperationException("TS 接管后 CPU 配置未整卡置灰");
@@ -347,11 +360,13 @@ internal static class UiRefreshSelfTest
                     !EcBlockUi.GetShaded(performance.CpuStateBox) || !EcBlockUi.GetShaded(performance.CpuRisk) ||
                     !performance.CpuStateBox.IsVisible || performance.CpuState.Text != Loc.T("XTU 接管"))
                     throw new InvalidOperationException("XTU 接管后 CPU 配置未整卡置灰");
-                renderPower.Invoke(performance,[power with { TsRunning=false }]);
+                renderPower.Invoke(performance,[power with { TsRunning=false, VoltAvailable=true }]);
                 window.UpdateLayout();
                 if (!performance.CpuStateBox.IsVisible || performance.CpuState.Text == Loc.T("TS 接管") ||
                     performance.CpuState.Text == Loc.T("XTU 接管"))
                     throw new InvalidOperationException("TS 退出后胶囊未恢复状态");
+                if (!Equals(performance.CpuStateBox.ToolTip, performance.CpuState.Text))
+                    throw new InvalidOperationException("TS 退出后胶囊兜底悬停说明未恢复");
                 if (!EcBlockUi.GetShaded(panel) || !EcBlockUi.GetShaded(performance.CpuRisk) ||
                     EcBlockUi.GetShaded(performance.CpuEntry) || EcBlockUi.GetShaded(performance.CpuStateBox) ||
                     !performance.CpuCfgSwitch.IsEnabled)
@@ -511,13 +526,13 @@ internal static class UiRefreshSelfTest
                 UiTheme.SetMode(ThemeMode.Light);
                 var originalAccent = UiTheme.Accent;
                 var previousMode = UiTheme.Mode;
-                foreach (var preset in UiPalette.Presets)
+                foreach (var key in UiPalette.Presets.Select(p => p.Key).Append("#FF7A3D"))
                 foreach (var accentMode in new[] { ThemeMode.Dark, ThemeMode.Light })
                 {
                     UiTheme.SetMode(accentMode);
-                    UiTheme.SetAccent(preset);
-                    if (((SolidColorBrush)window.FindResource("AccBrush")).Color != UiTheme.Palette.WithAccent(preset).Acc)
-                        throw new InvalidOperationException($"主题色切换失败 {preset.Key}");
+                    UiTheme.SetAccent(key);
+                    if (((SolidColorBrush)window.FindResource("AccBrush")).Color != UiTheme.Palette.WithAccent(key).Acc)
+                        throw new InvalidOperationException($"主题色切换失败 {key}");
                 }
                 UiTheme.SetMode(previousMode);
                 UiTheme.SetAccent(originalAccent);
@@ -634,7 +649,7 @@ internal static class UiRefreshSelfTest
                 }
 
                 // 主题开关那条真实故障的回归（2026-10-24 用户报）：
-                // 开着「跟随系统外观」→ 用侧栏那颗按钮切到白天（= 退出跟随）→ 点「设置」，
+                // 选着「跟随系统」→ 用顶栏那颗按钮切到日间（= 退出跟随）→ 点「设置」，
                 // 开关必须当场关掉。原实现里这几项都是后台读，等回来要几百毫秒，
                 // 用户看到的就是"点了没反应"，只有切页（Loaded 重新触发）才归位。
                 if (fail is null) fail = ThemeAutoFollowsMode(window);
@@ -669,7 +684,7 @@ internal static class UiRefreshSelfTest
 
                 if (fail is null)
                     Console.WriteLine(Loc.T($"[refresh] 全部通过（{passed} 页各点两下：切过去 + 原地刷新；")
-                        + Loc.T("设置页「跟随系统外观」随模式当场归位）"));
+                        + Loc.T("设置页「跟随系统」按钮随模式当场归位）"));
             }
             catch (Exception ex)
             {

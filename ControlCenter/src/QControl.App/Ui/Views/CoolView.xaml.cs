@@ -547,7 +547,7 @@ public partial class CoolView : UserControl
             {
                 FanModeTag.Text = Loc.T("卡在 ") + stuck.Value.ToString(CultureInfo.InvariantCulture) + "%";
                 FanModeTag.ToolTip = Loc.T("EC 里还钉着我们写过的转速，它不会自己接管。")
-                    + Loc.T("要自动：把风扇切回「自动」（自定义风扇）；")
+                    + Loc.T("要自动：打开卡头的「自定义风扇」；")
                     + Loc.T("要 EC 原生自动：把「自定义风扇」打开再关掉（会重发交回命令：")
                     + Loc.T("清接管标志 0x0206 + 转速要求 0xFF），或睡眠唤醒 / 重启一次");
             }

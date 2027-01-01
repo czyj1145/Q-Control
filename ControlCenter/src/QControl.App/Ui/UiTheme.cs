@@ -103,21 +103,22 @@ internal static class UiTheme
         merged.Add(PaletteRes);
     }
 
-    internal static UiPalette.AccentPreset Accent { get; private set; } = UiPalette.Presets[0];
+    internal static string Accent { get; private set; } = AccentSpec.Default;
     internal static UiPalette EffectivePalette { get; private set; } = UiPalette.Dark;
 
-    internal static void SetAccent(UiPalette.AccentPreset preset)
+    internal static void SetAccent(string accent)
     {
-        if (Accent == preset) return;
-        Accent = preset;
-        Resolve(notify:false);
+        var next = AccentSpec.Normalize(accent);
+        if (Accent == next) return;
+        Accent = next;
+        Resolve(notify: false);
         Changed?.Invoke();
     }
 
     public static void Load(string? saved, bool rounded = false, string? accent = null)
     {
         Rounded = rounded;
-        Accent = UiPalette.Presets.FirstOrDefault(p => p.Key == accent) ?? UiPalette.Presets[0];
+        Accent = AccentSpec.Normalize(accent);
         Mode = ThemeIntent.Parse(saved);
         Resolve(notify: false);
     }

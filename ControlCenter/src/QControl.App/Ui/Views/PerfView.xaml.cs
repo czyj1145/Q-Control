@@ -1144,7 +1144,7 @@ public partial class PerfView : UserControl
 
         if (CpuState.Text != text) CpuState.Text = text;
         ConsoleLayout.SetStatus(CpuStateBox,CpuState,text == Loc.T("就绪"));
-        if ((string?)CpuStateBox.ToolTip != tip) CpuStateBox.ToolTip = tip;
+        ConsoleLayout.SetBadgeTip(CpuStateBox,tip);
     }
 
     // ================================================================ 屏幕亮度
@@ -1465,9 +1465,8 @@ public partial class PerfView : UserControl
         // 每秒都会走一趟：内容没变就别赋（赋 Text 会连带重排这一行）
         if (OcState.Text != text) OcState.Text = text;
         ConsoleLayout.SetStatus(OcStateBox,OcState,text == Loc.T("就绪"));
-        // ⚠️ 字符串要比**值**：OcOffReason 每次都新建一个内容相同的串，
-        //    用 ReferenceEquals 永远判不等 ⇒ 每秒白赋一次（这段注释原本就是这个意思）
-        if ((string?)OcStateBox.ToolTip != tip) OcStateBox.ToolTip = tip;
+        // 有专属说明挂说明，没有就恢复兜底绑定（显示胶囊自己的文字），别把绑定抹掉
+        ConsoleLayout.SetBadgeTip(OcStateBox,tip);
     }
 
     /// <summary>超频不可用时，右上角那个标签写什么、为什么（点不了的东西必须能问出原因）。</summary>
