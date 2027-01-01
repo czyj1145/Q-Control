@@ -529,13 +529,104 @@ internal sealed class AutomationDialog
 
     private string? CpuName(string key)
         => _cpuNames.TryGetValue(key, out var name) ? name : null;
-
     private void BuildEditor()
     {
         var draft = _editingDraft!;
         var form = new StackPanel { Margin = new Thickness(0, 4, 6, 0) };
-        void Row(FrameworkElement row) => form.Children.Add(row);
+        var ctl = new EditorControls();
+        AddNameAndTriggerRows(form, ctl, draft);
+        AddActionRows(form, ctl, draft);
+        AddExitRows(form, ctl, draft);
 
+        // 表单可滚动：动作多了以后小屏窗口里不能把底部的保存按钮顶出窗口
+        var formScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = false,
+            Margin = new Thickness(0, 0, 0, 0),
+            MaxHeight = Math.Clamp(_window.ActualHeight > 0 ? _window.ActualHeight - 250 : 480, 200, 640),
+            Content = form,
+        };
+        _root.Children.Add(formScroll);
+
+        var warning = Note("", warn: true);
+        warning.Visibility = Visibility.Collapsed;
+        _root.Children.Add(warning);
+        void ShowError(string message, TextBox? box = null)
+        {
+            warning.Text = message;
+            warning.Visibility = Visibility.Visible;
+            if (box is null) return;
+            box.Focus();
+            box.SelectAll();
+            box.BringIntoView();
+        }
+
+        var save = new Button { Content = Loc.T("保存规则"), Style = Style("DialogPrimaryButton"), IsDefault = true };
+        save.Click += async (_, _) =>
+        {
+            if (_busy) return;
+            draft.Name = ctl.Name.Text.Trim();
+            draft.Ac = (ctl.Ac.SelectedItem as ComboBoxItem)?.Tag as string ?? "any";
+            draft.Processes = AutomationDraft.SplitProcesses(ctl.Proc.Text);
+            draft.Foreground = AutomationDraft.SplitProcesses(ctl.Fg.Text);
+            draft.Mode = (ctl.Mode.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } m ? m : null;
+            draft.CpuConfig = (ctl.Cpu.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } c ? c : null;
+            draft.PowerPlan = (ctl.Plan.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } p
+                ? AutomationDraft.NormalizeGuid(p) : null;
+            draft.FanProfile = (ctl.Fan.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } f ? f : null;
+
+            if (ReadConditions(draft, ctl.BatteryMin.Text, ctl.BatteryMax.Text, ctl.CpuTemp.Text,
+                    ctl.GpuTemp.Text, ctl.Hold.Text) is { } failure)
+            {
+                var box = failure.Field switch
+                {
+                    NumericField.BatteryMin => ctl.BatteryMin,
+                    NumericField.BatteryMax => ctl.BatteryMax,
+                    NumericField.CpuTemp => ctl.CpuTemp,
+                    NumericField.GpuTemp => ctl.GpuTemp,
+                    _ => ctl.Hold,
+                };
+                ShowError(System.Windows.Automation.AutomationProperties.GetName(box) + " · " + failure.Error, box);
+                return;
+            }
+            draft.Restore = ctl.Restore.IsOn;
+
+            if (draft.Validate() is { } invalid)
+            {
+                ShowError(invalid, draft.Name.Length == 0 ? ctl.Name : null);
+                return;
+            }
+
+            var next = _drafts.Select(r => r.Clone()).ToList();
+            if (_editing < next.Count) next[_editing] = draft.Clone();
+            else next.Add(draft.Clone());
+
+            if (!await SaveConfigAsync(_state?.Enabled == true, next))
+            {
+                ShowError(_error ?? Loc.T("保存失败"));
+                return;
+            }
+            BackToList();
+        };
+        _root.Children.Add(Footer(Button(Loc.T("返回"), "DialogGhostButton", BackToList), save));
+    }
+
+    /// <summary>规则编辑表单里的控件引用，保存时统一回读。</summary>
+    private sealed class EditorControls
+    {
+        public TextBox Name = null!, Proc = null!, Fg = null!;
+        public TextBox BatteryMin = null!, BatteryMax = null!, CpuTemp = null!, GpuTemp = null!, Hold = null!;
+        public ComboBox Ac = null!, Mode = null!, Cpu = null!, Plan = null!, Fan = null!;
+        public SwitchButton Bright = null!, Restore = null!;
+        public Slider BrightSlider = null!;
+        public TextBlock BrightValue = null!;
+    }
+
+    private void AddNameAndTriggerRows(StackPanel form, EditorControls ctl, AutomationDraft draft)
+    {
+        void Row(FrameworkElement row) => form.Children.Add(row);
         // ---- 名称 ----
         var nameBox = Input(draft.Name, 220);
         nameBox.MaxLength = 80;
@@ -604,7 +695,20 @@ internal sealed class AutomationDialog
         System.Windows.Automation.AutomationProperties.SetName(fgBox, Loc.T("前台窗口"));
         Row(UiKit.MakeSetRow(_window, Icons.Window, Loc.T("前台窗口"),
             Loc.T("焦点窗口属于这些进程之一才触发（如 Game.exe）；留空不限"), fgBox).Root);
+        ctl.Name = nameBox;
+        ctl.Ac = acCombo;
+        ctl.BatteryMin = batteryMinBox;
+        ctl.BatteryMax = batteryMaxBox;
+        ctl.CpuTemp = cpuTempBox;
+        ctl.GpuTemp = gpuTempBox;
+        ctl.Hold = holdBox;
+        ctl.Proc = procBox;
+        ctl.Fg = fgBox;
+    }
 
+    private void AddActionRows(StackPanel form, EditorControls ctl, AutomationDraft draft)
+    {
+        void Row(FrameworkElement row) => form.Children.Add(row);
         // ---- 执行动作 ----
         Row(SectionTitle("执行动作"));
         Row(Hint("至少设置一项；条件不再满足时按「退出时恢复」还回"));
@@ -694,7 +798,18 @@ internal sealed class AutomationDialog
         Row(UiKit.MakeSetRow(_window, Icons.Fan, Loc.T("风扇曲线"),
             Loc.T("套用散热页对应性能模式保存的曲线，或交回 EC 固件自动调速（手动转速下不执行风扇动作）"),
             fanCombo).Root);
+        ctl.Mode = modeCombo;
+        ctl.Cpu = cpuCombo;
+        ctl.Bright = brightSwitch;
+        ctl.BrightSlider = brightSlider;
+        ctl.BrightValue = brightValue;
+        ctl.Plan = planCombo;
+        ctl.Fan = fanCombo;
+    }
 
+    private void AddExitRows(StackPanel form, EditorControls ctl, AutomationDraft draft)
+    {
+        void Row(FrameworkElement row) => form.Children.Add(row);
         // ---- 退出行为 ----
         Row(SectionTitle("退出行为"));
 
@@ -704,81 +819,9 @@ internal sealed class AutomationDialog
         System.Windows.Automation.AutomationProperties.SetName(restoreSwitch, Loc.T("退出时恢复"));
         Row(UiKit.MakeSetRow(_window, Icons.Refresh, Loc.T("退出时恢复"),
             Loc.T("条件不再满足时，恢复到切换前的模式、亮度等设置"), restoreSwitch).Root);
-
-        // 表单可滚动：动作多了以后小屏窗口里不能把底部的保存按钮顶出窗口
-        var formScroll = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Focusable = false,
-            Margin = new Thickness(0, 0, 0, 0),
-            MaxHeight = Math.Clamp(_window.ActualHeight > 0 ? _window.ActualHeight - 250 : 480, 200, 640),
-            Content = form,
-        };
-        _root.Children.Add(formScroll);
-
-        var warning = Note("", warn: true);
-        warning.Visibility = Visibility.Collapsed;
-        _root.Children.Add(warning);
-        void ShowError(string message, TextBox? box = null)
-        {
-            warning.Text = message;
-            warning.Visibility = Visibility.Visible;
-            if (box is null) return;
-            box.Focus();
-            box.SelectAll();
-            box.BringIntoView();
-        }
-
-        var save = new Button { Content = Loc.T("保存规则"), Style = Style("DialogPrimaryButton"), IsDefault = true };
-        save.Click += async (_, _) =>
-        {
-            if (_busy) return;
-            draft.Name = nameBox.Text.Trim();
-            draft.Ac = (acCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "any";
-            draft.Processes = AutomationDraft.SplitProcesses(procBox.Text);
-            draft.Foreground = AutomationDraft.SplitProcesses(fgBox.Text);
-            draft.Mode = (modeCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } m ? m : null;
-            draft.CpuConfig = (cpuCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } c ? c : null;
-            draft.PowerPlan = (planCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } p
-                ? AutomationDraft.NormalizeGuid(p) : null;
-            draft.FanProfile = (fanCombo.SelectedItem as ComboBoxItem)?.Tag as string is { Length: > 0 } f ? f : null;
-
-            if (ReadConditions(draft, batteryMinBox.Text, batteryMaxBox.Text, cpuTempBox.Text,
-                    gpuTempBox.Text, holdBox.Text) is { } failure)
-            {
-                var box = failure.Field switch
-                {
-                    NumericField.BatteryMin => batteryMinBox,
-                    NumericField.BatteryMax => batteryMaxBox,
-                    NumericField.CpuTemp => cpuTempBox,
-                    NumericField.GpuTemp => gpuTempBox,
-                    _ => holdBox,
-                };
-                ShowError(System.Windows.Automation.AutomationProperties.GetName(box) + " · " + failure.Error, box);
-                return;
-            }
-            draft.Restore = restoreSwitch.IsOn;
-
-            if (draft.Validate() is { } invalid)
-            {
-                ShowError(invalid, draft.Name.Length == 0 ? nameBox : null);
-                return;
-            }
-
-            var next = _drafts.Select(r => r.Clone()).ToList();
-            if (_editing < next.Count) next[_editing] = draft.Clone();
-            else next.Add(draft.Clone());
-
-            if (!await SaveConfigAsync(_state?.Enabled == true, next))
-            {
-                ShowError(_error ?? Loc.T("保存失败"));
-                return;
-            }
-            BackToList();
-        };
-        _root.Children.Add(Footer(Button(Loc.T("返回"), "DialogGhostButton", BackToList), save));
+        ctl.Restore = restoreSwitch;
     }
+
 
     // ================================================================ 写入
 
