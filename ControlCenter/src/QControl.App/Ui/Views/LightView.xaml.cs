@@ -97,6 +97,8 @@ public partial class LightView : UserControl
     private int _lastLevel = 2;          // 关灯前记住的档位，重新打开时恢复
     private bool _suppress;              // 渲染回写控件时不要触发写入
     private bool _busy;
+    private bool _acceptNextKeyboardEdit;
+    private string? _nextKeyboardMessage;
     private bool _autoOffSyncing;        // 下拉回写时不要触发写入（与 _suppress 分开：它只管 EC 那一组）
     private bool _autoOffBusy;
 
@@ -350,6 +352,11 @@ public partial class LightView : UserControl
             if (!EditingLive) body["level_explicit"] = true;
             if (force) body["force"] = true;
 
+            // 本次请求已带上滑块的最终值，不再让定时器补发一次。
+            if (_brightTarget is null && _lighting.Extras.Count == 0) _brightTimer?.Stop();
+            var submittedMode = _editMode;
+            _acceptNextKeyboardEdit = !force && !_syncBusy && _lighting.Extras.Count == 0;
+
             // 预览用已加载的分区。提交时在后台核对当前地址，机型档案变化时停止下发。
             var result = await Task.Run(() => addrs.SequenceEqual(_api.KbZoneAddrs)
                 ? _api.Post("/api/ec/backlight", body)
@@ -360,6 +367,12 @@ public partial class LightView : UserControl
 
             if (result.Ok)
             {
+                if (_nextKeyboardMessage is { } next && IsLoaded && _editMode == submittedMode &&
+                    _power && !_syncBusy && addrs.SequenceEqual(_lighting.Zones))
+                {
+                    _nextKeyboardMessage = null;
+                    return await ApplyAsync(next);
+                }
                 // 编辑的不是「键盘上现在这一档」⇒ 后端只落了档案、没写 EC（见 PostHandlers）。
                 // 文案必须说清楚，否则用户会以为"点了没反应"（2026-11-19 报的正是"应该不变"）。
                 if (result.Raw?["deferred"] is JsonValue dfv && dfv.TryGetValue<bool>(out var deferred) && deferred)
@@ -386,6 +399,8 @@ public partial class LightView : UserControl
         }
         finally
         {
+            _acceptNextKeyboardEdit = false;
+            _nextKeyboardMessage = null;
             _busy = false;
             ResetButton.IsEnabled = _power;
         }

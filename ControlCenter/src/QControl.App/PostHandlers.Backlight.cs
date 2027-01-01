@@ -117,7 +117,7 @@ internal static partial class PostHandlers
             var res2 = Guarded(() =>
             {
                 var z = st.Ec.SetBacklightZones(
-                    level, zones, effect, skipUnchanged: !force);
+                    level, zones, effect, skipUnchanged: !force, systemProduct: st.SystemProduct);
                 // 独立灯珠同一条规矩：颜色/档位/灯效没变的**一条都不发**
                 //（一次键盘调色原本要连发三条 0x0100，多出来的两条只是在挤 EC 的 LED 握手）。
                 st.ApplyExtraLights(extraBody, level, effect, force);

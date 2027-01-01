@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using QControl.Core.Devices;
 using QControl.Core.Ec;
+using QControl.Core.Lights;
 using QControl.Core.Model;
 using QControl.Core.Safety;
 using QControl.Hal.Sys;
@@ -2078,7 +2079,7 @@ public sealed class EcHal : IDisposable
     /// </summary>
     public JsonObject SetBacklightZones(int level, IEnumerable<(int Addr, int[] Rgb)> zones,
                                         int? effect = null, double? gap = null,
-                                        bool skipUnchanged = false)
+                                        bool skipUnchanged = false, string? systemProduct = null)
     {
         var list = zones.ToList();
         if (list.Count == 0)
@@ -2094,7 +2095,17 @@ public sealed class EcHal : IDisposable
         var trunk = list.Count > 1 && uniformColor is not null ? TrunkAddr : null;
 
         var work = new List<(int Addr, int[] Rgb)>();
-        if (trunk is { } trunkAddr)
+        var modeOnly = false;
+        if (skipUnchanged && trunk is null && list.Count == 3)
+        {
+            var device = _device();
+            lock (_ecZoneColor)
+                modeOnly = device.KbZones == 3 && BacklightEffectSwitch.CanUseRightZone(
+                    device.Id, systemProduct, lvl, eff, list, _ecZoneColor);
+        }
+        if (modeOnly)
+            work.Add(list.Single(z => z.Addr == 3));
+        else if (trunk is { } trunkAddr)
         {
             // 整条：要不要发，看三个地址的镜像是不是都已经等于这个颜色
             var packed = Pack(uniformColor!);
@@ -2157,6 +2168,10 @@ public sealed class EcHal : IDisposable
         {
             burst?.Dispose();
         }
+
+        // LED3 成功切换全局灯效后，三区各自的颜色保持不变。
+        if (modeOnly)
+            foreach (var (addr, c) in list) RememberZone(addr, c[0], c[1], c[2], lvl, eff);
 
         // 用整条地址写成功 ⇒ **每个分区**都变成这个颜色了，镜像要跟着更新，
         // 否则下一次调色会以为三个区还是旧色（多发一条整条命令，多闪一下）。

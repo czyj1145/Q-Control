@@ -68,7 +68,7 @@ public partial class LightView
 
     private void Effect_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy || _syncBusy) return;
+        if ((_busy && !_acceptNextKeyboardEdit) || _syncBusy) return;
         if (sender is not CardButton { Tag: long code }) return;
 
         // 色盘指着某颗独立灯珠 ⇒ 这次只改**那一颗**的灯效：
@@ -88,13 +88,19 @@ public partial class LightView
         _effect = code;
         SyncPreview();
         RenderEffectSelection();
-        _ = ApplyAsync(Loc.T($"灯效「{_effects.FirstOrDefault(x => x.Code == code).Name}」已下发"),
+        SubmitKeyboardEdit(Loc.T($"灯效「{_effects.FirstOrDefault(x => x.Code == code).Name}」已下发"),
             force: _lighting.Extras.Count > 0);
+    }
+
+    private void SubmitKeyboardEdit(string message, bool force = false)
+    {
+        if (!_busy) _ = ApplyAsync(message, force: force);
+        else if (_acceptNextKeyboardEdit && !force) _nextKeyboardMessage = message;
     }
 
     private void Pure_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
+        if (_busy && !_acceptNextKeyboardEdit) return;
         var match = _pures.FirstOrDefault(p => ReferenceEquals(p.Button, sender));
         if (match.Rgb is null) return;
         SetZoneColor(match.Rgb, commit: true);
@@ -175,10 +181,10 @@ public partial class LightView
         }
 
         PreviewColor(rgb,commit);
-        if (!commit || _busy) return;
+        if (!commit) return;
         // 联动关着时这是"只改一个区"—— EC 层会按颜色 diff 只发那一条，原厂就是这样直接变；
         // 联动开着时三个区都变了，一次三区连发。
-        _ = ApplyAsync(_syncAll
+        SubmitKeyboardEdit(_syncAll
             ? Loc.T($"神光同步为 {HexText.Text}")
             : _sync
                 ? Loc.T($"{_zones.Length} 个分区联动为 {HexText.Text}")
@@ -362,8 +368,8 @@ public partial class LightView
         if (EditingLive && _level > 0) _lastLevel = _level;
         _brightTarget = null;
 
-        // ⚠️ **立刻**占住"待确认"窗口，不能等 ApplyAsync（它 180ms 后才跑）。
-        //    这 180ms 里只要来一拍快照（500ms 一拍），Update() 就会把 _level 改回 EC 里的旧档位，
+        // ⚠️ **立刻**占住"待确认"窗口，不能等 ApplyAsync。
+        //    等待期间只要来一拍快照（500ms 一拍），Update() 就会把 _level 改回 EC 里的旧档位，
         //    滑块自己跳回 100%，随后那次写又用被改过的 _level 发出去 —— 实测就是
         //    「拨到 50% 会回弹成 100%」，而且还是**有时候**（看快照是否正好落在窗口里）。
         //    占住之后 Update() 会拿 _levelWant 覆盖显示，且**不会**改 _level。
@@ -375,12 +381,12 @@ public partial class LightView
 
     /// <summary>
     /// 拖滑块时不要每一格都下发（一条背光命令 ~46ms 且 0.2s 节流），
-    /// 停手 180ms 再写一次。用 DispatcherTimer 而不是 Task.Delay：它在 UI 线程上跑，
+    /// 停手 100ms 再写一次。用 DispatcherTimer 而不是 Task.Delay：它在 UI 线程上跑，
     /// 页面关掉后自然不再触发。
     /// </summary>
     private void ScheduleBrightWrite()
     {
-        _brightTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        _brightTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _brightTimer.Stop();
         _brightTimer.Tick -= BrightTimer_Tick;
         _brightTimer.Tick += BrightTimer_Tick;
