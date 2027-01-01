@@ -7,7 +7,7 @@ public class CrimsonPresetTests
 {
     [Theory]
     [InlineData("light", "#AE2634")]
-    [InlineData("dark", "#FF777C")]
+    [InlineData("dark", "#FF5147")]
     public void 朱砂红紧跟默认蓝且托盘与主界面同色(string mode, string ink)
     {
         Assert.Equal("default", UiPalette.Presets[0].Key);
