@@ -68,6 +68,41 @@ public class WallpaperStoreTests : IDisposable
     }
 
     [Fact]
+    public void 落键失败时旧图按原文件名保留()
+    {
+        var oldSrc = Path.Combine(_dir, "a.png");
+        File.WriteAllBytes(oldSrc, [0xAA, 0xBB]);
+        Assert.Null(WallpaperStore.Import(_dir, oldSrc).Error);
+        var newSrc = Path.Combine(_dir, "b.jpg");
+        File.WriteAllBytes(newSrc, [0xCC, 0xDD]);
+
+        var (name, error) = WallpaperStore.Import(_dir, newSrc, _ => "保存失败");
+
+        Assert.Null(name);
+        Assert.Equal("保存失败", error);
+        Assert.Equal([0xAA, 0xBB], File.ReadAllBytes(Path.Combine(StateDir, "wallpaper.png")));
+        Assert.False(File.Exists(Path.Combine(StateDir, "wallpaper.jpg")));
+        // 临时文件与备份都清理干净，state\ 里不堆孤儿
+        Assert.Single(Directory.EnumerateFiles(StateDir));
+    }
+
+    [Fact]
+    public void 选中当前背景图文件本身不会把它删掉()
+    {
+        var src = Path.Combine(_dir, "a.png");
+        File.WriteAllBytes(src, [0xAA, 0xBB]);
+        Assert.Null(WallpaperStore.Import(_dir, src).Error);
+        var current = Path.Combine(StateDir, "wallpaper.png");
+
+        var (name, error) = WallpaperStore.Import(_dir, current);
+
+        Assert.Null(error);
+        Assert.Equal("wallpaper.png", name);
+        Assert.Equal([0xAA, 0xBB], File.ReadAllBytes(current));
+        Assert.Single(Directory.EnumerateFiles(StateDir));
+    }
+
+    [Fact]
     public void 配置里的路径注入读不出来()
     {
         Assert.Null(WallpaperStore.Resolve(_dir, @"C:\Windows\win.ini"));

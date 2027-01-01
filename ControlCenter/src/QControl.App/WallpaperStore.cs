@@ -35,10 +35,17 @@ internal static class WallpaperStore
     }
 
     /// <summary>
-    /// 导入一张背景图：校验后缀与大小 → 拷进 <c>state\</c> → 返回要落盘的文件名。
-    /// 落键由调用方做（要过 ModelStore 的坏文件拒写保护）。error 非 null 表示没导入。
+    /// 导入一张背景图：校验后缀与大小 → 先拷到临时文件 → 调 <paramref name="commit"/>
+    /// 落键（由调用方过 ModelStore 的坏文件拒写保护）→ 成功后才替换 <c>state\</c> 里的旧图。
+    /// <para>
+    /// 顺序不能反：早先先删旧图再拷新图，拷贝失败 / 写键失败 / 用户选的就是当前
+    /// <c>state\wallpaper.*</c> 时，旧背景会被删掉而配置还指着它，界面直接丢图。
+    /// 现在任何一步失败都保留旧图，落键失败还会把旧图按原文件名放回。
+    /// </para>
+    /// error 非 null 表示没导入（旧背景没动）。
     /// </summary>
-    public static (string? Name, string? Error) Import(string cfgDir, string sourcePath)
+    public static (string? Name, string? Error) Import(string cfgDir, string sourcePath,
+        Func<string, string?>? commit = null)
     {
         try
         {
@@ -49,20 +56,76 @@ internal static class WallpaperStore
 
             var stateDir = Path.Combine(cfgDir, "state");
             Directory.CreateDirectory(stateDir);
-            DeleteAll(stateDir);
             var name = "wallpaper" + ext;
             var dest = Path.Combine(stateDir, name);
-            // 上一张图可能还在被界面解码（文件句柄短暂未放），重试几次再认输
-            for (var attempt = 0; ; attempt++)
+            var staging = Path.Combine(stateDir, ".import-" + Guid.NewGuid().ToString("N") + ext);
+            var oldPath = Directory.EnumerateFiles(stateDir, "wallpaper.*").FirstOrDefault();
+            var backup = oldPath is null ? null
+                : Path.Combine(stateDir, ".backup-" + Guid.NewGuid().ToString("N") + Path.GetExtension(oldPath));
+            void Rollback()
             {
-                try { File.Copy(sourcePath, dest, overwrite: true); break; }
-                catch (IOException) when (attempt < 3) { Thread.Sleep(150); }
+                // 旧图按原文件名放回（AppState 同时把内存/配置键恢复成旧值）
+                TryDelete(dest);
+                if (backup is not null && oldPath is not null)
+                    try { File.Copy(backup, oldPath, overwrite: true); }
+                    catch { /* 被占用就留着，下次清理再试 */ }
             }
-            return (name, null);
+
+            try
+            {
+                // 上一张图可能还在被界面解码（文件句柄短暂未放），重试几次再认输
+                CopyRetry(sourcePath, staging);
+                if (backup is not null && oldPath is not null)
+                    File.Copy(oldPath, backup, overwrite: true);
+
+                DeleteAll(stateDir);
+                MoveRetry(staging, dest);
+
+                var commitError = commit?.Invoke(name);
+                if (commitError is { Length: > 0 })
+                {
+                    Rollback();
+                    return (null, commitError);
+                }
+                return (name, null);
+            }
+            catch (Exception e)
+            {
+                Rollback();
+                return (null, Loc.T("导入失败：") + e.Message);
+            }
+            finally
+            {
+                TryDelete(staging);
+                if (backup is not null) TryDelete(backup);
+            }
         }
         catch (Exception e)
         {
             return (null, Loc.T("导入失败：") + e.Message);
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { /* 被占用就留着 */ }
+    }
+
+    private static void CopyRetry(string src, string dest)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { File.Copy(src, dest, overwrite: true); return; }
+            catch (IOException) when (attempt < 3) { Thread.Sleep(150); }
+        }
+    }
+
+    private static void MoveRetry(string src, string dest)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { File.Move(src, dest, overwrite: true); return; }
+            catch (IOException) when (attempt < 3) { Thread.Sleep(150); }
         }
     }
 

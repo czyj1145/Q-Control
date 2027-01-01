@@ -20,11 +20,18 @@ public sealed partial class AppState
     public string? ImportWallpaper(string sourcePath)
     {
         if (_cfgDir is not { Length: > 0 }) return Loc.T("配置目录不可用，背景图没有保存");
-        var (name, error) = WallpaperStore.Import(_cfgDir, sourcePath);
-        if (error is { Length: > 0 }) return error;
-        // 拷贝成功但落键失败（model.json 坏文件拒写）：如实报错，别让界面说"已设置"
-        var r = _model.Set(["ui", "wallpaper"], JsonValue.Create(name));
-        return r.Ok ? null : r.Error ?? Loc.T("保存失败");
+        // 落键回调交给 Import：model.json 坏文件拒写时由它把旧图按原文件名放回，
+        // 不会先把旧图删掉再报"保存失败"。
+        var previous = Str(_model.Get("ui", "wallpaper")) ?? "";
+        var (_, error) = WallpaperStore.Import(_cfgDir, sourcePath, name =>
+        {
+            var r = _model.Set(["ui", "wallpaper"], JsonValue.Create(name));
+            if (r.Ok) return null;
+            // ModelStore.Set 在 Save 失败前已经改了内存值：把内存还原，别让界面读到新名字
+            _model.Set(["ui", "wallpaper"], JsonValue.Create(previous));
+            return r.Error ?? Loc.T("保存失败");
+        });
+        return error;
     }
 
     /// <summary>处理 /api/app/settings 的 <c>wallpaper_clear</c> 字段（恢复默认背景）。返回 null = 成功。</summary>
