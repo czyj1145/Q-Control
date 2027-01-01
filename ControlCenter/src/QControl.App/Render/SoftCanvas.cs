@@ -267,34 +267,6 @@ internal sealed class SoftCanvas
         }
     }
 
-    /// <summary>竖向渐变实心圆（top→bottom，直通色）。托盘图标的圆环用。</summary>
-    public void FillEllipseGradient(PointF center, float radius,
-                                    (byte R, byte G, byte B, byte A) top,
-                                    (byte R, byte G, byte B, byte A) bottom)
-    {
-        var top0 = Math.Max(0, (int)MathF.Floor(center.Y - radius));
-        var bottom0 = Math.Min(Height - 1, (int)MathF.Ceiling(center.Y + radius));
-        var left0 = Math.Max(0, (int)MathF.Floor(center.X - radius));
-        var right0 = Math.Min(Width - 1, (int)MathF.Ceiling(center.X + radius));
-        var span = bottom0 - top0 <= 0 ? 1f : bottom0 - top0;
-
-        for (var py = top0; py <= bottom0; py++)
-        {
-            var t = Math.Clamp((py - top0) / span, 0f, 1f);
-            var r = (byte)MathF.Round(top.R + (bottom.R - top.R) * t);
-            var g = (byte)MathF.Round(top.G + (bottom.G - top.G) * t);
-            var bl = (byte)MathF.Round(top.B + (bottom.B - top.B) * t);
-            var al = (byte)MathF.Round(top.A + (bottom.A - top.A) * t);
-            for (var px = left0; px <= right0; px++)
-            {
-                var d = MathF.Sqrt(Sq(px + 0.5f - center.X) + Sq(py + 0.5f - center.Y)) - radius;
-                var c = Math.Clamp(0.5f - d, 0f, 1f);
-                if (c <= 0f) continue;
-                BlendPixel(px, py, r, g, bl, al, c);
-            }
-        }
-    }
-
     // ================================================================ 字形
 
     /// <summary>

@@ -102,9 +102,6 @@ internal static class MissingContract
         return body;
     }
 
-    /// <summary>这个端点有没有缺测契约（供自检遍历所有 GET 端点核对覆盖）。</summary>
-    public static bool Covers(string path) => Dtos.ContainsKey(path) || HandWritten.ContainsKey(path);
-
     /// <summary>有 DTO 契约的端点数（自检报告用）。</summary>
     public static int ContractCount => Dtos.Count;
 
