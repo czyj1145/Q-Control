@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """从 Core/Localization/en.json 生成 Shared/UiLocData.gz（引导器与安装器共用的本地化数据）。
 
-只收 QControl.Boot / QControl.Setup 源码里实际出现的文案（UiLoc.T 的字符串/内插字面量、
-XAML 的 {loc:T ...}）：这两个 exe 用不到主程序的其余界面文案，全量装进来会让它们各多几百 KB。
+只收 QControl.Boot / QControl.Setup（含 csproj 链接进来的 src/Shared 源文件）里实际出现的文案
+（UiLoc.T 的字符串/内插字面量、UiLoc.TKey 稳定键、XAML 的 {loc:T ...}）：这两个 exe 用不到
+主程序的其余界面文案，全量装进来会让它们各多几百 KB。
 数据以 UTF-8 压缩存放，运行时由 UiLoc.cs 从程序集资源 QControl.Shared.UiLocData.gz 读取。
 
 用法（在仓库任意目录）：
@@ -118,35 +119,52 @@ def template_regex(tpl):
     return re.compile("".join(out), re.DOTALL)
 
 
+def linked_shared_sources():
+    """从两个 csproj 的 <Compile Include="..\\Shared\\*.cs"> 里解析实际编译进来的共享源文件。"""
+    links = set()
+    for project in PROJECTS:
+        csproj = os.path.join(SRC, project, project + ".csproj")
+        src = open(csproj, encoding="utf-8-sig").read()
+        for m in re.finditer(r'Include="[^"]*\\Shared\\([^"]+\.cs)"', src):
+            links.add(m.group(1))
+    return sorted(os.path.join(SRC, "Shared", rel) for rel in links)
+
+
 def collect_used():
-    """扫描 Boot / Setup 源码，返回 (候选文案, 用到的稳定键, UiLoc.T 非字面量调用数)。"""
+    """扫描 Boot / Setup（含链接进来的 Shared 源文件），返回 (候选文案, 用到的稳定键, UiLoc.T 非字面量调用数)。"""
     texts, keys, non_literal = set(), set(), 0
+    sources = []
     for project in PROJECTS:
         for root, _, files in os.walk(os.path.join(SRC, project)):
             if any(part in ("bin", "obj", "_tmp") for part in root.split(os.sep)):
                 continue
             for name in files:
-                path = os.path.join(root, name)
-                if name.endswith(".cs"):
-                    src = open(path, encoding="utf-8-sig").read()
-                    for m in re.finditer(r"UiLoc\.T\(\s*", src):
-                        inner = []
-                        got = read_cs_string(src, m.end(), inner)
-                        if got is None:
-                            non_literal += 1
-                        else:
-                            texts.add(got[0])
-                            texts.update(inner)
-                elif name.endswith(".xaml"):
-                    src = open(path, encoding="utf-8-sig").read()
-                    for m in re.finditer(r"\{loc:T(?:\s+([^}]*))?\}", src):
-                        value = (m.group(1) or "").strip()
-                        if not value:
-                            continue
-                        if re.fullmatch(r"X\d+", value):
-                            keys.add(value)
-                        else:
-                            texts.add(html.unescape(value))
+                sources.append(os.path.join(root, name))
+    sources += linked_shared_sources()
+    for path in sources:
+        name = os.path.basename(path)
+        if name.endswith(".cs"):
+            src = open(path, encoding="utf-8-sig").read()
+            for m in re.finditer(r"UiLoc\.T\(\s*", src):
+                inner = []
+                got = read_cs_string(src, m.end(), inner)
+                if got is None:
+                    non_literal += 1
+                else:
+                    texts.add(got[0])
+                    texts.update(inner)
+            for m in re.finditer(r'UiLoc\.TKey\(\s*"([^"]+)"', src):
+                keys.add(m.group(1))
+        elif name.endswith(".xaml"):
+            src = open(path, encoding="utf-8-sig").read()
+            for m in re.finditer(r"\{loc:T(?:\s+([^}]*))?\}", src):
+                value = (m.group(1) or "").strip()
+                if not value:
+                    continue
+                if re.fullmatch(r"X\d+", value):
+                    keys.add(value)
+                else:
+                    texts.add(html.unescape(value))
     return texts, keys, non_literal
 
 
