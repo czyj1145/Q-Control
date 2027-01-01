@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using QControl.Core.Devices;
+using QControl.Core.Display;
 using QControl.Core.Ec;
 using QControl.Core.FanCurve;
 using QControl.App.HotKey;
@@ -972,6 +973,7 @@ public sealed partial class AppState
             ["available"] = available,
             ["admin_hint"] = _ec.IsAdmin(),
             ["cap"] = cap,
+            ["conflict"] = GpuOcConflictName(),
             ["status"] = Nvml.Status(),
             ["limits"] = limits,
             // 「重启后自动应用」的现状（见 AppState.GpuOc.cs）：界面那颗开关只认这里
@@ -991,6 +993,12 @@ public sealed partial class AppState
     /// </summary>
     public JsonObject ApplyGpuOc(JsonObject body)
     {
+        // 包括 0/0 在内的任何写入都先查单主人：小飞机在跑时点「应用」/「复位」，
+        // 不能再把 NVML 的时钟偏移写一遍（即便我们读不到它的曲线，写 0 也可能顶掉它）。
+        var conflict = GpuOcConflictName();
+        if (conflict is not null)
+            return new JsonObject { ["ok"] = false, ["conflict"] = conflict, ["error"] = GpuOcConflict.Message(conflict) };
+
         var core = Num(body["core"]);
         var mem = Num(body["mem"]);
         if (core is null && mem is null)
@@ -1028,6 +1036,10 @@ public sealed partial class AppState
     /// </summary>
     public JsonObject ResetGpuOc()
     {
+        var conflict = GpuOcConflictName();
+        if (conflict is not null)
+            return new JsonObject { ["ok"] = false, ["conflict"] = conflict, ["error"] = GpuOcConflict.Message(conflict) };
+
         var res = Nvml.Reset();
         if (res["ok"] is JsonValue v && v.TryGetValue<bool>(out var ok) && ok)
         {

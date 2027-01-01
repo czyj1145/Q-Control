@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using QControl.Core.Display;
 using QControl.Hal.Nvml;
+using QControl.Hal.Sys;
 
 namespace QControl.App;
 
@@ -26,6 +27,13 @@ public sealed partial class AppState
 {
     /// <summary>`presets` 下这一节的键名（与 `presets.cpu` 同级）。</summary>
     private const string GpuOcPresetKey = "gpu_oc";
+
+    /// <summary>
+    /// 当前有没有第三方超频工具在跑（返回真实大小写的进程名，逗号拼接；无则 null）。
+    /// 用 Toolhelp 快照，不创建进程句柄；每次检查都是现场，不缓存。
+    /// </summary>
+    internal static string? GpuOcConflictName()
+        => GpuOcConflict.Join(ProcessMatch.Scan(GpuOcConflict.KnownTools));
 
     /// <summary>重放单飞：开机与唤醒那几条延迟任务可能撞在一起。</summary>
     private int _gpuOcReplayBusy;
@@ -66,6 +74,21 @@ public sealed partial class AppState
             SaveGpuOcPreset(false, GpuOcAutoPref.Core, GpuOcAutoPref.Mem);
             Console.WriteLine(Loc.T("[gpu-oc] 已关闭「重启后自动应用」：开机 / 唤醒不再写驱动"));
             return new JsonObject { ["ok"] = true, ["enabled"] = false, ["applied"] = false };
+        }
+
+        // 第三方超频工具在跑时不开：否则一旦记住了非零值，开机 / 唤醒重放会写驱动，
+        // 把对方的超频顶掉（哪怕这次打开只是 0/0，也会留下以后改值即冲突的隐患）。
+        var conflict = GpuOcConflictName();
+        if (conflict is not null)
+        {
+            Console.WriteLine(Loc.T("[gpu-oc] 开启「重启后自动应用」被拦：") + GpuOcConflict.Message(conflict));
+            return new JsonObject
+            {
+                ["ok"] = false,
+                ["enabled"] = false,
+                ["conflict"] = conflict,
+                ["error"] = GpuOcConflict.Message(conflict),
+            };
         }
 
         // 用户明确重新打开 ⇒ 本次的"崩溃降级"标记与提示一起作废：
@@ -244,6 +267,15 @@ public sealed partial class AppState
                 // 看护线程（quiet）连"已经是这组值"也不打 —— 那是它的常态。
                 if (cfg.Enabled && !quiet) Console.WriteLine(Loc.T($"[gpu-oc] {why}跳过：{plan.Why}"));
                 return new JsonObject { ["ok"] = true, ["applied"] = false, ["why"] = plan.Why };
+            }
+
+            // 真要写驱动了才查冲突：0/0 的 noop 不该被报成"被第三方拦住"。
+            var conflict = GpuOcConflictName();
+            if (conflict is not null)
+            {
+                var whyConflict = GpuOcConflict.Message(conflict);
+                if (!quiet) Console.WriteLine(Loc.T($"[gpu-oc] {why}跳过：") + whyConflict);
+                return new JsonObject { ["ok"] = true, ["applied"] = false, ["why"] = whyConflict };
             }
 
             var res = Nvml.Apply(NvmlOc.EffToRaw("core", plan.Core), NvmlOc.EffToRaw("mem", plan.Mem));

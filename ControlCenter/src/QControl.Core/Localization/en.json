@@ -3867,7 +3867,10 @@
     "[ec] 交回后读接管标志失败（沿用写命令结果）：": "[ec] failed to read the fan control flag after release (using the write result): ",
     "[ec] 交回后回读接管标志仍立着：EC 未确认交回，保留占用租约待恢复": "[ec] fan control flag is still set after release: EC did not confirm hand-back; keeping the fan lease for recovery",
     "[fan-agent] 交回后回读未确认接管标志已清零：": "[fan-agent] hand-back did not confirm the control flag was cleared: ",
-    "[fancurve] 残留占用交回后回读未确认，保留租约下次再试": "[fancurve] hand-back of the stale fan lease was not confirmed by read-back; keeping the lease to retry next time"
+    "[fancurve] 残留占用交回后回读未确认，保留租约下次再试": "[fancurve] hand-back of the stale fan lease was not confirmed by read-back; keeping the lease to retry next time",
+    "第三方接管": "External OC tool",
+    "检测到外部显卡超频工具正在运行（": "External GPU overclocking tool detected (",
+    "）：它可能同时改写显卡时钟偏移，已暂停写入；退出后自动恢复。": "): it may overwrite GPU clock offsets at the same time; writes paused and will resume automatically after it exits."
   },
   "keys": {
     "X0001": [

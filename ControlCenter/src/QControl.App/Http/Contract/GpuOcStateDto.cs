@@ -49,6 +49,8 @@ public sealed class GpuOcStateDto
     [JsonPropertyName("auto")] public GpuOcStateAutoDto? Auto { get; init; }
     [JsonPropertyName("available")] public bool? Available { get; init; }
     [JsonPropertyName("cap")] public GpuOcStateCapDto? Cap { get; init; }
+    /// <summary>正在运行、可能接管显卡超频的第三方工具（真实大小写进程名）；null = 无。</summary>
+    [JsonPropertyName("conflict")] public string? Conflict { get; init; }
     [JsonPropertyName("limits")] public GpuOcStateLimitsDto? Limits { get; init; }
     [JsonPropertyName("ok")] public bool? Ok { get; init; }
     [JsonPropertyName("status")] public GpuOcStateStatusDto? Status { get; init; }
