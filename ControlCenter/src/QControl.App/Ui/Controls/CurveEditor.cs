@@ -285,9 +285,9 @@ internal sealed class CurveEditor : FrameworkElement
             var dragging = i == _drag;
             var brush = dragging ? dragColor : point;
             var at = new Point(XOf(a, _points[i].T), YOf(a, _points[i].D));
-            dc.DrawEllipse(brush, null, at, dragging ? 6 : 4, dragging ? 6 : 4);
+            DrawMarker(dc, brush, null, at, dragging ? 6 : 4);
             if (i == _selected && IsKeyboardFocused)
-                dc.DrawEllipse(null, new Pen(line, 1.5), at, 8, 8);
+                DrawMarker(dc, null, new Pen(line, 1.5), at, 8);
         }
 
         DrawTempCross(dc, a, temp, dpi);
@@ -321,6 +321,14 @@ internal sealed class CurveEditor : FrameworkElement
     }
 
     /// <summary>当前温度竖虚线 + 交点（运行中取实测占空比，否则取曲线插值）。</summary>
+    internal static void DrawMarker(DrawingContext dc, Brush? fill, Pen? pen, Point center, double radius)
+    {
+        if (UiTheme.Rounded)
+            dc.DrawEllipse(fill, pen, center, radius, radius);
+        else
+            dc.DrawRectangle(fill, pen, new Rect(center.X - radius, center.Y - radius, 2 * radius, 2 * radius));
+    }
+
     private void DrawTempCross(DrawingContext dc,
                                in Plot a,
                                Brush temp, double dpi)
@@ -331,7 +339,7 @@ internal sealed class CurveEditor : FrameworkElement
         dc.DrawLine(pen, new Point(x, a.Y0), new Point(x, a.Y1));
 
         var d = _running && _dutyNow is { } now ? now : DutyAt(t);
-        dc.DrawEllipse(temp, null, new Point(x, YOf(a, d)), 3.5, 3.5);
+        DrawMarker(dc, temp, null, new Point(x, YOf(a, d)), 3.5);
     }
 
     private int DutyAt(double t)

@@ -504,63 +504,7 @@
   <Style x:Key="RangeSlider" TargetType="Slider">
     <Setter Property="Focusable" Value="False"/>
     <Setter Property="Height" Value="18"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="Slider">
-          <Grid VerticalAlignment="Center">
-            <Border Height="4" CornerRadius="2" VerticalAlignment="Center"
-                    Background="{DynamicResource SliderTrackBrush}"/>
-            <Track x:Name="PART_Track">
-              <Track.DecreaseRepeatButton>
-                <RepeatButton Command="Slider.DecreaseLarge" Focusable="False" Opacity="0">
-                  <RepeatButton.Template>
-                    <ControlTemplate TargetType="RepeatButton">
-                      <Border Background="Transparent"/>
-                    </ControlTemplate>
-                  </RepeatButton.Template>
-                </RepeatButton>
-              </Track.DecreaseRepeatButton>
-              <Track.IncreaseRepeatButton>
-                <RepeatButton Command="Slider.IncreaseLarge" Focusable="False" Opacity="0">
-                  <RepeatButton.Template>
-                    <ControlTemplate TargetType="RepeatButton">
-                      <Border Background="Transparent"/>
-                    </ControlTemplate>
-                  </RepeatButton.Template>
-                </RepeatButton>
-              </Track.IncreaseRepeatButton>
-              <Track.Thumb>
-                <Thumb Width="15" Height="15">
-                  <Thumb.Template>
-                    <ControlTemplate TargetType="Thumb">
-                      <Grid>
-                        <!-- 辉光：只有一个滑块拇指，一层静态 Effect 不心疼（卡片阴影那种批量上才会掉帧） -->
-                        <Ellipse Fill="{DynamicResource AccBrush}">
-                          <Ellipse.Effect>
-                            <DropShadowEffect Color="{DynamicResource AccColor}"
-                                              BlurRadius="10" ShadowDepth="0" Opacity="0.55"/>
-                          </Ellipse.Effect>
-                        </Ellipse>
-                      </Grid>
-                    </ControlTemplate>
-                  </Thumb.Template>
-                </Thumb>
-              </Track.Thumb>
-            </Track>
-          </Grid>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsEnabled" Value="False">
-              <Setter Property="Opacity" Value="0.45"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-    <Style.Triggers>
-      <DataTrigger Binding="{Binding UseConsoleStyles, RelativeSource={RelativeSource AncestorType={x:Type ui:MainWindow}}}" Value="True">
-        <Setter Property="Template" Value="{StaticResource ConsoleRange}"/>
-      </DataTrigger>
-    </Style.Triggers>
+    <Setter Property="Template" Value="{StaticResource ConsoleRange}"/>
   </Style>
 
   <!-- ===================== 提示条（toast） ===================== -->
@@ -1033,7 +977,7 @@
   <CornerRadius x:Key="SelectItemRadius">7</CornerRadius>
   <DataTemplate x:Key="AccentOptionTemplate">
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-      <Border Width="22" Height="14" CornerRadius="4" Margin="0,0,7,0"
+      <Border Width="22" Height="14" CornerRadius="{DynamicResource SmallRadius}" Margin="0,0,7,0"
               BorderThickness="1" BorderBrush="{DynamicResource LineHoverBrush}" Background="{Binding Swatch}"/>
       <TextBlock x:Name="OptionLabel" Text="{Binding Label}" VerticalAlignment="Center"/>
     </StackPanel>

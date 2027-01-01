@@ -84,9 +84,21 @@ internal static class UiRefreshSelfTest
     }
 
     // 模板内的 Border 不在逻辑树里，切换布局后检查实际显示的控件。
+    private static void CheckCurveMarker()
+    {
+        var drawing = new DrawingGroup();
+        using (var dc = drawing.Open())
+            Controls.CurveEditor.DrawMarker(dc, Brushes.Black, null, new Point(4, 4), 4);
+        var shape = ((GeometryDrawing)drawing.Children[0]).Geometry;
+        if (UiTheme.Rounded ? shape is not EllipseGeometry : shape is not RectangleGeometry)
+            throw new InvalidOperationException("曲线点位未跟随界面风格");
+    }
+
     private static void CheckConsoleEdges(DependencyObject node, string page)
     {
         if (node is UIElement { IsVisible: false }) return;
+        if (node is Slider slider && slider.Template != slider.FindResource("ConsoleRange"))
+            throw new InvalidOperationException($"{page} 滑块未使用共享风格模板");
         if (node is StackPanel { Name: "PreferenceGroups" } groups)
         {
             var cards = groups.Children.OfType<Border>().ToArray();
@@ -587,6 +599,7 @@ internal static class UiRefreshSelfTest
                     CheckConsoleReadings(window);
                     UiTheme.SetRounded(true);
                     window.UpdateLayout();
+                    CheckCurveMarker();
                     CheckConsoleEdges(window.PageHost,key);
                     foreach (var about in PageControls(window.PageHost).OfType<AboutView>())
                     {
@@ -599,10 +612,24 @@ internal static class UiRefreshSelfTest
                         throw new InvalidOperationException($"{key} 切换圆润风格后重建了页面");
                     UiTheme.SetRounded(false);
                     window.UpdateLayout();
+                    CheckCurveMarker();
                     CheckConsoleEdges(window.PageHost,key);
                     if (!window.ConsoleRail.IsVisible)
                         throw new InvalidOperationException($"导航栏不可见 {key}");
                     passed++;
+                }
+
+                // 在设置页切换时，其他页已脱离可视树。重新挂载后也必须使用当前风格。
+                foreach (var rounded in new[] { true, false })
+                {
+                    window.ShowPage("set");
+                    UiTheme.SetRounded(rounded);
+                    foreach (var key in Pages)
+                    {
+                        window.ShowPage(key);
+                        window.UpdateLayout();
+                        CheckConsoleEdges(window.PageHost, key);
+                    }
                 }
 
                 // 主题开关那条真实故障的回归（2026-10-24 用户报）：

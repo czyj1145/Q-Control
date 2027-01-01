@@ -99,7 +99,7 @@ internal sealed class TrayIcon : IDisposable
     /// <summary>Win 键锁的**实际**状态（钩子装着没有），不是配置里写的值。</summary>
     private readonly Func<bool> _winKeyLocked;
     private readonly Func<bool, (bool Ok, string Detail)> _setWinKeyLock;
-    private readonly Func<string?> _themeToken;
+    private readonly Func<TrayPalette> _menuPalette;
     private readonly TrayMenu _menu = new();
 
     /// <summary>
@@ -132,7 +132,7 @@ internal sealed class TrayIcon : IDisposable
                      Func<bool, (bool Ok, string Detail)> setAutostart,
                      Func<bool> winKeyLocked,
                      Func<bool, (bool Ok, string Detail)> setWinKeyLock,
-                     Func<string?> themeToken,
+                     Func<TrayPalette> menuPalette,
                      Action? onShutdown,
                      Action? onResume)
     {
@@ -141,7 +141,7 @@ internal sealed class TrayIcon : IDisposable
         _setAutostart = setAutostart;
         _winKeyLocked = winKeyLocked;
         _setWinKeyLock = setWinKeyLock;
-        _themeToken = themeToken;
+        _menuPalette = menuPalette;
         _onShutdown = onShutdown;
         _onResume = onResume;
     }
@@ -164,14 +164,14 @@ internal sealed class TrayIcon : IDisposable
     /// 上等着）。返回 null = 起不来（无交互桌面 / 远程会话 / 窗口类异常）——
     /// 调用方记一条警告继续跑，**绝不因为托盘失败就不开后端**。
     ///
-    /// <paramref name="themeToken"/> = 现读 <c>presets.ui.theme</c> 的委托（每次弹菜单才读，
+    /// <paramref name="menuPalette"/> = 现读 <c>presets.ui.theme</c> 的委托（每次弹菜单才读，
     /// 切完主题立刻生效，不需要谁推送）。读失败/给 null 都算暗色。
     /// </summary>
     public static TrayIcon? Start(Action onOpen, Action onQuit,
                                   Func<bool, (bool Ok, string Detail)> setAutostart,
                                   Func<bool> winKeyLocked,
                                   Func<bool, (bool Ok, string Detail)> setWinKeyLock,
-                                  Func<string?> themeToken,
+                                  Func<TrayPalette> menuPalette,
                                   out string? error,
                                   Action? onShutdown = null,
                                   Action? onResume = null)
@@ -190,7 +190,7 @@ internal sealed class TrayIcon : IDisposable
         {
             try
             {
-                created = new TrayIcon(onOpen, onQuit, setAutostart, winKeyLocked, setWinKeyLock, themeToken, onShutdown, onResume);
+                created = new TrayIcon(onOpen, onQuit, setAutostart, winKeyLocked, setWinKeyLock, menuPalette, onShutdown, onResume);
                 if (!created.CreateWindowAndIcon())
                 {
                     // 建不起来：把原因带出去，线程直接结束（没有消息循环要收）
@@ -521,7 +521,7 @@ internal sealed class TrayIcon : IDisposable
     /// <summary>此刻该用哪套菜单配色（暗/亮）。读失败一律当暗色，不让它耽误弹菜单。</summary>
     private TrayPalette CurrentPalette()
     {
-        try { return TrayPalette.Resolve(_themeToken()); }
+        try { return _menuPalette(); }
         catch { return TrayPalette.Dark; }
     }
 

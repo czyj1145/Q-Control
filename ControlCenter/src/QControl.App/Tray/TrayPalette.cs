@@ -14,6 +14,8 @@ namespace QControl.App.Tray;
 internal sealed record TrayPalette(
     Rgb BgTop, Rgb BgBottom, Rgb Line, Rgb Txt, Rgb Acc, byte ShadowAlpha)
 {
+    internal bool Rounded { get; init; }
+
     /// <summary>暗色：卡片底 Panel → CardBottom，描边 Line。</summary>
     public static readonly TrayPalette Dark = new(
         BgTop: Rgb.Hex(ThemeHex.DarkPanel),
@@ -37,5 +39,21 @@ internal sealed record TrayPalette(
     /// auto 在这里就按注册表算成暗/亮，**不缓存** —— 菜单每次弹出都现算，
     /// 所以"切完主题立刻右键"就是新色，系统主题在 auto 下变了也不用谁去推送。
     /// </summary>
-    public static TrayPalette Resolve(string? token) => ThemeIntent.IsLight(token) ? Light : Dark;
+    public static TrayPalette Resolve(string? token, string? accent = null, bool rounded = false)
+    {
+        var light = ThemeIntent.IsLight(token);
+        var palette = light ? Light : Dark;
+        if (!string.IsNullOrEmpty(accent) && accent != "default")
+        {
+            var preset = UiPalette.Presets.FirstOrDefault(item => item.Key == accent);
+            var scheme = light ? preset?.Day : preset?.Night;
+            if (scheme != null)
+                palette = palette with
+                {
+                    BgTop = Rgb.Hex(scheme.Panel), BgBottom = Rgb.Hex(scheme.Panel),
+                    Line = Rgb.Hex(scheme.Edge), Txt = Rgb.Hex(scheme.Text), Acc = Rgb.Hex(scheme.Ink)
+                };
+        }
+        return rounded ? palette with { Rounded = true } : palette;
+    }
 }

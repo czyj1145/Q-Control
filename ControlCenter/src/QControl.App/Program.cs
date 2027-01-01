@@ -880,19 +880,14 @@ internal static class Program
             // 菜单配色跟着「白天/黑夜」设置走（2026-10-22 用户要求）。真源仍是
             // presets.ui.theme；这里只交一个**现读**的委托 —— 菜单每次弹出时读一次，
             // 切完主题立刻生效，不需要谁去推送。auto 的"跟随系统"由 ThemeIntent 现算。
-            Func<string?> trayTheme = () =>
+            TrayPalette MenuPalette()
             {
-                try
-                {
-                    return state?.Model.Get("ui", "theme") is JsonValue tv
-                           && tv.TryGetValue<string>(out var token) ? token : null;
-                }
-                catch
-                {
-                    return null;      // 采样线程正在改 model.json：读不到就按暗色，别崩
-                }
-            };
-
+                var model = state?.Model;
+                var rounded = model?.Get("ui", "rounded") is JsonValue value &&
+                              value.TryGetValue<bool>(out var enabled) && enabled;
+                return TrayPalette.Resolve(model?.Get("ui", "theme")?.ToString(),
+                    model?.Get("ui", "accent")?.ToString(), rounded);
+            }
             tray = TrayIcon.Start(
                 onOpen: () => OpenUi(state, port, null),
                 onQuit: RequestQuit,
@@ -926,7 +921,7 @@ internal static class Program
                         ? "本次运行内有效：Win 键不再弹开始菜单（控制中心退出后恢复，开机默认关闭）"
                         : "Win 键已恢复弹出开始菜单");
                 },
-                themeToken: trayTheme,
+                menuPalette: MenuPalette,
                 out var trayError,
                 // 关机 / 重启 / 注销：先把 EC 闸门落下、打断采样，再让 Windows 继续。
                 // 顺序在这里是硬要求 —— 见 TrayIcon._onShutdown 与 AppState.PrepareShutdown。

@@ -446,7 +446,7 @@ public partial class MainWindow : Window
         {
             var handle = new WindowInteropHelper(this).Handle;
             if (handle == IntPtr.Zero) return;
-            var round = 2;                       // DWMWCP_ROUND
+            var round = UiTheme.Rounded ? 2 : 1; // DWMWCP_ROUND / DWMWCP_DONOTROUND
             _ = DwmSetWindowAttribute(handle, 33, ref round, sizeof(int));
         }
         catch
@@ -893,6 +893,7 @@ public partial class MainWindow : Window
 
     private void OnThemeChanged()
     {
+        ApplyRoundedCorners();
         // 共享调色板已在 UiTheme.Resolve 里重灌（比 Changed 早一步），这里只是
         // 兜底确认窗口合并了它 —— 幂等，重复调用不会叠字典。
         UiTheme.AttachPalette(this);

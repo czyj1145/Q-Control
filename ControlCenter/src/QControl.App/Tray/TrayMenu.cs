@@ -493,15 +493,16 @@ internal sealed class TrayMenu : IDisposable
     {
         var s = _scale;
 
+        var radius = p.Rounded ? Radius * s : 0f;
         // 投影：从最外圈往里一圈圈很淡的黑。SDF 填充会累加，于是越靠卡片越深，
         // 九圈就够糊出软过渡（圆形菜单很小，再多也看不出来）。
         for (var i = _shadow; i >= 1; i--)
             c.FillRounded(ox + _shadow - i, oy + _shadow - i,
                           _cardW + 2 * i, _cardH + 2 * i,
-                          Radius * s + i, 0, 0, 0, p.ShadowAlpha);
+                          radius + i, 0, 0, 0, p.ShadowAlpha);
 
         // 卡片：与界面卡片同一套底色（Panel → CardBottom 的竖向渐变）
-        c.FillRoundedGradient(ox + _shadow, oy + _shadow, _cardW, _cardH, Radius * s,
+        c.FillRoundedGradient(ox + _shadow, oy + _shadow, _cardW, _cardH, radius,
                               (p.BgTop.R, p.BgTop.G, p.BgTop.B, (byte)255),
                               (p.BgBottom.R, p.BgBottom.G, p.BgBottom.B, (byte)255));
 
@@ -532,7 +533,7 @@ internal sealed class TrayMenu : IDisposable
                 c.FillRounded(ox + _shadow + inset, oy + row.Top + v,
                               Math.Max(1, _cardW - inset * 2),
                               Math.Max(1, row.Height - v * 2),
-                              MathF.Max(2f, 7f * s),
+                              p.Rounded ? MathF.Max(2f, 7f * s) : 0f,
                               p.Acc.R, p.Acc.G, p.Acc.B, HoverFillAlpha);
             }
 
@@ -542,7 +543,7 @@ internal sealed class TrayMenu : IDisposable
                          p.Txt.R, p.Txt.G, p.Txt.B, 255, shadow: false);
         }
 
-        c.StrokeRounded(ox + _shadow, oy + _shadow, _cardW, _cardH, Radius * s,
+        c.StrokeRounded(ox + _shadow, oy + _shadow, _cardW, _cardH, radius,
                         p.Line.R, p.Line.G, p.Line.B, 255);
     }
 
@@ -572,6 +573,8 @@ internal sealed class TrayMenu : IDisposable
 
         var variants = new (string Name, TrayPalette Pal, Rgb DeskTop, Rgb DeskBottom)[]
         {
+            ("dark-rounded", TrayPalette.Dark with { Rounded = true }, Rgb.Hex("#2a2f3a"), Rgb.Hex("#1a1e26")),
+            ("light-rounded", TrayPalette.Light with { Rounded = true }, Rgb.Hex("#dfe4ec"), Rgb.Hex("#cfd6e2")),
             ("dark", TrayPalette.Dark, Rgb.Hex("#2a2f3a"), Rgb.Hex("#1a1e26")),
             ("light", TrayPalette.Light, Rgb.Hex("#dfe4ec"), Rgb.Hex("#cfd6e2")),
         };
