@@ -270,8 +270,28 @@ public partial class CoolView
         }
     }
     internal void UpdatePolicy(StatusDto? status) => _policyView?.UpdateProtection(status, _fan);
-
     private void InitializeConsole(ConsoleLayout layout)
+    {
+        CreateControls(layout);
+        var gate = BuildGateBar(layout);
+        var fan = BuildFanSection(layout);
+        var editor = BuildEditorSection(layout);
+        var slots = BuildSlotsSection(layout);
+        _policyView = new SysView(_api,CurveResetButton);
+        var right = new DockPanel();
+        DockPanel.SetDock(_policyView,Dock.Bottom);
+        right.Children.Add(_policyView);
+        right.Children.Add(slots);
+        var columns = _coolColumns = Row((1,fan),(2.025,editor),(1.135,right));
+        // 窄窗口为两列曲线输入保留足够宽度。
+        columns.SizeChanged += (_,e) =>
+        {
+            SizeCurveColumns();
+        };
+        layout.Mount(Ec(Column(gate,EcBlockNote,CoolNote,columns),_api.MachineTrusted));
+    }
+
+    private void CreateControls(ConsoleLayout layout)
     {
         CurveGate = new() { Orientation = Orientation.Horizontal };
         CurveSwitch = new() { Style = layout.Style("SwitchButton"), ToolTip = Loc.TKey("X0135") };
@@ -340,6 +360,10 @@ public partial class CoolView
             if (width > 0 && PointsHost.ItemWidth != width) PointsHost.ItemWidth = width;
         };
         Editor = new();
+    }
+
+    private Border BuildGateBar(ConsoleLayout layout)
+    {
         CurveGate.Children.Add(Value(Loc.T("自定义风扇")));
         CurveGate.Children.Add(CurveSwitch);
         HurricaneBox.Child = HurricaneTag;
@@ -365,6 +389,11 @@ public partial class CoolView
         gateRow.Margin = CardPadding;
         var gate = new Border { Child = EcBlockUi.Shade(gateRow,CurveGate,fullCard:true), Style = layout.Style("ConsolePanel"),
             BorderThickness = new Thickness(1), Margin = CardMargin };
+        return gate;
+    }
+
+    private Border BuildFanSection(ConsoleLayout layout)
+    {
         _rotors = [new Rotor("CPU","CpuMeterBrush"),new Rotor("GPU","GpuMeterBrush"),new Rotor("SYS","OkBrush")];
         FansHost.Orientation = Orientation.Vertical;
         foreach (var rotor in _rotors) FansHost.Children.Add(rotor);
@@ -413,6 +442,11 @@ public partial class CoolView
         LockPanel.Content = Column(EcBlockUi.Shade(Column(Pair(Note(Loc.T("手动控制")),ManualSwitch),FanSliders),ManualSwitch),actions);
         actions.Margin = new Thickness(-3,10,-3,0);
         var fan = layout.Section(Loc.T("风扇控制"),Icons.Fan,null,LeftBlock,EcBlockUi.Shade(LockPanel,LockPanel),PchBlock,GuardText);
+        return fan;
+    }
+
+    private Border BuildEditorSection(ConsoleLayout layout)
+    {
         BindModeBox.Child = BindModeTag;
         CurveStateBox.Child = CurveStateTag;
         AlarmBar.Child = AlarmText;
@@ -455,23 +489,17 @@ public partial class CoolView
         var editor = layout.Section(Loc.T("曲线编辑器"),Icons.Curve,editTools,CurveBlock);
         EcBlockUi.ShadeCard(editor,Editor);
         editTools.SetBinding(IsEnabledProperty,new Binding(nameof(IsEnabled)) { Source = CurveBlock });
+        return editor;
+    }
+
+    private Border BuildSlotsSection(ConsoleLayout layout)
+    {
         CurveToolsRow.Children.Add(Inline(SrcCpu,SrcGpu,SrcSys));
         var slots = layout.Section(Loc.T("曲线档案"),Icons.Curve,null,CurveToolsRow,SlotsHost);
         EcBlockUi.ShadeCard(slots,SlotsHost);
         slots.MinHeight = 355;
         slots.SetBinding(VisibilityProperty,new Binding("Visibility") { Source = CurveBlock });
         slots.SetBinding(IsEnabledProperty,new Binding("IsEnabled") { Source = CurveBlock });
-        _policyView = new SysView(_api,CurveResetButton);
-        var right = new DockPanel();
-        DockPanel.SetDock(_policyView,Dock.Bottom);
-        right.Children.Add(_policyView);
-        right.Children.Add(slots);
-        var columns = _coolColumns = Row((1,fan),(2.025,editor),(1.135,right));
-        // 窄窗口为两列曲线输入保留足够宽度。
-        columns.SizeChanged += (_,e) =>
-        {
-            SizeCurveColumns();
-        };
-        layout.Mount(Ec(Column(gate,EcBlockNote,CoolNote,columns),_api.MachineTrusted));
+        return slots;
     }
 }

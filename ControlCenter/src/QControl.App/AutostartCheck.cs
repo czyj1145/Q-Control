@@ -28,13 +28,33 @@ internal static class AutostartCheck
 
     public static int Run(int port)
     {
-        var failed = 0;
         var cmd = Autostart.TrayCommand(port);
 
         Console.WriteLine(new string('=', 66));
         Console.WriteLine(Loc.T(" 开机自启自检（临时名字，不碰真实自启入口）"));
         Console.WriteLine(new string('=', 66));
 
+        var admin = Autostart.IsAdmin();
+        var runLevel = admin ? "HighestAvailable" : "LeastPrivilege";
+        var who = $"{Environment.UserDomainName}\\{Environment.UserName}";
+        var failed = CheckCurrentState(cmd)
+                     + CheckTaskRoundTrip(cmd, admin, runLevel, who)
+                     + CheckWatchdogTask(port, runLevel, who)
+                     + CheckRunValue(cmd);
+
+        // ---- 结论 ----
+        Console.WriteLine();
+        Console.WriteLine(new string('=', 66));
+        Console.WriteLine(failed == 0
+            ? Loc.T(" => 通过：自启链路可用（真实自启入口未改动）")
+            : Loc.T($" => 不通过：{failed} 项失败"));
+        Console.WriteLine(new string('=', 66));
+        return failed == 0 ? 0 : 1;
+    }
+
+    private static int CheckCurrentState(AutostartCommand cmd)
+    {
+        var failed = 0;
         // ---- [1] 现状 ----
         Console.WriteLine();
         Console.WriteLine(Loc.T("[1] 当前状态"));
@@ -61,23 +81,23 @@ internal static class AutostartCheck
         Console.WriteLine($"    cwd            : {cmd.WorkingDir}");
         Console.WriteLine(Loc.T($"    入口可用        : {(Autostart.SelfEntryPresent(cmd) ? "是（主程序自己，无控制台）" : "**否** — 主程序不在：" + cmd.Exe)}"));
         if (!Autostart.SelfEntryPresent(cmd)) failed++;
+        return failed;
+    }
 
-        // ---- [2] 计划任务往返 ----
+    private static int CheckTaskRoundTrip(AutostartCommand cmd, bool admin, string runLevel, string who)
+    {
+        var failed = 0;
         Console.WriteLine();
         Console.WriteLine(Loc.T("[2] 计划任务注册 / 回读 / 删除（临时任务名）"));
 
         // 非管理员注册不了 HighestAvailable，但「XML 能不能被 Windows 解析」
         // 这件事必须验证 —— 退回成 LeastPrivilege 的临时任务只验通路，
         // 生产路径永远是 HighestAvailable（登录时免 UAC + 能写 EC）。
-        var admin = Autostart.IsAdmin();
-        var runLevel = admin ? "HighestAvailable" : "LeastPrivilege";
         if (!admin)
             Console.WriteLine(Loc.T("  非管理员：临时任务改用 LeastPrivilege 注册，只验 XML/COM 通路；")
                               + Loc.T("\n           真实注册需要管理员（开 UAC 后重跑本自检即可全绿）"));
 
         var xml = Autostart.BuildTaskXml(cmd, runLevel);
-        var who = $"{Environment.UserDomainName}\\{Environment.UserName}";
-
         if (Scheduler.Register(@"\", TempTask, xml, who, out var err))
         {
             Console.WriteLine(Loc.T($"  [ OK ] RegisterTask 成功（{runLevel}）"));
@@ -138,7 +158,12 @@ internal static class AutostartCheck
                 failed++;
             }
         }
+        return failed;
+    }
 
+    private static int CheckWatchdogTask(int port, string runLevel, string who)
+    {
+        var failed = 0;
         // ---- [2b] 看护任务的 XML（每 2 分钟探测 + 短执行时限）----
         //
         // 为什么单独验：看护任务的 XML 里有 `<Repetition>` 与 `<ExecutionTimeLimit>` 两段
@@ -192,8 +217,12 @@ internal static class AutostartCheck
             Console.WriteLine(Loc.T("  [FAIL] 看护任务 RegisterTask 失败：") + wdErr);
             failed++;
         }
+        return failed;
+    }
 
-        // ---- [3] 注册表 Run 往返 ----
+    private static int CheckRunValue(AutostartCommand cmd)
+    {
+        var failed = 0;
         Console.WriteLine();
         Console.WriteLine(Loc.T("[3] 注册表 Run 项往返（临时值名）"));
         if (Autostart.SetRun(cmd, TempRun))
@@ -218,14 +247,6 @@ internal static class AutostartCheck
             Console.WriteLine(Loc.T("  [FAIL] 删除临时 Run 项失败"));
             failed++;
         }
-
-        // ---- 结论 ----
-        Console.WriteLine();
-        Console.WriteLine(new string('=', 66));
-        Console.WriteLine(failed == 0
-            ? Loc.T(" => 通过：自启链路可用（真实自启入口未改动）")
-            : Loc.T($" => 不通过：{failed} 项失败"));
-        Console.WriteLine(new string('=', 66));
-        return failed == 0 ? 0 : 1;
+        return failed;
     }
 }
