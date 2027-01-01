@@ -43,9 +43,15 @@ public class PawnIoModuleBundleTests
         var files = Directory.GetFiles(src, "*.bin");
         Assert.Equal(files.Length, map.Count);
         Assert.True(map.Count >= 6);
+        // 键必须与 PawnIo.LoadModule("IntelMSR") 的入参一致（不带 .bin）；写成文件名时
+        // 六个模块全查不到，PawnIO 整体不可用（2027-01-01 显卡超频卡缺热点温度即此）。
+        Assert.Equal(
+            new[] { "IntelMCHBAR", "IntelMSR", "IntelPCHThermal", "LpcACPIEC", "Nvidia", "RyzenSMU" },
+            map.Keys.OrderBy(x => x, StringComparer.Ordinal));
         foreach (var f in files)
         {
-            Assert.True(map.TryGetValue(Path.GetFileName(f), out var got), $"包内缺少 {Path.GetFileName(f)}");
+            var moduleName = Path.GetFileNameWithoutExtension(f);
+            Assert.True(map.TryGetValue(moduleName, out var got), $"包内缺少模块 {moduleName}");
             Assert.Equal(File.ReadAllBytes(f), got);
         }
     }

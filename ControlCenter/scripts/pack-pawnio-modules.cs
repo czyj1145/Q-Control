@@ -4,7 +4,8 @@
 // 但嵌入资源未压缩，逐份 Brotli 约 12 KB、合并共享字典约 10 KB；运行时解压回
 // 完全相同的字节再交给 pawnio_load。源文件仍是唯一真源，不生成物入库。
 //
-// 格式（小端 BinaryWriter）：int 条数；随后每条 string 文件名 + int 长度 + 原始字节。
+// 格式（小端 BinaryWriter）：int 条数；随后每条 string 模块名（不含 .bin）+ int 长度 + 原始字节。
+// 模块名必须与 PawnIo.LoadModule("IntelMSR") 的入参一致 —— 写文件名会带 .bin，运行时一个都查不到。
 // 用法（仓库根目录）：
 //   dotnet run ControlCenter/scripts/pack-pawnio-modules.cs -- <Modules目录> <目标.br>
 using System.IO.Compression;
@@ -32,7 +33,7 @@ using (var w = new BinaryWriter(raw, Encoding.UTF8, true))
     foreach (var f in files)
     {
         var bytes = File.ReadAllBytes(f);
-        w.Write(Path.GetFileName(f));
+        w.Write(Path.GetFileNameWithoutExtension(f));
         w.Write(bytes.Length);
         w.Write(bytes);
     }

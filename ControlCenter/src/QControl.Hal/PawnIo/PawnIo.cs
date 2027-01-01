@@ -294,13 +294,18 @@ public static class PawnIo
                 var name = r.ReadString();
                 if (string.IsNullOrEmpty(name))
                     throw new InvalidDataException($"第 {i} 条模块名为空");
+                // 查表用的是 LoadModule("IntelMSR") 这种不带扩展名的模块名；
+                // 包里的名字是文件名（曾写成 IntelMSR.bin，导致六个模块全查不到）。
+                var key = Path.GetFileNameWithoutExtension(name);
+                if (string.IsNullOrEmpty(key))
+                    throw new InvalidDataException($"第 {i} 条模块名为空");
                 var len = r.ReadInt32();
                 if (len < 0 || len > 64 * 1024 * 1024)
                     throw new InvalidDataException($"模块 {name} 长度越界（{len}）");
                 var bytes = r.ReadBytes(len);
                 if (bytes.Length != len)
                     throw new InvalidDataException($"模块 {name} 数据被截断（{bytes.Length}/{len}）");
-                map[name] = bytes;
+                map[key] = bytes;
             }
             return map;
         }
