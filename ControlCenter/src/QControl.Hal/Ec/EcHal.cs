@@ -1950,7 +1950,7 @@ public sealed class EcHal : IDisposable
         // 记下"EC 里现在这个地址是什么颜色"—— 下一次批量下发靠它跳过没变的区（见 SetBacklightZones）
         RememberZone(ledAddr, rb, gb, bb, lvl, eff);
 
-        return new JsonObject
+        var result = new JsonObject
         {
             ["ok"] = true,
             ["level"] = lvl,
@@ -1960,6 +1960,8 @@ public sealed class EcHal : IDisposable
             ["effect"] = eff,
             ["dt3d"] = $"0x{dt3d:X2}",
         };
+        if (_io is GmWmi wmi) wmi.AddWriteTiming(result);
+        return result;
     }
 
     /// <summary>灯效码：显式参数 &gt; `presets.backlight.effect` &gt; 1，钳到 [0,15]。</summary>

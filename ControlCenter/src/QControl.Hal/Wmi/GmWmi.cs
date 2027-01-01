@@ -222,19 +222,18 @@ public sealed class GmWmi : IDisposable, IEcTransport
     /// </summary>
     private ushort _lastSub;
 
-    /// <summary>
-    /// 非 null = 正在一个写批里，所有**写**命令按这个间隔走（<see cref="WriteBurst"/>）。
-    /// 只在 <see cref="_lock"/> 内读写。
-    /// </summary>
-    private double? _burstGap;
+    [ThreadStatic] private static (object Owner, double Wait, double Delay, double Put, double Get, double Worker)? _lastWrite;
 
-    /// <summary>
-    /// 当前写批**点名**的子命令号（批内第一条写）。写批快通道只对它有效 ——
-    /// 否则批次进行中，另一条线程恰好要写**别的**命令（曲线那一发 0x0205 最常见），
-    /// 就会被当成批内连发按 20ms 灌出去，而"写批"从来只承诺同一命令的多条连发。
-    /// 与 <see cref="_burstGap"/> 同生命周期，只在 <see cref="_lock"/> 内读写。
-    /// </summary>
-    private ushort? _burstSub;
+    internal void AddWriteTiming(System.Text.Json.Nodes.JsonObject result)
+    {
+        if (_lastWrite is not { } t || !ReferenceEquals(t.Owner, _lock)) return;
+        _lastWrite = null;
+        result["lock_ms"] = Math.Round(t.Wait, 2);
+        result["throttle_ms"] = Math.Round(t.Delay, 2);
+        result["put_ms"] = Math.Round(t.Put, 2);
+        result["get_ms"] = Math.Round(t.Get, 2);
+        result["worker_ms"] = Math.Round(t.Worker, 2);
+    }
 
     /// <summary>
     /// 单次 WMI 操作的上限。⚠️ 只设 `ConnectionOptions.Timeout` / `Scope.Options` **不管
@@ -356,9 +355,11 @@ public sealed class GmWmi : IDisposable, IEcTransport
         //    锁永久留在这一条线程手里，之后所有来回合永久阻塞（2026-12-09 晚踩过：
         //    采样线程第一发就把锁留住，界面显示"数据未更新"，/api/status 也不出数）。
         var waitedFrom = NowSec;
+        double delayMs = 0, workerMs = 0;
         var probeHeld = false;   // 闩锁给了探通名额、但这一发最终没能上通道 ⇒ 必须在 finally 里归还
         var contended = !Monitor.TryEnter(_lock);
         if (contended) Monitor.Enter(_lock);
+        var waitMs = (NowSec - waitedFrom) * 1000;
         _holdThread = Environment.CurrentManagedThreadId;
         _holdSince = NowSec;
         try
@@ -408,7 +409,9 @@ public sealed class GmWmi : IDisposable, IEcTransport
 
             for (var i = 0; i < tries; i++)
             {
+                var throttleStart = NowSec;
                 Throttle(gap, isWrite, sub);
+                delayMs += (NowSec - throttleStart) * 1000;
                 var sw = Stopwatch.StartNew();
                 byte[] resp;
                 try
@@ -417,6 +420,7 @@ public sealed class GmWmi : IDisposable, IEcTransport
                     // finally 里不必（也不该）再归还它。
                     probeHeld = false;
                     resp = ExchangeOnceTimed(request, attempt);
+                    workerMs += sw.Elapsed.TotalMilliseconds;
                 }
                 catch (Exception e)
                 {
@@ -477,6 +481,7 @@ public sealed class GmWmi : IDisposable, IEcTransport
                 Breaker.Success();
                 if (Channel.Success())
                     Console.Error.WriteLine(Loc.T("[ec] 通道闩锁已解除：EC 恢复应答，收发全部放行"));
+                if (isWrite) _lastWrite = (_lock, waitMs, delayMs, attempt.PutMs, attempt.GetMs, workerMs);
                 return resp;
             }
         }
@@ -698,24 +703,7 @@ public sealed class GmWmi : IDisposable, IEcTransport
     /// <paramref name="gap"/> 由调用方从 <see cref="BurstGap"/> 取；没标定过 `burst_gap` 的机型
     /// 根本没有这个值，<see cref="EcHal"/> 那边会走逐条路径。
     /// </summary>
-    public IDisposable WriteBurst(double gap)
-    {
-        lock (_lock)
-        {
-            _burstGap = Math.Clamp(gap, 0.001, 5.0);
-            _burstSub = null;             // 批内第一条写点名哪条命令，由 Throttle 记
-        }
-        return new BurstScope(this);
-    }
-
-    /// <summary>写批的收尾：把批内间隔清掉（异常路径也不会漏，见 EcHal 的 using）。</summary>
-    private sealed class BurstScope(GmWmi io) : IDisposable
-    {
-        public void Dispose()
-        {
-            lock (io._lock) { io._burstGap = null; io._burstSub = null; }
-        }
-    }
+    public IDisposable WriteBurst(double gap) => new EcWriteBurst(this, gap);
 
     /// <summary>
     /// 严格串行 + 节流。节流是**人为间隔**，Stats 不计它。
@@ -755,7 +743,7 @@ public sealed class GmWmi : IDisposable, IEcTransport
     private void Throttle(double? gap, bool isWrite, ushort sub)
     {
         double g;
-        if (isWrite && _burstGap is { } burst && (_burstSub ??= sub) == sub)
+        if (isWrite && EcWriteBurst.GapFor(this, sub) is { } burst)
             // 背靠背发。但 EC 被写拖慢时**取消连发** —— 那一批里的第二条
             // 正好是"往还在等握手的通道上顶命令"（见 NoteRoundTrip 的写降速）。
             g = Math.Max(burst, SlowWriteGapNow());
@@ -868,6 +856,7 @@ public sealed class GmWmi : IDisposable, IEcTransport
 
         /// <summary>这一发有没有真的 <c>Put</c> 上通道（由工作线程写、<see cref="Exchange"/> 读）。</summary>
         public volatile bool Sent;
+        public double PutMs, GetMs;
     }
 
     private byte[] ExchangeOnce(byte[] request, Attempt attempt)
@@ -890,14 +879,18 @@ public sealed class GmWmi : IDisposable, IEcTransport
         // 最后一刻再判一次：AssignBuffer 与 Put 之间是这条线程唯一还能刹住的地方。
         if (attempt.Abandoned) throw new EcTransportException("这一发已被看门狗放弃");
 
+        var putStart = NowSec;
         mo.Put(BufferPutOptions);
         // 命令此刻**已经在通道上了**：此后任何失败（拿不到实例 / 读不回缓冲区）都是
         // "发出去没拿到应答"，而不是"根本没发"。这个区分决定 0x0207 要不要熔断。
         attempt.Sent = true;
+        var getStart = NowSec;
+        attempt.PutMs += (getStart - putStart) * 1000;
         // Put 之后必须换一只新实例读回（原对象的属性不保证刷新）。
         // 按路径定点 Get；路径失效时 GetFreshInstance 自己会回退到全枚举。
         var fresh = GetFreshInstance(session)
             ?? throw new EcTransportException("Put 之后重取不到实例");
+        attempt.GetMs += (NowSec - getStart) * 1000;
 
         byte[] result;
         try
