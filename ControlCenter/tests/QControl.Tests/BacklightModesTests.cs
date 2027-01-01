@@ -15,6 +15,26 @@ namespace QControl.Tests;
 /// </summary>
 public class BacklightModesTests
 {
+    [Fact]
+    public void SingleZoneUpdatePreservesNeighborsAndModePolicy()
+    {
+        var presets = Presets();
+        presets["backlight"] = Light(2, 1, (5,[1,2,3]), (4,[4,5,6]), (3,[7,8,9]));
+        var old = ModeBundle.EnsureLightBlock(presets, "beast")!;
+        old["auto_off_min"] = 8;
+        old["tail_effect"] = 3;
+        BacklightModes.ApplyZoneEdit(presets, "beast", 1, 3, [(4,[0,255,255])], 3, new JsonObject());
+        var after = BacklightModes.ForMode(presets, "beast")!;
+        Assert.Equal(1, after.Level);
+        Assert.Equal(3, after.Effect);
+        Assert.Equal([1,2,3], after.Zones.Single(z => z.Addr == 5).Rgb);
+        Assert.Equal([0,255,255], after.Zones.Single(z => z.Addr == 4).Rgb);
+        Assert.Equal([7,8,9], after.Zones.Single(z => z.Addr == 3).Rgb);
+        Assert.Equal(8, old["auto_off_min"]!.GetValue<int>());
+        Assert.False(old.ContainsKey("tail_effect"));
+        Assert.Equal(3, presets["backlight"]!["zones"]!.AsArray().Count);
+    }
+
     private static JsonObject Light(int level, int effect, params (int Addr, int[] Rgb)[] zones)
     {
         var arr = new JsonArray();

@@ -1,9 +1,32 @@
 using QControl.Core.Lights;
+using QControl.Core.Ec;
 
 namespace QControl.Tests;
 
 public class BacklightEffectSwitchTests
 {
+    [Fact]
+    public void QuickLevelOnlyWhenAlreadyOn()
+    {
+        Assert.True(BacklightEffectSwitch.IsLevelChange(true, true));
+        Assert.False(BacklightEffectSwitch.IsLevelChange(false, true));
+        Assert.False(BacklightEffectSwitch.IsLevelChange(true, false));
+    }
+
+    [Fact]
+    public void LinkedAndIndividualColorFramesDifferOnlyAtAddress()
+    {
+        var args = new EcArgs { D0 = 6, A = 255, B = 70, C = 0, D = 0x12 };
+        var linked = EcFrame.Build(0xFB00, 0x0100, args).ToArray();
+        Assert.Equal("00FB000106000000FF460012", Convert.ToHexString(linked.AsSpan(0, 12)));
+        foreach (uint addr in new uint[] { 5, 4, 3 })
+        {
+            var zone = EcFrame.Build(0xFB00, 0x0100, args with { D0 = addr }).ToArray();
+            Assert.Equal((byte)addr, zone[4]);
+            Assert.Equal(new[] { 4 }, Enumerable.Range(0, linked.Length).Where(i => linked[i] != zone[i]));
+        }
+    }
+
     private readonly (int Addr, int[] Rgb)[] _zones = [(5,[1,2,3]), (3,[4,5,6]), (4,[7,8,9])];
     private readonly Dictionary<int, (int Color, int Level, int Effect)> _cache = new()
     {

@@ -285,6 +285,31 @@ public static class BacklightModes
         };
     }
 
+    private static readonly string[] ProfileKeys =
+        ["effect", "level", "zones", "logo", "tail", "logo_effect", "tail_effect", "logo_level", "tail_level"];
+
+    public static bool ReplaceProfile(JsonObject presets, string key, BacklightProfile profile)
+    {
+        if (ModeBundle.EnsureLightBlock(presets, key) is not { } light) return false;
+        // 清除过期灯珠属性，保留自动熄灯策略。
+        foreach (var name in ProfileKeys) light.Remove(name);
+        foreach (var (name, value) in ToJson(profile)) light[name] = value?.DeepClone();
+        return true;
+    }
+
+    // 在 UpdateAtomic 的同一个副本内合并当前配色和档位记忆，仅刷盘一次。
+    public static void ApplyZoneEdit(JsonObject presets, string? mode, int level, int? effect,
+        IReadOnlyList<(int Addr, int[] Rgb)> zones, int maxZones, JsonObject extras)
+    {
+        if (presets["backlight"] is not JsonObject current)
+            presets["backlight"] = current = new JsonObject();
+        current["zones"] = BacklightZones.Apply(current["zones"] as JsonArray, zones, maxZones);
+        foreach (var (name, value) in extras) current[name] = value?.DeepClone();
+        if (effect.HasValue) current["effect"] = effect.Value;
+        if (Key(mode) is { } key && Snapshot(current, level, maxZones) is { } profile)
+            ReplaceProfile(presets, key, profile);
+    }
+
     /// <summary>档案 → 可落盘的 JSON（`{effect, level, zones:[{addr,rgb}]}`）。</summary>
     public static JsonObject ToJson(BacklightProfile p)
     {

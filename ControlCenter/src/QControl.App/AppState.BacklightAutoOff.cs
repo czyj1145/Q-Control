@@ -428,14 +428,23 @@ public sealed partial class AppState
         return Num(ec["backlight_level"]) is { } v ? (int)v : null;
     }
 
+    internal bool CanWriteBrightnessOnly(int level, int? effect, IReadOnlyList<(int Addr, int[] Rgb)> zones)
+    {
+        var device = Current;
+        if (device.KbZones != 3 || device.ExtraLightAddrs.Count != 0) return false;
+        BacklightProfile? saved;
+        lock (_model.SyncRoot)
+            saved = BacklightModes.Snapshot(_model.Presets["backlight"] as JsonObject, level);
+        return BacklightEffectSwitch.CanUseMiddleZone(device.Id, SystemProduct, level, effect, zones, saved);
+    }
+
     /// <summary>
     /// 按 `presets.backlight` 里的分区颜色 / 灯效，把指定档位写到 EC。
     /// 返回 null = 成功；否则是一句给用户看的原因。
     ///
-    /// 全部分区同色也要走 <c>SetBacklightZones</c>：EC 侧颜色是按地址存的，
-    /// 只发整条（addr=6）会把 B/C 两区留在上一次的颜色。
+    /// 快捷控制在开灯状态下只调亮度。总开关切换及自动恢复仍提交完整配色。
     /// </summary>
-    private string? WriteBacklightLevel(int level)
+    private string? WriteBacklightLevel(int level, bool levelOnly = false, JsonObject? receipt = null)
     {
         var effect = (int)(Num(_model.Get(JsonValue.Create(1), "backlight", "effect")) ?? 1);
 
@@ -477,7 +486,12 @@ public sealed partial class AppState
             //    的话，写批中途采样拍读到的 0（熄灯第一条落地了）会被当成"外部改成 0" ——
             //    记成用户关灯、把 backlight.json 写成 0，亮度自愈从此不补。
             MarkBacklightEcWrite();
-            if (zones.Count > 0) _ec.SetBacklightZones(level, zones, effect);
+            if (zones.Count > 0)
+            {
+                var single = levelOnly && CanWriteBrightnessOnly(level, effect, zones);
+                var result = _ec.SetBacklightZones(level, zones, effect, brightnessOnly: single);
+                if (receipt != null) receipt["wrote"] = result["wrote"]?.DeepClone();
+            }
             // 键盘没有分区、只有独立灯珠的机型（ZERO NLZE）：亮度就靠写那两路带下去 ——
             // 0x0100 的 level 是 LED 引擎的全局档位，写哪一路 EC 都会把它记成当前亮度
             // （采集实证：写 addr 5 的 0→2 档，status@20 跟着变）。
@@ -501,7 +515,7 @@ public sealed partial class AppState
     /// `EcHal.SetBacklight` 在总开关关闭期间把任何写入都强制成这一帧，FN 亮度键与后台重放都点不亮。
     /// 打开时恢复档案里的颜色 / 灯效与当前档位。返回 null = 成功，否则是错误说明。
     /// </summary>
-    internal string? SetBacklightPower(bool on, int level)
+    internal string? SetBacklightPower(bool on, int level, JsonObject receipt)
     {
         // 亮度从 50% 调到 100% 时总开关没变，失败也不能反转开关。
         var previous = _model.Get("backlight", "enabled") is not JsonValue previousValue ||
@@ -515,7 +529,8 @@ public sealed partial class AppState
         {
             NotifyBacklightUserWrite();
             var lv = on ? Math.Clamp(level <= 0 ? 2 : level, 1, 2) : 0;
-            var err = WriteBacklightLevel(lv);
+            var err = WriteBacklightLevel(lv, levelOnly: BacklightEffectSwitch.IsLevelChange(previous, on),
+                receipt: receipt);
             if (err is null && !on)
             {
                 // 键盘灯效为流光溢彩（7）时 ApplyExtraLights 按原厂边界跳过独立灯珠；

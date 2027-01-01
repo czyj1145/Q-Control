@@ -7,7 +7,6 @@ using QControl.Core.Devices;
 using QControl.Core.Ec;
 using QControl.Core.FanCurve;
 using QControl.Core.History;
-using QControl.Core.Lights;
 using QControl.Core.Model;
 
 namespace QControl.App;
@@ -42,10 +41,9 @@ internal static partial class PostHandlers
             var lv = OptRoundInt(body["level"]) ?? (st.EcBacklightLevelNow() is { } cur and > 0 ? cur : 2);
             return Guarded(() =>
             {
-                var err = st.SetBacklightPower(power, lv);
-                return err is null
-                    ? new JsonObject { ["ok"] = true, ["enabled"] = power }
-                    : FailObj(err);
+                var receipt = new JsonObject { ["ok"] = true, ["enabled"] = power };
+                var err = st.SetBacklightPower(power, lv, receipt);
+                return err is null ? receipt : FailObj(err);
             }, out _);
         }
 
@@ -115,18 +113,11 @@ internal static partial class PostHandlers
             foreach (var name in zonesOnly ? Enumerable.Empty<string>() : st.Current.ExtraLightAddrs.Keys)
                 CopyLight(st, body, name, extraBody, allowSaved: force);
 
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
             var res2 = Guarded(() =>
             {
-                var brightnessOnly = false;
-                if (force && Flag(body, "brightness_only")
-                    && st.Current.KbZones == 3 && st.Current.ExtraLightAddrs.Count == 0)
-                {
-                    BacklightProfile? saved;
-                    lock (st.Model.SyncRoot)
-                        saved = BacklightModes.Snapshot(st.Model.Presets["backlight"] as JsonObject, level);
-                    brightnessOnly = BacklightEffectSwitch.CanUseMiddleZone(
-                        st.Current.Id, st.SystemProduct, level, effect, zones, saved);
-                }
+                var brightnessOnly = force && Flag(body, "brightness_only")
+                    && st.CanWriteBrightnessOnly(level, effect, zones);
                 var z = st.Ec.SetBacklightZones(
                     level, zones, effect, skipUnchanged: !force, systemProduct: st.SystemProduct,
                     brightnessOnly: brightnessOnly);
@@ -147,11 +138,21 @@ internal static partial class PostHandlers
                 //   合并规则在 BacklightZones.Apply（纯函数，有单测）。
                 //   ③ **追加受机型声明的分区数约束**：表已经装满（`caps.kb_zones`）时，
                 //      请求里没见过的地址一律忽略 —— 否则一次探针试色就能把三区表撑成五区。
-                var old = st.Model.Get("backlight", "zones") as JsonArray;
-                st.Model.Set(["backlight", "zones"],
-                    BacklightZones.Apply(old, zones, BacklightZones.Sanitize(st.Current.KbZones)));
-                // 独立灯珠的颜色也落盘，才不会被分区表裁剪逻辑当成脏数据清掉
-                SaveBacklightState(st, body, level, effect, extraBody);
+                var written = System.Diagnostics.Stopwatch.GetTimestamp();
+                st.NotifyBacklightUserWrite();
+                st.NoteBacklightUserLevel(level);
+                var mode = BacklightModes.Key(Str(body["mode"])) ?? st.LiveBacklightKey() ?? st.CurrentPerfKey();
+                var maxZones = BacklightZones.Sanitize(st.Current.KbZones);
+                var saved = st.Model.UpdateAtomic(presets =>
+                {
+                    BacklightModes.ApplyZoneEdit(presets, mode, level, effect, zones, maxZones, extraBody);
+                    return true;
+                });
+                if (!saved.Ok) return Ok(FailObj(saved.Error ?? "背光配置保存失败"));
+                st.MirrorOemLedAll(st.LiveBacklightKey());
+                zout!["write_ms"] = Math.Round(System.Diagnostics.Stopwatch.GetElapsedTime(started, written).TotalMilliseconds, 2);
+                zout["save_ms"] = Math.Round(System.Diagnostics.Stopwatch.GetElapsedTime(written).TotalMilliseconds, 2);
+                return Ok(zout);
             }
             return res2;
         }

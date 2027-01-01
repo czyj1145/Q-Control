@@ -1943,7 +1943,9 @@ public sealed class EcHal : IDisposable
             .With(EcSlot.C, (uint)rb)
             .With(EcSlot.D, dt3d);
 
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         Exchange(EcCommand.Write(Sub("backlight"), args), gap);
+        var exchangeMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 
         // 记下"EC 里现在这个地址是什么颜色"—— 下一次批量下发靠它跳过没变的区（见 SetBacklightZones）
         RememberZone(ledAddr, rb, gb, bb, lvl, eff);
@@ -1954,6 +1956,7 @@ public sealed class EcHal : IDisposable
             ["level"] = lvl,
             ["rgb"] = new JsonArray(rb, gb, bb),
             ["addr"] = ledAddr,
+            ["exchange_ms"] = Math.Round(exchangeMs, 2),
             ["effect"] = eff,
             ["dt3d"] = $"0x{dt3d:X2}",
         };

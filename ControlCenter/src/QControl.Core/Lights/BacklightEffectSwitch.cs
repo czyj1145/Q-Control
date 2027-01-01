@@ -2,6 +2,9 @@ namespace QControl.Core.Lights;
 
 public static class BacklightEffectSwitch
 {
+    public static bool IsLevelChange(bool wasEnabled, bool enabled) =>
+        wasEnabled && enabled;
+
     private static bool IsG16Pro(string deviceId, string? product) =>
         deviceId == "quanta-nl5" && string.Equals(product?.Replace(" ", ""), "G16Pro", StringComparison.OrdinalIgnoreCase);
 
