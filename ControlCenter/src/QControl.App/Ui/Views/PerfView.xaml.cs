@@ -964,25 +964,6 @@ public partial class PerfView : UserControl
 
         SyncCpuState(p);
 
-        // 卡片右上角那个红色「TS / XTU 接管」标签：只要对方在跑就点亮（哪怕 MSR 也读不到，
-        // 那更该让人知道页面上少的那两块是被谁拿走的）。同时运行的兼容，不是依赖。
-        var tagOn = p.TsRunning || p.XtuRunning;
-        var tsTag = tagOn ? Visibility.Visible : Visibility.Collapsed;
-        if (TsTag.Visibility != tsTag) TsTag.Visibility = tsTag;
-        if (!tagOn)
-        {
-            TsTagText.Text = "";
-            TsTag.ToolTip = null;
-        }
-        else
-        {
-            TsTagText.Text = p.TsRunning ? Loc.T("TS 接管") : Loc.T("XTU 接管");
-            TsTag.ToolTip = p.TsRunning
-                ? Loc.T("ThrottleStop 正在运行：它按自己的设定持续守着功耗墙与偏移电压，本页这两项暂时改不了。退出 ThrottleStop 后自动恢复。")
-                : Loc.T("Intel XTU 正在运行：它会在应用配置或系统恢复时改写功耗墙与偏移电压，")
-                  + Loc.T("本页这两项暂时改不了。退出 XTU 后自动恢复。");
-        }
-
         // 面板开着时同步接管状态（面板只在"变成可见"时自己拉一次真值）
         // ⚠️ 只同步启用态 / 提示行，别用 Refresh()（= 全量 Reload）：那会把用户拖了
         //    但还没点「应用」的滑块冲回已存值（2026-11-29）。
@@ -1090,23 +1071,32 @@ public partial class PerfView : UserControl
     }
 
     /// <summary>
-    /// 卡头那个 CPU 状态标签（2026-11-28 用户：「显卡超频有就绪，CPU也加入」）。
+    /// 卡头那个 CPU 状态胶囊（2026-11-28 用户：「显卡超频有就绪，CPU也加入」）。
     /// 口径与右卡的 <see cref="SyncOcEnabled"/> 一致：能读写 = 就绪；打不开设备 = 说清是哪道门。
+    ///
+    /// ⚠️ TS / XTU 接管时不再收起胶囊换红色标签（2027-01-01 用户：「把CPU配置的提示也
+    ///    一样加到胶囊那里」）：接管文案直接写在胶囊上、悬停说明原因，与显卡超频的
+    ///    「第三方接管」同款。原来那颗红色标签已删。
     ///
     /// ⚠️ 每秒都会走一趟：内容没变就别赋（赋 Text 会连带重排这一行）。
     /// </summary>
     private void SyncCpuState(LocalApi.CpuPowerInfo p)
     {
-        // 另一个主人接管时这里让位：卡头由「TS 接管 / XTU 接管」那颗标签说明原因。
-        CpuStateBox.Visibility = p.TsRunning || p.XtuRunning ? Visibility.Collapsed : Visibility.Visible;
-        if (p.TsRunning || p.XtuRunning) return;
-
         string text;
-        string? tip = null;
+        string? tip;
         var reason = p.TuneReason ?? "";
         var vendor = p.Vendor ?? _cpuVendor;
 
-        if (vendor is "amd")
+        if (p.TsRunning || p.XtuRunning)
+        {
+            // 另一个主人接管：胶囊直接说明被谁拿走（同时运行的兼容，不是依赖，TS 优先）。
+            text = p.TsRunning ? Loc.T("TS 接管") : Loc.T("XTU 接管");
+            tip = p.TsRunning
+                ? Loc.T("ThrottleStop 正在运行：它按自己的设定持续守着功耗墙与偏移电压，本页这两项暂时改不了。退出 ThrottleStop 后自动恢复。")
+                : Loc.T("Intel XTU 正在运行：它会在应用配置或系统恢复时改写功耗墙与偏移电压，")
+                  + Loc.T("本页这两项暂时改不了。退出 XTU 后自动恢复。");
+        }
+        else if (vendor is "amd")
         {
             if (p.AmdSupported && p.CpuRequested && p.CpuPowerReason is { } powerReason)
             {
@@ -1130,6 +1120,7 @@ public partial class PerfView : UserControl
         else if (p.PlAvailable && p.VoltAvailable)
         {
             text = Loc.T("就绪");
+            tip = null;
         }
         else if (vendor is "other")
         {
@@ -1409,7 +1400,9 @@ public partial class PerfView : UserControl
         var demoted = dto.Auto?.Demoted == true;
         var autoNote = dto.Auto?.Note;
         OcAutoSwitch.IsOn = autoOn;
-        OcAutoSwitch.ToolTip =
+        var conflictTip = string.IsNullOrEmpty(dto.Conflict)
+            ? "" : GpuOcConflict.Message(dto.Conflict) + "\n\n";
+        OcAutoSwitch.ToolTip = conflictTip + (
             // 被硬件防护自动关掉的（上次蓝屏 / 显卡驱动反复重置）：先说清为什么，
             // 否则用户只会看到开关自己变灰、以为设置丢了。
             demoted && !autoOn
@@ -1426,7 +1419,7 @@ public partial class PerfView : UserControl
                           + Loc.T("之后开机与睡眠唤醒才会写回。")
                         : Loc.T($"已开启：开机与睡眠唤醒时自动写回 核心 {Signed(autoCore)} / 显存 {Signed(autoMem)} MHz")
                           + Loc.T("（驱动本身不保存超频值，重启必会归零）。\n")
-                          + Loc.T("改完点「应用」会自动更新记录；点「复位」会把记录清成 0，开机不再写回。");
+                          + Loc.T("改完点「应用」会自动更新记录；点「复位」会把记录清成 0，开机不再写回。"));
 
         SyncOcEnabled();
     }
@@ -1445,29 +1438,36 @@ public partial class PerfView : UserControl
     ///    （反过来也一样）。`gfx_mode` 只用来**解释原因**（见 <see cref="OcOffReason"/>）。
     /// ⚠️ 也**不按 admin_hint 禁用**：本机实测权限判定会偶发假值（见 AppState.GpuOcState 注释），
     ///    宁可让用户点一下拿到驱动给的真实报错。
+    /// ⚠️ 第三方超频工具接管时同样整组置灰：后端四条写入路径已全拦，"看着能操作、
+    ///    其实一定失败"比一片灰更误导 —— 与 CPU 卡 TS / XTU 接管同一条规矩（2026-11-29）。
+    ///    只灰可操作区，状态行「第三方接管」与「已生效」读数保留可看；对方退出后下一拍自动恢复。
     /// </summary>
     private void SyncOcEnabled()
     {
         var dto = _oc;
         var live = dto is { Ok: true, Cap.Ok: true } && dto.Available != false;
+        var locked = live && !string.IsNullOrEmpty(dto!.Conflict);
 
-        OcCoreSlider.IsEnabled = live && dto?.Cap?.Core?.Raw is not null;
-        OcMemSlider.IsEnabled = live && dto?.Cap?.Mem?.Raw is not null;
+        OcCoreSlider.IsEnabled = live && !locked && dto?.Cap?.Core?.Raw is not null;
+        OcMemSlider.IsEnabled = live && !locked && dto?.Cap?.Mem?.Raw is not null;
         // ⚠️ 2026-11-29 用户要求：显卡超频「应用」**一直可以点**，不再按"有没有待应用的改动"置灰。
         //    点一次 = 把当前两条滑块的值写进驱动，哪怕和已生效值相同（重写一次没有副作用）。
-        //    仍挡两种情况：① live=false（NVML 读不到显卡，写了必失败 —— 2026-11-07 那个 bug）；
-        //    ② _ocBusy（请求进行中防重入，Click 里也有 if 兜底）。
-        OcApplyButton.IsEnabled = live && !_ocBusy;
-        OcResetButton.IsEnabled = live && !_ocBusy;
+        //    仍挡三种情况：① live=false（NVML 读不到显卡，写了必失败 —— 2026-11-07 那个 bug）；
+        //    ② _ocBusy（请求进行中防重入，Click 里也有 if 兜底）；③ 第三方工具接管（后端必拦）。
+        OcApplyButton.IsEnabled = live && !locked && !_ocBusy;
+        OcResetButton.IsEnabled = live && !locked && !_ocBusy;
         // 「重启后自动应用」也要 live：读不到显卡就没法记录"当前生效值"（后端会拒绝）。
-        OcAutoSwitch.IsEnabled = live && !_ocBusy;
+        OcAutoSwitch.IsEnabled = live && !locked && !_ocBusy;
 
         string text;
         string? tip;
         if (live)
         {
-            text = dto!.AdminHint == false ? Loc.T("需管理员权限") : Loc.T("就绪");
-            tip = null;
+            var conflict = dto!.Conflict;
+            text = !string.IsNullOrEmpty(conflict)
+                ? Loc.T("第三方接管")
+                : dto.AdminHint == false ? Loc.T("需管理员权限") : Loc.T("就绪");
+            tip = string.IsNullOrEmpty(conflict) ? null : GpuOcConflict.Message(conflict);
         }
         else
         {

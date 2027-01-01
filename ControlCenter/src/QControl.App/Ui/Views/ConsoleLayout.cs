@@ -225,7 +225,10 @@ internal sealed class ConsoleLayout
             badge.TextWrapping = TextWrapping.NoWrap;
             badge.TextAlignment = TextAlignment.Center;
             badge.TextTrimming = TextTrimming.CharacterEllipsis;
-            if (badge.ToolTip == null) badge.SetBinding(FrameworkElement.ToolTipProperty,new System.Windows.Data.Binding("Text") { Source=badge });
+            // 提示挂**整颗胶囊**（Border）而不是里面的文字：悬停胶囊任何位置都出提示，
+            // 别只在文字那一小块才给（2027-01-01 用户）。胶囊没有专属说明时，兜底显示自己的文字。
+            if (box.ToolTip == null && badge.ToolTip == null)
+                box.SetBinding(FrameworkElement.ToolTipProperty,new System.Windows.Data.Binding("Text") { Source=badge });
         }
         if (tools is Border single) AlignBadge(single);
         if (tools is StackPanel group)

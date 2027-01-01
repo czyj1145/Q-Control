@@ -333,24 +333,25 @@ internal static class UiRefreshSelfTest
                     .Invoke(panel,[power]);
                 renderPower.Invoke(performance,[power]);
                 window.UpdateLayout();
-                if (!performance.TsTag.IsVisible) throw new InvalidOperationException("未显示 TS 接管");
+                if (!performance.CpuStateBox.IsVisible || performance.CpuState.Text != Loc.T("TS 接管"))
+                    throw new InvalidOperationException("未显示 TS 接管");
                 if (!EcBlockUi.GetShaded(panel) || !EcBlockUi.GetShaded(performance.CpuEntry) ||
                     !EcBlockUi.GetShaded(performance.CpuStateBox) || !EcBlockUi.GetShaded(performance.CpuRisk))
                     throw new InvalidOperationException("TS 接管后 CPU 配置未整卡置灰");
-                if (!panel.StateLine.IsVisible ||
-                    panel.StateLine.TranslatePoint(new Point(),panel).Y -
-                    panel.ResetButton.TranslatePoint(new Point(0,panel.ResetButton.ActualHeight),panel).Y < 9)
-                    throw new InvalidOperationException("TS 接管说明与复位按钮间距不足");
+                // 接管说明只在卡头胶囊（悬停即出），面板里不再重复占一行
+                if (panel.StateLine.IsVisible)
+                    throw new InvalidOperationException("TS 接管时面板内不应再显示接管说明");
                 renderPower.Invoke(performance,[power with { TsRunning=false,XtuRunning=true }]);
                 window.UpdateLayout();
                 if (!EcBlockUi.GetShaded(panel) || !EcBlockUi.GetShaded(performance.CpuEntry) ||
                     !EcBlockUi.GetShaded(performance.CpuStateBox) || !EcBlockUi.GetShaded(performance.CpuRisk) ||
-                    !performance.TsTag.IsVisible || performance.TsTagText.Text != Loc.T("XTU 接管"))
+                    !performance.CpuStateBox.IsVisible || performance.CpuState.Text != Loc.T("XTU 接管"))
                     throw new InvalidOperationException("XTU 接管后 CPU 配置未整卡置灰");
                 renderPower.Invoke(performance,[power with { TsRunning=false }]);
                 window.UpdateLayout();
-                if (performance.TsTag.IsVisible || performance.TsTagText.Text.Length != 0 || !performance.CpuStateBox.IsVisible)
-                    throw new InvalidOperationException("TS 退出后仍显示接管");
+                if (!performance.CpuStateBox.IsVisible || performance.CpuState.Text == Loc.T("TS 接管") ||
+                    performance.CpuState.Text == Loc.T("XTU 接管"))
+                    throw new InvalidOperationException("TS 退出后胶囊未恢复状态");
                 if (!EcBlockUi.GetShaded(panel) || !EcBlockUi.GetShaded(performance.CpuRisk) ||
                     EcBlockUi.GetShaded(performance.CpuEntry) || EcBlockUi.GetShaded(performance.CpuStateBox) ||
                     !performance.CpuCfgSwitch.IsEnabled)

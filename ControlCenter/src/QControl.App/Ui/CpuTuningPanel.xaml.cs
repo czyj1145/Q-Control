@@ -649,19 +649,16 @@ internal partial class CpuTuningPanel : UserControl
 
         // 常态不占地方；只有"这条通道现在不按你的安排走"时才占一行说明
         // 配置没存过墙不再占这一行：数值旁已经标了「固件」，那是一句信息、不是故障。
-        // 只有"现在这条通道不按你的安排走"（TS 接管 / 总开关关 / 读不到 / 欠压被禁）才露脸。
+        // 只有"现在这条通道不按你的安排走"（总开关关 / 读不到 / 欠压被禁）才露脸。
+        // TS / XTU 接管不再在面板里占一行（2027-01-01 用户）：接管原因已上移到卡头胶囊
+        // （悬停整颗胶囊即出），同一句话不摆两处。
         // 固件（DPTF）上限低于这套设的 PL1 时，这一行必须露脸：否则界面写着 110 W、
         // CPU 实际只跑 55 W，用户只会得出「PL1 设了不生效」的结论（2026-12-18 反馈）。
         var capped = p.DptfPl1 is { } capNow && _basePl1 is { } setPl1 && setPl1 > capNow;
-        StateLine.Visibility = locked || !p.CpuEnabled || !hasWallBase || !msrOk || capped || _undervoltBlocked
+        StateLine.Visibility = !p.CpuEnabled || !hasWallBase || !msrOk || capped || _undervoltBlocked
             ? Visibility.Visible : Visibility.Collapsed;
-        if (tsOn)
-            StateLine.Text = Loc.T("ThrottleStop 正在运行：功耗墙与偏移电压由它接管 —— 下面显示的是你这一套配置自己存的值，")
-                             + Loc.T("不是它此刻的设定。想在这里调，先退出它。");
-        else if (xtuOn)
-            StateLine.Text = Loc.T("Intel XTU 正在运行：功耗墙与偏移电压由它接管 —— ")
-                             + Loc.T("这里写入的值会被它随后改回，界面显示的是你这一套配置自己存的值。")
-                             + Loc.T("想在这里调，先退出 XTU。");
+        if (locked)
+            StateLine.Visibility = Visibility.Collapsed;
         else if (!p.CpuEnabled)
             StateLine.Text = Loc.T("CPU 配置已关闭：当前按固件值运行。重新打开会套用选中的那套。");
         else if (_undervoltBlocked)

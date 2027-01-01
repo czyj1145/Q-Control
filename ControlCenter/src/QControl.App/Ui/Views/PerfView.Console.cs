@@ -10,8 +10,6 @@ public partial class PerfView
 {
     internal Border CpuStateBox = null!;
     internal TextBlock CpuState = null!;
-    internal Border TsTag = null!;
-    internal TextBlock TsTagText = null!;
     internal TextBlock PerfState = null!;
     internal TextBlock EcBlockNote = null!;
     internal Grid ModesHost = null!;
@@ -90,9 +88,6 @@ public partial class PerfView
     {
         CpuStateBox = new() { Style = layout.Style("CardTag") };
         CpuState = Note(Loc.TKey("X0011"));
-        TsTag = new() { Style = layout.Style("CardTagHot"), ToolTip = Loc.TKey("X0201"), Visibility = Visibility.Collapsed };
-        TsTagText = Note("");
-        TsTagText.SetResourceReference(TextBlock.ForegroundProperty, "HotBrush");
         PerfState = Note(Loc.TKey("X0011"));
         EcBlockNote = Note("");
         EcBlockNote.Visibility = Visibility.Collapsed;
@@ -136,7 +131,6 @@ public partial class PerfView
         OcLive = new() { Visibility = Visibility.Collapsed };
         CpuPanel = new CpuTuningPanel();
         CpuStateBox.Child = CpuState;
-        TsTag.Child = TsTagText;
         OcNameBox.Child = OcName;
         OcStateBox.Child = OcState;
         ModesHost.Margin = new Thickness(0,10,0,10);
@@ -167,10 +161,10 @@ public partial class PerfView
         var risk = Note(Loc.T("功耗与电压调整有风险：PL1/PL2 设得过高或欠压过多可能导致死机、重启或数据丢失。滑块上限是寄存器允许值，不等于本机能长期稳定 —— 小步试探，异常立刻复位，风险自担。"));
         risk.SetResourceReference(TextBlock.ForegroundProperty,"WarnBrush");
         CpuRisk = risk;
-        CpuState.Margin = TsTagText.Margin = new Thickness(0);
-        CpuState.FontSize = TsTagText.FontSize = 12;
+        CpuState.Margin = new Thickness(0);
+        CpuState.FontSize = 12;
         var cpu = layout.Section(Loc.T("CPU 功耗与电压"),Icons.Cpu,
-            Inline(CpuStateBox,TsTag,CpuEntry),EcBlockUi.Shade(Column(CpuPanel,CpuRisk),CpuPanel));
+            Inline(CpuStateBox,CpuEntry),EcBlockUi.Shade(Column(CpuPanel,CpuRisk),CpuPanel));
         EcBlockUi.ShadeCard(cpu,CpuEntry);
 
         // 读数直接更新新版单元格。未提供的指标整格折叠。
@@ -236,7 +230,9 @@ public partial class PerfView
         OcNow.TextAlignment = TextAlignment.Right;
         var oc = layout.Section(Loc.T("显卡超频与实时状态"),Icons.Oc,Inline(OcStateBox,OcNameBox),
             OcLive,OffsetRow("核心偏移",OcCoreSlider,OcCoreValue),OffsetRow("显存偏移",OcMemSlider,OcMemValue),
-            OcNow,EcBlockUi.Shade(Column(actions,automatic),OcAutoSwitch),disclaimer);
+            // 「已生效」行与操作区放进同一个遮罩容器：蒙灰时是一整块，不分成两截
+            // （2027-01-01 用户：「遮罩连一起呀」）。判定源与操作区同一颗开关。
+            EcBlockUi.Shade(Column(OcNow,actions,automatic),OcAutoSwitch),disclaimer);
         CpuPanel.Margin = new Thickness(0,8,0,6);
         OcLive.Margin = new Thickness(0,8,0,8);
         OcCoreValue.FontWeight = OcMemValue.FontWeight = FontWeights.SemiBold;
