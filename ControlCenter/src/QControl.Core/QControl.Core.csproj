@@ -40,16 +40,14 @@
       <Link>devices\%(Filename)%(Extension)</Link>
     </EmbeddedResource>
 
-    <!-- 界面英文词典（Loc.cs 以中文原文为 key 查表）。构建期 gzip 压缩嵌入，
-         454 KB → 155 KB，运行时由 Loc.ReadResource 透明解压；源文件仍是唯一真源。 -->
-    <EmbeddedResource Include="$(IntermediateOutputPath)en.json.gz">
-      <LogicalName>ccloc/en.json.gz</LogicalName>
+    <!-- 界面英文词典（Loc.cs 以中文原文为 key 查表）。Brotli 压缩后直接嵌入，
+         454 KB → 113 KB（比 gzip 的 155 KB 再省 42 KB），运行时由 Loc.ReadResource 解压；
+         源文件仍是唯一真源。en.json.br 由 scripts/brotli-resource.cs 生成、随仓库提交，
+         改了 en.json 忘了重跑时 LocalizationCompletenessTests 会失败。
+         （以前是构建期调 PowerShell 压 gzip：那套 .NET Framework 4.8 没有 BrotliStream。） -->
+    <EmbeddedResource Include="Localization\en.json.br">
+      <LogicalName>ccloc/en.json.br</LogicalName>
     </EmbeddedResource>
   </ItemGroup>
-
-  <Target Name="GzipEnJson" BeforeTargets="AssignTargetPaths"
-          Inputs="Localization\en.json" Outputs="$(IntermediateOutputPath)en.json.gz">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\scripts\gzip-resource.ps1&quot; -Source &quot;$(MSBuildThisFileDirectory)Localization\en.json&quot; -Destination &quot;$(IntermediateOutputPath)en.json.gz&quot;" />
-  </Target>
 
 </Project>

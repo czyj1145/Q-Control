@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Reflection;
 using QControl.Shared;
 
 namespace QControl.Setup;
@@ -17,11 +16,14 @@ namespace QControl.Setup;
 /// 没有任何静默开关（2.2.0 实测），只能走 GUI。所以这里直接注册驱动。
 ///
 /// ⚠️ 具体注册步骤**不在这里**：见 `src\Shared\PawnIoDriver.cs`（与绿色版引导器、
-///    主程序自愈共用同一份）。这里只负责"把嵌入资源落地成驱动包 + 把用户态库放到
-///    安装目录"，然后交给它。
+///    主程序自愈共用同一份）。这里只负责确认安装目录里的驱动包齐全，然后交给它。
 ///    ⚠️ 顺序必须是"先建 `Root\PawnIO` 设备节点、再装驱动"：干净系统（刚重装完）
 ///    上那个节点不存在，只调装驱动的 API 会直接 `ERROR_NO_SUCH_DEVINST` —— 这就是
 ///    2026-12-03 "重装系统后自带 PawnIO 不可用、自己装个官方的就好了" 的根因。
+///
+/// ⚠️ 2027-01-01 起不再内嵌驱动原件：payload.zip 已经把 `PawnIO\` 落到安装目录
+///    （绿色版、安装版同一份，见 pack-release.ps1），安装器直接读它，省掉安装包里
+///    189 KB 的重复副本。这一步在载荷提交之后（Installer.cs 步骤 4b），文件必然已在。
 ///
 /// ⚠️ **许可**：PawnIO 本体 GPL-2.0（模块 LGPL-2.1-or-later），
 ///    见仓库 `third_party/pawnio/COPYING`，两份许可随安装包一起放在
@@ -34,42 +36,31 @@ internal static class PawnIoInstall
     private const string LibName = "PawnIOLib.dll";
 
     /// <summary>
-    /// 确保驱动可用，并把 `PawnIOLib.dll` 放到安装目录的 `PawnIO\` 下
-    /// （主程序优先从那里加载，不再依赖官方安装器的目录）。
-    /// 返回 (是否就绪, 人话说明)；不抛异常。
+    /// 确保驱动可用。驱动包取自 `<paramref name="installDir"/>\PawnIO\`（载荷已解包），
+    /// 不再有内嵌副本。返回 (是否就绪, 人话说明)；不抛异常。
     /// </summary>
     public static (bool Ok, string Detail) Ensure(string installDir)
     {
-        // 1) 先把库拷到程序目录：这一步不影响驱动，先做完
-        string libDst = Path.Combine(installDir, PawnIoDriver.PackDirName, LibName);
-        try
+        string packDir = Path.Combine(installDir, PawnIoDriver.PackDirName);
+
+        // 驱动包不齐就别往下走：PawnIoDriver.Ensure 也会查，但这里先把缺哪份说清楚。
+        foreach (var name in new[] { "pawnio.inf", "PawnIO.sys", "PawnIO.cat", LibName })
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(libDst)!);
-            ExtractResource(LibName, libDst);
-        }
-        catch (Exception e)
-        {
-            Log.Warn(UiLoc.T("PawnIO：释放 ") + LibName + UiLoc.T(" 失败（") + e.Message + "）");
+            if (File.Exists(Path.Combine(packDir, name))) continue;
+            Log.Warn(UiLoc.T("PawnIO：安装异常（") + UiLoc.T("安装包缺少 ") + Path.Combine(packDir, name) + "）");
+            return (false, UiLoc.T("安装异常：") + UiLoc.T("安装包缺少 ") + name);
         }
 
-        // 2) 驱动已经在（用户自己装过 / 上一版我们装过 / 节点好的）⇒ 直接返回
-        var problem = PawnIoDriver.Problem();
-        if (problem == 0)
+        // 驱动已经在（用户自己装过 / 上一版我们装过 / 节点好的）⇒ 直接返回
+        if (PawnIoDriver.Problem() == 0)
         {
             Log.Info(UiLoc.T("PawnIO 已安装（") + PawnIoDriver.DescribeProblem(0) + "）");
             return (true, UiLoc.T("已安装"));
         }
 
-        // 3) 真装一次：把嵌入的 inf/sys/cat 落成一个临时驱动包，交给共用实现
-        string temp = Path.Combine(Path.GetTempPath(), "qcontrol-pawnio-" + Guid.NewGuid().ToString("N"));
         try
         {
-            Directory.CreateDirectory(temp);
-            ExtractResource("pawnio.inf", Path.Combine(temp, "pawnio.inf"));
-            ExtractResource("PawnIO.sys", Path.Combine(temp, "PawnIO.sys"));
-            ExtractResource("PawnIO.cat", Path.Combine(temp, "PawnIO.cat"));
-
-            if (!PawnIoDriver.Ensure(temp, Log.Info))
+            if (!PawnIoDriver.Ensure(packDir, Log.Info))
                 return (false, UiLoc.T("驱动安装失败：") + PawnIoDriver.DescribeProblem(PawnIoDriver.Problem()));
 
             Log.Info(UiLoc.T("PawnIO 驱动已安装"));
@@ -80,20 +71,5 @@ internal static class PawnIoInstall
             Log.Warn(UiLoc.T("PawnIO：安装异常（") + e.Message + "）");
             return (false, UiLoc.T("安装异常：") + e.Message);
         }
-        finally
-        {
-            try { Directory.Delete(temp, recursive: true); } catch { /* 临时目录删不掉无所谓 */ }
-        }
-    }
-
-    /// <summary>把嵌入的二进制释放到指定路径（存在也覆盖：升级时要换新版）。</summary>
-    private static void ExtractResource(string name, string dst)
-    {
-        var asm = Assembly.GetExecutingAssembly();
-        string res = "QControl.Setup.pawnio." + name;
-        using var s = asm.GetManifestResourceStream(res)
-                      ?? throw new InvalidOperationException(UiLoc.T("安装包缺少 ") + res);
-        using var f = File.Create(dst);
-        s.CopyTo(f);
     }
 }

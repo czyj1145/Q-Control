@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using QControl.Core.Localization;
@@ -85,6 +86,26 @@ public class LocalizationCompletenessTests
             string.Format(System.Globalization.CultureInfo.InvariantCulture, zh, -10, 0));
         Assert.Contains("Undervolt Protection", en, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("写后读回", en);
+    }
+
+    [Fact]
+    public void 嵌入的Brotli词典与en_json一致()
+    {
+        // en.json.br 是随仓库提交的生成物（scripts/brotli-resource.cs）。改了 en.json 忘了重跑，
+        // 英文界面就会继续用旧译文 —— 这里解压回读逐字节比对，CI 直接拦下。
+        var enPath = RepoPaths.In("ControlCenter", "src", "QControl.Core", "Localization", "en.json");
+        var brPath = RepoPaths.In("ControlCenter", "src", "QControl.Core", "Localization", "en.json.br");
+        Assert.True(File.Exists(brPath),
+            "缺少 en.json.br，请运行：dotnet run ControlCenter/scripts/brotli-resource.cs -- "
+            + "ControlCenter/src/QControl.Core/Localization/en.json ControlCenter/src/QControl.Core/Localization/en.json.br");
+
+        var expected = File.ReadAllBytes(enPath);
+        using var fs = File.OpenRead(brPath);
+        using var br = new BrotliStream(fs, CompressionMode.Decompress);
+        using var plain = new MemoryStream();
+        br.CopyTo(plain);
+        Assert.True(plain.ToArray().AsSpan().SequenceEqual(expected),
+            "en.json.br 与 en.json 不一致，请重跑 ControlCenter/scripts/brotli-resource.cs");
     }
 
     private static JsonDocument LoadEn()

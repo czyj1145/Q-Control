@@ -20,7 +20,7 @@ public enum UiLanguage
 ///
 /// 为什么不用 resx：界面文案原本是 C# / XAML 里的中文字面量，逐条抽 resx 工程量大、
 /// 还容易漏；这里以**中文原文为 key** 查英文词典，中文模式原样返回，英文模式命中则替换。
-/// 词典是嵌入资源 <c>Localization/loc.en.json</c>，随 Core 一起走。
+/// 词典是嵌入资源 <c>ccloc/en.json.br</c>（Brotli 压缩的 Localization/en.json），随 Core 一起走。
 ///
 /// 匹配顺序：
 ///   1. 精确匹配（静态整句）
@@ -188,7 +188,7 @@ public static class Loc
             try
             {
                 using var stream = Assembly.GetExecutingAssembly()
-                    .GetManifestResourceStream("ccloc/en.json.gz");
+                    .GetManifestResourceStream("ccloc/en.json.br");
                 if (stream is not null)
                 {
                     using var doc = JsonDocument.Parse(ReadResource(stream));
@@ -207,16 +207,13 @@ public static class Loc
     }
 
     // 嵌入资源只读一次，避免共享数组池长期保留整份词典的读取缓冲。
-    // 构建期 gzip 压缩（ccloc/en.json.gz）；认 gzip 魔数透明解压，明文资源也兼容。
+    // 资源是 Brotli 压缩的 ccloc/en.json.br（en.json 454 KB → 113 KB，比 gzip 小 42 KB）；
+    // 由 scripts/brotli-resource.cs 生成，改了 en.json 要重跑（测试会卡住不一致）。
     private static byte[] ReadResource(Stream stream)
     {
-        using var ms = new MemoryStream();
-        stream.CopyTo(ms);
-        var bytes = ms.ToArray();
-        if (bytes.Length < 2 || bytes[0] != 0x1F || bytes[1] != 0x8B) return bytes;
-        using var gz = new GZipStream(new MemoryStream(bytes), CompressionMode.Decompress);
+        using var br = new BrotliStream(stream, CompressionMode.Decompress);
         using var plain = new MemoryStream();
-        gz.CopyTo(plain);
+        br.CopyTo(plain);
         return plain.ToArray();
     }
 
@@ -225,7 +222,7 @@ public static class Loc
         var keys = new Dictionary<string, (string Zh, string En)>(StringComparer.Ordinal);
         try
         {
-            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ccloc/en.json.gz");
+            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ccloc/en.json.br");
             if (stream is null) return keys;
             // 中文界面只解析 keys，跳过数千条英文翻译的 DOM 索引。
             var reader = new Utf8JsonReader(ReadResource(stream));

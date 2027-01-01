@@ -127,15 +127,13 @@
     PawnIO 驱动与用户态库（2026-11-28）：官方的未修改原件，随安装包分发，
     装的时候由 PawnIoInstall 用 SetupCopyOEMInf + UpdateDriverForPlugAndPlayDevices
     注册（官方 setup.exe 没有静默开关）。
+    ⚠️ 2027-01-01：这里不再单独嵌一份。驱动包已经随 payload.zip 落到安装目录的
+       PawnIO\ 下（绿色版/安装版共用同一份），安装器直接从 installDir\PawnIO 读，
+       少掉 189 KB 的重复原件（内嵌资源不压缩，比载荷里那份还大）。
+       原件仍以 src\QControl.Setup\Deps\pawnio\ 为唯一来源，由打包脚本拷进载荷。
     ⚠️ 许可：PawnIO 本体 GPL-2.0 / 模块 LGPL-2.1-or-later，见仓库
        third_party/pawnio/COPYING。升级驱动时整体替换这四个文件并同步版本号。
   -->
-  <ItemGroup Condition="'$(SkipPayload)' != 'true'">
-    <EmbeddedResource Include="Deps\pawnio\pawnio.inf" LogicalName="QControl.Setup.pawnio.pawnio.inf" />
-    <EmbeddedResource Include="Deps\pawnio\PawnIO.sys" LogicalName="QControl.Setup.pawnio.PawnIO.sys" />
-    <EmbeddedResource Include="Deps\pawnio\PawnIO.cat" LogicalName="QControl.Setup.pawnio.PawnIO.cat" />
-    <EmbeddedResource Include="Deps\pawnio\PawnIOLib.dll" LogicalName="QControl.Setup.pawnio.PawnIOLib.dll" />
-  </ItemGroup>
 
   <!--
     ⚠️ 打开 UseWindowsForms 之后，SDK 会把 ImplicitUsings 换成 **WinForms 那一套**：

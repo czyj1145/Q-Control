@@ -220,6 +220,13 @@ $fixturesDst = Join-Path $stage 'tests\fixtures'
 if (Test-Path $fixturesDst) { Remove-Item $fixturesDst -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $fixturesDst | Out-Null
 Copy-Item (Join-Path $fixturesSrc '*') $fixturesDst -Recurse -Force
+# 只带运行时用到的契约样本（--selftest 的 DTO 往返 + --stub 回放）。
+# golden/ 是单元测试的黄金向量，replay-pack.json 是 ReplayCliTests 的采集包夹具 ——
+# 两者只被 tests/ 引用，运行时代码一处都不读，别跟着进分发包。
+foreach ($testOnly in @('golden', 'replay-pack.json')) {
+    $drop = Join-Path $fixturesDst $testOnly
+    if (Test-Path $drop) { Remove-Item $drop -Recurse -Force }
+}
 Info "契约样本：$((Get-ChildItem $fixturesDst -Recurse -File).Count) 个文件"
 
 # ---------------------------------------------------------------- 2b-2. PawnIO 驱动与用户态库
