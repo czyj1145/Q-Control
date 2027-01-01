@@ -132,8 +132,9 @@ internal sealed class UpdateDownload
     }
 
     /// <summary>手动跟随重定向，每一跳都过 <see cref="AllowedUrl"/>；Range 头一并带过去。</summary>
-    private static async Task<HttpResponseMessage> SendTrustedAsync(
-        HttpRequestMessage request, CancellationToken ct)
+    internal static async Task<HttpResponseMessage> SendTrustedAsync(
+        HttpRequestMessage request, CancellationToken ct,
+        HttpCompletionOption completion = HttpCompletionOption.ResponseHeadersRead)
     {
         var req = request;
         var owned = false;
@@ -142,7 +143,7 @@ internal sealed class UpdateDownload
             HttpResponseMessage resp;
             try
             {
-                resp = await SendTrustedAsync(req, ct).ConfigureAwait(false);
+                resp = await Http.SendAsync(req, completion, ct).ConfigureAwait(false);
             }
             catch
             {
@@ -158,13 +159,16 @@ internal sealed class UpdateDownload
                 ? resp.Headers.Location
                 : new Uri(req.RequestUri!, resp.Headers.Location);
             resp.Dispose();
+
+            // 沿用上一跳的请求头（303 清掉 Range 后不再被首跳的 Range 带回来）。
+            var headers = req.Headers.ToList();
             if (owned) req.Dispose();
 
             if (!AllowedUrl(target))
                 throw new HttpRequestException("更新源重定向到了非 https 地址，已拦下");
 
             var next = new HttpRequestMessage(HttpMethod.Get, target);
-            foreach (var header in request.Headers)
+            foreach (var header in headers)
                 next.Headers.TryAddWithoutValidation(header.Key, header.Value);
             if (status == HttpStatusCode.SeeOther) next.Headers.Range = null;
             req = next;
@@ -671,8 +675,8 @@ internal sealed class UpdateDownload
     /// 带 <paramref name="resumeFrom"/> 时用 Range 续传：仅当服务器回 206 且 Content-Range
     /// 起点与本地长度一致才追加，否则从头重下；最终仍按整包体积 + SHA256 校验。
     /// </summary>
-    private async Task DownloadAsync(DownloadChannel channel, ReleaseAsset asset,
-                                     string path, long resumeFrom, CancellationToken ct)
+    internal async Task DownloadAsync(DownloadChannel channel, ReleaseAsset asset,
+                                      string path, long resumeFrom, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, channel.Url);
         if (resumeFrom > 0) req.Headers.Range = new RangeHeaderValue(resumeFrom, null);
@@ -682,9 +686,7 @@ internal sealed class UpdateDownload
         {
             using var headers = CancellationTokenSource.CreateLinkedTokenSource(ct);
             headers.CancelAfter(StallTimeout);
-            resp = await Http
-                .SendAsync(req, HttpCompletionOption.ResponseHeadersRead, headers.Token)
-                .ConfigureAwait(false);
+            resp = await SendTrustedAsync(req, headers.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
