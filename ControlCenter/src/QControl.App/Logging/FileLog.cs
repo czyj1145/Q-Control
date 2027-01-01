@@ -635,11 +635,13 @@ internal static partial class FileLog
                 catch { archive = null; }   // 没搬成就还按原路径读，别报一个不存在的归档
             }
 
+            var switched = false;
             try
             {
                 _appender = new SharedLogAppender(path);
                 _day = today;
                 CurrentPath = path;
+                switched = true;
             }
             catch
             {
@@ -647,7 +649,8 @@ internal static partial class FileLog
                 DisposeAppender();
             }
 
-            if (!string.IsNullOrEmpty(previous))
+            // 只有新文件真建起来了才登记切换；失败时上报会把日志区间指向不存在的路径
+            if (switched && !string.IsNullOrEmpty(previous))
                 LogCapture.NoteFileSwitch(previous, previousLength, archive, path);
         }
 

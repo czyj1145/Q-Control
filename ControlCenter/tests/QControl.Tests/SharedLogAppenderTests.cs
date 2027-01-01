@@ -129,4 +129,22 @@ public class SharedLogAppenderTests : IDisposable
         Assert.True(File.Exists(_path));
         Assert.Contains(Line("A", 17), ReadLines());
     }
+
+    [Fact]
+    public void 轮转后新文件比旧句柄更长也能发现并改写到新路径()
+    {
+        // 只按长度判替换会漏掉这种情形：旧文件被改名后，新文件在下次核对前
+        // 已经写入了更多字节。必须按文件身份（卷 + 索引）判断是否换了文件。
+        using var a = new SharedLogAppender(_path);
+        for (var i = 0; i < 15; i++) Assert.True(a.WriteLine(Line("OLD", i)));
+
+        File.Move(_path, _path + ".old.log");
+        File.WriteAllText(_path, new string('z', 20000));
+
+        for (var i = 0; i < 16; i++) Assert.True(a.WriteLine(Line("NEW", i)));
+
+        var current = ReadLines();
+        Assert.Contains(Line("NEW", 15), current);
+        Assert.DoesNotContain(Line("NEW", 15), File.ReadAllLines(_path + ".old.log"));
+    }
 }

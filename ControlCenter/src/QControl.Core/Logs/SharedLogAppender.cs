@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using QControl.Core.Security;
 
 namespace QControl.Core.Logs;
 
@@ -131,14 +132,21 @@ public sealed class SharedLogAppender : IDisposable
         try { _gate?.Dispose(); } catch { }
     }
 
-    /// <summary>路径还指着我这个句柄吗（被删除 / 轮转成新的小文件 = 不是了）。</summary>
+    /// <summary>
+    /// 路径还指着我这个句柄吗（被删除 / 轮转 = 不是了）。
+    /// 不能只看长度：新文件在下次核对前已经写得比旧句柄更长时，长度判据会漏检，
+    /// 之后每行都落进已无目录项的归档里。按卷序列号 + 文件索引比对文件身份。
+    /// </summary>
     private bool PathReplaced()
     {
         try
         {
             var info = new FileInfo(FilePath);
             if (!info.Exists) return true;               // 被「清理日志」删掉了
-            return info.Length < _fs.Length;             // 轮转/清空：路径指向的是新的小文件
+            if (info.Length < _fs.Length) return true;   // 轮转/清空：路径指向的是新的小文件
+            if (!FileIdentity.TryForHandle(_fs.SafeFileHandle, out var ours, out _)) return false;
+            if (!FileIdentity.TryForPath(FilePath, out var disk, out _)) return true;
+            return !FileIdentity.Same(ours, disk);       // 路径已换成另一个文件（哪怕更大）
         }
         catch
         {
