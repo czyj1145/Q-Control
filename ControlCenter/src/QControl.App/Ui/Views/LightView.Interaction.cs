@@ -92,10 +92,14 @@ public partial class LightView
             force: _lighting.Extras.Count > 0);
     }
 
-    private void SubmitKeyboardEdit(string message, bool force = false)
+    private void SubmitKeyboardEdit(string message, bool force = false, int? address = null)
     {
-        if (!_busy) _ = ApplyAsync(message, force: force);
-        else if (_acceptNextKeyboardEdit && !force) _nextKeyboardMessage = message;
+        if (!_busy) _ = ApplyAsync(message, force: force, address: address);
+        else if (_acceptNextKeyboardEdit && !force)
+        {
+            var edit = new BacklightEdit(message, address);
+            _nextKeyboardEdit = _nextKeyboardEdit?.Merge(edit) ?? edit;
+        }
     }
 
     private void Pure_Click(object sender, RoutedEventArgs e)
@@ -182,13 +186,14 @@ public partial class LightView
 
         PreviewColor(rgb,commit);
         if (!commit) return;
-        // 联动关着时这是"只改一个区"—— EC 层会按颜色 diff 只发那一条，原厂就是这样直接变；
-        // 联动开着时三个区都变了，一次三区连发。
+        // 记录松手时的硬件地址，等上一笔完成时用户可能已经选中了另一区。
+        int? target = !_sync && !_syncAll && _lighting.Zones.Length == _zones.Length
+            ? _lighting.Zones[_active] : null;
         SubmitKeyboardEdit(_syncAll
             ? Loc.T($"神光同步为 {HexText.Text}")
             : _sync
                 ? Loc.T($"{_zones.Length} 个分区联动为 {HexText.Text}")
-                : Loc.T($"背光颜色 {HexText.Text}"));
+                : Loc.T($"背光颜色 {HexText.Text}"), address: target);
     }
 
     /// <summary>

@@ -98,7 +98,7 @@ public partial class LightView : UserControl
     private bool _suppress;              // 渲染回写控件时不要触发写入
     private bool _busy;
     private bool _acceptNextKeyboardEdit;
-    private string? _nextKeyboardMessage;
+    private BacklightEdit? _nextKeyboardEdit;
     private bool _autoOffSyncing;        // 下拉回写时不要触发写入（与 _suppress 分开：它只管 EC 那一组）
     private bool _autoOffBusy;
 
@@ -282,7 +282,7 @@ public partial class LightView : UserControl
     /// 返回是否写成功；开启分区联动要等配色提交后才保存开关。
     /// </summary>
     private async Task<bool> ApplyAsync(string? okMessage, bool force = false, bool zonesOnly = false,
-                                        bool syncAll = false)
+                                        bool syncAll = false, int? address = null)
     {
         _busy = true;
         ResetButton.IsEnabled = false;
@@ -296,8 +296,7 @@ public partial class LightView : UserControl
                 _levelWantAt = Environment.TickCount64;
             }
 
-            // 有几个分区就发几个：后端按这份 zones 重建 presets，少发一个就会把那个区的
-            // 颜色丢掉（以前固定发三个，1/2 区机型的地址会越界）。
+            // 单区调色由后端 BacklightZones.Apply 按地址合并，不依赖 EC 颜色缓存是否完整。
             // 没有分区的机型（只有亮度 + Logo/尾灯）一个都不发 —— 后端按"无 zones"走独立灯珠支路。
             var zones = new JsonArray();
             var addrs = _lighting.Zones;
@@ -309,8 +308,14 @@ public partial class LightView : UserControl
             }
             if (_zones.Length > 0)
             {
+                int? single = !force && EditingLive && _status?.Device?.Id == "quanta-nl5"
+                    && _lighting.Extras.Count == 0 && address.HasValue
+                    ? new BacklightEdit(okMessage ?? "", address).SingleIndex(addrs, _sync || _syncAll,
+                        _brightTimer?.IsEnabled == true)
+                    : null;
                 for (var i = 0; i < _zones.Length; i++)
                 {
+                    if (single.HasValue && i != single.Value) continue;
                     var rgb = _zones[i];
                     zones.Add(new JsonObject
                     {
@@ -367,11 +372,11 @@ public partial class LightView : UserControl
 
             if (result.Ok)
             {
-                if (_nextKeyboardMessage is { } next && IsLoaded && _editMode == submittedMode &&
+                if (_nextKeyboardEdit is { } next && IsLoaded && _editMode == submittedMode &&
                     _power && !_syncBusy && addrs.SequenceEqual(_lighting.Zones))
                 {
-                    _nextKeyboardMessage = null;
-                    return await ApplyAsync(next);
+                    _nextKeyboardEdit = null;
+                    return await ApplyAsync(next.Message, address: next.Address);
                 }
                 // 编辑的不是「键盘上现在这一档」⇒ 后端只落了档案、没写 EC（见 PostHandlers）。
                 // 文案必须说清楚，否则用户会以为"点了没反应"（2026-11-19 报的正是"应该不变"）。
@@ -400,7 +405,7 @@ public partial class LightView : UserControl
         finally
         {
             _acceptNextKeyboardEdit = false;
-            _nextKeyboardMessage = null;
+            _nextKeyboardEdit = null;
             _busy = false;
             ResetButton.IsEnabled = _power;
         }
