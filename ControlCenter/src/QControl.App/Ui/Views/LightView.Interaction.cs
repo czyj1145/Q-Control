@@ -401,7 +401,8 @@ public partial class LightView
     private void BrightTimer_Tick(object? sender, EventArgs e)
     {
         _brightTimer?.Stop();
-        if (_busy || _syncBusy)
+        if (!IsLoaded) return;
+        if (BrightSlider.IsMouseCaptureWithin || _busy || _syncBusy)
         {
             // 上一次写还没回来：别把这一格的拖动丢掉，忙完再提交一次
             //（与关于页触发温度滑块的 debounce 同一个处理）。
@@ -414,7 +415,7 @@ public partial class LightView
             _ = ApplyLightsAsync(Loc.T($"背光档位 {LevelFor(name)}"), name);
             return;
         }
-        _ = ApplyAsync(Loc.T($"背光档位 {_level}"), force: true);
+        _ = ApplyAsync(Loc.T($"背光档位 {_level}"), force: true, brightnessOnly: true);
     }
 
     /// <summary>

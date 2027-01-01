@@ -282,7 +282,7 @@ public partial class LightView : UserControl
     /// 返回是否写成功；开启分区联动要等配色提交后才保存开关。
     /// </summary>
     private async Task<bool> ApplyAsync(string? okMessage, bool force = false, bool zonesOnly = false,
-                                        bool syncAll = false, int? address = null)
+                                        bool syncAll = false, int? address = null, bool brightnessOnly = false)
     {
         _busy = true;
         ResetButton.IsEnabled = false;
@@ -356,6 +356,8 @@ public partial class LightView : UserControl
             // 后端 deferred 路径默认忽略 level（防"用当前档亮度覆盖别的档"），这里必须显式声明。
             if (!EditingLive) body["level_explicit"] = true;
             if (force) body["force"] = true;
+            if (brightnessOnly && EditingLive && _lighting.Extras.Count == 0)
+                body["brightness_only"] = true;
 
             // 本次请求已带上滑块的最终值，不再让定时器补发一次。
             if (_brightTarget is null && _lighting.Extras.Count == 0) _brightTimer?.Stop();

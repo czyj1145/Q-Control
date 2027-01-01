@@ -7,6 +7,7 @@ using QControl.Core.Devices;
 using QControl.Core.Ec;
 using QControl.Core.FanCurve;
 using QControl.Core.History;
+using QControl.Core.Lights;
 using QControl.Core.Model;
 
 namespace QControl.App;
@@ -116,8 +117,19 @@ internal static partial class PostHandlers
 
             var res2 = Guarded(() =>
             {
+                var brightnessOnly = false;
+                if (force && Flag(body, "brightness_only")
+                    && st.Current.KbZones == 3 && st.Current.ExtraLightAddrs.Count == 0)
+                {
+                    BacklightProfile? saved;
+                    lock (st.Model.SyncRoot)
+                        saved = BacklightModes.Snapshot(st.Model.Presets["backlight"] as JsonObject, level);
+                    brightnessOnly = BacklightEffectSwitch.CanUseMiddleZone(
+                        st.Current.Id, st.SystemProduct, level, effect, zones, saved);
+                }
                 var z = st.Ec.SetBacklightZones(
-                    level, zones, effect, skipUnchanged: !force, systemProduct: st.SystemProduct);
+                    level, zones, effect, skipUnchanged: !force, systemProduct: st.SystemProduct,
+                    brightnessOnly: brightnessOnly);
                 // 独立灯珠同一条规矩：颜色/档位/灯效没变的**一条都不发**
                 //（一次键盘调色原本要连发三条 0x0100，多出来的两条只是在挤 EC 的 LED 握手）。
                 st.ApplyExtraLights(extraBody, level, effect, force);

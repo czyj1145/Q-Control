@@ -14,6 +14,25 @@ public class BacklightEffectSwitchTests
         BacklightEffectSwitch.CanUseRightZone(id, product, level, effect, _zones, _cache);
 
     [Fact]
+    public void BrightnessOnlyRequiresSameColorsAndEffectOnG16Pro()
+    {
+        var saved = new QControl.Core.Devices.BacklightProfile(2, 1,
+            [(4,[7,8,9]), (5,[1,2,3]), (3,[4,5,6])]);
+        bool CanDim(int level, string product = "G16 Pro", int effect = 1) =>
+            BacklightEffectSwitch.CanUseMiddleZone("quanta-nl5", product, level, effect, _zones, saved);
+        Assert.True(CanDim(0));
+        Assert.True(CanDim(1));
+        Assert.True(CanDim(2));
+        Assert.False(CanDim(3));
+        Assert.False(CanDim(1, "G16"));
+        Assert.False(CanDim(1, effect: 3));
+        _zones[0].Rgb[0]++;
+        Assert.False(CanDim(1));
+        _zones[0] = _zones[1];
+        Assert.False(CanDim(1));
+    }
+
+    [Fact]
     public void OnlyKnownModeChangesOnG16()
     {
         Assert.True(CanSwitch());

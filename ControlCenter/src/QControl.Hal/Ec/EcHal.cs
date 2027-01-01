@@ -2079,7 +2079,8 @@ public sealed class EcHal : IDisposable
     /// </summary>
     public JsonObject SetBacklightZones(int level, IEnumerable<(int Addr, int[] Rgb)> zones,
                                         int? effect = null, double? gap = null,
-                                        bool skipUnchanged = false, string? systemProduct = null)
+                                        bool skipUnchanged = false, string? systemProduct = null,
+                                        bool brightnessOnly = false)
     {
         var list = zones.ToList();
         if (list.Count == 0)
@@ -2103,7 +2104,9 @@ public sealed class EcHal : IDisposable
                 modeOnly = device.KbZones == 3 && BacklightEffectSwitch.CanUseRightZone(
                     device.Id, systemProduct, lvl, eff, list, _ecZoneColor);
         }
-        if (modeOnly)
+        if (brightnessOnly && trunk is null)
+            work.Add(list.Single(z => z.Addr == 4));
+        else if (modeOnly)
             work.Add(list.Single(z => z.Addr == 3));
         else if (trunk is { } trunkAddr)
         {
@@ -2169,8 +2172,8 @@ public sealed class EcHal : IDisposable
             burst?.Dispose();
         }
 
-        // LED3 成功切换全局灯效后，三区各自的颜色保持不变。
-        if (modeOnly)
+        // 单次切换全局灯效或亮度成功后，三区各自的颜色保持不变。
+        if (modeOnly || (brightnessOnly && trunk is null))
             foreach (var (addr, c) in list) RememberZone(addr, c[0], c[1], c[2], lvl, eff);
 
         // 用整条地址写成功 ⇒ **每个分区**都变成这个颜色了，镜像要跟着更新，
