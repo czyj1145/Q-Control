@@ -56,7 +56,15 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="11.0.101" PrivateAssets="all" />
+    <!--
+      ExcludeAssets="runtime"：11.0.101 的 MSBuild 任务链会带出 System.IO.Hashing 及
+      System.Memory / System.Buffers / System.Numerics.Vectors / CompilerServices.Unsafe
+      共 5 个 net48 兼容 DLL（合计约 360 KB）。它们只供 MSBuild 任务在构建机里跑，
+      我们的 net48 引导器 / 安装器 / 卸载器一行都没用，却被 SDK 复制进输出目录。
+      排除 runtime 资产后 buildTransitive 仍在，SourceLink 照常生效，输出目录只留自己的程序。
+    -->
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="11.0.101"
+                      PrivateAssets="all" ExcludeAssets="runtime" />
   </ItemGroup>
 
 </Project>
