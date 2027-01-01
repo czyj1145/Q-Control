@@ -148,9 +148,13 @@
             <Border Grid.Row="2" Margin="0,18,0,0" Padding="28,16"
                     BorderThickness="0,1,0,0" BorderBrush="{StaticResource BLine}">
                 <Grid>
-                    <TextBlock x:Name="FootHint" VerticalAlignment="Center"
-                               FontSize="11.5" Foreground="#6f7c90" />
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="FootHint" Grid.Column="0" VerticalAlignment="Center"
+                               TextWrapping="Wrap" FontSize="11.5" Foreground="#6f7c90" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="CancelBtn" Content="{loc:T X0220}" Width="92" Height="36"
                                 Style="{StaticResource GhostButton}" Click="OnCancelClick" />
                         <Button x:Name="PrimaryBtn" Content="{loc:T X0219}" Width="116" Height="36"
