@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -99,15 +101,17 @@ public static class UiLoc
             if (_loaded) return;
             try
             {
-                var sp = UiLocData.StringPairs;
-                for (var i = 0; i + 1 < sp.Length; i += 2)
-                    if (sp[i].Length > 0) _strings[sp[i]] = sp[i + 1];
+                if (!TryLoadData(out var parts, out var pairCount, out var tripleCount))
+                    throw new InvalidOperationException("UiLocData resource is missing or corrupted");
 
-                var kt = UiLocData.KeyTriples;
-                for (var i = 0; i + 2 < kt.Length; i += 3)
+                var p = 0;
+                for (var i = 0; i < pairCount; i++, p += 2)
+                    if (parts[p].Length > 0) _strings[parts[p]] = parts[p + 1];
+
+                for (var i = 0; i < tripleCount; i++, p += 3)
                 {
-                    _zhKeys[kt[i]] = kt[i + 1];
-                    _enKeys[kt[i]] = kt[i + 2];
+                    _zhKeys[parts[p]] = parts[p + 1];
+                    _enKeys[parts[p]] = parts[p + 2];
                 }
 
                 foreach (var kv in _strings)
@@ -127,6 +131,44 @@ public static class UiLoc
             }
             _loaded = true;
         }
+    }
+
+    // 数据由 scripts/gen-uiloc-data.py 从 Core/Localization/en.json 生成并压缩为嵌入资源：
+    // 头 4 字节 "QLOC" + 版本 1 字节 + 两个 int32（StringPairs 对数 / KeyTriples 组数），
+    // 其后是 UTF-8 的 NUL 分隔字符串表（先逐对中文/英文，再逐组 key/中文/英文）。
+    private const string DataResource = "QControl.Shared.UiLocData.gz";
+
+    private static bool TryLoadData(out string[] parts, out int pairCount, out int tripleCount)
+    {
+        parts = new string[0];
+        pairCount = 0;
+        tripleCount = 0;
+        using (var res = typeof(UiLoc).Assembly.GetManifestResourceStream(DataResource))
+        {
+            if (res == null) return false;
+            using (var gz = new GZipStream(res, CompressionMode.Decompress))
+            using (var ms = new MemoryStream())
+            {
+                gz.CopyTo(ms);
+                var buf = ms.ToArray();
+                if (buf.Length < 13 || buf[0] != 'Q' || buf[1] != 'L' || buf[2] != 'O' || buf[3] != 'C' || buf[4] != 1)
+                    return false;
+                pairCount = ReadInt32(buf, 5);
+                tripleCount = ReadInt32(buf, 9);
+                if (pairCount < 0 || tripleCount < 0) return false;
+                var want = (long)pairCount * 2 + (long)tripleCount * 3;
+                if (want > int.MaxValue) return false;
+                var table = Encoding.UTF8.GetString(buf, 13, buf.Length - 13).Split('\0');
+                if (table.Length != want) return false;
+                parts = table;
+                return true;
+            }
+        }
+    }
+
+    private static int ReadInt32(byte[] buf, int offset)
+    {
+        return buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24);
     }
 
     private static Regex? BuildTemplateRegex(string template)

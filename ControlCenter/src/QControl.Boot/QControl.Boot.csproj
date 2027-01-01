@@ -61,13 +61,16 @@
     <Compile Include="..\Shared\PawnIoDriver.cs" Link="Shared\PawnIoDriver.cs" />
     <!-- 绿色版引导器界面语言（net48 不能引用 Core，用共享的轻量词典；自动按系统语言选中/英）。 -->
     <Compile Include="..\Shared\UiLoc.cs" Link="Shared\UiLoc.cs" />
-    <Compile Include="..\Shared\UiLocData.cs" Link="Shared\UiLocData.cs" />
+    <!-- 词典数据由 scripts/gen-uiloc-data.py 生成（压缩资源，避免 UTF-16 字面量进程序集）。 -->
+    <EmbeddedResource Include="..\Shared\UiLocData.gz" LogicalName="QControl.Shared.UiLocData.gz" />
     <Compile Include="..\Shared\UiLocExtension.cs" Link="Shared\UiLocExtension.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- net48 的 BCL 不自动带这两个：下载运行时用 HttpClient -->
     <Reference Include="System.Net.Http" />
+    <!-- 解压嵌入的界面词典资源（GZipStream） -->
+    <Reference Include="System.IO.Compression" />
     <!-- 查/启动 PawnIO 驱动服务（PawnIoSetup）：ServiceController -->
     <Reference Include="System.ServiceProcess" />
     <!-- 编译期 net48 参考程序集（机器上没有 VS 的 targeting pack 时用），不进产物 -->
