@@ -303,8 +303,10 @@ public partial class AboutView
             note.FontSize = 12;
         }
         commands.HorizontalAlignment = HorizontalAlignment.Right;
+        // 按钮行独占整卡宽度：命令最多 5~7 颗，塞在右侧 40% 的窄列里会被 WrapPanel
+        // 挤到下一行（新增「定位采集包」后必现）。说明在前、按钮在后右对齐。
         var adoption = layout.Section(Loc.T("机型适配采集包"),Icons.Hardware,AdoptTagBox,
-            Row((1.5,AdoptDesc),(1,commands)),Pair(AdoptHint,AdoptState),AdoptProgressBox,AdoptPrivacy);
+            Column(AdoptDesc,commands),Pair(AdoptHint,AdoptState),AdoptProgressBox,AdoptPrivacy);
 
         LogTagBox.Child = LogTag;
         CapButton.Height = ClearButton.Height = 36;
