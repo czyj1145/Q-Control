@@ -676,6 +676,32 @@ public partial class LightView
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _syncBusy) return;
+        var mode = _editMode ?? LiveKey;
+        if (_lighting.Extras.Count == 0 && _zones.Length == _lighting.Zones.Length &&
+            OemLedFormat.ResetProfile(_status?.Device?.Id, mode, _lighting.Zones) is { } profile &&
+            _effects.Any(e => e.Code == profile.Effect))
+        {
+            _brightTimer?.Stop();
+            _zones = _lighting.Zones.Select(addr => profile.Zones.Single(z => z.Addr == addr).Rgb).ToArray();
+            _effect = profile.Effect;
+            _level = profile.Level;
+            if (_level > 0) _lastLevel = _level;
+            RenderEffectSelection();
+            RenderZones();
+            RenderLevel(_level);
+            SyncPreview();
+
+            var effect = _effects.First(e => e.Code == _effect).Name;
+            var message = $"{Loc.T("恢复默认")} · {BacklightModes.Label(mode)} · {effect} · {_level * 50}%";
+            Task<bool> ApplyDefault() => ApplyAsync(message, force: true, zonesOnly: true);
+            // 原厂恢复后清除 SltAll。先下发成功再取消联动，避免失败时误改开关。
+            if (_sync || _syncAll)
+                _ = ChangeSyncAsync("sync", false, ApplyDefault,
+                    extraFlags: _syncAll ? new Dictionary<string, bool> { ["sync_all"] = false } : null);
+            else
+                _ = ApplyDefault();
+            return;
+        }
         // 没有分区的机型（只有亮度）别凭空造一条分区出来
         if (_zones.Length > 0)
             _zones = Enumerable.Repeat(new[] { 255, 255, 255 }, _zones.Length).ToArray();

@@ -12,6 +12,29 @@ namespace QControl.Tests;
 /// </summary>
 public class OemLedFormatTests
 {
+    [Theory]
+    [InlineData("office", 0, 1, "10FF0000;1000FF00;100000FF")]
+    [InlineData("game", 1, 6, "61FF0080;61FF0080;61FF0080")]
+    [InlineData("beast", 2, 1, "12FF0000;12FF0000;12FF0000")]
+    public void ResetUsesOemKeyboardSlots(string mode, int level, int effect, string slots)
+    {
+        var p = OemLedFormat.ResetProfile("quanta-nl5", mode, [3, 5, 4]);
+        Assert.NotNull(p);
+        Assert.Equal(level, p.Level);
+        Assert.Equal(effect, p.Effect);
+        Assert.Equal(new[] { 5, 4, 3 }, p.Zones.Select(z => z.Addr));
+        Assert.EndsWith(";" + slots, OemLedFormat.Build(null, p));
+    }
+
+    [Fact]
+    public void ResetLeavesOtherLayoutsAndCustomAlone()
+    {
+        Assert.Null(OemLedFormat.ResetProfile("other", "game", [5, 4, 3]));
+        Assert.Null(OemLedFormat.ResetProfile("quanta-nl5", "office", [3]));
+        Assert.Null(OemLedFormat.ResetProfile("quanta-nl5", "office", [5, 4, 4]));
+        Assert.Null(OemLedFormat.ResetProfile("quanta-nl5", "custom", [5, 4, 3]));
+    }
+
     private static BacklightProfile Profile(int level, int effect, params (int Addr, int[] Rgb)[] zones)
         => new(level, effect, zones);
 

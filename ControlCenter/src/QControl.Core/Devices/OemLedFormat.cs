@@ -21,6 +21,21 @@ namespace QControl.Core.Devices;
 /// </summary>
 public static class OemLedFormat
 {
+    // NL5 ControlCenter 3.0.0.36 MyScenario_reload_Click。AUDIO 对应 PowerSaving。
+    // 固定按 LED1/2/3 地址解码，不能把办公档的零亮度当成缺省值。
+    public static BacklightProfile? ResetProfile(string? device, string? mode, int[] addresses)
+    {
+        if (device != "quanta-nl5" || !addresses.Order().SequenceEqual(new[] { 3, 4, 5 })) return null;
+        var raw = mode switch
+        {
+            "office" => "1000FFFF;1000FFFF;10FF0000;1000FF00;100000FF",
+            "game" => "61FF0080;61FF0080;61FF0080;61FF0080;61FF0080",
+            "beast" => "12FF0000;12FF0000;12FF0000;12FF0000;12FF0000",
+            _ => null,
+        };
+        return Parse(raw, [5, 4, 3]);
+    }
+
     /// <summary>原厂值里的段数（LOGO / TRUNK / KB1..3）。</summary>
     public const int SegmentCount = 5;
 

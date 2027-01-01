@@ -1583,7 +1583,7 @@
     "灯光": "Lighting",
     "键盘分区联动（原厂叫「神光同步」）：开启后调任意一个分区的颜色，其余分区一起变；不影响 Logo / 尾灯": "Keyboard zone link (vendor calls it \"Aura Sync\"): changing any zone color changes the others too; does not affect Logo / rear lights",
     "灯珠联动：Logo 灯与尾灯同色（两颗灯没有流光溢彩，和键盘分区联动互相独立）": "LED link: Logo light and rear light share one color (these two have no flowing effect and are independent of keyboard zone link)",
-    "只复位背光参数：所有分区白色 · 常亮 · 100%（不是恢复出厂设置）": "Resets backlight settings only: all zones white · steady · 100% (not a factory reset)",
+    "恢复所选档案的默认背光颜色、灯效和亮度": "Restore the default backlight colors, effect and brightness for the selected profile",
     "恢复默认": "Restore defaults",
     "亮度": "Brightness",
     "点这里再用色盘改 Logo 灯颜色（EC 独立槽位）": "Click here, then use the color wheel to change the Logo light color (separate EC slot)",
@@ -4553,8 +4553,8 @@
       "Restore defaults"
     ],
     "X0166": [
-      "只复位背光参数：所有分区白色 · 常亮 · 100%（不是恢复出厂设置）",
-      "Resets backlight settings only: all zones white · steady · 100% (not a factory reset)"
+      "恢复所选档案的默认背光颜色、灯效和亮度",
+      "Restore the default backlight colors, effect and brightness for the selected profile"
     ],
     "X0167": [
       "灯珠联动",
