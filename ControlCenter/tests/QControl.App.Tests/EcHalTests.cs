@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reflection;
 using System.Text.Json.Nodes;
 using QControl.Core.Devices;
 using QControl.Core.Ec;
@@ -39,7 +40,7 @@ public class EcHalTests
         private sealed class Noop : IDisposable { public void Dispose() { } }
     }
 
-    private static Device WritableDisabledDevice()
+    private static Device Nl5Device(bool writesAllowed)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "ControlCenter", "QControl.slnx")))
@@ -48,9 +49,11 @@ public class EcHalTests
         var path = Path.Combine(dir!.FullName, "ControlCenter", "devices", "quanta-nl5.json");
         var raw = JsonNode.Parse(File.ReadAllText(path)) as JsonObject;
         Assert.NotNull(raw);
-        raw!["writes_allowed"] = false;
+        raw!["writes_allowed"] = writesAllowed;
         return new Device(raw);
     }
+
+    private static Device WritableDisabledDevice() => Nl5Device(false);
 
     [Fact]
     public void 未开放写入的机型在碰传输层之前拒绝写命令()
@@ -73,6 +76,46 @@ public class EcHalTests
 
         Assert.Same(fake, hal.Transport);
         Assert.Same(device.Ec, hal.Spec);
+        Assert.Equal(0, fake.Exchanges);
+    }
+
+    [Fact]
+    public void EnvInfo_按当前设备实例失效_总闸切换后与写许可一致()
+    {
+        var off = Nl5Device(false);
+        var on = Nl5Device(true);
+        var fake = new FakeTransport(off.Ec);
+        Device current = off;
+        using var hal = new EcHal(fake, () => current);
+
+        var before = hal.EnvInfo();
+        Assert.False(before["write_ok"]!.GetValue<bool>());
+
+        current = on;
+        var enabled = hal.EnvInfo();
+        Assert.Equal(enabled["admin"]!.GetValue<bool>(), enabled["write_ok"]!.GetValue<bool>());
+
+        current = off;
+        var after = hal.EnvInfo();
+        Assert.False(after["write_ok"]!.GetValue<bool>());
+        Assert.Equal(before["hint"]?.GetValue<string>(), after["hint"]?.GetValue<string>());
+
+        // 白盒核对缓存键确实跟着 Device 实例走，避免非管理员环境下行为断言无法区分
+        var key = typeof(EcHal).GetField("_envDevice", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(key);
+        Assert.Same(off, key!.GetValue(hal));
+    }
+
+    [Fact]
+    public void SetBacklightZones_只写亮度但分区表缺地址时返回失败而不是抛异常()
+    {
+        var device = Nl5Device(true);
+        var fake = new FakeTransport(device.Ec);
+        using var hal = new EcHal(fake, () => device);
+
+        var res = hal.SetBacklightZones(2, [(5, [1, 2, 3])], brightnessOnly: true);
+        Assert.False(res["ok"]!.GetValue<bool>());
+        Assert.Contains("0x0104", res["error"]!.GetValue<string>());
         Assert.Equal(0, fake.Exchanges);
     }
 }

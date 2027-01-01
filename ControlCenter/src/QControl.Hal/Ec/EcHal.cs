@@ -91,6 +91,15 @@ public sealed class EcHal : IDisposable
     /// </summary>
     private readonly WriteStormGuard _storm = new();
 
+    /// <summary>
+    /// `EnvInfo()` 的结果缓存：按「Device 实例 + 提权状态」失效，切换 EC 总闸后
+    /// `() => Current` 会返回新 Device，缓存必须跟着换，否则 `write_ok` / `hint`
+    /// 会与 `RequireWrite()` 实时读取的写许可相反。返回 DeepClone 以保持单父约束。
+    /// </summary>
+    private JsonObject? _envInfo;
+    private Device? _envDevice;
+    private bool _envAdmin;
+
     /// <summary>型号 SKU 只在进程内探一次（见 <see cref="ProbeSkuOnce"/>）。</summary>
     private readonly object _skuLock = new();
     private bool _skuProbed;
@@ -431,9 +440,13 @@ public sealed class EcHal : IDisposable
 
     public JsonObject EnvInfo()
     {
-        var admin = IsAdmin();
         var dev = _device();
-        return new JsonObject
+        var admin = IsAdmin();
+        var cached = _envInfo;
+        if (cached is not null && ReferenceEquals(_envDevice, dev) && _envAdmin == admin)
+            return cached.DeepClone().AsObject();
+
+        cached = new JsonObject
         {
             ["mode"] = "wmi",
             ["admin"] = admin,
@@ -442,6 +455,10 @@ public sealed class EcHal : IDisposable
                 ? (dev.WritesAllowed ? null : dev.DenyHint())
                 : AdminWriteDeniedHint,
         };
+        _envInfo = cached;
+        _envDevice = dev;
+        _envAdmin = admin;
+        return cached.DeepClone().AsObject();
     }
 
     private static double Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
@@ -2106,9 +2123,17 @@ public sealed class EcHal : IDisposable
                     device.Id, systemProduct, lvl, eff, list, _ecZoneColor);
         }
         if (brightnessOnly && trunk is null)
-            work.Add(list.Single(z => z.Addr == 4));
+        {
+            if (list.FirstOrDefault(z => z.Addr == 4 && z.Rgb is { Length: 3 }) is not { Rgb: { } mid })
+                return new JsonObject { ["ok"] = false, ["error"] = "分区表缺少地址 0x0104，无法只写亮度" };
+            work.Add((4, mid));
+        }
         else if (modeOnly)
-            work.Add(list.Single(z => z.Addr == 3));
+        {
+            if (list.FirstOrDefault(z => z.Addr == 3 && z.Rgb is { Length: 3 }) is not { Rgb: { } right })
+                return new JsonObject { ["ok"] = false, ["error"] = "分区表缺少地址 0x0103，无法只写灯效" };
+            work.Add((3, right));
+        }
         else if (trunk is { } trunkAddr)
         {
             // 整条：要不要发，看三个地址的镜像是不是都已经等于这个颜色
