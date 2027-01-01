@@ -152,6 +152,15 @@ internal sealed class UpdateChecker
     /// </summary>
     public void CheckAndWait()
     {
+        if (Interlocked.CompareExchange(ref _running, 1, 0) != 0) return;
+
+        lock (_gate)
+        {
+            _state = "checking";
+            _error = null;
+            _attemptedAt = DateTime.Now;
+        }
+
         try { CheckOnce().GetAwaiter().GetResult(); }
         catch (Exception e)
         {
@@ -161,6 +170,7 @@ internal sealed class UpdateChecker
                 _error = "检查更新时出错：" + e.Message;
             }
         }
+        finally { Interlocked.Exchange(ref _running, 0); }
     }
 
     /// <summary>
