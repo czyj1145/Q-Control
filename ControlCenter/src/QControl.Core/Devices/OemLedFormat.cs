@@ -30,6 +30,7 @@ public static class OemLedFormat
         {
             "office" => "1000FFFF;1000FFFF;10FF0000;1000FF00;100000FF",
             "game" => "61FF0080;61FF0080;61FF0080;61FF0080;61FF0080",
+            "custom" => string.Join(";", Enumerable.Repeat(FallbackSegment, SegmentCount)),
             "beast" => "12FF0000;12FF0000;12FF0000;12FF0000;12FF0000",
             _ => null,
         };
@@ -48,7 +49,7 @@ public static class OemLedFormat
     /// </summary>
     public const int TrunkSlot = 1;
 
-    /// <summary>原厂没写过时它自己的出厂值：常亮(1) / 50%(1) / 全白。</summary>
+    /// <summary>原厂没写过时它自己的出厂值：常亮(1) / 50%(1) / 青色。</summary>
     public const string FallbackSegment = "1100FFFF";
 
     /// <summary>

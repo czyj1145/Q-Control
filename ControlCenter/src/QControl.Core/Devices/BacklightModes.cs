@@ -262,16 +262,22 @@ public static class BacklightModes
 
     /// <summary>
     /// 原厂出厂 `LED_Custom = "1100FFFF;1100FFFF;1100FFFF;1100FFFF;1100FFFF"` ——
-    /// 常亮(1) / 50%(1) / 全白，分区地址沿用当前生效表（颜色一律不沿用！）。
+    /// 常亮(1) / 50%(1) / 青色，分区地址沿用当前生效表（颜色一律不沿用！）。
     /// 只给**从来没有过 Custom 档案**的机器补默认，绝不拿当前灯色播种 —— 原厂点 Custom
     /// 就是加载 Custom 自己的存档（`LEDModuleControl → GetRegistryStr(get_led_policy())`）。
     /// </summary>
     public static BacklightProfile? OemCustomDefault(JsonObject? backlight, int maxZones = 0,
-                                                     bool hasLogo = false, bool hasTail = false)
+                                                     bool hasLogo = false, bool hasTail = false,
+                                                     string? device = null)
     {
         var live = Snapshot(backlight, level: 1, maxZones);
         if (live is null) return null;
 
+        if (!hasLogo && !hasTail &&
+            OemLedFormat.ResetProfile(device, "custom", live.Zones.Select(z => z.Addr).ToArray()) is { } profile)
+            return profile;
+
+        // 其他布局保留既有白色回退值。
         return live with
         {
             Effect = 1,

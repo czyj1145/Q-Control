@@ -36,7 +36,7 @@ namespace QControl.App.Ui.Views;
 ///     那四颗 chip 是"编辑哪一档"，**点前三颗 chip 不写 EC**，真调色才写；
 ///     没接管时 chip 会自动跟着系统档走（用户手动点别的档只是临时查看，下次切档自动回到当前档）；
 ///     点第四颗「自定义」= 接管，重放的是**自定义档案本身**。原厂点 Custom 就是加载 Custom 存档
-///     （出厂默认白/常亮/50%），绝不拿当前灯色覆盖它 —— 别再把当前配色播种进 custom（见 <see cref="ModeChip_Click"/>）；
+///     （出厂默认常亮/50%），绝不拿当前灯色覆盖它 —— 别再把当前配色播种进 custom（见 <see cref="ModeChip_Click"/>）；
 ///   · 写失败一律回到真值（开关拨回去、档位重读），绝不停在用户点出来的样子。
 /// </summary>
 public partial class LightView : UserControl

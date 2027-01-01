@@ -19,7 +19,7 @@ namespace QControl.App;
 /// 2026-11-18 已从界面与配置里撤掉，按模式重放是常驻的。
 /// ⚠️ 切到 Custom 时**绝不拿当前灯色覆盖 Custom 档案**。原厂 `LEDModuleControl()` 的做法是
 /// 读`新选中`模块自己的存档（`GMRegisty.GetRegistryStr(get_led_policy())`）写进 EC；
-/// 出厂 `LED_Custom = "1100FFFF"` = 常亮 / 50% / 白。只有从未建过 Custom 档案时才补这份原厂默认值。
+/// 出厂 `LED_Custom = "1100FFFF"` = 常亮 / 50% / 青色。只有从未建过 Custom 档案时才补这份原厂默认值。
 ///
 /// 三条不能省的规矩：
 ///   ① **首帧补一次档位档案**：进程启动后的第一拍，档位没变过，但 EC 里挂的是**上电默认灯色**
@@ -1317,7 +1317,7 @@ public sealed partial class AppState
     /// ⚠️ **打开时绝不读当前灯色去播种 custom**（2026-11-18 改）。原厂 `LEDModuleControl()` 点 Custom
     /// 读的是 Custom 自己的存档（`GMRegisty.GetRegistryStr(get_led_policy())`）再写 EC，
     /// 从不把当前档的配色拷进 Custom。只有 Custom 档案**从来没建过**时才补原厂出厂默认
-    /// `LED_Custom = "1100FFFF"` = 常亮 / 50% / 全白（见 <see cref="EnsureOemCustomProfile"/>）。
+    /// `LED_Custom = "1100FFFF"` = 常亮 / 50% / 青色（见 <see cref="EnsureOemCustomProfile"/>）。
     /// </summary>
     internal JsonObject SetBacklightCustomOverride(bool on)
     {
@@ -1345,7 +1345,7 @@ public sealed partial class AppState
 
         Console.WriteLine(on
             ? Loc.T("[light] 已开启「自定义接管」：不管系统档怎么切都用「自定义」档案这一套")
-              + (seeded is null ? "" : Loc.T("（原来没有 Custom 档案，已补原厂默认白/常亮/50%）"))
+              + (seeded is null ? "" : Loc.T("（原来没有 Custom 档案，已补默认配色/常亮/50%）"))
               + (applied ? "" : Loc.T("（本次没能下发，见上一条日志；重开 EC 总闸会补）"))
             : Loc.T("[light] 已关闭「自定义接管」：回到按系统档重放")
               + (applied ? "" : Loc.T("（本次没能下发，见上一条日志）")));
@@ -1354,7 +1354,7 @@ public sealed partial class AppState
     }
 
     /// <summary>
-    /// Custom 档案从未建过时补原厂出厂默认：常亮(1) / 50%(1) / 全白 —— 反编译常量
+    /// Custom 档案从未建过时补原厂出厂默认：常亮(1) / 50%(1) / 青色 —— 反编译常量
     /// `LED_Custom = "1100FFFF;1100FFFF;1100FFFF;1100FFFF;1100FFFF"`。
     /// 有档案就一个字节都不动；连分区地址都读不到就不凭空编（保持"缺档不凑"）。
     /// </summary>
@@ -1367,7 +1367,7 @@ public sealed partial class AppState
         {
             if (BacklightModes.ForMode(_model.Presets, "custom", maxZones) is not null) return null;
             oem = BacklightModes.OemCustomDefault(_model.Presets["backlight"] as JsonObject, maxZones,
-                hasLogo: addrs.ContainsKey("logo"), hasTail: addrs.ContainsKey("tail"));
+                hasLogo: addrs.ContainsKey("logo"), hasTail: addrs.ContainsKey("tail"), device: Current.Id);
         }
         return oem is null ? null : WriteProfileForMode("custom", oem);
     }

@@ -257,7 +257,20 @@ public class BacklightModesTests
     }
 
     [Fact]
-    public void 原厂自定义默认档案是常亮半亮全白_不沿用当前颜色()
+    public void 三区自定义首次建档与恢复默认一致()
+    {
+        var live = BacklightModes.ToJson(new BacklightProfile(2, 6,
+            [(5, [1, 2, 3]), (4, [4, 5, 6]), (3, [7, 8, 9])]));
+        var p = BacklightModes.OemCustomDefault(live, device: "quanta-nl5");
+        Assert.NotNull(p);
+        Assert.Equal(1, p.Level);
+        Assert.Equal(1, p.Effect);
+        Assert.Equal(3, p.Zones.Length);
+        Assert.All(p.Zones, z => Assert.Equal([0, 255, 255], z.Rgb));
+    }
+
+    [Fact]
+    public void 其他布局保留半亮全白_不沿用当前颜色()
     {
         // 原厂 LED_Custom = 1100FFFF...：点 Custom 只加载 Custom 自己的存档，
         // 拿当前键盘颜色去播种它是我们之前的错（2026-11-18 撤掉）。

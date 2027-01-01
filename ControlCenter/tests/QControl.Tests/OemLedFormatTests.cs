@@ -15,6 +15,7 @@ public class OemLedFormatTests
     [Theory]
     [InlineData("office", 0, 1, "10FF0000;1000FF00;100000FF")]
     [InlineData("game", 1, 6, "61FF0080;61FF0080;61FF0080")]
+    [InlineData("custom", 1, 1, "1100FFFF;1100FFFF;1100FFFF")]
     [InlineData("beast", 2, 1, "12FF0000;12FF0000;12FF0000")]
     public void ResetUsesOemKeyboardSlots(string mode, int level, int effect, string slots)
     {
@@ -27,12 +28,12 @@ public class OemLedFormatTests
     }
 
     [Fact]
-    public void ResetLeavesOtherLayoutsAndCustomAlone()
+    public void ResetLeavesOtherLayoutsAndUnknownModesAlone()
     {
         Assert.Null(OemLedFormat.ResetProfile("other", "game", [5, 4, 3]));
         Assert.Null(OemLedFormat.ResetProfile("quanta-nl5", "office", [3]));
         Assert.Null(OemLedFormat.ResetProfile("quanta-nl5", "office", [5, 4, 4]));
-        Assert.Null(OemLedFormat.ResetProfile("quanta-nl5", "custom", [5, 4, 3]));
+        Assert.Null(OemLedFormat.ResetProfile("quanta-nl5", "unknown", [5, 4, 3]));
     }
 
     private static BacklightProfile Profile(int level, int effect, params (int Addr, int[] Rgb)[] zones)
@@ -98,7 +99,7 @@ public class OemLedFormatTests
 
         Assert.Equal(5, s.Length);
         Assert.All(s[1..], seg => Assert.Equal("11FFFFFF", seg));   // TRUNK 也跟主色
-        Assert.Equal("1100FFFF", s[0]);                             // LOGO 段保留兜底白
+        Assert.Equal("1100FFFF", s[0]);                             // LOGO 段保留兜底青色
     }
 
     [Fact]

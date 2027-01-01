@@ -2113,7 +2113,7 @@
     "[light] 开机核对：键盘背光是关着的，不点亮": "[light] boot check: keyboard backlight is off; not turning it on",
     "[light] 开机核对：三分钟内一直有别处的重放在跑，这次跳过（下次切档会自然对齐）": "[light] boot check: another replay kept running for three minutes; skipped (next mode switch will align naturally)",
     "[light] 已开启「自定义接管」：不管系统档怎么切都用「自定义」档案这一套": "[light] enabled \"Custom override\": all system modes use the \"Custom\" profile set",
-    "（原来没有 Custom 档案，已补原厂默认白/常亮/50%）": " (no Custom profile existed; added vendor default white / steady / 50%)",
+    "（原来没有 Custom 档案，已补默认配色/常亮/50%）": " (no Custom profile existed; added default colors / steady / 50%)",
     "（本次没能下发，见上一条日志；重开 EC 总闸会补）": " (not sent this time; see previous log line; will retry when EC master gate reopens)",
     "[light] 已关闭「自定义接管」：回到按系统档重放": "[light] disabled \"Custom override\": back to replaying per system mode",
     "（本次没能下发，见上一条日志）": " (not sent this time; see previous log line)",
