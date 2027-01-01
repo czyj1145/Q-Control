@@ -316,12 +316,4 @@ public static class Loc
         sb.Append('$');
         return sb.ToString();
     }
-
-    /// <summary>测试用：词典里有没有这条（不改变语言）。</summary>
-    public static bool HasEntry(string zh)
-    {
-        EnsureLoaded();
-        return _strings.ContainsKey(zh) || (Regex.IsMatch(zh, @"\{\d+\}")
-            && _strings.Keys.Any(k => Regex.IsMatch(zh, TemplatePattern(k), RegexOptions.Singleline)));
-    }
 }

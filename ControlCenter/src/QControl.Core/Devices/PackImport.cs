@@ -388,22 +388,6 @@ public static class PackImport
         return new PackImportResult(true, null, profile, review, matchedBy);
     }
 
-    /// <summary>
-    /// 从包里取"这次采集出来的 layout"（字段 → (偏移, 长度)）。给诊断/预览用；
-    /// 正式档案里已经有同样内容的 <c>ec.layout</c>，不要重复维护。
-    /// </summary>
-    public static IReadOnlyDictionary<string, (int Offset, int Len)> LayoutOf(JsonObject pack)
-    {
-        var outMap = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
-        if (pack["profile_draft"]?["ec"]?["layout"] is not JsonObject layout) return outMap;
-        foreach (var (field, node) in layout)
-        {
-            if (node is JsonArray a && a.Count >= 2)
-                outMap[field] = ((int)(Num(a[0]) ?? 0), (int)(Num(a[1]) ?? 4));
-        }
-        return outMap;
-    }
-
     // ---------------------------------------------------------------- 小工具
 
     /// <summary>档案 id 的合法形状：小写字母/数字/短横线，2~40 字符（`quanta-nl5` 这种）。</summary>
