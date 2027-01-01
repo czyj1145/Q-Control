@@ -30,6 +30,7 @@ public sealed partial class AppState
 {
     private readonly GuardWatch _guardWatch = new();
     private readonly GuardLog _guardLog = new();
+    private readonly object _guardPolicyLock = new();
     private GuardPolicy _guardPolicy = GuardPolicy.CreateDefault();
     private GuardSnapshot _guardSnap = GuardSnapshot.Empty;
 
@@ -41,7 +42,7 @@ public sealed partial class AppState
     private string? _trayTip;
 
     /// <summary>当前生效的策略（界面上显示的阈值就是它）。</summary>
-    public GuardPolicy GuardPolicy => _guardPolicy;
+    public GuardPolicy GuardPolicy { get { lock (_guardPolicyLock) return _guardPolicy; } }
 
     /// <summary>最近一拍判定结果（`/api/guard` 与界面读它）。</summary>
     public GuardSnapshot GuardSnapshot => _guardSnap;
@@ -60,16 +61,21 @@ public sealed partial class AppState
         }
 
         var p = GuardPolicy.FromJson(cfg, out var notes);
-        _guardPolicy = p;
-        _guardWatch.Policy = p;
-        EcHal.ApplyStormPolicy(_ec.Storm, p);
 
         // 禁写名单的"追加项"（内置的 0x0400 / 0x0204 永远在，配置删不掉）
         var extra = new List<string>();
         if (cfg?["ec_deny"] is JsonArray arr)
             foreach (var n in arr)
                 if (n?.ToString() is { Length: > 0 } s) extra.Add(s);
-        foreach (var note in _ec.Shield.Reload(extra)) notes.Add(note);
+
+        // 策略、判定器、写入护栏、禁写名单一起换；采样线程同锁判一拍，避免半新半旧
+        lock (_guardPolicyLock)
+        {
+            _guardPolicy = p;
+            _guardWatch.Policy = p;
+            EcHal.ApplyStormPolicy(_ec.Storm, p);
+            foreach (var note in _ec.Shield.Reload(extra)) notes.Add(note);
+        }
 
         if (verbose)
         {
@@ -98,8 +104,11 @@ public sealed partial class AppState
         // 采集期间不判定：那段时间的温度/转速是我们故意造出来的
         if (Observing || Adopting)
         {
-            _guardWatch.Reset();
-            _guardSnap = GuardSnapshot.Empty;
+            lock (_guardPolicyLock)
+            {
+                _guardWatch.Reset();
+                _guardSnap = GuardSnapshot.Empty;
+            }
             return;
         }
 
@@ -135,8 +144,12 @@ public sealed partial class AppState
             EcDrift: _ecDriftReason,
             TempUnreadable: TempUnreadableReason(cpuRaw, gpuRaw));
 
-        var res = _guardWatch.Update(NowSec, sample);
-        _guardSnap = res;
+        GuardSnapshot res;
+        lock (_guardPolicyLock)
+        {
+            res = _guardWatch.Update(NowSec, sample);
+            _guardSnap = res;
+        }
 
         // 只把**这一拍新产生/升级**的告警落库与打日志 —— 每拍一条会把日志刷成一片。
         foreach (var a in res.Raised)

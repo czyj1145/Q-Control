@@ -237,12 +237,8 @@ public sealed class EcHal : IDisposable
     /// 只动阈值与开关，**不碰任何 EC 状态**。
     /// </summary>
     public static void ApplyStormPolicy(WriteStormGuard storm, GuardPolicy policy)
-    {
-        storm.MaxWrites = policy.StormMaxWrites;
-        storm.WindowSeconds = policy.StormWindowSeconds;
-        storm.CooldownSeconds = policy.StormCooldownSeconds;
-        storm.Enforce = policy.StormEnforce;
-    }
+        => storm.Apply(policy.StormMaxWrites, policy.StormWindowSeconds,
+                       policy.StormCooldownSeconds, policy.StormEnforce);
 
     // ================================================================ 权限
 

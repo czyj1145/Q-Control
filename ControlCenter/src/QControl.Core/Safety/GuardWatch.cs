@@ -53,40 +53,60 @@ public sealed class GuardWatch
 
     private int _lastDeniedTotal = -1;
 
+    /// <summary>锁内访问策略与判定状态：配置热加载在 HTTP 线程，判定在采样线程。</summary>
+    private readonly object _gate = new();
+    private GuardPolicy _policy = GuardPolicy.CreateDefault();
+
     /// <summary>当前策略。App 层每次改配置都换一份（本类不做配置读取）。</summary>
-    public GuardPolicy Policy { get; set; } = GuardPolicy.CreateDefault();
+    public GuardPolicy Policy
+    {
+        get { lock (_gate) return _policy; }
+        set { lock (_gate) _policy = value; }
+    }
 
     /// <summary>当前仍然成立的告警（快照，按级别降序）。</summary>
     public IReadOnlyList<GuardAlert> Active
     {
         get
         {
-            var list = new List<GuardAlert>(_active.Count);
-            foreach (var (code, a) in _active)
+            lock (_gate)
             {
-                // 还在攒持续时间的条件不算"告警"（避免界面闪一下又消失）
-                if (!a.Raised) continue;
-                list.Add(new GuardAlert(code, a.Severity, GuardCodes.Title(code), a.Detail,
-                    Math.Max(0, a.LastMet - a.FirstMet)));
+                var list = new List<GuardAlert>(_active.Count);
+                foreach (var (code, a) in _active)
+                {
+                    // 还在攒持续时间的条件不算"告警"（避免界面闪一下又消失）
+                    if (!a.Raised) continue;
+                    list.Add(new GuardAlert(code, a.Severity, GuardCodes.Title(code), a.Detail,
+                        Math.Max(0, a.LastMet - a.FirstMet)));
+                }
+                list.Sort((x, y) => y.Severity.CompareTo(x.Severity));
+                return list;
             }
-            list.Sort((x, y) => y.Severity.CompareTo(x.Severity));
-            return list;
         }
     }
 
     /// <summary>清空全部状态（采集期间 / 用户手动复位时用）。</summary>
     public void Reset()
     {
-        _active.Clear();
-        _clearedAt.Clear();          // 连冷却记录一起清：重置之后再次出现应当如实报一条
-        _denied.Clear();
-        _lastDeniedTotal = -1;
+        lock (_gate)
+        {
+            _active.Clear();
+            _clearedAt.Clear();      // 连冷却记录一起清：重置之后再次出现应当如实报一条
+            _denied.Clear();
+            _lastDeniedTotal = -1;
+        }
     }
 
     /// <summary>
     /// 判一拍。<paramref name="now"/> 单位秒（单调递增）。
+    /// 整拍持锁：一拍内多次读 Policy，不能让热加载把新旧阈值混进同一次判定。
     /// </summary>
     public GuardSnapshot Update(double now, GuardSample s)
+    {
+        lock (_gate) return UpdateLocked(now, s);
+    }
+
+    private GuardSnapshot UpdateLocked(double now, GuardSample s)
     {
         var raised = new List<GuardAlert>();
         var cleared = new List<string>();

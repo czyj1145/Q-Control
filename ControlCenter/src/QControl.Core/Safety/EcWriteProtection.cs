@@ -117,23 +117,39 @@ public sealed class EcWriteShield
 /// </summary>
 public sealed class WriteStormGuard
 {
-    /// <summary>窗口内允许的最大写次数。</summary>
-    public int MaxWrites { get; set; } = 60;
-
-    /// <summary>滑动窗口（秒）。</summary>
-    public double WindowSeconds { get; set; } = 10;
-
-    /// <summary>熔断持续时间（秒）。</summary>
-    public double CooldownSeconds { get; set; } = 3;
-
-    /// <summary>是否真的拦下超限的写。false = 只统计（告警照报）。</summary>
-    public bool Enforce { get; set; } = true;
-
     private readonly Queue<double> _times = new();
     private readonly object _lock = new();
     private double _blockedUntil;
     private int _blocks;
     private double _lastTripAt;
+    private int _maxWrites = 60;
+    private double _windowSeconds = 10;
+    private double _cooldownSeconds = 3;
+    private bool _enforce = true;
+
+    /// <summary>窗口内允许的最大写次数。</summary>
+    public int MaxWrites { get { lock (_lock) return _maxWrites; } set { lock (_lock) _maxWrites = value; } }
+
+    /// <summary>滑动窗口（秒）。</summary>
+    public double WindowSeconds { get { lock (_lock) return _windowSeconds; } set { lock (_lock) _windowSeconds = value; } }
+
+    /// <summary>熔断持续时间（秒）。</summary>
+    public double CooldownSeconds { get { lock (_lock) return _cooldownSeconds; } set { lock (_lock) _cooldownSeconds = value; } }
+
+    /// <summary>是否真的拦下超限的写。false = 只统计（告警照报）。</summary>
+    public bool Enforce { get { lock (_lock) return _enforce; } set { lock (_lock) _enforce = value; } }
+
+    /// <summary>原子替换整组护栏参数：不能让 Allow 在热加载途中读到半新半旧的配置。</summary>
+    public void Apply(int maxWrites, double windowSeconds, double cooldownSeconds, bool enforce)
+    {
+        lock (_lock)
+        {
+            _maxWrites = maxWrites;
+            _windowSeconds = windowSeconds;
+            _cooldownSeconds = cooldownSeconds;
+            _enforce = enforce;
+        }
+    }
 
     /// <summary>本次进程累计熔断几次（诊断用；成功不会清零）。</summary>
     public int Blocks
