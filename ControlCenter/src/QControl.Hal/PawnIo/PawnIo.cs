@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -269,19 +270,51 @@ public static class PawnIo
         }
     }
 
-    /// <summary>嵌入的模块字节（`QControl.Hal.PawnIo.Modules.&lt;name&gt;.bin`）。</summary>
-    private static byte[]? ModuleBytes(string name)
+    /// <summary>
+    /// 嵌入的模块字节（合并 Brotli 包 `QControl.Hal.PawnIo.Modules.bundle.br` 解压）。
+    /// 包内字节与官方 .bin 逐字节一致，签名校验照常通过；只解一次，按名字缓存。
+    /// </summary>
+    private static readonly Lazy<Dictionary<string, byte[]>> ModuleCache = new(LoadModuleBundle);
+
+    private static Dictionary<string, byte[]> LoadModuleBundle()
     {
-        var asm = Assembly.GetExecutingAssembly();
-        var res = asm.GetManifestResourceNames()
-                     .FirstOrDefault(n => n.EndsWith("." + name + ".bin", StringComparison.Ordinal));
-        if (res is null) return null;
-        using var s = asm.GetManifestResourceStream(res);
-        if (s is null) return null;
-        using var ms = new MemoryStream();
-        s.CopyTo(ms);
-        return ms.ToArray();
+        var map = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        try
+        {
+            using var s = Assembly.GetExecutingAssembly()
+                .GetManifestResourceStream("QControl.Hal.PawnIo.Modules.bundle.br");
+            if (s is null) return map;
+            using var br = new BrotliStream(s, CompressionMode.Decompress);
+            using var r = new BinaryReader(br, Encoding.UTF8);
+            var count = r.ReadInt32();
+            if (count < 0 || count > 256)
+                throw new InvalidDataException($"模块包条目数越界（{count}）");
+            for (var i = 0; i < count; i++)
+            {
+                var name = r.ReadString();
+                if (string.IsNullOrEmpty(name))
+                    throw new InvalidDataException($"第 {i} 条模块名为空");
+                var len = r.ReadInt32();
+                if (len < 0 || len > 64 * 1024 * 1024)
+                    throw new InvalidDataException($"模块 {name} 长度越界（{len}）");
+                var bytes = r.ReadBytes(len);
+                if (bytes.Length != len)
+                    throw new InvalidDataException($"模块 {name} 数据被截断（{bytes.Length}/{len}）");
+                map[name] = bytes;
+            }
+            return map;
+        }
+        catch (Exception e) when (e is InvalidDataException or EndOfStreamException or IOException)
+        {
+            // Lazy 会缓存异常：模块包损坏时必须退为空表，让 LoadModule 走原有的缺失提示
+            Console.Error.WriteLine("[pawnio] 模块包损坏，按未加载处理：" + e.Message);
+            return new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        }
     }
+
+    /// <summary>取一份模块字节（返回独立副本，避免调用方改动影响后续加载）。</summary>
+    private static byte[]? ModuleBytes(string name)
+        => ModuleCache.Value.TryGetValue(name, out var bytes) ? (byte[])bytes.Clone() : null;
 }
 
 /// <summary>

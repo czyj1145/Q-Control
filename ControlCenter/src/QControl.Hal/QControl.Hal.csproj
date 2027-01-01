@@ -23,10 +23,20 @@
 
   <!-- PawnIO 官方模块（LGPL-2.1-or-later，见仓库 third_party/pawnio/COPYING）。
        嵌进程序集是为了零文件分发：pawnio_load 直接吃字节，不需要落地成文件。
-       ⚠️ 只放官方发布的 .bin，不许改（改了签名就对不上，驱动会拒绝加载）。 -->
+       ⚠️ 只放官方发布的 .bin，不许改（改了签名就对不上，驱动会拒绝加载）。
+       构建期把 6 份原件合并 Brotli 压成一份（106 KB → 10 KB），运行时 PawnIo.ModuleBytes
+       解压还原出逐字节一致的原件；源文件仍是唯一真源，不改也不入库压缩产物。 -->
   <ItemGroup>
-    <EmbeddedResource Include="PawnIo\Modules\*.bin" />
+    <EmbeddedResource Include="$(IntermediateOutputPath)pawnio-modules.br">
+      <LogicalName>QControl.Hal.PawnIo.Modules.bundle.br</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
+
+  <Target Name="PackPawnIoModules" BeforeTargets="AssignTargetPaths"
+          Inputs="PawnIo\Modules\*.bin;$(MSBuildThisFileDirectory)..\..\scripts\pack-pawnio-modules.cs"
+          Outputs="$(IntermediateOutputPath)pawnio-modules.br">
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; run --file &quot;$(MSBuildThisFileDirectory)..\..\scripts\pack-pawnio-modules.cs&quot; -- &quot;$(MSBuildThisFileDirectory)PawnIo\Modules&quot; &quot;$(IntermediateOutputPath)pawnio-modules.br&quot;" />
+  </Target>
 
   <ItemGroup>
     <ProjectReference Include="..\QControl.Core\QControl.Core.csproj" />
