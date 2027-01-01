@@ -840,7 +840,8 @@ public sealed class GmWmi : IDisposable, IEcTransport
             Loc.T($"[ec] 看门狗：一次往返超过 {ExchangeTimeoutMs / 1000} 秒未返回 ⇒ 暂停全部收发，")
             + Loc.T($"{(int)EcChannelLatch.FirstCooldownSeconds} 秒后用一条读探通（{Channel.Reason}）"));
         // 那次调用迟早会抛（或被放弃）；不观察它的异常，别让它污染未观察异常回调。
-        _ = task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        _ = task.ContinueWith(t => _ = t.Exception, CancellationToken.None,
+                              TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         // 看门狗超时**一律算"发了没回"**：那条线程还在往下走，命令随时可能顶进通道，
         // 这正是 `0x0207` 熔断要防的情形（`attempt.Sent` 在这里反而不可信 —— Put 阻塞中还没返回）。
         throw new EcTransportException(reason) { NoResponse = true };
