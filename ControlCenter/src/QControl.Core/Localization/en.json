@@ -1475,6 +1475,8 @@
     "托盘窗口创建失败": "Tray window creation failed",
     "托盘线程 3 秒内未就绪": "Tray thread not ready within 3 seconds",
     "图标创建失败：": "Icon creation failed: ",
+    "[gpu-oc] 开启「重启后自动应用」被拦：": "[gpu-oc] enabling \"auto-apply after restart\" was blocked: ",
+    "后续按堆增长和空闲空间回收，不再逐条记日志": "reclaiming by heap growth and free space afterwards; per-run logging stops here",
     "Shell_NotifyIcon(NIM_ADD) 失败：": "Shell_NotifyIcon(NIM_ADD) failed: ",
     "开机自启（当前：": "Autostart (currently: ",
     "开": "On",
