@@ -246,6 +246,32 @@ public sealed class Device
             : [];
     }
 
+    /// <summary>
+    /// Caps / Summary 的静态树缓存。注意 <see cref="Ec"/> 的 <c>fans</c> 可能由
+    /// <c>ApplySku</c> 在运行期升级（见 FanCountSkuTests），所以缓存必须按路数失效；
+    /// 换总闸 / 按 SKU 换档案都造新 Device，各自的缓存天然独立。
+    /// 对外返回 DeepClone，保持 JsonNode 单父约束与调用方可修改性。
+    /// </summary>
+    private sealed class StaticTrees(int fans, JsonObject caps, JsonObject summary)
+    {
+        public readonly int Fans = fans;
+        public readonly JsonObject Caps = caps;
+        public readonly JsonObject Summary = summary;
+    }
+
+    private StaticTrees? _trees;
+
+    private StaticTrees CurrentTrees()
+    {
+        var fans = Ec.Fans;
+        var cached = _trees;
+        if (cached is not null && cached.Fans == fans) return cached;
+        var caps = BuildCaps();
+        var built = new StaticTrees(fans, caps, BuildSummary(caps));
+        _trees = built;
+        return built;
+    }
+
     /// <summary>换一个用户总闸值，返回新实例（当前实例不变）。</summary>
     public Device WithEcOverride(bool? value)
         => new(Raw, Reason, value, ExtraLightsByProfile, CalibratedForMachine,
@@ -383,7 +409,9 @@ public sealed class Device
     /// 对外能力表：只表达"这台机器能不能做这件事"，不含任何机型私有数值。
     /// 界面按它做减法。
     /// </summary>
-    public JsonObject Caps()
+    public JsonObject Caps() => CurrentTrees().Caps.DeepClone().AsObject();
+
+    private JsonObject BuildCaps()
     {
         var explicitCaps = Raw["caps"] as JsonObject ?? new JsonObject();
         var w = WritesAllowed;
@@ -479,7 +507,9 @@ public sealed class Device
     };
 
     /// <summary>塞进每秒快照的精简版（`/api/status` 每次都带，别放大对象）。</summary>
-    public JsonObject Summary() => new()
+    public JsonObject Summary() => CurrentTrees().Summary.DeepClone().AsObject();
+
+    private JsonObject BuildSummary(JsonObject caps) => new()
     {
         ["id"] = Id,
         ["name"] = Name,
@@ -491,7 +521,7 @@ public sealed class Device
         ["ec_capable"] = EcCapable,
         ["ec_default"] = EcDefault,
         ["ec_user"] = EcOverride,
-        ["caps"] = Caps(),
+        ["caps"] = caps.DeepClone().AsObject(),
     };
 
     // ---------------------------------------------------------------- 小工具
