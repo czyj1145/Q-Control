@@ -882,6 +882,49 @@ public partial class AboutView
     }
 
     /// <summary>
+    /// 采集包已不在磁盘上（内部清理 / 手动删掉）：把提交、定位、复制全文入口一起收掉，
+    /// 状态回到「待采集」，避免按钮指向不存在的文件。
+    /// </summary>
+    private void ClearAdoptPackState(string? hint = null)
+    {
+        var wasRestored = _adoptRestored;
+        _adoptPackPath = null;
+        _adoptText = null;
+        _adoptIssueTitle = null;
+        _adoptIssueBody = null;
+        _adoptRestored = false;
+        _adoptRestoredName = null;
+        AdoptSubmitButton.Visibility = Visibility.Collapsed;
+        AdoptLocateButton.Visibility = Visibility.Collapsed;
+        AdoptCopyButton.IsEnabled = false;
+        AdoptHint.ToolTip = null;
+        if (wasRestored || hint is not null)
+        {
+            if (wasRestored) AdoptState.Text = Loc.T("待采集");
+            AdoptHint.Text = hint ?? Loc.TKey("X0087");
+            AdoptHint.SetResourceReference(TextBlock.ForegroundProperty, "DimBrush");
+        }
+    }
+
+    /// <summary>
+    /// 按日志目录现状对齐采集包入口：有包就恢复，包被清掉/删掉就收掉按钮。
+    /// </summary>
+    private void SyncAdoptPack(LogUsageDto? u)
+    {
+        if (_adoptBusy) return;
+        var dir = u?.Ok == true ? u.Dir : null;
+        var newest = !string.IsNullOrWhiteSpace(dir) ? NewestPack(dir!, u!.PackNames) : null;
+
+        if (_adoptRestored
+            && (newest is null || !string.Equals(newest, _adoptPackPath, StringComparison.OrdinalIgnoreCase)))
+            ClearAdoptPackState();
+        else if (!_adoptRestored && _adoptPackPath is { Length: > 0 } && !File.Exists(_adoptPackPath))
+            ClearAdoptPackState();
+
+        RestoreAdoptPack(u);
+    }
+
+    /// <summary>
     /// 退出 / 重启后把磁盘上最近一份采集包找回来。
     ///
     /// 以前采集结果只存在 AboutView 的实例字段里，程序一退出就退回「待采集」，

@@ -299,8 +299,8 @@ public partial class AboutView
         // 日志清空了但还留着采集包 / 本机档案时按钮仍要可点 —— 否则"清理它们"没有入口
         ClearButton.IsEnabled = logFiles > 0 || packFiles > 0 || (u.ProfileFiles ?? 0) > 0;
 
-        // 重启后从磁盘找回上一次采集包，恢复「提交 / 定位 / 复制全文」入口
-        RestoreAdoptPack(u);
+        // 按磁盘现状对齐采集包入口：重启后找回，清理/删掉后收掉按钮
+        SyncAdoptPack(u);
     }
 
     // ================================================================ 写入
@@ -565,13 +565,11 @@ public partial class AboutView
                 Toast(Loc.T($"已清理 {string.Join(" + ", what)}，")
                       + Loc.T($"释放 {Humanize.TryBytes(freed + packFreed + profFreed) ?? "0 B"}{tail}"), true);
 
-                // 采集包删掉了就别再在界面上指着它（「提交采集包」那个按钮会指向不存在的文件）
+                // 采集包删掉了就别再在界面上指着它（提交 / 定位 / 复制全文都要一起收掉）
                 if (packDeleted > 0 && _adoptPackPath is { Length: > 0 } pack
                     && !System.IO.File.Exists(pack))
                 {
-                    _adoptPackPath = null;
-                    AdoptSubmitButton.Visibility = Visibility.Collapsed;
-                    AdoptHint.Text = Loc.T("采集包已随这次清理删除 —— 要发给作者的话请重新采集。");
+                    ClearAdoptPackState(Loc.T("采集包已随这次清理删除 —— 要发给作者的话请重新采集。"));
                 }
 
                 if (profDeleted > 0)
