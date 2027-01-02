@@ -339,6 +339,25 @@ public sealed class GmWmi : IDisposable, IEcTransport
                            bool verifyEcho, double? gap = null, int? attempts = null,
                            bool isWrite = false, bool escape = false)
     {
+        var sw = Stopwatch.StartNew();
+        var label = $"{CmdTable.Hex(sub)} {(isWrite ? "写" : "读")}{(escape ? " · 交还" : "")}";
+        try
+        {
+            var resp = ExchangeCore(request, group, sub, verifyEcho, gap, attempts, isWrite, escape);
+            QControl.Hal.Sys.EcOpTrace.Record(label, "ok", sw.Elapsed.TotalMilliseconds);
+            return resp;
+        }
+        catch (Exception e)
+        {
+            QControl.Hal.Sys.EcOpTrace.Record(label, e.GetType().Name, sw.Elapsed.TotalMilliseconds);
+            throw;
+        }
+    }
+
+    private byte[] ExchangeCore(byte[] request, ushort group, ushort sub,
+                                bool verifyEcho, double? gap = null, int? attempts = null,
+                                bool isWrite = false, bool escape = false)
+    {
         if (request.Length != BufferSize)
             throw new ArgumentException($"请求缓冲区必须是 {BufferSize} 字节", nameof(request));
 

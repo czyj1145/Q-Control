@@ -15,6 +15,8 @@
 
   <ItemGroup>
     <PackageReference Include="System.Management" Version="10.0.0" />
+    <!-- Windows System 事件日志只读查询（ACPI 13/15 分级保护）。 -->
+    <PackageReference Include="System.Diagnostics.EventLog" Version="10.0.0" />
     <!-- SMART 读取（NVMe / ATA / USB 桥接）。自己写 IOCTL 走不通：本机
          IOCTL_STORAGE_QUERY_PROPERTY 的协议查询恒回 err=1/87，而这个库内部有
          完整的 NVMe/ATA/SCSI 分支。LHM 0.9.5+ 用的也是它（MPL-2.0）。 -->

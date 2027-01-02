@@ -71,6 +71,7 @@ internal static class Router
         // ---- EC 直写 ----
         ["/api/ec/fan"] = "手动风扇转速 cpu/gpu/sys（duty 钳 [30,100]；需先开启软件曲线）",
         ["/api/ec/fan-max"] = "最大转速：曲线开着→手动满转；关着→临时接管满转 / 再调一次交回固件",
+        ["/api/ec/fan-release"] = "只读态重试把风扇交回 EC 固件（0x0206=0 + UFA=0xFF，不改曲线配置）",
         ["/api/ec/perf"] = "性能模式 APMD（高危，需先 arm）",
         ["/api/ec/backlight"] = "键盘背光；带 zones 时走三分区染色",
         ["/api/backlight/custom-override"] = "自定义接管（开=始终用第四套 custom 灯效）",

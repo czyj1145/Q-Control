@@ -153,6 +153,17 @@ public sealed class EcHal : IDisposable
     public Action? AfterFanRelease { get; init; }
 
     /// <summary>
+    /// 风扇**目标写入**的统一闸门（唤醒只读守护 / ACPI 13 熔断 / 交还未确认）。
+    ///
+    /// <para>
+    /// 返回非 null 原因即拒绝写入并抛 <see cref="WriteDeniedException"/>，覆盖曲线、手动转速、
+    /// 一键满转与 FN+1 全部写 UFA 的路径。<see cref="ReleaseToEc"/>（恢复动作）不经过这道闸门 ——
+    /// 任何时刻都必须还能把风扇交回固件，否则"停写"会变成"把转速钉死"。
+    /// </para>
+    /// </summary>
+    public Func<string?>? FanWriteGate { get; init; }
+
+    /// <summary>
     /// 当前是否处于「未开自定义风扇、但用户点了最大转速」的**临时满转**态
     /// （见 <see cref="SetOemFanMax"/>）。
     ///
@@ -1578,6 +1589,8 @@ public sealed class EcHal : IDisposable
 
     private JsonObject SetFansCore(int? cpu, int? gpu, int? sys)
     {
+        if (FanWriteGate?.Invoke() is { } fanGate)
+            throw new WriteDeniedException(fanGate);
         if (_fanWriteRejected)
             throw new WriteDeniedException("本机固件已拒绝风扇写入（0x0205），本会话不再重试；重启控制中心后可重试");
 
@@ -1728,6 +1741,8 @@ public sealed class EcHal : IDisposable
 
     private JsonObject SetOemFanMaxCore()
     {
+        if (FanWriteGate?.Invoke() is { } fanGate)
+            throw new WriteDeniedException(fanGate);
         if (_fanWriteRejected)
             throw new WriteDeniedException("本机固件已拒绝风扇写入（0x0205），本会话不再重试；重启控制中心后可重试");
         var fanSub = Sub("fan");

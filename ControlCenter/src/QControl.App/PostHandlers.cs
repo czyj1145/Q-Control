@@ -42,6 +42,7 @@ internal static partial class PostHandlers
             "/api/ec/fan" => EcFan(req, st),
             // 「最大转速」：自定义风扇开着 → 手动满转；关着 → 临时接管满转 / 再点交回
             "/api/ec/fan-max" => EcFanMax(st),
+            "/api/ec/fan-release" => Ok(st.RetryFanRelease()),
             "/api/ec/backlight" => EcBacklight(req, st),
             // 第四套「自定义」的接管开关（原厂 CustomOverride）：开=始终用 custom，关=回到系统档
             "/api/backlight/custom-override" => BacklightCustomOverride(req, st),

@@ -468,6 +468,7 @@ public sealed partial class AppState : IDisposable
         {
             BeforeFanTakeover = PrepareFanLease,
             AfterFanRelease = CompleteFanRelease,
+            FanWriteGate = FanWriteBlockReason,
         };
         // 固件读 0x0200 会把 0x0206 置 1（真机实测）：正常运行轮询要在非接管时恢复自动；
         // 一键采集/观察期间保持纯读，避免额外写干扰采样与原厂帧。
@@ -665,6 +666,7 @@ public sealed partial class AppState : IDisposable
 
         EnsureBackgroundLoops(first: true);
         StartVendorDaemonWatch();
+        StartFanSafety();
 
         // FN 热键监听：两个 WMI 事件类，纯只读，不影响原厂软件
         _hotkey.Start();
@@ -1403,6 +1405,9 @@ public sealed partial class AppState : IDisposable
                     ? Loc.T($"[sample] 电池供电：采样间隔 {SampleIntervalBattMs} ms（风扇曲线仍每秒一轮）")
                     : Loc.T($"[sample] 已接电源：采样间隔 {SampleIntervalAcMs} ms"));
             }
+
+            // 唤醒只读守护：交还确认且拿到有效温度样本才放行风扇写入（未满足时一个字节都不写）
+            try { CheckResumeGate(); } catch { /* 不许影响采样 */ }
 
             // 这一拍的分配量（含 Status 拼快照 + 历史追加 + 各守卫）。放在"干完活"之后、
             // 睡之前：睡多久不产生分配，量到的是真正的每拍成本。

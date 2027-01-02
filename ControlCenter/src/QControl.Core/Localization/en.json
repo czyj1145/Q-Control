@@ -3922,7 +3922,23 @@
     "[fan] 退出交回异常：": "[fan] quit hand-back error: ",
     "[fan] 退出被拦下：交回风扇超过时限仍未返回（": "[fan] quit blocked: fan hand-back did not return within the time limit (",
     "[fan] 重新接管风扇仍在等待（已转后台）": "[fan] re-taking over the fan is still waiting (continuing in background)",
-    "[fan] 重新接管风扇失败：": "[fan] failed to re-take over the fan: "
+    "[fan] 重新接管风扇失败：": "[fan] failed to re-take over the fan: ",
+    "[fan] 系统睡眠通知注册失败：挂起前无法主动交还风扇": "[fan] failed to register system sleep notifications: cannot return fans before suspend",
+    "[fan] 系统进入睡眠：已停写并尝试交回 EC 固件": "[fan] system entering sleep: writes stopped and fans returned to EC firmware",
+    "[fan] 系统已唤醒：风扇保持只读，等待交还确认与有效温度样本": "[fan] system woke up: fan writes held read-only pending release confirmation and a valid temperature sample",
+    "[fan] 唤醒只读守护解除：交还已确认且取得有效温度样本，恢复风扇写入": "[fan] resume read-only guard lifted: release confirmed and valid temperature sample received; fan writes resumed",
+    "已确认固件接管": "firmware takeover confirmed",
+    "已发交回命令，未取得读回确认": "release command sent, read-back not confirmed",
+    "睡眠唤醒后等待交还确认与有效温度样本，暂不写风扇": "waiting after resume for release confirmation and a valid temperature sample; fan writes paused",
+    "无匹配记录": "no matching records",
+    "停止风扇曲线写入并交回 EC 固件": "stopping fan curve writes and returning fans to EC firmware",
+    "[fan] 睡眠前停曲线失败：{0}": "[fan] failed to stop curve before sleep: {0}",
+    "[fan] 熔断停曲线失败：{0}": "[fan] failed to stop curve on fuse: {0}",
+    "[fan] {0}交回 EC：{1}": "[fan] {0} fan return: {1}",
+    "[fan] {0}交回失败（保留占用租约待重试）：{1}": "[fan] {0} fan return failed (keeping lease for retry): {1}",
+    "[ec] Windows ACPI {0} · {1} · 记录 {2} · 前后 5 秒内 EC 操作：{3}": "[ec] Windows ACPI {0} · {1} · record {2} · EC operations within ±5 s: {3}",
+    "[ec] 最近 {0} 分钟内 ACPI 13 共 {1} 次（阈值 {2} 次）：停止风扇曲线写入并交回 EC 固件": "[ec] {1} ACPI 13 events in the last {0} min (threshold {2}): stopping fan curve writes and returning fans to EC firmware",
+    "最近 {0} 分钟内 ACPI 13（EC 超时未响应）达到 {1} 次，已停止风扇接管并交回固件": "ACPI 13 (EC timeout) reached {1} events in the last {0} min; fan takeover stopped and fans returned to firmware"
   },
   "keys": {
     "X0001": [

@@ -164,8 +164,14 @@ public sealed partial class AppState
             if (!_running) return;
             try { CheckBackendStall(); } catch { /* 自救巡查本身不许拖垮任何东西 */ }
 
+            // 每 12 拍（≈1 分钟）扫一次 Windows 的 ACPI 13/15 事件（内部再按 60 秒节流）
+            if (++ticks % 12 == 0)
+            {
+                try { CheckAcpiEvents(); } catch { /* 同上 */ }
+            }
+
             // 每 120 拍（≈10 分钟）核一次看护任务还在不在（见 EnsureWatchdogTask）
-            if (++ticks % 120 == 0)
+            if (ticks % 120 == 0)
             {
                 try { EnsureWatchdogTask(announce: false); } catch { /* 同上 */ }
             }

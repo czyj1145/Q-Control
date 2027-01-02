@@ -345,6 +345,7 @@ public sealed partial class AppState
                 ["retry_in_s"] = breaker.RetryIn(swNow),
                 ["last_error"] = breaker.State(swNow).LastError,
             },
+            ["fan_safety"] = FanSafetyState(),
             ["write"] = new JsonObject
             {
                 ["allowed"] = Current.WritesAllowed,
