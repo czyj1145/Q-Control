@@ -3850,8 +3850,7 @@
     "；六路欠压未能清零：": "; the six undervolt offsets could not be cleared: ",
     "；功耗墙已按固件值写回，六路欠压未能清零：": "; power limits were restored to firmware values, but the six undervolt offsets could not be cleared: ",
     "；已把上一套写入的欠压残留清回不偏移：": "; cleared the undervolt residue written by the previous profile back to \"No offset\": ",
-    "「{0}」已恢复初始值 {1} / {2} W": "\"{0}\" restored to initial values {1} / {2} W"
-,
+    "「{0}」已恢复初始值 {1} / {2} W": "\"{0}\" restored to initial values {1} / {2} W",
     "按电源、电量、温度和进程条件自动切换性能模式、亮度、CPU 配置、电源计划或风扇曲线。": "Switch performance mode, brightness, CPU configuration, power plan or fan curve automatically based on power source, battery level, temperature and processes.",
     "按电源、电量、温度、进程和前台窗口条件自动切换性能模式、亮度、CPU 配置、电源计划或风扇曲线。": "Switch performance mode, brightness, CPU configuration, power plan or fan curve automatically based on power source, battery level, temperature, processes and the foreground window.",
     "前台窗口": "Foreground window",
@@ -3938,7 +3937,8 @@
     "[fan] {0}交回失败（保留占用租约待重试）：{1}": "[fan] {0} fan return failed (keeping lease for retry): {1}",
     "[ec] Windows ACPI {0} · {1} · 记录 {2} · 前后 5 秒内 EC 操作：{3}": "[ec] Windows ACPI {0} · {1} · record {2} · EC operations within ±5 s: {3}",
     "[ec] 最近 {0} 分钟内 ACPI 13 共 {1} 次（阈值 {2} 次）：停止风扇曲线写入并交回 EC 固件": "[ec] {1} ACPI 13 events in the last {0} min (threshold {2}): stopping fan curve writes and returning fans to EC firmware",
-    "最近 {0} 分钟内 ACPI 13（EC 超时未响应）达到 {1} 次，已停止风扇接管并交回固件": "ACPI 13 (EC timeout) reached {1} events in the last {0} min; fan takeover stopped and fans returned to firmware"
+    "最近 {0} 分钟内 ACPI 13（EC 超时未响应）达到 {1} 次，已停止风扇接管并交回固件": "ACPI 13 (EC timeout) reached {1} events in the last {0} min; fan takeover stopped and fans returned to firmware",
+    "另一个安装程序正在运行，请等它结束后再试。": "Another installer is already running; please wait for it to finish and try again."
   },
   "keys": {
     "X0001": [

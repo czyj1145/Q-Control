@@ -274,6 +274,7 @@ internal sealed class UpdateDownload
         string tag;
         string? expected;
         bool verified;
+        var staleInstaller = false;
         lock (_gate)
         {
             if (_state is "probing" or "downloading" or "cancelling" or "verifying")
@@ -283,10 +284,9 @@ internal sealed class UpdateDownload
             if (_state is "installing") return Reply();
             if (_file is not { Length: > 0 } f || _state is not "ready")
                 return Fail("还没下好安装包，先点「下载」");
-            // 上一个安装器进程还活着（例如超时后界面已放回可重试）：再起一个就会有两个
-            // 安装器同时写同一安装目录和事务。必须先等它结束或由用户在任务管理器结束它。
-            if (InstallerProcessAlive(f))
-                return Fail("上一次的安装程序仍在运行，请等它结束，或在任务管理器结束它后再试");
+            // 上一个安装器进程还活着（例如超时后界面已放回可重试）：先记住，等锁放掉再处理 ——
+            // 结束卡死进程是慢操作（最多等 10 秒），不能在锁里做，否则界面轮询全被卡住。
+            staleInstaller = InstallerProcessAlive(f);
             file = f;
             tag = _tag ?? "";
             expected = _expectedSha;
@@ -299,6 +299,18 @@ internal sealed class UpdateDownload
             _error = null;
             _installStartedAt = null;
             _installLaunching = false;
+        }
+
+        // 上一次的安装器还挂着：超过卡死阈值就由主程序（已是管理员）直接结束它，
+        // 用户不用再开任务管理器；还没到阈值说明它可能只是在慢，提示等待。
+        if (staleInstaller)
+        {
+            var killErr = TryEndStuckInstaller();
+            if (killErr is not null)
+            {
+                lock (_gate) { _state = "ready"; }
+                return Fail(killErr);
+            }
         }
 
         // ⚠️ 从"确认文件还在"这一刻起就把它锁住，一直握到安装器启动：
@@ -465,10 +477,13 @@ internal sealed class UpdateDownload
             bool? alive = null;
             if (status?.Done != true || status.Ok != true)
                 alive = InstallerRunning(status);
+            var idle = status is { } s && s.Updated != DateTime.MinValue
+                ? (int)Math.Max(0, (DateTime.Now - s.Updated).TotalSeconds)
+                : (int?)null;
 
             var failure = InstallWatch.Failure(
                 status is not null, status?.Done == true, status?.Ok == true,
-                status?.Error, alive, elapsed);
+                status?.Error, alive, elapsed, idle);
             if (failure is null) return;
 
             _state = "ready";
@@ -491,6 +506,75 @@ internal sealed class UpdateDownload
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// 点「重新安装」时上一次的安装器还挂着：闲置超过 <see cref="InstallWatch.KillIdleSeconds"/>
+    /// 就由主程序（计划任务提权，与安装器同权限）直接结束它，用户不用再开任务管理器。
+    ///
+    /// ⚠️ 强杀提权安装器是安全的（2027-01 论证）：每笔文件操作先记事务日志、旧文件先进
+    ///    backup，强杀不触发正常回滚，但下一次安装器启动会先自动把旧版本完整恢复再重装，
+    ///    不会留下半新半旧的混装目录。它可能只是在慢，所以没到阈值不杀，提示等待。
+    /// 返回 null = 已结束（或本来没有）可以继续；非 null = 提示文案。
+    /// </summary>
+    private string? TryEndStuckInstaller()
+    {
+        Process[] procs;
+        var name = "";
+        try
+        {
+            var file = _file;
+            if (string.IsNullOrEmpty(file)) return null;
+            name = Path.GetFileNameWithoutExtension(file);
+            if (string.IsNullOrEmpty(name)) return null;
+            procs = Process.GetProcessesByName(name);
+            if (procs.Length == 0) return null;
+        }
+        catch
+        {
+            return null;
+        }
+
+        try
+        {
+            // 闲置时长：有状态文件看它多久没更新；没有就退回看本次安装启动了多久
+            var status = InstallStatus.Read();
+            var started = _installStartedAt;
+            var idle = status is { } s && s.Updated != DateTime.MinValue
+                ? (int)Math.Max(0, (DateTime.Now - s.Updated).TotalSeconds)
+                : started is { } st
+                    ? (int)Math.Max(0, (DateTime.Now - st).TotalSeconds)
+                    : (int?)null;
+            if (idle is not { } waited || waited <= InstallWatch.KillIdleSeconds)
+                return "上一次的安装程序仍在运行（还没到判定卡死的时间），请等它结束，或在任务管理器结束它后再试";
+
+            Log($"上一次的安装程序已 {waited} 秒没有进展，先结束它再重新安装");
+            foreach (var p in procs)
+            {
+                try { p.Kill(entireProcessTree: true); } catch { /* 杀不掉交给下面的等待判断 */ }
+            }
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            while (DateTime.UtcNow < deadline)
+            {
+                procs = Process.GetProcessesByName(name);
+                if (procs.Length == 0)
+                {
+                    Log("已结束上一次卡住的安装程序");
+                    return null;
+                }
+                foreach (var p in procs) p.Dispose();
+                Thread.Sleep(250);
+            }
+            return "没能结束上一次的安装程序，请在任务管理器手动结束后再试";
+        }
+        catch (Exception e)
+        {
+            return "结束上一次的安装程序时出错：" + e.Message + "，请在任务管理器手动结束后再试";
+        }
+        finally
+        {
+            foreach (var p in procs) p.Dispose();
         }
     }
 

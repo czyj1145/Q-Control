@@ -43,6 +43,14 @@ internal static class Installer
         if (!Payload.HasPayload)
             throw new SetupException(UiLoc.T("安装包里没有程序文件（payload.zip 缺失）。这是打包错误，请重新获取安装包。"));
 
+        // 进程间互斥（2027-01）：软件内自动更新（/silent）和手动双击安装包（向导）没有共同
+        // 入口拦截，撞在一起就是两个提权安装器同时写同一安装目录和事务目录。事务日志能防
+        // "装坏"，但两笔交错提交可能互相把对方的 backup 当成自己的收走 —— 从源头挡住。
+        // 沙箱自检（/root=）跳过：自检并行跑、不碰真实安装目录，不该被真实安装互斥挡住。
+        using var guard = o.RootOverride is null ? InstallGuard.TryAcquire() : null;
+        if (o.RootOverride is null && guard is null)
+            throw new SetupException(UiLoc.T("另一个安装程序正在运行，请等它结束后再试。"));
+
         // 上次若提交到一半崩了/被强杀了，先恢复旧版再判断"装前版本"，否则会把新版本
         // 误认成旧版、把混装目录当成正常安装继续往上盖。
         RecoverPending(o);
@@ -544,6 +552,11 @@ internal static class Installer
     public static void Uninstall(SetupOptions o, bool purgeData,
                                  IProgress<SetupProgress>? progress, CancellationToken ct)
     {
+        // 与安装同一把互斥：卸载和安装同时动一个目录同样不可收拾（见 Install 里的说明）。
+        using var guard = o.RootOverride is null ? InstallGuard.TryAcquire() : null;
+        if (o.RootOverride is null && guard is null)
+            throw new SetupException(UiLoc.T("另一个安装程序正在运行，请等它结束后再试。"));
+
         var installDir = o.InstallDir;
         Log.Info(UiLoc.T($"卸载开始：{installDir}（来源：{o.InstallDirSource}，删除配置={purgeData}）"));
 
