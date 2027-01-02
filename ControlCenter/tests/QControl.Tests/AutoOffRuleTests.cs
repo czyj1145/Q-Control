@@ -16,8 +16,10 @@ public class AutoOffRuleTests
         long idleMs = 0,
         bool coolingDown = false,
         int minutes = 5,
-        bool onLock = true)
-        => AutoOffRule.Decide(offBy, locked, idleMs, coolingDown, minutes, onLock);
+        bool onLock = true,
+        bool retryDue = false,
+        bool idleFalling = false)
+        => AutoOffRule.Decide(offBy, locked, idleMs, coolingDown, minutes, onLock, retryDue, idleFalling);
 
     // ---- 灯亮着：什么时候熄 ----
 
@@ -85,4 +87,33 @@ public class AutoOffRuleTests
     [Fact]
     public void 闲置阈值常量是两秒()
         => Assert.Equal(2_000, AutoOffRule.IdleResetMs);
+
+    // ---- 恢复的可靠性：上次没恢复成功 / 拍被拖慢时不能把灯丢在黑里 ----
+
+    [Fact]
+    public void 上次恢复没成功_冷却过后不等输入直接再试()
+        // 用户熄灯后动一下键鼠就停手等亮：写失败/被单飞挡掉后若还要求"2 秒内有输入"，
+        // 就没有任何拍子会给 Restore，键盘黑到下一次输入（用户报"有概率不亮"的主因）。
+        => Assert.Equal(AutoOffAction.Restore, Decide(offBy: 1, idleMs: 10 * OneMinuteMs, retryDue: true));
+
+    [Fact]
+    public void 锁屏时即使有重试待办也不恢复()
+        => Assert.Equal(AutoOffAction.None, Decide(offBy: 1, locked: true, idleMs: 10 * OneMinuteMs, retryDue: true));
+
+    [Fact]
+    public void 没输入也没待办_继续黑着()
+        => Assert.Equal(AutoOffAction.None, Decide(offBy: 1, idleMs: 10 * OneMinuteMs));
+
+    [Fact]
+    public void 空闲时钟在回退_说明有新输入_不看两秒窗口就恢复()
+        // 采样拍被拖慢（EC 卡顿/满载）超过 2 秒时，绝对窗口会错过一次真实的"回来了"；
+        // 边沿（本拍空闲比上拍短）不依赖拍间隔。
+        => Assert.Equal(AutoOffAction.Restore, Decide(offBy: 1, idleMs: 10 * OneMinuteMs, idleFalling: true));
+
+    [Fact]
+    public void 边沿与待办都不能越过锁屏恢复()
+    {
+        Assert.Equal(AutoOffAction.None, Decide(offBy: 1, locked: true, idleMs: 10 * OneMinuteMs, idleFalling: true));
+        Assert.Equal(AutoOffAction.None, Decide(offBy: 2, locked: true, idleMs: 0, retryDue: true, idleFalling: true));
+    }
 }

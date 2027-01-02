@@ -37,17 +37,31 @@ public static class AutoOffRule
     /// <param name="coolingDown">还在冷却窗口内（刚写过 EC）。</param>
     /// <param name="minutes">本档配置的闲置分钟数，0 = 不按闲置熄。</param>
     /// <param name="onLock">本档是否"锁屏就熄"。</param>
+    /// <param name="retryDue">
+    /// 上一次恢复尝试没有当场成功（被写批单飞挡住 / 写失败 / 权限被挡）⇒ 冷却结束后
+    /// **不等输入**直接再试。没有它，"重试"仍要求"最近 2 秒内有输入"——用户动一下就停手
+    /// 的话没人再点灯，键盘黑到下次输入（"熄灯后动一下灯不亮"的主因）。
+    /// </param>
+    /// <param name="idleFalling">
+    /// 本拍空闲比上一拍**短** = 两拍之间发生过键鼠输入。作为 <see cref="IdleResetMs"/>
+    /// 绝对窗口的补充：采样拍被拖慢（EC 传输卡顿、系统满载）超过窗口时，一次真实的
+    /// "回来了"会被整拍跳过；边沿判定不依赖拍间隔，拍再慢也认得出"刚才有人动过"。
+    /// </param>
     public static AutoOffAction Decide(
         int offBy,
         bool locked,
         long idleMs,
         bool coolingDown,
         int minutes,
-        bool onLock)
+        bool onLock,
+        bool retryDue = false,
+        bool idleFalling = false)
     {
         // ① 已经黑着：只考虑恢复
         if (offBy != 0)
-            return !locked && idleMs < IdleResetMs ? AutoOffAction.Restore : AutoOffAction.None;
+            return !locked && (idleMs < IdleResetMs || idleFalling || retryDue)
+                ? AutoOffAction.Restore
+                : AutoOffAction.None;
 
         // ② 冷却期内不写
         if (coolingDown) return AutoOffAction.None;

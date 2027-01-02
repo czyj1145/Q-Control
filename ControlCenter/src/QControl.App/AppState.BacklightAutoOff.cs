@@ -56,6 +56,27 @@ public sealed partial class AppState
 
     private const long AutoOffCooldownMs = 30_000;
 
+    /// <summary>
+    /// 上一次恢复尝试没有当场成功（被写批单飞挡住 / 写失败 / 权限被挡）：冷却结束后
+    /// **不等用户输入**直接再试。没有它，重试仍依赖"最近 2 秒内有输入"——用户熄灯后
+    /// 动一下键鼠试试灯、然后停手等亮的话，没有任何路径会再点亮键盘（用户报的
+    /// "熄灭之后有概率不会亮起来"的主因）。
+    /// </summary>
+    private volatile bool _autoOffRetryDue;
+
+    /// <summary>恢复连续失败次数（只在后台写线程上动；到 <see cref="AutoOffRetryMax"/> 就销账）。</summary>
+    private int _autoOffRetryFails;
+
+    /// <summary>连续失败到这个数就放弃本次恢复：那已经是 EC 层面的持续故障，无限重试只会每 30 秒写一次坏 EC。</summary>
+    private const int AutoOffRetryMax = 5;
+
+    /// <summary>
+    /// 上一拍的系统空闲毫秒数（只由采样线程读写）。本拍比它短 = 两拍之间发生过键鼠输入
+    /// —— 这是恢复判据的"输入边沿"，不依赖拍间隔；采样拍被拖慢（EC 卡顿、满载）超过
+    /// 2 秒窗口时，用户一次真实的"回来了"不会再被整拍跳过。
+    /// </summary>
+    private long _prevIdleMs;
+
     // 「最近有输入」的判据（2 秒）跟着判定一起搬进了 Core，见 AutoOffRule.IdleResetMs。
 
     /// <summary>
@@ -80,6 +101,12 @@ public sealed partial class AppState
         var locked = SessionLocked();
         var idle = IdleMilliseconds();
 
+        // 「有新输入」的边沿：本拍空闲比上拍短 = 两拍之间发生过键鼠输入。
+        // 恢复判据不能只靠 idle<2s 的绝对窗口：采样拍被拖慢（EC 传输卡顿、系统满载）
+        // 超过窗口时，一次真实的"回来了"会被整拍跳过 —— 表现为"动了一下灯不亮，再动才亮"。
+        var inputFalling = idle < _prevIdleMs;
+        _prevIdleMs = idle;
+
         // 判定顺序（先恢复、再冷却、锁屏优先于闲置）在 Core，见 AutoOffRule 的注释。
         switch (AutoOffRule.Decide(
                     offBy: _autoOffBy,
@@ -87,7 +114,9 @@ public sealed partial class AppState
                     idleMs: idle,
                     coolingDown: coolingDown,
                     minutes: minutes,
-                    onLock: onLock))
+                    onLock: onLock,
+                    retryDue: _autoOffRetryDue,
+                    idleFalling: inputFalling))
         {
             case AutoOffAction.Restore:
                 _ = RestoreBacklightAsync("已恢复");
@@ -264,9 +293,18 @@ public sealed partial class AppState
 
         // 写不了 EC（总闸 / 未提权）：状态留着，冷却后若权限回来还能恢复。
         // 直接销账的话，用户刚把 EC 控制打开，键盘却一直黑着，没有任何路径会再点亮它。
+        // ⚠️ 必须挂重试待办：权限回来后不该等用户"恰好再动一次键鼠"才恢复。
+        //    日志与熄灯路径共用"只记一次"的标志，否则冷却循环每 30 秒刷一行。
         if (!Current.WritesAllowed)
         {
             _autoOffCooldownUntil = Environment.TickCount64 + AutoOffCooldownMs;
+            _autoOffRetryDue = true;
+            if (!_autoOffDeniedLogged)
+            {
+                _autoOffDeniedLogged = true;
+                Console.Error.WriteLine(Loc.T("[light] 自动熄灯后恢复没生效：现在不允许写 EC（")
+                                        + Current.DenyHint() + Loc.T("），权限恢复后会自动再试"));
+            }
             return Task.CompletedTask;
         }
 
@@ -275,7 +313,18 @@ public sealed partial class AppState
         //    于是这次恢复一旦被单飞挡掉（RunAutoOffWrite 直接 return），熄灯那次写仍会落地，
         //    而恢复再也没有人安排 —— 键盘一直黑着，直到用户自己按 FN+2 / 点界面把灯打开。
         //    留着状态的代价只是"多试几拍"，写不了时由上面的分支收尾。
-        if (Volatile.Read(ref _autoOffBusy) == 1) return Task.CompletedTask;
+        //    ⚠️ 2027-01-03 补：被挡的这次恢复必须挂上重试待办 —— 不挂的话，写批落地后的
+        //       重试仍要求"用户 2 秒内有输入"；熄灯后马上动一下键鼠试灯的用户恰好全撞进
+        //       这个窗口，动完就停手，键盘从此黑到下一次输入。
+        if (Volatile.Read(ref _autoOffBusy) == 1)
+        {
+            _autoOffRetryDue = true;
+            return Task.CompletedTask;
+        }
+
+        // 这次恢复已实际开跑：消费掉重试待办；结局无论成败都有出口（失败由
+        // NoteAutoOffRetryFailure 重新挂起，成功由 ClearAutoOffState 收尾）。
+        _autoOffRetryDue = false;
 
         return RunAutoOffWrite(async () =>
         {
@@ -304,10 +353,9 @@ public sealed partial class AppState
                 if (error is not null)
                 {
                     // ⚠️ 写失败时**保留**熄灯状态：一旦销账，采样线程再也看不到"需要恢复"，
-                    //    键盘就会一直黑着（用户只会以为背光坏了）。冷却交给 TryAutoOffBacklight，
-                    //    30 秒后自动重试；这期间不重复写 EC。
-                    _autoOffCooldownUntil = Environment.TickCount64 + AutoOffCooldownMs;
-                    Console.Error.WriteLine(Loc.T("[light] 自动熄灯后恢复失败：") + error);
+                    //    键盘就会一直黑着（用户只会以为背光坏了）。重试交给待办：冷却 30 秒后
+                    //    **不等输入**自动再试；这期间不重复写 EC。
+                    NoteAutoOffRetryFailure(error);
                     return;
                 }
 
@@ -337,18 +385,41 @@ public sealed partial class AppState
             }
             catch (Exception e)
             {
-                // 异常与写失败同样处理：保留状态，冷却后下一拍再试
-                _autoOffCooldownUntil = Environment.TickCount64 + AutoOffCooldownMs;
-                Console.Error.WriteLine(Loc.T("[light] 恢复背光异常：") + e.Message);
+                // 异常与写失败同样处理：保留状态，挂重试待办，冷却后不等输入自动再试
+                NoteAutoOffRetryFailure(e.Message);
             }
         });
     }
 
-    /// <summary>这次熄灯已经收尾（恢复成功 / 用户自己点亮）：销账，状态机回到"灯亮着"。</summary>
+    /// <summary>
+    /// 一次恢复尝试没有成功（写失败 / 异常）：挂起"冷却后重试"的待办。
+    ///
+    /// 为什么不能只靠"下一拍再判恢复"：恢复判据要求"最近 2 秒内有输入"，用户熄灯后动一下
+    /// 键鼠试灯、然后停手等亮的话，没有任何拍子会再给 Restore —— 键盘黑到下次输入。
+    /// 连续失败到 <see cref="AutoOffRetryMax"/> 就销账：那已经是 EC 层面的持续故障，
+    /// 无限重试只会每 30 秒往坏 EC 上写一笔；销账后"用户再动一下键鼠"与亮度自愈仍是出口。
+    /// </summary>
+    private void NoteAutoOffRetryFailure(string error)
+    {
+        var attempt = ++_autoOffRetryFails;
+        var giveUp = attempt >= AutoOffRetryMax;
+        _autoOffCooldownUntil = Environment.TickCount64 + AutoOffCooldownMs;
+        if (giveUp) ClearAutoOffState();
+        else _autoOffRetryDue = true;
+        Console.Error.WriteLine(Loc.T("[light] 自动熄灯后恢复失败：") + attempt + "/" + AutoOffRetryMax
+                                + " · " + error
+                                + (giveUp
+                                    ? Loc.T(" —— 连续失败，放弃本次恢复；再动一下键鼠或等亮度自愈仍会补")
+                                    : Loc.T("，稍后自动重试")));
+    }
+
+    /// <summary>这次熄灯已经收尾（恢复成功 / 用户自己点亮 / 连续失败放弃）：销账，状态机回到"灯亮着"。</summary>
     private void ClearAutoOffState()
     {
         _autoOffBy = 0;
         _autoOffSavedLevel = -1;
+        _autoOffRetryDue = false;
+        _autoOffRetryFails = 0;
     }
 
     /// <summary>后台单飞执行（同一时刻只有一个自动熄灯/恢复动作）。</summary>
