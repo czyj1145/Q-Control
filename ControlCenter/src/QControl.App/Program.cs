@@ -598,9 +598,27 @@ internal static class Program
                 // ⚠️ 必须排在 CPU 调校准备之前：崩溃判定要给未确认写入的处置提供证据。
                 if (!ephemeralInstance) state.CheckLastSessionCrash();
 
+                // 启动保护（2027-01-02 R16 Pro 反馈）：开机那一下是碰 EC 最密集的时刻，
+                // 而且一旦卡死，自启动会让它变成循环。gfx 切换后的首次开机 ⇒ 静默 90 秒；
+                // 连续异常断电 ≥3 次 ⇒ 安全模式（不碰硬件，等界面打开）。
+                // 推后的序列由 AppState.BootGuard 的 RunDeferredStartup 按原顺序补跑。
+                var deferBoot = false;
+                if (!ephemeralInstance)
+                {
+                    state.BeginBootGuard();
+                    deferBoot = state.ShouldDeferStartup(out var quietSec, out var quietWhy);
+                    if (deferBoot)
+                    {
+                        Console.WriteLine(Loc.T(quietSec > 0
+                            ? $"[boot] 启动静默：{quietWhy}；{quietSec} 秒后再补跑启动期序列"
+                            : $"[boot] 启动保护：{quietWhy}；本次开机不碰硬件，打开界面后恢复"));
+                        state.DeferStartupInBackground(quietSec);
+                    }
+                }
+
                 // 显卡模式：上次写过 GFXT 的话，这次开机读 SAPD 验证到底生效没有
                 // （写完立刻回读读到的必然是旧档，重启后的 SAPD 才是证据）。
-                state.CheckGfxSwitchResult();
+                if (!deferBoot) state.CheckGfxSwitchResult();
 
                 // 档位档案归位（2026-11-17）：老配置的 `fan.mode_curves*` / `backlight.mode_profiles`
                 // 在载入时被搬进 `perf.modes[档].{fan,light}` 并删掉老键。用户会发现自己的
@@ -623,28 +641,33 @@ internal static class Program
                 //   ③ 配置迁移：旧 perf.modes.*.cpu → c1/c2/c3、键位归一、缺套补齐。
                 // 三步都只读配置或写状态文件，不写硬件；只在常驻服务路径做。
                 // 截图 / 自检实例与常驻实例同进程共存，在那里跑会冲掉它的崩溃判定基线。
-                if (!ephemeralInstance && !state.PrepareCpuTuning())
-                    Console.Error.WriteLine(Loc.T("[cpu] 准备阶段未完成：本次不套用 CPU 调校配置（硬件维持当前值）"));
+                // ⚠️ 启动静默 / 安全模式下，从这里到 StartGpuOcKeeper 的整段启动期硬件序列
+                //    由 RunDeferredStartup（AppState.BootGuard）按原顺序补跑，这里直接跳过。
+                if (!deferBoot)
+                {
+                    if (!ephemeralInstance && !state.PrepareCpuTuning())
+                        Console.Error.WriteLine(Loc.T("[cpu] 准备阶段未完成：本次不套用 CPU 调校配置（硬件维持当前值）"));
 
-                // 开机重放与唤醒、切套共用同一条串行入口，按 presets.cpu.active 套用当前所选配置。
-                // Intel 走 MSR（PawnIO 的 IntelMSR 模块），AMD 走 EC；总开关关着时入口一个字节都不写，
-                // 配置里的 0 按「不偏移」跳过对应电压域。旧 cpu-power.json 只在没有存档配置时兜底。
-                // 排在 Start() 之前：采样线程第一拍不会抢先把同一套值再写一遍。
-                if (!ephemeralInstance) state.ApplyCpuConfigOnBoot();
+                    // 开机重放与唤醒、切套共用同一条串行入口，按 presets.cpu.active 套用当前所选配置。
+                    // Intel 走 MSR（PawnIO 的 IntelMSR 模块），AMD 走 EC；总开关关着时入口一个字节都不写，
+                    // 配置里的 0 按「不偏移」跳过对应电压域。旧 cpu-power.json 只在没有存档配置时兜底。
+                    // 排在 Start() 之前：采样线程第一拍不会抢先把同一套值再写一遍。
+                    if (!ephemeralInstance) state.ApplyCpuConfigOnBoot();
 
-                // 采样循环必须在开始服务前起来：否则第一帧要等 1 秒，
-                // 而且 /api/history 会从空开始（关掉页面再打开也接不上）。
-                state.Start();
+                    // 采样循环必须在开始服务前起来：否则第一帧要等 1 秒，
+                    // 而且 /api/history 会从空开始（关掉页面再打开也接不上）。
+                    state.Start();
 
-                // 显卡超频：NVML 的时钟偏移同样是易失的（驱动重载即归零），只能自己写回。
-                // ⚠️ 与 CPU 同一条规矩：**用户显式开了「重启后自动应用」才写**（默认关）。
-                // 延迟到 dGPU 就绪之后再动（服务常比显卡驱动早起来），失败只记日志。
-                state.ScheduleBootGpuOcReplay();
+                    // 显卡超频：NVML 的时钟偏移同样是易失的（驱动重载即归零），只能自己写回。
+                    // ⚠️ 与 CPU 同一条规矩：**用户显式开了「重启后自动应用」才写**（默认关）。
+                    // 延迟到 dGPU 就绪之后再动（服务常比显卡驱动早起来），失败只记日志。
+                    state.ScheduleBootGpuOcReplay();
 
-                // 持续看护（2026-12-03）：驱动重置 / 切显卡模式 / dGPU 从深度省电回来都会把
-                // 偏移清掉，光靠开机那两枪补不回来。只在服务路径起 —— 截图 / 自检实例和
-                // 常驻实例同进程共存，让它也写就是把同一组值来回抢。
-                if (!ephemeralInstance) state.StartGpuOcKeeper();
+                    // 持续看护（2026-12-03）：驱动重置 / 切显卡模式 / dGPU 从深度省电回来都会把
+                    // 偏移清掉，光靠开机那两枪补不回来。只在服务路径起 —— 截图 / 自检实例和
+                    // 常驻实例同进程共存，让它也写就是把同一组值来回抢。
+                    if (!ephemeralInstance) state.StartGpuOcKeeper();
+                }
 
                 var s = state;
                 Router.UseRealData(path => path switch
@@ -929,7 +952,12 @@ internal static class Program
                 out var trayError,
                 // 关机 / 重启 / 注销：先把 EC 闸门落下、打断采样，再让 Windows 继续。
                 // 顺序在这里是硬要求 —— 见 TrayIcon._onShutdown 与 AppState.PrepareShutdown。
-                onShutdown: () => state?.PrepareShutdown(),
+                onShutdown: () =>
+                {
+                    state?.PrepareShutdown();
+                    // Windows 关机也算正常结束：循环重启断路器的连击清零
+                    state?.MarkBootGuardCleanExit();
+                },
                 // 会话**没有**真的结束（休眠被取消 / 从睡眠、休眠回到原会话）⇒ 抬闸门、恢复采样。
                 // 与上一条是一对：只落不抬，长睡眠（走休眠这条会话结束路径）之后会永久停在
                 // "正在关机"那一档（2026-12-14 反馈：醒来托盘回来了但功能全失效）。

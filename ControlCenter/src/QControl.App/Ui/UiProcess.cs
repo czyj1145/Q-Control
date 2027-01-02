@@ -183,7 +183,10 @@ internal sealed class UiProcess(AppState? state, string? initialPage)
                         var painted = args[1].GetInt64();
                         Volatile.Write(ref _timing, $"connect={_connected - _started} build={built - _connected} render={painted - built} total={painted - _started}");
                         break;
-                    case "$ready": state?.MaybeCheckUpdate(); break;
+                    case "$ready":
+                        state?.MaybeCheckUpdate();
+                        state?.OnUiSessionOpened();   // 启动保护（安全模式）在这里解除
+                        break;
                     case "$stall": state?.SelfHealRestart(args[0].GetString()!); break;
                     case "$language": result = Loc.Current; break;
                     case "$elevate": result = UiElevate.RestartElevated(args[0].GetString()); break;

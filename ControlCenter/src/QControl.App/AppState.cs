@@ -392,6 +392,10 @@ public sealed partial class AppState : IDisposable
             ? new GfxSwitchJournal(Path.Combine(cfgDir, "state", "gfx-switch.json"))
             : null;
 
+        // 循环重启断路器（2027-01-02）：账本与 gfx-switch 同目录，服务路径的
+        // BeginBootGuard 决定本次开机是直接启动、静默窗口还是安全模式
+        InitBootGuard(cfgDir);
+
         // 原厂控制中心（含后台 daemon）在跑 ⇒ 从**第一发**命令起就不许发。
         // 必须在造 EcHal 之前判：开机自动接管风扇 / 读第一帧状态都会立刻发命令，
         // 等采样循环第一拍再判，那几发已经踩进去了。
@@ -1252,6 +1256,14 @@ public sealed partial class AppState : IDisposable
         while (_running)
         {
             var started = Environment.TickCount64;
+
+            // 循环重启断路器的心跳：每分钟刷一次"最后一次还活着"的时间戳。
+            // 机器断电 / 卡死的时刻就取这份心跳的近似（见 BootGuard.StartSession 的判定）。
+            if (++_guardTick % 60 == 0)
+            {
+                try { _bootGuard?.MarkHeartbeat(); } catch { /* 账本失败不影响采样 */ }
+            }
+
             var timingStart = Stopwatch.GetTimestamp();
             // 这一拍采样线程分配了多少托管内存（见 SnapshotAllocBytes）。
             // `GetAllocatedBytesForCurrentThread` 是读一个 TLS 计数，不分配、不触发 GC。

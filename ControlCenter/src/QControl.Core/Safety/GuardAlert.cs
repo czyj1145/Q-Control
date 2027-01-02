@@ -52,6 +52,12 @@ public static class GuardCodes
     /// <summary>显卡模式写进去了，但重启后固件没有按它生效。</summary>
     public const string GfxSwitchFailed = "gfx_switch_failed";
 
+    /// <summary>
+    /// 启动保护（安全模式 / 启动静默）：检测到连续异常断电重启或刚切过显卡模式，
+    /// 本次开机推后所有 EC 事务。防的是"开机 → 卡死 → 重启"循环（2027-01-02 R16 Pro）。
+    /// </summary>
+    public const string BootSafeMode = "boot_safe_mode";
+
     public static string Title(string code) => code switch
     {
         ThermalHigh => "温度偏高",
@@ -67,6 +73,7 @@ public static class GuardCodes
         TdrRepeat => "显卡驱动反复重置",
         EcDrift => "EC 设定被改写",
         GfxSwitchFailed => "显卡模式没切成功",
+        BootSafeMode => "启动保护已生效",
         _ => code,
     };
 }

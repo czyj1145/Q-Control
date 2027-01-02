@@ -932,6 +932,10 @@ public sealed partial class AppState
 
         MarkUserQuit();
 
+        // 循环重启断路器：这次是正常退出，异常连击清零（仅服务实例算数 ——
+        // 截图 / 自检实例的退出不能把常驻实例的账抹掉）。
+        MarkBootGuardCleanExit();
+
         // 两阶段提交：正常退出（/api/app/quit、关窗口）主动提交，别让"关个程序"
         // 在下次启动时被当成"上次写入没确认"而回退。硬杀/断电才该留下 pending。
         try { QControl.Hal.Msr.CpuPowerBoot.CommitNow(); } catch { /* 退出路径不抛 */ }
