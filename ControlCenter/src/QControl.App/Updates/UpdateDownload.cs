@@ -198,7 +198,7 @@ internal sealed class UpdateDownload
         {
             // 安装进行中绝不能让下载把状态改走：装完/失败都靠 installing 态驱动，改掉即失联
             if (_state == "installing")
-                return Fail("正在安装新版本，装完会自动重新打开控制中心；这里不能同时下载");
+                return Refuse("正在安装新版本，装完会自动重新打开控制中心；这里不能同时下载");
             if (string.Equals(_tag, latest.Tag, StringComparison.OrdinalIgnoreCase))
             {
                 if (_state is "probing" or "downloading" or "cancelling" or "verifying" or "ready")
@@ -277,7 +277,7 @@ internal sealed class UpdateDownload
         lock (_gate)
         {
             if (_state is "probing" or "downloading" or "cancelling" or "verifying")
-                return Fail("还在下载，等下载完再安装");
+                return Refuse("还在下载，等下载完再安装");
             // 已经在装：**不要再起第二个安装器**（界面按钮会置灰，但脚本/重复点击可能绕过）。
             // 更要紧的是别在这里去算它的哈希 —— 安装器此刻正把文件占着。
             if (_state is "installing") return Reply();
@@ -1300,6 +1300,25 @@ internal sealed class UpdateDownload
         lock (_gate) { _error = error; }
         Log(error);
         return Reply();
+    }
+
+    /// <summary>
+    /// 忙态拒绝：只在本次回包里说明原因，**不改共享状态**。
+    ///
+    /// 与 <see cref="Fail"/> 的区别：安装中再点下载、下载中再点安装，理由属于这次被拒的
+    /// 请求，不属于正在跑的那条流程；写进 `_error` 会让界面轮询把正常的安装 / 下载
+    /// 误报成失败（2027-01 审查）。
+    /// </summary>
+    private JsonObject Refuse(string error)
+    {
+        Log(error);
+        lock (_gate)
+        {
+            var o = Snapshot();
+            o["ok"] = false;
+            o["error"] = error;
+            return o;
+        }
     }
 
     private static void TryDelete(string path)
