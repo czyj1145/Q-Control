@@ -103,6 +103,42 @@ internal static class RuntimeInstaller
     }
 
     /// <summary>
+    /// 强制修复运行时（2027-01）：无视检测结果，先卸载清掉 MSI 登记（真安装还是
+    /// "文件没了登记还在"的假残留都一样），再完整装一遍。
+    ///
+    /// 给谁用：绿色版引导器确认主程序起来后又死掉（apphost 阶段就退出）时的"一键修复"。
+    /// 机器上"检测得到运行时"完全可能是假象（残缺 / 被带偏），所以不走
+    /// <see cref="EnsureInstalled"/> 的检测捷径。
+    ///
+    /// ⚠️ 动作是 runas 提权的：卸载 + 安装各弹一次 UAC（绿色版引导器自己是普通用户，
+    ///    不能像安装器那样整程继承管理员令牌）。
+    /// </summary>
+    public static string ForceRepair(IProgress<InstallerProgress>? progress, CancellationToken ct)
+    {
+        Log.Info(UiLoc.T($"{DisplayName} 开始强制修复（先卸残留登记再重装）"));
+
+        var (setup, downloaded) = Acquire(progress, ct);
+        try
+        {
+            foreach (var action in new[] { UninstallAction, InstallAction })
+            {
+                progress?.Report(new InstallerProgress(
+                    UiLoc.T($"{Text(action)} {DisplayName}…（若弹出管理员授权请点「是」）"), 90));
+                RunInstaller(setup, action, strict: action != UninstallAction);
+                if (InstalledVersion() is { } ok) return ok;
+            }
+
+            throw new BootException(
+                UiLoc.T($"{DisplayName} 修复后仍然检测不到（可能这台机器上有更深的问题）。") +
+                UiLoc.T($"\n\n可以手动下载安装后再试：\n{DownloadPageUrl}"));
+        }
+        finally
+        {
+            if (downloaded) try { if (File.Exists(setup)) File.Delete(setup); } catch { /* 临时目录会被清理 */ }
+        }
+    }
+
+    /// <summary>
     /// 真正去装，按机器状态选动作顺序。
     ///
     /// ⚠️ 2026-10-30 用户报障「自动装 .NET 10 在最后总是失败」，现场日志是：

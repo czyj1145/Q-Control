@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Text;
 using QControl.Shared;
 
@@ -47,6 +48,89 @@ internal static class Launcher
             error = UiLoc.T("启动主程序失败：") + ex.Message;
             return false;
         }
+    }
+
+    /// <summary>
+    /// 观察式拉起（2027-01，普通双击才走）：等主程序写出第一份运行日志再算成功。
+    ///
+    /// 为什么不能只靠 <see cref="TryLaunch"/>：`Process.Start` 不等结果，运行时残缺的机器上
+    /// apphost 一出来就死，引导器照样报成功——用户只看到"双击没反应"。判据见
+    /// <see cref="LaunchWatch"/>（日志新增 = 起来了；秒退且零日志 = 没起来；到点还活着 = 按慢处理）。
+    ///
+    /// 只对**无参数**的普通启动启用：带参数的调用（`--cli`、`--elevate`、自检脚本）有自己
+    /// 的退出语义，等日志反而会把 `--cli help` 这类"跑完就退、不写日志"的合法调用判成失败。
+    /// </summary>
+    public static bool TryLaunchWatched(AppLayout layout, out string error)
+    {
+        if (!layout.Found)
+        {
+            error = UiLoc.T("找不到主程序（QControl.exe）。\n") +
+                    UiLoc.T("请把整个 zip 重新解压到一个新目录，不要只挑其中几个文件拷出来。");
+            return false;
+        }
+
+        var exe = layout.MainExe!;
+        var since = DateTime.Now;
+        Process? p;
+        try
+        {
+            p = Process.Start(new ProcessStartInfo(exe)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = layout.AppDir,
+            });
+        }
+        catch (Exception ex)
+        {
+            Log.Error(UiLoc.T("启动主程序失败：") + exe, ex);
+            error = UiLoc.T("启动主程序失败：") + ex.Message;
+            return false;
+        }
+        if (p is null)
+        {
+            error = UiLoc.T("启动主程序失败：") + UiLoc.T("拿不到进程句柄");
+            return false;
+        }
+
+        var verdict = LaunchWatch.Watch(
+            () => { try { p.Refresh(); return !p.HasExited; } catch { return true; } },
+            () => LaunchWatch.LogGrewSince(LogDirs(layout), since));
+
+        if (verdict)
+        {
+            Log.Info(UiLoc.T("已启动主程序（已确认运行日志在写）：") + exe);
+            error = "";
+            return true;
+        }
+
+        string code;
+        try { code = p.HasExited ? $"退出码 {p.ExitCode}" : "进程已不在"; }
+        catch { code = UiLoc.T("进程已不在"); }
+        finally { try { p.Dispose(); } catch { /* 已释放 */ } }
+
+        error = UiLoc.T($"程序启动后立即退出，没有留下任何运行日志（{code}）。");
+        Log.Error(error);
+        return false;
+    }
+
+    /// <summary>主程序运行日志可能在的目录（绿色版 / 安装版布局 + ProgramData）。</summary>
+    internal static string[] LogDirs(AppLayout layout)
+    {
+        var list = new List<string>(3);
+        try
+        {
+            if (!string.IsNullOrEmpty(layout.RootDir)) list.Add(Path.Combine(layout.RootDir, "logs"));
+            if (!string.IsNullOrEmpty(layout.AppDir)) list.Add(Path.Combine(layout.AppDir, "logs"));
+        }
+        catch { /* 布局路径异常就用剩下的候选 */ }
+        try
+        {
+            var common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (!string.IsNullOrEmpty(common)) list.Add(Path.Combine(common, "Q-Control", "logs"));
+        }
+        catch { /* 拿不到 ProgramData 就只看本目录 */ }
+        return list.ToArray();
     }
 
     /// <summary>

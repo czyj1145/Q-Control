@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Windows;
 using QControl.Shared;
 
@@ -67,19 +68,75 @@ internal static class Program
             // 只是 PCH 温度 / CPU 电压 / PL1·PL2 的整行会隐藏，其余照常。
             TryEnsurePawnIo();
 
-            if (Launcher.TryLaunch(layout, args, out var error)) return ExitOk;
+            // 普通双击（无参数）走观察式拉起：确认主程序真的起来（写出运行日志），
+            // 运行时残缺导致 apphost 秒退时给"一键修复"。带参数的调用（--cli / 自检脚本）
+            // 有自己的退出语义，维持原来的点着火就走。
+            var passthrough = args.Count > 0;
+            if (passthrough)
+            {
+                if (Launcher.TryLaunch(layout, args, out var error)) return ExitOk;
+                // 运行时没问题、主程序却在别的路上失败了（半拷贝、被杀软删掉……）：
+                // 这时候弹一句比"双击没反应"强得多，但也仅此而已 —— 没有可自动修复的东西。
+                Log.Error(error);
+                MessageBox.Show(error, ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
+                return ExitFailed;
+            }
 
-            // 运行时没问题、主程序却在别的路上失败了（半拷贝、被杀软删掉……）：
-            // 这时候弹一句比"双击没反应"强得多，但也仅此而已 —— 没有可自动修复的东西。
-            Log.Error(error);
-            MessageBox.Show(error, ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
-            return ExitFailed;
+            if (Launcher.TryLaunchWatched(layout, out var watchError)) return ExitOk;
+            Log.Error(watchError);
+            return OfferRuntimeRepairOrBail(layout, watchError);
         }
 
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
         var window = new Ui.BootWindow(layout, args, installed);
         app.Run(window);
         return window.ExitCode;
+    }
+
+    /// <summary>
+    /// 观察式拉起失败后的"一键修复"（2027-01）：问用户要不要重装运行时。
+    /// apphost 秒退且零日志基本就是运行时类故障（残缺 / 被带偏），修运行时有用；
+    /// 其他情况（文件被杀软删了）修了也没用，但问一次的成本只是两次 UAC。
+    /// </summary>
+    /// <returns>引导器的退出码。</returns>
+    private static int OfferRuntimeRepairOrBail(AppLayout layout, string watchError)
+    {
+        var text = UiLoc.T("控制中心没有启动成功。\n\n") + watchError + "\n\n"
+                 + UiLoc.T("可能是 .NET 桌面运行时损坏。要自动修复吗？\n")
+                 + UiLoc.T("修复会重新安装运行时（可能下载约 57 MB，需要两次管理员授权与 1~3 分钟，期间窗口可能没有反应）。");
+        if (MessageBox.Show(text, ProductName, MessageBoxButton.YesNo, MessageBoxImage.Warning)
+            != MessageBoxResult.Yes)
+        {
+            Log.Info(UiLoc.T("用户选择不修复。可手动安装运行时：") + RuntimeInstaller.DownloadPageUrl);
+            MessageBox.Show(
+                UiLoc.T("可以手动下载安装运行时后再双击一次：\n") + RuntimeInstaller.DownloadPageUrl,
+                ProductName, MessageBoxButton.OK, MessageBoxImage.Information);
+            return ExitFailed;
+        }
+
+        Log.Info(UiLoc.T("已同意修复：开始重装 .NET 桌面运行时…"));
+        try
+        {
+            RuntimeInstaller.ForceRepair(null, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(UiLoc.T("运行时修复失败：") + ex.Message);
+            MessageBox.Show(
+                UiLoc.T("修复失败：") + ex.Message,
+                ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
+            return ExitFailed;
+        }
+
+        Log.Info(UiLoc.T("运行时修复完成，正在重新启动控制中心…"));
+        if (Launcher.TryLaunchWatched(layout, out var again)) return ExitOk;
+
+        Log.Error(UiLoc.T("运行时修复后仍未启动：") + again);
+        MessageBox.Show(
+            UiLoc.T("修复后仍未启动：") + again + "\n\n"
+            + UiLoc.T("请重启系统后再试一次；仍不行请把日志发给我们：") + Log.LogPath,
+            ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
+        return ExitFailed;
     }
 
     // ---------------------------------------------------------------- 自检
