@@ -273,7 +273,7 @@ internal static class Installer
                 Log.Error(warning);
             }
 
-            if (warning is not null && !warning.Contains(Log.Path, StringComparison.Ordinal))
+            if (warning is not null && warning.IndexOf(Log.Path, StringComparison.Ordinal) < 0)
                 warning += UiLoc.T("\n\n把这份安装日志发给我们：") + Log.Path;
         }
         else
