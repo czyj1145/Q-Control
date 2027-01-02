@@ -24,6 +24,9 @@ public sealed partial class FanCurveEngine
 
     private void Loop(int gen)
     {
+        // 曲线线程是散热安全阀：满载时不能排在普通线程后面等时间片（1 秒一轮的节奏一乱，
+        // 温度墙与回落的反应都会滞后）。常驻进程整体已抬到 High，这里再高一级保证节拍。
+        try { Thread.CurrentThread.Priority = ThreadPriority.AboveNormal; } catch { /* 仅调度优化 */ }
         // gen = 启动时颁发的代际号。stop→start 时旧线程可能正睡在 sleep 里，
         // 醒来发现 _stop 已清、Running 已真 —— 靠代际号让它下一轮自检退出，
         // 否则两个循环会并发写 EC（2026-10-14 修）。
