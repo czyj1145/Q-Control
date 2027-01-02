@@ -58,30 +58,50 @@ public sealed partial class FanCurveEngine
             //
             bool? released = null;
             string? relErr = null;
-            try
+            if (!Truthy(stop["ok"]))
             {
-                // ⚠️ 交回必须和曲线写入**同一把闸**（2026-12-10 修）。上面那句
-                //    `Stop(release:false)` 里的 `Join(1500)` 超时**不代表**旧线程已经停手：
-                //    它可能正卡在首次 `_hw.SetFans` 里（GmWmi 严格串行 + 节流，一次往返
-                //    可达秒级，还要跟采样线程抢锁）。不进门就交回，顺序可能是
-                //    "交回先落地、那条已在排队的写入随后又把 UFA 写回去" ⇒ 界面报
-                //    「已交回固件」，风扇却仍钉在曲线值上，直到重启。
-                //
-                // ⚠️ `DutyApplied` 的判空也必须在**闸内**：进门之前它还是 null（那笔首次
-                //    写入正卡在路上），在门外判就会整段跳过交回 —— 等写入落地后 EC 里
-                //    照样钉着我们的值，而这一次关闭已经结束了，再没人交回。
-                //    所以：先进门等那笔写完，再看 EC 里有没有值要交回。
-                lock (_hwGate)
+                // 连停写都没拿到控制锁：旧曲线线程可能还在写，此时交回会被它随后一笔盖掉
+                released = false;
+                relErr = stop["last_error"]?.ToString() ?? "停止风扇超时";
+            }
+            else
+            {
+                var gateTaken = false;
+                try
                 {
-                    if (_hw.DutyApplied is not null)
+                    // ⚠️ 交回必须和曲线写入**同一把闸**（2026-12-10 修）。上面那句
+                    //    `Stop(release:false)` 里的 `Join(1500)` 超时**不代表**旧线程已经停手：
+                    //    它可能正卡在首次 `_hw.SetFans` 里（GmWmi 严格串行 + 节流，一次往返
+                    //    可达秒级，还要跟采样线程抢锁）。不进门就交回，顺序可能是
+                    //    "交回先落地、那条已在排队的写入随后又把 UFA 写回去" ⇒ 界面报
+                    //    「已交回固件」，风扇却仍钉在曲线值上，直到重启。
+                    //
+                    // ⚠️ `DutyApplied` 的判空也必须在**闸内**：进门之前它还是 null（那笔首次
+                    //    写入正卡在路上），在门外判就会整段跳过交回 —— 等写入落地后 EC 里
+                    //    照样钉着我们的值，而这一次关闭已经结束了，再没人交回。
+                    //    所以：先进门等那笔写完，再看 EC 里有没有值要交回。
+                    //
+                    // ⚠️ 等闸也带超时（2027-01，与 Stop 同口径）：上一次 EC 写入卡死时，
+                    //    关闭请求不能跟着一直挂在这个 HTTP 线程上，等不到就如实报交回失败。
+                    Monitor.TryEnter(_hwGate, StopGateWait, ref gateTaken);
+                    if (!gateTaken)
+                    {
+                        released = false;
+                        relErr = "等待风扇写入闸超时（上一次 EC 写入尚未返回）";
+                    }
+                    else if (_hw.DutyApplied is not null)
                     {
                         _hw.ReleaseToEc();
                         released = true;
                     }
                 }
+                catch (FanWriteDeniedException e) { released = false; relErr = e.Message; }
+                catch (Exception e) { released = false; relErr = e.Message; }
+                finally
+                {
+                    if (gateTaken) Monitor.Exit(_hwGate);
+                }
             }
-            catch (FanWriteDeniedException e) { released = false; relErr = e.Message; }
-            catch (Exception e) { released = false; relErr = e.Message; }
 
             // 交回成功后 `DutyApplied` 会被清成 null（见 EcHal.ReleaseToEc），
             // 界面据此说"固件控制"；交回失败才说"已停写 · EC 保持 x%" —— 别假装成功。

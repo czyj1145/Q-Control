@@ -2019,4 +2019,27 @@ public sealed class FanCurveConfigTests
         hw.AllowRelease.Set();
         await first.WaitAsync(TimeSpan.FromSeconds(10));
     }
+
+    [Fact]
+    public async Task 关闭自定义风扇等写入闸超时如实报交回失败()
+    {
+        var hw = new GateHoldingHw();
+        using var engine = new FanCurveEngine(hw, GateModel(), () => 1000, _ => { });
+
+        var holder = Task.Run(() => engine.ReleaseUnderGate());   // 占住 _hwGate 并卡在 ReleaseToEc 里
+        Assert.True(hw.ReleaseEntered.Wait(TimeSpan.FromSeconds(5)));
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var r = engine.SetEnabled(false);
+        sw.Stop();
+
+        Assert.True(r["ok"]!.GetValue<bool>());
+        Assert.False(r["enabled"]!.GetValue<bool>());
+        Assert.False(r["released"]!.GetValue<bool>());
+        Assert.Contains("超时", r["note"]!.GetValue<string>());
+        Assert.InRange(sw.Elapsed.TotalSeconds, 4.0, 9.0);
+
+        hw.AllowRelease.Set();
+        await holder.WaitAsync(TimeSpan.FromSeconds(5));
+    }
 }
