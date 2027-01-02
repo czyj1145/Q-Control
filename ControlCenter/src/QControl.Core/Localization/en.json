@@ -3947,7 +3947,10 @@
     "没有找到可结束的主进程（只剩风扇恢复代理，等它交回后自行退出）": "no main process left to kill (only the fan recovery agent remains; waiting for it to return fans and exit)",
     "无法区分风扇恢复代理（": "cannot tell the fan recovery agent apart (",
     "），改为按映像名结束": "killing by image name instead",
-    "请在任务管理器结束 QControl 后重试": "please end Q-Control in Task Manager and retry"
+    "请在任务管理器结束 QControl 后重试": "please end Q-Control in Task Manager and retry",
+    "原厂曲线读取失败": "failed to read the OEM fan curve",
+    "温度保护墙、转速下限 / 迟滞 / 写入间隔、跟随 / 固定模式照常还原为出厂默认值。": "thermal protection wall, minimum speed / hysteresis / write interval, follow / fixed mode still reset to factory defaults.",
+    "温度保护墙、转速下限 / 迟滞 / 写入间隔、跟随 / 固定模式照常还原为出厂默认值。\n": "thermal protection wall, minimum speed / hysteresis / write interval, follow / fixed mode still reset to factory defaults.\n"
   },
   "keys": {
     "X0001": [
