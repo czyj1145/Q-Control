@@ -83,10 +83,27 @@ public sealed class AcpiEventWatch
         found.Sort(static (a, b) => a.RecordId.CompareTo(b.RecordId));
         var prev = Cursor;
         var fresh = prev < 0 ? [] : found.Where(e => e.RecordId > prev).ToArray();
-        if (found.Count > 0)
-            Interlocked.Exchange(ref _cursor, found[^1].RecordId);
+        var next = NextCursor(prev, found);
+        if (next != prev)
+            Interlocked.Exchange(ref _cursor, next);
 
         var timeouts = found.Count(static e => e.Id == AcpiEventPolicy.TimeoutId);
         return new AcpiEventScan(timeouts, found.Count - timeouts, Cursor, fresh, true);
+    }
+
+    /// <summary>
+    /// 下一拍游标：历史最大值与本次窗口最大值取较大者 —— **只进不退**。
+    ///
+    /// 为什么不能直接拿 <c>found[^1]</c>：事件日志被清空（或滚动归档重建）后，
+    /// 新事件的 EventRecordID 从小号重新编起。若照抄本次窗口的最大值，游标就会倒退，
+    /// 下一拍又把同一批事件当成「新事件」重复上报，诊断回放里出现两份同样的记录。
+    /// RecordId 取不到（映射为 0）的事件不推进游标。
+    /// </summary>
+    public static long NextCursor(long prev, IReadOnlyList<AcpiEvent> found)
+    {
+        var next = prev;
+        foreach (var e in found)
+            if (e.RecordId > next) next = e.RecordId;
+        return next;
     }
 }
