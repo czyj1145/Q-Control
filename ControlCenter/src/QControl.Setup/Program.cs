@@ -97,6 +97,7 @@ internal static class Program
             InstallStatus.Start(Process.GetCurrentProcess().Id, SetupOptions.Version, UiLoc.T("正在启动安装程序…"));
         var ok = false;
         string? error = null;
+        string? warning = null;
         try
         {
             if (options.Mode == SetupMode.Uninstall)
@@ -106,7 +107,7 @@ internal static class Program
             }
             else
             {
-                Installer.Install(options, desktopShortcut: true, progress: new StatusProgress(), CancellationToken.None);
+                warning = Installer.Install(options, desktopShortcut: true, progress: new StatusProgress(), CancellationToken.None);
             }
             ok = true;
         }
@@ -119,7 +120,10 @@ internal static class Program
         {
             // 先落结果再拉起：界面轮询要先看到“失败 + 原因”才能恢复按钮，不能等重启流程走完。
             if (installing)
-                InstallStatus.Finish(ok, ok ? UiLoc.T("安装完成") : UiLoc.T("安装失败"), error);
+                InstallStatus.Finish(ok,
+                    ok ? (warning is null ? UiLoc.T("安装完成") : UiLoc.T("安装完成，但启动验证未通过"))
+                       : UiLoc.T("安装失败"),
+                    ok ? warning : error);
             // 失败也要把旧版拉回来：用户点完安装后程序已经退了，没人接手就是"软件没了"。
             if (handoff is not null && options.Mode == SetupMode.Install)
             {

@@ -86,11 +86,16 @@ internal static class DotnetRuntime
     /// <summary>
     /// 保证运行时可用：已装就直接过，没装就下载 + 静默安装。
     ///
+    /// 返回 <c>RebootRequired</c>：bootstrapper 返回 3010/1641（装好了但要重启）时为 true ——
+    /// 此时文件可能已落盘、检测也通过，但**实际能不能用要等重启**，调用方据此把
+    /// 「需要重启」带给冒烟验证的失败说明，不再无声。
+    ///
     /// 百分比落在 [fromPercent, toPercent] 里（下载占前 75%，安装占后 25%），
     /// 这样调用方的进度条不用为"要不要装运行时"分两种情况。
     /// </summary>
-    public static void EnsureInstalled(IProgress<SetupProgress>? progress, int fromPercent, int toPercent,
-                                       CancellationToken ct)
+    public static (string Version, bool RebootRequired) EnsureInstalled(
+        IProgress<SetupProgress>? progress, int fromPercent, int toPercent,
+        CancellationToken ct)
     {
         progress?.Report(new SetupProgress(fromPercent, UiLoc.T("正在检查运行环境…")));
 
@@ -99,7 +104,7 @@ internal static class DotnetRuntime
         {
             Log.Info(UiLoc.T($"{DisplayName} 已安装：{installed}"));
             progress?.Report(new SetupProgress(fromPercent, UiLoc.T($"{DisplayName} {installed} 已就绪")));
-            return;
+            return (installed, false);
         }
 
         Log.Info(UiLoc.T($"{DisplayName} 未安装，准备下载：") + RuntimeDownload.LatestChannelUrl);
@@ -110,7 +115,7 @@ internal static class DotnetRuntime
 
         try
         {
-            installed = Install(setup, progress, fromPercent + (toPercent - fromPercent) * 3 / 4);
+            (installed, var reboot) = Install(setup, progress, fromPercent + (toPercent - fromPercent) * 3 / 4);
 
             Log.Info(UiLoc.T($"{DisplayName} 安装完成：{installed}"));
 
@@ -126,6 +131,7 @@ internal static class DotnetRuntime
                 Log.Warn(UiLoc.T($"运行时不在默认位置（{root}）—— 本机原本就装在别处，微软安装器只做原位升级"));
 
             progress?.Report(new SetupProgress(toPercent, UiLoc.T($"{DisplayName} {installed} 已就绪")));
+            return (installed, reboot);
         }
         finally
         {
@@ -245,7 +251,7 @@ internal static class DotnetRuntime
     ///    静默跑很久（用户看到的正是安装阶段长时间卡住、硬盘忙）。装不上就直接给出
     ///    失败说明与手动安装地址，不让 `/silent` 无限拖下去。
     /// </summary>
-    private static string Install(string setup, IProgress<SetupProgress>? progress, int panicFrom)
+    private static (string Version, bool RebootRequired) Install(string setup, IProgress<SetupProgress>? progress, int panicFrom)
     {
         var halfInstalled = DotnetDesktopRuntime.IsHalfInstalled(Log.Warn);
         if (DotnetDesktopRuntime.RebootPending)
@@ -256,6 +262,7 @@ internal static class DotnetRuntime
             : new[] { InstallAction };
 
         var codes = new List<(string Action, int Code)>(actions.Length);
+        var reboot = false;
 
         foreach (var action in actions)
         {
@@ -265,10 +272,15 @@ internal static class DotnetRuntime
             // 卸载那一步不严判：它只是"清场"，清不掉也要接着往下装，由最后的检测说了算
             var code = RunInstaller(setup, action, strict: action != UninstallAction);
             codes.Add((action, code));
+
+            // 3010/1641 = "装好了但要重启才生效"：文件可能已落盘（下面的检测也过），
+            // 但实际可用性要等重启 —— 必须上报给冒烟验证的失败说明，不能无声吞掉。
+            if (code is 3010 or 1641) reboot = true;
+
             Log.Info($"运行时{Text(action).Replace("正在", "")}程序退出码 {code}");
 
             // 退出码只是参考，**真正作数的是"能不能检测到"**（同上：0 也可能什么都没做）
-            if (InstalledVersion() is { } ok) return ok;
+            if (InstalledVersion() is { } ok) return (ok, reboot);
         }
 
         throw new SetupException(FailureMessage(codes, halfInstalled));

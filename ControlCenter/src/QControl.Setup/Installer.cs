@@ -37,8 +37,12 @@ internal static class Installer
 {
     // ================================================================ 安装
 
-    public static void Install(SetupOptions o, bool desktopShortcut,
-                               IProgress<SetupProgress>? progress, CancellationToken ct)
+    /// <summary>
+    /// 装完返回非 null 的警告文案（当前只有一种：冒烟验证未通过 —— 文件已装好但可能暂时
+    /// 起不来，见 <see cref="SmokeCheck"/>）。调用方（静默路）要把它带进安装状态与日志。
+    /// </summary>
+    public static string? Install(SetupOptions o, bool desktopShortcut,
+                                  IProgress<SetupProgress>? progress, CancellationToken ct)
     {
         if (!Payload.HasPayload)
             throw new SetupException(UiLoc.T("安装包里没有程序文件（payload.zip 缺失）。这是打包错误，请重新获取安装包。"));
@@ -56,6 +60,9 @@ internal static class Installer
         RecoverPending(o);
 
         var installDir = o.InstallDir;
+        // 运行时安装的版本与"是否要重启才生效"：后者供冒烟验证失败时说明原因。
+        string? runtimeVersion = null;
+        var runtimeReboot = false;
         // 覆盖安装 vs 全新安装、以及"装前的版本"都必须在动文件**之前**取：
         // 解包之后这个目录一定"像安装目录"、旧 exe 也已被覆盖，再判就全是升级。
         var overwriting = SetupOptions.LooksLikeInstallDir(installDir);
@@ -82,7 +89,7 @@ internal static class Installer
         if (o.RootOverride is null)
         {
             ct.ThrowIfCancellationRequested();
-            DotnetRuntime.EnsureInstalled(progress, 1, 34, ct);
+            (runtimeVersion, runtimeReboot) = DotnetRuntime.EnsureInstalled(progress, 1, 34, ct);
         }
         else
         {
@@ -207,8 +214,44 @@ internal static class Installer
             txn.Dispose();
         }
 
+        // ---- 7. 冒烟验证：装完的程序要真的能起来 -------------------------------
+        // 之前的链路在"运行时检测通过 + 事务提交"就算成功，程序能不能被运行时拉起来
+        // 没人验证 —— 装完打不开（要重启才生效 / hostfxr 被别的 dotnet 根带偏 / 运行时
+        // 残缺）全都无声。文件已装好、事务已提交，验证失败**不算安装失败、不回滚**，
+        // 只把问题与自救路径作为警告返回（静默路带进安装状态与日志）。
+        string? warning = null;
+        if (o.RootOverride is null)
+        {
+            ct.ThrowIfCancellationRequested();
+            progress?.Report(new SetupProgress(99, UiLoc.T("正在验证新装的程序能运行…")));
+            var exe = Path.Combine(installDir, SetupOptions.MainExe);
+            var (smokeOk, timedOut, smokeCode) = SmokeCheck.Run(exe, "--cli help");
+            if (timedOut)
+            {
+                // 慢 ≠ 坏：冷启动 + 杀软扫描可能拖过 15 秒，按能运行放行，只记一笔
+                Log.Warn(UiLoc.T("启动验证超时未返回（可能被杀软拖慢），按能运行处理"));
+            }
+            else if (smokeOk)
+            {
+                Log.Info(UiLoc.T("新装的程序启动验证通过")
+                         + (runtimeVersion is null ? "" : "（" + runtimeVersion + "）"));
+            }
+            else
+            {
+                // 安装日志的路径在这里补（SmokeCheck.Problem 保持纯函数可单测）
+                warning = SmokeCheck.Problem(smokeCode, runtimeReboot, DotnetDesktopRuntime.RebootPending)
+                          + UiLoc.T("\n\n重启或手动安装后仍打不开的话，把这份安装日志发给我们：") + Log.Path;
+                Log.Error(warning);
+            }
+        }
+        else
+        {
+            Log.Info(UiLoc.T("沙箱自检：跳过启动验证"));
+        }
+
         progress?.Report(new SetupProgress(100, UiLoc.T("安装完成")));
         Log.Info(UiLoc.T("安装完成"));
+        return warning;
     }
 
     /// <summary>

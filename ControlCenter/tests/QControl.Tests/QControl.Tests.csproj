@@ -39,6 +39,9 @@
     <Compile Include="..\..\src\Shared\InstallerProcessFilter.cs" Link="Shared\InstallerProcessFilter.cs" />
     <!-- 卸载前读/清原厂抑制配置的解析逻辑（安装器是 net48，不能直接引主程序）。 -->
     <Compile Include="..\..\src\Shared\VendorRelease.cs" Link="Shared\VendorRelease.cs" />
+    <Compile Include="..\..\src\Shared\RuntimeDownload.cs" Link="Shared\RuntimeDownload.cs" />
+    <Compile Include="..\..\src\Shared\UiLoc.cs" Link="Shared\UiLoc.cs" />
+    <Compile Include="..\..\src\QControl.Setup\SmokeCheck.cs" Link="Setup\SmokeCheck.cs" />
   </ItemGroup>
 
   <ItemGroup>

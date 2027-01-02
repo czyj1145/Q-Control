@@ -3951,7 +3951,16 @@
     "请在任务管理器结束 QControl 后重试": "please end Q-Control in Task Manager and retry",
     "原厂曲线读取失败": "failed to read the OEM fan curve",
     "温度保护墙、转速下限 / 迟滞 / 写入间隔、跟随 / 固定模式照常还原为出厂默认值。": "thermal protection wall, minimum speed / hysteresis / write interval, follow / fixed mode still reset to factory defaults.",
-    "温度保护墙、转速下限 / 迟滞 / 写入间隔、跟随 / 固定模式照常还原为出厂默认值。\n": "thermal protection wall, minimum speed / hysteresis / write interval, follow / fixed mode still reset to factory defaults.\n"
+    "温度保护墙、转速下限 / 迟滞 / 写入间隔、跟随 / 固定模式照常还原为出厂默认值。\n": "thermal protection wall, minimum speed / hysteresis / write interval, follow / fixed mode still reset to factory defaults.\n",
+    "主程序启动验证未通过（{0}）。程序文件已经装好，但当前环境可能暂时运行不了它。": "Smoke check failed ({0}). The program files are installed, but the current environment may not be able to run them yet.",
+    "\n\n这次安装的 .NET 运行时（或系统本身）有挂起的重启：先重启一次系统，再打开控制中心。": "\n\nThe .NET runtime (or the system itself) has a pending restart: restart the system once, then open Q-Control.",
+    "\n\n若控制中心打不开，请手动安装 .NET 桌面运行时后重试：": "\n\nIf Q-Control cannot start, install the .NET desktop runtime manually and retry: ",
+    "\n\n重启或手动安装后仍打不开的话，把这份安装日志发给我们：": "\n\nIf it still cannot start after restarting or installing the runtime, send us this setup log: ",
+    "正在验证新装的程序能运行…": "Verifying that the newly installed program can run…",
+    "新装的程序启动验证通过": "Newly installed program passed the smoke check",
+    "启动验证超时未返回（可能被杀软拖慢），按能运行处理": "Smoke check timed out (possibly slowed by antivirus); assuming it can run",
+    "安装完成，但启动验证未通过": "Installed, but the smoke check failed",
+    "沙箱自检：跳过启动验证": "self-test: skipping the smoke check"
   },
   "keys": {
     "X0001": [
