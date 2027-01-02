@@ -221,11 +221,19 @@ internal sealed class TrayIcon : IDisposable
             }
             finally
             {
-                // 任何路径都不留幽灵图标：能摘就再摘一次（幂等）
-                if (created is not null)
+                // 任何路径都不留幽灵图标：能摘就再摘一次（幂等）。
+                // 托盘线程里漏出异常会直接杀掉主进程，收尾一律吞掉并留一行现场。
+                try
                 {
-                    created.RemoveIcon();
-                    created._menu.Dispose();      // 菜单窗口归属这条线程，只能在这里销毁
+                    if (created is not null)
+                    {
+                        created.RemoveIcon();
+                        created._menu.Dispose();      // 菜单窗口归属这条线程，只能在这里销毁
+                    }
+                }
+                catch (Exception e)
+                {
+                    try { Console.Error.WriteLine(Loc.T("[tray] 托盘收尾异常：") + e.Message); } catch { }
                 }
             }
         })
@@ -643,7 +651,12 @@ internal sealed class TrayIcon : IDisposable
 
         _ = Task.Run(() =>
         {
-            try { _onQuit(); } catch { /* 退出路径不抛 */ }
+            try { _onQuit(); }
+            catch (Exception e)
+            {
+                // 退出回调抛异常时不能静默：进程可能因此卡住不落地，至少留一行现场。
+                try { Console.Error.WriteLine(Loc.T("[tray] 退出回调异常：") + e.Message); } catch { }
+            }
         });
     }
 

@@ -1024,36 +1024,57 @@ internal static class Program
         // `quit` 已在 server.Start() 之前建好（见上面那段注释）
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; quit.Set(); };
 
-        // ⚠️ 关窗口（X 按钮）走的是 ProcessExit，**不经过** CancelKeyPress。
-        //    不在这里交回的话，EC 会一直按最后写入的 UFA 转（它不会自动接管），
-        //    用户看到的是"软件都关了风扇还卡在 73%" —— 这正是 10-13 那类事故的形态。
-        //    Stop(release:true) 走 `EcHal.ReleaseToEc`：先 `0x0206=0` 清接管标志，
-        //    再把三路 UFA 写成 0xFF —— 风扇几秒内回到 EC 自己的温度曲线。
-        //    幂等，重复调用无副作用（DutyApplied 为 null 时一个字节都不写）。
+        // 退出收尾只走一份：正常路径与 ProcessExit（关窗口 / 异常退出）共用同一道门禁。
+        // 以前 ProcessExit 会在正常清理之后再调一次 Fan.Stop / startupSession.Dispose，
+        // 与已释放的原生句柄竞态；且「用户主动退出」标记写得过晚，退出被截断时看护会把
+        // 程序拉回来。现在先落退出事实 → 交回风扇 → 限时收尾，任何一步异常都不中断其余步骤。
+        var shutdown = new ShutdownOnce();
+        void Cleanup(int disposeTimeoutMs = 5000)
+        {
+            if (!shutdown.Run(() =>
+            {
+                // 先摘运行标记与看护意图：新实例接管端口后不把这次误判成崩溃，
+                // 看护任务也不会在退出中途失败时把程序重新拉起来。
+                try { ProcessRunMarker.Clear(configDir, port); } catch { /* 退出路径不抛 */ }
+                try { state?.MarkUserQuit(); } catch { /* 退出路径不抛 */ }
+
+                // 通知独立界面进程退出，再释放后台资源。
+                try { UiEntry.Close(); } catch { /* 退出路径不抛 */ }
+
+                // ⚠️ 先摘图标再退：进程先死会让托盘留下幽灵图标（早先实现 2026-10-14 修过）
+                try { tray?.Shutdown(); } catch { /* 退出路径不抛 */ }
+
+                // Stop(release:true) 走 `EcHal.ReleaseToEc`：0x0206=0 + 三路 UFA=0xFF，
+                // 风扇几秒内回到 EC 自己的温度曲线；自身带锁与超时，不会挂住退出。
+                try { state?.Fan.Stop(release: true); } catch { /* Ctrl+C 路径也交回 */ }
+                try { server?.Stop(); } catch { /* 退出路径不抛 */ }
+
+                // 原生资源释放做限时隔离：WMI / PawnIO / 注入 DLL 若在收尾时不返回，
+                // 不能让 CLR 在原生调用中途卸载而快速失败；风扇此时已交回，到点即收。
+                if (state is not null)
+                {
+                    ShutdownCleanup.RunBounded(
+                        state.Dispose,
+                        disposeTimeoutMs,
+                        err => Console.Error.WriteLine(Loc.T("[quit] 资源释放异常：") + err),
+                        () => Console.Error.WriteLine(Loc.T($"[quit] 资源释放超过 {disposeTimeoutMs / 1000} 秒未返回，进程直接退出")));
+                }
+                // 端口和所有权一起放：接管方等的是这两样都真空，缺一个都会白等或双主人。
+                try { startupSession?.Dispose(); } catch { /* 退出路径不抛 */ }
+                Console.WriteLine(Loc.T("[quit] 已退出（曲线若在跑，已交回 EC 固件：0x0206=0 + UFA=0xFF）"));
+            })) return;
+        }
+
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
-            try { tray?.Shutdown(1000); } catch { /* 退出路径不抛 */ }
-            try { state?.Fan.Stop(release: true); } catch { /* 退出路径不抛 */ }
-            try { startupSession?.Dispose(); } catch { /* 退出路径不抛 */ }
-            quit.Set();
+            try { Cleanup(disposeTimeoutMs: 2000); }
+            catch (Exception e)
+            {
+                try { Console.Error.WriteLine(Loc.T("[quit] 退出收尾异常：") + e.Message); } catch { }
+            }
         };
         quit.Wait();
-
-        // 已走上正常退出路径：先摘运行标记，再关服务 —— 新实例接管端口后不会把这次
-        // 正常退出误判成上次崩溃。
-        ProcessRunMarker.Clear(configDir, port);
-
-        // 通知独立界面进程退出，再释放后台资源。
-        UiEntry.Close();
-
-        // ⚠️ 先摘图标再退：进程先死会让托盘留下幽灵图标（早先实现 2026-10-14 修过）
-        tray?.Shutdown();
-        try { state?.Fan.Stop(release: true); } catch { /* Ctrl+C 路径也交回 */ }
-        server.Stop();
-        state?.Dispose();
-        // 端口和所有权一起放：接管方等的是这两样都真空，缺一个都会白等或双主人。
-        startupSession?.Dispose();
-        Console.WriteLine(Loc.T("[quit] 已退出（曲线若在跑，已交回 EC 固件：0x0206=0 + UFA=0xFF）"));
+        Cleanup();
         return 0;
     }
 

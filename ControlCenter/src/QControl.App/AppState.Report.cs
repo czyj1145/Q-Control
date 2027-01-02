@@ -913,6 +913,16 @@ public sealed partial class AppState
         return arr;
     }
 
+    /// <summary>
+    /// 正常退出一开始就落下「用户不打算让它跑」，别等到资源释放末尾才写：
+    /// 若中途某个原生调用快速失败 / 退出被截断，看护任务仍会据此判成主动退出而不拉起。
+    /// ⚠️ 自救重启例外：那时需要被重新拉起，PrepareShutdown(why) 已写过 true，不能覆盖。
+    /// </summary>
+    internal void MarkUserQuit()
+    {
+        if (!_selfHealRestarting) HealBook.WriteWanted(false);
+    }
+
     public void Dispose()
     {
         // 先立"已退出"：那道兜底核对的计时器是**独立线程**，它只要看到 `_shuttingDown`
@@ -920,11 +930,7 @@ public sealed partial class AppState
         // 置了这一位，恢复路径（托盘电源广播 / 兜底核对）就都不会再动了。
         _disposed = true;
 
-        // 正常退出（托盘退出 / POST /api/app/quit）⇒ 记下"用户不打算让它跑"。
-        // 这一位是**看护任务**的判据：少了它，用户每次点「退出」都会在 2 分钟内被拉起来。
-        // ⚠️ 自救重启**例外**：那时我们要它被重新拉起，PrepareShutdown(why) 已经写过 true，
-        //    这里再写 false 会让看护任务在下一分钟把新实例判成"不该在跑"。
-        if (!_selfHealRestarting) HealBook.WriteWanted(false);
+        MarkUserQuit();
 
         // 两阶段提交：正常退出（/api/app/quit、关窗口）主动提交，别让"关个程序"
         // 在下次启动时被当成"上次写入没确认"而回退。硬杀/断电才该留下 pending。
