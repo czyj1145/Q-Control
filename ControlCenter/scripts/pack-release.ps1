@@ -603,7 +603,12 @@ if (-not $isAdmin) {
             throw '安装器自检超时（180 秒没退出）。详见 %TEMP%\QControl.Setup.selftest.log'
         }
         if ($setupProbe.ExitCode -ne 0) {
-            throw "安装器自检失败（退出码 $($setupProbe.ExitCode)）。详见 %TEMP%\QControl.Setup.selftest.log"
+            $selftestLog = Join-Path $env:TEMP 'QControl.Setup.selftest.log'
+            if (Test-Path -LiteralPath $selftestLog) {
+                Write-Host '  [诊断] 安装器自检日志末尾：' -ForegroundColor Yellow
+                Get-Content -LiteralPath $selftestLog -Tail 40
+            }
+            throw "安装器自检失败（退出码 $($setupProbe.ExitCode)）。详见 $selftestLog"
         }
         Info '安装器自检通过（首次写入默认配置 / 覆盖安装保留用户配置）'
     }
