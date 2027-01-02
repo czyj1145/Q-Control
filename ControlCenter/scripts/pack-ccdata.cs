@@ -28,11 +28,26 @@ var dataDir = Path.Combine(root, "src", "QControl.Core", "Data");
 var devicesDir = Path.Combine(root, "devices");
 var dst = Path.Combine(dataDir, "ccdata.br");
 
+// .gitattributes 规定文本源统一 LF，但 Windows 上的编辑工具可能把工作区写成 CRLF；
+// 打包前统一把 CRLF 归一化成 LF，使产出只取决于入库的 blob 内容，与本机换行无关。
+static byte[] ReadLf(string path)
+{
+    var bytes = File.ReadAllBytes(path);
+    var lf = new List<byte>(bytes.Length);
+    for (var i = 0; i < bytes.Length; i++)
+    {
+        if (bytes[i] == 0x0D && i + 1 < bytes.Length && bytes[i + 1] == 0x0A)
+            continue;
+        lf.Add(bytes[i]);
+    }
+    return lf.ToArray();
+}
+
 var entries = new List<(string Name, byte[] Content)>();
 foreach (var file in Directory.GetFiles(dataDir, "*.json"))
-    entries.Add((Path.GetFileName(file).Replace('\\', '/'), File.ReadAllBytes(file)));
+    entries.Add((Path.GetFileName(file).Replace('\\', '/'), ReadLf(file)));
 foreach (var file in Directory.GetFiles(devicesDir, "*.json"))
-    entries.Add(("devices/" + Path.GetFileName(file).Replace('\\', '/'), File.ReadAllBytes(file)));
+    entries.Add(("devices/" + Path.GetFileName(file).Replace('\\', '/'), ReadLf(file)));
 entries.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
 
 using (var raw = new MemoryStream())

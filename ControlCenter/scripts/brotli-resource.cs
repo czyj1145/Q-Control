@@ -21,7 +21,22 @@ if (args.Length != 2)
 
 var src = Path.GetFullPath(args[0]);
 var dst = Path.GetFullPath(args[1]);
-var original = File.ReadAllBytes(src);
+// .gitattributes 规定文本源统一 LF，但 Windows 上的编辑工具可能把工作区写成 CRLF；
+// 压缩前按 LF 归一化，使产出只取决于入库的 blob 内容，与本机换行无关。
+static byte[] ReadLf(string path)
+{
+    var bytes = File.ReadAllBytes(path);
+    var lf = new List<byte>(bytes.Length);
+    for (var i = 0; i < bytes.Length; i++)
+    {
+        if (bytes[i] == 0x0D && i + 1 < bytes.Length && bytes[i + 1] == 0x0A)
+            continue;
+        lf.Add(bytes[i]);
+    }
+    return lf.ToArray();
+}
+
+var original = ReadLf(src);
 
 using (var output = File.Create(dst))
 using (var br = new BrotliStream(output, CompressionLevel.SmallestSize))
