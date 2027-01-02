@@ -48,6 +48,9 @@ public static class UpdateHandoff
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                         "Q-Control", "update");
 
+    /// <summary>交接文件所在目录（单测可经 <see cref="DirectoryOverride"/> 挪到临时目录）。</summary>
+    public static string DirectoryPath => Dir;
+
     private static string MarkerPath => Path.Combine(Dir, "silent-install.marker");
     private static string ResultPath => Path.Combine(Dir, "silent-install.result");
 

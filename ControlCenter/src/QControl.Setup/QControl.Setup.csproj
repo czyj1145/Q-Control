@@ -93,6 +93,8 @@
     <Compile Include="..\Shared\RuntimeDownload.cs" Link="Shared\RuntimeDownload.cs" />
     <!-- 软件内自动更新的交接文件：主程序写标记，安装器写结果并拉起控制中心。 -->
     <Compile Include="..\Shared\UpdateHandoff.cs" Link="Shared\UpdateHandoff.cs" />
+    <!-- 静默安装进度状态：安装器每一步写这里，主程序界面轮询显示真实步骤、失败后恢复按钮。 -->
+    <Compile Include="..\Shared\InstallStatus.cs" Link="Shared\InstallStatus.cs" />
     <!-- 安装器界面语言（net48 不能引用 Core，用共享的轻量词典；自动按系统语言选中/英）。 -->
     <Compile Include="..\Shared\UiLoc.cs" Link="Shared\UiLoc.cs" />
     <!-- 词典数据由 scripts/gen-uiloc-data.py 生成（压缩资源，避免 UTF-16 字面量进程序集）。 -->

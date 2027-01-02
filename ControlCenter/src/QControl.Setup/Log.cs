@@ -18,11 +18,13 @@ internal static class Log
 {
     private static readonly object Gate = new();
     private static string? _path;
+    private static string? _mirror;
     private static bool _console;
 
     public static string? Path => _path;
+    public static string? MirrorPath => _mirror;
 
-    public static void Init(string suffix = "")
+    public static void Init(string suffix = "", bool mirror = false)
     {
         try
         {
@@ -35,6 +37,23 @@ internal static class Log
         catch
         {
             _path = null;
+        }
+
+        // 另存一份到 ProgramData\Q-Control\logs\setup-<日期>.log：
+        // %TEMP% 里的日志用户报障时很难找到、还容易被清理；这份按天追加，装完/装坏都留着现场。
+        _mirror = null;
+        if (!mirror) return;
+        try
+        {
+            var root = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (string.IsNullOrEmpty(root)) return;
+            var dir = System.IO.Path.Combine(root, "Q-Control", "logs");
+            Directory.CreateDirectory(dir);
+            _mirror = System.IO.Path.Combine(dir, "setup-" + DateTime.Now.ToString("yyyy-MM-dd") + ".log");
+        }
+        catch
+        {
+            _mirror = null;
         }
     }
 
@@ -52,6 +71,8 @@ internal static class Log
         {
             try { if (_path is not null) File.AppendAllText(_path, line + Environment.NewLine, Encoding.UTF8); }
             catch { /* 日志写不进去不该影响安装本身 */ }
+            try { if (_mirror is not null) File.AppendAllText(_mirror, line + Environment.NewLine, Encoding.UTF8); }
+            catch { /* ProgramData 不可写时退回只写临时目录 */ }
             if (_console)
             {
                 try { Console.WriteLine(line); } catch { }

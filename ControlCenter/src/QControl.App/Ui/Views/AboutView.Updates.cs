@@ -211,28 +211,61 @@ public partial class AboutView
             return true;
         }
 
-        if (stage is UpdateCardStage.Ready or UpdateCardStage.Installing)
+        if (stage == UpdateCardStage.Installing)
         {
-            var installing = stage == UpdateCardStage.Installing;
+            // 安装阶段继续轮询（返回 true）：后端每 500ms 从安装状态文件读出真实步骤与已用时；
+            // 安装器失败 / 意外退出 / 超时后后端把状态放回 ready + error，这里随即显示原因并恢复按钮。
+            var ins = d.Install;
+            PaintUpdate(dot: "AccBrush", title: "AccBrush", border: "AccBrush", background: "AccSoftBrush");
+            UpdateTitle.Text = Loc.T("正在安装…");
+            var parts = new List<string>();
+            if (ins?.Waiting == true) parts.Add(Loc.T("等待管理员授权…"));
+            else if (ins?.Text is { Length: > 0 } stepText) parts.Add(stepText);
+            else parts.Add(Loc.T("正在启动安装程序…"));
+            if (ins?.ElapsedS is long sec && sec >= 1)
+                parts.Add(Loc.T($"已用时 {Humanize.Uptime(sec)}"));
+            UpdateDesc.Text = string.Join(" · ", parts);
+            UpdateDesc.ToolTip = InstallTip(d, ins);
+            SetPrimary(Loc.T("安装中…"), enabled: false, tip: Loc.T("安装程序正在写文件"));
+            ShowRelease(latest);
+            return true;
+        }
+
+        if (stage == UpdateCardStage.Ready)
+        {
+            var installErr = DlError(d);
+            if (!string.IsNullOrEmpty(installErr))
+            {
+                // 上一次静默安装失败（例如旧程序退不掉 / 安装器报错 / 意外退出）：
+                // 直接摆出原因并让按钮可重试，不必重启程序。
+                PaintUpdate(dot: "HotBrush", title: "HotBrush", border: "HotBrush", background: "HotSoftBrush");
+                UpdateTitle.Text = Loc.T("安装未完成");
+                UpdateDesc.Text = installErr!;
+                UpdateDesc.ToolTip = installErr;
+                ShowRelease(latest);
+                var retry = d.Verified == true;
+                SetPrimary(retry ? Loc.T("重新安装") : Loc.T("打开发布页"), enabled: true,
+                           tip: retry ? Loc.T("再试一次静默安装（会弹管理员授权）")
+                                      : Loc.T("发布未提供校验和，只能到发布页手动下载核对"));
+                return false;
+            }
+
             PaintUpdate(dot: "AccBrush", title: "AccBrush", border: "AccBrush", background: "AccSoftBrush",
-                        accentButton: !installing);
-            UpdateTitle.Text = installing ? Loc.T("正在安装…") : Loc.T($"已下载 {lv}{pre}");
-            UpdateDesc.Text = installing
-                ? Loc.T("静默覆盖安装中，装完控制中心会自动重新打开")
-                : d.Verified == true
-                    ? Loc.T("SHA256 校验通过 · 点「安装」覆盖安装并自动重启")
-                    : Loc.T("发布未提供 SHA256，无法自动安装 · 请到发布页手动下载");
+                        accentButton: true);
+            UpdateTitle.Text = Loc.T($"已下载 {lv}{pre}");
+            UpdateDesc.Text = d.Verified == true
+                ? Loc.T("SHA256 校验通过 · 点「安装」覆盖安装并自动重启")
+                : Loc.T("发布未提供 SHA256，无法自动安装 · 请到发布页手动下载");
             UpdateDesc.ToolTip = UpdateCard.ReadyTip(
                 d.Target, d.Portable == true, d.File, d.ExpectedSha256, latest.Tag, latest.Version);
 
             // 没有官方校验和的包**不提供**自动安装入口：那份文件从哪来无从判断，
             // 而安装会提权执行（2026-12-06 审查 S4）。按钮改成"打开发布页"。
-            var installable = installing || d.Verified == true;
-            SetPrimary(installing ? Loc.T("安装中…") : installable ? Loc.T("安装") : Loc.T("打开发布页"),
-                       enabled: !installing,
-                       tip: installing ? Loc.T("安装程序正在写文件")
-                           : installable ? Loc.T("安装前会再核一遍 SHA256；会弹管理员授权")
-                                         : Loc.T("发布未提供校验和，只能到发布页手动下载核对"));
+            var installable = d.Verified == true;
+            SetPrimary(installable ? Loc.T("安装") : Loc.T("打开发布页"),
+                       enabled: true,
+                       tip: installable ? Loc.T("安装前会再核一遍 SHA256；会弹管理员授权")
+                                        : Loc.T("发布未提供校验和，只能到发布页手动下载核对"));
             ShowRelease(latest);
             return false;
         }
@@ -288,6 +321,18 @@ public partial class AboutView
         if (Humanize.Eta(d.Eta) is { } eta) lines.Add(eta);
         if (!string.IsNullOrEmpty(d.File)) lines.Add(Loc.T("安装包：") + d.File);
         return lines.Count > 0 ? string.Join("\n", lines) : Loc.T("正在下载");
+    }
+
+    /// <summary>安装中的悬停详情：当前步骤、多久没进展、安装包位置与日志线索。</summary>
+    private static string InstallTip(UpdateDownloadDto d, UpdateDownloadInstallDto? ins)
+    {
+        var lines = new List<string>();
+        if (ins?.Text is { Length: > 0 } t && ins.Waiting != true) lines.Add(t);
+        if (ins?.IdleS is long idle && idle >= 60 && ins.Done != true)
+            lines.Add(Loc.T($"安装程序已经 {idle} 秒没有更新步骤"));
+        lines.Add(Loc.T("装完会自动重新打开控制中心；失败会在这里显示原因，可重新安装"));
+        if (!string.IsNullOrEmpty(d.File)) lines.Add(Loc.T("安装包：") + d.File);
+        return string.Join("\n", lines);
     }
 
     /// <summary>发布附件里的安装包：选包规则在 Core（优先 setup，其次第一个 exe）。</summary>
@@ -604,6 +649,14 @@ public partial class AboutView
 
                 // 下载不设上限：一个包在慢网里要十几分钟，超时判死只会把正在走的进度抹掉
                 if (DlBusy(now?.Download))
+                {
+                    _updatePollTicks = 0;
+                    RenderUpdate(now);
+                    return;
+                }
+
+                // 安装中：同样继续轮询（后端读安装状态文件，失败/超时会自己把状态放回 ready）
+                if (now?.Download?.State == "installing")
                 {
                     _updatePollTicks = 0;
                     RenderUpdate(now);

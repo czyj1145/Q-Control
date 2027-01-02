@@ -36,6 +36,12 @@ internal static class PawnIoInstall
     private const string LibName = "PawnIOLib.dll";
 
     /// <summary>
+    /// SETUPAPI / PnP 是同步调用、没有超时：设备安装被别的驱动安装或安全软件占住时可能一直不返回。
+    /// 驱动装不上本来就不算安装失败，所以最多等 45 秒，到点就跳过，别把整个覆盖安装永远卡在半路。
+    /// </summary>
+    private const int TimeoutMs = 45_000;
+
+    /// <summary>
     /// 确保驱动可用。驱动包取自 `<paramref name="installDir"/>\PawnIO\`（载荷已解包），
     /// 不再有内嵌副本。返回 (是否就绪, 人话说明)；不抛异常。
     /// </summary>
@@ -58,6 +64,23 @@ internal static class PawnIoInstall
             return (true, UiLoc.T("已安装"));
         }
 
+        var result = (Ok: false, Detail: UiLoc.T("驱动安装超时（45 秒），已跳过"));
+        var worker = new Thread(() => { result = EnsureCore(packDir); })
+        {
+            IsBackground = true,
+            Name = "pawnio-install",
+        };
+        worker.Start();
+        if (!worker.Join(TimeoutMs))
+        {
+            Log.Warn(UiLoc.T("PawnIO：驱动安装超过 45 秒没有返回，已跳过（不影响其余安装）"));
+            return (false, UiLoc.T("驱动安装超时（45 秒），已跳过"));
+        }
+        return result;
+    }
+
+    private static (bool Ok, string Detail) EnsureCore(string packDir)
+    {
         try
         {
             if (!PawnIoDriver.Ensure(packDir, Log.Info))

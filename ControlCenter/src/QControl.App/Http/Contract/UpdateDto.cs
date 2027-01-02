@@ -19,6 +19,7 @@ public sealed class UpdateDownloadDto
     [JsonPropertyName("eta")] public long? Eta { get; init; }
     [JsonPropertyName("expected_sha256")] public string? ExpectedSha256 { get; init; }
     [JsonPropertyName("file")] public string? File { get; init; }
+    [JsonPropertyName("install")] public UpdateDownloadInstallDto? Install { get; init; }
     [JsonPropertyName("percent")] public long? Percent { get; init; }
     [JsonPropertyName("portable")] public bool? Portable { get; init; }
     [JsonPropertyName("received")] public long? Received { get; init; }
@@ -28,6 +29,19 @@ public sealed class UpdateDownloadDto
     [JsonPropertyName("total")] public long? Total { get; init; }
     [JsonPropertyName("verified")] public bool? Verified { get; init; }
     [JsonPropertyName("version")] public string? Version { get; init; }
+}
+
+public sealed class UpdateDownloadInstallDto
+{
+    [JsonPropertyName("done")] public bool? Done { get; init; }
+    [JsonPropertyName("elapsed_s")] public long? ElapsedS { get; init; }
+    // 采样时为 null ⇒ 类型未知，用 JsonElement 兜住
+    [JsonPropertyName("error")] public JsonElement? Error { get; init; }
+    [JsonPropertyName("idle_s")] public long? IdleS { get; init; }
+    [JsonPropertyName("ok")] public bool? Ok { get; init; }
+    [JsonPropertyName("step")] public long? Step { get; init; }
+    [JsonPropertyName("text")] public string? Text { get; init; }
+    [JsonPropertyName("waiting")] public bool? Waiting { get; init; }
 }
 
 public sealed class UpdateDto

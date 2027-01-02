@@ -6,6 +6,7 @@ namespace QControl.Tests;
 /// 主程序与安装器之间的自动更新交接文件。这个文件写错格式或过期判断失效，
 /// 用户点完安装要么程序不回来，要么几天后被一条陈旧的"更新成功"烦到。
 /// </summary>
+[Collection("update-handoff")]
 public class UpdateHandoffTests : IDisposable
 {
     private readonly string _dir;

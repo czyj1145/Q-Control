@@ -28,7 +28,8 @@ internal static class Program
     {
         UiLoc.ConfigureFromSystem();
         var options = SetupOptions.Parse(argv);
-        Log.Init(options.Mode == SetupMode.Install && !options.Silent ? "" : options.Mode.ToString().ToLowerInvariant());
+        var mirrorLog = options.Mode is SetupMode.Install or SetupMode.Uninstall && options.RootOverride is null;
+        Log.Init(options.Mode == SetupMode.Install && !options.Silent ? "" : options.Mode.ToString().ToLowerInvariant(), mirrorLog);
         Log.Info(UiLoc.T($"{SetupOptions.ProductName} {SetupOptions.Version} · 模式={options.Mode} · 管理员={Admin.IsElevated()}"));
 
         // 这两行是"卸载删错目录 / 升级装出两套"的第一手证据：
@@ -48,6 +49,8 @@ internal static class Program
             if (!Admin.IsElevated())
             {
                 Log.Error(UiLoc.T("没有管理员权限，拒绝继续"));
+                if (options.Silent && options.Mode == SetupMode.Install)
+                    InstallStatus.Finish(false, UiLoc.T("安装失败"), UiLoc.T("没有管理员权限，无法安装"));
                 if (!options.Silent) Complain(UiLoc.T("安装和卸载都需要管理员权限。\n请右键安装包，选择「以管理员身份运行」。"));
                 return ExitNotAdmin;
             }
@@ -60,12 +63,16 @@ internal static class Program
         catch (SetupException ex)
         {
             Log.Error(ex.Message);
+            if (options.Silent && options.Mode == SetupMode.Install)
+                InstallStatus.Finish(false, UiLoc.T("安装失败"), ex.Message);
             if (!options.Silent) Complain(ex.Message);
             return ExitFailed;
         }
         catch (Exception ex)
         {
             Log.Error(ex);
+            if (options.Silent && options.Mode == SetupMode.Install)
+                InstallStatus.Finish(false, UiLoc.T("安装失败"), ex.Message);
             if (!options.Silent) Complain("安装程序出错：" + ex.Message + "\n\n详细信息见：" + Log.Path);
             return ExitFailed;
         }
@@ -73,12 +80,21 @@ internal static class Program
 
     // ---------------------------------------------------------------- 静默
 
+    /// <summary>`/silent` 安装期间把进度写进交接状态文件，主程序界面据此显示真实步骤。</summary>
+    private sealed class StatusProgress : IProgress<SetupProgress>
+    {
+        public void Report(SetupProgress value) => InstallStatus.Step(value.Percent, value.Text);
+    }
+
     private static int RunSilent(SetupOptions options)
     {
         // 只有主程序点「安装」发起的那一次才有标记：批量部署走 /silent 时"装完拉起程序"
         // 是部署脚本的事，安装器不能自作主张多起一个进程（那样会变成两份实例）。
         var handoff = UpdateHandoff.ReadMarker();
         var previousVersion = Installer.ReadInstalledVersion(options);
+        var installing = options.Mode == SetupMode.Install;
+        if (installing)
+            InstallStatus.Start(Process.GetCurrentProcess().Id, SetupOptions.Version, UiLoc.T("正在启动安装程序…"));
         var ok = false;
         string? error = null;
         try
@@ -90,7 +106,7 @@ internal static class Program
             }
             else
             {
-                Installer.Install(options, desktopShortcut: true, progress: null, CancellationToken.None);
+                Installer.Install(options, desktopShortcut: true, progress: new StatusProgress(), CancellationToken.None);
             }
             ok = true;
         }
@@ -101,6 +117,9 @@ internal static class Program
         }
         finally
         {
+            // 先落结果再拉起：界面轮询要先看到“失败 + 原因”才能恢复按钮，不能等重启流程走完。
+            if (installing)
+                InstallStatus.Finish(ok, ok ? UiLoc.T("安装完成") : UiLoc.T("安装失败"), error);
             // 失败也要把旧版拉回来：用户点完安装后程序已经退了，没人接手就是"软件没了"。
             if (handoff is not null && options.Mode == SetupMode.Install)
             {
@@ -109,7 +128,7 @@ internal static class Program
                 RestartAfterInstall(options, ok);
             }
         }
-        return ExitOk;
+        return ok ? ExitOk : ExitFailed;
     }
 
     /// <summary>

@@ -94,6 +94,8 @@ internal sealed class UpdateDownload
     private bool _verified;        // true = 哈希核对通过；false = 发布没给哈希，只核了体积
     private string? _target;       // 安装器会装到哪（给确认框用）
     private bool _portable;        // 当前这份不是安装版 ⇒ 安装会在别处多出一份
+    private DateTime? _installStartedAt;   // 本次静默安装启动时刻（内存；状态文件未出现前靠它算已用时）
+    private bool _installLaunching;        // Process.Start 还在等 UAC / 起进程（此时还没有安装器进程可查）
     private CancellationTokenSource? _cts;
 
     /// <summary>同一时刻只允许一个下载任务（连点两下不该并发写同一个文件）。</summary>
@@ -288,6 +290,8 @@ internal sealed class UpdateDownload
             //    下面每条失败路径都会把状态写回去（idle / error / ready），占位不会漏在外面。
             _state = "installing";
             _error = null;
+            _installStartedAt = null;
+            _installLaunching = false;
         }
 
         // ⚠️ 从"确认文件还在"这一刻起就把它锁住，一直握到安装器启动：
@@ -357,7 +361,14 @@ internal sealed class UpdateDownload
 
         try
         {
+            // 清掉上一次安装留下的状态文件：否则它的 done/failed 会被当成这一次的结果
+            InstallStatus.Clear();
             UpdateHandoff.WriteMarker(file, tag);
+            lock (_gate)
+            {
+                _installStartedAt = DateTime.Now;
+                _installLaunching = true;
+            }
             Process.Start(new ProcessStartInfo(file)
             {
                 UseShellExecute = true,
@@ -370,14 +381,26 @@ internal sealed class UpdateDownload
         {
             // ERROR_CANCELLED：用户点了 UAC 的「否」—— 不是故障，把状态放回去
             UpdateHandoff.DeleteMarker();
-            lock (_gate) { _state = "ready"; }
+            InstallStatus.Clear();
+            lock (_gate) { _state = "ready"; _installStartedAt = null; _installLaunching = false; }
             return Fail("你取消了管理员授权，安装没有开始");
         }
         catch (Exception e)
         {
             UpdateHandoff.DeleteMarker();
-            lock (_gate) { _state = "error"; _error = "启动安装程序失败：" + e.Message; }
+            InstallStatus.Clear();
+            lock (_gate)
+            {
+                _state = "error";
+                _error = "启动安装程序失败：" + e.Message;
+                _installStartedAt = null;
+                _installLaunching = false;
+            }
             return Reply();
+        }
+        finally
+        {
+            lock (_gate) { _installLaunching = false; }
         }
 
         lock (_gate) { _state = "installing"; _error = null; }
@@ -391,6 +414,7 @@ internal sealed class UpdateDownload
     /// </summary>
     public JsonObject Snapshot()
     {
+        ReconcileInstall();
         lock (_gate)
         {
             return new JsonObject
@@ -410,8 +434,90 @@ internal sealed class UpdateDownload
                 ["target"] = _target,
                 ["portable"] = _portable,
                 ["error"] = _error,
+                // 安装正在进行时才有内容：界面据此显示真实步骤与已用时
+                ["install"] = _state == "installing" ? InstallJsonLocked() : null,
             };
         }
+    }
+
+    // ---------------------------------------------------------------- 安装状态
+
+    /// <summary>
+    /// 安装器失败 / 意外退出 / 超时后把状态从 `installing` 放回 `ready` 并写清原因 ——
+    /// 否则界面永远停在「正在安装…」，安装按钮永久置灰，只能强杀进程（2027-01 现场）。
+    /// 安装成功时保持 `installing`：旧进程马上会被安装器停掉。
+    /// </summary>
+    private void ReconcileInstall()
+    {
+        lock (_gate)
+        {
+            if (_state != "installing" || _installLaunching || _installStartedAt is not { } started) return;
+
+            var status = InstallStatus.Read();
+            var elapsed = (int)Math.Max(0, (DateTime.Now - started).TotalSeconds);
+            bool? alive = null;
+            if (status?.Done != true || status.Ok != true)
+                alive = InstallerRunning(status);
+
+            var failure = InstallWatch.Failure(
+                status is not null, status?.Done == true, status?.Ok == true,
+                status?.Error, alive, elapsed);
+            if (failure is null) return;
+
+            _state = "ready";
+            _error = "安装失败：" + failure;
+            Log("自动更新未完成，界面已恢复可重试：" + failure);
+        }
+    }
+
+    /// <summary>安装器进程是否还在；null = 判断不了（按“还在”处理，宁可等超时也不误判）。</summary>
+    private bool? InstallerRunning(InstallStatusSnapshot? status)
+    {
+        try
+        {
+            var file = _file;
+            if (string.IsNullOrEmpty(file)) return null;
+            var name = Path.GetFileNameWithoutExtension(file);
+            if (string.IsNullOrEmpty(name)) return null;
+
+            var procs = Process.GetProcessesByName(name);
+            try
+            {
+                if (procs.Length == 0) return false;
+                if (status is { Pid: > 0 } s) return procs.Any(p => p.Id == s.Pid);
+                return true;
+            }
+            finally
+            {
+                foreach (var p in procs) p.Dispose();
+            }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private JsonObject InstallJsonLocked()
+    {
+        var status = InstallStatus.Read();
+        var now = DateTime.Now;
+        var started = _installStartedAt ?? (status?.Started is { } st && st != DateTime.MinValue ? st : null);
+        var elapsed = started is { } s0 ? (int)Math.Max(0, (now - s0).TotalSeconds) : (int?)null;
+        var idle = status is { } sw && sw.Updated != DateTime.MinValue
+            ? (int)Math.Max(0, (now - sw.Updated).TotalSeconds)
+            : (int?)null;
+        return new JsonObject
+        {
+            ["step"] = status?.Stage,
+            ["text"] = status?.Text,
+            ["waiting"] = _installLaunching,
+            ["done"] = status?.Done,
+            ["ok"] = status?.Ok,
+            ["error"] = status?.Error,
+            ["elapsed_s"] = elapsed,
+            ["idle_s"] = idle,
+        };
     }
 
     // ---------------------------------------------------------------- 下载

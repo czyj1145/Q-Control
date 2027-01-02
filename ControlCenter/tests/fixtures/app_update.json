@@ -65,6 +65,16 @@
     "actual_sha256": "90ac392f39c9fb3149c159d742d7289fc60f628b5daacdf9ecd545c1709b3e29",
     "target": "C:\\Program Files\\Q-Control",
     "portable": false,
-    "error": null
+    "error": null,
+    "install": {
+      "step": 75,
+      "text": "正在停止已运行的控制中心…",
+      "waiting": false,
+      "done": false,
+      "ok": false,
+      "error": null,
+      "elapsed_s": 18,
+      "idle_s": 2
+    }
   }
 }

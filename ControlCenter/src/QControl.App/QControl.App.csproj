@@ -117,6 +117,8 @@
   <!-- 与安装器共用同一份「点安装 → 静默覆盖 → 自动拉起」交接文件，避免两边路径/格式各写一套。 -->
   <ItemGroup>
     <Compile Include="..\Shared\UpdateHandoff.cs" Link="Shared\UpdateHandoff.cs" />
+    <!-- 静默安装进度状态：安装器写、主程序读（与安装器/测试共用同一份格式）。 -->
+    <Compile Include="..\Shared\InstallStatus.cs" Link="Shared\InstallStatus.cs" />
   </ItemGroup>
 
   <!--

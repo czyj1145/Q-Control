@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
 using QControl.Shared;
 
 namespace QControl.Setup;
@@ -88,9 +89,13 @@ internal static class Installer
 
         // ---- 2. 校验通过后才让正在跑的实例自己退出 -----------------------------
         progress?.Report(new SetupProgress(75, UiLoc.T("正在停止已运行的控制中心…")));
-        // 沙箱（/selftest）里不碰真实进程：自检是为了验证安装流程，不该顺手关掉用户正在用的实例
-        if (o.RootOverride is null && !StopRunning(TimeSpan.FromSeconds(10)))
-            throw new SetupException(UiLoc.T("控制中心正在运行，暂时无法覆盖安装。\n\n请先在托盘图标上右键退出，然后重试。"));
+        // 沙箱（/selftest）里不碰真实进程：自检是为了验证安装流程，不该顺手关掉用户正在用的实例。
+        // 等待放宽到 30 秒：游戏/EC 争用下主程序交回风扇可能慢一点，不能十几秒就判死。
+        if (o.RootOverride is null && !StopRunning(TimeSpan.FromSeconds(30), out var stopReason))
+            throw new SetupException(
+                UiLoc.T("控制中心正在运行，暂时无法覆盖安装：\n")
+                + (stopReason ?? UiLoc.T("请先在托盘图标上右键退出，然后重试。"))
+                + "\n\n" + UiLoc.T("本次安装没有改动现有版本，请稍后重试。"));
 
         // ---- 3. 事务提交：文件、登记、入口一起成或一起退 ------------------------
         var txn = staged.BeginTransaction();
@@ -1233,16 +1238,31 @@ internal static class Installer
     /// ⚠️ 绝不用 `taskkill /F`：那会跳过 on_quit，风扇就留在手动占空比上一直转
     ///    （EC 拿到非零 UFA 会一直照那个值转，只有重启/睡眠才能回去）。
     ///    所以这里只发 `/api/app/quit`，让程序自己把风扇交回去。
+    ///
+    /// 返回 false 时 <paramref name="reason"/> 说明原因：
+    ///   · 主程序明确拒绝退出（`ok:false`，例如风扇没交回固件被拦下）—— 不空等，直接返回；
+    ///   · 请求没发出去（端口变了）或等满 <paramref name="wait"/> 仍没退。
     /// </summary>
-    public static bool StopRunning(TimeSpan wait)
+    public static bool StopRunning(TimeSpan wait) => StopRunning(wait, out _);
+
+    public static bool StopRunning(TimeSpan wait, out string? reason)
     {
+        reason = null;
         if (!AnyRunning()) return true;
 
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
-            using var _ = http.PostAsync($"http://127.0.0.1:{SetupOptions.Port}/api/app/quit", null)
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            using var resp = http.PostAsync($"http://127.0.0.1:{SetupOptions.Port}/api/app/quit", null)
                               .GetAwaiter().GetResult();
+            var body = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            // 主程序拒绝退出时回 200 + ok:false（还带原因）：再等也不会退，直接如实报出来。
+            if (LooksRefused(body, out var why))
+            {
+                reason = why ?? UiLoc.T("控制中心拒绝退出");
+                Log.Warn(UiLoc.T("控制中心拒绝退出：") + reason);
+                return false;
+            }
             Log.Info(UiLoc.T("已请求控制中心退出（/api/app/quit）"));
         }
         catch (Exception ex)
@@ -1256,7 +1276,26 @@ internal static class Installer
             if (!AnyRunning()) return true;
             Thread.Sleep(250);
         }
-        return !AnyRunning();
+        if (!AnyRunning()) return true;
+        reason = UiLoc.T($"等了 {wait.TotalSeconds:F0} 秒控制中心还没有退出");
+        Log.Warn(reason);
+        return false;
+    }
+
+    /// <summary>`/api/app/quit` 的响应是不是「明确拒绝退出」：只认 ok:false，并把 error 原文取出来。</summary>
+    private static bool LooksRefused(string? body, out string? why)
+    {
+        why = null;
+        if (string.IsNullOrEmpty(body)) return false;
+        if (!Regex.IsMatch(body, "\"ok\"\\s*:\\s*false")) return false;
+
+        var m = Regex.Match(body, "\"error\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+        if (m.Success)
+        {
+            try { why = Regex.Unescape(m.Groups[1].Value); }
+            catch { why = m.Groups[1].Value; }
+        }
+        return true;
     }
 
     /// <summary>

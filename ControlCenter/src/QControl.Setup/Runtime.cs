@@ -46,9 +46,6 @@ internal static class DotnetRuntime
     /// <summary>微软 bootstrapper 的动作开关（官方文档里就 /install、/repair、/uninstall 这几个）。</summary>
     private const string InstallAction = "/install";
 
-    /// <summary>重跑 4 个 MSI 的修复：对"文件被改坏"的机器有用。</summary>
-    private const string RepairAction = "/repair";
-
     /// <summary>
     /// 清掉那份假登记。2026-10-30 实测：文件被整目录删掉时 `/repair` **不会**把文件补回来 ——
     /// MSI 每个组件都记着 `Installed: Local`，修复时全部 `Action: Null`，一个文件都不复制，
@@ -235,13 +232,18 @@ internal static class DotnetRuntime
     }
 
     /// <summary>
-    /// 真正去装：先按常规 `/install`，装不上再 `/repair`（与绿色版引导器同一套策略）。
+    /// 真正去装：先按常规 `/install`。
     ///
     /// ⚠️ 2026-10-30 的现场：MSI 登记还在、`%ProgramFiles%\dotnet` 里的文件却没了
     ///    （目录里只剩 swidtag）。bootstrapper 据此把四个包全判成 Present、计划成
     ///    `execute: None`，一秒内以退出码 0 退出、一个文件都没装 —— `/install` 再点多少次
-    ///    都是空操作，只有 `/repair` 会重跑 MSI 修复把文件补回去。
-    ///    认出这个状态就先 repair（省一次 UAC），否则先 install 后 repair。
+    ///    都是空操作，只有先卸载把登记清掉再装才会真正落盘。
+    ///    认出这个状态就先 uninstall 清场再 install。
+    ///
+    /// ⚠️ 2027-01 起不再在 `/install` 之后静默连跑 `/repair`：文件被整目录删掉时 MSI 判
+    ///    所有组件 `Local → Null`，repair 实际不复制任何文件，却会再拉起一遍 msiexec
+    ///    静默跑很久（用户看到的正是安装阶段长时间卡住、硬盘忙）。装不上就直接给出
+    ///    失败说明与手动安装地址，不让 `/silent` 无限拖下去。
     /// </summary>
     private static string Install(string setup, IProgress<SetupProgress>? progress, int panicFrom)
     {
@@ -251,7 +253,7 @@ internal static class DotnetRuntime
 
         var actions = halfInstalled
             ? new[] { UninstallAction, InstallAction }
-            : new[] { InstallAction, RepairAction };
+            : new[] { InstallAction };
 
         var codes = new List<(string Action, int Code)>(actions.Length);
 
@@ -276,7 +278,6 @@ internal static class DotnetRuntime
     private static string Text(string action) => action switch
     {
         InstallAction => UiLoc.T("正在安装"),
-        RepairAction => UiLoc.T("正在修复"),
         UninstallAction => UiLoc.T("正在清理残留的"),
         _ => UiLoc.T("正在处理"),
     };
