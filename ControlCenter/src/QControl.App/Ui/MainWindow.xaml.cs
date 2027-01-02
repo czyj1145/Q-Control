@@ -11,7 +11,6 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using QControl.App.Http.Contract;
 using QControl.App.Ui.Views;
-using QControl.Core.Sensors;
 using QControl.Core.Window;
 using QControl.Shared;
 
@@ -141,18 +140,6 @@ public partial class MainWindow : Window
 
     /// <summary>上一次刷新走完的时刻（`TickCount64`）。自救巡查用它判"刷新停了多久"，见 <see cref="SelfHealTick"/>。</summary>
     private long _lastTickAt = Environment.TickCount64;
-
-    /// <summary>
-    /// 整机 CPU / GPU 持续高占用时的刷新间隔（见 <see cref="LoadCadencePolicy"/>）。
-    ///
-    /// 满载时（游戏 / 渲染）把 0.5 秒一刷放到 1 秒：每次刷新都要走管道取帧、更新整页控件、
-    /// 让 WPF 重绘，满载时这些工作既和别的程序抢 CPU，也会和 GPU 满载的渲染抢时间片。
-    /// 1 秒一刷读数依然跟手，占用直接减半；负载回落后自动回到 0.5 秒。
-    /// </summary>
-    private static readonly TimeSpan HighLoadTick = TimeSpan.FromMilliseconds(1000);
-
-    /// <summary>高负载节拍判定（喂的是快照里的整机 CPU / GPU 占用）。</summary>
-    private readonly LoadCadencePolicy _cadence = new();
 
     /// <summary>上一次读系统主题（注册表）的时刻（`TickCount64`）。自动跟随模式每拍都读一次太频繁，3 秒一次足够。</summary>
     private long _lastThemePollAt = Environment.TickCount64 - 3000;
@@ -772,18 +759,6 @@ public partial class MainWindow : Window
         UiHeartbeat.Step(Loc.T("刷新:首帧"));
         if (status is not null) MarkFirstData(partial: _api.LastWasPartial);
         else if (!_api.HasState) MarkFirstData(hasData: false);
-
-        // 高负载自适应节拍：整机 CPU / GPU 持续吃满时把刷新放到 1 秒，回落后收回 0.5 秒。
-        // 只在首帧已出之后接管定时器间隔 —— 预热期的 150 ms 探针由 MarkFirstData 管。
-        if (status is not null)
-        {
-            _cadence.Observe(status.Cpu?.Usage, status.Gpu?.Usage);
-            if (_firstData)
-            {
-                var want = _cadence.HighLoad ? HighLoadTick : IdleTick;
-                if (_timer.Interval != want) _timer.Interval = want;
-            }
-        }
 
         // auto 模式下才真的读注册表；其它模式这行什么都不做。
         // 注册表轮询按 3 秒节流：跟随系统主题的变化晚两秒感知没有体感差异，不必每拍都读。

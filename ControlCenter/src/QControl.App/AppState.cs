@@ -168,21 +168,15 @@ public sealed partial class AppState : IDisposable
     /// </summary>
     private const int SampleIntervalAcMs = 500;
 
-    /// <summary>
-    /// 整机 CPU / GPU 持续高占用时的采样间隔（插电）。
-    ///
-    /// 满载时把 2 Hz 收到 1 Hz：本程序每拍要读 EC + 传感器，满负载下这些工作本身也在跟
-    /// 游戏 / 渲染抢 CPU；降到 1 Hz 后占用减半，而温度、历史曲线、风扇曲线（容忍 10 秒）
-    /// 仍保持 1 秒粒度。界面此时同样降到 1 秒刷新，两边节拍对齐。
-    /// 判定带迟滞（<see cref="LoadCadencePolicy"/>），单拍尖峰不会切档。
-    /// </summary>
-    private const int HighLoadSampleIntervalAcMs = 1000;
-
     /// <summary>电池上的采样间隔。见 <see cref="SampleIntervalAcMs"/>。</summary>
     private const int SampleIntervalBattMs = 2000;
 
-    /// <summary>整机负载判定（每拍喂一次 CPU/GPU 占用）。</summary>
-    private readonly LoadCadencePolicy _loadCadence = new();
+    /// <summary>
+    /// 整机负载判定（每拍喂一次 CPU/GPU 占用）。
+    /// 持续高负载时只暂缓会阻塞/制造缺页的周期维护，**不降采样节拍** ——
+    /// 满载时界面读数、历史曲线仍按正常 500 ms 刷新。
+    /// </summary>
+    private readonly HighLoadPolicy _loadCadence = new();
 
     /// <summary>
     /// 当前是否靠电池供电（`battery.plugged` 取反）。由采样线程每拍刷新，
@@ -1272,8 +1266,8 @@ public sealed partial class AppState : IDisposable
                 // 历史点借 coreReady 在 EC 到位后立刻记，不等后面慢速展示段。
                 var snap = Status(full, s => historyMs = AppendHistory(s));
                 _frame = new SnapshotFrame(snap, full, started);
-                // 整机负载判定：持续高占用时下一拍拉长采样间隔，并暂缓会抢资源的周期维护
-                // （见 HighLoadSampleIntervalAcMs 与下面的 MemTrim / GcWatchdog）。
+                // 整机负载判定：持续高占用时暂缓会抢资源的周期维护
+                // （见下面的 MemTrim / GcWatchdog）；采样节拍与界面刷新保持正常。
                 _loadCadence.Observe(Num((snap["cpu"] as JsonObject)?["usage"]),
                     Num((snap["gpu"] as JsonObject)?["usage"]));
                 // HTTP 并发复用期结束后释放额外的全量树。采样线程不等待正在生成快照的请求。
@@ -1417,9 +1411,7 @@ public sealed partial class AppState : IDisposable
             Interlocked.Add(ref _allocSum, allocNow - allocStart);
             Interlocked.Increment(ref _allocTicks);
 
-            var interval = _onBattery
-                ? SampleIntervalBattMs
-                : (_loadCadence.HighLoad ? HighLoadSampleIntervalAcMs : SampleIntervalAcMs);
+            var interval = _onBattery ? SampleIntervalBattMs : SampleIntervalAcMs;
             var spent = Environment.TickCount64 - started;
             (full ? _fullTimings : _leanTimings).Add(Stopwatch.GetElapsedTime(timingStart).TotalMilliseconds,
                 historyMs, interval);
