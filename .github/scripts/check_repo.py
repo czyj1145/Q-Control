@@ -101,6 +101,24 @@ else:
                 elif kind is list and (len(value) != 2 or not all(isinstance(x, str) for x in value)):
                     errors.append(f"Localization en.json keys[{key!r}] must be [zh, en]")
 
+# Sources of generated compressed bundles (ccdata.br / en.json.br) must stay LF in
+# the checkout: .gitattributes normalizes tracked blobs to LF, while Windows editors
+# may write CRLF to disk. A CRLF source would make the bundle differ between local
+# tests and CI even though `git diff` looks empty.
+bundle_sources = (
+    "ControlCenter/devices/",
+    "ControlCenter/src/QControl.Core/Data/",
+    "ControlCenter/src/QControl.Core/Localization/en.json",
+)
+for name in sorted(files):
+    if not any(name.startswith(prefix) for prefix in bundle_sources):
+        continue
+    if not name.endswith(".json"):
+        continue
+    path = root / name
+    if path.is_file() and b"\r\n" in path.read_bytes():
+        errors.append(f"{name}: CRLF in embedded-data source, normalize to LF")
+
 # Workflow actions must be pinned to a full commit SHA (supply-chain hygiene).
 for name in sorted(files):
     if not (name.startswith(".github/workflows/") and name.endswith((".yml", ".yaml"))):
