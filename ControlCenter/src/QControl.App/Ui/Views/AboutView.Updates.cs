@@ -566,7 +566,18 @@ public partial class AboutView
     private async Task PostUpdateAsync(string path, string failLabel)
     {
         UpdateButton.IsEnabled = false;
-        var r = await Task.Run(() => _api.Post(path, new JsonObject()));
+        ActResult r;
+        try
+        {
+            r = await Task.Run(() => _api.Post(path, new JsonObject()));
+        }
+        catch (Exception ex)
+        {
+            // 请求抛异常（管道断开等）时也得把按钮拨回来，否则下载 / 取消按钮永久置灰。
+            UpdateButton.IsEnabled = true;
+            Toast(Loc.T(failLabel) + "：" + ex.Message, false);
+            return;
+        }
         var now = _api.Update();
         RenderUpdate(now);
 
@@ -601,7 +612,18 @@ public partial class AboutView
         if (!ok) return;
 
         UpdateButton.IsEnabled = false;
-        var r = await Task.Run(() => _api.Post("/api/app/update/install", new JsonObject()));
+        ActResult r;
+        try
+        {
+            r = await Task.Run(() => _api.Post("/api/app/update/install", new JsonObject()));
+        }
+        catch (Exception ex)
+        {
+            // 同上：请求异常也得把按钮拨回来，否则安装入口永久置灰。
+            UpdateButton.IsEnabled = true;
+            Toast(Loc.T("启动安装程序失败") + "：" + ex.Message, false);
+            return;
+        }
         var now = _api.Update();
         RenderUpdate(now);
 
