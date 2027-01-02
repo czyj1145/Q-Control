@@ -22,16 +22,17 @@ public class SmokeCheckTests
     [Fact]
     public void 退出码非0按失败处理并带回退出码()
     {
-        var (ok, timedOut, code) = SmokeCheck.Run(Cmd, "/c exit 7", 30_000);
+        var (ok, timedOut, code, output) = SmokeCheck.Run(Cmd, "/c exit 7", 30_000);
         Assert.False(ok);
         Assert.False(timedOut);
         Assert.Equal(7, code);
+        Assert.NotNull(output);
     }
 
     [Fact]
     public void 退出码0返回成功()
     {
-        var (ok, timedOut, code) = SmokeCheck.Run(Cmd, "/c exit 0", 30_000);
+        var (ok, timedOut, code, output) = SmokeCheck.Run(Cmd, "/c exit 0", 30_000);
         Assert.True(ok);
         Assert.False(timedOut);
         Assert.Equal(0, code);
@@ -40,13 +41,35 @@ public class SmokeCheckTests
     [Fact]
     public void 主程序不存在时如实报失败()
     {
-        var (ok, timedOut, code) = SmokeCheck.Run(
+        var (ok, timedOut, code, output) = SmokeCheck.Run(
             Path.Combine(Path.GetTempPath(), "cc-smoke-不存在-" + Guid.NewGuid().ToString("N") + ".exe"),
             "--cli help");
         Assert.False(ok);
         Assert.False(timedOut);
         Assert.Null(code);
+        Assert.Null(output);
     }
+
+    // ================================================================ LooksLikeRuntimeFailure
+
+    [Theory]
+    [InlineData("Failed to locate hostfxr library")]
+    [InlineData("The required framework version 10.0.0 (x64) was not found")]
+    [InlineData("Failed to load \\hostfxr.dll")]
+    [InlineData("Exiting with code 0x80008083")]
+    [InlineData("Microsoft.WindowsDesktop.App 10.x not found")]
+    public void 宿主错误文本判为运行时类故障(string output)
+        => Assert.True(SmokeCheck.LooksLikeRuntimeFailure(-2147450749, output));
+
+    [Theory]
+    [InlineData("Unhandled exception. System.IO.FileNotFoundException: xxx")]
+    [InlineData("")]
+    public void 程序自身崩溃或无输出不算运行时故障(string output)
+        => Assert.False(SmokeCheck.LooksLikeRuntimeFailure(1, output));
+
+    [Fact]
+    public void 输出拿不到时按判断不了处理()
+        => Assert.False(SmokeCheck.LooksLikeRuntimeFailure(3, null));
 
     // ================================================================ Problem
 

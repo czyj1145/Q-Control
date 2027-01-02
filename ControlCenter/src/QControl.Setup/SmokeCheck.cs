@@ -16,6 +16,8 @@ namespace QControl.Setup;
 ///
 /// 验证不通过时文件已经装好（事务已提交），所以**不算安装失败、不回滚**；
 /// 但要把问题与自救路径讲明白，写进安装结果与日志，不再无声。
+/// 2027-01 起还会把 stderr 带回来分类：是**运行时类**故障（hostfxr / 缺框架）就交给
+/// 调用方自动修复运行时再验一次；程序自身的崩溃不归运行时管，不要乱修。
 ///
 /// 为什么选 `--cli help`：它走到 Program.Main 最前面就返回（不建后端 / 托盘 / 窗口、
 /// 不写日志、退出码 0），但必须先经过 **apphost → hostfxr → 运行时 → 托管程序集加载**
@@ -29,34 +31,79 @@ public static class SmokeCheck
     /// <summary>
     /// 跑一次验证。<paramref name="exe"/> 不存在或进程起不来时返回失败（ExitCode=null）。
     /// 超时被杀返回 <c>Ok=true, TimedOut=true</c> —— 慢 ≠ 坏，别把慢机器误报成装坏。
+    /// <paramref name="output"/> 是 stdout+stderr 的合流（hostfxr 的宿主错误写在 stderr 上，
+    /// 分类靠它）；拿不到时为 null。
     /// </summary>
-    public static (bool Ok, bool TimedOut, int? ExitCode) Run(string exe, string args, int timeoutMs = TimeoutMs)
+    public static (bool Ok, bool TimedOut, int? ExitCode, string? Output) Run(
+        string exe, string args, int timeoutMs = TimeoutMs)
     {
         if (!File.Exists(exe))
-            return (false, false, null);
+            return (false, false, null, null);
 
         try
         {
-            using var p = Process.Start(new ProcessStartInfo(exe, args)
+            var psi = new ProcessStartInfo(exe, args)
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WindowStyle = ProcessWindowStyle.Hidden,
-            });
-            if (p is null) return (false, false, null);
+                // 合流重定向：宿主（apphost/hostfxr）的错误只写 stderr，分类要看内容
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using var p = Process.Start(psi);
+            if (p is null) return (false, false, null, null);
+
+            // 先异步把两根管道读起来再等退出：管道缓冲塞满会把子进程卡死在写上
+            var stdOut = p.StandardOutput.ReadToEndAsync();
+            var stdErr = p.StandardError.ReadToEndAsync();
 
             if (!p.WaitForExit(timeoutMs))
             {
                 try { p.Kill(); } catch { /* 已经退了 */ }
-                return (true, true, null);
+                return (true, true, null, null);
             }
-            return (p.ExitCode == 0, false, p.ExitCode);
+            string? output;
+            try { output = stdOut.Result + stdErr.Result; }
+            catch { output = null; }
+            return (p.ExitCode == 0, false, p.ExitCode, output);
         }
         catch
         {
             // 进程没起来（被杀软拦 / 权限问题）：与"退出码非 0"同一档，如实报失败
-            return (false, false, null);
+            return (false, false, null, null);
         }
+    }
+
+    /// <summary>
+    /// 这份失败**像不像运行时类故障**（缺框架 / hostfxr 定位失败 / 运行时残缺）？
+    ///
+    /// 只认输出文本，不硬编码宿主退出码：hostfxr / apphost 的宿主错误一定带可读文本
+    /// （"Failed to locate hostfxr"、"The required framework version … not found"、
+    /// "Exiting with code 0x8000808x"……），而托管代码自己的未处理异常
+    /// （"Unhandled exception" + 堆栈）不属于运行时 —— 那种修运行时没用。
+    /// 输出拿不到（进程没起来 / 管道读挂了）时按"判断不了"处理，返回 false：
+    /// 宁可少修一次，也不要把程序自身的崩溃归到运行时头上。
+    /// </summary>
+    public static bool LooksLikeRuntimeFailure(int? exitCode, string? output)
+    {
+        var text = output ?? "";
+        if (text.Length == 0) return false;
+
+        foreach (var marker in new[]
+        {
+            "hostfxr", "host_policy", "corehost",
+            "failed to locate", "failed to load",
+            "required framework", "framework version",
+            "microsoft.windowsdesktop.app", "microsoft.netcore.app",
+            "did not find any compatible framework",
+            "exiting with code",
+        })
+        {
+            if (text.IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+        }
+        return false;
     }
 
     /// <summary>

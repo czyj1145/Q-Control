@@ -180,6 +180,26 @@ internal static class Program
             Log.Error(UiLoc.T("自动重启失败：安装目录里没有 ") + exe);
             return;
         }
+        if (!StartApp(exe, options)) return;
+
+        // 2027-01：拉起不等于起来。用户报障「安装成功后打不开（管理员也一样）」——
+        // 运行时残缺时 apphost 一出来就死，这里原来直接返回，用户只看到双击没反应。
+        // 等最多 10 秒看接口；没起来且主进程也没了 → 八成是运行时类故障，
+        // 安装器本来就是管理员，给一键修复（卸残留登记 + 重装运行时）再拉一次。
+        for (var i = 0; i < 20 && !AppAlreadyUp(); i++) Thread.Sleep(500);
+        if (AppAlreadyUp()) return;
+        if (Installer.MainInstanceAlive())
+        {
+            // 进程还在（可能被杀软拖得很慢）：别误伤，交回给用户自己判断
+            Log.Warn(UiLoc.T("重启后 10 秒接口仍无响应，但主进程还在（可能被杀软拖慢），不再干预"));
+            return;
+        }
+        OfferRuntimeRepair(exe, options);
+    }
+
+    /// <summary>直接拉起主程序（继承安装器的管理员令牌）。失败记日志返回 false。</summary>
+    private static bool StartApp(string exe, SetupOptions options)
+    {
         try
         {
             Process.Start(new ProcessStartInfo(exe)
@@ -190,11 +210,61 @@ internal static class Program
                 WorkingDirectory = options.InstallDir,
             });
             Log.Info(UiLoc.T("已直接重新拉起控制中心：") + exe);
+            return true;
         }
         catch (Exception ex)
         {
             Log.Error(UiLoc.T("自动重启失败：") + ex.Message);
+            return false;
         }
+    }
+
+    /// <summary>
+    /// 重启失败 + 主进程已消失 → 弹窗问用户要不要一键修复运行时。
+    ///
+    /// 只在「进程没了」时才问：进程活着说明只是慢；接口没起来 + 进程也没了，
+    /// 基本就是 apphost 阶段就死了（运行时残缺 / 被带偏），正是修运行时有用的场景。
+    /// 安装器已是管理员，<see cref="DotnetRuntime.Repair"/> 的静默安装不再弹 UAC。
+    /// </summary>
+    private static void OfferRuntimeRepair(string exe, SetupOptions options)
+    {
+        var text = UiLoc.T("控制中心没有启动成功（进程已退出）。\n\n")
+                 + UiLoc.T("可能是 .NET 桌面运行时损坏。要自动修复吗？\n")
+                 + UiLoc.T("修复会重新安装运行时（可能下载约 57 MB，需要 1~3 分钟，期间窗口可能没有反应）。");
+        Log.Warn(UiLoc.T("重启后控制中心没有起来，询问用户是否修复运行时"));
+        if (MessageBox.Show(text, SetupOptions.ProductName, MessageBoxButton.YesNo, MessageBoxImage.Warning)
+            != MessageBoxResult.Yes)
+        {
+            Log.Info(UiLoc.T("用户选择不修复。可手动安装运行时：") + DotnetRuntime.DownloadPageUrl);
+            return;
+        }
+
+        try
+        {
+            DotnetRuntime.Repair(progress: null, 0, 100, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(UiLoc.T("运行时修复失败：") + ex.Message);
+            MessageBox.Show(
+                UiLoc.T("修复失败：") + ex.Message + "\n\n"
+                + UiLoc.T("可以手动下载安装后再试：\n") + DotnetRuntime.DownloadPageUrl,
+                SetupOptions.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (!StartApp(exe, options)) return;
+        for (var i = 0; i < 20 && !AppAlreadyUp(); i++) Thread.Sleep(500);
+        if (AppAlreadyUp())
+        {
+            Log.Info(UiLoc.T("运行时修复后控制中心启动成功"));
+            return;
+        }
+
+        Log.Error(UiLoc.T("运行时修复后控制中心仍未启动"));
+        MessageBox.Show(
+            UiLoc.T("修复后控制中心仍未启动。请重启系统后再试一次；仍不行请把这份日志发给我们：\n") + Log.Path,
+            SetupOptions.ProductName, MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     private static bool AppAlreadyUp()

@@ -225,7 +225,7 @@ internal static class Installer
             ct.ThrowIfCancellationRequested();
             progress?.Report(new SetupProgress(99, UiLoc.T("正在验证新装的程序能运行…")));
             var exe = Path.Combine(installDir, SetupOptions.MainExe);
-            var (smokeOk, timedOut, smokeCode) = SmokeCheck.Run(exe, "--cli help");
+            var (smokeOk, timedOut, smokeCode, smokeOut) = SmokeCheck.Run(exe, "--cli help");
             if (timedOut)
             {
                 // 慢 ≠ 坏：冷启动 + 杀软扫描可能拖过 15 秒，按能运行放行，只记一笔
@@ -236,6 +236,35 @@ internal static class Installer
                 Log.Info(UiLoc.T("新装的程序启动验证通过")
                          + (runtimeVersion is null ? "" : "（" + runtimeVersion + "）"));
             }
+            else if (SmokeCheck.LooksLikeRuntimeFailure(smokeCode, smokeOut))
+            {
+                // 运行时类故障（hostfxr / 缺框架）：机器上"检测得到运行时"是假象，
+                // 自动修复（卸残留登记 + 重装）后再验一次。文件已装好不回滚；
+                // 修不好也照旧给出说明，只是说明里带上"已自动修复仍未通过"。
+                Log.Warn(UiLoc.T("启动验证显示运行时类故障，开始自动修复运行时（先卸残留登记再重装）"));
+                try
+                {
+                    DotnetRuntime.Repair(progress, 96, 98, ct);
+                    progress?.Report(new SetupProgress(99, UiLoc.T("运行时修复完成，再次验证启动…")));
+                    var (ok2, timedOut2, code2, _) = SmokeCheck.Run(exe, "--cli help");
+                    if (ok2 || timedOut2)
+                    {
+                        Log.Info(UiLoc.T("运行时修复后启动验证通过"));
+                    }
+                    else
+                    {
+                        warning = SmokeCheck.Problem(code2, runtimeReboot, DotnetDesktopRuntime.RebootPending)
+                                  + UiLoc.T("\n\n已自动修复过一次运行时，仍未通过。建议重启系统后再试一次。");
+                        Log.Error(warning);
+                    }
+                }
+                catch (Exception re)
+                {
+                    warning = SmokeCheck.Problem(smokeCode, runtimeReboot, DotnetDesktopRuntime.RebootPending)
+                              + UiLoc.T("\n\n自动修复运行时失败：") + re.Message;
+                    Log.Error(warning);
+                }
+            }
             else
             {
                 // 安装日志的路径在这里补（SmokeCheck.Problem 保持纯函数可单测）
@@ -243,6 +272,9 @@ internal static class Installer
                           + UiLoc.T("\n\n重启或手动安装后仍打不开的话，把这份安装日志发给我们：") + Log.Path;
                 Log.Error(warning);
             }
+
+            if (warning is not null && !warning.Contains(Log.Path, StringComparison.Ordinal))
+                warning += UiLoc.T("\n\n把这份安装日志发给我们：") + Log.Path;
         }
         else
         {
@@ -1385,7 +1417,7 @@ internal static class Installer
     }
 
     /// <summary>列出同名实例的 (pid, 命令行)。命令行读不到时为 null（会按主实例处理）。</summary>
-    private static IReadOnlyList<(int Pid, string? CommandLine)> QueryProcesses(string exeName)
+    internal static IReadOnlyList<(int Pid, string? CommandLine)> QueryProcesses(string exeName)
     {
         var result = new List<(int, string?)>();
         using var searcher = new System.Management.ManagementObjectSearcher(
@@ -1431,6 +1463,25 @@ internal static class Installer
         finally
         {
             foreach (var p in procs) p.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// **主实例**还活着吗（排除风扇恢复代理）？给重启后的存活确认用：
+    /// 代理同名（`--fan-recovery-agent`），只看进程名会把「代理还没退」当成「主程序还在」，
+    /// 从而错过该修运行时的时机。
+    /// </summary>
+    internal static bool MainInstanceAlive()
+    {
+        try
+        {
+            var exeName = Path.GetFileName(SetupOptions.MainExe);
+            return InstallerProcessFilter.KillTargets(QueryProcesses(exeName)).Count > 0;
+        }
+        catch
+        {
+            // WMI 不可用：退回按进程名，宁可不干预也别误修
+            return AnyRunning();
         }
     }
 

@@ -42,6 +42,7 @@
     <Compile Include="..\..\src\Shared\RuntimeDownload.cs" Link="Shared\RuntimeDownload.cs" />
     <Compile Include="..\..\src\Shared\UiLoc.cs" Link="Shared\UiLoc.cs" />
     <Compile Include="..\..\src\QControl.Setup\SmokeCheck.cs" Link="Setup\SmokeCheck.cs" />
+    <Compile Include="..\..\src\QControl.Boot\LaunchWatch.cs" Link="Boot\LaunchWatch.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -143,6 +143,41 @@ internal static class DotnetRuntime
     }
 
     /// <summary>
+    /// 强制修复运行时（2027-01）：无视检测结果，先卸载清掉 MSI 登记（不管它是真安装还是
+    /// "文件没了登记还在"的假残留），再完整装一遍。
+    ///
+    /// 为什么必须先卸载：`/repair` 对假登记是空操作（MSI 每个组件都记着 Installed: Local，
+    /// 修复时全部 Action: Null、一个文件都不复制，见 <see cref="Install"/> 的 2026-10-30 现场）。
+    /// 只有登记被抹掉后 /install 才会真正落盘 —— 文件残缺的机器正是这条路才修得好。
+    ///
+    /// 给谁用：冒烟验证判出「运行时类故障」（hostfxr / 缺框架）时的自动修复，
+    /// 以及安装收尾重启失败后用户点「一键修复」。此时机器上"检测得到运行时"完全可能是
+    /// 假象，所以不走 <see cref="EnsureInstalled"/> 的检测捷径。
+    /// </summary>
+    public static (string Version, bool RebootRequired) Repair(
+        IProgress<SetupProgress>? progress, int fromPercent, int toPercent,
+        CancellationToken ct)
+    {
+        Log.Info(UiLoc.T($"{DisplayName} 开始强制修复（先卸残留登记再重装）"));
+
+        var (setup, downloaded) = AcquireInstaller(progress, fromPercent,
+                                                   fromPercent + (toPercent - fromPercent) * 3 / 4, ct);
+        try
+        {
+            var (installed, reboot) = Install(setup, progress,
+                fromPercent + (toPercent - fromPercent) * 3 / 4, forceClear: true);
+
+            Log.Info(UiLoc.T($"{DisplayName} 修复完成：{installed}") + (reboot ? UiLoc.T("（需要重启系统后生效）") : ""));
+            progress?.Report(new SetupProgress(toPercent, UiLoc.T($"{DisplayName} {installed} 已就绪")));
+            return (installed, reboot);
+        }
+        finally
+        {
+            if (downloaded) try { if (File.Exists(setup)) File.Delete(setup); } catch { /* 临时目录会被清理 */ }
+        }
+    }
+
+    /// <summary>
     /// 拿到运行时安装包：优先用**放在安装包旁边的**那份（离线/内网场景），否则下载。
     ///
     /// 本地优先是有意设计的逃生通道：下载失败时用户只要把微软那个 exe 丢到
@@ -251,13 +286,15 @@ internal static class DotnetRuntime
     ///    静默跑很久（用户看到的正是安装阶段长时间卡住、硬盘忙）。装不上就直接给出
     ///    失败说明与手动安装地址，不让 `/silent` 无限拖下去。
     /// </summary>
-    private static (string Version, bool RebootRequired) Install(string setup, IProgress<SetupProgress>? progress, int panicFrom)
+    private static (string Version, bool RebootRequired) Install(
+        string setup, IProgress<SetupProgress>? progress, int panicFrom, bool forceClear = false)
     {
         var halfInstalled = DotnetDesktopRuntime.IsHalfInstalled(Log.Warn);
         if (DotnetDesktopRuntime.RebootPending)
             Log.Warn(UiLoc.T("系统有挂起的重启标记，MSI 可能跳过安装或要求重启后才生效"));
 
-        var actions = halfInstalled
+        // forceClear：调用方已确认"检测通过"是假象（冒烟验证起不来），无条件先卸再装。
+        var actions = forceClear || halfInstalled
             ? new[] { UninstallAction, InstallAction }
             : new[] { InstallAction };
 
