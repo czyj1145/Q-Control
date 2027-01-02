@@ -174,7 +174,7 @@ public static class InstallStatus
             if (_started == DateTime.MinValue) _started = now;
             Directory.CreateDirectory(UpdateHandoff.DirectoryPath);
             var pid = _pid > 0 ? _pid : System.Diagnostics.Process.GetCurrentProcess().Id;
-            File.WriteAllLines(FilePath, new[]
+            var lines = new[]
             {
                 "pid=" + pid.ToString(CultureInfo.InvariantCulture),
                 "stage=" + stage.ToString(CultureInfo.InvariantCulture),
@@ -185,7 +185,22 @@ public static class InstallStatus
                 "done=" + (done ? "true" : "false"),
                 "ok=" + (ok ? "true" : "false"),
                 "error=" + Escape(error ?? ""),
-            }, Encoding.UTF8);
+            };
+            // 先写临时文件再整份替换：主程序每 500ms 读一次，直接覆盖会读到写了一半的
+            // 空文件（步骤闪空、甚至被当成“没有状态”）。替换失败（被杀软或读者占用）才退回直接写。
+            var path = FilePath;
+            var tmp = path + ".tmp";
+            try
+            {
+                File.WriteAllLines(tmp, lines, Encoding.UTF8);
+                if (File.Exists(path)) File.Replace(tmp, path, null);
+                else File.Move(tmp, path);
+            }
+            catch
+            {
+                File.WriteAllLines(path, lines, Encoding.UTF8);
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* 临时文件清不掉不影响 */ }
+            }
             _lastWrite = now;
             _lastStage = stage;
             _lastText = text;

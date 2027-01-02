@@ -37,7 +37,11 @@ public static class InstallWatch
             return "安装程序意外退出，没有返回结果";
 
         if (elapsedSeconds > TimeoutSeconds)
-            return $"安装超过 {TimeoutSeconds / 60} 分钟仍未完成";
+        {
+            return installerAlive == true
+                ? $"安装程序仍在运行，但超过 {TimeoutSeconds / 60} 分钟仍未完成（可能已卡住）；请先在任务管理器结束安装程序再重试"
+                : $"安装超过 {TimeoutSeconds / 60} 分钟仍未完成";
+        }
 
         return null;
     }

@@ -50,6 +50,22 @@ public class InstallWatchTests
     }
 
     [Fact]
+    public void 超过总时限且安装器进程还在时说明仍在运行()
+    {
+        var why = InstallWatch.Failure(true, false, false, null, true, InstallWatch.TimeoutSeconds + 1);
+        Assert.Contains("仍在运行", why);
+        Assert.Contains("任务管理器", why);
+    }
+
+    [Fact]
+    public void 超过总时限但无法判断进程时按普通超时处理()
+    {
+        var why = InstallWatch.Failure(false, false, false, null, null, InstallWatch.TimeoutSeconds + 1);
+        Assert.DoesNotContain("仍在运行", why);
+        Assert.Contains("分钟", why);
+    }
+
+    [Fact]
     public void 无法判断进程存活时不按意外退出处理()
         => Assert.Null(InstallWatch.Failure(false, false, false, null, null, 60));
 }

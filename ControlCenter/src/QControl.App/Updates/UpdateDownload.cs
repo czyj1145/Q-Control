@@ -196,6 +196,9 @@ internal sealed class UpdateDownload
         // 同一版本已经在跑 / 已经下好：不重复起任务，直接把现状回给界面
         lock (_gate)
         {
+            // 安装进行中绝不能让下载把状态改走：装完/失败都靠 installing 态驱动，改掉即失联
+            if (_state == "installing")
+                return Fail("正在安装新版本，装完会自动重新打开控制中心；这里不能同时下载");
             if (string.Equals(_tag, latest.Tag, StringComparison.OrdinalIgnoreCase))
             {
                 if (_state is "probing" or "downloading" or "cancelling" or "verifying" or "ready")
@@ -280,6 +283,10 @@ internal sealed class UpdateDownload
             if (_state is "installing") return Reply();
             if (_file is not { Length: > 0 } f || _state is not "ready")
                 return Fail("还没下好安装包，先点「下载」");
+            // 上一个安装器进程还活着（例如超时后界面已放回可重试）：再起一个就会有两个
+            // 安装器同时写同一安装目录和事务。必须先等它结束或由用户在任务管理器结束它。
+            if (InstallerProcessAlive(f))
+                return Fail("上一次的安装程序仍在运行，请等它结束，或在任务管理器结束它后再试");
             file = f;
             tag = _tag ?? "";
             expected = _expectedSha;
@@ -467,6 +474,23 @@ internal sealed class UpdateDownload
             _state = "ready";
             _error = "安装失败：" + failure;
             Log("自动更新未完成，界面已恢复可重试：" + failure);
+        }
+    }
+
+    /// <summary>同名安装器进程是否还活着（只看当前安装包文件名；判断不了按“不在”处理，交给后续步骤）。</summary>
+    private static bool InstallerProcessAlive(string file)
+    {
+        try
+        {
+            var name = Path.GetFileNameWithoutExtension(file);
+            if (string.IsNullOrEmpty(name)) return false;
+            var procs = Process.GetProcessesByName(name);
+            try { return procs.Length > 0; }
+            finally { foreach (var p in procs) p.Dispose(); }
+        }
+        catch
+        {
+            return false;
         }
     }
 
