@@ -2146,8 +2146,11 @@ public partial class CoolView : UserControl
                 }
                 desc = sb.ToString();
                 confirmTitle = Loc.T("恢复风扇出厂（按原厂三档曲线）");
-                confirmBody = Loc.T("会把三档风扇曲线改成原厂 UserFan1/2/3 里的那三条（8 档温度 30…100°C）：\n")
-                    + desc + "\n"
+                var source = preview.Raw?["source"]?.GetValue<string>();
+                confirmBody = source == "profile"
+                    ? Loc.T("原厂注册表已读不到（可能已卸载），改用机型档案里记录的三档曲线（作者在参考机上从原厂注册表实测的原厂默认值）：\n")
+                    : Loc.T("会把三档风扇曲线改成原厂 UserFan1/2/3 里的那三条（8 档温度 30…100°C）：\n");
+                confirmBody += desc + "\n"
                     + Loc.T("同时把温度保护墙、转速下限 / 迟滞 / 写入间隔、跟随 / 固定模式")
                     + Loc.T("全部还原为出厂默认值；背光、显卡模式等其它设置不受影响。\n")
                     + Loc.T("只读原厂曲线，不写原厂注册表、不让原厂接管风扇。确定继续？");

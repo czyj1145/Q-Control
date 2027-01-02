@@ -95,8 +95,8 @@ internal static partial class PostHandlers
             "/api/fancurve/mode-curve" => FanModeCurve(req, st),
             "/api/fancurve/ack-switch" => Ok(st.Fan.AckSwitch()),
             // 原厂三档曲线：只读预览 + 导入（不写注册表、不碰原厂 daemon）
-            "/api/fancurve/oem-preview" => Ok(FanCurveModePresets.PreviewOem()),
-            "/api/fancurve/import-oem" => Ok(FanCurveModePresets.ImportOem(st.Model, st.Fan)),
+            "/api/fancurve/oem-preview" => Ok(FanCurveModePresets.PreviewOem(st.Current)),
+            "/api/fancurve/import-oem" => Ok(FanCurveModePresets.ImportOem(st.Model, st.Fan, st.Current)),
             // 把原厂三档曲线读回来（只读，不写注册表、不让原厂接管）
             "/api/hardware/refresh" => Ok(new JsonObject
             {

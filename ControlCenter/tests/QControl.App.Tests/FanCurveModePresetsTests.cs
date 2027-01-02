@@ -53,4 +53,56 @@ public sealed class FanCurveModePresetsTests : IDisposable
         }
         Assert.False(FanCurveModePresets.IsUsingFactoryCurves(model));
     }
+
+    // ============================================================ 档案兜底
+    // 现场：卸载原厂控制中心会清掉注册表键，UserFan1/2/3 没了 ⇒「恢复风扇出厂」没有来源。
+    // 兜底 = 机型档案 `fan.oem_userfan` 里作者实测的原厂默认曲线（UserFan 同格式串，键按档位名）。
+
+    private static JsonObject Nl5ProfileFan() => new()
+    {
+        ["office"] = "30,30,30,30,50,60,70,100;30,30,30,30,50,60,70,100",
+        ["game"] = "30,30,30,30,50,60,70,100;30,30,30,30,50,60,70,100",
+        ["beast"] = "40,40,40,55,75,92,100,100;40,40,40,55,75,92,100,100",
+        ["office_sys"] = "30,30,30,30,50,60,70,100",
+        ["game_sys"] = "30,30,30,30,50,60,70,100",
+        ["beast_sys"] = "40,40,40,55,75,92,100,100",
+    };
+
+    [Fact]
+    public void 档案兜底能按档位名解析出三档()
+    {
+        var r = FanCurveModePresets.PreviewFromProfile(Nl5ProfileFan());
+        Assert.NotNull(r);
+        Assert.True(r!["ok"]?.GetValue<bool>());
+        Assert.Equal("profile", r["source"]?.GetValue<string>());
+        Assert.Equal(3, r["available_modes"]?.GetValue<int>());
+        var modes = r["modes"]!.AsObject();
+        foreach (var mode in FanCurveEngine.ModeKeys)
+        {
+            var one = modes[mode]!.AsObject();
+            Assert.True(one["ok"]?.GetValue<bool>());
+            Assert.Equal(8, one["cpu"]!.AsArray().Count);
+            Assert.Equal(8, one["gpu"]!.AsArray().Count);
+            Assert.NotNull(one["sys"]);     // SYS 串非全 0 ⇒ 也解析出来了
+        }
+    }
+
+    [Fact]
+    public void 档案里全0的档跳过不影响其它档()
+    {
+        var fan = Nl5ProfileFan();
+        fan["beast"] = "0,0,0,0,0,0,0,0;0,0,0,0,0,0,0,0";
+        var r = FanCurveModePresets.PreviewFromProfile(fan);
+        Assert.NotNull(r);
+        Assert.Equal(2, r!["available_modes"]?.GetValue<int>());
+        Assert.False(r["modes"]!["beast"]!.AsObject()["ok"]?.GetValue<bool>());
+    }
+
+    [Fact]
+    public void 档案里没有任何可用档时兜底失败()
+    {
+        Assert.Null(FanCurveModePresets.PreviewFromProfile(new JsonObject()));
+        Assert.Null(FanCurveModePresets.PreviewFromProfile(
+            new JsonObject { ["office"] = "1,2;3", ["game"] = "x", ["beast_sys"] = "9,9" }));
+    }
 }

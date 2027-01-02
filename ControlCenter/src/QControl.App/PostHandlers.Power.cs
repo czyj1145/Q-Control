@@ -303,7 +303,7 @@ internal static partial class PostHandlers
         JsonObject? oem = null;
         if (on)
         {
-            try { oem = FanCurveModePresets.EnsureOemImportedOnEnable(st.Model, st.Fan); }
+            try { oem = FanCurveModePresets.EnsureOemImportedOnEnable(st.Model, st.Fan, st.Current); }
             catch (Exception e) { oem = new JsonObject { ["ok"] = false, ["error"] = e.Message }; }
         }
 

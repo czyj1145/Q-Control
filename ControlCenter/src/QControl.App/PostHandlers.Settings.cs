@@ -142,7 +142,7 @@ internal static partial class PostHandlers
         {
             try
             {
-                oemCurves = FanCurveModePresets.ImportOem(st.Model, st.Fan);
+                oemCurves = FanCurveModePresets.ImportOem(st.Model, st.Fan, st.Current);
                 r["oem_curves"] = oemCurves.DeepClone();
             }
             catch (Exception e)

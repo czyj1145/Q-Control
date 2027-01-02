@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Win32;
+using QControl.Core.Devices;
 using QControl.Core.FanCurve;
 using QControl.Core.Model;
 
@@ -25,20 +26,81 @@ internal static class FanCurveModePresets
     private static readonly string[] UserFanKeys = ["UserFan1", "UserFan2", "UserFan3"];
     private static readonly string[] SysFanKeys = ["UserFan1_SYS", "UserFan2_SYS", "UserFan3_SYS"];
 
-    /// <summary>只读：把原厂三档 UserFan 解析出来给界面预览（不写任何配置）。</summary>
-    public static JsonObject PreviewOem()
+    /// <summary>只读：把原厂三档 UserFan 解析出来给界面预览（不写任何配置）。
+    /// 注册表读不到 / 三档全空时，若机型档案（verified）记了 `fan.oem_userfan`（作者实测的
+    /// 原厂默认曲线），降级用档案那份兜底；都没有才报失败。</summary>
+    public static JsonObject PreviewOem(Device? device)
     {
-        using var key = Registry.LocalMachine.OpenSubKey(OemRegistryPath);
-        if (key is null)
-            return Fail("找不到原厂注册表 " + OemRegistryPath + "：可能已卸载原厂控制中心（键被一并清掉），或这台机器没有原厂曲线配置");
+        var (modes, okCount, registryError) = PreviewFromRegistry();
 
+        if (okCount > 0)
+            return new JsonObject
+            {
+                ["ok"] = true,
+                ["source"] = "registry",
+                ["registry_path"] = OemRegistryPath,
+                ["available_modes"] = okCount,
+                ["modes"] = modes,
+            };
+
+        // 注册表整棵没有 / 全空 ⇒ 档案兜底（2027-01-02：卸载原厂的用户也要能恢复出厂）
+        if (device is { Verified: true }
+            && device.Raw["fan"]?["oem_userfan"] is JsonObject oem)
+        {
+            var fromProfile = PreviewFromProfile(oem);
+            if (fromProfile is not null)
+            {
+                fromProfile["registry_error"] = registryError;
+                return fromProfile;
+            }
+        }
+
+        return Fail(registryError);
+    }
+
+    /// <summary>读原厂注册表解析三档。返回 (modes, 解析成功档数, 失败时的错误文案)。</summary>
+    private static (JsonObject Modes, int OkCount, string Error) PreviewFromRegistry()
+    {
+        RegistryKey? key;
+        try { key = Registry.LocalMachine.OpenSubKey(OemRegistryPath); }
+        catch (Exception e) { return (new JsonObject(), 0, "原厂注册表打不开：" + e.Message); }
+        if (key is null)
+            return (new JsonObject(), 0,
+                "找不到原厂注册表 " + OemRegistryPath + "：可能已卸载原厂控制中心（键被一并清掉），或这台机器没有原厂曲线配置");
+
+        using (key)
+        {
+            var modes = new JsonObject();
+            var okCount = 0;
+            for (var i = 0; i < FanCurveEngine.ModeKeys.Length; i++)
+            {
+                var mode = FanCurveEngine.ModeKeys[i];
+                var raw = Str(key, UserFanKeys[i]);
+                var sysRaw = Str(key, SysFanKeys[i]);
+                var one = ParseMode(raw, sysRaw);
+                one["userfan"] = raw;
+                one["userfan_sys"] = sysRaw;
+                modes[mode] = one;
+                if (one["ok"]?.GetValue<bool>() == true) okCount++;
+            }
+
+            if (okCount > 0) return (modes, okCount, "");
+            return (modes, 0, "原厂三档 UserFan 串都是空的或格式不对：先在原厂控制中心里设过自定义曲线再导入");
+        }
+    }
+
+    /// <summary>
+    /// 从机型档案的 `fan.oem_userfan`（作者实测的原厂三档默认曲线，UserFan 同格式串）解析预览。
+    /// 键按档位名写（office/game/beast + `档_sys`）；没有可用档返回 null。
+    /// </summary>
+    internal static JsonObject? PreviewFromProfile(JsonObject oemUserfan)
+    {
         var modes = new JsonObject();
         var okCount = 0;
-        for (var i = 0; i < FanCurveEngine.ModeKeys.Length; i++)
+        foreach (var mode in FanCurveEngine.ModeKeys)
         {
-            var mode = FanCurveEngine.ModeKeys[i];
-            var raw = Str(key, UserFanKeys[i]);
-            var sysRaw = Str(key, SysFanKeys[i]);
+            var raw = JStr(oemUserfan, mode);
+            var sysRaw = JStr(oemUserfan, mode + "_sys");
             var one = ParseMode(raw, sysRaw);
             one["userfan"] = raw;
             one["userfan_sys"] = sysRaw;
@@ -46,15 +108,13 @@ internal static class FanCurveModePresets
             if (one["ok"]?.GetValue<bool>() == true) okCount++;
         }
 
+        if (okCount == 0) return null;
         return new JsonObject
         {
-            ["ok"] = okCount > 0,
-            ["registry_path"] = OemRegistryPath,
+            ["ok"] = true,
+            ["source"] = "profile",
             ["available_modes"] = okCount,
             ["modes"] = modes,
-            ["error"] = okCount == 0
-                ? "原厂三档 UserFan 串都是空的或格式不对：先在原厂控制中心里设过自定义曲线再导入"
-                : null,
         };
     }
 
@@ -63,9 +123,9 @@ internal static class FanCurveModePresets
     /// （与已移除的 OemFanHandoff.SlotOf 一致）。只有解析成功且非全 0 的档才写；
     /// 缺档不凑 —— 没读到的档保持原样，绝不用别的档曲线顶上去。
     /// </summary>
-    public static JsonObject ImportOem(ModelStore model, FanCurveEngine fan)
+    public static JsonObject ImportOem(ModelStore model, FanCurveEngine fan, Device? device)
     {
-        var preview = PreviewOem();
+        var preview = PreviewOem(device);
         if (preview["ok"]?.GetValue<bool>() != true) return preview;
 
         var written = new JsonArray();
@@ -120,7 +180,7 @@ internal static class FanCurveModePresets
     /// 只在尚未导入过、且当前曲线仍是内置默认值时执行；用户改过的曲线不覆盖。
     /// 原厂注册表不存在 / 三档全 0 时返回失败对象，调用方照常开启（沿用当前默认曲线）。
     /// </summary>
-    public static JsonObject EnsureOemImportedOnEnable(ModelStore model, FanCurveEngine fan)
+    public static JsonObject EnsureOemImportedOnEnable(ModelStore model, FanCurveEngine fan, Device? device)
     {
         lock (model.SyncRoot)
         {
@@ -131,7 +191,7 @@ internal static class FanCurveModePresets
             if (!IsUsingFactoryCurves(model))
                 return new JsonObject { ["ok"] = false, ["skipped"] = true, ["reason"] = "当前曲线已被修改，保留用户曲线" };
         }
-        return ImportOem(model, fan);
+        return ImportOem(model, fan, device);
     }
 
     /// <summary>当前三档曲线与全局曲线是否都还是内置默认值（没有任何自定义改动）。</summary>
@@ -186,6 +246,9 @@ internal static class FanCurveModePresets
 
     private static string Str(RegistryKey key, string name)
         => key.GetValue(name, "") is { } v ? Convert.ToString(v, CultureInfo.InvariantCulture) ?? "" : "";
+
+    private static string JStr(JsonObject o, string name)
+        => o[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
 
     private static JsonObject Fail(string message) => new() { ["ok"] = false, ["error"] = message };
 }

@@ -636,6 +636,7 @@
     "覆盖": "Overwrite",
     "已把当前曲线应用到全部三档": "Applied the current curve to all three modes",
     "读原厂曲线失败，未做任何改动": "Failed to read vendor curves; nothing was changed",
+    "原厂注册表已读不到（可能已卸载），改用机型档案里记录的三档曲线（作者在参考机上从原厂注册表实测的原厂默认值）：\n": "The vendor registry is unavailable (possibly uninstalled); using the curves recorded in the device profile (vendor defaults measured from the registry on the reference machine):\n",
     "恢复风扇出厂（内置默认曲线）": "Restore factory fan defaults (built-in curves)",
     "原厂三档曲线读不到：": "Vendor three-mode curves are unavailable: ",
     "风扇参数仍会恢复出厂默认，但三档曲线只能回到内置默认曲线（不是原厂真值，三条形状相近）。": "Fan parameters will still be reset to factory defaults, but the three curves can only return to the built-in defaults (not the vendor originals; the three are similar in shape).",
