@@ -30,7 +30,7 @@ internal static class FanCurveModePresets
     {
         using var key = Registry.LocalMachine.OpenSubKey(OemRegistryPath);
         if (key is null)
-            return Fail("找不到原厂注册表 " + OemRegistryPath + "：这台机器没有原厂 NL5 控制中心的曲线配置");
+            return Fail("找不到原厂注册表 " + OemRegistryPath + "：可能已卸载原厂控制中心（键被一并清掉），或这台机器没有原厂曲线配置");
 
         var modes = new JsonObject();
         var okCount = 0;

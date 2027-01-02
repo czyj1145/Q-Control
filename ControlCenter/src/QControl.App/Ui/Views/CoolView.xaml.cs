@@ -2119,36 +2119,50 @@ public partial class CoolView : UserControl
         _busy = true;
         try
         {
-            // ① 只读预览：让用户看清原厂三档真值再决定，不静默覆盖
+            // ① 只读预览：让用户看清原厂三档真值再决定，不静默覆盖。
+            // ⚠️ 预览失败**不挡**恢复出厂（2027-01-02 用户反馈：卸载了原厂控制中心就点不动了）——
+            //    原厂注册表被卸载器清掉 / 从没设过自定义曲线时只是拿不到原厂真值，
+            //    后端 reset 本来就能把 fan 节回内置默认并如实上报 oem_curves 失败。
+            //    这时降级成「参数回默认 + 三档曲线回内置默认」的确认框，让用户知情后继续。
             var preview = await Task.Run(() => _api.Post("/api/fancurve/oem-preview", new JsonObject()));
-            if (!preview.Ok)
+            string desc;
+            string confirmTitle;
+            string confirmBody;
+            if (preview.Ok)
             {
-                Toast(preview.Why(Loc.T("读原厂曲线失败，未做任何改动")), false);
-                return;
-            }
-
-            var modes = preview.Raw?["modes"]?.AsObject();
-            var desc = new System.Text.StringBuilder();
-            if (modes is not null)
-            {
-                foreach (var m in Modes)
+                var modes = preview.Raw?["modes"]?.AsObject();
+                var sb = new System.Text.StringBuilder();
+                if (modes is not null)
                 {
-                    var one = modes[m.Key]?.AsObject();
-                    if (one is null) continue;
-                    var userfan = one["userfan"]?.GetValue<string>() ?? "";
-                    desc.Append("· ").Append(m.Label).Append("：")
-                        .Append(string.IsNullOrWhiteSpace(userfan) ? Loc.T("没配过（跳过）") : userfan)
-                        .Append('\n');
+                    foreach (var m in Modes)
+                    {
+                        var one = modes[m.Key]?.AsObject();
+                        if (one is null) continue;
+                        var userfan = one["userfan"]?.GetValue<string>() ?? "";
+                        sb.Append("· ").Append(m.Label).Append("：")
+                            .Append(string.IsNullOrWhiteSpace(userfan) ? Loc.T("没配过（跳过）") : userfan)
+                            .Append('\n');
+                    }
                 }
-            }
-
-            if (!await UiDialog.ConfirmAsync(this, Loc.T("恢复风扇出厂（按原厂三档曲线）"),
-                    Loc.T("会把三档风扇曲线改成原厂 UserFan1/2/3 里的那三条（8 档温度 30…100°C）：\n")
+                desc = sb.ToString();
+                confirmTitle = Loc.T("恢复风扇出厂（按原厂三档曲线）");
+                confirmBody = Loc.T("会把三档风扇曲线改成原厂 UserFan1/2/3 里的那三条（8 档温度 30…100°C）：\n")
                     + desc + "\n"
                     + Loc.T("同时把温度保护墙、转速下限 / 迟滞 / 写入间隔、跟随 / 固定模式")
                     + Loc.T("全部还原为出厂默认值；背光、显卡模式等其它设置不受影响。\n")
-                    + Loc.T("只读原厂曲线，不写原厂注册表、不让原厂接管风扇。确定继续？"),
-                    Loc.T("恢复出厂"), Loc.T("取消"), danger: true))
+                    + Loc.T("只读原厂曲线，不写原厂注册表、不让原厂接管风扇。确定继续？");
+            }
+            else
+            {
+                desc = preview.Why(Loc.T("原厂曲线读取失败"));
+                confirmTitle = Loc.T("恢复风扇出厂（内置默认曲线）");
+                confirmBody = Loc.T("原厂三档曲线读不到：") + desc + "\n\n"
+                    + Loc.T("风扇参数仍会恢复出厂默认，但三档曲线只能回到内置默认曲线（不是原厂真值，三条形状相近）。")
+                    + Loc.T("温度保护墙、转速下限 / 迟滞 / 写入间隔、跟随 / 固定模式照常还原为出厂默认值。\n")
+                    + Loc.T("确定继续？");
+            }
+
+            if (!await UiDialog.ConfirmAsync(this, confirmTitle, confirmBody, Loc.T("恢复出厂"), Loc.T("取消"), danger: true))
                 return;
 
             // ② 重置整节 fan 参数 + 由后端读原厂三档曲线写进档案（一次请求搞定）

@@ -636,6 +636,10 @@
     "覆盖": "Overwrite",
     "已把当前曲线应用到全部三档": "Applied the current curve to all three modes",
     "读原厂曲线失败，未做任何改动": "Failed to read vendor curves; nothing was changed",
+    "恢复风扇出厂（内置默认曲线）": "Restore factory fan defaults (built-in curves)",
+    "原厂三档曲线读不到：": "Vendor three-mode curves are unavailable: ",
+    "风扇参数仍会恢复出厂默认，但三档曲线只能回到内置默认曲线（不是原厂真值，三条形状相近）。": "Fan parameters will still be reset to factory defaults, but the three curves can only return to the built-in defaults (not the vendor originals; the three are similar in shape).",
+    "确定继续？": "Continue?",
     "没配过（跳过）": "Not configured (skipped)",
     "恢复风扇出厂（按原厂三档曲线）": "Restore factory fan curves (vendor three-mode curves)",
     "会把三档风扇曲线改成原厂 UserFan1/2/3 里的那三条（8 档温度 30…100°C）：\n": "Replaces the three fan curves with the vendor UserFan1/2/3 curves (8 points at 30…100°C):\n",
@@ -3938,7 +3942,12 @@
     "[ec] Windows ACPI {0} · {1} · 记录 {2} · 前后 5 秒内 EC 操作：{3}": "[ec] Windows ACPI {0} · {1} · record {2} · EC operations within ±5 s: {3}",
     "[ec] 最近 {0} 分钟内 ACPI 13 共 {1} 次（阈值 {2} 次）：停止风扇曲线写入并交回 EC 固件": "[ec] {1} ACPI 13 events in the last {0} min (threshold {2}): stopping fan curve writes and returning fans to EC firmware",
     "最近 {0} 分钟内 ACPI 13（EC 超时未响应）达到 {1} 次，已停止风扇接管并交回固件": "ACPI 13 (EC timeout) reached {1} events in the last {0} min; fan takeover stopped and fans returned to firmware",
-    "另一个安装程序正在运行，请等它结束后再试。": "Another installer is already running; please wait for it to finish and try again."
+    "另一个安装程序正在运行，请等它结束后再试。": "Another installer is already running; please wait for it to finish and try again.",
+    "控制中心长时间没有退出，已强制结束（风扇恢复代理会交回风扇后自行退出）": "Q-Control has been force-closed after failing to exit; the fan recovery agent will return fans to firmware and exit on its own",
+    "没有找到可结束的主进程（只剩风扇恢复代理，等它交回后自行退出）": "no main process left to kill (only the fan recovery agent remains; waiting for it to return fans and exit)",
+    "无法区分风扇恢复代理（": "cannot tell the fan recovery agent apart (",
+    "），改为按映像名结束": "killing by image name instead",
+    "请在任务管理器结束 QControl 后重试": "please end Q-Control in Task Manager and retry"
   },
   "keys": {
     "X0001": [
