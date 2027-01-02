@@ -2042,4 +2042,58 @@ public sealed class FanCurveConfigTests
         hw.AllowRelease.Set();
         await holder.WaitAsync(TimeSpan.FromSeconds(5));
     }
+
+    [Fact]
+    public async Task 开启自定义风扇等控制锁超时返回失败而不无限阻塞()
+    {
+        var hw = new GateHoldingHw();
+        using var engine = new FanCurveEngine(hw, GateModel(), () => 1000, _ => { });
+
+        // 反射拿控制锁占住（模拟"上一项风扇操作卡在 Stop 里"）
+        var lockField = typeof(FanCurveEngine).GetField("_lifecycleLock",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        var lifecycle = lockField.GetValue(engine)!;
+        var held = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        var holder = Task.Run(() =>
+        {
+            lock (lifecycle)
+            {
+                held.SetResult();
+                release.Task.Wait(TimeSpan.FromSeconds(30));
+            }
+        });
+        await held.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var r = engine.Start();
+        sw.Stop();
+
+        Assert.False(r["ok"]!.GetValue<bool>());
+        Assert.Contains("超时", r["error"]!.GetValue<string>());
+        Assert.InRange(sw.Elapsed.TotalSeconds, 1.5, 5.0);
+
+        release.SetResult();
+        await holder.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task 守护交回等写入闸超时如实抛出而不挂死守护线程()
+    {
+        var hw = new GateHoldingHw();
+        using var engine = new FanCurveEngine(hw, GateModel(), () => 1000, _ => { });
+
+        var holder = Task.Run(() => engine.ReleaseUnderGate());   // 占住 _hwGate 并卡在 ReleaseToEc 里
+        Assert.True(hw.ReleaseEntered.Wait(TimeSpan.FromSeconds(5)));
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var ex = Assert.Throws<InvalidOperationException>(() => engine.ReleaseUnderGate());
+        sw.Stop();
+
+        Assert.Contains("超时", ex.Message);
+        Assert.InRange(sw.Elapsed.TotalSeconds, 4.0, 9.0);
+
+        hw.AllowRelease.Set();
+        await holder.WaitAsync(TimeSpan.FromSeconds(5));
+    }
 }

@@ -166,9 +166,25 @@ public sealed partial class FanCurveEngine
     /// </param>
     public JsonObject Start(bool force = false)
     {
-        lock (_lifecycleLock)
+        // 与 Stop 同口径（2027-01）：控制锁最多等 2 秒。持锁方是 Stop（交回/写入最长十几秒）
+        // —— 等不到说明上一项风扇操作卡住了，开启请求不能跟着挂在 HTTP 线程上。
+        var lockTaken = false;
+        try
         {
-            if (Running) return new JsonObject { ["ok"] = true, ["running"] = true };
+            Monitor.TryEnter(_lifecycleLock, StopLifecycleWait, ref lockTaken);
+            if (!lockTaken)
+                return Fail("启动风扇超时：另一项风扇操作仍未结束（等了 2 秒没拿到控制锁）");
+            return StartCore(force);
+        }
+        finally
+        {
+            if (lockTaken) Monitor.Exit(_lifecycleLock);
+        }
+    }
+
+    private JsonObject StartCore(bool force)
+    {
+        if (Running) return new JsonObject { ["ok"] = true, ["running"] = true };
 
             // 总开关没开 ⇒ 拒绝。这是"默认交给固件"的唯一守门处：
             // 开机接管、自愈、设置页重开 EC 总闸、界面按钮全都走这里，
@@ -246,7 +262,6 @@ public sealed partial class FanCurveEngine
             };
             _thread.Start();
             return new JsonObject { ["ok"] = true, ["running"] = true };
-        }
     }
 
     /// <summary>
@@ -258,6 +273,21 @@ public sealed partial class FanCurveEngine
     /// </summary>
     private static readonly TimeSpan StopLifecycleWait = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan StopGateWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// 曲线线程之外的调用方（FN+1 热键 / 温控守护）的闸等待：最多等 <see cref="StopGateWait"/>，
+    /// 等不到就抛 —— 调用方的 catch 会回滚状态并留日志，而不是让热键 / 守护线程挂在 EC 写入上。
+    /// </summary>
+    private void EnterHwGateOrThrow()
+    {
+        var taken = false;
+        Monitor.TryEnter(_hwGate, StopGateWait, ref taken);
+        if (!taken)
+            throw new InvalidOperationException("等待风扇写入闸超时（上一次 EC 写入尚未返回）");
+    }
+
+    /// <summary>与 <see cref="EnterHwGateOrThrow"/> 配对的出门；必须在进门成功后的 finally 里调。</summary>
+    private void ExitHwGate() => Monitor.Exit(_hwGate);
 
     /// <summary>
     /// 停止曲线线程。`release=true` 时**把风扇交回 EC 固件**
@@ -439,7 +469,20 @@ public sealed partial class FanCurveEngine
     /// </summary>
     public void ReleaseUnderGate()
     {
-        lock (_hwGate) _hw.ReleaseToEc();
+        // 温控守护 / 自救线程调用（FanGuard.ReleaseToFirmware）：交回前那笔 EC 写入
+        // 卡死时，守护线程不能跟着挂死 —— 等不到闸就抛，调用方按"交回失败"记 last_rescue。
+        var taken = false;
+        try
+        {
+            Monitor.TryEnter(_hwGate, StopGateWait, ref taken);
+            if (!taken)
+                throw new InvalidOperationException("等待风扇写入闸超时（上一次 EC 写入尚未返回）");
+            _hw.ReleaseToEc();
+        }
+        finally
+        {
+            if (taken) Monitor.Exit(_hwGate);
+        }
     }
 
     /// <summary>
@@ -510,11 +553,13 @@ public sealed partial class FanCurveEngine
                 // 先立标志，再交回：Step 可能已经过了开头的 YieldHw 判断、正等着 _hwGate，
                 // 进闸时会再验一次 _ecHurricane，避免它的 SetFans 盖掉这次交回。
                 _ecHurricane = true;
-                lock (_hwGate)
+                EnterHwGateOrThrow();
+                try
                 {
                     if (_gen != gen0) { YieldHw = was; _ecHurricane = false; return; }
                     _hw.ReleaseToEc();
                 }
+                finally { ExitHwGate(); }
 
                 // 交回后引擎不再钉住任何 UFA：清掉缓存的转速与保护态，
                 // 界面据此知道当前不是软件曲线在调，退出 Fn+1 后也能立刻重写第一拍。
@@ -550,7 +595,8 @@ public sealed partial class FanCurveEngine
                     {
                         var known = _dutyBeforeMax ?? _dutyBeforeMaxGpu ?? _dutyBeforeMaxSys;
                         if (known is null) { ClearBeforeMax(); return; }
-                        lock (_hwGate)
+                        EnterHwGateOrThrow();
+                        try
                         {
                             if (_gen != gen0) { ClearBeforeMax(); return; }
                             _hw.SetFans(_dutyBeforeMax ?? known, _dutyBeforeMaxGpu ?? known, _dutyBeforeMaxSys);
@@ -558,6 +604,7 @@ public sealed partial class FanCurveEngine
                             LastDutyGpu = _dutyBeforeMaxGpu ?? known;
                             if (_dutyBeforeMaxSys is { } s0) LastDutySys = s0;
                         }
+                        finally { ExitHwGate(); }
                     }
                     else
                     {
@@ -565,7 +612,8 @@ public sealed partial class FanCurveEngine
                         if (prev is null) { ClearBeforeMax(); return; }
                         var cpuBack = _dutyBeforeMax ?? prev;
                         var gpuBack = _dutyBeforeMaxGpu ?? prev;
-                        lock (_hwGate)
+                        EnterHwGateOrThrow();
+                        try
                         {
                             if (_gen != gen0) { ClearBeforeMax(); return; }
                             _hw.SetFans(cpuBack, gpuBack, _dutyBeforeMaxSys);
@@ -573,6 +621,7 @@ public sealed partial class FanCurveEngine
                             LastDutyGpu = gpuBack;
                             if (_dutyBeforeMaxSys is { } s1) LastDutySys = s1;
                         }
+                        finally { ExitHwGate(); }
                     }
                     _lastWrite = _now();
                 }
