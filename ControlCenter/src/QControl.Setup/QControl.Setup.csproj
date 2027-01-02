@@ -97,6 +97,8 @@
     <Compile Include="..\Shared\InstallStatus.cs" Link="Shared\InstallStatus.cs" />
     <!-- 安装器进程间互斥：挡住自动更新与手动向导同时动一个安装目录。 -->
     <Compile Include="..\Shared\InstallGuard.cs" Link="Shared\InstallGuard.cs" />
+    <!-- 强杀无响应实例时把风扇恢复代理从名单里挑出来（与主程序共用同一份判断）。 -->
+    <Compile Include="..\Shared\InstallerProcessFilter.cs" Link="Shared\InstallerProcessFilter.cs" />
     <!-- 安装器界面语言（net48 不能引用 Core，用共享的轻量词典；自动按系统语言选中/英）。 -->
     <Compile Include="..\Shared\UiLoc.cs" Link="Shared\UiLoc.cs" />
     <!-- 词典数据由 scripts/gen-uiloc-data.py 生成（压缩资源，避免 UTF-16 字面量进程序集）。 -->
@@ -118,6 +120,7 @@
     <Reference Include="System.IO.Compression.FileSystem" /> <!-- ExtractToFile -->
     <Reference Include="System.Net.Http" />                  <!-- 下载 .NET 桌面运行时 -->
     <Reference Include="System.ServiceProcess" />            <!-- 启动 PawnIO 驱动服务 / 查询原厂 OSD 服务 -->
+    <Reference Include="System.Management" />                <!-- 强杀无响应实例前按命令行区分风扇恢复代理 -->
     <Reference Include="Microsoft.CSharp" />                 <!-- 改原厂计划任务停用/启用走 Schedule.Service COM -->
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>

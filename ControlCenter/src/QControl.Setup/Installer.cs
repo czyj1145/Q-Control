@@ -1248,13 +1248,19 @@ internal static class Installer
     /// <summary>
     /// 让正在运行的控制中心**自己**退出。
     ///
-    /// ⚠️ 绝不用 `taskkill /F`：那会跳过 on_quit，风扇就留在手动占空比上一直转
-    ///    （EC 拿到非零 UFA 会一直照那个值转，只有重启/睡眠才能回去）。
-    ///    所以这里只发 `/api/app/quit`，让程序自己把风扇交回去。
+    /// ⚠️ 优先用 `/api/app/quit` 让程序自己把风扇交回去 —— `taskkill /F` 会跳过 on_quit。
+    /// 但用户机器上确实存在「请求退出也不退」的僵死实例（2027-01-02：v0.5.2 更新下载
+    /// 无限递归把栈打爆，进程半僵，任务管理器强杀成了唯一的路）。对这种实例等下去只是
+    /// 把安装卡死，所以等满 <paramref name="wait"/> 仍没退时**自动升级为强制结束**：
     ///
-    /// 返回 false 时 <paramref name="reason"/> 说明原因：
-    ///   · 主程序明确拒绝退出（`ok:false`，例如风扇没交回固件被拦下）—— 不空等，直接返回；
-    ///   · 请求没发出去（端口变了）或等满 <paramref name="wait"/> 仍没退。
+    /// · 只按 PID 杀主实例，风扇恢复代理留在名单外 —— 主进程一死，它会把风扇交回
+    ///   EC 固件再自行退出（v0.3.5 起常驻，兜底正是为这一刻准备的）；
+    /// · 区分不了代理时按映像名全杀：风扇可能停在最后转速，新版启动会按租约恢复，
+    ///   比让安装永远卡死强；
+    /// · 明确拒绝退出的（`ok:false`，如交回风扇失败被拦下）仍然不杀，如实报原因 ——
+    ///   那是活着的程序在说「现在不能退」，杀了风扇就没人管。
+    ///
+    /// 返回 false 时 <paramref name="reason"/> 说明原因。
     /// </summary>
     public static bool StopRunning(TimeSpan wait) => StopRunning(wait, out _);
 
@@ -1290,9 +1296,65 @@ internal static class Installer
             Thread.Sleep(250);
         }
         if (!AnyRunning()) return true;
-        reason = UiLoc.T($"等了 {wait.TotalSeconds:F0} 秒控制中心还没有退出");
+
+        // 等满仍没退：能走到这里的都是「请求送达了却退不动」或「请求都送不到」的僵死实例。
+        ForceKillStale();
+
+        // 主进程被杀后风扇恢复代理要交回风扇再退出，多给它一点时间。
+        deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (!AnyRunning()) return true;
+            Thread.Sleep(250);
+        }
+
+        reason = UiLoc.T($"等了 {wait.TotalSeconds:F0} 秒控制中心还没有退出，自动结束也没有成功；"
+                         + UiLoc.T("请在任务管理器结束 QControl 后重试"));
         Log.Warn(reason);
         return false;
+    }
+
+    /// <summary>
+    /// 强制结束无响应的主实例。按 PID 精确杀（WMI 查命令行区分代理）；WMI 不可用时
+    /// 退回按映像名全杀 —— 宁可让新版启动后再恢复风扇，也不能让僵进程永远挡着安装。
+    /// </summary>
+    private static void ForceKillStale()
+    {
+        var exeName = Path.GetFileName(SetupOptions.MainExe);
+        try
+        {
+            var targets = InstallerProcessFilter.KillTargets(QueryProcesses(exeName));
+            if (targets.Count == 0)
+            {
+                Log.Warn(UiLoc.T("没有找到可结束的主进程（只剩风扇恢复代理，等它交回后自行退出）"));
+                return;
+            }
+            foreach (var pid in targets)
+                RunHidden("taskkill.exe", $"/F /PID {pid}", 10000);
+            Log.Warn(UiLoc.T("控制中心长时间没有退出，已强制结束（风扇恢复代理会交回风扇后自行退出）"));
+        }
+        catch (Exception ex)
+        {
+            // 查不了命令行（WMI 受损等）：退回按映像名全杀，代理的兜底交给新版启动恢复
+            Log.Warn(UiLoc.T("无法区分风扇恢复代理（") + ex.Message + UiLoc.T("），改为按映像名结束"));
+            RunHidden("taskkill.exe", $"/F /IM {exeName}", 10000);
+        }
+    }
+
+    /// <summary>列出同名实例的 (pid, 命令行)。命令行读不到时为 null（会按主实例处理）。</summary>
+    private static IReadOnlyList<(int Pid, string? CommandLine)> QueryProcesses(string exeName)
+    {
+        var result = new List<(int, string?)>();
+        using var searcher = new System.Management.ManagementObjectSearcher(
+            "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = \"" + exeName + "\"");
+        foreach (var o in searcher.Get())
+        {
+            using var mo = o;
+            var pid = Convert.ToInt32(mo["ProcessId"], System.Globalization.CultureInfo.InvariantCulture);
+            var cmd = mo["CommandLine"] as string;
+            result.Add((pid, cmd));
+        }
+        return result;
     }
 
     /// <summary>`/api/app/quit` 的响应是不是「明确拒绝退出」：只认 ok:false，并把 error 原文取出来。</summary>

@@ -20,12 +20,26 @@ public class InstallGuardTests
     [Fact]
     public async Task 持有期间其他线程拿不到()
     {
-        using var guard = InstallGuard.TryAcquire();
-        Assert.NotNull(guard);
+        // 全程放在线程池线程上做：命名互斥的所有权按线程计，xUnit 给测试方法用的
+        // 专用线程可能恰好被 Task.Run 复用，导致“换线程”的前提不成立。
+        var acquired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowRelease = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        // 命名互斥对同一线程可重入，必须换线程才能模拟“另一个进程”
+        var holder = Task.Run(() =>
+        {
+            var g = InstallGuard.TryAcquire();
+            acquired.SetResult(g is not null);
+            allowRelease.Task.Wait(30_000);
+            g?.Dispose();
+        });
+
+        Assert.True(await acquired.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+
         var second = await Task.Run(() => InstallGuard.TryAcquire()).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Null(second);
+
+        allowRelease.SetResult(true);
+        await holder.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     [Fact]
