@@ -1924,4 +1924,99 @@ public sealed class FanCurveConfigTests
         fan["curve_enabled"] = false;
         Assert.False(engine.CurveEnabled);
     }
+
+    // ================================================================ 停止等待超时（2027-01）
+
+    /// <summary>
+    /// 假硬件：`ReleaseToEc` 卡住直到放行，用来复现“交回那一笔在 WMI 里不返回”。
+    /// </summary>
+    private sealed class GateHoldingHw : IFanHardware
+    {
+        public readonly ManualResetEventSlim ReleaseEntered = new(false);
+        public readonly ManualResetEventSlim AllowRelease = new(false);
+
+        public bool WritesEnabled => true;
+        public bool WritesAllowed => true;
+        public bool AdminOk => true;
+        public string? AdminHint => null;
+        public int? DutyApplied { get; private set; } = 50;
+
+        public void SetFans(int? cpu, int? gpu, int? sys = null)
+        {
+            if (cpu is not null) DutyApplied = cpu;
+        }
+
+        public void ReleaseToEc()
+        {
+            ReleaseEntered.Set();
+            AllowRelease.Wait(TimeSpan.FromSeconds(30));
+            DutyApplied = null;
+        }
+
+        public (double? Cpu, double? Gpu) Temps(TimeSpan maxAge) => (60, 55);
+    }
+
+    private static ModelStore GateModel()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "cc-fan-gate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var model = new ModelStore(Path.Combine(dir, "model.json"));
+        model.Presets["fan"] = new JsonObject
+        {
+            ["curve"] = new JsonArray(
+                new JsonObject { ["t"] = 50, ["d"] = 40 },
+                new JsonObject { ["t"] = 70, ["d"] = 75 }),
+            ["min_duty"] = 30,
+            ["max_duty"] = 100,
+            ["hysteresis"] = 2.0,
+            ["min_interval"] = 6.0,
+            ["temp_wall"] = 95,
+            ["curve_enabled"] = true,
+        };
+        return model;
+    }
+
+    [Fact]
+    public async Task Stop等写入闸超时如实报交回失败而不无限等()
+    {
+        var hw = new GateHoldingHw();
+        using var engine = new FanCurveEngine(hw, GateModel(), () => 1000, _ => { });
+
+        var holder = Task.Run(() => engine.ReleaseUnderGate());   // 占住 _hwGate 并卡在 ReleaseToEc 里
+        Assert.True(hw.ReleaseEntered.Wait(TimeSpan.FromSeconds(5)));
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var r = engine.Stop(release: true);
+        sw.Stop();
+
+        Assert.True(r["ok"]!.GetValue<bool>());
+        Assert.False(r["released"]!.GetValue<bool>());
+        Assert.Contains("超时", r["last_error"]!.GetValue<string>());
+        Assert.InRange(sw.Elapsed.TotalSeconds, 4.0, 9.0);
+
+        hw.AllowRelease.Set();
+        await holder.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Stop等控制锁超时返回失败而不无限阻塞()
+    {
+        var hw = new GateHoldingHw();
+        using var engine = new FanCurveEngine(hw, GateModel(), () => 1000, _ => { });
+
+        var first = Task.Run(() => engine.Stop(release: true));   // 持着控制锁卡在 ReleaseToEc
+        Assert.True(hw.ReleaseEntered.Wait(TimeSpan.FromSeconds(5)));
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var second = engine.Stop(release: true);
+        sw.Stop();
+
+        Assert.False(second["ok"]!.GetValue<bool>());
+        Assert.False(second["released"]!.GetValue<bool>());
+        Assert.Contains("控制锁", second["last_error"]!.GetValue<string>());
+        Assert.InRange(sw.Elapsed.TotalSeconds, 1.5, 5.0);
+
+        hw.AllowRelease.Set();
+        await first.WaitAsync(TimeSpan.FromSeconds(10));
+    }
 }

@@ -168,18 +168,54 @@ internal static partial class PostHandlers
     /// </summary>
     private static ApiResponse Quit(AppState st, Action requestQuit)
     {
-        var released = st.Fan.Stop(release: true);
-        for (var attempt = 0; attempt < 3 && ReleaseFailed(released); attempt++)
+        // 交回重试有总时限（2027-01）：Fan.Stop 自身已对锁带超时，但 WMI 卡住等极端情况
+        // 仍可能让一笔调用很久不返回；退出请求不能挂死，到点如实回 ok:false + 原因，
+        // 让安装器（/api/app/quit 调用方）知道是被拦下而不是端口不通。
+        const int budgetMs = 10_000;
+        var started = Environment.TickCount64;
+        JsonObject? released = null;
+        for (var attempt = 0; attempt < 4; attempt++)
         {
-            Thread.Sleep(400);
-            released = st.Fan.Stop(release: true);
+            if (attempt > 0) Thread.Sleep(400);
+            var remaining = budgetMs - (int)(Environment.TickCount64 - started);
+            if (remaining <= 0) break;
+
+            try
+            {
+                var call = Task.Run(() => st.Fan.Stop(release: true));
+                if (!call.Wait(remaining))
+                {
+                    Console.Error.WriteLine(Loc.T("[fan] 退出被拦下：交回风扇超过时限仍未返回（") + budgetMs + " ms）");
+                    TryStartFanInBackground(st);
+                    return Ok(new JsonObject
+                    {
+                        ["ok"] = false,
+                        ["error"] = "风扇没能及时交回固件（超过 " + budgetMs / 1000 + " 秒）：现在退出，风扇可能停在最后一次写入的转速上。"
+                                    + "程序继续运行；请稍后再试一次，若仍不行请重启电脑。",
+                        ["released"] = false,
+                        ["stuck"] = true,
+                        ["timeout"] = true,
+                    });
+                }
+                released = call.Result;
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine(Loc.T("[fan] 退出交回异常：") + e.Message);
+                released = new JsonObject { ["ok"] = false, ["released"] = false, ["last_error"] = e.Message };
+            }
+
+            if (!ReleaseFailed(released)) break;
+            if (attempt < 3 && budgetMs - (int)(Environment.TickCount64 - started) > 0)
+                continue;
+            break;
         }
 
-        if (ReleaseFailed(released))
+        if (released is null || ReleaseFailed(released))
         {
-            var why = released["last_error"]?.GetValue<string>() ?? "写入被拒";
+            var why = released?["last_error"]?.GetValue<string>() ?? "写入被拒";
             // 曲线接回来：钉在最后一次 UFA 上比"跟着温度走"危险得多。
-            try { st.Fan.Start(); } catch { /* 接不回来就只能维持现状，照实报错 */ }
+            TryStartFanInBackground(st);
 
             Console.Error.WriteLine(Loc.T("[fan] 退出被拦下：风扇交回固件失败（") + why + Loc.T("），进程继续运行。"));
             return Ok(new JsonObject
@@ -188,7 +224,7 @@ internal static partial class PostHandlers
                 ["error"] = "风扇没能交回固件（" + why + "）：现在退出，风扇会一直停在最后一次写入的转速上。"
                             + "程序已继续运行并重新接管风扇曲线；请稍后在托盘图标上再退出一次，"
                             + "若原厂控制中心正在运行请先让它退出。",
-                ["released"] = released["released"]?.DeepClone(),
+                ["released"] = released?["released"]?.DeepClone() ?? false,
                 ["stuck"] = true,
             });
         }
@@ -200,6 +236,24 @@ internal static partial class PostHandlers
             ["released"] = released["released"]?.DeepClone(),
             ["stuck"] = released["stuck"]?.DeepClone(),
         });
+    }
+
+    /// <summary>
+    /// 拒绝退出后把风扇重新接管回来。不能同步阻塞在 Start 上：如果上一次 Stop 卡在锁里没返回，
+    /// 这里再同步等会把这个 HTTP 线程也挂住 —— 放后台，锁放开后会自动接上。
+    /// </summary>
+    private static void TryStartFanInBackground(AppState st)
+    {
+        try
+        {
+            var t = Task.Run(() => st.Fan.Start());
+            if (!t.Wait(2000))
+                Console.Error.WriteLine(Loc.T("[fan] 重新接管风扇仍在等待（已转后台）"));
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine(Loc.T("[fan] 重新接管风扇失败：") + e.Message);
+        }
     }
 
     /// <summary>`released == false` = 交回这一笔真的发了但被拒（null = 本来就不用交回）。</summary>

@@ -230,16 +230,45 @@ public sealed partial class FanCurveEngine
     }
 
     /// <summary>
+    /// Stop 等锁的上限：正常停/启是毫秒级；超过这个时间说明有另一项风扇操作卡住
+    /// （常见是上一次 EC 写入在 WMI 里不返回）。宁可如实报「没交回、别退出」，
+    /// 也不能让退出请求 / 安装器的 `/api/app/quit` 永远挂在线程锁上。
+    /// 闸等待取 5 秒：给"关闭时那笔写入还在路上"的竞态留足落地时间（常见秒级往返），
+    /// 又不至于把退出请求拖过退出总时限。
+    /// </summary>
+    private static readonly TimeSpan StopLifecycleWait = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan StopGateWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>
     /// 停止曲线线程。`release=true` 时**把风扇交回 EC 固件**
     /// （`0x0206=0` + 三路 UFA=`0xFF`，见 <see cref="EcHal.ReleaseToEc"/> 的实测数据）。
     ///
     /// 返回的 `released` 是"真交回成功没有"：null = 本来就没写过 UFA、不需要交回，
     /// false = 交了但被拒（EC 仍钉在上一个值上，`stuck` 为 true）。
+    ///
+    /// ⚠️ 两把锁都带超时（2027-01）：`_lifecycleLock` 2 秒、`_hwGate` 5 秒；
+    ///    等不到就返回 ok:false / released:false 并写清 last_error —— 调用方（退出接口）
+    ///    据此拒绝退出并报原因，而不是无限期卡死。
     /// </summary>
     public JsonObject Stop(bool release = true)
     {
-        lock (_lifecycleLock)
+        var lockTaken = false;
+        try
         {
+            Monitor.TryEnter(_lifecycleLock, StopLifecycleWait, ref lockTaken);
+            if (!lockTaken)
+            {
+                LastError = "停止风扇超时：另一项风扇操作仍未结束（等了 2 秒没拿到控制锁）";
+                return new JsonObject
+                {
+                    ["ok"] = false,
+                    ["running"] = Running,
+                    ["released"] = false,
+                    ["stuck"] = true,
+                    ["last_error"] = LastError,
+                };
+            }
+
             Running = false;
             _stop = true;
             // 先换掉代际号：还卡在 Step 里的旧一轮下一处 StillOwner 立刻失败，
@@ -277,23 +306,31 @@ public sealed partial class FanCurveEngine
             //    （退出程序 / `/api/app/quit` 走的正是这条，最坏结果是风扇一直停在曲线值上）。
             if (release)
             {
+                var gateTaken = false;
                 try
                 {
                     // 闸内交回：等那条可能还卡在 SetFans 里的旧写入彻底完成，
-                    // 交回值永远是最后落地的那一笔。
-                    lock (_hwGate)
+                    // 交回值永远是最后落地的那一笔。等不到就别硬等（见 StopGateWait）。
+                    Monitor.TryEnter(_hwGate, StopGateWait, ref gateTaken);
+                    if (!gateTaken)
                     {
-                        if (_hw.DutyApplied is not null)
-                        {
-                            _hw.ReleaseToEc();
-                            released = true;
-                        }
+                        released = false;
+                        err = "等待风扇写入闸超时（上一次 EC 写入尚未返回）";
+                    }
+                    else if (_hw.DutyApplied is not null)
+                    {
+                        _hw.ReleaseToEc();
+                        released = true;
                     }
                 }
                 catch (Exception e)
                 {
                     released = false;
                     err = e.Message.Length > 0 ? e.Message : "写入被拒";
+                }
+                finally
+                {
+                    if (gateTaken) Monitor.Exit(_hwGate);
                 }
             }
 
@@ -303,7 +340,9 @@ public sealed partial class FanCurveEngine
             _noTempSince = null;
             _tempFailSafe = false;
             var stuck = hadManual && released is false;
-            LastError = stuck ? $"交回固件失败（风扇停在原值）：{err}" : null;
+            LastError = released is false
+                ? (hadManual ? $"交回固件失败（风扇停在原值）：{err}" : $"交回固件失败：{err}")
+                : null;
 
             return new JsonObject
             {
@@ -313,6 +352,10 @@ public sealed partial class FanCurveEngine
                 ["stuck"] = stuck,
                 ["last_error"] = LastError,
             };
+        }
+        finally
+        {
+            if (lockTaken) Monitor.Exit(_lifecycleLock);
         }
     }
 
