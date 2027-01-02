@@ -14,6 +14,7 @@ using QControl.App.Osd;
 using QControl.App.Ui;
 using QControl.Core.Model;
 using QControl.Core.Power;
+using QControl.Core.Sensors;
 using QControl.Hal.Ec;
 using QControl.Hal.Nvml;
 using QControl.Hal.Sensors;
@@ -167,8 +168,21 @@ public sealed partial class AppState : IDisposable
     /// </summary>
     private const int SampleIntervalAcMs = 500;
 
+    /// <summary>
+    /// 整机 CPU / GPU 持续高占用时的采样间隔（插电）。
+    ///
+    /// 满载时把 2 Hz 收到 1 Hz：本程序每拍要读 EC + 传感器，满负载下这些工作本身也在跟
+    /// 游戏 / 渲染抢 CPU；降到 1 Hz 后占用减半，而温度、历史曲线、风扇曲线（容忍 10 秒）
+    /// 仍保持 1 秒粒度。界面此时同样降到 1 秒刷新，两边节拍对齐。
+    /// 判定带迟滞（<see cref="LoadCadencePolicy"/>），单拍尖峰不会切档。
+    /// </summary>
+    private const int HighLoadSampleIntervalAcMs = 1000;
+
     /// <summary>电池上的采样间隔。见 <see cref="SampleIntervalAcMs"/>。</summary>
     private const int SampleIntervalBattMs = 2000;
+
+    /// <summary>整机负载判定（每拍喂一次 CPU/GPU 占用）。</summary>
+    private readonly LoadCadencePolicy _loadCadence = new();
 
     /// <summary>
     /// 当前是否靠电池供电（`battery.plugged` 取反）。由采样线程每拍刷新，
@@ -1117,7 +1131,9 @@ public sealed partial class AppState : IDisposable
                 {
                     IsBackground = true,
                     Name = "sampler",
-                    Priority = ThreadPriority.BelowNormal,
+                    // 采样是界面 / 历史 / 温控 / 防护共用的时钟：必须比普通线程更早拿到时间片，
+                    // 否则满载时温度快照过期会让风扇曲线退回固件控制（见 ProcessScheduling）。
+                    Priority = ThreadPriority.AboveNormal,
                 };
                 _sampler = revived;
                 revived.Start();
@@ -1164,8 +1180,10 @@ public sealed partial class AppState : IDisposable
                 {
                     IsBackground = true,
                     Name = "sampler",
-                    // 采样会读 EC（含 0.45s 人为节流），给点余量但别和 UI 抢
-                    Priority = ThreadPriority.BelowNormal,
+                    // 采样会读 EC（含 0.45s 人为节流），但它是温控 / 防护 / 界面的唯一时钟：
+                    // 原来放 BelowNormal，满载时会被普通线程饿住（温度快照过期、风扇退回固件、
+                    // 界面挂「数据未更新」）。进程整体已抬到 High，这里再高一级保证节拍。
+                    Priority = ThreadPriority.AboveNormal,
                 };
                 _sampler.Start();
             }
@@ -1173,7 +1191,12 @@ public sealed partial class AppState : IDisposable
             // 采样线程看门狗：线程**死掉**就重新拉起来，见 SamplerWatchdog。
             if (_samplerWatch is not { IsAlive: true })
             {
-                _samplerWatch = new Thread(SamplerWatchdog) { IsBackground = true, Name = "sampler-watch" };
+                _samplerWatch = new Thread(SamplerWatchdog)
+                {
+                    IsBackground = true,
+                    Name = "sampler-watch",
+                    Priority = ThreadPriority.AboveNormal,
+                };
                 _samplerWatch.Start();
             }
         }
@@ -1249,6 +1272,10 @@ public sealed partial class AppState : IDisposable
                 // 历史点借 coreReady 在 EC 到位后立刻记，不等后面慢速展示段。
                 var snap = Status(full, s => historyMs = AppendHistory(s));
                 _frame = new SnapshotFrame(snap, full, started);
+                // 整机负载判定：持续高占用时下一拍拉长采样间隔，并暂缓会抢资源的周期维护
+                // （见 HighLoadSampleIntervalAcMs 与下面的 MemTrim / GcWatchdog）。
+                _loadCadence.Observe(Num((snap["cpu"] as JsonObject)?["usage"]),
+                    Num((snap["gpu"] as JsonObject)?["usage"]));
                 // HTTP 并发复用期结束后释放额外的全量树。采样线程不等待正在生成快照的请求。
                 if (!full && Volatile.Read(ref _demandFrame) != null && Monitor.TryEnter(_demandLock))
                 {
@@ -1358,13 +1385,16 @@ public sealed partial class AppState : IDisposable
             // ⚠️ 启动前 3 分钟不动手：那会儿正在预热（硬件档案 / EC / 传感器），
             //    换出去马上又被拉回来，白付缺页。
             // ⚠️ TrimAsync 内部丢线程池，这一拍不会被 GC 卡住。
-            if (_tick % 60 == 0 && (DateTime.Now - _startedAt).TotalMinutes >= 3)
+            // ⚠️ 整机持续高占用（游戏 / 渲染 / 烤机）期间不做：工作集换出后马上又缺页拉回，
+            //    还会带一轮阻塞回收，在满载时就是给正在跑的程序添卡顿；等负载回落再补。
+            if (!_loadCadence.HighLoad && _tick % 60 == 0 && (DateTime.Now - _startedAt).TotalMinutes >= 3)
             {
                 try { if (MemTrim.IdleDue) MemTrim.TrimAsync("空闲"); } catch { /* 不许影响采样 */ }
             }
 
             // 托盘态提前回收短命对象。全堆检查仍每 30 拍一次，工作集修剪独立计时。
-            if (_tick % 15 == 0 && (DateTime.Now - _startedAt).TotalSeconds >= 15)
+            // 高占用期间同样暂缓：满堆回收会阻塞采样与界面，负载回落后下一拍自然补上。
+            if (!_loadCadence.HighLoad && _tick % 15 == 0 && (DateTime.Now - _startedAt).TotalSeconds >= 15)
             {
                 try { GcWatchdog.Check(_tick % 30 == 0, !full); } catch { /* 不许影响采样 */ }
             }
@@ -1387,7 +1417,9 @@ public sealed partial class AppState : IDisposable
             Interlocked.Add(ref _allocSum, allocNow - allocStart);
             Interlocked.Increment(ref _allocTicks);
 
-            var interval = _onBattery ? SampleIntervalBattMs : SampleIntervalAcMs;
+            var interval = _onBattery
+                ? SampleIntervalBattMs
+                : (_loadCadence.HighLoad ? HighLoadSampleIntervalAcMs : SampleIntervalAcMs);
             var spent = Environment.TickCount64 - started;
             (full ? _fullTimings : _leanTimings).Add(Stopwatch.GetElapsedTime(timingStart).TotalMilliseconds,
                 historyMs, interval);

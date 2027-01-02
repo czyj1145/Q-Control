@@ -11,6 +11,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using QControl.App.Http.Contract;
 using QControl.App.Ui.Views;
+using QControl.Core.Sensors;
 using QControl.Core.Window;
 using QControl.Shared;
 
@@ -140,6 +141,24 @@ public partial class MainWindow : Window
 
     /// <summary>上一次刷新走完的时刻（`TickCount64`）。自救巡查用它判"刷新停了多久"，见 <see cref="SelfHealTick"/>。</summary>
     private long _lastTickAt = Environment.TickCount64;
+
+    /// <summary>
+    /// 整机 CPU / GPU 持续高占用时的刷新间隔（见 <see cref="LoadCadencePolicy"/>）。
+    ///
+    /// 满载时（游戏 / 渲染）把 0.5 秒一刷放到 1 秒：每次刷新都要走管道取帧、更新整页控件、
+    /// 让 WPF 重绘，满载时这些工作既和别的程序抢 CPU，也会和 GPU 满载的渲染抢时间片。
+    /// 1 秒一刷读数依然跟手，占用直接减半；负载回落后自动回到 0.5 秒。
+    /// </summary>
+    private static readonly TimeSpan HighLoadTick = TimeSpan.FromMilliseconds(1000);
+
+    /// <summary>高负载节拍判定（喂的是快照里的整机 CPU / GPU 占用）。</summary>
+    private readonly LoadCadencePolicy _cadence = new();
+
+    /// <summary>上一次读系统主题（注册表）的时刻（`TickCount64`）。自动跟随模式每拍都读一次太频繁，3 秒一次足够。</summary>
+    private long _lastThemePollAt = Environment.TickCount64 - 3000;
+
+    /// <summary>本窗口句柄（判遮挡用；首次需要时取）。</summary>
+    private IntPtr _hwnd;
 
     /// <summary>连续跳过了多少拍刷新（窗口被判为没人看），见 <see cref="OnTick"/> 的早退分支。</summary>
     private int _skippedTicks;
@@ -754,9 +773,26 @@ public partial class MainWindow : Window
         if (status is not null) MarkFirstData(partial: _api.LastWasPartial);
         else if (!_api.HasState) MarkFirstData(hasData: false);
 
-        // auto 模式下才真的读注册表；其它模式这行什么都不做
+        // 高负载自适应节拍：整机 CPU / GPU 持续吃满时把刷新放到 1 秒，回落后收回 0.5 秒。
+        // 只在首帧已出之后接管定时器间隔 —— 预热期的 150 ms 探针由 MarkFirstData 管。
+        if (status is not null)
+        {
+            _cadence.Observe(status.Cpu?.Usage, status.Gpu?.Usage);
+            if (_firstData)
+            {
+                var want = _cadence.HighLoad ? HighLoadTick : IdleTick;
+                if (_timer.Interval != want) _timer.Interval = want;
+            }
+        }
+
+        // auto 模式下才真的读注册表；其它模式这行什么都不做。
+        // 注册表轮询按 3 秒节流：跟随系统主题的变化晚两秒感知没有体感差异，不必每拍都读。
         UiHeartbeat.Step(Loc.T("刷新:主题"));
-        UiTheme.PollSystem();
+        if (Environment.TickCount64 - _lastThemePollAt >= 3000)
+        {
+            _lastThemePollAt = Environment.TickCount64;
+            UiTheme.PollSystem();
+        }
         UiHeartbeat.Step(Loc.T("刷新:引导窗"));
         SyncGuideWindow(frame.ShowGuide);
 
@@ -790,7 +826,16 @@ public partial class MainWindow : Window
     /// 这时即使窗口状态还写着最小化也照刷 —— 那正是 2026-12-13 用户报的那个形态：
     /// 「窗口能拖能最小化、标题正常，页面却永远停在读取中…、点什么都没反应」。
     /// </summary>
-    private bool Watched() => WindowState != WindowState.Minimized || IsActive;
+    private bool Watched()
+    {
+        // 正在前台 = 一定有人看（哪怕窗口状态还写着最小化）。
+        if (IsActive) return true;
+        if (WindowState == WindowState.Minimized) return false;
+        // 被全屏游戏 / 最大化窗口整块盖住 = 看不见：与最小化走同一条暂停路径，
+        // 别让看不见的页面继续拉全量快照、更新控件、让 WPF 重绘去抢满载时的 CPU / GPU。
+        if (_hwnd == IntPtr.Zero) _hwnd = new WindowInteropHelper(this).Handle;
+        return _hwnd == IntPtr.Zero || !WindowOcclusion.IsCovered(_hwnd);
+    }
 
     /// <summary>
     /// 刷新时钟的**自救巡查**（挂在 1 秒心跳节拍上，Send 优先级）。

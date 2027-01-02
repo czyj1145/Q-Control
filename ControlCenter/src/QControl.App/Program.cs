@@ -566,6 +566,10 @@ internal static class Program
             }
         }
 
+        // 常驻后端：采样 / 风扇曲线 / 防护循环必须在外界吃满 CPU 时仍按节拍运行
+        // （High 优先级 + 退出 EcoQoS，见 ProcessScheduling）。截图 / 自检等临时实例不改。
+        if (!ephemeralInstance && !stubMode) ProcessScheduling.ApplyBackend();
+
         if (stubMode)
         {
             // 显式桩模式：不构造 AppState、不挂真数据源 ⇒ Router 走 fixtures 回放。

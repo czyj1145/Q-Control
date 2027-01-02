@@ -80,7 +80,13 @@ public sealed partial class AppState
             {
                 if (_selfHealLoop is not { IsAlive: true })
                 {
-                    _selfHealLoop = new Thread(SelfHealWatch) { IsBackground = true, Name = "selfheal" };
+                    _selfHealLoop = new Thread(SelfHealWatch)
+                    {
+                        IsBackground = true,
+                        Name = "selfheal",
+                        // 满载时也要能按时巡查（后端出帧 / EC 断链），不能被普通线程饿住。
+                        Priority = ThreadPriority.AboveNormal,
+                    };
                     _selfHealLoop.Start();
                 }
             }

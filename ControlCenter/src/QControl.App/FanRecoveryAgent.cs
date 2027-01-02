@@ -32,6 +32,9 @@ internal static class FanRecoveryAgent
     {
         if (string.IsNullOrWhiteSpace(leasePath)) return 2;
 
+        // 主进程失联后的交回兜底：满载时也要按时轮询父进程与租约心跳。
+        ProcessScheduling.ApplyFanAgent();
+
         Process? parent = null;
         if (parentPid > 0)
         {

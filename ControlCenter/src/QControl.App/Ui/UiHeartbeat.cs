@@ -138,7 +138,9 @@ internal static class UiHeartbeat
         {
             IsBackground = true,
             Name = "cc-ui-beat",
-            Priority = ThreadPriority.BelowNormal,
+            // 原来放 BelowNormal：满载时会被普通线程饿住，卡顿计时与自救回调都会迟到。
+            // 这里只睡 2 秒看一眼时间戳，Normal 足够轻，也能按时留下现场。
+            Priority = ThreadPriority.Normal,
         };
         t.Start();
     }

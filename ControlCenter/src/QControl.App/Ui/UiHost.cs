@@ -13,6 +13,10 @@ internal static class UiHost
 
     internal static int RunSession(string? page)
     {
+        // 界面进程只在窗口开着时存活：抬到 High 让界面在满载 / 游戏模式下仍按时刷新与响应。
+        // 不长期退出功耗节流（见 ProcessScheduling 的说明）。
+        ProcessScheduling.ApplyUi();
+
         // 仅作用于独立窗口。省去图形驱动的进程内资源会增加部分机器的 CPU 绘制开销。
         if (string.Equals(Environment.GetEnvironmentVariable("CC_UI_RENDER"), "software", StringComparison.OrdinalIgnoreCase))
             System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
